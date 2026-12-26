@@ -86,3 +86,18 @@ WARNING: this cluster has {{ $nodes }} machine(s) that can run the database and
 its loss. On a single machine set api.db.bundled.instances=1 to save memory.
 {{- end }}
 {{- end }}
+{{- /* Add-on charts (spec 058) are upgraded on their own; say which ones are left behind. */}}
+{{- $addons := list }}
+{{- range (dig "items" (list) (lookup "v1" "ConfigMap" .Release.Namespace "" | default dict)) }}
+{{- $name := dig "metadata" "labels" "gameplane.local/addon" "" . }}
+{{- $version := dig "data" "version" "" . }}
+{{- if and $name (ne $version $.Chart.Version) }}
+{{- $addons = append $addons (printf "  helm upgrade gameplane-%s oci://ghcr.io/gameplanepanel/charts/gameplane-%s --version %s -n %s --reuse-values   # now at %s" $name $name $.Chart.Version $.Release.Namespace $version) }}
+{{- end }}
+{{- end }}
+{{- if $addons }}
+
+These add-ons are at another version than this chart. They keep running; bring
+them to the same version with:
+{{ join "\n" ($addons | sortAlpha) }}
+{{- end }}

@@ -68,8 +68,9 @@ Jobs Pending. Check requested resources and concurrent backups before upgrading.
 The chart now exposes `nodeSelector`, `tolerations`, `affinity`,
 `topologySpreadConstraints`, and `priorityClassName` beneath:
 
-- `operator`, `api`, `web`, `gateway`, and `mcpServer`.
-- `api.audit.webhook.syslogBridge` and `api.telemetry.receiver`.
+- `operator`, `api`, `web` and `gateway`.
+- the top level of the add-on charts `gameplane-mcp-server`,
+  `gameplane-audit-syslog-bridge` and `gameplane-telemetry-receiver`.
 - `crds.autoApply` for the upgrade hook Job.
 
 Each Deployment also supports `pdb.enabled` and either `pdb.minAvailable` or

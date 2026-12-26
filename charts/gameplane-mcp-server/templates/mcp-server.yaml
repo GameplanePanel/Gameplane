@@ -1,6 +1,5 @@
-{{- if not .Values.api.standalone }}
-{{- if .Values.mcpServer.enabled }}
-{{- $gameNamespaces := include "gameplane.operatorGameNamespaces" . | fromJsonArray }}
+{{- include "gameplane-lib.preflight" (dict "root" . "requires" (list "notStandalone")) }}
+{{- $gameNamespaces := splitList "," (include "gameplane-lib.install" . | fromJson).gamesNamespaces }}
 {{- $scopeNamespaces := uniq (concat (list .Release.Namespace) $gameNamespaces) }}
 # Optional, strictly read-only MCP server. It speaks MCP (JSON-RPC 2.0) over
 # stdio only, never a network port, so there is no Service here — reach a
@@ -26,13 +25,13 @@ kind: ServiceAccount
 metadata:
   name: gameplane-mcp-server
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ .Release.Name }}-mcp-server-catalog-read
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  name: gameplane-mcp-server-catalog-read
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["gameplane.local"]
     resources: [gametemplates, modules, modulesources]
@@ -41,12 +40,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ .Release.Name }}-mcp-server-catalog-read
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  name: gameplane-mcp-server-catalog-read
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ .Release.Name }}-mcp-server-catalog-read
+  name: gameplane-mcp-server-catalog-read
 subjects:
   - kind: ServiceAccount
     name: gameplane-mcp-server
@@ -59,9 +58,9 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ $.Release.Name }}-mcp-server-read
+  name: gameplane-mcp-server-read
   namespace: {{ $namespace }}
-  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" $ | nindent 4 }}
 rules:
   - apiGroups: [""]
     resources: [pods, events]
@@ -78,13 +77,13 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ $.Release.Name }}-mcp-server-read
+  name: gameplane-mcp-server-read
   namespace: {{ $namespace }}
-  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" $ | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ $.Release.Name }}-mcp-server-read
+  name: gameplane-mcp-server-read
 subjects:
   - kind: ServiceAccount
     name: gameplane-mcp-server
@@ -96,18 +95,18 @@ kind: Deployment
 metadata:
   name: gameplane-mcp-server
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
-  replicas: {{ .Values.mcpServer.replicas }}
+  replicas: {{ .Values.replicas }}
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-mcp-server }
   template:
     metadata:
       labels:
         app.kubernetes.io/name: gameplane-mcp-server
-        {{- include "gameplane.labels" . | nindent 8 }}
+        {{- include "gameplane-lib.labels" . | nindent 8 }}
     spec:
-      {{- include "gameplane.placement" .Values.mcpServer | nindent 6 }}
+      {{- include "gameplane-lib.placement" .Values | nindent 6 }}
       serviceAccountName: gameplane-mcp-server
       securityContext:
         runAsNonRoot: true
@@ -115,8 +114,8 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: mcp-server
-          image: {{ include "gameplane.mcpServerImage" . }}
-          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
+          image: {{ include "gameplane-lib.image" (list . "mcp-server") }}
+          imagePullPolicy: {{ include "gameplane-lib.imagePullPolicy" . }}
           # No args: defaults to the `idle` subcommand (see mcp-server/main.go).
           # No ports, no probes: this container exposes no HTTP/TCP surface to
           # probe — its only interface is `kubectl exec -i ... -- /mcp-server
@@ -124,7 +123,7 @@ spec:
           env:
             - name: GAMEPLANE_MCP_NAMESPACES
               value: {{ join "," $scopeNamespaces | quote }}
-          resources: {{ toYaml .Values.mcpServer.resources | nindent 12 }}
+          resources: {{ toYaml .Values.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -132,6 +131,6 @@ spec:
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
-{{- end }}
-
-{{- end }}
+{{- include "gameplane-lib.podDisruptionBudget" . }}
+---
+{{ include "gameplane-lib.presence" (dict "root" . "name" "mcp-server") }}

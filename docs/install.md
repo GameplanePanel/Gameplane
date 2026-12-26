@@ -78,7 +78,6 @@ flowchart TD
   apiq -- "ingress.enabled" --> ing["Ingress"]
   release -- "not api.standalone and crds.autoApply.enabled" --> hook["CRD apply hook Job: CRDs, then the default ModuleSource"]
   apiq -- "api.telemetry.receiver.enabled and empty endpoint" --> tr["Telemetry receiver"]
-  apiq -- "syslogBridge.enabled and empty webhook URL" --> asb["Audit syslog bridge"]
 ```
 
 ### Edge channel (latest edge build)
@@ -433,8 +432,8 @@ For an existing native installation:
    `podSecurity.version`) to each externally managed game namespace. Enable
    PodSecurity and ValidatingAdmissionPolicy admission without exemptions for
    these workloads. Set `podSecurity.enforceRestricted=true` explicitly on
-   upgrades that reuse older values. Keep `clusterOps.enabled` and
-   `capture.nodeDiagnostics.enabled` false for untrusted workloads.
+   upgrades that reuse older values. Keep `clusterOps.enabled` false
+   and the add-on chart `gameplane-node-diagnostics` out for untrusted workloads.
 6. Upgrade the chart and its matching API/operator images together. If this
    also crosses the access boundary, perform this step through the
    [fenced cutover](upgrades/per-server-access.md). Confirm the
@@ -620,8 +619,10 @@ Top-level knobs (see `values.yaml` for the full list):
     - `backupEgress.peerSelectors` — repository Pods in the cluster, by namespace and Pod label (default none). Needed on [Cilium](networking.md#cilium)
 - `clusterOps.enabled` — credential-minting cluster operations (Add node, Download kubeconfig) in the dashboard's Cluster page (default off; grants powerful kube-system + CSR-approval RBAC)
   - `clusterOps.externalAddress` — external (node-routable) API server address, e.g. `1.2.3.4:6443` or `https://k8s.example.com:6443`, used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; leave empty only when the in-cluster address is itself reachable from outside the cluster
-- `mcpServer.enabled` — optional strictly read-only MCP (Model Context Protocol) server [optional] for AI assistants to read cluster state and propose fixes (default off); see [mcp-server/README.md](https://github.com/GameplanePanel/mcp/blob/master/README.md)
-  - `mcpServer.replicas` — MCP server replicas (default 1)
+- The strictly read-only MCP (Model Context Protocol) server [optional], with
+  which AI assistants read cluster state and propose fixes, is the add-on chart
+  `gameplane-mcp-server`, not a setting of this chart; see
+  [mcp-server/README.md](https://github.com/GameplanePanel/mcp/blob/master/README.md)
 - The SFTP endpoint for game server files is the add-on chart `gameplane-sftp`,
   not a setting of this chart; see [sftp.md](sftp.md#turn-it-on)
 - DNS record managers (spec 046) are the add-on chart `gameplane-dns`, not a
@@ -634,7 +635,7 @@ Top-level knobs (see `values.yaml` for the full list):
 - `podSecurity.enforceRestricted` — defaults to true on new installs. Enables the Restricted game/config-init profile and namespace admission. Templates require positive `security.runAsUser` and `security.fsGroup`; verify image compatibility and migrate existing file ownership before upgrading. Enabling it rolls existing Pods once.
   - `podSecurity.version` — pinned PSA minor, default `v1.34`; administrator override for a tested cluster version.
   - `operator.agentTokenExpirationSeconds` — projected agent-only token lifetime, 600–3600 seconds (default 3600); rotation is handled by client-go.
-  - `capture.nodeDiagnostics.enabled` — off by default. With `capture.enabled`, creates a separate privileged namespace and bounded diagnostic storage. An administrator must additionally opt each server in through `:capture-node-enable`. Linux/containerd only; no capture-related game restart. Read the [host-privilege and cleanup requirements](security.md#network-capture-security-exception) before deployment.
+  - Captures on Restricted games need the add-on chart `gameplane-node-diagnostics` and `capture.enabled=true` here. The add-on creates a separate privileged namespace and bounded diagnostic storage. An administrator must additionally opt each server in through `:capture-node-enable`. Linux/containerd only; no capture-related game restart. Read the [host-privilege and cleanup requirements](security.md#network-capture-security-exception) before deployment.
 - `defaultModuleSource.*` — the official game catalog shipped with the chart (enabled by default)
   - `defaultModuleSource.enabled` — whether to create the default `ModuleSource` (default `true`; disable when managing sources via GitOps)
   - `defaultModuleSource.name` — name of the `ModuleSource` resource (default `default`)
@@ -863,21 +864,25 @@ available scope to resume the review.
   `api.audit.retentionKeepUndelivered` is on.
 - `api.audit.webhook.authSecretRef` — optional `Authorization` header for the
   webhook, sourced from a Secret (never a flag — see [security](security.md)).
-- `api.audit.webhook.syslogBridge.enabled` — deploy the bundled
-  [audit-syslog-bridge [optional]](https://github.com/GameplanePanel/audit-syslog-bridge/blob/master/README.md) and point the webhook
-  at it automatically, so events are forwarded to a **syslog** collector. Set
-  `syslogBridge.syslog.addr` to your collector `host:port` (required when
-  enabled), and optionally `network` (`tcp`/`udp`), `tls` (`true` or
-  `false`; any other value stops the bridge at startup), `facility`, and
-  `severity`. Setting `webhook.url` explicitly overrides the auto-wiring.
-  The API and the bridge always share a token: the one in `authSecretRef`,
-  or, when that is unset, one the chart generates in the Secret
-  `gameplane-audit-syslog-bridge-token` (kept across upgrades).
+- To forward audit events to a **syslog** collector, install the add-on chart
+  `gameplane-audit-syslog-bridge`
+  ([audit-syslog-bridge [optional]](https://github.com/GameplanePanel/audit-syslog-bridge/blob/master/README.md)).
+  The API sends events to it, without a restart, for as long as it is installed
+  and `api.audit.webhook.url` is empty. Set `syslog.addr` to your collector
+  `host:port` (required), and optionally `syslog.network` (`tcp`/`udp`),
+  `syslog.tls` (`true` or `false`), `facility`, and `severity`. Events recorded
+  while the bridge is uninstalled wait in the database, within the audit
+  retention, and are sent once it is back.
+  The API and the bridge always share a token: the chart generates one in the
+  Secret `gameplane-audit-syslog-bridge-token` (kept on uninstall). To use your
+  own Secret, name it both in the add-on's `authSecretRef` and in
+  `api.audit.webhook.authSecretRef` here.
 
   ```sh
-  helm upgrade ... \
-    --set api.audit.webhook.syslogBridge.enabled=true \
-    --set api.audit.webhook.syslogBridge.syslog.addr=syslog.example:514
+  helm install gameplane-audit-syslog-bridge \
+    oci://ghcr.io/gameplanepanel/charts/gameplane-audit-syslog-bridge \
+    --version <Gameplane version> --namespace gameplane-system \
+    --set syslog.addr=syslog.example:514
   ```
 
 - `api.audit.s3.*` — native S3-compatible sink for batching audit events as

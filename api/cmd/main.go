@@ -194,11 +194,6 @@ func main() {
 		logger.Error("invalid --telemetry-interval (minimum 1m)", "value", cfg.telemetryInterval.String())
 		os.Exit(1)
 	}
-	// The chart's BUNDLED marker only exempts the URL of the bundled service
-	// in this namespace, so setting the marker by hand is never a plain-http
-	// opt-in for any other receiver.
-	cfg.auditWebhookBundled = cfg.auditWebhookBundled &&
-		bundledServiceURL(cfg.auditWebhookURL, "gameplane-audit-syslog-bridge", cfg.namespace)
 	// The receiver add-on is not known yet: it is followed once the add-on
 	// reader runs (telemetryCurrent below). An endpoint named here is the
 	// operator's own and must be https.
@@ -288,29 +283,47 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Add-on charts (spec 058) announce themselves with a presence record that
+	// the chart mounts into this pod, so no Kubernetes access is needed and a
+	// standalone panel sees them too. Installing or removing an add-on takes
+	// effect without a restart.
+	addons := addon.NewReader(os.Getenv("GAMEPLANE_ADDONS_DIR"), Version, logger)
+	// Read once before anything asks: a report due at startup must not go to
+	// the project default while the receiver add-on is installed, and no audit
+	// event may pass before the bridge add-on is known.
+	addons.Refresh()
+	go addons.Run(ctx)
+
 	var auditOpts []audit.Option
 	var webhookDone <-chan struct{}
 	var s3Done <-chan struct{}
 	if cfg.auditStdout {
 		auditOpts = append(auditOpts, audit.WithStdoutSink(logger))
 	}
+	startWebhook := func(webhook *audit.WebhookSink) {
+		done := make(chan struct{})
+		go func() { webhook.Start(ctx); close(done) }()
+		webhookDone = done
+		auditOpts = append(auditOpts, audit.WithWebhookSink(webhook))
+	}
+	// The URL named here wins; without one the audit syslog bridge add-on
+	// receives the events for as long as it is installed.
+	bridge := &bridgeTarget{
+		namespace: cfg.namespace, auth: cfg.auditWebhookAuth, tokenFile: bridgeAuthFile, logger: logger,
+		status: func() addon.Status { return addons.Get(addon.AuditSyslogBridge) },
+	}
 	if cfg.auditWebhookURL != "" {
 		webhook := audit.NewDurableWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth, store)
-		var err error
-		if !cfg.auditWebhookBundled {
-			err = webhook.RequireHTTPS()
-		}
-		if err != nil {
+		if err := webhook.RequireHTTPS(); err != nil {
 			// A plain-http URL: like the S3 sink, the webhook stays off and
 			// audit events still land in the database.
 			logger.Error("audit webhook sink disabled", "err", err)
 		} else {
-			done := make(chan struct{})
-			go func() { webhook.Start(ctx); close(done) }()
-			webhookDone = done
-			auditOpts = append(auditOpts, audit.WithWebhookSink(webhook))
+			startWebhook(webhook)
 			logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
 		}
+	} else {
+		startWebhook(audit.NewFollowingWebhookSink(bridge.current, store))
 	}
 	if cfg.auditS3Endpoint != "" && cfg.auditS3Bucket != "" {
 		s3Sink, err := audit.NewDurableS3Sink(audit.S3Config{
@@ -351,15 +364,6 @@ func main() {
 	authRegistry.AttachRoleDecisionCommitter(auditor.CommitRoleDecision)
 	sessions.AttachMCPAudit(auditor.WriteSync)
 	sessions.AttachSFTPAudit(auditor.WriteSync)
-	// Add-on charts (spec 058) announce themselves with a presence record that
-	// the chart mounts into this pod, so no Kubernetes access is needed and a
-	// standalone panel sees them too. Installing or removing an add-on takes
-	// effect without a restart.
-	addons := addon.NewReader(os.Getenv("GAMEPLANE_ADDONS_DIR"), Version, logger)
-	// Read once before anything asks: a report due at startup must not go to
-	// the project default while the receiver add-on is installed.
-	addons.Refresh()
-	go addons.Run(ctx)
 	// Reports go to the telemetry receiver add-on while it is installed and
 	// no endpoint is set (spec 058): its record names the address.
 	telemetryCurrent := telemetry.Follow(telemetryDest, cfg.namespace, func() string {
@@ -498,10 +502,11 @@ func main() {
 
 	// What the telemetry reporter and the admin preview both collect from.
 	telemetryDeps := telemetry.Deps{
-		Kube:     k8s,
-		Registry: reg,
-		Store:    store,
-		Version:  Version,
+		AuditFollowed: func() bool { return cfg.auditWebhookURL == "" && bridge.current().URL != "" },
+		Kube:          k8s,
+		Registry:      reg,
+		Store:         store,
+		Version:       Version,
 		Flags: telemetry.Flags{
 			CaptureEnabled:       cfg.captureFeatureEnabled,
 			OIDCConfigured:       cfg.oidcIssuer != "",
@@ -788,7 +793,6 @@ type config struct {
 	auditKeepUndelivered   bool
 	auditWebhookURL        string
 	auditWebhookAuth       string
-	auditWebhookBundled    bool
 	steamAPIKey            string
 	steamCacheMaxEntries   int
 	steamCacheTTL          time.Duration
@@ -912,10 +916,6 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	// mounted Secret) only — never a flag, since flag values are visible in the
 	// pod spec and `ps`.
 	c.auditWebhookAuth = envOr("GAMEPLANE_AUDIT_WEBHOOK_AUTH", "")
-	// Set only by the chart when it auto-wires the bundled syslog bridge (an
-	// in-cluster http link), so it is read from the environment and has no
-	// flag. Any other webhook URL must be https.
-	c.auditWebhookBundled = envOr("GAMEPLANE_AUDIT_WEBHOOK_BUNDLED", "") == "true"
 	// The Steam Web API key is a credential (a mounted Secret), so like the
 	// tokens above it comes from the environment only, never a flag.
 	c.steamAPIKey = envOr("GAMEPLANE_STEAM_API_KEY", "")
@@ -974,9 +974,9 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 // resolveTrustedProxies derives trustedProxies from the parsed --trusted-proxies value. serve calls it right after fs.Parse.
 func (c *config) resolveTrustedProxies() { c.trustedProxies = strings.Split(c.trustedProxiesRaw, ",") }
 
-// bundledServiceURL reports whether raw is a plain-http URL to the chart's
-// bundled in-cluster Service svc in namespace ns (svc.ns.svc), the only URL a
-// GAMEPLANE_*_BUNDLED marker may exempt from the https rule.
+// bundledServiceURL reports whether raw is a plain-http URL to an add-on's
+// in-cluster Service svc in namespace ns (svc.ns.svc), the only kind of URL
+// that is exempt from the https rule.
 func bundledServiceURL(raw, svc, ns string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	return err == nil && u.Scheme == "http" && u.User == nil && ns != "" &&

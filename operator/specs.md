@@ -41,10 +41,11 @@ Existing volumes still need compatible ownership before enabling Restricted.
 
 Restricted Pods never receive the legacy capture ephemeral container.
 `spec.capture.nodeDiagnostic` additionally requires cluster capture enablement
-and `--diagnostics-namespace`. The dedicated namespace must explicitly enforce
+and the node diagnostics add-on, whose mounted record names the namespace and
+storage class. The dedicated namespace must explicitly enforce
 privileged and be separate from every configured game namespace, the control-plane,
 agent CA and module namespaces, and the operator's actual `POD_NAMESPACE` when set.
-Chart rendering and operator startup reject overlaps; empty or wildcard protected
+Chart rendering and the operator, each time the record changes, reject overlaps; empty or wildcard protected
 namespace entries fail closed rather than meaning all namespaces. Every reconcile checks
 the recorded namespace against the configured namespace and rechecks live PSA
 labels and namespace separation. Revocation drains workers before failure;

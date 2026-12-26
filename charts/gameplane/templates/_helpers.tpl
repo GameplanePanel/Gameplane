@@ -60,10 +60,6 @@ that content, whatever a tag points at. Without it, <registry>/<component>:<tag>
 {{- end -}}
 {{- end -}}
 
-{{- define "gameplane.auditSyslogBridgeImage" -}}
-{{- include "gameplane.componentImage" (list . "audit-syslog-bridge") -}}
-{{- end -}}
-
 {{- define "gameplane.sentinelImage" -}}
 {{- if .Values.operator.sentinelImage -}}
 {{- .Values.operator.sentinelImage -}}
@@ -94,10 +90,6 @@ that content, whatever a tag points at. Without it, <registry>/<component>:<tag>
 {{- else -}}
 {{- include "gameplane.componentImage" (list . "tunnel-playit") -}}
 {{- end -}}
-{{- end -}}
-
-{{- define "gameplane.mcpServerImage" -}}
-{{- include "gameplane.componentImage" (list . "mcp-server") -}}
 {{- end -}}
 
 {{- define "gameplane.captureImage" -}}
@@ -223,13 +215,6 @@ true
 - {{ printf "--%s-resources=%s" $name (toJson $value) | quote }}
 {{- end -}}
 {{- end -}}
-{{- end -}}
-
-{{- /* Resolve new diagnostics defaults for upgrades using older reuse-values.
-mergeOverwrite preserves explicit zero/empty values so validation can reject them. */ -}}
-{{- define "gameplane.nodeDiagnostics" -}}
-{{- $configured := (.Values.capture | default dict).nodeDiagnostics | default dict -}}
-{{- mergeOverwrite (dict "enabled" false "namespace" "gameplane-diagnostics" "maxCaptures" 10 "storageQuota" "10Gi" "storageClass" "") $configured | toJson -}}
 {{- end -}}
 
 {{- /* Validate every namespace before it can reach RBAC or cache flags. */}}
@@ -406,22 +391,6 @@ applies the chart's ModuleSources), otherwise empty.
 {{- define "gameplane.crdHookEnabled" -}}
 {{- if and (not .Values.api.standalone) .Values.crds.autoApply.enabled -}}
 true
-{{- end -}}
-{{- end -}}
-
-{{/*
-gameplane.auditWebhookAuthRef returns "name/key" of the Secret holding the
-audit webhook Authorization value, or "" when none applies. An explicit
-api.audit.webhook.authSecretRef wins; otherwise, when the bundled syslog bridge
-is the auto-wired sink, the chart-generated gameplane-audit-syslog-bridge-token
-Secret is used so the bridge never runs without inbound authentication.
-*/}}
-{{- define "gameplane.auditWebhookAuthRef" -}}
-{{- $w := .Values.api.audit.webhook -}}
-{{- if $w.authSecretRef.name -}}
-{{- printf "%s/%s" $w.authSecretRef.name $w.authSecretRef.key -}}
-{{- else if and $w.syslogBridge.enabled (not $w.url) -}}
-gameplane-audit-syslog-bridge-token/token
 {{- end -}}
 {{- end -}}
 

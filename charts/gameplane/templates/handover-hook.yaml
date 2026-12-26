@@ -20,6 +20,13 @@ nothing either. The Job only annotates; it never deletes.
 {{- $byAddon := dict }}
 {{- $rules := dict }}
 {{- $list := .Files.Get "files/handover.list" | replace "$controlPlaneNamespace" (include "gameplane.operatorClusterCredentialsNamespace" .) }}
+{{- /* The name of the diagnostics namespace was a setting, which the upgrade no
+longer has. The old release's own role names it, so captures are never lost to
+a setting that was removed first. */}}
+{{- $diagnostics := lookup "rbac.authorization.k8s.io/v1" "ClusterRole" "" (printf "%s-diagnostics-namespace" .Release.Name) | default dict }}
+{{- $diagnosticsNamespace := "gameplane-diagnostics" }}
+{{- range $diagnostics.rules }}{{ range .resourceNames }}{{ $diagnosticsNamespace = . }}{{ end }}{{ end }}
+{{- $list = $list | replace "$diagnosticsNamespace" $diagnosticsNamespace }}
 {{- range $line := splitList "\n" $list }}
 {{- $line = trim $line }}
 {{- if and $line (not (hasPrefix "#" $line)) }}

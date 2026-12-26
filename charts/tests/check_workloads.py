@@ -62,8 +62,8 @@ def main():
     gateway = dict(settings(), **component)
     values = {
         "operator": dict(component, replicas=2, tunnelResources={"requests": {}, "limits": {}}, agentResources={"requests": {"cpu": "80m"}}),
-        "api": dict(component, audit={"webhook": {"syslogBridge": dict(component, enabled=True, syslog={"addr": "logs:514"})}}),
-        "web": component, "mcpServer": dict(component, enabled=True), "gateway": gateway,
+        "api": component,
+        "web": component, "gateway": gateway,
         "crds": {"autoApply": placement},
     }
     production = render(values, upgrade=True)
@@ -77,11 +77,14 @@ def main():
         assert pdb["maxUnavailable"] == 1 and "minAvailable" not in pdb
         assert pdb["selector"]["matchLabels"].items() <= deployment["spec"]["template"]["metadata"]["labels"].items()
 
-    for name in ["operator", "api", "web", "mcp-server", "gateway", "audit-syslog-bridge"]:
+    for name in ["operator", "api", "web", "gateway"]:
         placed(production, name)
-    # The telemetry receiver is an add-on chart (spec 058): same settings, at its top level.
-    with built_addon("gameplane-telemetry-receiver") as chart:
-        placed(render_addon(chart, addon_values(**component), release="gameplane-telemetry-receiver"), "telemetry-receiver")
+    # Optional components are add-on charts (spec 058): same settings, at their top level.
+    for name, extra in (("telemetry-receiver", {}), ("mcp-server", {}),
+                        ("audit-syslog-bridge", {"syslog": {"addr": "logs:514"}, "authSecretRef": {"name": "audit-token"}})):
+        release = "gameplane-" + name
+        with built_addon(release) as chart:
+            placed(render_addon(chart, addon_values(**component, **extra), release=release), name)
     hook = one(production, "Job", "gameplane-crd-apply")["spec"]["template"]["spec"]
     for key, expected in placement.items():
         assert hook[key] == expected

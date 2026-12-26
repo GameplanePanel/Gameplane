@@ -8,9 +8,31 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// ValidateNodeDiagnosticsNamespace applies the same namespace boundary at
-// startup and reconciliation. Empty diagnostics disables the deployment opt-in;
-// an enabled diagnostic namespace requires explicit, bounded protected names.
+// NodeDiagnostics is what the node diagnostics add-on set up for the workers.
+type NodeDiagnostics struct {
+	Namespace    string
+	StorageClass string
+}
+
+func (r *NetworkCaptureReconciler) nodeDiagnostics() NodeDiagnostics {
+	return followNodeDiagnostics(r.NodeDiagnostics)
+}
+
+func (r *GameServerReconciler) nodeDiagnostics() NodeDiagnostics {
+	return followNodeDiagnostics(r.NodeDiagnostics)
+}
+
+func followNodeDiagnostics(current func() NodeDiagnostics) NodeDiagnostics {
+	if current == nil {
+		return NodeDiagnostics{}
+	}
+	return current()
+}
+
+// ValidateNodeDiagnosticsNamespace applies the same namespace boundary to the
+// add-on's record and at reconciliation. Empty diagnostics disables the
+// deployment opt-in; an enabled diagnostic namespace requires explicit, bounded
+// protected names.
 func ValidateNodeDiagnosticsNamespace(namespace string, protected []string) error {
 	if failure := nodeDiagnosticsNamespaceFailure(namespace, protected); failure != "" {
 		return errors.New(failure)
@@ -19,7 +41,7 @@ func ValidateNodeDiagnosticsNamespace(namespace string, protected []string) erro
 }
 
 // Reconciliation reports an invalid deployment scope as a terminal capture
-// failure. Startup reports the same policy violation as a configuration error.
+// failure. A record that violates it is not used at all.
 func nodeDiagnosticsNamespaceFailure(namespace string, protected []string) string {
 	if namespace == "" {
 		return ""

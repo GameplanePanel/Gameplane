@@ -1,23 +1,30 @@
-{{- /* Only deploy the bridge when it's actually the sink target: enabled AND
-       no explicit webhook.url (an explicit url points the API elsewhere, so the
-       bridge would just sit idle — the API auto-wires to it only when url is
-       empty, mirroring this condition in api.yaml). */ -}}
-{{- if and (eq (include "gameplane.apiEnabled" .) "true") .Values.api.audit.webhook.syslogBridge.enabled (not .Values.api.audit.webhook.url) }}
-{{- $b := .Values.api.audit.webhook.syslogBridge }}
+{{- /*
+The audit syslog bridge, as the main chart rendered it before spec 058: same
+object names, labels and port, so the token Secret handed over by the main
+release is adopted.
+*/ -}}
+{{- include "gameplane-lib.preflight" (dict "root" . "requires" (list "apiEnabled")) }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- $b := .Values }}
+{{- $token := "gameplane-audit-syslog-bridge-token" }}
+{{- $auth := $b.authSecretRef | default dict }}
 {{- if not $b.syslog.addr }}
-{{- fail "api.audit.webhook.syslogBridge.enabled=true requires api.audit.webhook.syslogBridge.syslog.addr (your collector host:port)" }}
+{{- fail "syslog.addr is required: your collector as host:port, for example --set syslog.addr=syslog.example:514" }}
 {{- end }}
-{{- if not .Values.api.audit.webhook.authSecretRef.name }}
-{{- /* Generated once: lookup returns the live Secret on install and upgrade; offline renders regenerate it. */}}
-{{- $old := lookup "v1" "Secret" .Release.Namespace "gameplane-audit-syslog-bridge-token" }}
-# Shared token for the API → bridge call when api.audit.webhook.authSecretRef
-# is unset, so the bridge never accepts unauthenticated POSTs.
+{{- if not $auth.name }}
+{{- if $install.offline }}
+{{- fail (printf "authSecretRef.name is required for a render without a cluster (helm template, Argo CD): a generated token would change with every render. Create a Secret with the key token holding \"Bearer <random text>\". Named %s, the API reads it without another setting." $token) }}
+{{- end }}
+{{- /* Generated once: lookup returns the live Secret on install and upgrade. */}}
+{{- $old := lookup "v1" "Secret" .Release.Namespace $token }}
+# Shared token for the API → bridge call when authSecretRef is unset, so the
+# bridge never accepts unauthenticated POSTs. The API mounts it by this name.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: gameplane-audit-syslog-bridge-token
+  name: {{ $token }}
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -34,7 +41,7 @@ kind: Deployment
 metadata:
   name: gameplane-audit-syslog-bridge
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   replicas: {{ $b.replicas }}
   selector:
@@ -43,17 +50,17 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: gameplane-audit-syslog-bridge
-        {{- include "gameplane.labels" . | nindent 8 }}
+        {{- include "gameplane-lib.labels" . | nindent 8 }}
     spec:
-      {{- include "gameplane.placement" $b | nindent 6 }}
+      {{- include "gameplane-lib.placement" $b | nindent 6 }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: bridge
-          image: {{ include "gameplane.auditSyslogBridgeImage" . }}
-          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
+          image: {{ include "gameplane-lib.image" (list . "audit-syslog-bridge") }}
+          imagePullPolicy: {{ include "gameplane-lib.imagePullPolicy" . }}
           env:
             - { name: LISTEN_ADDR,    value: ":8514" }
             - { name: SYSLOG_ADDR,    value: {{ $b.syslog.addr | quote }} }
@@ -65,13 +72,12 @@ spec:
             # Require the same shared token the API sends as its Authorization
             # header, so the bridge rejects unauthenticated POSTs from other
             # workloads. Sourced from the Secret, never a flag/plain value: the
-            # one in authSecretRef, or the chart-generated token Secret below.
-            {{- $ref := splitList "/" (include "gameplane.auditWebhookAuthRef" .) }}
+            # one in authSecretRef, or the generated token Secret above.
             - name: AUTH_HEADER
               valueFrom:
                 secretKeyRef:
-                  name: {{ index $ref 0 }}
-                  key:  {{ index $ref 1 }}
+                  name: {{ $auth.name | default $token }}
+                  key:  {{ ternary ($auth.key | default "token") "token" (not (empty $auth.name)) }}
           ports:
             - { name: http, containerPort: 8514 }
           livenessProbe:  { httpGet: { path: /healthz, port: http }, initialDelaySeconds: 5 }
@@ -90,19 +96,20 @@ kind: Service
 metadata:
   name: gameplane-audit-syslog-bridge
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   selector: { app.kubernetes.io/name: gameplane-audit-syslog-bridge }
   ports:
     - { name: http, port: 8514, targetPort: http }
-{{- if .Values.networkPolicies.enabled }}
+{{- /* Network rules follow the main install (contracts/charts.md rule 6). */}}
+{{- if $install.networkPolicies }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: gameplane-audit-syslog-bridge
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -117,4 +124,7 @@ spec:
         - protocol: TCP
           port: 8514
 {{- end }}
-{{- end }}
+{{- include "gameplane-lib.podDisruptionBudget" . }}
+---
+{{ include "gameplane-lib.presence" (dict "root" . "name" "audit-syslog-bridge" "data" (dict
+     "webhookURL" (printf "http://gameplane-audit-syslog-bridge.%s.svc:8514/" .Release.Namespace))) }}

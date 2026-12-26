@@ -672,7 +672,7 @@ flowchart LR
   UDP-only games (Valheim, Factorio, etc.) have no connection to hold, so the
   sentinel uses a generic packets-in-window heuristic instead. See `gameproto/`.
 - **API → audit-syslog-bridge**: HTTP-JSON webhook; the bridge forwards plaintext or TLS syslog to the collector
-  for the audit trail, enabled via `api.audit.webhook.syslogBridge.enabled`.
+  for the audit trail, while the add-on chart `gameplane-audit-syslog-bridge` is installed.
 - **API → telemetry-receiver**: the daily usage report, in a basic tier
   (version, server and template counts) and an extended tier (adds a random
   install ID, environment, game and feature categories, and an Ed25519
@@ -708,7 +708,7 @@ flowchart LR
   holds no Kubernetes permissions: it reads through the Gameplane API as the
   owner of an MCP token, and the API accepts only `GET` and `HEAD` on an
   allow-list of routes from such a token and applies that user's roles. In
-  **break-glass mode** (what the chart deploys with `mcpServer.enabled`,
+  **break-glass mode** (what the add-on chart `gameplane-mcp-server` deploys,
   reached with `kubectl exec`) it talks directly to the Kubernetes API, and the
   backstop is RBAC: `get`/`list`/`watch` only (plus `get` on `pods/log`), as
   Roles in the release namespace and each managed game namespace and a

@@ -69,7 +69,10 @@ type Deps struct {
 	Registry *kube.Registry
 	Store    *db.Store
 	Flags    Flags
-	Version  string
+	// AuditFollowed reports whether the audit syslog bridge add-on receives
+	// events now. Nil means that it never does.
+	AuditFollowed func() bool
+	Version       string
 	// Extended asks for the extended part (the gate's extendedOn).
 	Extended bool
 	// Now returns the current time; nil means time.Now. Tests set it.
@@ -441,7 +444,7 @@ func collectFeatures(ctx context.Context, deps Deps, servers []unstructured.Unst
 		Tunnels:         sortedKeys(tunnels),
 		Capture:         deps.Flags.CaptureEnabled,
 		SSO:             deps.Flags.OIDCConfigured || hasSSOProvider(ctx, deps.Store),
-		AuditForwarding: deps.Flags.AuditWebhook || deps.Flags.AuditS3,
+		AuditForwarding: deps.Flags.AuditWebhook || deps.Flags.AuditS3 || deps.AuditFollowed != nil && deps.AuditFollowed(),
 		Clusters:        telemetryschema.ClusterBand(localClusterCount(deps) + countClusters(ctx, deps)),
 		DB:              telemetryschema.SanitizeEnum(telemetryschema.DBs, deps.Flags.DBDriver),
 		Language:        "en",

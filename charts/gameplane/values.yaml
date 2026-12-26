@@ -393,7 +393,7 @@ api:
     # For installs whose compliance rules require every event to reach the
     # receiver. An event the webhook skipped after a 400 or 413 answer counts
     # as handled. No effect without webhook.url,
-    # syslogBridge or s3.
+    # the bridge add-on or s3.
     retentionKeepUndelivered: false
     # When true, the API also emits each audit event as a structured JSON
     # line on stdout, so a cluster log aggregator (Loki/ELK/CloudWatch) can
@@ -411,8 +411,8 @@ api:
     # by api.audit.retentionDays before the receiver came back are counted as
     # dropped. The url must be https:// (http fails the render; for a private
     # CA set api.trustedCA.configMapName). Point it at any HTTPS/JSON receiver: a log
-    # aggregator (Loki push, Splunk HEC, Vector), a SIEM, or the bundled
-    # audit-syslog bridge (see syslogBridge below).
+    # aggregator (Loki push, Splunk HEC, Vector), a SIEM, or the audit
+    # syslog bridge add-on (needs no url).
     webhook:
       url: ""
       # Optional Authorization header for the webhook, sourced from a Secret
@@ -422,40 +422,9 @@ api:
       authSecretRef:
         name: ""
         key: token
-      # Bundled HTTP-JSON → syslog bridge (the audit-syslog-bridge image). When
-      # enabled, the chart deploys the relay and — unless webhook.url is set
-      # above — automatically points the API's audit webhook at it, so each
-      # audit event is forwarded to your syslog/SIEM collector. Off by default.
-      #
-      # Auth: the bridge Service is a ClusterIP other pods can reach, so the
-      # API→bridge call and the bridge's inbound check always share a token and
-      # only the API can inject records. Set `authSecretRef` above to supply
-      # your own; otherwise the chart generates one in the Secret
-      # gameplane-audit-syslog-bridge-token (kept across upgrades).
-      #
-      # Setting webhook.url explicitly disables the auto-wiring, so don't enable
-      # the bridge and set webhook.url at the same time (the bridge would run
-      # idle while the API points elsewhere).
-      syslogBridge:
-        enabled: false
-        syslog:
-          addr: ""        # collector host:port, e.g. syslog.example:514 (required when enabled)
-          # tcp is recommended: udp gives no delivery confirmation (a down
-          # collector still shows result=sent), and audit records over ~64 KiB
-          # exceed the single-datagram limit. Prefer tcp for a reliable trail.
-          network: tcp    # tcp | udp
-          tls: false      # wrap a tcp connection in (verified) TLS
-        appName: gameplane-audit
-        facility: local0  # RFC 5424 facility: kern/user/daemon/auth/.../local0..local7
-        severity: info    # emerg/alert/crit/err/warning/notice/info/debug
-        replicas: 1
-        nodeSelector: {}
-        tolerations: []
-        affinity: {}
-        topologySpreadConstraints: []
-        priorityClassName: ""
-        pdb: { enabled: false }
-        resources: {}
+      # While url is empty, the API posts to the audit syslog bridge add-on (chart
+      # gameplane-audit-syslog-bridge) if that is installed, and reads the token
+      # the add-on generated. A url set here wins over the add-on.
     # Native S3-compatible audit sink. When endpoint and bucket are set, the API
     # batches audit events as NDJSON and uploads them to S3 (or MinIO, Backblaze,
     # etc.). Events wait in the database until S3 accepts them; failed uploads
@@ -870,27 +839,6 @@ clusterOps:
   # ClusterIP), which a joining node or an off-cluster kubectl cannot reach.
   externalAddress: ""
 
-# Optional, strictly read-only MCP (Model Context Protocol) server: lets an
-# AI assistant read cluster state (the generic CRD tools cover 7 of
-# Gameplane's 12 CRDs, not Cluster, NetworkCapture, BackupExport, DNSZone or
-# DNSRecordSet; per-user mode also reads panel views such as DNS zones; plus
-# Pods, Events, pod logs) and propose fixes as text,
-# over stdio JSON-RPC only — never a
-# network port, and never a create/update/patch/delete tool. Off by default.
-# See mcp-server/README.md for how to connect (kubectl exec -i ... -- serve).
-mcpServer:
-  enabled: false
-  replicas: 1
-  nodeSelector: {}
-  tolerations: []
-  affinity: {}
-  topologySpreadConstraints: []
-  priorityClassName: ""
-  pdb: { enabled: false }
-  resources:
-    requests: { cpu: 50m, memory: 32Mi }
-    limits:   { cpu: 200m, memory: 128Mi }
-
 # File transfer settings shared by the dashboard Files tab and SFTP (spec 040).
 files:
   # Maximum size of one file upload. Binary or decimal Kubernetes quantity
@@ -1111,14 +1059,6 @@ themes:
 # opt in has no capture sidecar attached. Off by default.
 capture:
   enabled: false
-  # Separate host-capable Linux/containerd worker; each server also needs an
-  # audited administrator opt-in. Never enables privileges in game Pods.
-  nodeDiagnostics:
-    enabled: false
-    namespace: gameplane-diagnostics
-    storageClass: ""
-    maxCaptures: 10
-    storageQuota: 10Gi
   # Default retention window for completed captures (seconds). Per-server overrides
   # are clamped to the cluster maximum below; this is the default when a server does
   # not specify a retention policy.

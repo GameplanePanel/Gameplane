@@ -641,15 +641,15 @@ therefore depends on that runtime default and on the user the image runs as,
 not on the capture feature.
 
 **Capture with Restricted games** uses a separate node diagnostic worker.
-Enable both `capture.enabled` and `capture.nodeDiagnostics.enabled`, then an
-administrator calls `POST /servers/{name}:capture-node-enable` for each allowed
+Set `capture.enabled` and install the add-on chart `gameplane-node-diagnostics`,
+then an administrator calls `POST /servers/{name}:capture-node-enable` for each allowed
 server. The API synchronously audits the host-privilege opt-in before changing
 `spec.capture.nodeDiagnostic`; ordinary edits cannot grant it and clones do not
 inherit it. `:capture-node-disable` revokes it and drains active workers. Direct
 Kubernetes administrators can manage the field through their own audited
 GitOps process. The game Pod receives no capture container or restart.
 
-The chart creates a separate `gameplane-diagnostics` namespace (configurable),
+The add-on creates a separate `gameplane-diagnostics` namespace (configurable),
 explicitly labeled `privileged`. It cannot overlap any managed game namespace,
 the control-plane, agent CA or module namespace, or the operator's deployment
 namespace. Namespace scopes must list explicit names; empty entries and wildcards
@@ -1108,14 +1108,13 @@ covered yet (see the end of this section). The rule covers:
   `--telemetry-endpoint`), which receives the ingest token. The project
   default endpoint was already https.
 
-The chart's bundled audit syslog bridge and bundled telemetry receiver are
-exempt: the chart wires them itself (and sets `GAMEPLANE_AUDIT_WEBHOOK_BUNDLED`
-or `GAMEPLANE_TELEMETRY_BUNDLED`), and they stay in-cluster plain HTTP until
-the links between Gameplane's own components get TLS. A marker only exempts
-the bundled Service's own URL in the API's namespace
+The audit syslog bridge and telemetry receiver add-ons are exempt: while one is
+installed, the API takes its address from the add-on's record, and they stay
+in-cluster plain HTTP until the links between Gameplane's own components get
+TLS. Only the add-on's own Service in the API's namespace counts
 (`gameplane-audit-syslog-bridge.<namespace>.svc`,
-`gameplane-telemetry-receiver.<namespace>.svc`), so it is not an opt-in for
-any other receiver.
+`gameplane-telemetry-receiver.<namespace>.svc`), so a changed record is not an
+opt-in for any other receiver.
 
 The rule is checked twice: by the validator that accepts the setting (the
 dashboard API, the chart render) and by the client that uses it
@@ -1622,7 +1621,7 @@ Secret read. Without the grant, the API omits "used" and the dashboard shows
 
 ## mcp-server (optional)
 
-The optional MCP server (`mcpServer.enabled`, see [`mcp-server/README.md`](https://github.com/GameplanePanel/mcp/blob/master/README.md))
+The optional MCP server (the add-on chart `gameplane-mcp-server`, see [`mcp-server/README.md`](https://github.com/GameplanePanel/mcp/blob/master/README.md))
 is strictly read-only: no tool it exposes can create, update, patch, delete,
 or apply anything. It runs in one of two modes.
 
@@ -1651,10 +1650,10 @@ namespaces, not every namespace in the cluster. Pod logs can still surface
 secrets an application logs at startup or during errors (API keys, connection
 strings, stack traces), and Kubernetes has no mechanism to redact those. Within
 the scoped namespaces this is an accepted tradeoff for an opt-in, admin-only
-install (`mcpServer.enabled` plus whatever gates `kubectl exec` access to the
+install (the add-on chart plus whatever gates `kubectl exec` access to the
 `gameplane-mcp-server` pod). Anyone who can reach a break-glass `serve` session
 can read pods, events and logs in those namespaces. If that is wider than
-acceptable for a cluster, don't enable `mcpServer` there.
+acceptable for a cluster, don't install the add-on there.
 
 ## Secrets
 

@@ -297,33 +297,7 @@ spec:
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanetelemetryreceiverdown
 {{- end }}
 {{- end }}
-{{- $pdb := $r.pdb | default dict }}
-{{- if $pdb.enabled }}
-{{- $minimum := not (kindIs "invalid" $pdb.minAvailable) }}
-{{- $maximum := not (kindIs "invalid" $pdb.maxUnavailable) }}
-{{- if and $minimum $maximum }}
-{{- fail "pdb must set only one of minAvailable or maxUnavailable" }}
-{{- end }}
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: gameplane-telemetry-receiver
-  namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
-spec:
-  {{- if $minimum }}
-  minAvailable: {{ toYaml $pdb.minAvailable }}
-  {{- else if $maximum }}
-  maxUnavailable: {{ toYaml $pdb.maxUnavailable }}
-  {{- else }}
-  maxUnavailable: 1
-  {{- end }}
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: gameplane-telemetry-receiver
-      app.kubernetes.io/instance: {{ .Release.Name }}
-{{- end }}
+{{- include "gameplane-lib.podDisruptionBudget" . }}
 ---
 {{ include "gameplane-lib.presence" (dict "root" . "name" "telemetry-receiver" "data" (dict
      "ingestURL" (printf "http://gameplane-telemetry-receiver.%s.svc:8080/ingest" .Release.Namespace))) }}

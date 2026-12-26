@@ -1284,7 +1284,7 @@ jobs:
       - name: check Grafana dashboards
         run: bash charts/gameplane-monitoring/tests/dashboards.sh
       - name: check MCP server RBAC scope
-        run: bash charts/gameplane/tests/mcp-server-rbac.sh
+        run: bash charts/gameplane-mcp-server/tests/mcp-server-rbac.sh
       - name: check SFTP endpoint renders
         run: bash charts/gameplane-sftp/tests/sftp.sh
       - name: check SFTP offline renders with external Secrets
@@ -1385,6 +1385,12 @@ jobs:
         run: python3 charts/tests/check_addon_dns.py
       - name: SFTP add-on chart renders
         run: python3 charts/tests/check_addon_sftp.py
+      - name: audit syslog bridge add-on chart renders
+        run: python3 charts/tests/check_addon_audit_syslog_bridge.py
+      - name: MCP server add-on chart renders
+        run: python3 charts/tests/check_addon_mcp_server.py
+      - name: node diagnostics add-on chart renders
+        run: python3 charts/tests/check_addon_node_diagnostics.py
       - name: deterministic offline native chart and upgrade renders
         run: python3 charts/tests/check_argocd.py
       - name: gateway isolation and API-disabled chart renders
@@ -2153,8 +2159,8 @@ jobs:
             job_timeout: 90 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: addons
             parallel: 3
-            test_timeout: 30m # one add-on removed and installed again, the panel noticing within 2 minutes; a panel-only release upgraded across the split (spec 058)
-            job_timeout: 60 # Boots a kind cluster, installs the chart and the add-on, runs the bucket's suite.
+            test_timeout: 50m # one add-on removed and installed again, the panel noticing within 2 minutes; a panel-only release upgraded across the split; all seven moved, removed and installed one by one (spec 058)
+            job_timeout: 80 # Boots a kind cluster, installs the chart and the add-on, runs the bucket's suite.
           - bucket: bundled-db
             parallel: 1 # the drills stop database copies and whole workers, one after another
             test_timeout: 100m # failover drills, a replaced certificate authority, backup and restore, two recoveries, a PostgreSQL major version move, a CloudNativePG upgrade and a standalone panel (spec 055)
@@ -2294,7 +2300,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || matrix.bucket == 'addons' && 'gameplane-system,gameplane-games,e2e-addons-split,e2e-addons-plain,e2e-addons-monitoring' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || matrix.bucket == 'addons' && 'gameplane-system,gameplane-games,e2e-addons-split,e2e-addons-plain,e2e-addons-monitoring,e2e-addons-version,gameplane-diagnostics' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"sync"
 
 	"github.com/go-logr/logr"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -48,6 +49,38 @@ func (a AddonReader) SFTPHostKeySecret() string {
 		return sftp.HostKeySecret
 	}
 	return ""
+}
+
+// NodeDiagnostics returns a function that gives the namespace and storage class
+// of the node diagnostics add-on while it is installed. The namespace is checked
+// against the protected ones each time it changes: a refused one is logged once
+// and leaves node captures off.
+func (a AddonReader) NodeDiagnostics(protected []string, log logr.Logger) func() NodeDiagnostics {
+	var mu sync.Mutex
+	var checked string
+	var refused error
+	return func() NodeDiagnostics {
+		if a.Reader == nil {
+			return NodeDiagnostics{}
+		}
+		status := a.Get(addon.NodeDiagnostics)
+		if !status.Usable() || status.Record.Diagnostics == nil {
+			return NodeDiagnostics{}
+		}
+		record := *status.Record.Diagnostics
+		mu.Lock()
+		defer mu.Unlock()
+		if record.Namespace != checked {
+			checked = record.Namespace
+			if refused = ValidateNodeDiagnosticsNamespace(checked, protected); refused != nil {
+				log.Error(refused, "node diagnostics add-on refused, node captures stay off", "namespace", checked)
+			}
+		}
+		if refused != nil {
+			return NodeDiagnostics{}
+		}
+		return NodeDiagnostics{Namespace: record.Namespace, StorageClass: record.StorageClass}
+	}
 }
 
 // notifier sends one event on changes each time an add-on appears, changes or

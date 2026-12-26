@@ -260,7 +260,8 @@ type GameServerReconciler struct {
 	GameWorkloadPolicy          *GameWorkloadPolicy
 	AuxiliaryWorkerPool         *AuxiliaryWorkerPool
 	AgentTokenExpirationSeconds int64
-	DiagnosticsNamespace        string
+	// NodeDiagnostics: see NetworkCaptureReconciler.
+	NodeDiagnostics func() NodeDiagnostics
 
 	// CaptureSidecarImage is the container image for the network capture sidecar
 	// injected when capture is enabled on a GameServer. Set from the
@@ -2801,7 +2802,7 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 	}
 
 	if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] == "restricted" || (gs.Spec.Capture != nil && gs.Spec.Capture.NodeDiagnostic) {
-		gs.Status.Capture.Ready = r.DiagnosticsNamespace != "" && gs.Spec.Capture.NodeDiagnostic && pod.Status.Phase == corev1.PodRunning
+		gs.Status.Capture.Ready = r.nodeDiagnostics().Namespace != "" && gs.Spec.Capture.NodeDiagnostic && pod.Status.Phase == corev1.PodRunning
 		return r.patchCaptureStatus(ctx, gs, base)
 	}
 	if !hasCaptureEphemeralContainer(&pod) {

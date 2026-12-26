@@ -15,8 +15,9 @@ lookup always returns empty. kube-system exists on every cluster.
 {{- /*
 gameplane-lib.install returns, as JSON, what the main install published in its
 install record (ConfigMap gameplane-install): version, gamesNamespaces,
-networkPolicies, apiEnabled, operatorEnabled, standalone, imageRegistry,
-imageTag, podSecurityVersion, clusterID, databaseInstances ("0" without a
+protectedNamespaces (comma-separated, never empty on a live cluster),
+networkPolicies, apiEnabled, operatorEnabled, standalone, captureEnabled,
+imageRegistry, imageTag, podSecurityVersion, clusterID, databaseInstances ("0" without a
 bundled database), databaseBackup, controlPlaneNamespace, the comma-separated
 apiServerCIDRs, kubeletCIDRs and privateCIDRs, ciliumPolicies, and "found".
 Booleans are real booleans. On a live cluster the record is read from the
@@ -26,7 +27,7 @@ release namespace; offline the main.* values stand in for it.
 {{- $main := .Values.main | default dict -}}
 {{- $image := .Values.image | default dict -}}
 {{- $out := dict "found" false -}}
-{{- $texts := list "controlPlaneNamespace" "apiServerCIDRs" "kubeletCIDRs" "privateCIDRs" "ciliumPolicies" -}}
+{{- $texts := list "protectedNamespaces" "controlPlaneNamespace" "apiServerCIDRs" "kubeletCIDRs" "privateCIDRs" "ciliumPolicies" -}}
 {{- if include "gameplane-lib.liveCluster" . -}}
 {{- $record := lookup "v1" "ConfigMap" .Release.Namespace "gameplane-install" -}}
 {{- if $record -}}
@@ -38,6 +39,7 @@ release namespace; offline the main.* values stand in for it.
     "apiEnabled" (eq (get $data "apiEnabled" | default "") "true")
     "operatorEnabled" (eq (get $data "operatorEnabled" | default "") "true")
     "standalone" (eq (get $data "standalone" | default "") "true")
+    "captureEnabled" (eq (get $data "captureEnabled" | default "") "true")
     "imageRegistry" (get $data "imageRegistry" | default "")
     "imageTag" (get $data "imageTag" | default "")
     "podSecurityVersion" (get $data "podSecurityVersion" | default "")
@@ -54,6 +56,7 @@ release namespace; offline the main.* values stand in for it.
     "apiEnabled" (eq (get $main "apiEnabled" | toString) "true")
     "operatorEnabled" (eq (get $main "operatorEnabled" | toString) "true")
     "standalone" (eq (get $main "standalone" | toString) "true")
+    "captureEnabled" (eq (get $main "captureEnabled" | toString) "true")
     "imageRegistry" (get $image "registry" | default "")
     "imageTag" (get $image "tag" | default "")
     "podSecurityVersion" (get $main "podSecurityVersion" | default "" | toString)

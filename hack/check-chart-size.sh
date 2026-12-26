@@ -16,8 +16,8 @@
 set -euo pipefail
 
 EMBED_LIMIT=196608
-# The main chart's budget drops to 166,608 once the add-on parts have left it.
-MAIN_BUDGET=196608
+# 30,000 bytes below the limit (SC-001): room for the main chart to grow.
+MAIN_BUDGET=166608
 ADDON_BUDGET=${EMBED_LIMIT}
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,6 +38,7 @@ cp -R "${charts_dir}" "${out}/src"
 
 failed=0
 found=0
+total=0
 printf '%-36s %10s %10s %10s\n' "chart" "bytes" "budget" "room"
 for chart_file in "${charts_dir}"/*/Chart.yaml; do
   [ -f "${chart_file}" ] || continue
@@ -62,6 +63,7 @@ for chart_file in "${charts_dir}"/*/Chart.yaml; do
   fi
   size=$(wc -c <"${package}" | tr -d '[:space:]')
 
+  total=$((total + size))
   budget=${ADDON_BUDGET}
   if [ "${name}" = "gameplane" ]; then
     budget=${MAIN_BUDGET}
@@ -77,5 +79,16 @@ done
 if [ "${found}" -eq 0 ]; then
   echo "check-chart-size: no chart found in ${charts_dir}" >&2
   exit 2
+fi
+printf '%-36s %10d\n' "total" "${total}"
+# Every add-on the main chart refuses an old setting for must have been measured.
+split="${charts_dir}/gameplane/templates/_split.tpl"
+if [ -f "${split}" ]; then
+  while read -r addon; do
+    if [ ! -d "${out}/pkg/${addon}" ]; then
+      echo "check-chart-size: ${addon} is named in ${split} but has no chart" >&2
+      failed=1
+    fi
+  done < <(awk '/define "gameplane.oldSettings"/{on=1; next} /end -/{on=0} on && NF==2 {print $2}' "${split}" | sort -u)
 fi
 exit "${failed}"
