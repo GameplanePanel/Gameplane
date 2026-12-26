@@ -189,10 +189,12 @@ With your own certificate instead, create the TLS Secret `gameplane-tls` in
 upgrades and while that Pod moves. Games keep running. If the volume is
 node-local, the panel cannot move at all when its node fails.
 
-**PostgreSQL** is the only way to run two or more API Pods. It is marked
-experimental: CI tests PostgreSQL 17, failover, point-in-time recovery and an
-upgrade from an older release. Gameplane does not run the database for you. High availability, backups and failover are
-the job of your PostgreSQL service.
+**PostgreSQL** is the only way to run two or more API Pods. It remains
+experimental. CI exercises PostgreSQL 18, failover, point-in-time recovery
+and [upgrades from published releases](install.md#what-upgrades-are-tested).
+This guide uses an external PostgreSQL service. Arrange high availability,
+backups and failover with that service. For the [bundled database](install.md#bundled-postgresql-database),
+choose a chart that includes CloudNativePG integration before your first install.
 
 Put the whole connection string in a Secret:
 
@@ -308,7 +310,9 @@ cosign verify --key gameplane-cosign.pub \
   "ghcr.io/gameplanepanel/charts/gameplane:$VERSION"
 ```
 
-Read what will be created, then install:
+For a new installation, read what will be created, then install. The
+`fresh` value in the offline render applies only to an empty database.
+For an existing panel use the [upgrade procedure](#upgrades).
 
 ```sh
 helm template gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -382,8 +386,8 @@ send a test alert through it. In Gameplane, add a
 
 ## 7. Protect the data
 
-Gameplane does not back up its own database, and it cannot restore what you did
-not keep. Before the first real server:
+For the SQLite and external PostgreSQL setups in this guide, arrange your
+own database backups. Complete these steps before the first real server.
 
 1. Add a backup destination on other hardware in the dashboard, and give every
    server a schedule. [Homelab step 4](homelab.md#4-set-up-a-backup) lists the
@@ -421,15 +425,22 @@ kind of loss.
 
 1. Read the [changelog](../CHANGELOG.md), above all the entries that start with
    `Breaking:`.
-2. Go one release at a time. CI tests only one jump over several releases, from
-   v0.3.0 to the current code.
-3. Back up the panel database and the servers. Once a new release has changed
-   the database, restoring this backup is the only supported way back.
+2. Go one release at a time. Check the [tested starting versions](install.md#what-upgrades-are-tested)
+   for your database and architecture.
+3. Back up the panel database, access records and servers. Keep your values
+   files and credential backups separate from the data. Verify that you can
+   restore them before upgrading.
 4. Pick a quiet time. **Running game servers restart once**, because each
    release brings a new version of the agent that runs next to every game. Only
    servers with a pinned agent image can keep running.
-5. Download the new `image-digests.yaml`, then run the command from step 5 with
-   the new version and all your values files. The chart updates its CRDs itself.
+5. Download and verify the new `image-digests.yaml`. If your panel still uses
+   the old access model, including v0.6.2 and v0.6.4, follow the
+   [fenced cutover](upgrades/per-server-access.md) through activation and
+   verification. Keep the API at zero during maintenance. For an already
+   activated, running panel use the [routine Helm upgrade](install.md#upgrading).
+   In both cases preserve all values files, including `values-postgres.yaml`
+   and `values-api-ha.yaml` where used, in each Helm operation. The chart's
+   hook updates the CRDs before the operator.
 6. Go through the first six points of the checklist again.
 
 Use `-f` with your files, not `--reuse-values`. That option skips the defaults
@@ -451,8 +462,8 @@ behaves differently from the linked pages:
 
 ## What is not proven yet
 
-- **PostgreSQL** is experimental. CI upgrades one from the previous release to
-  the current code, not every pair of releases.
+- **PostgreSQL** is experimental. CI upgrades external PostgreSQL installations
+  from v0.6.2 and v0.6.4 on amd64. Other starting versions need separate qualification.
 - **How many real games a node can run** has not been measured. The figures in
   [scalability](scalability.md) use simulated games and describe the panel only.
   Test your own mix: [qualify your own tier](sizing.md#qualify-your-own-tier).

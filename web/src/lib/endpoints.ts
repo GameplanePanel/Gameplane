@@ -1,5 +1,5 @@
 import { APIError, api, csrfHeaders, withClusterParam, createRequestClient, Captures, Shares, type ResourceScope } from "@/lib/api";
-import { sessionFetch } from "@/lib/browserSession";
+import { sessionFetch, sessionBody } from "@/lib/browserSession";
 import type { KeyedRegistryProvider } from "@/lib/config";
 import type { paths } from "@/api/types";
 import type {
@@ -388,10 +388,10 @@ export const Audit = {
       signal,
     });
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await sessionBody(res, res.text().catch(() => ""));
       throw new APIError(res.status, text);
     }
-    return res.blob();
+    return sessionBody(res, res.blob());
   },
 };
 
@@ -602,10 +602,10 @@ async function uploadBundle(
     body: file,
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
+    const text = await sessionBody(res, res.text().catch(() => ""));
     throw new APIError(res.status, text);
   }
-  return res.json() as Promise<UploadedModule>;
+  return sessionBody(res, res.json()) as Promise<UploadedModule>;
 }
 
 export const ModuleSources = {
@@ -821,10 +821,10 @@ export const ModuleBuilder = {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await sessionBody(res, res.text().catch(() => ""));
       throw new APIError(res.status, text);
     }
-    return res.blob();
+    return sessionBody(res, res.blob());
   },
 };
 
@@ -911,7 +911,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
         headers: csrfHeaders(),
         body: fd,
       });
-      return (await res.json()) as InstalledMod;
+      return (await sessionBody(res, res.json())) as InstalledMod;
     },
     // Registries the server's game declares, with availability (e.g.
     // CurseForge needs an API key) — drives the provider switch.
@@ -1004,7 +1004,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
       const response = await filesFetch(withNS(`/servers/${name}/mods/ids`, ns));
       const tag = response.headers.get("ETag");
       const version = tag && /^"[^"\s]+"$/.test(tag) ? tag : undefined;
-      return { ids: await response.json() as ModID[], version };
+      return { ids: await sessionBody(response, response.json()) as ModID[], version };
     },
     setModIDs: (name: string, ids: ModID[], ns?: string, version?: string) =>
       api<ModID[]>(withNS(`/servers/${name}/mods/ids`, ns), {
@@ -1036,8 +1036,8 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
         credentials: "include",
         headers: { ...csrfHeaders(), "X-Gameplane-Registration-UID": uid },
       });
-      if (!res.ok) throw new APIError(res.status, await res.text().catch(() => ""));
-      return res.blob();
+      if (!res.ok) throw new APIError(res.status, await sessionBody(res, res.text().catch(() => "")));
+      return sessionBody(res, res.blob());
     },
   };
 
@@ -1159,7 +1159,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
   async function filesFetch(input: string, init: RequestInit = {}): Promise<Response> {
     const res = await request.raw(withCluster(input), { credentials: "include", ...init });
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await sessionBody(res, res.text().catch(() => ""));
       throw new APIError(res.status, text);
     }
     return res;
@@ -1179,7 +1179,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
       const res = await filesFetch(
         withNS(`${filesBase(server)}/read?path=${encodeURIComponent(path)}`, ns),
       );
-      return res.text();
+      return sessionBody(res, res.text());
     },
     write: async (
       server: string,
@@ -1263,7 +1263,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
       if (dest) query.set("dest", dest);
       const res = await filesFetch(withNS(`${filesBase(server)}/archive?${query}`, ns),
         dest ? { method: "POST", headers: csrfHeaders() } : {});
-      if (!dest) return res.blob();
+      if (!dest) return sessionBody(res, res.blob());
     },
     downloadURL: (server: string, path: string, ns?: string) => {
       const query = new URLSearchParams({ path });

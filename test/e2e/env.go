@@ -509,6 +509,7 @@ type APIClient struct {
 	stop               func()
 	retryMutationLimit bool
 	serverUID          string
+	accept             string
 }
 
 // APIClient logs in as username/password against the in-cluster API
@@ -624,9 +625,12 @@ func (c *APIClient) Close() {
 	}
 }
 
-// Do performs an authenticated request. Body, when non-nil, is
-// marshalled as JSON and the Content-Type header is set. CSRF header is
-// attached for mutating methods.
+// gzipBody marks an already encoded module archive. Plain []byte arguments
+// retain their existing JSON encoding.
+type gzipBody []byte
+
+// Do performs an authenticated request. Non-nil bodies use JSON unless
+// marked as gzipBody. Mutations attach the session's CSRF header.
 func (c *APIClient) Do(method, path string, body any) (*http.Response, []byte, error) {
 	return c.DoContext(context.Background(), method, path, body)
 }
@@ -657,7 +661,11 @@ func (c *APIClient) DoContext(ctx context.Context, method, path string, body any
 
 func (c *APIClient) doOnce(ctx context.Context, method, path string, body any) (*http.Response, []byte, error) {
 	var br io.Reader
-	if body != nil {
+	contentType := "application/json"
+	if archive, ok := body.(gzipBody); ok {
+		br = bytes.NewReader(archive)
+		contentType = "application/gzip"
+	} else if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, nil, fmt.Errorf("marshal body: %w", err)
@@ -669,7 +677,10 @@ func (c *APIClient) doOnce(ctx context.Context, method, path string, body any) (
 		return nil, nil, fmt.Errorf("new request: %w", err)
 	}
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.accept != "" {
+		req.Header.Set("Accept", c.accept)
 	}
 	if c.serverUID != "" {
 		req.Header.Set("X-Gameplane-Server-UID", c.serverUID)

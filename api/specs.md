@@ -285,6 +285,28 @@ or `Players online: N / M` for Vintage Story's approved `server-stats`
 action. The latter requires `players.count` and another access check
 after the query. Missing or ambiguous counts fail the request.
 
+### Game status and player lists (Spec 039)
+
+`GET /servers/{name}/status` returns an array of `{id, displayName?, value, unit?}`
+for the dashboard and read-only MCP clients. The API selects each allowed
+`metrics.view` field from the effective template and sends its implementation
+digest through the [UID-bound status route](../agent/specs.md#versioned-gateway-targets).
+Access previews and live reads exclude metrics with protected command
+effects or an invalid or ambiguous `value` extraction rule.
+The [player visibility rules](../specs/039-per-server-access/contracts/permission-catalog.md#player-visibility-and-moderation)
+also apply to readouts. A count needs `players.count` in addition to its
+`metrics.view` field. Recheck both when projecting the result.
+Only the panel can choose the upstream IDs. Missing, duplicate, extra or
+mismatched rows fail the read. A cold monitoring cache returns an empty
+array. Labels and units come from the reviewed template.
+
+Before returning readouts, roster, ban, operator or allowlist data, the API
+rechecks the credential, placement, server UID and permissions. A readout
+must retain the same reviewed selector. Each list, identity, ban detail
+and moderation reference requires permission both before and after the
+upstream request. Losing access to one field leaves other authorized
+fields available.
+
 ### WebSocket bridge
 
 - **`/ws/servers/{name}/console` (GET upgrade)** — RCON to game pod via agent; write-capable

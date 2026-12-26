@@ -23,6 +23,47 @@ func commandCandidate(t *testing.T, spec, cmd map[string]any) PermissionDefiniti
 	return c.Permissions[0]
 }
 
+func TestCommandFlagsMustBeBooleanOnEveryReviewPath(t *testing.T) {
+	cmd := map[string]any{"id": "pause", "command": "mp_pause_match"}
+	spec := map[string]any{
+		"rcon":         map[string]any{"protocol": "source"},
+		"capabilities": map[string]any{"actions": []any{cmd}},
+		"serverAccess": map[string]any{"permissions": []any{
+			map[string]any{"id": "pause", "action": "actions.run", "selector": map[string]any{"actionId": "pause"}},
+		}},
+	}
+	selector := Selector{ActionID: "pause"}
+	for _, flag := range []string{"confirm", "danger"} {
+		for _, value := range []any{nil, "true", int64(1), []any{"private"}, map[string]any{"unexpected": "private"}} {
+			cmd[flag] = value
+			if c, err := TemplateCandidate("verified", spec, "image", "/data"); err == nil ||
+				len(c.Permissions) != 1 || c.Permissions[0].Meaning != nil {
+				t.Fatalf("review accepted %s of type %T", flag, value)
+			}
+			if digest, err := BundledDefinition(spec, "image", "/data", "actions.run", selector); err == nil || digest != "" {
+				t.Fatalf("bundled selector accepted %s of type %T", flag, value)
+			}
+			if ClassifyNamedCommand(spec, cmd).Supported {
+				t.Fatalf("dispatch accepted %s of type %T", flag, value)
+			}
+		}
+		var reviewed, bundled string
+		for _, enabled := range []bool{true, false} {
+			cmd[flag] = enabled
+			p := commandCandidate(t, spec, cmd)
+			if _, exposed := p.Meaning["confirm"]; exposed || p.Meaning["danger"] != cmd["danger"] || !ClassifyNamedCommand(spec, cmd).Supported {
+				t.Fatalf("unexpected preview or dispatch for %s=%v", flag, enabled)
+			}
+			digest, err := BundledDefinition(spec, "image", "/data", "actions.run", selector)
+			if err != nil || digest == "" || digest == bundled || p.Definition == "" || p.Definition == reviewed {
+				t.Fatalf("review failed to bind %s=%v on both paths: %v", flag, enabled, err)
+			}
+			reviewed, bundled = p.Definition, digest
+		}
+		delete(cmd, flag)
+	}
+}
+
 func TestCommandReviewAndDispatchAgree(t *testing.T) {
 	for _, tc := range []struct {
 		command, effect string

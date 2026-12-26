@@ -170,7 +170,7 @@ func TestFleetVerificationReportsFailuresOnlyForVisibleScopes(t *testing.T) {
 			}
 			home := fleetTestClient(rows...)
 			var calls int
-			home.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("*", "gameservers", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			home.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("*", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
 				calls++
 				if calls == 2 && tc.fail {
 					return true, nil, errors.New(secret)

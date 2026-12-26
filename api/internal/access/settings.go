@@ -22,32 +22,52 @@ func (s Server) SettingsFields(action string) []string {
 	if s.Target.Template == "" {
 		return nil
 	}
-	fields, _, _ := unstructured.NestedSlice(s.templateSpec, "configSchema")
-	var out []string
+	fields := s.configSchemaRows()
+	eligible := make(map[string]bool, len(fields))
 	for _, raw := range fields {
 		v, _ := raw.(map[string]any)
 		id, _ := v["name"].(string)
-		if id == "" || s.configField(section, id) == nil {
+		if id == "" {
 			continue
 		}
-		out = append(out, id)
+		// A file row also makes an environment row with the same name
+		// ambiguous. Keep rejected names in the set regardless of order.
+		_, duplicate := eligible[id]
+		eligible[id] = !duplicate && configTarget(section, v)
+	}
+	var out []string
+	for id, ok := range eligible {
+		if ok {
+			out = append(out, id)
+		}
 	}
 	slices.Sort(out)
 	return out
 }
 
+// The schema belongs to the immutable template snapshot. Its rows are
+// read-only and must stay private to the access package.
+func (s Server) configSchemaRows() []any {
+	raw, _, _ := unstructured.NestedFieldNoCopy(s.templateSpec, "configSchema")
+	fields, _ := raw.([]any)
+	return fields
+}
+
+func configTarget(section string, field map[string]any) bool {
+	return section != "environment" || field["target"] != "file"
+}
+
 func (s Server) configField(section, id string) map[string]any {
-	fields, _, _ := unstructured.NestedSlice(s.templateSpec, "configSchema")
+	if id == "" {
+		return nil
+	}
 	var field map[string]any
-	for _, raw := range fields {
+	for _, raw := range s.configSchemaRows() {
 		v, _ := raw.(map[string]any)
 		if v["name"] != id {
 			continue
 		}
-		if field != nil {
-			return nil
-		}
-		if section == "environment" && v["target"] == "file" {
+		if field != nil || !configTarget(section, v) {
 			return nil
 		}
 		field = v
@@ -59,19 +79,27 @@ func (s Server) configField(section, id string) map[string]any {
 // control. Defaults and other schema fields stay private.
 func (s Server) ConfigInput(section, id string) (kind, label string, choices []string) {
 	field := s.configField(section, id)
+	if field == nil {
+		return "", "", nil
+	}
 	label, _ = field["displayName"].(string)
-	if field != nil && s.SecretSetting(id) {
+	if s.passwordSetting(id) {
 		return "password", label, nil
 	}
 	kind, _ = field["type"].(string)
+	// NestedStringSlice materializes a separate slice for the caller.
 	choices, _, _ = unstructured.NestedStringSlice(field, "enum")
 	return kind, label, choices
 }
 
 // SecretSetting identifies write-only module keys for redacted projections.
 func (s Server) SecretSetting(id string) bool {
+	return s.configField("game", id) == nil || s.passwordSetting(id)
+}
+
+func (s Server) passwordSetting(id string) bool {
 	_, keys, valid := sa.TemplatePasswords(s.templateSpec)
-	return !valid || keys[id] || s.configField("game", id) == nil
+	return !valid || keys[id]
 }
 
 // WithSettingResources validates a mixed update against the proposed memory

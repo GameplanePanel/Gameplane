@@ -5,7 +5,7 @@
 // poll) and to feed the notifications panel.
 
 import type { QueryFilters } from "@tanstack/react-query";
-import { sessionChanged } from "./browserSession";
+import { watchSession } from "./browserSession";
 
 export interface GameplaneEvent {
   // CRD path segment: "servers" | "templates" | "backups" | "schedules" | "restores"
@@ -32,6 +32,7 @@ export function openEventStream(opts: EventStreamOptions): () => void {
   // dashboard's refetchInterval pollers keep data fresh as a fallback.
   if (typeof EventSource === "undefined") return () => {};
 
+  const changed = watchSession();
   let es: EventSource | null = null;
   let closed = false;
   // A tab opened in the background never gets a visibilitychange to tell
@@ -42,12 +43,14 @@ export function openEventStream(opts: EventStreamOptions): () => void {
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   function connect() {
-    if (closed || hidden || sessionChanged()) return;
-    es = new EventSource("/events", { withCredentials: true });
-    es.onmessage = (e) => {
+    if (closed || hidden || es || changed()) return;
+    const source = new EventSource("/events", { withCredentials: true });
+    es = source;
+    source.onmessage = (e) => {
+      if (es !== source) return;
       // EventSource can reconnect on its own with a replacement cookie.
-      if (closed || hidden || sessionChanged()) {
-        es?.close();
+      if (closed || hidden || changed()) {
+        source.close();
         return;
       }
       try {
@@ -56,12 +59,18 @@ export function openEventStream(opts: EventStreamOptions): () => void {
         // Ignore malformed frames rather than tearing down the stream.
       }
     };
-    es.onerror = () => {
+    source.onerror = () => {
+      if (closed || hidden || es !== source) return;
+      if (changed()) {
+        source.close();
+        return;
+      }
       opts.onError?.();
       // EventSource auto-retries while open; if the browser closed it,
       // re-open after a short backoff.
-      if (!closed && !hidden && es && es.readyState === EventSource.CLOSED) {
-        es.close();
+      if (source.readyState === EventSource.CLOSED) {
+        source.close();
+        es = null;
         retry = setTimeout(connect, 3000);
       }
     };
@@ -76,7 +85,7 @@ export function openEventStream(opts: EventStreamOptions): () => void {
       es = null;
     } else {
       hidden = false;
-      if (!closed && !es) {
+      if (!closed && !es && !changed()) {
         connect();
         opts.onReconnect?.();
       }

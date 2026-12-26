@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import { FakeXHR } from "@/test/fakeXHR";
 import { APIError, backupDownloadURL, confirmRestore, uploadRestore } from "./api";
+import { bindBrowserSession } from "./browserSession";
 
 describe("backupDownloadURL", () => {
   it("builds a plain link for the local cluster", () => {
@@ -43,6 +44,26 @@ describe("uploadRestore", () => {
     xhr.finish(202, JSON.stringify({ restore: "restore-up-1", restoreUid: "restore-uid" }));
     await expect(done).resolves.toEqual({ restore: "restore-up-1", restoreUid: "restore-uid" });
     expect(progress).toEqual([[2, 4]]);
+  });
+
+  it("does not pass progress or the completed restore to the next session", async () => {
+    bindBrowserSession();
+    try {
+      const progress = vi.fn();
+      const done = uploadRestore("local", "games", "alpha", file, { format: "zip" }, progress);
+      const xhr = FakeXHR.instances[0];
+      xhr.progress(1, 4);
+      document.cookie = "gameplane_csrf=other-session; Path=/";
+      bindBrowserSession();
+      xhr.progress(3, 4);
+      xhr.finish(202, JSON.stringify({ restore: "private-restore", restoreUid: "prior-session" }));
+      await expect(done).rejects.toMatchObject({ name: "AbortError" });
+      expect(progress).toHaveBeenCalledTimes(1);
+      expect(progress).toHaveBeenCalledWith(1, 4);
+    } finally {
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("omits the template for a Gameplane archive and works without a progress callback", async () => {

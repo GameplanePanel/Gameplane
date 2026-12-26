@@ -270,13 +270,13 @@ func validateLocalPermission(root *yaml.Node, p localPermission) error {
 		if n == nil {
 			return fmt.Errorf("named action %q is missing or ambiguous", s.ActionID)
 		}
-		return checkCanonicalCommand(n, true)
+		return checkCanonicalCommand(n)
 	case p.Action == "metrics.view":
 		n := templateEntry(root, "spec.capabilities.status.metrics", "id", s.Field)
 		if n == nil {
 			return fmt.Errorf("metric %q is missing or ambiguous", s.Field)
 		}
-		return checkCanonicalCommand(n, false)
+		return checkStatusQuery(root, n)
 	case strings.HasPrefix(p.Action, "settings.game.") || strings.HasPrefix(p.Action, "settings.environment."):
 		field := templateEntry(root, "spec.configSchema", "name", s.Field)
 		if field == nil {
@@ -319,7 +319,16 @@ func templateEntry(root *yaml.Node, collection, key, value string) *yaml.Node {
 
 // Reject known canonical effects in a named-only proposal. Passing this
 // authoring check never classifies or approves an unfamiliar command.
-func checkCanonicalCommand(n *yaml.Node, named bool) error {
+func checkCanonicalCommand(n *yaml.Node) error {
+	for _, key := range []string{"confirm", "danger"} {
+		if flag := common.FindNode(n, key); flag != nil {
+			var value bool
+			if flag.Kind != yaml.ScalarNode || flag.ShortTag() != "!!bool" || flag.Decode(&value) != nil {
+				return fmt.Errorf("selected action %s must be a boolean", key)
+			}
+		}
+	}
+	named := true
 	var commands []string
 	if one := common.FindNode(n, "command"); one != nil {
 		commands = append(commands, one.Value)
@@ -339,4 +348,40 @@ func checkCanonicalCommand(n *yaml.Node, named bool) error {
 		}
 	}
 	return nil
+}
+
+// A performance opt-in can cause all readouts to run independently of a
+// permission declaration, so authoring checks cover unselected rows too.
+func validateStatusQueries(root *yaml.Node) []Finding {
+	metrics := common.FindNode(root, "spec.capabilities.status.metrics")
+	if metrics == nil || metrics.Kind != yaml.SequenceNode {
+		return nil
+	}
+	var findings []Finding
+	for i, row := range metrics.Content {
+		if err := checkStatusQuery(root, row); err != nil {
+			field := fmt.Sprintf("spec.capabilities.status.metrics[%d].command", i)
+			findings = append(findings, Finding{
+				Level: SeverityError, RuleID: RuleTemplateSchemaViolation, File: "template.yaml",
+				Line: row.Line, Column: row.Column, Field: field, Message: err.Error(),
+				Remediation: "Use a read-only status query without player names or protected fields.",
+			})
+		}
+	}
+	return findings
+}
+
+func checkStatusQuery(root, row *yaml.Node) error {
+	var m serveraccess.StatusMetric
+	if err := row.Decode(&m); err != nil || common.FindNode(row, "commands") != nil {
+		return fmt.Errorf("expected one read-only status command")
+	}
+	value := func(path string) string {
+		var s string
+		if n := common.FindNode(root, path); n != nil {
+			_ = n.Decode(&s)
+		}
+		return s
+	}
+	return m.ValidateQuery(value("spec.game"), value("spec.rcon.protocol"))
 }

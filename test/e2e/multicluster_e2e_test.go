@@ -209,6 +209,9 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
+	// The cluster and role fixtures share one per-IP mutation budget across
+	// accounts. Honor the limiter's Retry-After before asserting each result.
+	admin.retryMutationLimit = true
 
 	// --- Register cluster B as a remote target ------------------------------
 	kubeconfig := podReachableKubeconfig(t, clusterBName)
@@ -284,6 +287,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	// Log in with both grants in place. An existing session would pick up
 	// the bindings on its next request.
 	operatorClient := envInstance.cleanupAPIClient(t, opUsername, opPassword)
+	operatorClient.retryMutationLimit = true
 
 	// A primary administrator can inspect the remote template catalog at cutover.
 	checkedWorkloadRequest(t, admin, http.MethodGet, "/templates?cluster="+clusterID, nil, http.StatusOK)
@@ -397,6 +401,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 		}
 	})
 	viewer := envInstance.APIClient(t, viewerName, viewerPW)
+	viewer.retryMutationLimit = true
 	defer viewer.Close()
 
 	// Establish that the local viewer session can read its home collection.
@@ -613,6 +618,7 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 	})
 	assignE2EWorkloadRole(t, admin, remoteID, role, clusterID, ns)
 	remoteWriter := envInstance.APIClient(t, remoteName, remotePW)
+	remoteWriter.retryMutationLimit = true
 	defer remoteWriter.Close()
 
 	// Sanity: without a selector the request targets the home cluster, where
