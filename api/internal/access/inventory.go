@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -191,6 +192,16 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 		return nil, readErr
 	}
 	servers := make([]Server, len(refs))
+	// Give the live credential, SQL policy and scope checks time to finish
+	// even when pinned ConfigMaps are slow. Only template evidence uses
+	// this shorter deadline. The parent still controls all authorization.
+	evidence := ctx
+	if deadline, ok := ctx.Deadline(); ok && scan.maxPages > 0 {
+		var cancel context.CancelFunc
+		reserve := min(time.Second, time.Until(deadline)/4)
+		evidence, cancel = context.WithDeadline(ctx, deadline.Add(-reserve))
+		defer cancel()
+	}
 	var catalog pageTemplates
 	proofs := kube.NewAccessTemplatePage(k, rt.OperatorNamespace, id.RegistrationUID)
 	var group sync.WaitGroup
@@ -220,7 +231,16 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 				if obj == nil || obj.GetNamespace() != id.Namespace || obj.GetUID() != row.uid || obj.GetDeletionTimestamp() != nil {
 					continue
 				}
-				servers[i] = resolveWithTemplate(ctx, k, id, obj, catalog.template(ctx, k, obj), proofs)
+				tmpl, err := catalog.template(evidence, k, obj)
+				server, complete := resolveWithTemplate(evidence, k, id, obj, tmpl, proofs)
+				servers[i] = server
+				if err != nil || !complete {
+					failure.Do(func() {
+						if readErr == nil {
+							readErr = errInventoryRead
+						}
+					})
+				}
 			}
 		})
 	}
@@ -233,16 +253,15 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 // evaluated for each object independently.
 type pageTemplates struct {
 	mu    sync.Mutex
-	loads map[string]func() *unstructured.Unstructured
+	loads map[string]func() (*unstructured.Unstructured, error)
 }
 
-func (c *pageTemplates) template(ctx context.Context, k *kube.Client, obj *unstructured.Unstructured) *unstructured.Unstructured {
-	load := func() *unstructured.Unstructured {
-		tmpl, err := k.EffectiveGameTemplate(ctx, obj)
-		if err != nil {
-			return nil
+func (c *pageTemplates) template(ctx context.Context, k *kube.Client, obj *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	load := func() (*unstructured.Unstructured, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		return tmpl
+		return k.EffectiveGameTemplate(ctx, obj)
 	}
 	_, pinned, err := unstructured.NestedString(obj.Object, "metadata", "annotations", kube.EffectiveTemplateRevisionAnnotation)
 	if pinned || err != nil {
@@ -250,14 +269,14 @@ func (c *pageTemplates) template(ctx context.Context, k *kube.Client, obj *unstr
 	}
 	name, _, err := unstructured.NestedString(obj.Object, "spec", "templateRef", "name")
 	if name == "" || err != nil {
-		return nil
+		return nil, err
 	}
 	c.mu.Lock()
 	if c.loads == nil {
-		c.loads = make(map[string]func() *unstructured.Unstructured)
+		c.loads = make(map[string]func() (*unstructured.Unstructured, error))
 	}
 	if c.loads[name] == nil {
-		c.loads[name] = sync.OnceValue(load)
+		c.loads[name] = sync.OnceValues(load)
 	}
 	lookup := c.loads[name]
 	c.mu.Unlock()
