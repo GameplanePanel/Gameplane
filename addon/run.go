@@ -138,7 +138,7 @@ func DecodeRequest(n Name, data string) (RunRequest, map[string]any, error) {
 			return req, nil, fmt.Errorf("%w: an upgrade keeps its settings and takes none", ErrBadRequest)
 		}
 		if _, ok := forms[n]; !ok {
-			return req, nil, fmt.Errorf("%w: %q", ErrUnknownName, n)
+			return req, nil, fmt.Errorf("%w: %w: %q", ErrBadRequest, ErrUnknownName, n)
 		}
 		return req, nil, nil
 	default:
