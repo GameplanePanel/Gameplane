@@ -192,7 +192,7 @@ func (s Snapshot) CanCopySetting(ctx context.Context, srv Server, action, field 
 		return false
 	}
 	for _, b := range s.blocks {
-		if (b.action != "settings.game.view" && b.action != "settings.environment.view") || (b.role != "" && !s.roles[b.role]) {
+		if (b.action != "settings.game.view" && b.action != "settings.environment.view") || (b.role != "" && !s.blockRole(b.role)) {
 			continue
 		}
 		if len(b.selectors) == 0 {

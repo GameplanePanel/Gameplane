@@ -50,28 +50,45 @@ func (s *Snapshot) readTemplate(ctx context.Context, q db.Reader) error {
 	if err != nil {
 		return err
 	}
-	rows, err := q.QueryContext(ctx, `SELECT base_id,permission_id,source FROM access_template_contributions WHERE template_identity=?
-		UNION ALL SELECT role_id,permission_id,'template-role' FROM access_template_role_permissions WHERE template_identity=?
-		ORDER BY 1,2,3`, s.Target.Template, s.Target.Template)
+	var links []contribution
+	err = readTemplateLinks(ctx, q, []any{s.Target.Template}, func(_ string, link contribution) {
+		if s.roles[link.role] {
+			links = append(links, link)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	s.applyTemplate(permissions, links)
+	return nil
+}
+
+func readTemplateLinks(ctx context.Context, q db.Reader, identities []any, add func(string, contribution)) error {
+	in := targetParameters(len(identities))
+	rows, err := q.QueryContext(ctx, `SELECT template_identity,base_id,permission_id,source FROM access_template_contributions WHERE template_identity IN (`+in+`)
+		UNION ALL SELECT template_identity,role_id,permission_id,'template-role' FROM access_template_role_permissions WHERE template_identity IN (`+in+`)
+		ORDER BY 1,2,3,4`, append(identities, identities...)...)
 	if err != nil {
 		return fmt.Errorf("read template contributions: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var links []contribution
 	for rows.Next() {
+		var identity string
 		var link contribution
-		if err := rows.Scan(&link.role, &link.permission, &link.source); err != nil {
+		if err := rows.Scan(&identity, &link.role, &link.permission, &link.source); err != nil {
 			return fmt.Errorf("scan template contribution: %w", err)
 		}
-		if s.roles[link.role] {
-			links = append(links, link)
-		}
+		add(identity, link)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate template contributions: %w", err)
 	}
-	s.applyTemplate(permissions, links)
 	return nil
+}
+
+type approvalRow struct {
+	id, definition, raw string
+	epoch               int64
 }
 
 func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[string]approved, error) {
@@ -93,37 +110,46 @@ func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[st
 	defer func() { _ = rows.Close() }()
 	current := map[string]approved{}
 	for rows.Next() {
-		var id, raw string
-		var p approved
-		var epoch int64
+		var row approvalRow
 		var reviewed string
-		if err := rows.Scan(&id, &p.definition, &raw, &epoch, &reviewed); err != nil {
+		if err := rows.Scan(&row.id, &row.definition, &row.raw, &row.epoch, &reviewed); err != nil {
 			return nil, fmt.Errorf("scan permission approval: %w", err)
 		}
-		if t.Unverified[id] {
-			continue
+		if err := s.checkApproval(current, row, reviewed, review); err != nil {
+			return nil, err
 		}
-		if p.definition == "" || t.Definitions[id] != p.definition || t.Departures[id] != reviewed {
-			s.Mismatches = append(s.Mismatches, Suspension{Permission: id, Epoch: epoch})
-			continue
-		}
-		p.grant, err = db.DecodePublishedGrant(sa.PermissionReference{Template: t.Template, ID: id, Definition: p.definition}, raw)
-		if err != nil {
-			return nil, fmt.Errorf("decode approved permission: %w", err)
-		}
-		if perm, found := review.Permissions[id]; found {
-			if perm.Definition != p.definition || perm.Epoch != epoch ||
-				perm.Grant.Action != p.grant.Action || !slices.Equal(perm.Grant.Selectors, p.grant.Selectors) {
-				return nil, fmt.Errorf("permission %q differs from its template review", id)
-			}
-			p.predecessors = review.predecessors[id]
-		}
-		current[id] = p
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate approved permissions: %w", err)
 	}
 	return current, nil
+}
+
+// Both point reads and inventory compare the live effective meaning and
+// departure against the reviewed epoch before interpreting a published grant.
+func (s *Snapshot) checkApproval(current map[string]approved, row approvalRow, reviewed string, review Publication) error {
+	t, id := s.Target, row.id
+	if t.Unverified[id] {
+		return nil
+	}
+	if row.definition == "" || t.Definitions[id] != row.definition || t.Departures[id] != reviewed {
+		s.Mismatches = append(s.Mismatches, Suspension{Permission: id, Epoch: row.epoch})
+		return nil
+	}
+	g, err := db.DecodePublishedGrant(sa.PermissionReference{Template: t.Template, ID: id, Definition: row.definition}, row.raw)
+	if err != nil {
+		return fmt.Errorf("decode approved permission: %w", err)
+	}
+	p := approved{grant: g, definition: row.definition}
+	if perm, found := review.Permissions[id]; found {
+		if perm.Definition != p.definition || perm.Epoch != row.epoch ||
+			perm.Grant.Action != p.grant.Action || !slices.Equal(perm.Grant.Selectors, p.grant.Selectors) {
+			return fmt.Errorf("permission %q differs from its template review", id)
+		}
+		p.predecessors = review.predecessors[id]
+	}
+	current[id] = p
+	return nil
 }
 
 // qualifiedGrant intersects a stored grant with the reviewed declaration on

@@ -212,10 +212,10 @@ func (g Grant) Covers(want Selector) bool {
 // template-qualified selectors. Credential selectors expose presence only.
 var ordinaryFields = map[string][]string{
 	"general":    {"description"},
-	"version":    {"version"},
+	"version":    {"version", "templateRollout"},
 	"resources":  {"requests.cpu", "requests.memory", "limits.cpu", "limits.memory", "storage.size", "storage.storageClassName"},
-	"networking": {"hostname", "expose", "portOverrides", "sourceRanges", "addressPool", "address", "dns.publish", "dns.publicMappings", "tunnel.enabled", "tunnel.provider", "tunnel.credentials", "tunnel.frp.serverAddr", "tunnel.frp.serverPort", "tunnel.frp.remotePorts", "tunnel.tailscale.hostname", "tunnel.tailscale.tags", "tunnel.playit.tunnelName"},
-	"lifecycle":  {"suspend", "stopGracePeriodSeconds", "idle.enabled", "idle.afterMinutes", "idle.wakeOnConnect", "idle.wakeWindows"},
+	"networking": {"hostname", "expose", "portOverrides", "sourceRanges", "addressPool", "address", "loadBalancerClass", "dns.publish", "dns.publicMappings", "tunnel.enabled", "tunnel.provider", "tunnel.credentials", "tunnel.frp.serverAddr", "tunnel.frp.caCertificate", "tunnel.frp.serverPort", "tunnel.frp.remotePorts", "tunnel.tailscale.hostname", "tunnel.tailscale.tags", "tunnel.playit.tunnelName"},
+	"lifecycle":  {"suspend", "stopGracePeriodSeconds", "terminationGracePeriodSeconds", "idle.enabled", "idle.afterMinutes", "idle.wakeOnConnect", "idle.wakeWindows"},
 	"placement":  {"nodeSelector", "affinity", "tolerations"},
 	"security":   {"runAsUser", "runAsGroup", "fsGroup", "volumeOwnershipCheck"},
 }

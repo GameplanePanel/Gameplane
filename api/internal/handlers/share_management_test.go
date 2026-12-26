@@ -11,6 +11,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -122,10 +123,9 @@ func TestShareManagementRechecksPersonalAccess(t *testing.T) {
 			case "revoked-in-write":
 				// Revoke the exact browser session inside each attempted SQL
 				// mutation. Rollback must restore both it and the original link.
-				f.exec(t, `CREATE TRIGGER revoke_on_share_create AFTER INSERT ON share_links
-					BEGIN DELETE FROM sessions WHERE user_id = NEW.created_by; END`)
-				f.exec(t, `CREATE TRIGGER revoke_on_share_edit AFTER UPDATE OF can_start, revoked_at ON share_links
-					BEGIN DELETE FROM sessions WHERE user_id = NEW.created_by; END`)
+				for _, event := range []string{"INSERT", "UPDATE OF can_start, revoked_at"} {
+					dbtest.AfterWrite(t.Context(), t, f.store, event, "share_links", "", "DELETE FROM sessions WHERE user_id = NEW.created_by")
+				}
 				// A read does not fire a write trigger.
 				read = http.StatusOK
 			}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -68,7 +67,7 @@ func (c *Client) verifiedHistoryPage(ctx context.Context, gs *unstructured.Unstr
 	if c == nil || c.Typed == nil {
 		return nil
 	}
-	cm, err := c.Typed.CoreV1().ConfigMaps(gs.GetNamespace()).Get(ctx, name, metav1.GetOptions{})
+	cm, err := c.getAccessRecord(ctx, gs.GetNamespace(), name)
 	if err != nil || !immutableServerRecord(cm, gs, name) {
 		return nil
 	}

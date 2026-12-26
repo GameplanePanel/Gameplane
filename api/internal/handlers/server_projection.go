@@ -120,7 +120,7 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 					continue
 				}
 			}
-			if section == "version" {
+			if section == "version" && id == "version" {
 				if id, valid := access.SelectedVersion(original); valid {
 					_ = setServerVersion(obj, id)
 				}
@@ -186,9 +186,13 @@ func detailActions(r *http.Request, b access.Binding) []string {
 	// Version changes depend on the proposed value. Expose only the
 	// editor hint here and let each choice go through the preview.
 	delete(permitted, "settings.version.edit")
-	if isPanelSession(ctx) && permitted["settings.version.view"] && len(b.Server.VersionChoices()) > 0 &&
-		describeSetting(r, b, "version", "version", false).Editable {
-		permitted["settings.version.edit"] = true
+	if isPanelSession(ctx) && permitted["settings.version.view"] {
+		for _, field := range b.Server.SettingsFields("settings.version.edit") {
+			if describeSetting(r, b, "version", field, false).Editable {
+				permitted["settings.version.edit"] = true
+				break
+			}
+		}
 	}
 	for _, metric := range b.Server.MetricIDs() {
 		check("metrics.view", sa.Selector{Field: metric}, access.Projection("metrics.view"))
@@ -227,8 +231,8 @@ func fieldPath(section, id string) []string {
 			return []string{"metadata", "annotations", "gameplane.local/description"}
 		}
 	case "version":
-		if id == "version" {
-			return []string{"spec", "version"}
+		if id == "version" || id == "templateRollout" {
+			return []string{"spec", id}
 		}
 	case "game", "environment":
 		return []string{"spec", "config", id}

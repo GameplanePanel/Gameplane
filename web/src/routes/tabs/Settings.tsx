@@ -13,6 +13,7 @@ import { settingsConfigErrors } from "@/lib/jvmStartup";
 
 import { GeneralSection } from "./settings/General";
 import { VersionSection } from "./settings/Version";
+import { TemplateRolloutEditor } from "./settings/TemplateRolloutEditor";
 import { resolveCustomVersion, selectedVersion } from "@/lib/customVersion";
 import { GameConfigSection } from "./settings/GameConfig";
 import { ResourcesSection } from "./settings/Resources";
@@ -310,7 +311,10 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
     if (savedAt) setSavedAt(null);
   };
 
-  const sections = visibleSections(access, { draft, template, raw });
+  const sections = visibleSections(access, {
+    draft, template, raw,
+    projectedVersion: !source.isPending && (!!controls.rolloutControl || (!raw && !!controls.catalogControl)),
+  });
   const section = sections.find(({key}) => key === selected)?.key ?? "general";
   const typed = !raw ? sectionActions[section] : undefined;
   const readOnlyConfig = section === "security" && controls.securityFields.length === 0;
@@ -353,8 +357,21 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
           {typed && <FieldEditor key={typed} section={typed} target={resourceTarget} draft={drafts[typed]}
             changeDraft={(next) => changeDraft(typed, next)} />}
           {section === "general"    && <GeneralSection canOverrideImage={access.canOverrideImage} draft={draft} onChange={onChangeDraft} template={template} />}
-          {section === "version" && raw && <VersionSection disabled={!controls.canEditVersion}
-            canOverrideImage={access.canOverrideImage} draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} />}
+          {section === "version" && raw && <div className="space-y-6">
+            {!controls.catalogControl && !controls.rolloutControl && (controls.loadingVersion
+              ? <p role="status">{intl.formatMessage({ id: "web.routes.tabs.settings.loading", defaultMessage: "Loading…", description: "Settings tab: loading text shown while the settings are fetched or a settings section is still loading" })}</p>
+              : <p role="alert">{intl.formatMessage({ id: "web.routes.tabs.settings.scoped.denied", defaultMessage: "This change is unavailable for the selected server.", description: "A server field or the operation required by the proposed value is unavailable." })}</p>)}
+            {controls.catalogControl && <VersionSection disabled={!controls.canEditVersion}
+              canOverrideImage={access.canOverrideImage} draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} />}
+            {controls.rolloutControl && <TemplateRolloutEditor value={draft.spec.templateRollout}
+              desired={controls.rolloutControl.desiredTemplateRevision} disabled={!controls.rolloutControl.editable}
+              onChange={value => {
+                const spec = {...draft.spec};
+                if (value) spec.templateRollout = value;
+                else delete spec.templateRollout;
+                onChangeDraft({...draft, spec});
+              }} />}
+          </div>}
           {section === "config" && raw && <GameConfigSection draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} storedConfig={baseline?.spec.config} locked={controls.locked} removalOnly={controls.removalOnly} onValidityChange={validityCallbacks.config} />}
           {section === "resources"  && <ResourcesSection  draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "networking" && <NetworkingSection draft={draft} onChange={onChangeDraft} template={template}

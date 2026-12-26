@@ -11,7 +11,9 @@ import type { GameTemplate, ModpackInstallBody, ModpackView, RegistryProject, Re
 
 import { APIError } from "@/lib/api";
 import { errorTextIntl } from "@/lib/errors";
-import { activeVersion } from "@/lib/capabilities";
+import { resolveGameVersion } from "@/lib/capabilities";
+import { versionChoice } from "@/lib/customVersion";
+import { gameVersionControl, useTypedSettings } from "./settings/useTypedSettings";
 import { RegistryBrowser, RegistryIcon, registryDownloads, providerLabel } from "@/components/registry-browser";
 import { ModpackActiveCard } from "@/components/modpack-active-card";
 import { ModpackMissingFiles } from "@/components/modpack-missing-files";
@@ -113,20 +115,15 @@ export function ModpacksTab({
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   // All loaders toggle for the browser; off by default.
-  const mayReadVersion = hasServerAction(access, "settings.version.view");
-  const maySwitchVersion = mayReadVersion && hasServerAction(access, "settings.version.edit");
+  const version = useTypedSettings(resourceTarget, "version", hasEnvMode &&
+    (canView || canBrowse) && hasServerAction(access, "settings.version.view"));
+  const control = gameVersionControl(version.data);
+  const maySwitchVersion = control?.editable === true && hasServerAction(access, "settings.version.edit");
   const [showAll, setAllLoaders] = useState(false);
   const allLoaders = maySwitchVersion && showAll;
 
   const modpackKey = resourceKey(resourceTarget, "modpack", name, ns);
   const serverKey = resourceKey(resourceTarget, "server", name, ns);
-
-  // Same key ServerDetail uses, so the Minecraft version and loader come from cache.
-  const { data: server } = useQuery({
-    queryKey: serverKey,
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.get(name, ns),
-    enabled: canView || canBrowse,
-  });
 
   const viewQuery = useQuery({
     queryKey: modpackKey,
@@ -144,10 +141,11 @@ export function ModpacksTab({
   const canInstallDeps = hasDepsMode && verified && canView && canBrowse && !viewError &&
     hasServerAction(access, "content.installUrl");
 
-  const gv = mayReadVersion ? activeVersion(tmpl, server) : undefined;
+  const gv = control && resolveGameVersion(control.versionChoices, versionChoice(String(version.data?.fields.version ?? "")));
   const loaderLabel = gv?.loader ? gv.loader.charAt(0).toUpperCase() + gv.loader.slice(1) : "";
-  const mcVersionLabel = gv?.gameVersion
-    ? intl.formatMessage({ id: "web.routes.tabs.modpacks.minecraft_version", defaultMessage: "Minecraft {version}", description: "Modpacks: label for the server's Minecraft version in the active modpack card; {version} is the version number" }, { version: gv.gameVersion })
+  const gameVersion = gv && (gv.gameVersion ?? tmpl?.spec.versions?.find(entry => entry.id === gv.id)?.gameVersion);
+  const mcVersionLabel = gameVersion
+    ? intl.formatMessage({ id: "web.routes.tabs.modpacks.minecraft_version", defaultMessage: "Minecraft {version}", description: "Modpacks: label for the server's Minecraft version in the active modpack card; {version} is the version number" }, { version: gameVersion })
     : "";
   const mcLabel = [mcVersionLabel, loaderLabel].filter(Boolean).join(" · ");
   const currentVersionId = gv?.id;
@@ -162,6 +160,7 @@ export function ModpacksTab({
       void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "modpack-versions") });
       if (body.serverVersion || body.customVersion) {
         void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "registry-providers") });
+        void qc.invalidateQueries({ queryKey: version.queryKey });
       }
       return qc.invalidateQueries({ queryKey: serverKey });
     },
@@ -286,7 +285,7 @@ export function ModpacksTab({
   const showSubtitleNew = hasEnvMode;
 
   // Set when the picked pack version needs a different server version.
-  const switchTo = confirm ? serverVersionSwitch(confirm.version, currentVersionId) : undefined;
+  const switchTo = confirm && maySwitchVersion ? serverVersionSwitch(confirm.version, currentVersionId) : undefined;
   // Spec 050: a custom version target or current version reads "… (custom)".
   const customSuffix = (label: string, custom: boolean) =>
     custom ? intl.formatMessage({ id: "web.routes.tabs.modpacks.custom_version_name", defaultMessage: "{name} (custom)", description: "Modpacks: server version name of a custom version (spec 050) in the confirm dialog, e.g. 1.7.10 · Forge (custom); {name} is the version and loader" }, { name: label }) : label;

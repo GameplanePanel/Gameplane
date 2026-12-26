@@ -16,9 +16,8 @@ export function resolveConsoleMode(tmpl: GameTemplate | undefined): ConsoleMode 
   return "none";
 }
 
-// rconAvailable reports whether the template exposes a live RCON
-// connection — required for module actions and status metrics, which run
-// over RCON.
+// Only request live readings from a protocol that can return replies.
+// The agent can send named commands over its CLI pipe, but gets no output.
 export function rconAvailable(tmpl: GameTemplate | undefined): boolean {
   const proto = tmpl?.spec.rcon?.protocol;
   return !!proto && proto !== "none" && proto !== "cli";
@@ -34,14 +33,21 @@ export function activeVersion(
   gs: GameServer | undefined,
 ): GameVersion | undefined {
   if (tmpl?.spec.capabilities?.mods?.activeLoader !== undefined) return undefined;
-  const custom = gs?.spec?.customVersion;
+  return resolveGameVersion(tmpl?.spec, gs?.spec);
+}
+
+export function resolveGameVersion(
+  options: Pick<GameTemplate["spec"], "versions" | "customVersion"> | undefined,
+  selection: Pick<GameServer["spec"], "version" | "customVersion"> | undefined,
+): GameVersion | undefined {
+  const custom = selection?.customVersion;
   if (custom) {
-    const res = resolveCustomVersion(tmpl?.spec.customVersion, custom);
+    const res = resolveCustomVersion(options?.customVersion, custom);
     return res.ok ? res.entry : undefined;
   }
-  const versions = tmpl?.spec.versions;
+  const versions = options?.versions;
   if (!versions || versions.length === 0) return undefined;
-  const chosen = gs?.spec?.version;
+  const chosen = selection?.version;
   if (chosen) return versions.find((v) => v.id === chosen);
   return versions.find((v) => v.default) ?? versions[0];
 }

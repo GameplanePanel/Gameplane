@@ -67,7 +67,7 @@ func (s Snapshot) FilePolicy(ctx context.Context, srv Server, sftp bool) (sa.Fil
 			}
 		}
 		for _, block := range s.blocks {
-			if block.action != id || block.role != "" && !s.roles[block.role] {
+			if block.action != id || block.role != "" && !s.blockRole(block.role) {
 				continue
 			}
 			if len(block.selectors) == 0 {

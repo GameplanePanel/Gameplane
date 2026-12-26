@@ -1922,7 +1922,9 @@ jobs:
     needs: [changes]
     if: (contains(fromJSON(needs.changes.outputs.modules), 'api')) || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'api-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The full PostgreSQL handlers suite alone can take over 15 minutes.
+    # Reserve time for setup, envtest and the other packages as well.
+    timeout-minutes: 40
     permissions:
       contents: read
     services:
@@ -1981,7 +1983,7 @@ jobs:
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
           KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
           export KUBEBUILDER_ASSETS
-          go test -tags postgres,envtest -count=1 -timeout 15m ./...
+          go test -tags postgres,envtest -count=1 -timeout 30m ./...
 
   # ---------------------------------------------------------------------
   # kind e2e — one job per suite, each with its own throwaway cluster on
@@ -2437,7 +2439,7 @@ jobs:
       CTX_B: kind-gameplane-e2e-b
     steps: *e2e-multicluster-steps
 
-  # helm upgrade from the last published release to this tree
+  # Helm upgrades from published releases to this tree
   # (test/e2e/upgrade_e2e_test.go). Split out from e2e-go for the same reason
   # as multicluster: its cluster is set up differently. Every other job
   # installs the working-tree chart; this one installs the PUBLISHED chart and
@@ -2462,8 +2464,8 @@ jobs:
       CTX: kind-gameplane-upgrade
       # The release to upgrade FROM. This job stays on v0.3.0, the last
       # release that keeps API credentials in the release namespace, so the
-      # credentials-namespace migration checks keep running; the arm64 job
-      # upgrades from the previous published version.
+      # credentials-namespace migration checks keep running. The arm64 jobs
+      # exercise both the access cutover baseline and the previous release.
       GAMEPLANE_UPGRADE_FROM: 0.3.0
     steps: &e2e-upgrade-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2500,7 +2502,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout "$UPGRADE_TEST_TIMEOUT" -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout "$UPGRADE_TEST_TIMEOUT" -v -run "$RUN_REGEX" ./...
       - name: dump cluster state on failure (e2e-upgrade)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2511,7 +2513,7 @@ jobs:
 
 
   e2e-upgrade-arm64:
-    name: e2e upgrade / ${{ matrix.arch }} (kind)
+    name: e2e upgrade / ${{ matrix.arch }} (kind) / v${{ matrix.upgrade_from }}
     needs: [changes, build-images-arm64]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-upgrade == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-upgrade-arm64')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -2522,12 +2524,13 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64]
+        # Keep 0.6.2 for the access cutover. Advance the second entry with
+        # deploy/kind/upgrade.sh when the previous published release changes.
+        upgrade_from: ["0.6.2", "0.6.4"]
     env:
       CLUSTER: gameplane-upgrade
       CTX: kind-gameplane-upgrade
-      # The release to upgrade FROM. Bump at release time to the previous
-      # published version. deploy/kind/upgrade.sh carries the same default.
-      GAMEPLANE_UPGRADE_FROM: 0.6.4
+      GAMEPLANE_UPGRADE_FROM: ${{ matrix.upgrade_from }}
     steps: *e2e-upgrade-steps
 
   e2e-web-live:
@@ -2798,7 +2801,7 @@ jobs:
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 120 # Sequential singleton/PITR, published upgrade and isolated multi-worker failover drills.
+    timeout-minutes: 150 # 115m of Go timeouts plus setup for four independent clusters.
     permissions:
       contents: read
     env:
@@ -2881,41 +2884,58 @@ jobs:
           context: ${{ env.CTX }}
           namespaces: "gameplane-system,gameplane-games"
           include-previous-logs: "true"
-      - name: replace the PITR cluster with the previous release on PostgreSQL
+      - name: remove the PITR cluster before the published upgrades
+        run: ./deploy/kind/e2e.sh down "$CLUSTER"
+      - name: run go e2e (postgres-upgrade from v0.6.2)
+        id: pg_baseline
         env:
-          # The previous published version, as in the arm64 e2e upgrade job.
-          GAMEPLANE_UPGRADE_FROM: 0.6.4
-          GAMEPLANE_UPGRADE_DB: postgres
-        run: |
-          ./deploy/kind/e2e.sh down "$CLUSTER"
-          ./deploy/kind/upgrade.sh up gameplane-postgres-upgrade e2e
-      - name: run go e2e (postgres-upgrade)
-        env:
-          GAMEPLANE_UPGRADE_FROM: 0.6.4
-        run: |
+          GAMEPLANE_UPGRADE_FROM: 0.6.2
+        # The test requires this exact cluster name. Both versions reuse
+        # the Go package and command, so force a real run on each new cluster.
+        run: &published-postgres-upgrade |
+          GAMEPLANE_UPGRADE_DB=postgres ./deploy/kind/upgrade.sh up gameplane-postgres-upgrade e2e
           RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-upgrade)"
           cd test/e2e
           GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=gameplane-postgres-upgrade \
-            go test -tags=e2e -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
-      - name: dump the upgrade cluster on failure
-        if: failure()
+            go test -tags=e2e -count=1 -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
+      - name: dump the v0.6.2 PostgreSQL upgrade cluster on failure
+        if: failure() && steps.pg_baseline.outcome == 'failure'
         uses: ./.github/actions/dump-cluster-state
-        with:
+        with: &published-postgres-diagnostics
           context: kind-gameplane-postgres-upgrade
           namespaces: "gameplane-system,gameplane-games"
           include-previous-logs: "true"
+      # A failed baseline must still fail the job. Collect its diagnostics
+      # before giving the previous release a separate cluster and database.
+      - name: remove the v0.6.2 PostgreSQL upgrade cluster
+        id: pg_reset
+        if: "!cancelled() && (steps.pg_baseline.outcome == 'success' || steps.pg_baseline.outcome == 'failure')"
+        run: ./deploy/kind/upgrade.sh down gameplane-postgres-upgrade
+      - name: run go e2e (postgres-upgrade)
+        id: pg_previous
+        if: "!cancelled() && steps.pg_reset.outcome == 'success'"
+        env:
+          # Advance with the second entry of the arm64 upgrade matrix.
+          GAMEPLANE_UPGRADE_FROM: 0.6.4
+        run: *published-postgres-upgrade
+      - name: dump the previous release PostgreSQL upgrade cluster on failure
+        if: failure() && steps.pg_previous.outcome == 'failure'
+        uses: ./.github/actions/dump-cluster-state
+        with: *published-postgres-diagnostics
       - name: replace the upgrade cluster with an isolated HA cluster
+        id: pg_ha_setup
         run: |
           ./deploy/kind/upgrade.sh down gameplane-postgres-upgrade
           ./deploy/kind/e2e.sh up gameplane-postgres-ha e2e postgres-ha
       - name: run go e2e (postgres-ha)
+        id: pg_ha
         run: |
           RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-ha)"
           cd test/e2e
           GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=gameplane-postgres-ha \
             go test -tags=e2e -timeout 20m -v -parallel 1 -run "$RUN_REGEX" ./...
       - name: dump the HA cluster on failure
-        if: failure()
+        if: failure() && (steps.pg_ha_setup.outcome == 'failure' || steps.pg_ha.outcome == 'failure')
         uses: ./.github/actions/dump-cluster-state
         with:
           context: kind-gameplane-postgres-ha
@@ -3453,8 +3473,8 @@ jobs:
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');
                 const pitr = j.steps.find((s) => s.name === 'run go e2e (postgres-pitr)');
                 if (pitr && pitr.conclusion === 'success') bucketSet.add('postgres-pitr');
-                const pgUpgrade = j.steps.find((s) => s.name === 'run go e2e (postgres-upgrade)');
-                if (pgUpgrade && pgUpgrade.conclusion === 'success') bucketSet.add('postgres-upgrade');
+                const pgUpgrades = ['run go e2e (postgres-upgrade from v0.6.2)', 'run go e2e (postgres-upgrade)'];
+                if (pgUpgrades.every((name) => j.steps.some((s) => s.name === name && s.conclusion === 'success'))) bucketSet.add('postgres-upgrade');
                 const ha = j.steps.find((s) => s.name === 'run go e2e (postgres-ha)');
                 if (ha && ha.conclusion === 'success') bucketSet.add('postgres-ha');
               }

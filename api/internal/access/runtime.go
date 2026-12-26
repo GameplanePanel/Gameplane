@@ -161,37 +161,48 @@ func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.Wo
 		tmpl = nil
 	}
 	proofs := kube.NewAccessTemplatePage(k, rt.OperatorNamespace, id.RegistrationUID)
-	s := resolveWithTemplate(ctx, k, id, obj, tmpl, proofs)
+	// A single-server request has no partial flag. The server retains only
+	// independently verified authorities when an evidence read fails.
+	s, _ := resolveWithTemplate(ctx, k, id, obj, tmpl, proofs)
 	s.template, s.templateErr = tmpl, err
 	return s
 }
 
-func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj, tmpl *unstructured.Unstructured, proofs *kube.AccessTemplatePage) Server {
+// The second result reports whether all referenced origin and history
+// evidence was available. A verified server can still have baseline access.
+func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj, tmpl *unstructured.Unstructured, proofs *kube.AccessTemplatePage) (Server, bool) {
 	s := Server{Target: Target{Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: string(obj.GetUID())}, Object: obj}
 	owner, err := strconv.ParseInt(obj.GetAnnotations()["gameplane.local/owner-id"], 10, 64)
 	if err == nil && owner > 0 {
 		s.Target.OwnerID = owner
 	}
-	if tmpl != nil && tmpl.GetDeletionTimestamp() == nil {
-		s.templateUID = string(tmpl.GetUID())
-		s.templateSpec, _, _ = unstructured.NestedMap(tmpl.Object, "spec")
-		s.image, s.dataRoot = effectiveRuntime(obj, s.templateSpec)
-		if s.image != "" && s.dataRoot != "" {
-			def, verifyErr := proofs.Resolve(ctx, tmpl, s.image, s.dataRoot)
-			if verifyErr == nil {
-				markers, unverified, err := k.AccessDepartures(ctx, obj, string(tmpl.GetUID()), def.Definitions)
-				if err == nil {
-					if def.Reviewable && len(unverified) == 0 {
-						s.Candidate = def.Candidate
-					}
-					s.Target.Template, s.Target.Definitions, s.Target.TemplateRoles = def.Identity, def.Definitions, def.TemplateRoles
-					s.Target.Departures = markers
-					s.Target.Unverified = unverified
-				}
-			}
-		}
+	if tmpl == nil {
+		return s, true
 	}
-	return s
+	if tmpl.GetDeletionTimestamp() != nil {
+		return s, false
+	}
+	s.templateUID = string(tmpl.GetUID())
+	s.templateSpec, _, _ = unstructured.NestedMap(tmpl.Object, "spec")
+	s.image, s.dataRoot = effectiveRuntime(obj, s.templateSpec)
+	if s.image == "" || s.dataRoot == "" {
+		return s, true
+	}
+	def, err := proofs.Resolve(ctx, tmpl, s.image, s.dataRoot)
+	if err != nil {
+		return s, false
+	}
+	markers, unverified, err := k.AccessDepartures(ctx, obj, s.templateUID, def.Definitions)
+	if err != nil {
+		return s, false
+	}
+	if def.Reviewable && len(unverified) == 0 {
+		s.Candidate = def.Candidate
+	}
+	s.Target.Template, s.Target.Definitions, s.Target.TemplateRoles = def.Identity, def.Definitions, def.TemplateRoles
+	s.Target.Departures = markers
+	s.Target.Unverified = unverified
+	return s, len(unverified) == 0
 }
 
 // TemplateSelection identifies the exact installation or effective server

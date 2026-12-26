@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -210,9 +211,7 @@ func TestIssuanceReceiptIsConsumedOnlyWithTheRoleAndAudit(t *testing.T) {
 	}
 	for _, table := range []string{"roles", "audit_events"} {
 		// Force storage failures both before and after receipt consumption.
-		if _, err := store.DB.ExecContext(t.Context(), "CREATE TRIGGER fail_write BEFORE INSERT ON "+table+" BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END"); err != nil {
-			t.Fatal(err)
-		}
+		restore := dbtest.RejectWrites(t.Context(), t, store, "INSERT", table, "", "storage unavailable")
 		if w := rawBindingRequest(t, h, "POST", "/roles", body); w.Code < 500 {
 			t.Fatalf("%s write failed, got %d %s", table, w.Code, w.Body)
 		}
@@ -220,9 +219,7 @@ func TestIssuanceReceiptIsConsumedOnlyWithTheRoleAndAudit(t *testing.T) {
 		if roleHasPermission(t, store, "panel-issuer", "sftp:tokens:issue") {
 			t.Fatalf("role persisted through %s failure", table)
 		}
-		if _, err := store.DB.ExecContext(t.Context(), "DROP TRIGGER fail_write"); err != nil {
-			t.Fatal(err)
-		}
+		restore()
 	}
 	if w := rawBindingRequest(t, h, "POST", "/roles", body); w.Code != 201 {
 		t.Fatalf("retry failed: %d %s", w.Code, w.Body)
