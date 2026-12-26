@@ -133,13 +133,13 @@ func bundledDBCheckAccess(t *testing.T, expected, stale []byte) []byte {
 		args[2] = "verify-recovery"
 		args = append(args, "--checkpoint-file=/work/checkpoint.json")
 		if stale != nil {
-			job.run(string(stale), "sh", "-ec", "umask 077; cat > /work/checkpoint.json")
+			job.publishJSON(t, "/work/checkpoint.json", stale)
 			out, diagnostic, err := job.execute(adminPassword+"\n", args...)
 			if err == nil || len(out) != 0 || !strings.Contains(diagnostic, "differs from independently retained decisions") {
 				t.Fatalf("expected the pre-cleanup checkpoint to be refused: %v %s", err, diagnostic)
 			}
 		}
-		job.run(string(expected), "sh", "-ec", "umask 077; cat > /work/checkpoint.json")
+		job.publishJSON(t, "/work/checkpoint.json", expected)
 	}
 	got := job.run(adminPassword+"\n", args...)
 	if !json.Valid(got) || expected != nil && !bytes.Equal(got, expected) {
@@ -226,7 +226,7 @@ func bundledDBRestoreByGuide(t *testing.T, kubeconfig, chart string, want int32,
 		if replicas != 0 || noted != strconv.Itoa(int(want)) {
 			t.Fatalf("after %s: %d panel Pods asked for (want 0), %q noted (want %d)", step, replicas, noted, want)
 		}
-		current, err := restoreJobs.Get(ctx, bundledDBRestoreJob, metav1.GetOptions{})
+		current, err := restoreJobs.Get(t.Context(), bundledDBRestoreJob, metav1.GetOptions{})
 		if err != nil || original.UID != current.UID || original.Generation != current.Generation {
 			t.Fatalf("after %s: restore instructions changed the Helm CronJob: %v", step, err)
 		}
@@ -446,6 +446,45 @@ func bundledDBRecovered(t *testing.T, username, from string, start time.Time) {
 	}
 }
 
+// A replacement database cannot supply a backup. Only a missing backup
+// volume needs a consumer before the restore, to let the provisioner bind it.
+func checkBundledDBRecoveryClaim(t *testing.T, before string, replaced bool) {
+	t.Helper()
+	ctx := t.Context()
+	jobs := envInstance.K8s.BatchV1().Jobs(bundledDBNamespace)
+	if _, err := jobs.Get(ctx, "gameplane-db-first-backup", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected no initial dump of the replacement database, got %v", err)
+	}
+	const name = "gameplane-db-bind-backups"
+	if replaced {
+		envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
+			job, err := jobs.Get(t.Context(), name, metav1.GetOptions{})
+			if err != nil {
+				return false, "read backup volume Job: " + err.Error()
+			}
+			return job.Status.Succeeded == 1, "the backup volume Job has not succeeded"
+		})
+	} else if _, err := jobs.Get(ctx, name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected no binding Job for a retained volume, got %v", err)
+	}
+	after := bundledDBBoundClaimUID(t)
+	if (before != after) != replaced {
+		t.Fatalf("backup claim UID before %q and after %q, expected replacement: %t", before, after, replaced)
+	}
+}
+
+func bundledDBBoundClaimUID(t *testing.T) string {
+	t.Helper()
+	claim, err := envInstance.K8s.CoreV1().PersistentVolumeClaims(bundledDBNamespace).Get(t.Context(), bundledDBBackupPVC, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read backup claim before restore: %v", err)
+	}
+	if claim.Status.Phase != corev1.ClaimBound || claim.Spec.VolumeName == "" || claim.UID == "" {
+		t.Fatalf("backup claim not bound before restore: %s (%q)", claim.Status.Phase, claim.Spec.VolumeName)
+	}
+	return string(claim.UID)
+}
+
 // TestBundledDB_Recovery loses the bundled database and gets the panel back
 // with the commands of docs/panel-recovery.md, run as they stand there: once
 // from the backup volume after the database and its volumes are gone, once
@@ -591,10 +630,12 @@ func TestBundledDB_Recovery(t *testing.T) {
 	replace := func(backups bool) {
 		t.Helper()
 		maintenance()
+		before := bundledDBBoundClaimUID(t)
 		bundledDBLose(t, backups)
 		maintenance()
 		bundledDBWaitHealthy(t, bundledDBNamespace, 3, 10*time.Minute)
 		bundledDBPanelState(t, bundledDBNamespace, 0)
+		checkBundledDBRecoveryClaim(t, before, backups)
 		if bundledDBCount(t, "SELECT to_regclass('public.users') IS NULL AND to_regclass('public.access_reset_state') IS NULL") != "t" {
 			t.Fatal("the replacement database was initialized before restore")
 		}

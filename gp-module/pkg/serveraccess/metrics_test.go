@@ -168,3 +168,16 @@ func TestCountPrerequisiteChangesOnlyTheAffectedMetricBindings(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusQueryExplainsProtectedProjection(t *testing.T) {
+	for _, tc := range []struct{ game, protocol, query, guidance string }{
+		{"vintage-story", "source", "STATS", "reviewed player count action"},
+		{"palworld", "palworld", " SETTINGS extra", "authorized settings projection"},
+	} {
+		metric := StatusMetric{Command: tc.query}
+		err := metric.ValidateQuery(tc.game, tc.protocol)
+		if err == nil || !strings.Contains(err.Error(), tc.guidance) {
+			t.Errorf("%s: want guidance on %s, got %v", tc.game, tc.guidance, err)
+		}
+	}
+}
