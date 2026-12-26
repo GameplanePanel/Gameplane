@@ -37,7 +37,7 @@ Every Gameplane-shipped game module is listed here with its join-protocol covera
 | `core-keeper` | Core Keeper | blocked-doc | QUERY | TestGameServer_CoreKeeperBot_Query | bot-fast | — | Unity netcode over Steam sockets; wire format undocumented | documentation |
 | `conan-exiles` | Conan Exiles | blocked-doc | QUERY | TestGameServer_ConanExilesBot_Query | bot-heavy | — | Unreal Engine 5 custom network protocol; login handshake undocumented | documentation |
 | `unturned` | Unturned | blocked-doc | QUERY | TestGameServer_UnturnedBot_Query | bot-heavy | — | Steam networking handshake with an auth ticket; wire format undocumented | documentation |
-| `vintage-story` | Vintage Story | blocked-doc | — | TestGameServer_VintageStory_RCON | bot-fast | — | Custom protobuf protocol with an account check; login handshake undocumented | documentation |
+| `vintage-story` | Vintage Story | covered-in-ci | JOINED | TestGameServer_VintageStoryBot_Joined | bot-fast | 2026-12-25 | — | — |
 | `minecraft-proxy` | Minecraft Proxy (Velocity, Waterfall, BungeeCord) | out-of-scope-by-design | — | — | — | — | A proxy has no world of its own; a join is forwarded to a backend Minecraft server, so the join protocol is the minecraft-java one already covered | architectural |
 
 ## Covered (in CI)
@@ -48,6 +48,7 @@ These modules have a real protocol-join test that runs in the `bot-fast` bucket 
 - **terraria**: TCP message frames with per-player handshake and WorldData packet. Runs ~2 minutes.
 - **tmodloader**: The Terraria join with tModLoader's version and mod handshake in front, until the WorldData packet. The client reads the version from the server, so it follows new releases, except one that declares an incompatible patch in the middle of a month. The test server runs without mods.
 - **minecraft-bedrock**: Full join with a real client library until the player spawns, with Xbox sign-in off. The client and the server version are pinned together.
+- **vintage-story**: Full join until the server sends terrain, with the account check off. The client reads the version from the server, so it follows new releases. A second CI test reads the player count over RCON.
 - **project-zomboid**: Full join with the load-test client the developers ship inside the dedicated server files, until the server lists the player. The test server runs without Steam and without the Lua file check, because that client has neither.
 
 ## Covered (deferred)
@@ -86,7 +87,6 @@ These modules lack a join-protocol client. The reason is documented as temporary
 - **core-keeper**: Unity netcode over Steam sockets, undocumented. A CI test reads the Steam A2S answer on the port above the game port.
 - **conan-exiles**: Unreal Engine 5 custom network protocol, undocumented. The A2S query is verified by hand; the server needs about 9 GB of memory, so its test does not run in CI.
 - **unturned**: Steam networking handshake with an auth ticket, undocumented. The server only starts with a Steam login token, so its A2S test does not run in CI.
-- **vintage-story**: Custom protobuf protocol with an account check, undocumented, and no query protocol. A CI test reads the player count over RCON instead.
 
 ## Out of Scope by Design
 
