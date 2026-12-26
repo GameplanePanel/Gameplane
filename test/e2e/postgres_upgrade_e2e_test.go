@@ -105,8 +105,9 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 	defer stop()
 	// The cookie and CSRF token were issued by the previous release.
 	client := &APIClient{BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port), HTTP: admin.HTTP, CSRF: admin.CSRF}
+	health := envInstance.APIHealthClient(t, ns, "deploy/gameplane-api")
 	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
-		return haStatus(ctx, client, "/readyz/postgres-ha", http.StatusOK)
+		return haStatus(ctx, health, "/readyz/postgres-ha", http.StatusOK)
 	})
 	assertAPIStatus(t, client, "/users/me", http.StatusOK)
 	var bindings []struct{ Kind, RoleName, Cluster, Namespace string }

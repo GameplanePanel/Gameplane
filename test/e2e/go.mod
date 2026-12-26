@@ -14,9 +14,14 @@ replace github.com/GameplanePanel/gameplane/gameproto => ../../gameproto
 // in-repo module (no published version) resolved locally.
 replace github.com/GameplanePanel/gameplane/gameversion => ../../gameversion
 
+// pki issues the certificates of a fixture that runs the API without the
+// chart (spec 057).
+replace github.com/GameplanePanel/gameplane/pki => ../../pki
+
 require (
 	github.com/GameplanePanel/gameplane/gameproto v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
+	github.com/GameplanePanel/gameplane/pki v0.0.0
 	github.com/GameplanePanel/gameplane/telemetryschema v0.0.0
 	github.com/coder/websocket v1.8.16
 	github.com/gopacket/gopacket v1.8.1

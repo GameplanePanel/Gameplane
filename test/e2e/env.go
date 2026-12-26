@@ -388,6 +388,10 @@ func (e *Env) portForwardContext(ctx context.Context, t *testing.T, ns, target s
 // waits until the tunnel is usable. It returns the port and a stop func, or
 // an error if the forward never became ready (the caller retries).
 //
+// A part of Gameplane that has moved its port to TLS is reached there, through
+// a relay in this process (tls_forward.go): the test keeps a plain local
+// address and names the port it always named.
+//
 // The caller owns the forward until stop runs. Its context must cover
 // every dependent cleanup as well as the requests in the test body.
 func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort int) (int, func(), error) {
@@ -399,6 +403,13 @@ func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort 
 		if strings.ContainsAny(arg, "|;&$`<>()\\") {
 			return 0, nil, fmt.Errorf("kubectl arg rejected (shell metachar): %q", arg)
 		}
+	}
+	tlsRemote, tlsConfig, secured, err := e.tlsTarget(ctx, ns, target, remotePort)
+	if err != nil {
+		return 0, nil, err
+	}
+	if secured {
+		remotePort = tlsRemote
 	}
 	args := []string{
 		"--context", e.Context,
@@ -413,9 +424,14 @@ func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort 
 	if err := cmd.Start(); err != nil {
 		return 0, nil, fmt.Errorf("start port-forward: %w", err)
 	}
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		_ = cmd.Wait()
+	}()
 	stop := sync.OnceFunc(func() {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		<-exited
 	})
 	// kubectl opens the local listener before the pod tunnel is fully wired,
 	// so a single successful dial can still be followed by a "connection
@@ -432,8 +448,16 @@ func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort 
 		if derr == nil {
 			_ = c.Close()
 			streak++
-			if streak >= 2 {
+			if streak >= 2 && !secured {
 				return local, stop, nil
+			}
+			if streak >= 2 {
+				relay, err := tlsRelay(ctx, local, tlsConfig, exited)
+				if err != nil {
+					stop()
+					return 0, nil, err
+				}
+				return relay, stop, nil
 			}
 			time.Sleep(400 * time.Millisecond)
 			continue

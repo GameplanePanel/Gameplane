@@ -48,7 +48,7 @@ func TestPanel_PostgresActiveActiveFailover(t *testing.T) {
 	}
 	// The singleton is running the freshly built image, and has passed that
 	// image's DB-backed capability probe before we enable concurrent writers.
-	assertAPIStatus(t, admin, "/readyz/postgres-ha", http.StatusOK)
+	assertAPIStatus(t, envInstance.APIHealthClient(t, haNamespace, "deploy/gameplane-api"), "/readyz/postgres-ha", http.StatusOK)
 	if err := upgrade(); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestPanel_PostgresActiveActiveFailover(t *testing.T) {
 	game, _ := recoveryGame(t, "ha")
 	haRevokeServerStream(t, pair[0].Name, clients[1], game)
 	identity, before := recoveryGameIdentity(t, game), recoveryCounter(t, game)
-	haDatabaseOutage(t, clients, id)
+	haDatabaseOutage(t, pair, clients, id)
 	if current := recoveryGameIdentity(t, game); current != identity || recoveryCounter(t, game) <= before {
 		t.Fatalf("game or persistent world stopped progressing during the database outage: before=%v after=%v", identity, current)
 	}
@@ -469,8 +469,12 @@ func haObserveService(ctx context.Context, stable *APIClient) func() (int, error
 	return func() (int, error) { close(stop); <-done; return count, failure }
 }
 
-func haDatabaseOutage(t *testing.T, clients []*APIClient, id string) {
+func haDatabaseOutage(t *testing.T, pods []corev1.Pod, clients []*APIClient, id string) {
 	t.Helper()
+	health := make([]*APIClient, len(pods))
+	for n, pod := range pods {
+		health[n] = envInstance.APIHealthClient(t, haNamespace, "pod/"+pod.Name)
+	}
 	setScale := func(ctx context.Context, n int32) error {
 		sts := envInstance.K8s.AppsV1().StatefulSets(haNamespace)
 		scale, err := sts.GetScale(ctx, "gameplane-postgres", metav1.GetOptions{})
@@ -494,9 +498,9 @@ func haDatabaseOutage(t *testing.T, clients []*APIClient, id string) {
 			}
 		}
 	}()
-	for _, client := range clients {
+	for n, client := range clients {
 		envInstance.Eventually(t, time.Minute, func() (bool, string) {
-			return haStatus(t.Context(), client, "/readyz/postgres-ha", http.StatusServiceUnavailable)
+			return haStatus(t.Context(), health[n], "/readyz/postgres-ha", http.StatusServiceUnavailable)
 		})
 		assertAPIStatus(t, client, "/healthz", http.StatusOK)
 		status, _, err := tlDo(t.Context(), client, http.MethodPatch, "/users/"+id, map[string]string{"displayName": "database-unavailable"})
@@ -508,9 +512,9 @@ func haDatabaseOutage(t *testing.T, clients []*APIClient, id string) {
 		t.Fatal(err)
 	}
 	restored = true
-	for _, client := range clients {
+	for n, client := range clients {
 		envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
-			return haStatus(t.Context(), client, "/readyz/postgres-ha", http.StatusOK)
+			return haStatus(t.Context(), health[n], "/readyz/postgres-ha", http.StatusOK)
 		})
 		body := assertAPIStatus(t, client, "/users", http.StatusOK)
 		if strings.Contains(string(body), "database-unavailable") {
