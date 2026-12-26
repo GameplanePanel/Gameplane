@@ -8,6 +8,7 @@ from check_gateway import one, render, settings
 CILIUM = "cilium.io/v2/CiliumNetworkPolicy"
 GAMES = "allow-games-to-apiserver-cilium"
 PLAYIT = "allow-playit-tunnel-to-apiserver-cilium"
+PKI = "gameplane-pki-cilium"
 
 
 def peer(namespace, app):
@@ -21,20 +22,21 @@ def cilium(values=None, **kwargs):
 
 def check_api_server():
     detected = cilium(api_versions=(CILIUM,))
-    assert set(detected) == {GAMES, PLAYIT}, set(detected)
-    for policy in detected.values():
-        assert policy["metadata"]["namespace"] == "gameplane-games"
+    assert set(detected) == {GAMES, PLAYIT, PKI}, set(detected)
+    for name, policy in detected.items():
+        assert policy["metadata"]["namespace"] == ("gameplane-system" if name == PKI else "gameplane-games")
         assert policy["spec"]["egress"] == [{"toEntities": ["kube-apiserver"], "toPorts": [
             {"ports": [{"port": "443", "protocol": "TCP"}, {"port": "6443", "protocol": "TCP"}]}]}]
         assert "ingress" not in policy["spec"]
     assert detected[GAMES]["spec"]["endpointSelector"] == {"matchExpressions": [
         {"key": "app.kubernetes.io/name", "operator": "In", "values": ["gameplane-game", "gameplane-waker"]}]}
+    assert detected[PKI]["spec"]["endpointSelector"]["matchLabels"]["app.kubernetes.io/name"] == "gameplane-pki"
 
     # Without Cilium, or when told not to, nothing changes. An offline render can force them.
     assert not cilium()
     assert not cilium({"networkPolicies": {"ciliumPolicies": "never"}}, api_versions=(CILIUM,))
     assert not cilium({"networkPolicies": {"enabled": False}}, api_versions=(CILIUM,))
-    assert set(cilium({"networkPolicies": {"ciliumPolicies": "always"}})) == {GAMES, PLAYIT}
+    assert set(cilium({"networkPolicies": {"ciliumPolicies": "always"}})) == {GAMES, PLAYIT, PKI}
     for invalid in ("yes", False):
         render({"networkPolicies": {"ciliumPolicies": invalid}}, failure="must be auto, always or never")
 
@@ -77,7 +79,7 @@ def check_tenant_repository():
     objects = render({"networkPolicies": network}, api_versions=(CILIUM,))
     assert one(objects, "NetworkPolicy", "allow-backup-restore-egress")["spec"]["egress"][0]["to"] == [repository]
     # Administrators supply relay policies themselves there.
-    assert {o["metadata"]["name"] for o in objects if o["kind"] == "CiliumNetworkPolicy"} == {GAMES}
+    assert {o["metadata"]["name"] for o in objects if o["kind"] == "CiliumNetworkPolicy"} == {GAMES, PKI}
     network["backupEgress"] = {"peerSelectors": []}
     render({"networkPolicies": network}, failure="requires explicit backupEgress.toCIDRs or peerSelectors")
 

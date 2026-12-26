@@ -8,7 +8,7 @@ import (
 )
 
 func TestStatusCarriesTheEnds(t *testing.T) {
-	store := newMemory(`[{"role":"api","serves":true,"calls":true}]`)
+	store := newMemory(`[{"role":"api","serves":true,"calls":true,"dnsNames":["gameplane-api"]}]`)
 	i, _ := newIssuer(t, store, nil)
 	if _, ok, err := ParseStatus(nil); ok || err != nil {
 		t.Fatalf("no status yet: %v, %v", ok, err)
