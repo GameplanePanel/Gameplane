@@ -33,11 +33,11 @@ tests:
       - exp_labels: {gameplane_component: api, namespace: gameplane-system, pod: api-0, reason: expired, severity: warning}
         exp_annotations: {summary: Gameplane part api keeps refusing a caller, description: 'api-0 in gameplane-system turned away 30 connections in 15 minutes because of their certificate (expired). Its log names the caller. It is a part with the wrong certificate, or somebody who tries the port.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanecallersrefused'}
   # Two servers left behind for a week.
-  - interval: 1h
+  - interval: 1m
     input_series:
-    - {series: 'gameplane_pki_legacy_dependents{role="agent",pod="operator-0"}', values: 2x200}
-    - {series: 'gameplane_pki_legacy_dependents{role="agent",pod="operator-1"}', values: 2x200}
-    - {series: 'gameplane_pki_legacy_dependents{role="capture",pod="operator-0"}', values: 0x200}
+    - {series: 'gameplane_pki_legacy_dependents{role="agent",pod="operator-0"}', values: 2x12000}
+    - {series: 'gameplane_pki_legacy_dependents{role="agent",pod="operator-1"}', values: 2x12000}
+    - {series: 'gameplane_pki_legacy_dependents{role="capture",pod="operator-0"}', values: 0x12000}
     alert_rule_test:
     - {eval_time: 6d, alertname: GameplaneOldCertificateAuthority, exp_alerts: []}
     - eval_time: 8d
