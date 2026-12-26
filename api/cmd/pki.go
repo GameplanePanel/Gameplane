@@ -101,7 +101,7 @@ func writePKIFiles(ctx context.Context, args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	api := issuer.Part{Role: pki.RoleAPI, DNSNames: []string{"api"}, Serves: true, Calls: true}
+	api := issuer.Part{Role: pki.RoleAPI, DNSNames: []string{"gameplane-api", "api"}, Serves: true, Calls: true}
 	web := issuer.Part{Role: pki.RoleWeb, DNSNames: []string{"web", "localhost"}, Serves: true, Calls: true}
 	store, err := issuer.NewFileStore(dir, []issuer.Part{api, web}, map[string]int{
 		api.SecretName(): apiUser, web.SecretName(): webUser,
