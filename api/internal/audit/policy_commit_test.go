@@ -50,8 +50,12 @@ func TestFailedPolicyCommitDoesNotAnnounceSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
+	if a.db.Driver == "sqlite" {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, statement := range []string{
-		"PRAGMA foreign_keys=ON",
 		"CREATE TABLE parents (id INTEGER PRIMARY KEY)",
 		"CREATE TABLE changes (id INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED)",
 	} {
@@ -67,8 +71,8 @@ func TestFailedPolicyCommitDoesNotAnnounceSuccess(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO changes(id) VALUES(1)"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.CommitChange(ctx, tx, Event{Actor: "operator", Method: "PUT", Path: "/access/roles/example", Status: 204}); err == nil {
-		t.Fatal("committed an unresolved deferred foreign key")
+	if err := a.CommitChange(ctx, tx, Event{Actor: "operator", Method: "PUT", Path: "/access/roles/example", Status: 204}); err == nil || !strings.Contains(err.Error(), "commit audit event") {
+		t.Fatalf("expected deferred foreign key failure at commit: %v", err)
 	}
 	if logs.Len() != 0 || len(hook.ch) != 0 || len(s3.ch) != 0 {
 		t.Fatal("a sink saw an uncommitted policy change")

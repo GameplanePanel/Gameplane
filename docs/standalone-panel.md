@@ -247,17 +247,120 @@ For a secret manager or read-only Kubernetes Secret, durably provision a new
 maintenance container. Add `--new-key-provisioned` to the command; a missing new
 key fails without creating a replacement. Use the same database configuration
 as the API (`GAMEPLANE_DB_DRIVER` and `GAMEPLANE_DB_DSN`). After success, update the
-API's mounted key/path and restart it. For Helm Secret projections, switch
-`api.panelKey.existingSecret` or its `secretKey` entry to the new key while keeping
-the old Secret protected for retained backups. Changing the mounted key without
-running the rotation command cannot decrypt existing records.
+API's mounted key/path and restart it. Helm installations use the fenced
+procedure below. Changing the mounted key without running the rotation
+command cannot decrypt existing records.
 
-For a generated Helm key PVC, scale the API Deployment to zero before running a
-maintenance Job with the same database and key volumes. Rotate into a new file
-under `/keys`, then set `api.panelKey.fileName` to that filename in your Helm
-values and upgrade the release to restart its single API replica. The chart
-keeps the selected filename across future upgrades. Preserve the old key file
-for retained backups.
+#### Rotate a Helm key
+
+Use this procedure on a trusted, already activated panel. An API at zero
+replicas can also indicate an unfinished [access cutover](upgrades/per-server-access.md).
+Complete any pending cutover first. For a restore, [verify the independently
+retained checkpoint](upgrades/per-server-access.md#restore-under-a-fence)
+before rotating anything. A checkpoint created from an unverified restore
+cannot establish that it is safe to reopen.
+
+Fence ingress and other writers, pause automatic reconciliation and keep
+the database running. Select the installed release, namespace and matching
+chart version. Clear any previous digest in the maintenance revision so
+`--reuse-values` cannot carry it into the restart.
+
+```sh
+set -eu
+ns=gameplane-system
+release=gameplane
+chart=charts/gameplane
+kubectl -n "$ns" scale deployment/gameplane-api --replicas=0
+helm upgrade "$release" "$chart" -n "$ns" --reuse-values --wait \
+  --set api.accessMaintenance=true --set-string api.accessResetCheckpoint=
+kubectl -n "$ns" get deployment gameplane-api -o json |
+  jq -e '.spec.replicas == 0 and .metadata.annotations["gameplane.local/access-reset-protocol"] == "pending"'
+kubectl -n "$ns" get pods -l app.kubernetes.io/name=gameplane-api
+```
+
+Wait for every API Pod to exit. Use the deployed API binary, database
+environment, namespace and exact remote CIDR allowlist in the maintenance
+environment. Disable service account token mounting. For [bundled
+PostgreSQL](upgrades/per-server-access.md#bundled-postgresql), copy the CA
+mount, TLS settings and backup Pod label. Use a private working directory
+outside the key and database volumes. Mount the current key read-only for
+inspection. Use a primary administrator session on stdin or the
+[local recovery credential](upgrades/per-server-access.md#refresh-the-recovery-checkpoint).
+Set `ns` and `allowed_cidrs` to the panel's values, using an empty string
+when no CIDRs are configured.
+
+```sh
+set -eu
+umask 077
+inspect_access() {
+  /api access-reset "$@" --standalone --namespace="$ns" \
+    --remote-allowed-cidrs="$allowed_cidrs" --panel-key-file="/keys/$key" \
+    < /run/secrets/panel-session
+}
+key=panel.key  # the current file, which may differ after a previous rotation
+inspect_access dry-run > before-inventory.json
+jq -e 'all(.scopes[]; .unknown == false)' before-inventory.json
+inspect_access checkpoint > before.json
+```
+
+Review the registered cluster and namespace identities. Resolve any unknown
+inventory before proceeding. Take a matching SQL backup and back up the old
+key separately. Retain `before.json` independently. Verify the checkpoint
+with the original key after the backup.
+
+```sh
+inspect_access verify-recovery --checkpoint-file=before.json > /dev/null
+```
+
+For a generated key PVC, give only the rotation Job write access to `/keys`.
+Keep the Deployment's user, group and `fsGroupChangePolicy`. Run the following
+command once with the current filename and a new filename. For provisioned
+keys, mount both Secrets read-only and add `--new-key-provisioned`.
+
+```sh
+/api rotate-panel-key --old-key-file=/keys/panel.key --new-key-file=/keys/panel-rotated.key
+```
+
+With the new file mounted read-only, repeat the inspection in the same
+protected workspace. Rotation preserves the existing access boundary.
+There is no second activation.
+
+```sh
+key=panel-rotated.key
+inspect_access dry-run > after-inventory.json
+jq -e --slurpfile old before-inventory.json '.scopes == $old[0].scopes' after-inventory.json
+inspect_access checkpoint > after.json
+```
+
+Compare the inventories, then take a separate SQL backup and protect the
+new key and checkpoint. Keep both recovery sets. Verify the new checkpoint
+after the backup. A failed check leaves the panel fenced.
+
+```sh
+inspect_access verify-recovery --checkpoint-file=after.json > verified.json
+policy=$(jq -er --slurpfile old before.json '
+  select(.version == 2 and .boundary == $old[0].boundary and
+    .auditId == $old[0].auditId and .auditHash == $old[0].auditHash and
+    .policy != $old[0].policy) | .policy | select(test("^[0-9a-f]{64}$"))
+' verified.json)
+```
+
+Transfer only that verified digest to the Helm operator as `policy`. The
+chart checks the format, so
+never reuse a prior digest or `fresh`. For a projected Secret, also set
+`api.panelKey.existingSecret` and `api.panelKey.secretKey` to the new source
+in the same upgrade. Keep the old Secret for retained backups.
+
+```sh
+helm upgrade "$release" "$chart" -n "$ns" --reuse-values --wait \
+  --set api.accessMaintenance=false --set-string api.panelKey.fileName=panel-rotated.key \
+  --set-string "api.accessResetCheckpoint=${policy:?verify the new checkpoint first}"
+```
+
+Persist the new filename, key source and digest in the release configuration.
+For offline rendering or Argo CD, apply the same two revisions in order.
+Confirm the Deployment has one ready API replica, sign in and check registered
+cluster health before reopening ingress or resuming synchronization.
 
 ## Central panel on Kubernetes
 

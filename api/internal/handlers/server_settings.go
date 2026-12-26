@@ -105,7 +105,10 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		val, _, _ := unstructured.NestedFieldCopy(b.Server.Object.Object, path...)
-		if section == "version" {
+		if section == "networking" && field == "tunnel.frp.caCertificate" && !validSavedRelayTrust(b.Server.Object) {
+			val = nil
+		}
+		if section == "version" && field == "version" {
 			id, valid := access.SelectedVersion(b.Server.Object)
 			if !valid {
 				continue
@@ -119,10 +122,6 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.Fields[field] = val
 		control := describeSetting(r, b, section, field, (section == "game" || section == "environment") && rules.redacts(field))
-		if section == "version" {
-			control.VersionChoices = b.Server.VersionChoices()
-			control.Editable = control.Editable && len(control.VersionChoices) > 0
-		}
 		resp.Controls[field] = control
 		if section == "security" {
 			if resp.SecurityStatus == nil {
@@ -218,7 +217,7 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "field is unavailable", http.StatusForbidden)
 			return
 		}
-		if section == "version" {
+		if section == "version" && field == "version" {
 			id, _ := value.(string)
 			if err := setServerVersion(updated, id); err != nil {
 				http.Error(w, "invalid version", http.StatusBadRequest)
@@ -325,6 +324,9 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 		case "settings.security.edit":
 			return nil, security
 		case "settings.version.edit":
+			if rq.Selector.Field == "templateRollout" {
+				return nil, validRolloutChange(b.Server.Object, value) && contentSelectionSafe(b, sa.PackAlias|sa.IDAlias)
+			}
 			current, ok := access.SelectedVersion(b.Server.Object)
 			id, _ := value.(string)
 			return nil, ok && rq.Selector.Field == "version" && b.Server.ValidVersion(value) &&
@@ -337,17 +339,13 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 			if !validNetworkingSetting(b.Server.ContentTemplate(), rq.Selector.Field, value) {
 				return nil, false
 			}
-			switch rq.Selector.Field {
-			case "hostname", "expose", "sourceRanges", "addressPool", "address", "dns.publish", "dns.publicMappings", "portOverrides", "tunnel.enabled", "tunnel.tailscale.hostname", "tunnel.tailscale.tags", "tunnel.playit.tunnelName":
+			if !tunnelRecipientField(rq.Selector.Field) {
 				return nil, true
-			case "tunnel.provider", "tunnel.frp.serverAddr", "tunnel.frp.serverPort":
-				// The credential writer and the spec writer are separate endpoints.
-				// An existing credential must be removed before changing its recipient.
-				recipient := fieldPath("networking", rq.Selector.Field)
-				current, _, err := unstructured.NestedFieldCopy(b.Server.Object.Object, recipient...)
-				ref := strAt(b.Server.Object, "spec", "networking", "tunnel", "credentialsSecretRef", "name")
-				return nil, err == nil && (ref == "" || reflect.DeepEqual(current, value))
 			}
+			// A credential can only go to the exact saved recipient. Changing
+			// the relay trust roots is a recipient change even at the same address.
+			current, _, err := unstructured.NestedFieldCopy(b.Server.Object.Object, fieldPath("networking", rq.Selector.Field)...)
+			return nil, err == nil && (tunnelRecipientEditable(b.Server.Object) || reflect.DeepEqual(current, value))
 		case "settings.lifecycle.edit":
 			if !validLifecycleSetting(rq.Selector.Field, value) {
 				return nil, false

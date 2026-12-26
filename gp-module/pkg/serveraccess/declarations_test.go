@@ -2,9 +2,68 @@ package serveraccess
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestVintageStoryPlayerCountReview(t *testing.T) {
+	command := map[string]any{"id": "server-stats", "command": "stats"}
+	rcon := map[string]any{"protocol": "source"}
+	spec := map[string]any{
+		"game": "vintage-story", "rcon": rcon,
+		"capabilities": map[string]any{"actions": []any{command}},
+		"serverAccess": map[string]any{"permissions": []any{
+			map[string]any{"id": "stats", "action": "actions.run", "selector": map[string]any{"actionId": "server-stats"}},
+		}},
+	}
+	review := func(want ...string) string {
+		t.Helper()
+		c, err := TemplateCandidate("verified", spec, "image", "/data")
+		if err != nil || len(c.Permissions) != 1 {
+			t.Fatalf("review stats: %v %v", c, err)
+		}
+		p := c.Permissions[0]
+		got, _ := p.Meaning["requires"].([]string)
+		if !slices.Equal(got, want) {
+			t.Fatalf("reviewed prerequisites %v, want %v", got, want)
+		}
+		if slices.Contains(want, "players.count") && p.Meaning["transport"] != "rcon" {
+			t.Fatal("review omitted the effective RCON transport")
+		}
+		return p.Definition
+	}
+	// The pre-classification definition of these same inputs required only
+	// server.view. Its approval must not authorize a player count.
+	const legacy = "sha256:8dfe382d96658ca6cca993386fa338e9cf78a61acf3334361aaf857a9b84411f"
+	base := review("server.view", "players.count")
+	if base == "" || base == legacy {
+		t.Fatal("new effect retained the old approval")
+	}
+	command["displayName"] = "Online"
+	if review("server.view", "players.count") != base {
+		t.Fatal("a cosmetic change invalidated the review")
+	}
+	command["transport"] = "rcon"
+	command["params"] = []any{}
+	if review("server.view", "players.count") == base {
+		t.Fatal("new implementation retained the old definition")
+	}
+	for key, value := range map[string]any{
+		"command": "stats extra", "commands": []any{"stats", "stop"},
+		"transport": "stdin", "params": []any{map[string]any{"name": "player"}},
+	} {
+		old := command[key]
+		command[key] = value
+		review("server.view")
+		command[key] = old
+	}
+	rcon["protocol"] = "websocket"
+	review("server.view")
+	rcon["protocol"] = "source"
+	spec["game"] = "another-game"
+	review("server.view")
+}
 
 func TestEffectiveDeclarationSemantics(t *testing.T) {
 	const identity = "oci:catalog/cs2#signer"

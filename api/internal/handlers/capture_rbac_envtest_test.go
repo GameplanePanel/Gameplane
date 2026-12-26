@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -178,20 +177,31 @@ func TestCaptureAudit_BrokenStore_FailsOperation(t *testing.T) {
 	}
 	server := uniqueResourceName("capture-audit")
 	createRBACTestServer(t, server, 0)
+	problem := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		req.Header.Set("Accept", "application/problem+json")
+		r.ServeHTTP(w, req)
+	})
+	const masked = "Internal Server Error\n"
+	const maskedProblem = `{"type":"about:blank","status":500,"title":"Internal Server Error","detail":"Internal Server Error","messageId":"server.generic.500","args":{}}` + "\n"
 	// The disabled server reaches the start handler, the missing capture
 	// reaches delete, and download is denied by the UID-pinning middleware.
+	// Both layers must mask the audit failure without appending any data.
 	for _, tc := range []struct {
 		method, path string
 		body         any
-		message      string
 	}{
-		{http.MethodPost, ":capture-start", captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024}, http.StatusText(http.StatusInternalServerError)},
-		{http.MethodDelete, ":capture?id=cap-ghost", nil, http.StatusText(http.StatusInternalServerError)},
-		{http.MethodGet, ":capture-file?id=cap-ghost", nil, "audit write failed"},
+		{http.MethodPost, ":capture-start", captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024}},
+		{http.MethodDelete, ":capture?id=cap-ghost", nil},
+		{http.MethodGet, ":capture-file?id=cap-ghost", nil},
 	} {
-		rr := do(t, r, tc.method, "/servers/"+server+tc.path, tc.body)
-		if rr.Code != http.StatusInternalServerError || strings.TrimSpace(rr.Body.String()) != tc.message {
-			t.Errorf("%s %s: %d %s", tc.method, tc.path, rr.Code, rr.Body)
+		path := "/servers/" + server + tc.path
+		rr := do(t, r, tc.method, path, tc.body)
+		if rr.Code != http.StatusInternalServerError || rr.Body.String() != masked {
+			t.Errorf("%s %s: expected a masked 500, got %d %q", tc.method, tc.path, rr.Code, rr.Body.String())
+		}
+		rr = do(t, problem, tc.method, path, tc.body)
+		if rr.Code != http.StatusInternalServerError || rr.Header().Get("Content-Type") != "application/problem+json" || rr.Body.String() != maskedProblem {
+			t.Errorf("%s %s: expected a masked problem document, got %d %q", tc.method, tc.path, rr.Code, rr.Body.String())
 		}
 	}
 	captures, err := kubeC.ListNetworkCaptures(t.Context(), scope.DefaultNamespace, server)

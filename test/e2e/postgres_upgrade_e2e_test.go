@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -37,7 +38,15 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 		if !strings.Contains(strings.Join(api.Args, " "), "--db-driver=postgres") {
 			t.Fatalf("%s: the API does not run on PostgreSQL: %v", when, api.Args)
 		}
-		return api.Image
+		for _, v := range api.Env {
+			if v.Name == "GAMEPLANE_DB_DSN" && v.ValueFrom != nil {
+				if ref := v.ValueFrom.SecretKeyRef; ref != nil && ref.Name == "gameplane-postgres" && ref.Key == "dsn" {
+					return api.Image
+				}
+			}
+		}
+		t.Fatalf("%s: the API lost the external PostgreSQL connection Secret", when)
+		return ""
 	}
 
 	oldImage := assertPostgres("previous release")
@@ -48,6 +57,9 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 	admin := envInstance.APIClient(t, adminUsername, adminPassword)
 	defer admin.Close()
 	name, password, id := envInstance.CreateUser(t, admin, "operator", "e2e-pg-upgrade")
+	// Exercise the published API's supplemental binding model before cutover.
+	checkedWorkloadRequest(t, admin, http.MethodPost, "/users/"+id+"/bindings",
+		map[string]string{"roleName": "viewer", "namespace": "gameplane-games"}, http.StatusCreated)
 	const general = `{"instanceName":"before-upgrade","externalURL":"https://upgrade.example","defaultNamespace":"gameplane-games"}`
 	resp, body, err := admin.DoContext(ctx, http.MethodPut, "/admin/config/general", json.RawMessage(general))
 	if err == nil {
@@ -68,17 +80,20 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 	}
 	// Full values instead of --reuse-values: that is how install.md documents
 	// an upgrade, and it brings the new chart's defaults in.
-	upgrade := exec.CommandContext(ctx, "helm", "upgrade", "gameplane", chart,
+	upgradeArgs := []string{"upgrade", "gameplane", chart,
 		"--kube-context", envInstance.Context, "--namespace", ns,
-		"--set", "image.registry=gameplane-test", "--set", "image.tag="+tag,
-		"--set", "operator.agentImage=gameplane-test/agent:"+tag,
+		"--set", "image.registry=gameplane-test", "--set", "image.tag=" + tag,
+		"--set", "operator.agentImage=gameplane-test/agent:" + tag,
 		"--set", "api.db.driver=postgres", "--set", "api.db.existingSecret=gameplane-postgres",
 		"--set", "ingress.enabled=false", "--set", "web.enabled=false",
 		"--set", "podSecurity.enforceRestricted=false",
 		"--set", "api.resources.limits.memory=1Gi",
 		"--set", "operator.leaderElect=false",
 		"--set", "defaultModuleSource.enabled=false",
-		"--wait", "--timeout", "6m")
+		"--wait", "--timeout", "6m"}
+	migrationDryRun(ctx, t, upgradeArgs, "unfenced legacy PostgreSQL upgrade", "api.accessMaintenance=true")
+	checkpoint := rehearseUpgradeAccessReset(t, upgradeArgs, "gameplane-test/api:"+tag, adminUsername, adminPassword, "")
+	upgrade := exec.CommandContext(ctx, "helm", append(upgradeArgs, "--set-string", "api.accessResetCheckpoint="+checkpoint)...)
 	if out, err := upgrade.CombinedOutput(); err != nil {
 		t.Fatalf("upgrade the PostgreSQL install from %s: %v\n%s", upgradeFromVersion(), err, out)
 	}
@@ -94,6 +109,31 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 		return haStatus(ctx, client, "/readyz/postgres-ha", http.StatusOK)
 	})
 	assertAPIStatus(t, client, "/users/me", http.StatusOK)
+	var bindings []struct{ Kind, RoleName, Cluster, Namespace string }
+	if err := json.Unmarshal(assertAPIStatus(t, client, "/users/"+id+"/bindings", http.StatusOK), &bindings); err != nil {
+		t.Fatal(err)
+	}
+	if len(bindings) != 1 || bindings[0].Kind != "primary" || bindings[0].RoleName != "operator" || bindings[0].Cluster != "local" || bindings[0].Namespace != "*" {
+		t.Fatalf("only the primary operator role should survive: %+v", bindings)
+	}
+	var review struct {
+		Items []struct {
+			SubjectID                                          json.Number
+			Source, PriorRole, Cluster, Namespace, Disposition string
+		}
+	}
+	if err := json.Unmarshal(assertAPIStatus(t, client, "/access/review", http.StatusOK), &review); err != nil {
+		t.Fatal(err)
+	}
+	retired := false
+	for _, row := range review.Items {
+		if row.SubjectID.String() == id && row.Source == "supplemental" && row.PriorRole == "viewer" && row.Cluster == "local" && row.Namespace == "gameplane-games" && row.Disposition == "pending" {
+			retired = true
+		}
+	}
+	if !retired {
+		t.Fatal("missing review for the retired supplemental role")
+	}
 
 	var settings struct {
 		General struct {
@@ -128,6 +168,52 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 	}
 	if after := postgresAuditChecked(t, client); after <= before {
 		t.Fatalf("audit chain covers %d rows after the upgrade, %d before", after, before)
+	}
+}
+
+// Use the fixture's own pg_dump and pg_restore. The connection settings come
+// from the panel's Secret, keeping the password out of command arguments.
+func configurePostgresUpgrade(t *testing.T, container *corev1.Container) {
+	t.Helper()
+	const fixture = "gameplane-postgres"
+	db, err := envInstance.K8s.AppsV1().StatefulSets("gameplane-system").Get(t.Context(), fixture, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	container.Image = db.Spec.Template.Spec.Containers[0].Image
+	container.Env = append(container.Env, corev1.EnvVar{Name: "PGHOST", Value: fixture})
+	for name, key := range map[string]string{"PGDATABASE": "database", "PGUSER": "username", "PGPASSWORD": "password"} {
+		container.Env = append(container.Env, corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: fixture}, Key: key},
+		}})
+	}
+}
+
+func postgresUpgradeQuery(run upgradeRun, query string) string {
+	return strings.TrimSpace(string(run("", "psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-c", query)))
+}
+
+func postgresUpgradeBackup(run upgradeRun) (string, []byte) {
+	sum := run("", "sh", "-ec", `umask 077
+pg_dump -Fc -f /work/recovery.db
+pg_restore -f /dev/null /work/recovery.db
+sha256sum /work/recovery.db`)
+	sha, _, _ := strings.Cut(string(sum), " ")
+	// A separate query checks the last event against the durable audit
+	// anchor. Activation independently compares both to the archive.
+	head := postgresUpgradeQuery(run, `SELECT json_build_object('auditId',e.id,'auditHash',e.hash)
+		FROM (SELECT id,hash FROM audit_events ORDER BY id DESC LIMIT 1) e
+		JOIN config c ON c.key='audit.head' AND (c.value::json->>'lastID')::bigint=e.id AND (c.value::json->>'hash')=e.hash`)
+	return sha, []byte(head)
+}
+
+func verifyPostgresUpgradeActivation(t *testing.T, run upgradeRun, before, after int64, hash string) {
+	t.Helper()
+	got := postgresUpgradeQuery(run, fmt.Sprintf(`SELECT id,hash,method,path,status,
+		(SELECT count(*) FROM audit_events WHERE method='ACTIVATE' AND id>%d)
+		FROM audit_events ORDER BY id DESC LIMIT 1`, before))
+	if got != fmt.Sprintf("%d|%s|ACTIVATE|/access/reset|200|1", after, hash) {
+		t.Fatal("the PostgreSQL checkpoint must end at exactly one activation event")
 	}
 }
 

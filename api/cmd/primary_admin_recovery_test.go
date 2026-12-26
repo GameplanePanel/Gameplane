@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 func TestBootstrapRecoversAfterFinalSSOAdminDemotion(t *testing.T) {
@@ -18,11 +19,12 @@ func TestBootstrapRecoversAfterFinalSSOAdminDemotion(t *testing.T) {
 	}
 	// The committed state left by a verified IdP demotion. The real
 	// callback-to-database transition is exercised by auth's OIDC suites.
-	if _, err := store.DB.ExecContext(ctx, `INSERT INTO users(id,username,display_name,email,role,role_source)
-		VALUES (1,'alex','Alex','alex@example.test','viewer','sso')`); err != nil {
+	var alexID int64
+	if err := store.DB.QueryRowContext(ctx, `INSERT INTO users(username,display_name,email,role,role_source)
+		VALUES ('alex','Alex','alex@example.test','viewer','sso') RETURNING id`).Scan(&alexID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetClusterRoleBinding(ctx, nil, 1, "local", "viewer"); err != nil {
+	if err := store.SetClusterRoleBinding(ctx, nil, alexID, "local", "viewer"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO config(key,value) VALUES ('auth','{"providers":[{"name":"local","kind":"local","enabled":false}]}')`); err != nil {
@@ -62,7 +64,7 @@ func TestBootstrapRecoversAfterFinalSSOAdminDemotion(t *testing.T) {
 	if rr.Code != 204 {
 		t.Fatalf("recovery cookie refused: %d", rr.Code)
 	}
-	perms, err := sessions.LoadPerms(ctx, 1)
+	perms, err := sessions.LoadPerms(ctx, alexID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,12 +85,18 @@ func TestBootstrapForceCannotClaimPendingInvitation(t *testing.T) {
 	if _, err := store.DB.ExecContext(ctx, "INSERT INTO config(key,value) VALUES ('auth',?)", disabled); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB.ExecContext(ctx, `INSERT INTO users(id, username, role) VALUES (1,'issuer','admin'),(2,'pending','viewer');
-		INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,token_hash)
-		VALUES (2,1,'r','n','s','',0,'original')`); err != nil {
+	var issuer, pending int64
+	if err := store.DB.QueryRowContext(ctx, "INSERT INTO users(username, role) VALUES ('issuer','admin') RETURNING id").Scan(&issuer); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetClusterRoleBinding(ctx, nil, 2, "local", "viewer"); err != nil {
+	if err := store.DB.QueryRowContext(ctx, "INSERT INTO users(username, role) VALUES ('pending','viewer') RETURNING id").Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,token_hash)
+		VALUES (?,?,'r','n','s','',0,'original')`, pending, issuer); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClusterRoleBinding(ctx, nil, pending, "local", "viewer"); err != nil {
 		t.Fatal(err)
 	}
 	tryRecovery := func(name string) error {
@@ -111,10 +119,14 @@ func TestBootstrapForceCannotClaimPendingInvitation(t *testing.T) {
 		WHERE u.username='pending' AND u.pw_hash IS NULL AND u.role='viewer' AND u.session_epoch=0 AND i.token_hash='original'`).Scan(&unchanged); err != nil || unchanged != 1 {
 		t.Fatalf("pending grant or link changed: %d, %v", unchanged, err)
 	}
-	if _, err := store.DB.ExecContext(ctx, `CREATE TRIGGER refuse_binding BEFORE INSERT ON user_role_bindings BEGIN SELECT RAISE(ABORT, 'failure'); END`); err != nil {
-		t.Fatal(err)
+	dbtest.RejectWrites(ctx, t, store, "INSERT", "user_role_bindings", "", "binding unavailable")
+	if err := tryRecovery("fresh"); !strings.Contains(err.Error(), "binding unavailable") {
+		t.Fatalf("recovery did not reach the binding failure: %v", err)
 	}
-	tryRecovery("fresh")
+	var created int
+	if err := store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE username='fresh'").Scan(&created); err != nil || created != 0 {
+		t.Fatalf("failed binding left %d recovery accounts: %v", created, err)
+	}
 }
 
 func TestBootstrapForceRecoversSuspendedAdmin(t *testing.T) {

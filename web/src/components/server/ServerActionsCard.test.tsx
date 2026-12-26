@@ -63,7 +63,7 @@ function routeFetch(role: "operator" | "viewer", runs: RunCall[], pending?: Prom
   });
 }
 
-function tmpl(actions: ServerActionDecl[]): GameTemplate {
+function tmpl(actions: ServerActionDecl[], consoleMode?: "pty"): GameTemplate {
   return {
     metadata: { name: "minecraft-java" },
     spec: {
@@ -72,6 +72,7 @@ function tmpl(actions: ServerActionDecl[]): GameTemplate {
       version: "1",
       image: "img",
       rcon: { protocol: "source" },
+      consoleMode,
       capabilities: { actions },
     },
   };
@@ -315,7 +316,7 @@ describe("ServerActionsCard", () => {
         name="s1"
         // transport: stdin makes this fire-and-forget regardless of the
         // empty body — that's what drives the "sent" chip, not the raw.
-        tmpl={tmpl([{ id: "send-msg", displayName: "Send message", transport: "stdin" }])}
+        tmpl={tmpl([{ id: "send-msg", displayName: "Send message", transport: "stdin" }], "pty")}
       />,
     );
     const btn = await screen.findByRole("button", { name: /Send message/i });
@@ -899,6 +900,34 @@ describe("ServerActionsCard", () => {
     );
     expect(await screen.findByText("GROUP1")).toBeInTheDocument();
     expect(await screen.findByText("Actions")).toBeInTheDocument();
+  });
+
+  it("keeps a pod-attach command unavailable on an RCON-only game", async () => {
+    const runs: RunCall[] = [];
+    routeFetch("operator", runs);
+    const game = tmpl([{id:"msg", displayName:"Message", transport:"stdin"}]);
+    renderWithQuery(<ServerActionsCard name="s1" tmpl={game} />);
+    const button = await screen.findByRole("button", {name:"Message"});
+    expect(button).toBeDisabled();
+    expect(screen.getByText("Some actions require a PTY console.")).toBeVisible();
+    fireEvent.click(button);
+    expect(runs).toEqual([]);
+  });
+
+  it.each([undefined, "rcon"] as const)("sends an approved agent CLI action with transport %s", async transport => {
+    const runs: RunCall[] = [];
+    routeFetch("operator", runs);
+    const game = tmpl([{id:"msg", displayName:"Message", transport}]);
+    game.spec.rcon = {protocol:"cli"};
+    game.spec.consoleMode = "none";
+    renderWithQuery(<ServerActionsCard name="s1" tmpl={game} />);
+    const button = await screen.findByRole("button", {name:"Message"});
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText("Message sent")).toBeVisible();
+    expect(runs).toEqual([{id:"msg"}]);
+    expect(screen.queryByText("done")).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/servers/s1/status"))).toBe(false);
   });
 
   describe("transport gating without RCON", () => {

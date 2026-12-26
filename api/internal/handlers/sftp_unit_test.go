@@ -145,6 +145,7 @@ func TestSFTPLoginCanceledDuringAuditRevokesOnlyNewSession(t *testing.T) {
 	// Hold the audit pool's only connection. WaitCount tells us the request
 	// has issued its token and is actually trying to persist the success row.
 	logs := newTestStore(t)
+	logs.DB.SetMaxOpenConns(1)
 	env.aud = audit.New(logs)
 	conn, err := logs.DB.Conn(t.Context())
 	if err != nil {

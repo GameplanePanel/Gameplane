@@ -110,6 +110,83 @@ func capturePolicyFixture(t *testing.T, privilege string, running bool) (*access
 	return rt, actor, k, k.Dynamic.(*dynamicfake.FakeDynamicClient)
 }
 
+func TestCaptureStartAllowsOnlyAnInterveningHeartbeat(t *testing.T) {
+	for _, change := range []string{"heartbeat", "owner", "backend", "spec", "active", "replacement", "revoked"} {
+		t.Run(change, func(t *testing.T) {
+			rt, actor, k, dyn := capturePolicyFixture(t, "captures:manage", false)
+			const ns, path = scope.DefaultNamespace, "/servers/arena:capture-start"
+			ctx := t.Context()
+			r := chi.NewRouter()
+			auditor := audit.New(rt.Store)
+			r.Use(rbac.MiddlewareWithServerAccess(rt, nil, auditor))
+			// Publish a newer version after admission, before the start handler.
+			r.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					b, ok := access.ServerFrom(req.Context())
+					if !ok || b.Server.Object.GetResourceVersion() != "15" {
+						t.Fatal("missing initial GameServer admission")
+					}
+					live := b.Server.Object.DeepCopy()
+					live.SetResourceVersion("16")
+					live.Object["status"] = map[string]any{"agent": map[string]any{"lastHeartbeat": "2026-12-25T12:00:20Z"}}
+					switch change {
+					case "owner":
+						live.SetAnnotations(map[string]string{ownerIDAnnotation: "99"})
+					case "backend":
+						if err := unstructured.SetNestedField(live.Object, true, "spec", "capture", "nodeDiagnostic"); err != nil {
+							t.Fatal(err)
+						}
+					case "spec":
+						if err := unstructured.SetNestedField(live.Object, "changed", "spec", "description"); err != nil {
+							t.Fatal(err)
+						}
+					case "active":
+						if err := unstructured.SetNestedField(live.Object, "another", "status", "capture", "activeCapture"); err != nil {
+							t.Fatal(err)
+						}
+					case "replacement":
+						live.SetUID("replacement")
+					case "revoked":
+						if _, err := rt.Store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name=? AND permission='captures:manage'", actor.Role); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := dyn.Tracker().Update(kube.GVRs["servers"], live, ns); err != nil {
+						t.Fatal(err)
+					}
+					next.ServeHTTP(w, req)
+				})
+			})
+			MountCapture(r, rt.Registry, auditor, captureTestCfg, "", "", "")
+			rr := doWithUser(t, r, http.MethodPost, path, captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024}, actor)
+			want, wantWrites := http.StatusForbidden, 0
+			if change == "heartbeat" {
+				want, wantWrites = http.StatusAccepted, 1
+			}
+			writes := 0
+			for _, action := range dyn.Actions() {
+				if action.GetVerb() == "create" && action.GetResource() == kube.GVRNetworkCapture {
+					writes++
+				}
+			}
+			if rr.Code != want || writes != wantWrites {
+				t.Fatalf("capture start: status=%d writes=%d want=%d/%d: %s", rr.Code, writes, want, wantWrites, rr.Body)
+			}
+			if wantWrites != 0 {
+				resp := decodeCaptureStart(t, rr)
+				nc, err := k.GetNetworkCapture(ctx, ns, resp.CaptureID)
+				if err != nil || !kube.CaptureOwnedBy(nc, ns, "arena", "server-uid") {
+					t.Fatalf("capture lost its reviewed owner: %v", err)
+				}
+			}
+			var events int
+			if err := rt.Store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_events WHERE path=? AND status=?", path, want).Scan(&events); err != nil || events != 1 {
+				t.Fatalf("expected a single audited outcome, got %d: %v", events, err)
+			}
+		})
+	}
+}
+
 func TestCaptureDispatchRechecksPolicyAfterKubernetesRead(t *testing.T) {
 	const id = "cap-visible"
 	for _, action := range []string{"list", "detail", "delete", "stop", "disable", "start", "enable"} {

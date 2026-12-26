@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -58,6 +59,23 @@ func checkTunnelStatus(t *testing.T, raw []byte, configured, replace, remove boo
 	want := map[string]bool{"configured": configured, "canReplace": replace, "canRemove": remove}
 	if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("credential status %s, want only %v", raw, want)
+	}
+}
+
+func checkStableTunnelStatus(t *testing.T, h http.Handler, path string, configured, replace, remove bool) {
+	t.Helper()
+	var first []byte
+	for i := range 20 {
+		status, raw := doTunnelReq(t, h, http.MethodGet, path, nil)
+		if status != http.StatusOK {
+			t.Fatalf("GET #%d status %d, body %s", i+1, status, raw)
+		}
+		checkTunnelStatus(t, raw, configured, replace, remove)
+		if i == 0 {
+			first = raw
+		} else if !bytes.Equal(raw, first) {
+			t.Fatalf("GET #%d changed from %s to %s", i+1, first, raw)
+		}
 	}
 }
 
@@ -653,9 +671,66 @@ func TestTunnelCreds_Delete_UnownedSecretForbidden(t *testing.T) {
 	}
 }
 
-// A rotation after an authorized provider switch removes only stale
-// credentials. A legacy multi-provider Secret may also contain unrelated data.
 func TestTunnelCreds_ProviderSwitchLeavesOnlyNewProviderKey(t *testing.T) {
+	const ns, name, secretName = "gameplane-games", "test-server", "test-server-tunnel-auth"
+	const serverPath = "/servers/" + name
+	const path = serverPath + ":tunnel-credentials"
+	gs := newGameServer(ns, name)
+	k := fakeKubeClient(gs)
+	router := newTunnelCredsRouter(t, k)
+	secrets := k.Typed.CoreV1().Secrets(ns)
+	expect := func(method, url string, body any, want int) []byte {
+		t.Helper()
+		status, raw := doTunnelReq(t, router, method, url, body)
+		if status != want {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, url, status, want, raw)
+		}
+		return raw
+	}
+	switchProvider := func(want int) {
+		t.Helper()
+		var current map[string]any
+		if err := json.Unmarshal(expect(http.MethodGet, serverPath, nil, http.StatusOK), &current); err != nil {
+			t.Fatal(err)
+		}
+		if err := unstructured.SetNestedField(current, "tailscale", "spec", "networking", "tunnel", "provider"); err != nil {
+			t.Fatal(err)
+		}
+		expect(http.MethodPut, serverPath, current, want)
+	}
+	checkSecret := func(key, value string) {
+		t.Helper()
+		secret, err := secrets.Get(t.Context(), secretName, metav1.GetOptions{})
+		if err != nil || !validTunnelSecret(secret, gs, secretName) || len(secret.Data) != 1 || string(secret.Data[key]) != value ||
+			len(secret.StringData) != 1 || secret.StringData[key] != value {
+			t.Fatalf("expected only %s on the owned Secret: %v", key, err)
+		}
+	}
+	frp := putReq{Provider: "frp", Values: map[string]string{"token": "frp-token"}}
+	ts := putReq{Provider: "tailscale", Values: map[string]string{"authKey": "ts-key"}}
+	expect(http.MethodPut, path, frp, http.StatusNoContent)
+	syncSecretData(t, k, ns, secretName)
+
+	// Even a disabled tunnel must unlink its old credentials before the
+	// recipient can change. Neither rejected request may alter the FRP key.
+	expect(http.MethodPut, path, ts, http.StatusForbidden)
+	switchProvider(http.StatusForbidden)
+	checkSecret("token", "frp-token")
+	expect(http.MethodDelete, path, nil, http.StatusNoContent)
+	if _, err := secrets.Get(t.Context(), secretName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected the FRP Secret to be deleted, got %v", err)
+	}
+	checkTunnelStatus(t, expect(http.MethodGet, path, nil, http.StatusOK), false, true, false)
+	expect(http.MethodPut, path, ts, http.StatusForbidden)
+	switchProvider(http.StatusOK)
+	expect(http.MethodPut, path, ts, http.StatusNoContent)
+	syncSecretData(t, k, ns, secretName)
+	checkSecret("authKey", "ts-key")
+	checkStableTunnelStatus(t, router, path, true, true, true)
+}
+
+// A legacy unlinked Secret may hold multiple provider keys and unrelated data.
+func TestTunnelCreds_LegacySecretRotationPreservesUnrelatedData(t *testing.T) {
 	const ns, name, secretName = "gameplane-games", "test-server", "test-server-tunnel-auth"
 	gs := newGameServer(ns, name)
 	if err := unstructured.SetNestedMap(gs.Object, map[string]any{"provider": "tailscale", "enabled": false}, "spec", "networking", "tunnel"); err != nil {
@@ -664,8 +739,10 @@ func TestTunnelCreds_ProviderSwitchLeavesOnlyNewProviderKey(t *testing.T) {
 	k := fakeKubeClient(gs)
 	router := newTunnelCredsRouter(t, k)
 	path := "/servers/" + name + ":tunnel-credentials"
-	old := ownedTunnelAuthSecret(ns, name, string(gs.GetUID()), map[string]string{"token": "frp-token", "admin-note": "keep-me"})
-	old.StringData = map[string]string{"token": "frp-token"}
+	old := ownedTunnelAuthSecret(ns, name, string(gs.GetUID()), map[string]string{
+		"token": "frp-token", "secretKey": "playit-key", "authKey": "old-ts", "admin-note": "keep-me",
+	})
+	old.StringData = map[string]string{"token": "frp-token", "secretKey": "playit-key"}
 	if _, err := k.Typed.CoreV1().Secrets(ns).Create(t.Context(), old, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -682,11 +759,13 @@ func TestTunnelCreds_ProviderSwitchLeavesOnlyNewProviderKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get secret after switch: %v", err)
 	}
-	if _, ok := secret.Data["token"]; ok {
-		t.Fatalf("previous provider key still in data after the switch (%d data keys)", len(secret.Data))
-	}
-	if _, ok := secret.StringData["token"]; ok {
-		t.Fatal("previous provider key still in stringData after the switch")
+	for _, key := range []string{"token", "secretKey"} {
+		if _, ok := secret.Data[key]; ok {
+			t.Fatalf("previous provider key %s still in data after the switch", key)
+		}
+		if _, ok := secret.StringData[key]; ok {
+			t.Fatalf("previous provider key %s still in stringData after the switch", key)
+		}
 	}
 	if got := string(secret.Data["authKey"]); got != "ts-key" {
 		t.Fatalf("authKey = %q, want ts-key", got)
@@ -695,11 +774,7 @@ func TestTunnelCreds_ProviderSwitchLeavesOnlyNewProviderKey(t *testing.T) {
 		t.Fatalf("admin-note = %q, want keep-me (non-provider keys must be kept)", got)
 	}
 
-	status, respBody = doTunnelReq(t, router, "GET", path, nil)
-	if status != http.StatusOK {
-		t.Fatalf("status = %d; body=%s", status, respBody)
-	}
-	checkTunnelStatus(t, respBody, true, true, true)
+	checkStableTunnelStatus(t, router, path, true, true, true)
 }
 
 func TestTunnelCreds_RefusesDifferentProviderWhileEnabled(t *testing.T) {
@@ -721,25 +796,43 @@ func TestTunnelCreds_RefusesDifferentProviderWhileEnabled(t *testing.T) {
 }
 
 func TestTunnelCreds_GetUsesSavedProviderOnly(t *testing.T) {
-	for _, provider := range []string{"tailscale", "", "unknown"} {
-		t.Run(provider, func(t *testing.T) {
+	const path = "/servers/test-server:tunnel-credentials"
+	for _, tc := range []struct{ name, provider, key string }{
+		{"frp", "frp", "token"},
+		{"tailscale", "tailscale", "authKey"},
+		{"playit", "playit", "secretKey"},
+		{"missing", "", ""},
+		{"empty", "", ""},
+		{"unknown", "unknown", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			gs := tunnelWithReference(t, "test-server-tunnel-auth", false)
-			if err := unstructured.SetNestedField(gs.Object, provider, "spec", "networking", "tunnel", "provider"); err != nil {
+			if tc.name == "missing" {
+				unstructured.RemoveNestedField(gs.Object, "spec", "networking", "tunnel", "provider")
+			} else if err := unstructured.SetNestedField(gs.Object, tc.provider, "spec", "networking", "tunnel", "provider"); err != nil {
 				t.Fatal(err)
 			}
 			k := fakeKubeClient(gs)
 			secret := ownedTunnelAuthSecret(gs.GetNamespace(), gs.GetName(), string(gs.GetUID()), map[string]string{
 				"token": "a", "authKey": "b", "secretKey": "c",
 			})
-			if _, err := k.Typed.CoreV1().Secrets(gs.GetNamespace()).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
+			secrets := k.Typed.CoreV1().Secrets(gs.GetNamespace())
+			saved, err := secrets.Create(t.Context(), secret, metav1.CreateOptions{})
+			if err != nil {
 				t.Fatal(err)
 			}
 			router := newTunnelCredsRouter(t, k)
-			status, raw := doTunnelReq(t, router, http.MethodGet, "/servers/test-server:tunnel-credentials", nil)
-			if status != http.StatusOK {
-				t.Fatalf("GET status %d %s", status, raw)
+			checkStableTunnelStatus(t, router, path, tc.key != "", tc.key != "", true)
+			if tc.key == "" {
+				return
 			}
-			checkTunnelStatus(t, raw, provider == "tailscale", provider == "tailscale", true)
+			// Status is redacted. Remove only the saved provider's key and
+			// prove neither remaining credential is used as a fallback.
+			delete(saved.Data, tc.key)
+			if _, err := secrets.Update(t.Context(), saved, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			checkStableTunnelStatus(t, router, path, false, true, true)
 		})
 	}
 }
@@ -749,7 +842,12 @@ func TestTunnelProviderOrder_CoversEveryProvider(t *testing.T) {
 	if len(tunnelProviderOrder) != len(tunnelProviderKeys) {
 		t.Fatalf("tunnelProviderOrder has %d providers, tunnelProviderKeys has %d", len(tunnelProviderOrder), len(tunnelProviderKeys))
 	}
+	seen := make(map[string]bool)
 	for _, p := range tunnelProviderOrder {
+		if seen[p] {
+			t.Fatalf("tunnelProviderOrder repeats %q", p)
+		}
+		seen[p] = true
 		if _, ok := tunnelProviderKeys[p]; !ok {
 			t.Fatalf("tunnelProviderOrder lists %q, which has no credential keys", p)
 		}
