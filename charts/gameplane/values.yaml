@@ -1156,7 +1156,7 @@ defaultModuleSource:
     # own cluster). Bump this ref only in lockstep with a chart release that
     # was actually tested against the matching module-repo tag. Set to
     # "master" explicitly if you want the bleeding edge instead.
-    ref: v0.6.4
+    ref: v0.6.5
     subPath: ""           # module directories live at the repo root
   oci:
     url: ghcr.io/gameplanepanel/gameplane-modules
@@ -1255,26 +1255,33 @@ themes:
       - dracula
       - elegant-serif
       - ember-forge
+      - everforest
       - flat-workbench
+      - flight-deck
       - forest-camp
       - glass-observatory
       - gruvbox
       - high-contrast-focus
+      - kanagawa
       - kinetic-hover
       - large-type
       - lavender-dream
+      - monokai
       - no-motion
       - nord
       - ocean-deep
       - paper-map
       - pastel-sakura
       - phosphor-terminal
+      - rose-pine
       - rounded-playful
       - sepia-paper
       - sidebar-right
       - soft-3d-controls
       - solarized
+      - synthwave
       - terminal-green
+      - tokyo-night
       - top-nav-blue
     # Cosign signature verification (keyed, offline). On by default, as for official modules:
     # the API refuses any official theme that is not signed by the key below. Set enabled: false

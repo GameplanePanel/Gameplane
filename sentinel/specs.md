@@ -1,6 +1,6 @@
 # sentinel — Specification
 
-**Status:** pre-v1 (v0.6.4)  
+**Status:** pre-v1 (v0.6.5)  
 **Module / command:** `github.com/GameplanePanel/gameplane/sentinel`  
 **Dependencies:** Kubernetes `client-go` (dynamic client, in-cluster config), `k8s.io/apimachinery`, gameproto
 

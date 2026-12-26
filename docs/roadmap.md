@@ -2,7 +2,7 @@
 
 ## Current release
 
-- **Version:** `v0.6.4` (pre-v1), released 2026-12-22. See the [changelog](../CHANGELOG.md).
+- **Version:** `v0.6.5` (pre-v1), released 2026-12-27. See the [changelog](../CHANGELOG.md).
 - **What works today:** see [`README.md`](../README.md) and [`architecture.md`](architecture.md).
 - **Status:** The CRDs, operator, API, agent and dashboard work end to end and are being stabilized for v1. The project is not yet recommended for unattended production.
 
@@ -15,12 +15,9 @@ contains it.
 ## In progress
 
 - **Per-server access and finer permissions** ([#1063](https://github.com/GameplanePanel/Gameplane/issues/1063), [PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)): server roles that give each person exactly the actions they need on one server, invitations, and blocks. It replaces today's access model, so upgrading will need an access reset. It is in testing as the v0.7.0 beta pre-releases. <!-- doc-versions: historical -->
-- **Production monitoring** ([PR #1362](https://github.com/GameplanePanel/Gameplane/pull/1362)): alerts for the API, operator, backups and game servers, and Grafana dashboards for the whole install ([monitoring guide](monitoring.md)). Merged; ships in the next release.
-- **Disaster recovery drills** ([PR #1363](https://github.com/GameplanePanel/Gameplane/pull/1363)): a repeatable drill that destroys a cluster and rebuilds it from the [runbook](disaster-recovery.md), with the backup fixes it led to. Merged; ships in the next release.
 - **Tested capacity figures:** a 100-game tier under worker loss, cold starts and backup load ([#975](https://github.com/GameplanePanel/Gameplane/issues/975)), and packet loss and latency on relay routes ([#976](https://github.com/GameplanePanel/Gameplane/issues/976)). Until they are done, [the sizing guide](sizing.md) gives defaults and a method, not a tested number of servers. How the panel itself copes with many servers is measured on the [scalability page](scalability.md).
-- **PostgreSQL by default for new installs** ([spec 055](../specs/055-ha-postgres-default/spec.md)): the chart can already create the panel database with CloudNativePG ([PR #1393](https://github.com/GameplanePanel/Gameplane/pull/1393)), back it up every day ([PR #1395](https://github.com/GameplanePanel/Gameplane/pull/1395)) and keep its PostgreSQL version until you ask ([PR #1396](https://github.com/GameplanePanel/Gameplane/pull/1396)). This is opt-in and experimental, and ships in the next release. Making it the default for new installs, while existing SQLite installs stay as they are, is still to do.
+- **PostgreSQL by default for new installs** ([spec 055](../specs/055-ha-postgres-default/spec.md)): the chart can already create the panel database with CloudNativePG ([PR #1393](https://github.com/GameplanePanel/Gameplane/pull/1393)), back it up every day ([PR #1395](https://github.com/GameplanePanel/Gameplane/pull/1395)) and keep its PostgreSQL version until you ask ([PR #1396](https://github.com/GameplanePanel/Gameplane/pull/1396)). This is opt-in and experimental since v0.6.5. Making it the default for new installs, while existing SQLite installs stay as they are, is still to do.
 - **Split the Helm chart** ([spec 058](../specs/058-split-helm-chart/spec.md)): optional features such as monitoring, DNS, SFTP and the telemetry receiver move into add-on charts of their own, so the main chart stays under the size limit of a k3s `HelmChart` object. The pull requests are in review, starting with [PR #1437](https://github.com/GameplanePanel/Gameplane/pull/1437).
-- **Merged since v0.6.4, in the next release:** the operator keeps up with 1000 running servers ([PR #1370](https://github.com/GameplanePanel/Gameplane/pull/1370), [PR #1384](https://github.com/GameplanePanel/Gameplane/pull/1384)), a stability test and monthly scalability numbers ([PR #1376](https://github.com/GameplanePanel/Gameplane/pull/1376), [PR #1414](https://github.com/GameplanePanel/Gameplane/pull/1414)), audit events that survive crashes and S3 outages (within the retention limits in the [install guide](install.md)) ([PR #1373](https://github.com/GameplanePanel/Gameplane/pull/1373), [PR #1379](https://github.com/GameplanePanel/Gameplane/pull/1379)), a test report with every release ([PR #1371](https://github.com/GameplanePanel/Gameplane/pull/1371)), a [production install guide](production.md) and five new games ([PR #1375](https://github.com/GameplanePanel/Gameplane/pull/1375)).
 - **Code cleanup for v1** ([spec 028](../specs/028-split-big-packages/spec.md)): splitting the largest packages and files, with no change in behaviour. The tooling is merged; the moves have not started.
 
 ---
@@ -32,8 +29,8 @@ v1 waits for these:
 - **Per-server access.** The new access model has to land before v1, because
   existing installs must reset access when they upgrade to it
   ([PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)).
-- **Reliable backup recovery.** [PR #1363](https://github.com/GameplanePanel/Gameplane/pull/1363) (merged, not yet
-  released) fixed the bugs the recovery drills found. Two gaps stay open: restores can fail on
+- **Reliable backup recovery.** [PR #1363](https://github.com/GameplanePanel/Gameplane/pull/1363), released in
+  v0.6.5, fixed the bugs the recovery drills found. Two gaps stay open: restores can fail on
   storage that ignores `fsGroup`, such as the k3s default `local-path`, for
   the official modules that do not name the user their game runs as; and
   nothing checks a backup repository for damage.
@@ -66,7 +63,7 @@ Wanted for v1, but not blocking it:
   [disaster recovery runbook](disaster-recovery.md) and the
   [panel recovery guide](panel-recovery.md) exist, and an e2e test
   backs up, wipes and restores a server on every run that covers backups. The
-  whole-cluster drill is merged and ships in the next release, see above.
+  whole-cluster drill ships since v0.6.5.
 - **Sizing guidance from real workloads**, which waits on the capacity tests
   above.
 
@@ -181,6 +178,19 @@ Total: 35 modules.
 ---
 
 ## Shipped releases
+
+### Shipped in v0.6.5 (2026-12-27) <!-- doc-versions: historical -->
+
+- Five new games (Minecraft Bedrock, Conan Exiles, Unturned, Core Keeper, Vintage Story) and seven new themes.
+- Production monitoring: alerts and Grafana dashboards for the whole install ([monitoring guide](monitoring.md)).
+- Backups stay restorable after a lost server, volume or cluster, with a repeatable [recovery drill](disaster-recovery.md).
+- Audit events survive crashes and S3 outages, within the retention limits in the [install guide](install.md).
+- The panel keeps up with 500 running servers on chart defaults ([scalability](scalability.md)), and a monthly [stability test](stability.md).
+- The chart can create the panel's PostgreSQL database, with daily backups. Opt-in and experimental.
+- A test report with every release, and a [production install guide](production.md).
+- Security fixes for theme credentials, sign-in without role rules, DNS names and server settings.
+
+Full list: [changelog](../CHANGELOG.md).
 
 ### Shipped in v0.6.4 (2026-12-22) <!-- doc-versions: historical -->
 

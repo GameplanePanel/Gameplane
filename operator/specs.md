@@ -1,6 +1,6 @@
 # operator — Specification
 
-**Status:** pre-v1 (v0.6.4)  
+**Status:** pre-v1 (v0.6.5)  
 **Module / package:** github.com/GameplanePanel/gameplane/operator  
 **Go version:** 1.27.3
 
