@@ -715,23 +715,22 @@ Top-level knobs (see `values.yaml` for the full list):
 ## Observability
 
 The operator, API, and in-pod agent sidecars expose Prometheus metrics on
-`/metrics` (operator `:8080`, API `:9090`). The API serves metrics on a
-dedicated listener (`api.metricsPort`, default `9090`), not on its public
-port (`:8443`), so only in-cluster scrapers reach them. The agent's control
-port (`:8090`) requires an mTLS client cert for every route it serves, so its
-`/metrics` lives on a separate, unauthenticated listener instead
-(`:9090`, `agent/cmd/main.go`'s `--metrics-addr`) — a Prometheus scraper
-never needs, and never gets, the client cert that unlocks console/files/RCON
-on `:8090`. The add-on chart `gameplane-monitoring` wires these into a
-Prometheus-Operator stack (e.g. kube-prometheus-stack); [monitoring.md](monitoring.md#complete-setup)
+`/metrics` (operator `:8080`, API and agent `:9090`), each on a listener of its
+own, never on the public port of the API or the control port of the agent.
+These listeners speak HTTPS and answer only to the monitoring certificate of
+the install. That certificate opens nothing else: a Prometheus scraper never
+gets one that unlocks console, files or RCON. The add-on chart
+`gameplane-monitoring` wires these into a Prometheus-Operator stack (e.g.
+kube-prometheus-stack); [monitoring.md](monitoring.md#complete-setup)
 has the install command. Its three parts are on by default:
 
 - `serviceMonitors.enabled` — `ServiceMonitor`s so Prometheus scrapes the
   operator and API, plus a `PodMonitor`
   that scrapes per-GameServer agent metrics from game pods in
-  `gamesNamespace` on their plain, named `metrics` containerPort (`9090`,
-  declared by the operator's `buildAgentContainer`; no TLS, no client cert —
-  the mTLS control port `8090` is never scraped).
+  `gamesNamespace` on their containerPort `metrics-tls` (`9090`). The control
+  port `8090` is never scraped. The monitors present the
+  [monitoring certificate](monitoring.md#encrypted-scrapes), which the add-on
+  asks for.
 - `serviceMonitors.scrapeNamespaceSelector` — set this to your Prometheus's
   namespace (e.g. `{matchLabels: {kubernetes.io/metadata.name: monitoring}}`)
   whenever `networkPolicies.enabled` of the main chart is `true`; the add-on
@@ -743,9 +742,8 @@ has the install command. Its three parts are on by default:
   watches a different label).
 
 All three have `labels:` you can set so a Prometheus/Grafana selector picks the
-objects up. The telemetry receiver add-on has its own `serviceMonitor` settings and
-needs a dashboard token for them. The DNS and SFTP add-ons have
-`serviceMonitor` too.
+objects up. The telemetry receiver, DNS and SFTP add-ons have `serviceMonitor` settings
+of their own.
 
 ### Metrics
 
@@ -762,7 +760,7 @@ replica reports the same cache-derived counts, so aggregate with
 Per-server, restore, schedule, cluster and API request metrics are listed in
 [Platform metrics](monitoring.md#platform-metrics).
 
-**Agent per-server metrics** (scraped over plain HTTP from the named `metrics` port, 9090, in each game pod when
+**Agent per-server metrics** (scraped over mTLS from the port `metrics-tls`, 9090, in each game pod when
 the monitoring add-on is installed):
 
 | Metric | Labels | Meaning |
@@ -1065,9 +1063,9 @@ expire after 90 days without a report) is at
     holding the dashboard token. With a token set, the receiver starts a
     dashboard listener on port `8444` that you reach by `kubectl port-forward`
     (or from peers listed in `dashboard.ingressFrom`). Without a token there is
-    no dashboard. The same token (as a Bearer token) protects the receiver's
-    `/metrics`, which is on this port. The port serves HTTPS with a certificate
-    of the install's own authority.
+    no dashboard. The port serves HTTPS with a certificate of the install's own
+    authority. `/metrics` is on port `9090` and needs the monitoring
+    certificate, not this token.
   - `publicSummary.enabled` — set `true` to enable `GET /v1/summary`, an
     unauthenticated endpoint on the same port that returns only five headline
     counts. Off by default.

@@ -6,24 +6,25 @@ are optional. A monitor resource alone does not prove discovery or network acces
 
 The monitors, alert rules and dashboards are the add-on chart
 `gameplane-monitoring`, installed next to the main chart; they form this pipeline.
-Agent and tunnel metrics are scraped by PodMonitors in the games namespace; the
-operator and API are scraped by ServiceMonitors. The telemetry receiver, the SFTP
+Agent and tunnel metrics are scraped by PodMonitors; the operator and API are
+scraped by ServiceMonitors. Every metrics port speaks HTTPS and answers only to
+the monitoring certificate, see [Encrypted scrapes](#encrypted-scrapes). The telemetry receiver, the SFTP
 endpoint and the DNS hub have `serviceMonitor` and `prometheusRule` settings of
 their own. Each ServiceMonitor and PodMonitor sets a
 `gameplane_component` target label.
 
 ```mermaid
 flowchart LR
-  agent["Agent sidecar :9090 metrics"] --> pma["PodMonitor gameplane-agent"]
-  tunnel["Tunnel relay :8091 health and metrics"] --> pmt["PodMonitor gameplane-tunnel"]
-  op["Operator :8080 metrics"] --> smo["ServiceMonitor gameplane-operator"]
-  api["API metrics listener"] --> sma["ServiceMonitor gameplane-api"]
+  agent["Agent sidecar :9090 metrics (mTLS)"] --> pma["PodMonitor gameplane-agent"]
+  tunnel["Tunnel relay :9092 metrics (mTLS)"] --> pmt["PodMonitor gameplane-tunnel"]
+  op["Operator :8080 metrics (mTLS)"] --> smo["ServiceMonitor gameplane-operator"]
+  api["API :9090 metrics (mTLS)"] --> sma["ServiceMonitor gameplane-api"]
   pma --> prom["Prometheus"]
   pmt --> prom
   smo --> prom
   sma --> prom
-  sftp["SFTP :9102 metrics (optional)"] --> smf["ServiceMonitor gameplane-sftp"]
-  dns["DNS hub HTTPS metrics (optional)"] --> smd["ServiceMonitor gameplane-dns-hub"]
+  sftp["SFTP :9102 metrics (mTLS, optional)"] --> smf["ServiceMonitor gameplane-sftp"]
+  dns["DNS hub :8443 metrics (mTLS, optional)"] --> smd["ServiceMonitor gameplane-dns-hub"]
   smf --> prom
   smd --> prom
   prom --> rules["PrometheusRule alerts (API, operator, backups, servers, scrape, relay, workload)"]
@@ -73,15 +74,13 @@ different Helm release. The Grafana sidecar must watch ConfigMaps labeled
 `grafana_dashboard: "1"` in the Gameplane release namespace.
 
 The add-on installs monitors, rules and dashboards unless you turn one off
-(`serviceMonitors.enabled`, `rules.enabled`, `dashboards.enabled`). Agent
-metrics use plain HTTP port 9090; tunnel metrics share the health listener on
-8091. Neither monitor uses the agent's mTLS control port or a client certificate.
-Check Prometheus **Status → Targets** for agent and tunnel targets with `up=1`,
+(`serviceMonitors.enabled`, `rules.enabled`, `dashboards.enabled`). Check Prometheus **Status → Targets** for agent and tunnel targets with `up=1`,
 then query `gameplane_agent_players_online` and `gameplane_tunnel_ready`.
 Unknown player counts are absent even when scraping works.
 
-The agent and tunnel PodMonitors live in the primary games namespace. Their
-target lists include that namespace and every entry in `operator.gameNamespaces`.
+The agent and tunnel PodMonitors live in the namespace of the Gameplane release,
+beside the certificate they name. Their target lists include the primary games
+namespace and every entry in `operator.gameNamespaces`.
 Ensure Prometheus honors PodMonitor namespace selectors and can list and watch
 pods in each target namespace. Provision the same approved scraper ingress in
 additional namespaces that enforce default deny, and allow Prometheus egress.
@@ -105,7 +104,7 @@ With the operator and its NetworkPolicies enabled, the add-on requires a nonempt
 message naming the setting. If another system owns the policies, set
 `serviceMonitors.externallyManagedPolicy: true`; that flag opens no traffic.
 Supply your own ingress policies selecting `app.kubernetes.io/name: gameplane-game`
-on TCP 9090 and `app.kubernetes.io/name: gameplane-tunnel` on TCP 8091, with a
+on TCP 9090 and `app.kubernetes.io/name: gameplane-tunnel` on TCP 9092, with a
 namespace selector for the scraper. Restricted Prometheus egress policies must
 also allow those destinations, DNS and API discovery.
 
@@ -120,9 +119,83 @@ uses Cilium and actual node/API addresses, tests a scraper in a separate
 namespace, revokes/restores the scrape policy, and checks an unapproved namespace
 cannot reach agent metrics.
 
+## Encrypted scrapes
+
+Every metrics port asks for a client certificate of the install's own authority
+that names the part `monitoring`. No other certificate opens a metrics port, and
+this one opens nothing else: not the API, not a console, not a file.
+
+With the add-on there is nothing to set up. It asks for the certificate, the
+issuer writes it to the Secret `gameplane-pki-monitoring` in the release namespace
+and renews it, and every monitor names that Secret. The Prometheus Operator reads
+the Secret through the Kubernetes API, so its service account must be allowed to
+read Secrets in the release namespace; its own manifests and kube-prometheus-stack
+allow that.
+
+A server that already ran when you upgraded to this version keeps its old agent,
+with its old plain metrics port, until its next restart. Prometheus does not scrape
+it until then. A relay is replaced during the upgrade.
+
+### Your own scrape settings
+
+Without the add-on, ask the issuer for the certificate yourself. It writes the
+Secret within a minute:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-pki-parts-own-monitoring
+  namespace: gameplane-system
+  labels:
+    gameplane.local/pki-parts: "true"
+data:
+  parts.json: '[{"role":"monitoring","calls":true}]'
+```
+
+Then give each scrape job the three files of the Secret and the name in the
+certificate of its target:
+
+| Target | Port | `server_name` |
+|---|---|---|
+| Operator | 8080 | `gameplane-operator.gameplane-system.svc` |
+| API | 9090 | `gameplane-api.gameplane-system.svc` |
+| Agent of a server | 9090 | `agent.metrics.gameplane.internal` |
+| Relay of a server | 9092 | `tunnel.metrics.gameplane.internal` |
+| SFTP endpoint, with `serviceMonitor.enabled` | 9102 | `gameplane-sftp-metrics.gameplane-system.svc` |
+| DNS hub | 8443 | `gameplane-dns-hub` |
+| Telemetry receiver | 9090 | `gameplane-telemetry-receiver.gameplane-system.svc` |
+
+```yaml
+scrape_configs:
+  - job_name: gameplane-agents
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/gameplane/ca.crt
+      cert_file: /etc/prometheus/gameplane/tls.crt
+      key_file: /etc/prometheus/gameplane/tls.key
+      server_name: agent.metrics.gameplane.internal
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: { names: [gameplane-games] }
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_name]
+        regex: metrics-tls
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: gameplane-game
+        action: keep
+```
+
+Prometheus can mount a Secret only from its own namespace. When it runs in another
+one, copy the Secret there with a tool that keeps the copy up to date: a copy made
+once stops working when the certificate ends. Prometheus reads the files again by
+itself. Keep the Secret as closed as your metrics.
+
 ## Dashboards
 
-- **Overview:** API and operator health, fleet state, players and firing alerts.
+- **Overview:** API and operator health, fleet state, players, firing alerts and the
+  time left on each certificate between Gameplane's parts.
 - **API:** traffic, errors, latency, sign-ins, database, audit, notifications and SFTP.
 - **Game Servers:** phase, players, CPU, memory, disk and network per server.
 - **Backups:** backup and restore phases and the state of each schedule.
@@ -131,7 +204,8 @@ cannot reach agent metrics.
 
 ## Alerts
 
-The `gameplane-platform` rule holds the alerts below. An alert for an optional
+The `gameplane-platform` rule holds the alerts below, and `gameplane-certificates`
+those on certificates. An alert for an optional
 component is in a rule of its own (`gameplane-sftp`, `gameplane-dns`,
 `gameplane-telemetry-receiver`) and needs that component's `prometheusRule.enabled`
 and `serviceMonitor.enabled`. The other `...Down` alerts need
@@ -166,8 +240,8 @@ Fix the pod, certificate or scraper policy.
 ### GameplaneTelemetryReceiverDown
 
 No healthy telemetry receiver target for 5 minutes. Reports wait in the panels meanwhile.
-Check the gameplane-telemetry-receiver pod and logs, and the Secret of `dashboard.tokenSecretRef`.
-Fix the pod or the token, or allow the scraper in `serviceMonitor.scrapeNamespaceSelector` of that add-on.
+Check the gameplane-telemetry-receiver pod and logs.
+Fix the pod, or allow the scraper in `serviceMonitor.scrapeNamespaceSelector` of that add-on.
 
 ### GameplaneAPIErrorRate
 
@@ -275,6 +349,38 @@ which most CSI drivers provide. `hostPath` and k3s `local-path` volumes share th
 node's disk and report none; there the Game Servers dashboard compares use with the
 requested size, and `GameplaneNodePressure` covers the node.
 
+### GameplaneCertificateExpiring
+
+A certificate between Gameplane's own parts has less than 14 days left (critical).
+The issuer renews each one long before that, so renewal has failed for weeks. When
+the certificate ends, the part it belongs to cannot be reached.
+Check the logs of the `gameplane-pki` Pod and
+`kubectl -n gameplane-system get configmap gameplane-pki-status -o yaml`, which names the last problem.
+Fix that cause; the issuer tries again by itself. With `pki.renewBefore` set below
+14 days this alert fires on healthy certificates: silence it.
+
+### GameplaneCAExpiring
+
+The certificate authority of the install has less than 180 days left. When it ends,
+no part of Gameplane trusts another one.
+Replace it in good time, see [security.md](security.md#api--agent) for what hangs on it.
+
+### GameplaneCallersRefused
+
+One part turned away more than 10 connections in 15 minutes because of the caller's
+certificate, for 15 minutes in a row. The `reason` label says why:
+`no_certificate`, `unknown_authority`, `expired` or `role_not_allowed`.
+Check the log of the Pod in the alert: it names the caller and its address.
+After an upgrade, upgrade the add-ons too. If the caller is none of your parts,
+something in the cluster is trying Gameplane's ports: find that Pod.
+
+### GameplaneOldCertificateAuthority
+
+Parts have used a certificate from before the upgrade to one authority for over 7 days.
+Read `kubectl -n gameplane-system get configmap gameplane-pki-legacy -o yaml`: it names them.
+Restart those game servers before you upgrade again, because a later release no
+longer accepts these certificates.
+
 ### GameplaneDatabaseCopiesMissing
 
 Fewer copies of the bundled panel database answer than `api.db.bundled.instances`
@@ -363,6 +469,9 @@ notice a backup file that is damaged or removed after a good run.
 | `gameplane_restore_last_failure_timestamp_seconds{server_namespace,server}` | When a restore of the server last failed |
 | `gameplane_backup_schedule_last_run_succeeded` | 1 when the newest backup of the schedule succeeded |
 | `gameplane_backup_schedule_suspended` | 1 when the schedule is suspended |
+| `gameplane_pki_certificate_not_after_seconds{role,secret}`, `gameplane_pki_ca_not_after_seconds` | When a certificate, or the authority, ends |
+| `gameplane_pki_legacy_dependents{role}` | Parts still on a certificate from before the upgrade |
+| `gameplane_tls_refused_callers_total{reason}` | Connections refused because of the caller's certificate |
 
 Schedule metrics carry `server_namespace`, `schedule` and `server`.
 

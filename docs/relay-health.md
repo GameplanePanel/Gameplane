@@ -3,8 +3,9 @@
 The frp/Playit wrapper's process health and its provider connection are separate.
 On Pod TCP port 8091, `/healthz` reports that the wrapper's HTTP server is alive,
 `/readyz` returns 200 only when the provider connection and configured forwards
-are confirmed, and `/status` returns a small JSON state without credentials or
-provider response text. The operator installs a startup probe on `/healthz` and
+are confirmed. Both answer `ok` or `not ok` and nothing else; the state behind
+the answer is in the metrics on port 9092, which ask for the
+[monitoring certificate](monitoring.md#encrypted-scrapes). The operator installs a startup probe on `/healthz` and
 a readiness probe on `/readyz` for frp. Playit uses `/healthz` for Pod readiness
 because its pinned provider cannot supply live connection evidence. An external relay outage does not trigger a
 liveness restart of the wrapper.
@@ -129,7 +130,7 @@ capacity guarantee. Readiness and replacement changes preserve this contract.
 
 ## Forwarding capacity
 
-The embedded Tailscale relay exports the following series on port 8091 at
+The embedded Tailscale relay exports the following series on port 9092 at
 `/metrics`. A Ready relay can have full queues. Readiness measures the
 connection and listeners, while these series measure the local forwarding path.
 

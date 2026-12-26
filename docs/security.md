@@ -527,10 +527,10 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   `networkPolicies.probePorts`.
 - `allow-prometheus-to-agent` — opt-in (rendered only by the monitoring add-on
   when its `serviceMonitors.scrapeNamespaceSelector` is set) policy allowing Prometheus
-  pods in the selected namespace to reach the agent's plain-HTTP metrics port
-  (TCP 9090). The per-server probe policy opens it only for a game that uses
+  pods in the selected namespace to reach the agent's metrics port
+  (TCP 9090), which then asks for the monitoring certificate. The per-server probe policy opens it only for a game that uses
   that probe port. A shared `probePorts` entry for 9090 or the legacy all-port
-  kubelet allowance can also grant access to this unauthenticated listener.
+  kubelet allowance can also open this port, not what is behind the certificate.
 - `allow-game-public-egress` — (enabled by default, gated by
   `networkPolicies.gameEgress.enabled`) allows game pods to reach the public
   internet for binary/asset/mod downloads. Set `networkPolicies.gameEgress.enabled: false`
@@ -965,8 +965,8 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   Connections still logging in are capped at 64 in total and at
   `maxPreAuthPerIP` (default 8) per source IP, so one address cannot
   starve everyone else.
-- **Metrics.** `/metrics` has no authentication. The SFTP pod binds it to
-  loopback by default. The chart serves it on the pod address only when
+- **Metrics.** `/metrics` answers only to the monitoring certificate. The SFTP
+  pod binds it to loopback by default. The chart serves it on the pod address only when
   `serviceMonitor.enabled` is true, through the separate in-cluster
   `gameplane-sftp-metrics` Service and a NetworkPolicy rule for
   `serviceMonitor.scrapeNamespaceSelector`. The public `gameplane-sftp`
@@ -1591,8 +1591,9 @@ limiter, is what makes guessing infeasible:
   `HttpOnly; Secure; SameSite=Strict` session cookie valid 12 hours; login
   and logout also require a same-origin `Origin`; logins are limited to 5
   per minute per source
-- scripts can send `Authorization: Bearer <token>`; `/metrics` accepts only
-  the Bearer token
+- scripts can send `Authorization: Bearer <token>`. Beside a panel `/metrics` is
+  not on this port but on port 9090, for the monitoring certificate only; on a
+  provider's receiver it accepts only the Bearer token
 - the cookie key is derived from the token, so replacing the token
   invalidates every session and loses no data
 - every dashboard response carries a strict `Content-Security-Policy`, with
@@ -1802,7 +1803,7 @@ Secrets Gameplane reads or creates, by convention:
   adds a zone; you create TSIG keys. Only the DNS managers read them. See
   [DNS layer](#dns-layer-spec-046-optional).
 - telemetry receiver credentials, in the `gameplane-telemetry-receiver` add-on —
-  `dashboard.tokenSecretRef` (dashboard and `/metrics` token, at least 32
+  `dashboard.tokenSecretRef` (dashboard token, at least 32
   characters) and `pepperSecretRef`
   (install-ID pepper), both user-supplied and injected as env vars
   (`DASHBOARD_TOKEN`, `ID_PEPPER`), never flags. See
@@ -2113,5 +2114,11 @@ any other unauthenticated surface. This is a hard requirement — see
 The API's Prometheus metrics follow the same rule. They are served on a
 dedicated listener (`--metrics-addr`, chart value `api.metricsPort`,
 default `9090`), never on the public API port that the Ingress and the web
-front end route to, so `/metrics` on the dashboard host answers 404. The
-chart's ServiceMonitor scrapes the metrics port from inside the cluster.
+front end route to, so `/metrics` on the dashboard host answers 404.
+
+Every metrics port of Gameplane (operator, API, agent, relay, SFTP endpoint, DNS
+hub, telemetry receiver) speaks TLS 1.3 and lets in one caller: the certificate
+that names the part `monitoring`. No other part has that certificate, and no other
+port accepts it, so a stolen one shows metrics and nothing else. It is in the Secret
+`gameplane-pki-monitoring`, and exists only when an add-on with a scrape target, or
+[your own part list](monitoring.md#encrypted-scrapes), asks for it.

@@ -49,8 +49,8 @@ Other values:
   pod from one address, for example behind a load balancer that hides client
   addresses.
 - Metrics: with `serviceMonitor.enabled=true` the chart adds a
-  `gameplane-sftp-metrics` Service (port 9102, in-cluster only) and a
-  ServiceMonitor. Without it the SFTP pod serves no metrics outside the pod.
+  `gameplane-sftp-metrics` Service (port 9102, in-cluster only, for the
+  [monitoring certificate](monitoring.md#encrypted-scrapes)) and a ServiceMonitor. Without it the SFTP pod serves no metrics outside the pod.
 - `files.maxUploadSize` of the main chart (default `20Gi`): the largest single file one upload can
   send, through SFTP and the dashboard. It accepts Kubernetes quantities
   (`Ki`, `Mi`, `Gi`, `Ti`, `K`, `M`, `G`, `T`) or a plain byte count. Uploads
