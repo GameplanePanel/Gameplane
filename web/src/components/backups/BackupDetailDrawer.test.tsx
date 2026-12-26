@@ -84,6 +84,7 @@ describe("BackupDetailDrawer", () => {
       );
       await screen.findByText(/Backup details/i);
       expect(screen.getByRole("dialog", { name: /backup details/i })).toBeInTheDocument();
+      expect(screen.getByRole("dialog", { name: /backup details/i })).toHaveAccessibleDescription("alpha-1");
       await user.keyboard("{Escape}");
       expect(onClose).toHaveBeenCalledOnce();
       expect(warning.mock.calls.flat().map(String).join(" ")).not.toContain("without a pressable child");
@@ -298,6 +299,7 @@ describe("BackupDetailDrawer", () => {
     expect(deleteHandler).not.toHaveBeenCalled();
     const confirm = await screen.findByRole("alertdialog");
     expect(confirm).toHaveTextContent("Delete backup alpha-1 in local / gameplane-games? This cannot be undone.");
+    expect(confirm).toHaveAccessibleDescription(/Delete backup alpha-1 in local \/ gameplane-games/);
     expect(within(confirm).queryByRole("textbox")).toBeNull();
     await userEvent.click(within(confirm).getByRole("button",{name:"Delete"}));
     await waitFor(() => {

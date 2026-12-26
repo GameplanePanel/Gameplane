@@ -2,7 +2,7 @@ import {ConfirmDialog} from "@/components/ui/ConfirmDialog";
 import {APIError} from "@/lib/api";
 import {httpAction, readServerActionDecisions, useServerActionDecisions} from "@/lib/useServerActionDecisions";
 import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, useResourceAccess, hasServerAction, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Drawer, Button } from "@heroui/react";
 import { Download, RotateCcw, Trash2 } from "lucide-react";
@@ -33,6 +33,7 @@ interface Props {
 
 export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, source, backupUid, restoreEligible, target: explicitTarget, permissions: explicitPermissions }: Props) {
   const intl = useOptionalIntl();
+  const backupNameId = useId();
   const resourceTarget = useResourceTarget({ name: name ?? "", namespace: ns }, explicitTarget);
   const resourceClient = useResourceClient(resourceTarget);
   const { Backups } = resourceClient;
@@ -92,11 +93,11 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, s
   return <>
     <Drawer.Backdrop isOpen={open} onOpenChange={(next) => { if (!next) onClose(); }}>
         <Drawer.Content placement="right" className="me-4">
-          <Drawer.Dialog className="flex flex-col w-[440px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] p-0">
+          <Drawer.Dialog aria-describedby={backupNameId} className="flex flex-col w-[440px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] p-0">
             <Drawer.Header className="shrink-0 border-b border-border p-5 flex flex-row items-center justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <Drawer.Heading className="text-base font-semibold">{intl.formatMessage({ id: "web.components.backups.backup_detail_drawer.backup_details", defaultMessage: "Backup details", description: "Backup details drawer: heading at the top of the side panel for one backup; the backup name is shown below it" })}</Drawer.Heading>
-                <div className="font-mono text-xs text-muted [overflow-wrap:anywhere]">{name}</div>
+                <div id={backupNameId} className="font-mono text-xs text-muted [overflow-wrap:anywhere]">{name}</div>
               </div>
               {canRestore && <Button
                 variant="ghost"

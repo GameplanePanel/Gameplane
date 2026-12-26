@@ -1,5 +1,5 @@
 import { useResourceClient, useResourceTarget, type ResourceTarget } from "@/lib/resourceTarget";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertDialogBackdrop,
@@ -56,9 +56,10 @@ export function WipeServerDialog({
     },
   });
 
+  const warningId = useId();
   const description: ReactNode = (
     <div className="space-y-4">
-      <div className="text-sm text-muted">{intl.formatMessage({ id: "web.components.server.wipe_server_dialog.wipe_warning", defaultMessage: "This permanently deletes the world data for <b>{serverName}</b>. Backups are not removed. This cannot be undone.", description: "Wipe server dialog: warning that the world data is permanently deleted, backups are kept and the action cannot be undone; {serverName} is the server name, shown in monospace inside the <b> tag, which must be kept around it" }, { serverName: name, b: (chunks) => <span className="font-mono text-foreground">{chunks}</span> })}</div>
+      <div id={warningId} className="text-sm text-muted">{intl.formatMessage({ id: "web.components.server.wipe_server_dialog.wipe_warning", defaultMessage: "This permanently deletes the world data for <b>{serverName}</b>. Backups are not removed. This cannot be undone.", description: "Wipe server dialog: warning that the world data is permanently deleted, backups are kept and the action cannot be undone; {serverName} is the server name, shown in monospace inside the <b> tag, which must be kept around it" }, { serverName: name, b: (chunks) => <span className="font-mono text-foreground">{chunks}</span> })}</div>
       {wipe.isError && (
         <div className="rounded-lg bg-danger/10 p-3 text-sm text-danger">
           {errorTextIntl(intl, wipe.error, intl.formatMessage({ id: "web.components.server.wipe_server_dialog.wipe_failed", defaultMessage: "wipe failed", description: "Wipe server dialog: fallback error text when the wipe request fails without a message" }))}
@@ -77,7 +78,7 @@ export function WipeServerDialog({
       isDismissable={!wipe.isPending} isKeyboardDismissDisabled={wipe.isPending}
     >
         <AlertDialogContainer>
-          <AlertDialogDialog>
+          <AlertDialogDialog aria-describedby={warningId}>
             <AlertDialogHeader>
               <div className="flex items-start gap-4">
                 <AlertDialogIcon
@@ -95,6 +96,7 @@ export function WipeServerDialog({
                 {description}
 
                 <Checkbox
+                  isDisabled={wipe.isPending}
                   isSelected={confirmed}
                   onChange={() => setConfirmed(!confirmed)}
                 >

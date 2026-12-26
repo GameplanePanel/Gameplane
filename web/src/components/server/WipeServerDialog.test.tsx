@@ -236,6 +236,7 @@ describe("WipeServerDialog", () => {
     renderWithProviders(<WipeServerDialog name="mc-survival" open onOpenChange={onOpenChange} />);
     const dialog = screen.getByRole("alertdialog", { name: "Wipe world?" });
     expect(dialog).toHaveTextContent("mc-survival");
+    expect(dialog).toHaveAccessibleDescription(/permanently deletes.*mc-survival/);
     await user.click(screen.getByRole("checkbox"));
     await user.keyboard("{Escape}");
     expect(onOpenChange.mock.calls).toEqual([[false]]);
@@ -327,6 +328,7 @@ describe("WipeServerDialog", () => {
 
     await user.click(confirmBtn);
 
+    expect(checkbox).toBeDisabled();
     expect(cancelBtn).toBeDisabled();
     expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
     await user.keyboard("{Escape}");
