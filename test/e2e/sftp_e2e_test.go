@@ -153,10 +153,12 @@ func sftpGeneratePassword(t *testing.T, cli *APIClient, length int) string {
 	t.Helper()
 	body := credentialRequest(t, cli, http.MethodPost, "/users/me/sftp/password", map[string]int{"length": length}, http.StatusOK)
 	var out struct {
-		Password string `json:"password"`
+		Password  string    `json:"password"`
+		Length    int       `json:"length"`
+		CreatedAt time.Time `json:"createdAt"`
 	}
-	if err := json.Unmarshal(body, &out); err != nil || len(out.Password) != length {
-		t.Fatalf("generate sftp password: want %d chars, got %d (%v)", length, len(out.Password), err)
+	if err := json.Unmarshal(body, &out); err != nil || len(out.Password) != length || out.Length != length || out.CreatedAt.IsZero() {
+		t.Fatalf("generate sftp password: invalid issuance metadata or length (want %d, got %d, err %v)", length, len(out.Password), err)
 	}
 	return out.Password
 }

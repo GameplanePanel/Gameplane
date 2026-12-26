@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { makeUser } from "@/test/factories";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { setCurrentCluster } from "@/lib/cluster";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -23,7 +24,7 @@ const registrations = [
 ];
 
 const tokenA = { id: 12, cluster: "remote-lab", prefix: "gpsftps_ab12…", createdAt: "2026-10-03T10:00:00Z", lastUsedAt: null, revokedAt: null };
-const tokenB = { id: 13, cluster: "remote-lab", prefix: "gpsftps_cd34…", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null };
+const tokenB = { id: 13, cluster: "remote-lab", prefix: TOKEN.slice(0, 12), createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null };
 
 function remoteView(tokens: unknown[] = [tokenA]) {
   return { cluster: "remote-lab", registrationVersion:"registration-a", endpointVersion:"endpoint-a",
@@ -54,7 +55,7 @@ describe("ClustersPage SFTP drawer", () => {
     expect(screen.getByLabelText(/Host key fingerprint/)).toHaveValue(FINGERPRINT);
     expect(screen.getByText("Endpoint tokens · 2 of 2 in use")).toBeInTheDocument();
     expect(screen.getByText("gpsftps_ab12…")).toBeInTheDocument();
-    expect(screen.getByText("gpsftps_cd34…")).toBeInTheDocument();
+    expect(screen.getByText(tokenB.prefix)).toBeInTheDocument();
   });
 
   it("saves the endpoint with the trimmed address and fingerprint", async () => {
@@ -285,6 +286,9 @@ describe("ClustersPage SFTP drawer", () => {
     await openRemoteDrawer();
     await userEvent.click(await screen.findByRole("button",{name:"Create token"}));
     await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    expect(screen.getByRole("button", {name:"Cancel"})).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeVisible();
     const refresh = () => act(async () => { await client.invalidateQueries({queryKey:["clusters","remote-lab","sftp"]}); });
     permitted = false;
     await refresh();
@@ -300,14 +304,15 @@ describe("ClustersPage SFTP drawer", () => {
     expect(JSON.stringify(client.getQueriesData({queryKey:["clusters","remote-lab","sftp"]}))).not.toContain(TOKEN);
   });
 
-  it.each(["issue","read","registration","error","revoked"])("drops a revealed token on %s change without restoring it", async change => {
+  it.each(["issue","read","registration","error","revoked","replaced","session"])("drops a revealed token on %s change without restoring it", async change => {
     let issued = false;
     let denied = false;
     server.use(
       http.get("/clusters/remote-lab/sftp", () => {
         if (denied && change === "error") return new HttpResponse(null,{status:403});
         return HttpResponse.json({
-          ...remoteView(issued && !(denied && change === "revoked") ? [tokenB] : []),
+          ...remoteView(issued && !(denied && change === "revoked") ?
+            [denied && change === "replaced" ? {...tokenB, createdAt:"2026-11-22T10:00:00Z"} : tokenB] : []),
           registrationVersion:denied && change === "registration" ? "registration-b" : "registration-a",
           capabilities:{...allDuties,viewTokens:!denied || change!=="read",issueToken:!denied || change!=="issue"},
         });
@@ -323,7 +328,21 @@ describe("ClustersPage SFTP drawer", () => {
     expect(await screen.findByTestId("cluster-sftp-token-value")).toHaveTextContent(TOKEN);
     const refetch = () => act(async () => { await client.invalidateQueries({queryKey:["clusters","remote-lab","sftp"]}); });
     denied = true;
-    await refetch();
+    if (change === "session") {
+      const user = userEvent.setup();
+      const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      bindBrowserSession();
+      try {
+        document.cookie = "gameplane_csrf=other-session; path=/";
+        await user.click(screen.getByRole("button", {name:"Copy"}));
+        expect(copy).not.toHaveBeenCalled();
+      } finally {
+        document.cookie = "gameplane_csrf=; max-age=0; path=/";
+        bindBrowserSession();
+      }
+    } else {
+      await refetch();
+    }
     await waitFor(() => expect(screen.queryByText(TOKEN)).toBeNull());
     denied = false;
     await refetch();

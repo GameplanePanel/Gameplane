@@ -1626,6 +1626,10 @@ or apply anything. It runs in one of two modes.
   accepts an MCP token only for `GET` and `HEAD` on a fixed list of read routes. The
   server itself holds no Kubernetes permissions in this mode, so the RBAC
   described below does not apply to it.
+  The dashboard confirms a newly created token against the active entries
+  in your account before showing it once. If confirmation fails, review the
+  list and revoke any unused token before creating another. Both Copy buttons
+  check the latest list and browser session again.
 - **Break-glass mode.** `kubectl exec -i deploy/gameplane-mcp-server -n <release-namespace> -- /mcp-server serve`.
   Access is admin-only by virtue of `kubectl exec` rights; no Gameplane user
   check happens on this path. The pod's ServiceAccount has namespaced Roles
