@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/GameplanePanel/gameplane/addon"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -25,17 +26,37 @@ type SFTPClusterMount struct {
 	Sessions *auth.SessionStore
 	// Kube reads the host key Secret and checks that a cluster registration exists. It may be nil.
 	Kube *kube.Client
-	// PublicAddress is sftp.publicAddress from the chart: the panel's own endpoint address (host or host:port).
+	// Record returns the presence record of the SFTP add-on, and false while it is not installed (spec 058).
+	// When it is set, the fields below it are ignored and follow the record instead.
+	Record func() (addon.SFTPRecord, bool)
+	// PublicAddress is the panel's own endpoint address (host or host:port).
 	PublicAddress string
 	// HostKeySecret names the Secret (key host_key) in Namespace that holds the panel's SFTP host key.
 	HostKeySecret string
 	// Namespace is the release namespace: the host key Secret is rendered there, and the API's Role grants
-	// get on it there (charts/gameplane/templates/api.yaml).
+	// get on it there (charts/gameplane-sftp/templates/sftp.yaml).
 	Namespace string
-	// Enabled reports whether the panel's own SFTP endpoint is deployed (sftp.enabled).
+	// Enabled reports whether the panel's own SFTP endpoint is deployed.
 	Enabled bool
-	// Port is the SFTP port the endpoint listens on (sftp.port). PublicAddress may carry its own port instead.
+	// Port is the SFTP port the endpoint listens on. PublicAddress may carry its own port instead.
 	Port int
+}
+
+// current returns m with the endpoint fields taken from the add-on's record, when m follows one. An endpoint
+// that logs in to another panel is not this panel's own, so it counts as not deployed here.
+func (m SFTPClusterMount) current() SFTPClusterMount {
+	if m.Record == nil {
+		return m
+	}
+	rec, installed := m.Record()
+	if !installed || !rec.Local {
+		rec = addon.SFTPRecord{}
+	}
+	m.Enabled = rec.Local
+	m.PublicAddress = rec.PublicAddress
+	m.HostKeySecret = rec.HostKeySecret
+	m.Port = rec.Port
+	return m
 }
 
 // sftpClusterDeps is what the SFTP cluster routes need. Functions keep the handlers testable without a cluster.
@@ -43,6 +64,8 @@ type sftpClusterDeps struct {
 	sessions       *auth.SessionStore
 	defaultCluster string
 	localAddress   string
+	// currentAddress replaces localAddress when the address can change while the API runs.
+	currentAddress func() string
 	// exists reports whether cluster is a known cluster (the panel's own or a registered remote).
 	exists func(ctx context.Context, cluster string) (bool, error)
 	// localFingerprint returns the panel's SFTP host key fingerprint, or "" when no key is stored yet.
@@ -144,7 +167,7 @@ func (h *sftpClusterHandler) cluster(w http.ResponseWriter, req *http.Request, d
 	return name, true
 }
 
-// endpoint returns the address and fingerprint of cluster: chart values and the host key Secret for the
+// endpoint returns the address and fingerprint of cluster: the add-on record and the host key Secret for the
 // panel's own cluster, the stored registration for a remote one.
 func (h *sftpClusterHandler) endpoint(ctx context.Context, cluster string) (string, string, error) {
 	if cluster == h.d.defaultCluster {
@@ -152,10 +175,14 @@ func (h *sftpClusterHandler) endpoint(ctx context.Context, cluster string) (stri
 		if err != nil {
 			return "", "", err
 		}
-		if !validSFTPAddress(h.d.localAddress) {
+		address := h.d.localAddress
+		if h.d.currentAddress != nil {
+			address = h.d.currentAddress()
+		}
+		if !validSFTPAddress(address) {
 			return "", fp, nil
 		}
-		return h.d.localAddress, fp, nil
+		return address, fp, nil
 	}
 	ep, found, err := h.d.sessions.GetSFTPClusterEndpoint(ctx, cluster)
 	if err != nil || !found {

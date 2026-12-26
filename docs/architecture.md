@@ -692,7 +692,8 @@ flowchart LR
   permission). Disabled by default; enabled cluster-wide via `capture.enabled`
   Helm value. See the [`GameplanePanel/capture-sidecar`](https://github.com/GameplanePanel/capture-sidecar) repo (the `capture-sidecar/` submodule).
 - **sftp [optional]**: an SFTP endpoint for game server files (submodule
-  `GameplanePanel/sftp`, the `sftp/` folder; spec 040), enabled by `sftp.enabled`.
+  `GameplanePanel/sftp`, the `sftp/` folder; spec 040), installed with the add-on chart
+  `gameplane-sftp`.
   It holds no game volumes and no credential store: each login and file
   operation is decided by the API as the signed-in user, and each cluster
   endpoint authenticates to the API with its own service token. See

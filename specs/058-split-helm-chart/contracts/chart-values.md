@@ -7,7 +7,7 @@ The main chart of the split release fails the render when any of these is true, 
 | Old setting in `gameplane` | Add-on | Same settings in the add-on |
 |---|---|---|
 | `dns.enabled` | `gameplane-dns` | `dns.clusterID` becomes `clusterID`; `dns.image` becomes `managerImage`, because `image` is the block every add-on has; `dns.hub`, `dns.managers`, `dns.panelSubjects` and the placement keys keep their names at the top level. New: `offlineCertificates` (default false), without which a render that cannot read the cluster is refused, as `argoCD.enabled` was |
-| `sftp.enabled` | `gameplane-sftp` | Every key under `sftp.` moves to the top level with the same name |
+| `sftp.enabled` | `gameplane-sftp` | Every key under `sftp.` moves to the top level with the same name, except `sftp.image`, a full image reference, which becomes `imageRef`: `image` is the common block |
 | `mcpServer.enabled` | `gameplane-mcp-server` | Every key under `mcpServer.` moves to the top level |
 | `api.audit.webhook.syslogBridge.enabled` | `gameplane-audit-syslog-bridge` | Every key under `syslogBridge.` moves to the top level |
 | `api.telemetry.receiver.enabled` | `gameplane-telemetry-receiver` | Every key under `receiver.` moves to the top level |

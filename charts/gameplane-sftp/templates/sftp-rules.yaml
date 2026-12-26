@@ -1,8 +1,6 @@
 {{- /* The alert of the SFTP endpoint. It reads the target of the ServiceMonitor in sftp.yaml. */ -}}
-{{- $sftp := .Values.sftp | default dict }}
-{{- if $sftp.enabled }}
-{{- $rule := $sftp.prometheusRule | default dict }}
-{{- if and $rule.enabled ($sftp.serviceMonitor | default dict).enabled }}
+{{- $rule := .Values.prometheusRule | default dict }}
+{{- if and $rule.enabled (.Values.serviceMonitor | default dict).enabled }}
 {{- $ns := .Release.Namespace }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -10,7 +8,7 @@ metadata:
   name: gameplane-sftp
   namespace: {{ $ns }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with $rule.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -27,5 +25,4 @@ spec:
             summary: Gameplane SFTP endpoint has no healthy metrics target
             description: Check the gameplane-sftp pods and logs, then Prometheus targets and NetworkPolicy.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanesftpdown
-{{- end }}
 {{- end }}

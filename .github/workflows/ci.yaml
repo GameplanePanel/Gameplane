@@ -1286,9 +1286,9 @@ jobs:
       - name: check MCP server RBAC scope
         run: bash charts/gameplane/tests/mcp-server-rbac.sh
       - name: check SFTP endpoint renders
-        run: bash charts/gameplane/tests/sftp.sh
+        run: bash charts/gameplane-sftp/tests/sftp.sh
       - name: check SFTP offline renders with external Secrets
-        run: bash charts/gameplane/tests/sftp-external-secrets.sh
+        run: bash charts/gameplane-sftp/tests/sftp-external-secrets.sh
 
   standalone-compose:
     name: standalone Compose smoke
@@ -1383,6 +1383,8 @@ jobs:
         run: python3 charts/tests/check_addon_monitoring.py
       - name: DNS add-on chart renders
         run: python3 charts/tests/check_addon_dns.py
+      - name: SFTP add-on chart renders
+        run: python3 charts/tests/check_addon_sftp.py
       - name: deterministic offline native chart and upgrade renders
         run: python3 charts/tests/check_argocd.py
       - name: gateway isolation and API-disabled chart renders
@@ -2139,7 +2141,7 @@ jobs:
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: sftp
             parallel: 1
-            test_timeout: 20m # chart enable, SFTP login, 32 MiB round trip, stopped-server and revocation checks
+            test_timeout: 35m # move from the main chart to the add-on (spec 058), SFTP login, 32 MiB round trip, stopped-server and revocation checks
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: themes
             parallel: 1

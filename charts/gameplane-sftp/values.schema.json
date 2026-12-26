@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "gameplane-sftp values",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object"
+    },
+    "gameplane-lib": {
+      "type": "object"
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "registry": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        },
+        "digests": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "pullSecrets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "imageRef": {
+      "type": "string"
+    },
+    "serviceType": {
+      "enum": [
+        "ClusterIP",
+        "NodePort",
+        "LoadBalancer"
+      ]
+    },
+    "nodePort": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 32767
+    },
+    "loadBalancerIP": {
+      "type": "string"
+    },
+    "publicAddress": {
+      "type": "string"
+    },
+    "useExistingLocalServiceToken": {
+      "type": "boolean"
+    },
+    "apiURL": {
+      "type": "string"
+    },
+    "apiCASecret": {
+      "type": "string"
+    },
+    "serviceTokenSecret": {
+      "type": "string"
+    },
+    "hostKeySecret": {
+      "type": "string"
+    },
+    "idleTimeout": {
+      "type": "string"
+    },
+    "maxSessionsPerUser": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxTransfersPerUser": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxPreAuthPerIP": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "scrapeNamespaceSelector": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "prometheusRule": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "replicas": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "nodeSelector": {
+      "type": "object"
+    },
+    "tolerations": {
+      "type": "array"
+    },
+    "affinity": {
+      "type": "object"
+    },
+    "topologySpreadConstraints": {
+      "type": "array"
+    },
+    "priorityClassName": {
+      "type": "string"
+    },
+    "resources": {
+      "type": "object"
+    },
+    "main": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "gamesNamespaces": {
+          "type": "string"
+        },
+        "networkPolicies": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "apiEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "operatorEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "standalone": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "podSecurityVersion": {
+          "type": "string"
+        },
+        "databaseInstances": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "databaseBackup": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "controlPlaneNamespace": {
+          "type": "string"
+        },
+        "apiServerCIDRs": {
+          "type": "string"
+        },
+        "kubeletCIDRs": {
+          "type": "string"
+        },
+        "privateCIDRs": {
+          "type": "string"
+        },
+        "ciliumPolicies": {
+          "enum": [
+            "",
+            "auto",
+            "always",
+            "never"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

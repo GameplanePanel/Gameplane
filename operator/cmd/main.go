@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	"github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	"github.com/GameplanePanel/gameplane/operator/internal/agent"
 	"github.com/GameplanePanel/gameplane/operator/internal/controller"
@@ -602,6 +603,7 @@ func main() {
 	// add-on were gone for the first seconds after an operator restart.
 	addons := controller.NewAddonReader("", Version, ctrl.Log.WithName("addons"))
 	addons.Refresh()
+	serveraccess.FollowSFTPHostKeySecret(addons.SFTPHostKeySecret)
 
 	if err := (&controller.GameServerReconciler{
 		Client:                  mgr.GetClient(),

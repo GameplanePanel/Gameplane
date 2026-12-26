@@ -2,8 +2,8 @@
 
 Gameplane can serve the files of your game servers over SFTP, so you can use
 FileZilla, WinSCP or the `sftp` command to upload worlds and mods, and download
-backups. SFTP is off by default. It is an optional component, like the MCP
-server and the audit syslog bridge.
+backups. SFTP is an add-on: a chart of its own, `gameplane-sftp`, that you
+install beside the `gameplane` release.
 
 Every login and every file operation goes through the Gameplane API as the
 signed-in user. The SFTP pod keeps no game data. Permissions, ownership and
@@ -12,15 +12,22 @@ what they could already reach in the dashboard.
 
 ## Turn it on
 
-These examples use the same checkout that installed the release.
-`--reuse-values` keeps its image registry and tag. When upgrading the checkout,
-supply the [new build's tag](install.md#install-from-a-source-checkout).
-Enable SFTP with Helm:
+Install the add-on in the namespace of the `gameplane` release, with the same
+version as Gameplane:
 
 ```sh
-helm upgrade gameplane charts/gameplane --reuse-values \
-  --set sftp.enabled=true
+helm install gameplane-sftp oci://ghcr.io/gameplanepanel/charts/gameplane-sftp \
+  --version <Gameplane version> --namespace gameplane-system
 ```
+
+From a checkout, run `helm dependency build charts/gameplane-sftp` once and use
+`charts/gameplane-sftp` instead of the `oci://` address, without `--version`.
+The add-on uses the image registry and tag of the main install. The panel
+notices it within two minutes, without a restart; until then logins fail.
+
+If an older release had `sftp.enabled=true`, the upgrade stops and shows the
+command to run. Upgrade without the `sftp` block, then install the add-on with
+your settings. The host key, the service token and the address stay the same.
 
 By default the endpoint is a `ClusterIP` Service on port `2222`, which only
 reaches the cluster from inside. To accept connections from your network, pick
@@ -28,23 +35,23 @@ an exposure:
 
 | Value | Use it when |
 | --- | --- |
-| `sftp.serviceType: LoadBalancer` | Your cloud or load balancer gives the Service an address. Set `sftp.loadBalancerIP` to request one. |
-| `sftp.serviceType: NodePort` | Clients can reach a node address. Set `sftp.nodePort` (30000-32767) to fix the port. |
-| `sftp.publicAddress` | Set this to the address users should type, for example `files.example.com:2222`. The profile page shows it. |
+| `serviceType: LoadBalancer` | Your cloud or load balancer gives the Service an address. Set `loadBalancerIP` to request one. |
+| `serviceType: NodePort` | Clients can reach a node address. Set `nodePort` (30000-32767) to fix the port. |
+| `publicAddress` | Set this to the address users should type, for example `files.example.com:2222`. The profile page shows it. |
 
 Other values:
 
-- `sftp.port` (default `2222`): the port the SFTP server listens on.
-- `sftp.idleTimeout` (default `15m`): an idle SFTP session is closed after this.
-- `sftp.maxSessionsPerUser` (default `4`) and `sftp.maxTransfersPerUser` (default `8`).
-- `sftp.maxPreAuthPerIP` (default `8`): connections one address may have open
+- `port` (default `2222`): the port the SFTP server listens on.
+- `idleTimeout` (default `15m`): an idle SFTP session is closed after this.
+- `maxSessionsPerUser` (default `4`) and `maxTransfersPerUser` (default `8`).
+- `maxPreAuthPerIP` (default `8`): connections one address may have open
   while logging in; more are closed at once. Raise it if many users reach the
   pod from one address, for example behind a load balancer that hides client
   addresses.
-- Metrics: with `sftp.serviceMonitor.enabled=true` the chart adds a
+- Metrics: with `serviceMonitor.enabled=true` the chart adds a
   `gameplane-sftp-metrics` Service (port 9102, in-cluster only) and a
   ServiceMonitor. Without it the SFTP pod serves no metrics outside the pod.
-- `files.maxUploadSize` (default `20Gi`): the largest single file one upload can
+- `files.maxUploadSize` of the main chart (default `20Gi`): the largest single file one upload can
   send, through SFTP and the dashboard. It accepts Kubernetes quantities
   (`Ki`, `Mi`, `Gi`, `Ti`, `K`, `M`, `G`, `T`) or a plain byte count. Uploads
   stream to the game's storage, and the agent refuses a file that would not fit
@@ -54,9 +61,9 @@ Other values:
 The chart also creates a Secret named `gameplane-sftp-host-key` with the SSH
 host key. It is created once and kept when you uninstall, so clients do not
 see a changed key after an upgrade. To bring your own key, set
-`sftp.hostKeySecret` to a Secret with a `host_key` entry in PEM format.
+`hostKeySecret` to a Secret with a `host_key` entry in PEM format.
 The service token the SFTP pod uses to talk to the API works the same way: the
-chart creates `gameplane-sftp-service-token` once, unless `sftp.serviceTokenSecret`
+chart creates `gameplane-sftp-service-token` once, unless `serviceTokenSecret`
 names a Secret of yours. With Argo CD or `helm template`, make both Secrets
 yourself, as described in [Argo CD and offline renders](#argo-cd-and-offline-renders).
 To replace the token later, see [Local service token](#local-service-token).
@@ -67,8 +74,9 @@ Check that the pod is running:
 kubectl -n gameplane get deploy gameplane-sftp
 ```
 
-With `sftp.enabled` false (the default), the chart creates none of the SFTP
-objects, and the profile page has no SFTP section.
+To turn SFTP off, run `helm uninstall gameplane-sftp -n gameplane-system`. The
+host key and the service token are kept for the next install. Without the
+add-on, the profile page has no SFTP section.
 
 ### Argo CD and offline renders
 
@@ -89,14 +97,16 @@ kubectl -n gameplane-system create secret generic sftp-service-token-v1 \
 rm sftp_host_key sftp_host_key.pub sftp_token
 ```
 
-Then name them in the values:
+Then name them in the values of the add-on:
 
 ```yaml
-sftp:
-  enabled: true
-  hostKeySecret: sftp-host-key-v1
-  serviceTokenSecret: sftp-service-token-v1
+hostKeySecret: sftp-host-key-v1
+serviceTokenSecret: sftp-service-token-v1
 ```
+
+A render without a cluster cannot read the main install either, so the add-on's
+`main.*` and `image.registry` values must describe it. They are the keys of the
+ConfigMap `gameplane-install`.
 
 The token must be `gpsftps_` followed by exactly 43 characters, with no newline
 at the end; the API ignores any other value and logs
@@ -105,21 +115,21 @@ key, copy the `host_key` value of `gameplane-sftp-host-key` into your Secret
 instead of making a new key.
 
 If your secret manager should fill the default name instead, leave
-`sftp.serviceTokenSecret` empty, set `sftp.useExistingLocalServiceToken=true`
+`serviceTokenSecret` empty, set `useExistingLocalServiceToken=true`
 and provide `gameplane-sftp-service-token` yourself, before either pod starts.
 
 ## Local service token
 
 The API and the SFTP pod read the `token` key of the same Secret:
-`sftp.serviceTokenSecret` when it is set, otherwise
-`gameplane-sftp-service-token`. Keep `sftp.apiURL` empty on the panel's own
+`serviceTokenSecret` when it is set, otherwise
+`gameplane-sftp-service-token`. Keep `apiURL` empty on the panel's own
 cluster; [remote clusters](#remote-clusters) use a token made in the central
 panel instead. Never put a token in Git or Helm values.
 
 To rotate, create a Secret with a new name and change
-`sftp.serviceTokenSecret`, which restarts the pods that read it. If you keep
-the same Secret, update it, restart all API replicas, then restart the SFTP
-pods. A new seed revokes the previous seed and ends its sessions. Verify a
+`serviceTokenSecret`, which restarts the SFTP pods. If you keep
+the same Secret, update it, wait a minute for the API to read it, then restart
+the SFTP pods. A new seed revokes the previous seed and ends its sessions. Verify a
 login with a scoped account. If the registration already has two active
 administrator-issued tokens, revoke an unused token before retrying the
 rollout. Check the API log if the new credential cannot log in.
@@ -231,7 +241,7 @@ panel username always keeps working too.
 ### Permissions
 
 - A server appears in SFTP when your account can view that server, use
-  `sftp.connect` and list at least one path. When you use a target login,
+  `connect` and list at least one path. When you use a target login,
   the session stays bound to that server's UID.
 - The Files tab and SFTP use the same path selectors and Blocks. Reading a file
   over SFTP needs both read and download access. An upload needs upload access
@@ -423,18 +433,18 @@ drawer:
 1. Click **Create token**. The token is shown once. Gameplane keeps
    two active tokens per cluster at most, so revoke an old one before making a
    third.
-2. Install the chart on the remote cluster with SFTP on and the central panel
-   as its API:
+2. Install the add-on on the remote cluster, beside its `gameplane` release,
+   with the central panel as its API:
 
    ```sh
-   helm upgrade gameplane charts/gameplane --reuse-values \
-     --set sftp.enabled=true \
-     --set sftp.apiURL=https://panel.example.com \
-     --set sftp.serviceTokenSecret=gameplane-sftp-remote-token
+   helm install gameplane-sftp oci://ghcr.io/gameplanepanel/charts/gameplane-sftp \
+     --version <Gameplane version> --namespace gameplane-system \
+     --set apiURL=https://panel.example.com \
+     --set serviceTokenSecret=gameplane-sftp-remote-token
    ```
 
    The Secret `gameplane-sftp-remote-token` must hold the token in its `token`
-   key. Add `sftp.apiCASecret` if the panel uses a private CA.
+   key. Add `apiCASecret` if the panel uses a private CA.
 3. Enter the address and host-key fingerprint together. Use a DNS name,
    IPv4 address or bracketed IPv6 address with an optional port, for
    example `[2001:db8::1]:2222`. Use the full OpenSSH `SHA256:` fingerprint.
@@ -449,7 +459,7 @@ tokens they already issued.
 
 The remote endpoint sends each login and file operation to the central API, and
 the API reaches the files through the remote gateway. The remote cluster must
-be able to reach the central API over HTTPS. `sftp.apiURL` must start with
+be able to reach the central API over HTTPS. `apiURL` must start with
 `https://`; the chart refuses an `http://` address, and the SFTP pod does not
 follow redirects. If the API cannot be reached, logins fail, and the SFTP pod
 logs a clear message about the API. Open sessions are closed after about 2
@@ -485,7 +495,7 @@ keys again on their profile.
 
 **The connection is refused or times out.** Check that the Service has an
 address (`kubectl -n gameplane get svc gameplane-sftp`), that the port is open
-on your firewall or load balancer, and that `sftp.enabled` is true.
+on your firewall or load balancer, and that the `gameplane-sftp` add-on is installed.
 
 **Login fails with the right password.** A password is replaced when
 you regenerate it, so make sure you copied the newest one. Check that you can
@@ -524,7 +534,7 @@ An older image can pass its health check and still fail this probe. Granting
 the user broader file access will not resolve a version mismatch.
 
 **The session closes on its own.** It was idle for longer than
-`sftp.idleTimeout`, the key or password was revoked, the SFTP pod could not
+`idleTimeout`, the key or password was revoked, the SFTP pod could not
 confirm the session with the API for 2 minutes, or the server pod could not be
 reached. The SFTP pod's logs show which.
 

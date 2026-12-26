@@ -38,6 +38,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
 	"github.com/GameplanePanel/gameplane/api/internal/themes"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
+	"github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 var Version = "dev"
@@ -367,13 +368,29 @@ func main() {
 		}
 		return ""
 	})
-	// Local SFTP endpoint (spec 040): the chart passes the service token its SFTP pod uses in
-	// this cluster. A seeding failure is logged, not fatal: the panel still starts.
-	if tok := os.Getenv("GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN"); tok != "" {
-		if err := sessions.SeedSFTPServiceToken(ctx, scope.DefaultCluster, tok); err != nil {
-			logger.Error("seed sftp service token", "err", err)
+	// SFTP add-on (spec 040, spec 058): its record names the endpoint's address
+	// and Secrets. The name of the host key Secret stays reserved also when it
+	// is a name the installer chose, and for an endpoint of another panel.
+	sftpRecord := func() (addon.SFTPRecord, bool) {
+		if status := addons.Get(addon.SFTP); status.Usable() && status.Record.SFTP != nil {
+			return *status.Record.SFTP, true
 		}
+		return addon.SFTPRecord{}, false
 	}
+	serveraccess.FollowSFTPHostKeySecret(func() string {
+		rec, _ := sftpRecord()
+		return rec.HostKeySecret
+	})
+	// The add-on's Secrets are in the release namespace, which is this pod's own
+	// namespace (not the credentials namespace, which may differ).
+	releaseNamespace := cmp.Or(os.Getenv("GAMEPLANE_NAMESPACE"), cfg.namespace)
+	sftpTokens := &handlers.SFTPTokenFollower{
+		Record: sftpRecord, Changed: addons.Subscribe(), Kube: k8s, Namespace: releaseNamespace, Logger: logger,
+		Seed: func(ctx context.Context, raw string) error {
+			return sessions.SeedSFTPServiceToken(ctx, scope.DefaultCluster, raw)
+		},
+	}
+	go sftpTokens.Run(ctx)
 
 	// Notification delivery: watch CRD status transitions (server health,
 	// backup/restore outcomes) and push matching events to the sinks
@@ -559,20 +576,10 @@ func main() {
 		handlers.MountAuthProviderSecrets(p, k8s, credentialsNS)
 		handlers.MountCluster(p, reg, store, Version, cfg.clusterOps, cfg.updateChannel)
 		handlers.MountClusterActions(p, k8s, cfg.clusterOps, cfg.clusterExternalAddress)
-		// SFTP endpoint per cluster (spec 040, US4): the panel's own address comes from chart values and its
+		// SFTP endpoint per cluster (spec 040, US4): the panel's own address comes from the add-on's record and its
 		// host key fingerprint from the host key Secret; remote addresses are stored by PUT /clusters/{name}/sftp.
-		// The host key Secret is rendered in the release namespace, which is this pod's own namespace (not
-		// the credentials namespace, which may differ).
-		sftpMount := handlers.SFTPClusterMount{
-			Sessions:      sessions,
-			Kube:          k8s,
-			PublicAddress: os.Getenv("GAMEPLANE_SFTP_PUBLIC_ADDRESS"),
-			HostKeySecret: envOr("GAMEPLANE_SFTP_HOST_KEY_SECRET", "gameplane-sftp-host-key"),
-			Namespace:     cmp.Or(os.Getenv("GAMEPLANE_NAMESPACE"), cfg.namespace),
-			Enabled:       os.Getenv("GAMEPLANE_SFTP_ENABLED") == "true",
-			Port:          envOrInt("GAMEPLANE_SFTP_PORT", 2222),
-		}
-		// GET /users/me/sftp reports the panel's own endpoint (spec 040) only while SFTP is enabled.
+		sftpMount := handlers.SFTPClusterMount{Sessions: sessions, Kube: k8s, Namespace: releaseNamespace, Record: sftpRecord}
+		// GET /users/me/sftp reports the panel's own endpoint (spec 040) only while the SFTP add-on is installed.
 		handlers.SetSFTPEndpointSource(handlers.LocalSFTPEndpointSource(sftpMount, reg.DefaultID()))
 		if cfg.remoteClusters {
 			handlers.MountClustersWithSFTP(p, reg, k8s, credentialsNS, cfg.clusterOps, sftpMount)
@@ -580,7 +587,7 @@ func main() {
 			handlers.MountClustersWithSFTP(p, reg, nil, credentialsNS, cfg.clusterOps, sftpMount)
 		}
 		handlers.MountInstallation(p, store, cfg.standalone, Version)
-		handlers.MountAddons(p, addons, Version, cmp.Or(os.Getenv("GAMEPLANE_NAMESPACE"), cfg.namespace))
+		handlers.MountAddons(p, addons, Version, releaseNamespace)
 		handlers.MountEvents(p, reg)
 		handlers.MountDestinations(p, reg)
 		handlers.MountTunnelCredentials(p, reg)

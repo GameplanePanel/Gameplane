@@ -581,11 +581,15 @@ TestBundledDB_MissingCloudNativePG
 EOF
 }
 
-# sftp owns its cluster: TestSFTP_Lifecycle runs `helm upgrade --reuse-values`
-# to enable the SFTP endpoint, so it cannot share a cluster with other tests.
+# sftp owns its cluster: TestSFTP_Lifecycle installs the SFTP add-on beside the
+# bucket's panel, so it cannot share a cluster with other tests.
+# TestSFTP_UpgradeSplit (spec 058) is not parallel, so it runs first: it moves
+# SFTP from the main release to the add-on, makes no login, and uninstalls the
+# add-on again.
 # Admin logins: one. SFTP logins share the auth limiter; see the test's doc
 # comment for the per-user budget. amd64 only, like standalone.
 bucket_sftp() { cat <<'EOF'
+TestSFTP_UpgradeSplit
 TestSFTP_Lifecycle
 EOF
 }

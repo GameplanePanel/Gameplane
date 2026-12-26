@@ -14,7 +14,8 @@ import (
 )
 
 // AddonReader follows the add-on charts the operator depends on (spec 058):
-// the DNS add-on and the node diagnostics add-on. The chart mounts their
+// the DNS add-on, the node diagnostics add-on and, for the name of its host
+// key Secret, the SFTP add-on. The chart mounts their
 // presence records into the operator pod, so installing or removing one takes
 // effect without a restart and without a permission on ConfigMaps.
 type AddonReader struct {
@@ -28,12 +29,25 @@ func NewAddonReader(dir, version string, log logr.Logger) AddonReader {
 		dir = os.Getenv("GAMEPLANE_ADDONS_DIR")
 	}
 	logger := slog.New(logr.ToSlogHandler(log))
-	return AddonReader{Reader: addon.NewReader(dir, version, logger, addon.DNS, addon.NodeDiagnostics)}
+	return AddonReader{Reader: addon.NewReader(dir, version, logger, addon.DNS, addon.SFTP, addon.NodeDiagnostics)}
 }
 
 // dnsInstalled reports whether the DNS add-on is installed.
 func (a AddonReader) dnsInstalled() bool {
 	return a.Reader != nil && a.Get(addon.DNS).Usable()
+}
+
+// SFTPHostKeySecret returns the name of the SFTP host key Secret, which no
+// game server may use, or "" without the SFTP add-on. The operator reads the
+// name only, never the key.
+func (a AddonReader) SFTPHostKeySecret() string {
+	if a.Reader == nil {
+		return ""
+	}
+	if sftp := a.Get(addon.SFTP).Record.SFTP; sftp != nil {
+		return sftp.HostKeySecret
+	}
+	return ""
 }
 
 // notifier sends one event on changes each time an add-on appears, changes or

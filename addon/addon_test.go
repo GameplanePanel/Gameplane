@@ -42,7 +42,7 @@ func TestKeys(t *testing.T) {
 		DNS:               {"version", "schema"},
 		MCPServer:         {"version", "schema"},
 		Monitoring:        {"version", "schema"},
-		SFTP:              {"version", "schema", "publicAddress", "port", "hostKeySecret", "local"},
+		SFTP:              {"version", "schema", "publicAddress", "port", "hostKeySecret", "serviceTokenSecret", "local"},
 		AuditSyslogBridge: {"version", "schema", "webhookURL"},
 		TelemetryReceiver: {"version", "schema", "ingestURL"},
 		NodeDiagnostics:   {"version", "schema", "namespace", "storageClass"},
@@ -80,12 +80,13 @@ func TestDecode(t *testing.T) {
 	}
 
 	rec, err := Decode(SFTP, base(map[string]string{
-		"publicAddress": "sftp.example.org", "port": "2222", "hostKeySecret": "gameplane-sftp-host-key", "local": "true",
+		"publicAddress": "sftp.example.org", "port": "2222", "hostKeySecret": "gameplane-sftp-host-key",
+		"serviceTokenSecret": "gameplane-sftp-service-token", "local": "true",
 	}))
 	if err != nil {
 		t.Fatalf("Decode(sftp): %v", err)
 	}
-	if got, want := *rec.SFTP, (SFTPRecord{PublicAddress: "sftp.example.org", Port: 2222, HostKeySecret: "gameplane-sftp-host-key", Local: true}); got != want {
+	if got, want := *rec.SFTP, (SFTPRecord{PublicAddress: "sftp.example.org", Port: 2222, HostKeySecret: "gameplane-sftp-host-key", ServiceTokenSecret: "gameplane-sftp-service-token", Local: true}); got != want {
 		t.Errorf("sftp record = %+v, want %+v", got, want)
 	}
 

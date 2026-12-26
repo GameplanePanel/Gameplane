@@ -37,10 +37,11 @@ const (
 	KeyVersion = "version"
 	KeySchema  = "schema"
 
-	KeySFTPPublicAddress = "publicAddress"
-	KeySFTPPort          = "port"
-	KeySFTPHostKeySecret = "hostKeySecret"
-	KeySFTPLocal         = "local"
+	KeySFTPPublicAddress      = "publicAddress"
+	KeySFTPPort               = "port"
+	KeySFTPHostKeySecret      = "hostKeySecret"
+	KeySFTPServiceTokenSecret = "serviceTokenSecret"
+	KeySFTPLocal              = "local"
 
 	KeyBridgeWebhookURL = "webhookURL"
 
@@ -86,7 +87,7 @@ func Keys(n Name) []string {
 	keys := []string{KeyVersion, KeySchema}
 	switch n {
 	case SFTP:
-		keys = append(keys, KeySFTPPublicAddress, KeySFTPPort, KeySFTPHostKeySecret, KeySFTPLocal)
+		keys = append(keys, KeySFTPPublicAddress, KeySFTPPort, KeySFTPHostKeySecret, KeySFTPServiceTokenSecret, KeySFTPLocal)
 	case AuditSyslogBridge:
 		keys = append(keys, KeyBridgeWebhookURL)
 	case TelemetryReceiver:
@@ -109,11 +110,15 @@ type Record struct {
 	Diagnostics *DiagnosticsRecord
 }
 
-// SFTPRecord is what the API shows on the SFTP cards.
+// SFTPRecord is what the API shows on the SFTP cards, and where it finds the
+// host key and the local service token. It names Secrets; it never holds one.
 type SFTPRecord struct {
 	PublicAddress string
 	Port          int
 	HostKeySecret string
+	// ServiceTokenSecret names the Secret with the local service token. It is
+	// empty unless Local is true.
+	ServiceTokenSecret string
 	// Local is true when the endpoint signs in to this cluster's API with the
 	// local service token.
 	Local bool
@@ -153,9 +158,10 @@ func Decode(n Name, data map[string]string) (Record, error) {
 	switch n {
 	case SFTP:
 		sftp := &SFTPRecord{
-			PublicAddress: data[KeySFTPPublicAddress],
-			HostKeySecret: data[KeySFTPHostKeySecret],
-			Local:         data[KeySFTPLocal] == "true",
+			PublicAddress:      data[KeySFTPPublicAddress],
+			HostKeySecret:      data[KeySFTPHostKeySecret],
+			ServiceTokenSecret: data[KeySFTPServiceTokenSecret],
+			Local:              data[KeySFTPLocal] == "true",
 		}
 		if raw := data[KeySFTPPort]; raw != "" {
 			port, err := strconv.Atoi(raw)
