@@ -497,13 +497,19 @@ func ensureDNSLayer(t *testing.T) dnsLayer {
 		dnsHelmMu.Lock()
 		defer dnsHelmMu.Unlock()
 		id := dnsRunClusterID()
-		helmUpgradeReuse(t.Context(), t,
+		sets := []string{
 			"dns.enabled=true",
-			"dns.clusterID="+id,
+			"dns.clusterID=" + id,
 			"dns.managers.rfc2136.enabled=true",
 			"dns.managers.zone.enabled=true",
 			"dns.managers.zone.serviceType=NodePort",
-		)
+		}
+		// One upgrade for every manager: a later one restarts the hub and all
+		// managers in the middle of the tests that stop or restart them.
+		for _, provider := range configuredDNSProviders() {
+			sets = append(sets, "dns.managers."+provider+".enabled=true")
+		}
+		helmUpgradeReuse(t.Context(), t, sets...)
 		// The operator restarts with --dns-enabled; the hub and the managers are new.
 		for _, d := range []string{"gameplane-operator", dnsHubDeploy, dnsRFCDeploy, dnsZoneDeploy} {
 			dnsRollout(t, d)
