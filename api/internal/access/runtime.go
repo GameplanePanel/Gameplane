@@ -185,7 +185,9 @@ func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadI
 		return s, false
 	}
 	s.templateUID = string(tmpl.GetUID())
-	s.templateSpec, _, _ = unstructured.NestedMap(tmpl.Object, "spec")
+	// The reader owns this immutable snapshot. Inventory rows can share a
+	// catalog template, so keep its spec private and copy at public accessors.
+	s.templateSpec, _ = tmpl.Object["spec"].(map[string]any)
 	if rows, _, _ := unstructured.NestedFieldNoCopy(s.templateSpec, "capabilities", "status", "metrics"); rows != nil {
 		// Compile readout rules at most once per immutable server snapshot,
 		// even when previewing a template change for several assignees.
