@@ -16,6 +16,32 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
+// oldDNSCertificates are the CA and the certificates the main chart made for DNS
+// before the split. Today's charts make none (spec 057) and only keep these for
+// the way back, so the release that plays the old chart gets them here. No Pod
+// reads them; what counts is that they survive the move unchanged.
+var oldDNSCertificates = []string{"gameplane-dns-ca", "gameplane-dns-hub-tls", "gameplane-dns-rfc2136-tls", "gameplane-dns-zone-tls"}
+
+func oldDNSCertificateTemplate() string {
+	var out strings.Builder
+	for _, name := range oldDNSCertificates {
+		fmt.Fprintf(&out, `
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+type: kubernetes.io/tls
+stringData:
+  ca.crt: ca of %[1]s
+  tls.crt: certificate of %[1]s
+  tls.key: key of %[1]s
+`, name, dnsSystemNS)
+	}
+	return out.String()
+}
+
 // dnsKept describes everything the move must keep, one line per object:
 // identity, certificates, credentials, the secondaries' Service address, the
 // Secret namespaces, zones and record sets. Equal lines mean the same object
@@ -37,7 +63,7 @@ func dnsKept(t *testing.T, fx dnsFixture) []string {
 		t.Fatalf("get the DNS identity: %v", err)
 	}
 	add("identity", identity.Name, string(identity.UID), identity.Data)
-	for _, name := range []string{"gameplane-dns-ca", "gameplane-dns-hub-tls", "gameplane-dns-rfc2136-tls", "gameplane-dns-zone-tls"} {
+	for _, name := range oldDNSCertificates {
 		s, err := envInstance.K8s.CoreV1().Secrets(dnsSystemNS).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			t.Fatalf("get Secret %s: %v", name, err)
@@ -139,7 +165,7 @@ func TestDNS_UpgradeSplit(t *testing.T) {
 	var clusterID string
 	layer := ensureDNSLayerWith(t, func(id string) {
 		clusterID = id
-		legacy := dnsHelm.legacyChart(legacyAddonTemplate(t, dnsRelease, dnsSystemNS, dnsLayerValues(id)))
+		legacy := dnsHelm.legacyChart(legacyAddonTemplate(t, dnsRelease, dnsSystemNS, dnsLayerValues(id)) + oldDNSCertificateTemplate())
 		if out, err := dnsHelm.helm("upgrade", dnsHelm.release, legacy, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
 			t.Fatalf("give the main release its DNS objects: %v\n%s", err, out)
 		}
