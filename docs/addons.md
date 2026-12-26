@@ -34,6 +34,28 @@ The add-on reads the rest from the main install: image registry and tag, namespa
 
 **Admin settings, Add-ons** lists the seven with their version, and has the command to copy for each one that is missing or needs an upgrade.
 
+## Install from the panel
+
+The main admin can also install and upgrade add-ons in **Admin settings, Add-ons**. This is off by default. Turn it on in the main chart:
+
+```sh
+helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+  --version <version> --namespace gameplane-system --reuse-values \
+  --set addonInstaller.enabled=true
+```
+
+It adds one Pod, `gameplane-addon-installer`, which runs Helm. **That Pod's account is close to cluster admin**, because add-ons create namespaces and cluster roles. The panel itself gets none of those rights: it can only ask for one of the seven official add-ons, at the panel's version. Read [the security notes](security.md#installing-add-ons-from-the-panel-optional) before you turn it on.
+
+- **Who:** only the main admin. Everyone else who sees the page still gets the command to copy.
+- **Settings:** a short form asks what the add-on needs and one or two common settings. For any other setting, use `helm upgrade` afterwards.
+- **Upgrades** keep the add-on's settings.
+- **The result is a normal Helm release.** `helm list`, `helm upgrade` and `helm uninstall` work on it. Removing an add-on stays a command.
+- **Argo CD and Flux:** an add-on they manage is shown as managed there, and the panel does not touch it.
+- **Audit log:** every request and its result are recorded with the name of who asked.
+- **Remote clusters and standalone panels:** use the command.
+
+If a run fails, the page shows Helm's reason and a button to try again. An add-on whose Pod does not get ready within five minutes counts as failed.
+
 ## Settings an add-on needs
 
 Most add-ons install with no setting at all. These do not:

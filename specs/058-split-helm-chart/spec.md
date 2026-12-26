@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: In progress; OD-1 to OD-6 are settled (see `OPEN-DECISIONS.md`). User Story 6 (install and upgrade add-ons from the panel) was added at the maintainer's request on 2026-12-26 and is not planned yet
+**Status**: In progress; OD-1 to OD-6 are settled (see `OPEN-DECISIONS.md`). User Story 6 (install and upgrade add-ons from the panel) was added at the maintainer's request on 2026-12-26 and is built in PR 9 of the stack
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 

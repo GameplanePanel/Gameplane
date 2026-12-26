@@ -214,6 +214,20 @@ After the stack merges: T113 to T116.
 - [ ] T115 Ask the walk thread to walk `specs/058-split-helm-chart/quickstart.md` on kubelab against the published release.
 - [ ] T116 Archive: `git mv specs/058-split-helm-chart specs/done_058-split-helm-chart` with its reference updates in one commit (the `spec-archive` skill), once every task is done or withdrawn.
 
+## Phase 11: Install and upgrade from the panel (PR 9, User Story 6)
+
+**Goal**: with `addonInstaller.enabled`, the main admin installs and upgrades the seven add-ons in the dashboard. **Independent test**: `TestAddon_PanelInstall`.
+
+- [x] T117 [US6] Design of the Install and Upgrade buttons, the seven forms, the confirmation and the run states in `design.fig` with its export in `assets/design-export/` (approved by the maintainer on 2026-12-26).
+- [x] T118 [US6] The short form, a request and a run as one shared contract with tests: `addon/form.go`, `addon/run.go`.
+- [x] T119 [US6] The installer: `operator/cmd/addon-installer/`, `operator/internal/addoninstall/` with tests (FR-030, FR-034, FR-035, FR-037 to FR-039).
+- [x] T120 [US6] Its image with Helm and the charts: `operator/Dockerfile.addon-installer`, `hack/package-addons.sh`, and the build, release and edge lists.
+- [x] T121 [US6] The setting, the rights and the network rule: `charts/gameplane/templates/addon-installer.yaml`, `values.yaml`, `api.yaml`, and `charts/tests/check_addon_installer.py`, which compares the rights with what the add-on charts need (FR-031, FR-035).
+- [x] T122 [US6] The API: `api/internal/handlers/addon_runs.go`, `addons.go`, migration 043, audit rows for the request and the result, with tests (FR-032, FR-033, FR-034a).
+- [x] T123 [US6] The dashboard: `web/src/components/addons/`, English and French texts, tests (FR-036, FR-038, FR-039).
+- [x] T124 [US6] `TestAddon_PanelInstall` in `test/e2e/upgrade_addons_panel_e2e_test.go` (SC-009, SC-010).
+- [x] T125 [P] [US6] `docs/addons.md`, `docs/security.md`, `docs/architecture.md`, the `specs.md` of `addon/`, `api/`, `operator/`, `web/` and `test/e2e/`, and `changelog/unreleased/`.
+
 ---
 
 ## Dependencies
@@ -221,7 +235,8 @@ After the stack merges: T113 to T116.
 - Phase 1 and Phase 2 block everything. T002 blocks T025; T003 blocks T085; T004's sign-off blocks every task marked "after the sign-off".
 - PR 2 blocks PRs 3 to 6 (they add lines to the hand-over list and the refusal, and tests to the frame). PRs 3, 4 and 5 do not depend on each other, except that T047 (PR 3) sets aside what T058 and T068 use; in a different order, the PR that comes first takes its own group out of the monitoring templates.
 - PR 6 comes after 3, 4 and 5 (T087 to T090 need every feature moved). PR 7 needs T017 and T023. PR 8 comes last.
-- US1 is complete after T100; US2 after T090; US3 after T097; US4 after T095; US5 after T108.
+- PR 9 comes on top of PR 8 and needs T017 (the route) and T023 (the section). The rest of the split does not depend on it.
+- US1 is complete after T100; US2 after T090; US3 after T097; US4 after T095; US5 after T108; US6 after T125.
 
 ## Parallel examples
 
