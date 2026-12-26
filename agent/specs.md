@@ -483,6 +483,11 @@ Transport errors and interrupted bodies also end the download. Both
 attempts use the same host and network checks. The agent never retries
 the installation request or the filesystem operation.
 
+When installation returns 502, the agent logs a failure category such
+as `dns`, `tls`, `storage` or `upstream-503`. The public response stays
+generic. The category excludes the download URL, credentials, file path
+and underlying error message.
+
 ### Publication on shared storage
 
 Linux tries `RENAME_NOREPLACE` for new files and mods, and `RENAME_EXCHANGE`

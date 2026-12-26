@@ -3,16 +3,20 @@
 package e2e
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -110,6 +114,33 @@ func waitForMods(t *testing.T, cli *APIClient, gs string) {
 	})
 }
 
+// Read only the last fixed diagnostic category. Never copy raw URLs,
+// tokens or untrusted agent log messages into the workflow output.
+func modInstallDiagnostic(t *testing.T, server string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tail, limit, recent := int64(16), int64(16<<10), int64(15)
+	pods := envInstance.K8s.CoreV1().Pods("gameplane-games")
+	stream, err := pods.GetLogs(server+"-0", &corev1.PodLogOptions{
+		Container: "agent", TailLines: &tail, LimitBytes: &limit, SinceSeconds: &recent,
+	}).Stream(ctx)
+	if err != nil {
+		return "unavailable"
+	}
+	defer stream.Close()
+	lines := bufio.NewScanner(io.LimitReader(stream, limit))
+	last := "unreported"
+	category := regexp.MustCompile(`^(upstream-[1-5][0-9]{2}|timeout|canceled|dns|tls|network|truncated|storage|unknown)$`)
+	for lines.Scan() {
+		var item struct{ Msg, Cause string }
+		if json.Unmarshal(lines.Bytes(), &item) == nil && item.Msg == "mod install failed" && category.MatchString(item.Cause) {
+			last = item.Cause
+		}
+	}
+	return last
+}
+
 // A direct URL has no catalog identity. The same download with forged
 // metadata must fail before any file or manifest entry is published.
 func checkDirectModInstall(t *testing.T, cli *APIClient, gs, dir, name string, reject int) {
@@ -127,6 +158,9 @@ func checkDirectModInstall(t *testing.T, cli *APIClient, gs, dir, name string, r
 		}
 		_ = res.Body.Close()
 		if res.StatusCode != want {
+			if res.StatusCode == http.StatusBadGateway {
+				t.Logf("agent install failure category: %s", modInstallDiagnostic(t, gs))
+			}
 			t.Fatalf("install %s: got %d, want %d: %s", name, res.StatusCode, want, body)
 		}
 	}
@@ -223,6 +257,9 @@ func TestAPI_ModManifestInstallUpgrade(t *testing.T) {
 		}
 		_ = res.Body.Close()
 		if res.StatusCode != want {
+			if res.StatusCode == http.StatusBadGateway {
+				t.Logf("agent install failure category: %s", modInstallDiagnostic(t, gs))
+			}
 			t.Fatalf("catalog install %s: %d, %s", a.id, res.StatusCode, data)
 		}
 	}

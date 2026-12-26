@@ -68,7 +68,7 @@ func (h *handler) downloadToTemp(ctx context.Context, root *os.Root, rawURL stri
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("upstream status %d", resp.StatusCode)
+		return nil, 0, downloadStatus(resp.StatusCode)
 	}
 	if resp.ContentLength > h.maxBytes {
 		return nil, 0, errTooLarge

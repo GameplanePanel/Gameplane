@@ -145,7 +145,7 @@ func (h *handler) install(w http.ResponseWriter, req *http.Request, scoped bool)
 		return
 	case err != nil:
 		// Never reflect the raw error — it may carry internal addresses.
-		slog.Warn("mod install failed", "host", u.Hostname())
+		slog.Warn("mod install failed", "cause", installFailure(err))
 		httpjson.Error(w, http.StatusBadGateway, "could not download the mod")
 		return
 	}
