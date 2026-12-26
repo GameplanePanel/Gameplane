@@ -47,15 +47,18 @@ func TestCommandFlagsMustBeBooleanOnEveryReviewPath(t *testing.T) {
 				t.Fatalf("dispatch accepted %s of type %T", flag, value)
 			}
 		}
+		var reviewed, bundled string
 		for _, enabled := range []bool{true, false} {
 			cmd[flag] = enabled
 			p := commandCandidate(t, spec, cmd)
-			if p.Meaning["danger"] != cmd["danger"] || !ClassifyNamedCommand(spec, cmd).Supported {
-				t.Fatalf("valid %s did not survive review", flag)
+			if _, exposed := p.Meaning["confirm"]; exposed || p.Meaning["danger"] != cmd["danger"] || !ClassifyNamedCommand(spec, cmd).Supported {
+				t.Fatalf("unexpected preview or dispatch for %s=%v", flag, enabled)
 			}
-			if _, err := BundledDefinition(spec, "image", "/data", "actions.run", selector); err != nil {
-				t.Fatal(err)
+			digest, err := BundledDefinition(spec, "image", "/data", "actions.run", selector)
+			if err != nil || digest == "" || digest == bundled || p.Definition == "" || p.Definition == reviewed {
+				t.Fatalf("review failed to bind %s=%v on both paths: %v", flag, enabled, err)
 			}
+			reviewed, bundled = p.Definition, digest
 		}
 		delete(cmd, flag)
 	}
