@@ -56,7 +56,7 @@ it with one command:
 kubectl -n gameplane-system annotate secret gameplane-ca gameplane.local/replace-ca=start --overwrite
 ```
 
-The issuer does the rest and takes about 11 minutes:
+The issuer does the rest and takes about 12 minutes:
 
 | `replacementStep` | What happens |
 |---|---|
@@ -65,9 +65,10 @@ The issuer does the rest and takes about 11 minutes:
 | empty again | The old CA is gone, and so is every certificate it signed |
 
 Between two steps the issuer waits until every certificate has followed, plus
-five minutes for the files to reach the Pods. Wait for the end with:
+five minutes for the files to reach the Pods. Wait for the start, then the end:
 
 ```sh
+kubectl -n gameplane-system wait --for=jsonpath='{.data.phase}'=rotating configmap/gameplane-pki-status --timeout=2m
 kubectl -n gameplane-system wait --for=jsonpath='{.data.phase}'=current configmap/gameplane-pki-status --timeout=20m
 ```
 
