@@ -19,12 +19,6 @@ import (
 	"github.com/GameplanePanel/gameplane/pki/kubestore"
 )
 
-// The users the Docker Compose containers run as.
-const (
-	composeAPIUser = 65532
-	composeWebUser = 101
-)
-
 // composeNamespace stands in the certificate names of a panel that runs
 // without Kubernetes.
 const composeNamespace = "compose"
@@ -96,9 +90,12 @@ func writePKIFiles(ctx context.Context, args []string) error {
 	cfg := issuer.Config{Log: slog.Default(), Namespace: composeNamespace}
 	var dir string
 	var once bool
+	var apiUser, webUser int
 	flags := flag.NewFlagSet("pki files", flag.ContinueOnError)
 	flags.StringVar(&dir, "dir", "/pki", "folder the certificates are written to")
 	flags.BoolVar(&once, "once", false, "write what is missing or due and stop")
+	flags.IntVar(&apiUser, "api-user", 65532, "user id of the API container, which owns its folder")
+	flags.IntVar(&webUser, "web-user", 101, "user id of the web container, which owns its folder")
 	flags.DurationVar(&cfg.Lifetime, "certificate-lifetime", pki.DefaultLifetime, "how long a certificate is valid")
 	flags.DurationVar(&cfg.RenewBefore, "renew-before", pki.DefaultRenewBefore, "time left at which a certificate is renewed")
 	if err := flags.Parse(args); err != nil {
@@ -107,7 +104,7 @@ func writePKIFiles(ctx context.Context, args []string) error {
 	api := issuer.Part{Role: pki.RoleAPI, DNSNames: []string{"api"}, Serves: true, Calls: true}
 	web := issuer.Part{Role: pki.RoleWeb, DNSNames: []string{"web", "localhost"}, Serves: true, Calls: true}
 	store, err := issuer.NewFileStore(dir, []issuer.Part{api, web}, map[string]int{
-		api.SecretName(): composeAPIUser, web.SecretName(): composeWebUser,
+		api.SecretName(): apiUser, web.SecretName(): webUser,
 	})
 	if err != nil {
 		return err

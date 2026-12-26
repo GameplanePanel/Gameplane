@@ -1,0 +1,138 @@
+"""CI-only checks for the certificates of Gameplane's own parts (spec 057).
+
+The charts render no key. They list the parts, and grant the issuer rights on
+exactly the Secrets it may own. The issuer is the operator, or the Deployment
+gameplane-pki where the chart installs no operator.
+"""
+import json
+from pathlib import Path
+import re
+
+import yaml
+
+from check_addon_lib import built
+from check_addon_lib import render as render_addon
+from check_gateway import one, render, settings
+
+ROOT = Path(__file__).resolve().parents[2]
+SYSTEM = "gameplane-system"
+
+
+def names(service, namespace=SYSTEM):
+    return [service, f"{service}.{namespace}", f"{service}.{namespace}.svc", f"{service}.{namespace}.svc.cluster.local"]
+
+
+def parts(objects, name="gameplane-pki-parts"):
+    """Return {role or role/instance: (serves, calls, DNS names)} of one part list."""
+    config = one(objects, "ConfigMap", name)
+    assert config["metadata"]["labels"]["gameplane.local/pki-parts"] == "true"
+    out = {}
+    for part in json.loads(config["data"]["parts.json"]):
+        assert set(part) <= {"role", "instance", "dnsNames", "serves", "calls"}, part
+        key = part["role"] + ("/" + part["instance"] if "instance" in part else "")
+        out[key] = (part.get("serves", False), part.get("calls", False), part.get("dnsNames", []))
+    return out
+
+
+def secret_rules(objects):
+    role = one(objects, "Role", "gameplane-pki")
+    assert role["metadata"]["namespace"] == SYSTEM
+    return [rule for rule in role["rules"] if rule["resources"] == ["secrets"]]
+
+
+def check_main():
+    objects = render()
+    both = (True, True)
+    assert parts(objects) == {
+        "api": (*both, names("gameplane-api")), "web": (*both, names("gameplane-web")), "operator": (*both, names("gameplane-operator")),
+    }
+    assert set(parts(render({"web": {"enabled": False}}))) == {"api", "operator"}
+    assert not any(obj["metadata"]["name"] == "gameplane-pki" and obj["kind"] == "Deployment" for obj in objects)
+    assert one(objects, "RoleBinding", "gameplane-pki")["subjects"] == [
+        {"kind": "ServiceAccount", "name": "gameplane-operator", "namespace": SYSTEM}]
+
+    # The names in the Role are the names the issuer derives, no more and no less.
+    create, named = secret_rules(objects)
+    assert create["verbs"] == ["create"] and "resourceNames" not in create
+    assert named["verbs"] == ["get", "update", "delete"]
+    source = (ROOT / "pki" / "identity.go").read_text(encoding="utf-8")
+    control_plane = set(re.findall(r'Role\w+\s+Role = "([a-z-]+)"', source.split("RoleAgent ")[0]))
+    providers = re.search(r"RoleDNSManager: \{([^}]*)\}", (ROOT / "pki" / "issuer" / "parts.go").read_text(encoding="utf-8"))
+    expected = {f"gameplane-pki-{role}" for role in control_plane - {"dns-manager"}}
+    expected |= {f"gameplane-pki-dns-manager-{name}" for name in re.findall(r'"([a-z0-9]+)"', providers.group(1))}
+    assert set(named["resourceNames"]) == expected | {"gameplane-ca"}, named["resourceNames"]
+
+    args = one(objects, "Deployment", "gameplane-operator")["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert [arg for arg in args if arg.startswith("--pki-")] == [
+        f"--pki-namespace={SYSTEM}", "--pki-certificate-lifetime=2160h", "--pki-renew-before=720h"]
+
+
+def check_without_operator():
+    objects = render({"api": {"enabled": False}, "operator": {"enabled": False}, "web": {"enabled": False}, "gateway": settings()})
+    assert parts(objects) == {"gateway": (False, True, [])}
+    deployment = one(objects, "Deployment", "gameplane-pki")["spec"]
+    pod = deployment["template"]["spec"]
+    container = pod["containers"][0]
+    assert deployment["replicas"] == 1 and deployment["strategy"] == {"type": "Recreate"}
+    assert container["args"][:2] == ["pki", "serve"] and container["image"].endswith("/api:dev")
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert pod["serviceAccountName"] == "gameplane-pki"
+    assert one(objects, "RoleBinding", "gameplane-pki")["subjects"][0]["name"] == "gameplane-pki"
+    policy = one(objects, "NetworkPolicy", "gameplane-pki")["spec"]
+    labels = deployment["template"]["metadata"]["labels"]
+    assert policy["podSelector"]["matchLabels"].items() <= labels.items()
+    assert sorted(policy["policyTypes"]) == ["Egress", "Ingress"]
+
+
+def check_own_ca():
+    for values in ({"pki": {"caSecretRef": {"name": "own"}}}, {"api": {"agentMTLS": {"caSecretRef": {"name": "own"}}}}):
+        objects = render({**values, "operator": {"agentCASecretNamespace": "certificates"}})
+        role = one(objects, "Role", "gameplane-pki-ca")
+        assert role["metadata"]["namespace"] == "certificates"
+        assert role["rules"] == [{"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["own"], "verbs": ["get"]}]
+        args = one(objects, "Deployment", "gameplane-operator")["spec"]["template"]["spec"]["containers"][0]["args"]
+        assert "--pki-ca-secret-name=own" in args and "--pki-ca-secret-namespace=certificates" in args
+    render({"pki": {"caSecretRef": {"name": "a"}}, "api": {"agentMTLS": {"caSecretRef": {"name": "b"}}}}, failure="name different CAs")
+
+
+def check_lifetimes():
+    render({"pki": {"certificateLifetime": "2h", "renewBefore": "60m"}})
+    for values, failure in (
+        ({"certificateLifetime": "2h", "renewBefore": "61m"}, "at most half"),
+        ({"certificateLifetime": "30m", "renewBefore": "1m"}, "at least 1h"),
+        ({"certificateLifetime": "90 days"}, "whole number of hours"),
+    ):
+        render({"pki": values}, failure=failure)
+
+
+def check_addons():
+    expected = {
+        "sftp": {"sftp": (True, True, names("gameplane-sftp-metrics"))},
+        "audit-syslog-bridge": {"audit-bridge": (True, False, names("gameplane-audit-syslog-bridge"))},
+        "telemetry-receiver": {"telemetry-receiver": (True, False, names("gameplane-telemetry-receiver"))},
+        "monitoring": {"monitoring": (False, True, [])},
+        "dns": {
+            "dns-hub": (True, True, names("gameplane-dns-hub")),
+            "dns-manager/cloudflare": (True, False, names("gameplane-dns-cloudflare")),
+            "dns-manager/zone": (True, False, names("gameplane-dns-zone")),
+        },
+    }
+    for addon, want in expected.items():
+        with built(f"gameplane-{addon}") as chart:
+            values = yaml.safe_load((chart / "ci" / "lint-values.yaml").read_text(encoding="utf-8"))
+            objects = render_addon(chart, values, release=f"gameplane-{addon}")
+            assert parts(objects, f"gameplane-pki-parts-{addon}") == want, addon
+
+
+def main():
+    check_main()
+    check_without_operator()
+    check_own_ca()
+    check_lifetimes()
+    check_addons()
+    print("Certificate part list render assertions passed")
+
+
+if __name__ == "__main__":
+    main()

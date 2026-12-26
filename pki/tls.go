@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"slices"
 	"time"
 )
@@ -177,7 +178,7 @@ type Client struct {
 
 // TLSConfig returns the configuration for one new connection to serverName.
 // It holds the certificate and trust of this moment: build it again for the
-// next connection, as DialTLS does.
+// next connection, as DialTLS and Transport do.
 func (c Client) TLSConfig(serverName string) (*tls.Config, error) {
 	current, err := load(c.Source)
 	if err != nil {
@@ -192,8 +193,27 @@ func (c Client) TLSConfig(serverName string) (*tls.Config, error) {
 	}, nil
 }
 
-// DialTLS opens a connection for http.Transport.DialTLSContext.
+// Transport returns an HTTP transport that uses the current certificate for
+// every new connection. The caller may change its limits before the first use.
+func (c Client) Transport() *http.Transport {
+	return &http.Transport{
+		DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return c.dial(ctx, network, address, "h2", "http/1.1")
+		},
+		// A transport with its own dialer speaks HTTP/2 only when told to.
+		ForceAttemptHTTP2:     true,
+		IdleConnTimeout:       90 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
+}
+
+// DialTLS opens a connection for HTTP/1.1, which WebSockets need, or for any
+// other protocol without negotiation.
 func (c Client) DialTLS(ctx context.Context, network, address string) (net.Conn, error) {
+	return c.dial(ctx, network, address, "http/1.1")
+}
+
+func (c Client) dial(ctx context.Context, network, address string, protocols ...string) (net.Conn, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", address, err)
@@ -202,7 +222,7 @@ func (c Client) DialTLS(ctx context.Context, network, address string) (net.Conn,
 	if err != nil {
 		return nil, err
 	}
-	config.NextProtos = []string{"h2", "http/1.1"}
+	config.NextProtos = protocols
 	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}, Config: config}
 	conn, err := dialer.DialContext(ctx, network, address)
 	if err != nil {
