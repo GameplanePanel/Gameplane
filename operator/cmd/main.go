@@ -567,6 +567,9 @@ func main() {
 	}
 
 	secretNamespaces := []string{agentCASecretNamespace, moduleNamespace}
+	if pkiNamespace != "" {
+		secretNamespaces = append(secretNamespaces, pkiNamespace, cmp.Or(pkiCASecretNamespace, pkiNamespace))
+	}
 	if remoteClusters {
 		secretNamespaces = append(secretNamespaces, controlPlaneNamespace)
 	}
@@ -597,14 +600,26 @@ func main() {
 		os.Exit(1)
 	}
 
-	agentClient, err := agent.New(agent.Config{
-		CABundle:   agentCABundle,
-		ClientCert: agentClientCert,
-		ClientKey:  agentClientKey,
-	})
-	if err != nil {
-		setupLog.Error(err, "unable to build agent client")
-		os.Exit(1)
+	var (
+		agentClient         *agent.Client
+		installCertificates *controller.InstallCertificates
+	)
+	if pkiNamespace == "" {
+		agentClient, err = agent.New(agent.Config{CABundle: agentCABundle, ClientCert: agentClientCert, ClientKey: agentClientKey})
+		if err != nil {
+			setupLog.Error(err, "unable to build agent client")
+			os.Exit(1)
+		}
+	} else {
+		agentClient = agent.NewWithCaller(pki.ServerCaller{
+			Source: ownCertificate(mgr.GetClient(), pkiNamespace),
+			Legacy: legacyCertificate(agentClientCert, agentClientKey, agentCABundle),
+		})
+		installCertificates = &controller.InstallCertificates{
+			Reader:    mgr.GetClient(),
+			Namespace: cmp.Or(pkiCASecretNamespace, pkiNamespace), Name: cmp.Or(pkiCASecret, issuer.CASecret),
+			Lifetime: pkiLifetime, RenewBefore: pkiRenewBefore,
+		}
 	}
 
 	// Read once before anything reconciles: a server must not look as if the DNS
@@ -641,6 +656,7 @@ func main() {
 		FilesIdleTimeout:        filesIdleTimeout,
 		AgentCASecretName:       agentCASecretName,
 		AgentCASecretNamespace:  agentCASecretNamespace,
+		InstallCertificates:     installCertificates,
 		WakeStartLimit:          wakeStartLimit,
 		WakeStartNamespace:      controlPlaneNamespaceDefault,
 		ControlPlaneNamespace:   controlPlaneNamespace,
@@ -729,6 +745,7 @@ func main() {
 		AgentImagePullPolicy:      cmp.Or(componentImagePullPolicies[agentImage], corev1.PullPolicy(agentImagePullPolicy)),
 		AgentCASecretName:         agentCASecretName,
 		AgentCASecretNamespace:    agentCASecretNamespace,
+		InstallCertificates:       installCertificates,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to set up controller", "controller", "Restore")
 		os.Exit(1)
@@ -753,6 +770,7 @@ func main() {
 		BackupResources:        backupResources,
 		AgentCASecretName:      agentCASecretName,
 		AgentCASecretNamespace: agentCASecretNamespace,
+		InstallCertificates:    installCertificates,
 		DefaultTTL:             backupExportTTL,
 		WriterVersion:          Version,
 		Now:                    time.Now,
@@ -773,6 +791,7 @@ func main() {
 		ProtectedNamespaces:              protectedNamespaces,
 		AgentCASecretName:                agentCASecretName,
 		AgentCASecretNamespace:           agentCASecretNamespace,
+		InstallCertificates:              installCertificates,
 		CaptureEnabled:                   captureEnabled,
 		CaptureSidecarImage:              captureSidecarImage,
 		ImagePullPolicies:                componentImagePullPolicies,

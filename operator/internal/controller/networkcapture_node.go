@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 const nodeCaptureNamespaceAnnotation = "gameplane.local/capture-node-namespace"
@@ -255,40 +256,64 @@ func (r *NetworkCaptureReconciler) ensureNodeArtifacts(ctx context.Context, nc *
 }
 
 func (r *NetworkCaptureReconciler) ensureNodeCertificate(ctx context.Context, anchor *corev1.ConfigMap, nc *gameplanev1alpha1.NetworkCapture) error {
-	var ca corev1.Secret
-	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: r.AgentCASecretNamespace, Name: r.AgentCASecretName}, &ca); err != nil {
+	issue, fingerprint, err := r.nodeCertificateIssuer(ctx, anchor)
+	if err != nil {
 		return err
 	}
-	fingerprint := caCertFingerprint(ca.Data["ca.crt"])
 	key := types.NamespacedName{Namespace: anchor.Namespace, Name: anchor.Name + "-tls"}
 	var existing corev1.Secret
-	err := r.nodeReader().Get(ctx, key, &existing)
+	err = r.nodeReader().Get(ctx, key, &existing)
 	if err == nil {
 		if existing.DeletionTimestamp != nil || existing.Type != corev1.SecretTypeTLS || !nodeChildMatches(&existing, anchor, nc) {
 			return errors.New("diagnostic certificate identity collision")
 		}
-		if existing.Annotations["gameplane.local/ca-fingerprint"] == fingerprint {
+		if existing.Annotations[caFingerprintAnnotation] == fingerprint {
 			return nil
 		}
 	} else if !apierrors.IsNotFound(err) {
 		return err
 	}
-	cert, keyCA, err := parseAgentCA(ca.Data["ca.crt"], ca.Data["ca.key"])
+	m, err := issue()
 	if err != nil {
 		return err
 	}
-	fake := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: anchor.Name, Namespace: anchor.Namespace}}
-	crt, private, err := signAgentServerCert(cert, keyCA, fake)
-	if err != nil {
-		return err
-	}
-	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace, Annotations: map[string]string{"gameplane.local/ca-fingerprint": fingerprint}}, Type: corev1.SecretTypeTLS, Data: map[string][]byte{"tls.crt": crt, "tls.key": private, "ca.crt": ca.Data["ca.crt"]}}
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace, Annotations: map[string]string{caFingerprintAnnotation: fingerprint}}, Type: corev1.SecretTypeTLS, Data: certificateData(m)}
 	if existing.UID != "" {
 		existing.Data = sec.Data
 		existing.Annotations = sec.Annotations
 		return r.Update(ctx, &existing)
 	}
 	return r.createNodeObject(ctx, sec, anchor, nc)
+}
+
+// nodeCertificateIssuer returns how to issue the certificate of a diagnostic
+// capture Pod, and the fingerprint of the CA that does it.
+func (r *NetworkCaptureReconciler) nodeCertificateIssuer(ctx context.Context, anchor *corev1.ConfigMap) (func() (pki.Material, error), string, error) {
+	pod := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: anchor.Name, Namespace: anchor.Namespace}}
+	if r.InstallCertificates != nil {
+		ca, err := r.InstallCertificates.authority(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		return func() (pki.Material, error) {
+			return ca.Issue(pki.Request{
+				Identity: pki.Identity{Role: pki.RoleCapture, Namespace: anchor.Namespace, Server: anchor.Name},
+				DNSNames: agentDNSNames(pod), Serves: true, Lifetime: r.InstallCertificates.Lifetime,
+			}, time.Now())
+		}, ca.Fingerprint(), nil
+	}
+	var ca corev1.Secret
+	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: r.AgentCASecretNamespace, Name: r.AgentCASecretName}, &ca); err != nil {
+		return nil, "", err
+	}
+	return func() (pki.Material, error) {
+		cert, key, err := parseAgentCA(ca.Data["ca.crt"], ca.Data["ca.key"])
+		if err != nil {
+			return pki.Material{}, err
+		}
+		certPEM, keyPEM, err := signAgentServerCert(cert, key, pod)
+		return pki.Material{Cert: certPEM, Key: keyPEM, CA: ca.Data["ca.crt"]}, err
+	}, caCertFingerprint(ca.Data["ca.crt"]), nil
 }
 
 func (r *NetworkCaptureReconciler) deleteNodeWorkers(ctx context.Context, nc *gameplanev1alpha1.NetworkCapture) (bool, error) {
@@ -391,7 +416,8 @@ func (r *NetworkCaptureReconciler) validateNodeCaptureNamespace(ctx context.Cont
 	if failure := nodeDiagnosticsNamespaceFailure(diagnostics, r.ProtectedNamespaces); failure != "" {
 		return failure, nil
 	}
-	if diagnostics == nc.Namespace || diagnostics == r.AgentCASecretNamespace {
+	if diagnostics == nc.Namespace || diagnostics == r.AgentCASecretNamespace ||
+		r.InstallCertificates != nil && diagnostics == r.InstallCertificates.Namespace {
 		return "node diagnostics namespace must be separate from the games and control-plane namespaces", nil
 	}
 	var namespace corev1.Namespace

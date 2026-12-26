@@ -156,11 +156,13 @@ type GameServerReconciler struct {
 	AllowedImageRegistries []string
 
 	// AgentCASecretName / AgentCASecretNamespace point at the cluster-
-	// wide Secret holding `ca.crt` + `ca.key` used to sign the
-	// per-GameServer agent server cert. Provisioned by the chart
-	// (charts/gameplane/templates/mtls.yaml).
+	// wide Secret holding `ca.crt` + `ca.key` that signed the agent
+	// certificates before the install CA. It exists on upgraded installs
+	// only, and serves the agents that were not moved yet.
 	AgentCASecretName      string
 	AgentCASecretNamespace string
+	// InstallCertificates issues the certificates of a server's parts.
+	InstallCertificates *InstallCertificates
 
 	// AgentClient runs the module-declared in-game stop sequence over RCON
 	// during a soft stop. May be nil (or a disabled client) in dev clusters,
@@ -543,7 +545,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.reconcileSentinelIsolation(ctx, &gs, &tmpl); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcileAgentTLS(ctx, &gs); err != nil {
+	if err := r.reconcileServerCertificates(ctx, &gs); err != nil {
 		logger.Error(err, "reconcile agent TLS")
 		return ctrl.Result{}, err
 	}
@@ -2362,6 +2364,7 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			},
 			captureVolume(),
 		}
+		volumes = append(volumes, r.captureCertificateVolume(gs)...)
 		// Extra volumes (spec.storage.extra / template's), one PVC each,
 		// mounted only on the game container (see buildGameContainer) — not
 		// nested under the data volume, and never on the agent (see
@@ -2807,7 +2810,8 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 	}
 	if !hasCaptureEphemeralContainer(&pod) {
 		image := r.CaptureSidecarImage
-		pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, buildCaptureEphemeralContainer(image, string(gs.UID), r.ImagePullPolicies))
+		pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, withCaptureCertificate(&pod,
+			buildCaptureEphemeralContainer(image, string(gs.UID), r.ImagePullPolicies)))
 		if err := r.SubResource("ephemeralcontainers").Update(ctx, &pod); err != nil {
 			// A requeue racing ahead of the manager cache's propagation of
 			// the previous injection can see hasCaptureEphemeralContainer
