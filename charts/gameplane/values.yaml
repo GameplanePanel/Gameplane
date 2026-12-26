@@ -682,6 +682,11 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
     nginx.ingress.kubernetes.io/limit-rps: "20"
     nginx.ingress.kubernetes.io/limit-connections: "50"
+  # Annotations for the Service behind the Ingress (gameplane-web, or
+  # gameplane-api without the web front end). It serves HTTPS only, with a
+  # certificate of the install CA. ingress-nginx needs nothing here; Traefik
+  # needs its ServersTransport named, see docs/install.md.
+  serviceAnnotations: {}
   # Share links carry their token in the URL path. When disableAccessLog is
   # true, /share and /shares go through a second Ingress (gameplane-share)
   # with the ingress-nginx annotation enable-access-log: "false", so the

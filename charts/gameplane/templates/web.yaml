@@ -36,9 +36,10 @@ spec:
           image: {{ include "gameplane.webImage" . }}
           imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
           env:
-            # The in-cluster API service nginx proxies non-HTML requests to.
+            # The in-cluster API service nginx proxies non-HTML requests to, over
+            # mTLS with the certificate below.
             - name: API_UPSTREAM
-              value: {{ printf "http://gameplane-api.%s.svc.cluster.local" .Release.Namespace | quote }}
+              value: {{ printf "https://gameplane-api.%s.svc.cluster.local:8443" .Release.Namespace | quote }}
             # Dashboard file upload limit; follows files.maxUploadSize.
             - name: FILES_MAX_UPLOAD_BYTES
               value: {{ include "gameplane.quantityBytes" ((.Values.files | default dict).maxUploadSize | default "20Gi") | quote }}
@@ -46,9 +47,10 @@ spec:
             - name: BACKUPS_MAX_UPLOAD_BYTES
               value: {{ include "gameplane.backupsQuantityBytes" ((.Values.backups | default dict).maxUploadSize | default "20Gi") | quote }}
           ports:
-            - { name: http, containerPort: 8080 }
-          livenessProbe:  { httpGet: { path: /nginx-health, port: http }, initialDelaySeconds: 5 }
-          readinessProbe: { httpGet: { path: /nginx-health, port: http }, initialDelaySeconds: 3 }
+            - { name: https,  containerPort: 8443 }
+            - { name: health, containerPort: 8081 }
+          livenessProbe:  { httpGet: { path: /healthz, port: health }, initialDelaySeconds: 5 }
+          readinessProbe: { httpGet: { path: /healthz, port: health }, initialDelaySeconds: 3 }
           resources: {{ toYaml .Values.web.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -63,11 +65,16 @@ spec:
             - { name: tmp, mountPath: /tmp }
             - { name: cache, mountPath: /var/cache/nginx }
             - { name: run, mountPath: /var/run }
+            - { name: pki, mountPath: /etc/nginx/pki, readOnly: true }
       volumes:
         - { name: conf, emptyDir: {} }
         - { name: tmp, emptyDir: {} }
         - { name: cache, emptyDir: {} }
         - { name: run, emptyDir: {} }
+        # The front end's own certificate. The Pod waits until the issuer has
+        # made it; nginx reloads when it is renewed.
+        - name: pki
+          secret: { secretName: gameplane-pki-web }
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
@@ -78,8 +85,14 @@ metadata:
   name: gameplane-web
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
+  {{- with .Values.ingress.serviceAnnotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   selector: { app.kubernetes.io/name: gameplane-web }
   ports:
+    - { name: https, port: 443, targetPort: https }
+    # For Pods from before spec 057 while an upgrade replaces them. New Pods
+    # have no port of this name.
     - { name: http, port: 80, targetPort: http }
 {{- end }}

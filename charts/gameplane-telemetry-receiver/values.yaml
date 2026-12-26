@@ -55,7 +55,9 @@ dashboard:
   # e.g. {namespaceSelector: {matchLabels: {team: ops}}}.
   ingressFrom: []
 
-# Serve the public aggregate counters on GET /v1/summary.
+# Serve the public aggregate counters on GET /v1/summary, on the dashboard port
+# 8444 (HTTPS with a certificate of the install CA). dashboard.ingressFrom
+# opens that port to your Ingress controller.
 publicSummary:
   enabled: false
 
