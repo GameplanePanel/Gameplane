@@ -59,6 +59,8 @@ type addonInstallState struct {
 	Allowed bool `json:"allowed"`
 	// Version is the version an install or upgrade brings.
 	Version string `json:"version,omitempty"`
+	// Namespace is where the add-ons go: beside the panel.
+	Namespace string `json:"namespace"`
 }
 
 type addonRunView struct {

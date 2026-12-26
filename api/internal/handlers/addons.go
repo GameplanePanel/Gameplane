@@ -88,7 +88,7 @@ func MountAddonsWithInstaller(r chi.Router, source AddonSource, version, namespa
 		var runs *addonRuns
 		var install *addonInstallState
 		if installer != nil {
-			install = &addonInstallState{Allowed: auth.UserFromContext(req.Context()).IsPrimaryAdmin()}
+			install = &addonInstallState{Allowed: auth.UserFromContext(req.Context()).IsPrimaryAdmin(), Namespace: namespace}
 			var err error
 			if runs, err = installer.read(req.Context()); err != nil {
 				// The list and its commands do not depend on the installer.

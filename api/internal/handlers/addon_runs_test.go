@@ -120,7 +120,7 @@ func (p *addonPanel) audited(t *testing.T) []audit.Event {
 func TestAddonRuns_Install(t *testing.T) {
 	p := newAddonPanel(t, nil, nil, nil, addonTestTime)
 	body, entries := p.list(t)
-	if body.Install == nil || !body.Install.Available || !body.Install.Allowed || body.Install.Version != addonTestVersion {
+	if body.Install == nil || !body.Install.Available || !body.Install.Allowed || body.Install.Version != addonTestVersion || body.Install.Namespace != addonTestNamespace {
 		t.Fatalf("install = %+v", body.Install)
 	}
 	if got := entries["sftp"]; got.Action != addon.ActionInstall || got.InstallCommand == "" || got.Run != nil {
