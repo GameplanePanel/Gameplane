@@ -603,7 +603,7 @@ func TestFleetWindowInheritsRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		parent, cancel := context.WithTimeout(t.Context(), 800*time.Millisecond)
 		defer cancel()
-		scan, window, stop := newFleetWindow(parent)
+		scan, verify, policy, stop := newFleetWindow(parent)
 		defer stop()
 
 		phases := []struct {
@@ -612,8 +612,8 @@ func TestFleetWindowInheritsRequest(t *testing.T) {
 			remaining time.Duration
 		}{
 			{"scan", scan, 600 * time.Millisecond},
-			{"verify", window.verify, 700 * time.Millisecond},
-			{"policy", window.policy, 800 * time.Millisecond},
+			{"verify", verify, 700 * time.Millisecond},
+			{"policy", policy, 800 * time.Millisecond},
 		}
 		for _, phase := range phases {
 			deadline, ok := phase.ctx.Deadline()

@@ -327,7 +327,7 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		ctx, window, cancel := newFleetWindow(req.Context())
+		ctx, verificationCtx, policyCtx, cancel := newFleetWindow(req.Context())
 		defer cancel()
 		clusters, discoveryIssues := h.candidates(ctx, f.cluster)
 		out := fleetResult[fleetResource]{Items: make([]fleetResource, 0), Issues: discoveryIssues, Partial: len(discoveryIssues) > 0}
@@ -363,7 +363,7 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		for i := range results {
 			reads[i] = results[i].read
 		}
-		actors := out.currentFleetCollections(ctx, window, reads)
+		actors := out.currentFleetCollections(ctx, verificationCtx, policyCtx, reads)
 		for i := range results {
 			results[i].refresh(actors[results[i].read], kind)
 		}
@@ -601,7 +601,7 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("inventory has no namespace filter"))
 		return
 	}
-	ctx, window, cancel := newFleetWindow(req.Context())
+	ctx, verificationCtx, policyCtx, cancel := newFleetWindow(req.Context())
 	defer cancel()
 	clusters, issues := h.candidates(ctx, f.cluster)
 	rt := serverpolicy.RuntimeFrom(ctx)
@@ -658,7 +658,7 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 	for i := range results {
 		reads[i] = results[i].read
 	}
-	actors := out.currentFleetCollections(ctx, window, reads)
+	actors := out.currentFleetCollections(ctx, verificationCtx, policyCtx, reads)
 	for i := range results {
 		cl := allowed[i].id
 		live := actors[results[i].read]
@@ -832,7 +832,7 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	out := fleetResult[fleetPlacement]{Items: make([]fleetPlacement, 0), Issues: make([]fleetIssue, 0)}
-	ctx, window, cancel := newFleetWindow(req.Context())
+	ctx, verificationCtx, policyCtx, cancel := newFleetWindow(req.Context())
 	defer cancel()
 	clusters, issues := h.candidates(ctx, f.cluster)
 	out.Issues, out.Partial = issues, len(issues) > 0
@@ -894,7 +894,7 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 			reads = append(reads, selection.read)
 		}
 	}
-	actors := out.currentFleetCollections(ctx, window, reads)
+	actors := out.currentFleetCollections(ctx, verificationCtx, policyCtx, reads)
 	remaining := fleetMaxItems
 	for i, placement := range allowed {
 		result := results[i]

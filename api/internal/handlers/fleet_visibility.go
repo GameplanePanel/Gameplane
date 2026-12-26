@@ -13,32 +13,28 @@ import (
 // All phases share the request deadline. Leave room for scope confirmation
 // and the final SQL snapshot, so one slow registration cannot consume the
 // entire budget and invalidate successful reads from every other site.
-type fleetWindow struct {
-	verify, policy context.Context
-}
-
-func newFleetWindow(parent context.Context) (context.Context, fleetWindow, context.CancelFunc) {
+func newFleetWindow(parent context.Context) (context.Context, context.Context, context.Context, context.CancelFunc) {
 	policy, stop := context.WithTimeout(parent, fleetTimeout)
 	deadline, _ := policy.Deadline()
 	reserve := min(time.Second, max(time.Duration(0), time.Until(deadline)/8))
 	scan, stopScan := context.WithDeadline(policy, deadline.Add(-2*reserve))
 	verify, stopVerify := context.WithDeadline(policy, deadline.Add(-reserve))
-	return scan, fleetWindow{verify, policy}, func() {
+	return scan, verify, policy, func() {
 		stopScan()
 		stopVerify()
 		stop()
 	}
 }
 
-func (out *fleetResult[T]) currentFleetCollections(scan context.Context, window fleetWindow, reads []*collectionRead) map[*collectionRead]*auth.User {
+func (out *fleetResult[T]) currentFleetCollections(scan, verify, policy context.Context, reads []*collectionRead) map[*collectionRead]*auth.User {
 	incomplete := scan.Err() != nil
 	confirmed := make([]*collectionRead, len(reads))
 	fleetParallel(len(reads), func(i int) {
-		confirmed[i] = reads[i].confirm(window.verify)
+		confirmed[i] = reads[i].confirm(verify)
 	})
-	incomplete = incomplete || window.verify.Err() != nil
-	actors := confirmedPolicies(window.policy, confirmed)
-	if incomplete || window.policy.Err() != nil {
+	incomplete = incomplete || verify.Err() != nil
+	actors := confirmedPolicies(policy, confirmed)
+	if incomplete || policy.Err() != nil {
 		out.Partial = true
 		out.Issues = append(out.Issues, *fleetSafeIssue("", "", "unavailable"))
 	}
