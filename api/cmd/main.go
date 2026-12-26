@@ -729,7 +729,7 @@ func main() {
 	for _, server := range listeners {
 		go func() {
 			logger.Info("api listening", "addr", server.Addr, "version", Version)
-			if err := pki.ListenAndServeTLS(server); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := pki.ListenAndServeTLS(ctx, server); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Error("listen", "addr", server.Addr, "err", err)
 				os.Exit(1)
 			}

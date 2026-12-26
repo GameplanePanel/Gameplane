@@ -100,7 +100,7 @@ func TestListenAndServeTLS(t *testing.T) {
 		},
 	}
 	done := make(chan error, 1)
-	go func() { done <- ListenAndServeTLS(server) }()
+	go func() { done <- ListenAndServeTLS(t.Context(), server) }()
 	_, port, err := net.SplitHostPort(<-address)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestListenAndServeTLSReportsATakenAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = taken.Close() }()
-	if err := ListenAndServeTLS(&http.Server{Addr: taken.Addr().String(), ReadHeaderTimeout: time.Second}); err == nil {
+	if err := ListenAndServeTLS(t.Context(), &http.Server{Addr: taken.Addr().String(), ReadHeaderTimeout: time.Second}); err == nil {
 		t.Fatal("listened on an address in use")
 	}
 }

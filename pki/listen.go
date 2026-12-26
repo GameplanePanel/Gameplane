@@ -17,14 +17,15 @@ import (
 const drainTime = time.Second
 
 // ListenAndServeTLS serves on the server's address with its TLSConfig, like
-// the method of http.Server, and ends each connection in order.
+// the method of http.Server, and ends each connection in order. The context is
+// for opening the port only: Shutdown or Close ends the serving.
 //
 // Over TLS, http.Server closes a connection without waiting for bytes on their
 // way: the rest of a request it refused, or the caller's own goodbye. The
 // kernel answers those with a reset, and one reset makes `kubectl port-forward`
 // drop every connection it carries.
-func ListenAndServeTLS(server *http.Server) error {
-	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", server.Addr)
+func ListenAndServeTLS(ctx context.Context, server *http.Server) error {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", server.Addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", server.Addr, err)
 	}
@@ -91,7 +92,7 @@ func (c *orderlyConn) Close() error {
 	go func() {
 		c.reading.Lock()
 		defer c.reading.Unlock()
-		if c.halfCloser.SetReadDeadline(time.Now().Add(drainTime)) == nil {
+		if c.SetReadDeadline(time.Now().Add(drainTime)) == nil {
 			_, _ = io.Copy(io.Discard, c.halfCloser)
 		}
 		_ = c.halfCloser.Close()

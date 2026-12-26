@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,11 +27,11 @@ type listener struct {
 	*http.Server
 }
 
-func (l listener) serve() error {
+func (l listener) serve(ctx context.Context) error {
 	slog.Info("telemetry-receiver listening", "listener", l.name, "addr", l.Addr, "tls", l.TLSConfig != nil, "version", Version)
 	run := l.ListenAndServe
 	if l.TLSConfig != nil {
-		run = func() error { return pki.ListenAndServeTLS(l.Server) }
+		run = func() error { return pki.ListenAndServeTLS(ctx, l.Server) }
 	}
 	return fmt.Errorf("%s listen on %s: %w", l.name, l.Addr, run())
 }
