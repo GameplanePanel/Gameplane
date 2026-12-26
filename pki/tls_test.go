@@ -199,6 +199,57 @@ func TestServerFollowsItsSource(t *testing.T) {
 	check("with broken material", false, false)
 }
 
+// A library's listener starts before the issuer wrote the first certificate.
+func TestConfiguredListenerWaitsForItsCertificate(t *testing.T) {
+	ca := newCA(t)
+	var current atomic.Pointer[Material]
+	current.Store(&Material{})
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	Server{
+		Source:  SourceFunc(func() (Material, error) { return *current.Load(), nil }),
+		Allowed: []Role{RoleMonitoring},
+	}.Configure(config)
+	if config.MinVersion != tls.VersionTLS13 {
+		t.Errorf("minimum version is %x, want TLS 1.3", config.MinVersion)
+	}
+	if certificate, err := config.GetCertificate(nil); err == nil {
+		t.Errorf("a certificate without a chosen configuration: %v", certificate)
+	}
+
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "metrics")
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() { _ = server.Serve(tls.NewListener(listener, config)) }()
+	t.Cleanup(func() { _ = server.Close() })
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := net.JoinHostPort("localhost", port)
+
+	scrape := func(role Role) (string, error) {
+		return get(t, Client{Source: fixed(issue(t, ca, caller(role))), Expect: Expect{Role: RoleAPI}}, address)
+	}
+	if _, err := scrape(RoleMonitoring); err == nil {
+		t.Error("answered before it had a certificate")
+	}
+	material := issue(t, ca, apiRequest())
+	current.Store(&material)
+	if body, err := scrape(RoleMonitoring); err != nil || body != "metrics" {
+		t.Errorf("with a certificate: %q, %v", body, err)
+	}
+	if _, err := scrape(RoleWeb); err == nil {
+		t.Error("answered a part that is not allowed")
+	}
+}
+
 func TestBrowserPortAsksForNoCertificate(t *testing.T) {
 	ca := newCA(t)
 	m := issue(t, ca, apiRequest())
