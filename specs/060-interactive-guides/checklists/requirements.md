@@ -32,4 +32,4 @@
 ## Notes
 
 - OD-1 settled 2026-12-26; it names a frame and an overlay because the maintainer chose them.
-- The text is written on the recommended answer to OD-2, which is open in [OPEN-DECISIONS.md](../OPEN-DECISIONS.md). Settle it before `/speckit-plan`.
+- OD-2 settled 2026-12-26: six guides. No decision is open.

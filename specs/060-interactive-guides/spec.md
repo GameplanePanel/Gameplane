@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-26
 
-**Status**: Draft; OD-1 was settled by the maintainer on 2026-12-26, OD-2 is open (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). This text is written on the recommended answer to OD-2.
+**Status**: Draft; OD-1 and OD-2 were settled by the maintainer on 2026-12-26 (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)); ready for planning
 
 **Input**: User description: "on the docs website, add interactive guide that will fully user side mock up the real interaction for the most important or add to explain by text only"
 
