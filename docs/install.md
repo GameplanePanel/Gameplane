@@ -163,22 +163,19 @@ install the OCI chart at the matching release version as shown above.
 
 ## First-time setup
 
-Seed an initial admin user. Passwords must be at least 12 characters.
-
-```sh
-kubectl -n gameplane-system exec deploy/gameplane-api -- \
-  /api bootstrap-admin --username admin --password "<choose>"
-```
-
-To avoid the password landing in your shell history, pipe it on stdin:
+On a new installation, seed an initial admin user. Read a password of at least
+12 characters from protected storage into `ADMIN_PASSWORD` and pipe it on stdin.
 
 ```sh
 printf '%s' "$ADMIN_PASSWORD" | kubectl -n gameplane-system exec -i deploy/gameplane-api -- \
   /api bootstrap-admin --username admin --password-stdin
 ```
 
-If a user with that name already exists, pass `--force` to rotate the
-password, promote them to `admin`, and end their existing sessions.
+For an existing account, verify the identity before using `--force` to rotate
+the password, promote the user to `admin` and end their sessions. The upgraded
+command refuses pending invitations and databases awaiting activation. For a
+cutover, prepare [local recovery on the deployed release](upgrades/per-server-access.md#prepare-the-inventory)
+before stopping the old API.
 
 Open `https://<ingress.host>` and log in.
 
@@ -193,9 +190,12 @@ database. `api.db.driver` chooses it at install time:
 | `api.db.driver=postgres` and nothing else | A PostgreSQL database the chart creates, with 3 copies, run by CloudNativePG | Experimental |
 | `api.db.driver=postgres` with `api.db.existingSecret` or `api.db.dsn` | Your own PostgreSQL server | Experimental |
 
-Choose before the first install. No tool moves the data of an existing panel
-from SQLite to PostgreSQL, and an upgrade never changes the database of an
-existing install.
+Choose before the first install. Helm selects the database from the values
+supplied on each upgrade. It does not move data between databases. Omitting
+`api.db.driver` can select the default SQLite volume. Keeping `postgres` but
+dropping the external connection can select a new bundled database. Preserve
+the driver, volume or connection Secret and key, TLS settings and any bundled
+database settings through maintenance and reopening.
 
 ### Bundled PostgreSQL database
 
@@ -214,10 +214,12 @@ CloudNativePG release supports a range of Kubernetes versions, listed in its
 On a Kubernetes version that no supported CloudNativePG release covers, such
 as 1.30, use SQLite or your own PostgreSQL server.
 
-Then install Gameplane with the bundled database:
+For a **new** installation, set `VERSION` to a chart version that includes
+`api.db.bundled`. The v0.6.2 and v0.6.4 charts require an external PostgreSQL connection. <!-- doc-versions: historical -->
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+  --version "${VERSION:?set a chart version with bundled PostgreSQL}" \
   --namespace gameplane-system --create-namespace \
   --set api.db.driver=postgres
 ```
@@ -435,7 +437,9 @@ For an existing native installation:
    these workloads. Set `podSecurity.enforceRestricted=true` explicitly on
    upgrades that reuse older values. Keep `clusterOps.enabled` and
    `capture.nodeDiagnostics.enabled` false for untrusted workloads.
-6. Upgrade the chart and its matching API/operator images together. Confirm the
+6. Upgrade the chart and its matching API/operator images together. If this
+   also crosses the access boundary, perform this step through the
+   [fenced cutover](upgrades/per-server-access.md). Confirm the
    API cannot read the signer or create token Secrets, a privileged or hostPath
    Pod fails admission in each managed game namespace, and an ordinary game
    reports fresh heartbeats. Test dashboard OIDC login, remote-cluster health,
@@ -1387,16 +1391,26 @@ credential's identity; they do not create Gameplane user grants.
 
 ## Upgrading
 
-These Helm commands upgrade a combined installation. For Compose and panel-only
-Helm releases, use [standalone upgrades](standalone-panel.md#upgrading).
+**Crossing from the old access model?** Follow the [fenced upgrade procedure](upgrades/per-server-access.md)
+before using a routine upgrade command. This includes v0.6.2 and v0.6.4. <!-- doc-versions: historical -->
+Use the same database values for the maintenance release and the verified
+restart. A pending or scaled-to-zero API needs the checkpoint from the
+trusted, activated database before it can reopen. Never use `fresh` to reopen it.
+
+For Compose and panel-only Helm releases, use [standalone upgrades](standalone-panel.md#upgrading).
 When crossing the native API namespace change, first follow the
 [credential migration](#upgrading-native-api-credentials).
 
+For a running, activated combined installation, set `VERSION` to the target
+chart version and `RELEASE_VALUES` to your existing values file. Repeat `-f`
+for each additional file, including database and HA settings, and carry over
+any command-line overrides. Update pinned image references to the target release.
+
 ```sh
 helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
-  --version <new-version> \
+  --version "${VERSION:?set the target chart version}" \
   --namespace gameplane-system \
-  --reuse-values
+  -f "${RELEASE_VALUES:?set the path to your release values}"
 ```
 
 CRDs are brought up to date automatically by the chart's pre-install/pre-upgrade hook —
@@ -1425,16 +1439,23 @@ and roll out the new agent before relying on per-server readings.
 
 ### What upgrades are tested
 
-CI runs an end-to-end upgrade on PRs whose changes select the upgrade suite (`e2e upgrade`, on both amd64 and
-arm64): it installs the **previous release's published chart and published
-GHCR images** into a fresh cluster, seeds a running GameServer with data on
-its PVC and an admin user in the database, then upgrades to the chart under
-test and asserts that
+When selected, CI installs published charts and images in fresh clusters and
+upgrades to the chart under review. The starting points differ by database.
 
-- the CRD schema was actually updated by the pre-upgrade hook,
-- the GameServer survives and the bytes on its volume are unchanged,
-- the pre-upgrade admin can still log in — i.e. the new binary's database
-  migrations ran against the populated SQLite volume without data loss.
+| Database | Published starting versions | Runner |
+| --- | --- | --- |
+| SQLite | v0.3.0 <!-- doc-versions: historical --> | amd64 |
+| SQLite | v0.6.2 and v0.6.4 <!-- doc-versions: historical --> | arm64 |
+| External PostgreSQL | v0.6.2 and v0.6.4 <!-- doc-versions: historical --> | amd64 |
+
+Both [SQLite](../test/e2e/upgrade_e2e_test.go) and [PostgreSQL](../test/e2e/postgres_upgrade_e2e_test.go)
+exercise the [fenced reset](../test/e2e/upgrade_access_reset_test.go) with
+a populated database, a backup, a dry run, activation, an idempotent retry
+and checkpoint verification. The SQLite fixture also checks the workload.
+
+- The pre-upgrade hook updates the CRD schema.
+- The GameServer survives and the bytes on its volume are unchanged.
+- The pre-upgrade administrator can still sign in.
 
 The release workflow also pulls the signed chart and release images from GHCR
 on a fresh amd64 runner using anonymous access and the public signing key.
@@ -1456,14 +1477,12 @@ and `TAG` set to the published tag, run
 consumer, which uses the tagged publisher's component list and reports chart and image digests
 in its Actions summary. Omit `published_release` to run the ordinary full CI suite.
 
-See `test/e2e/upgrade_e2e_test.go`. The amd64 CI job starts from
-v0.3.0 instead of the previous release, so one jump over several <!-- doc-versions: historical -->
-releases is covered. Other jumps are not tested: upgrade one release at a time.
-
-The `postgres-upgrade` bucket upgrades a populated PostgreSQL install from the
-previous published release, on amd64. The `postgres-availability` bucket tests a
+Upgrade one release at a time unless your exact path has been qualified.
+The `postgres-upgrade` bucket checks the external connection Secret and the
+surviving accounts, roles and configuration. The `postgres-availability` bucket tests a
 PostgreSQL combined-install deployment-strategy change and outage recovery
-using the working-tree chart. Postgres remains an experimental driver (see [`roadmap.md`](roadmap.md)).
+using the working-tree chart. The [bundled PostgreSQL major upgrade](#bundled-postgresql-database)
+uses a separate fixture. PostgreSQL remains experimental (see [`roadmap.md`](roadmap.md)).
 Take a backup before upgrading production either way.
 
 ### SQLite database adoption (Kestrel → Gameplane)
@@ -1502,10 +1521,12 @@ Recreate controls normal Kubernetes rollouts; it does not fence a writer on a
 partitioned node after forced Pod deletion. Stop or fence that old process
 before allowing a replacement to access the database.
 
-For the native API with PostgreSQL, provision a shared writable PostgreSQL
-endpoint through `api.db.existingSecret`. Supply at least as many eligible
-worker nodes as API replicas. Back up PostgreSQL and test recovery before
-changing writers. To upgrade an existing release, perform two distinct syncs:
+For the native API, use a shared writable PostgreSQL endpoint through
+`api.db.existingSecret` or the bundled database. Supply at least as many
+eligible worker nodes as API replicas. Back up PostgreSQL and test recovery
+before changing writers. Keep the existing writer configuration during the
+[access cutover](upgrades/per-server-access.md). To enable HA on a singleton,
+complete the two stages separately.
 
 1. Deploy the HA-capable chart and API image with `api.replicas=1` and
    `api.postgresHA.enabled=false`. Wait for `kubectl -n gameplane-system
@@ -1531,7 +1552,10 @@ changing the application version. HA Pods pass `--postgres-ha-protocol=1`;
 older images exit at flag parsing before connecting to the database. A Helm
 rollback reapplies the target revision's recorded manifests, including its own
 strategy and arguments. Complete the singleton transition and confirm all old
-HA Pods have terminated before rolling back to a chart that predates the flag.
+HA Pods have terminated before any compatible rollback to a chart that predates
+the HA flag. Never roll back to a pre-cutover API on an activated database.
+Follow [recovery under a fence](upgrades/per-server-access.md#restore-under-a-fence)
+if the target release cannot read the current schema or authorization state.
 
 ### Moving a PostgreSQL DSN into a Secret
 
