@@ -65,7 +65,7 @@ func (i *Issuer) replace(ctx context.Context, ca *pki.CA, healthy bool) (replace
 	if err != nil || i.cfg.SuppliedCA != "" {
 		return replacement{step: step, settled: settled}, err
 	}
-	next := step
+	var next string
 	data := maps.Clone(i.lastCA.Data)
 	switch {
 	case step == ReplaceStart:
