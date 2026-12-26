@@ -57,17 +57,17 @@ described above.
 
 ### What is backed up, and where
 
-Every day at 03:17 the CronJob `gameplane-db-backup` first removes files
-older than 7 days (`api.db.bundled.backup.keepDays`) from the volume
-`gameplane-db-backups`, never the newest backup, and then writes one dump of
-the panel database there. It reads the new file back to its end before it
-keeps it: a file that was cut short is removed and the job fails. The panel
-keeps running during a backup. A new install has nothing to back up until the
-panel has its first user; its first backup is then written the following
-night, or when you take one by hand. A database that is empty while the
-volume, or S3 when it is set, holds earlier backups was created again and not
-restored: its backup fails until you restore one, so that the alert on old
-backups can tell you.
+Every day at 03:17 the CronJob `gameplane-db-backup` removes dumps older
+than 7 days (`api.db.bundled.backup.keepDays`) from `gameplane-db-backups`,
+always keeping the newest one. It writes a dump while the panel runs and
+reads the file back to the end. A truncated file is removed and the job fails.
+A fresh panel needs its first user before the nightly or manual backup can
+write a dump. If an empty database has older backups on the volume or in S3,
+the daily job fails until you restore one. This keeps the backup alert active.
+Only the release Job `gameplane-db-first-backup` can report older S3 backups
+and finish without writing a dump. Check its log and [restore](#restore)
+before reopening the panel. The chart sets `FIRST=false` for the daily S3
+step even if the S3 Secret contains a key named `FIRST`.
 
 The volume is 2Gi by default (`api.db.bundled.backup.storage.size`). It holds
 one file per day for `keepDays` days and one more for each restore, which

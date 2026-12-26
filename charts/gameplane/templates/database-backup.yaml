@@ -61,6 +61,9 @@ template:
           - { name: JOB, valueFrom: { fieldRef: { fieldPath: "metadata.labels['batch.kubernetes.io/controller-uid']" } } }
           {{- if eq $.job "first-backup" }}
           - { name: FIRST, value: "true" }
+          {{- else if eq $step "s3" }}
+          {{- /* Override FIRST from envFrom so daily backups report failures. */}}
+          - { name: FIRST, value: "false" }
           {{- end }}
           {{- if eq $.job "restore" }}
           - { name: BACKUP, value: "" }
