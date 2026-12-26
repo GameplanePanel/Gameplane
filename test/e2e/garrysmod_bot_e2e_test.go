@@ -9,24 +9,15 @@ import (
 	"github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/joindepth"
 )
 
-// TestGameServer_GarrysModBot_Query boots a REAL Garry's Mod server
-// (ceifa/garrysmod with sv_lan 1) through the operator, waits for it to reach Running,
-// then runs a minimal Source-protocol bot inside the cluster to measure the join depth.
+// TestGameServer_GarrysModBot_Joined boots a REAL Garry's Mod server through
+// the operator, then a bot inside the cluster joins it as a player: it logs in
+// and receives the map and player slots, which the server only sends to a
+// connected client. The bot has no Steam account, so the server runs with
+// sv_lan 1.
 //
-// Garry's Mod is part of the fast set because it uses the Source engine (A2S queries),
-// which is shared with CS2. The server boots from a pre-baked image (no steamcmd download)
-// so the CI job reserves disk space for both downloaded and extracted layers.
-//
-// The test is deliberately NOT t.Parallel(): concurrent real-game boots OOM-starve a
-// single kind node.
-//
-// DEPTH EXPECTATION: This test expects QUERY depth, which is proven by A2S_INFO succeeding.
-// The app.go probe attempts a Source engine connection as diagnostic instrumentation only
-// to gather evidence about the CONNECT protocol handshake. These diagnostics are logged
-// (including raw response bytes) but do not affect the depth measurement.
-// A future run can escalate to PARTIAL or JOINED once the connect format is verified against
-// a real server response; for now, QUERY is the honest, defensible measurement.
-func TestGameServer_GarrysModBot_Query(t *testing.T) {
+// The test is deliberately NOT t.Parallel(): concurrent real-game boots
+// OOM-starve a single kind node.
+func TestGameServer_GarrysModBot_Joined(t *testing.T) {
 	skipUnlessGameInScope(t, "garrys-mod")
 
 	runGameBotTest(t, gameBotSpec{
@@ -77,11 +68,8 @@ func TestGameServer_GarrysModBot_Query(t *testing.T) {
 		ReadyTimeout:  20 * time.Minute,
 		ProbePort:     27015,
 		ProbeDeadline: 4 * time.Minute,
-		// ExpectDepth is QUERY because that is what A2S_INFO proves.
-		// The source protocol connection attempt is diagnostic only; logs will show
-		// the connect outcome, raw bytes, and any rejection message for evidence.
-		ExpectDepth: joindepth.QUERY,
-		RCON:        map[string]any{"protocol": "none"},
+		ExpectDepth:   joindepth.JOINED,
+		RCON:          map[string]any{"protocol": "none"},
 		Probes: map[string]any{
 			"readiness": map[string]any{
 				// tcpSocket on the TCP port (27015/TCP) rather than UDP.

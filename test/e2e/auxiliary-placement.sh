@@ -6,6 +6,8 @@ context="kind-${cluster}"
 [[ "$cluster" == gameplane-e2e ]]
 [[ "$(kubectl config current-context)" == "$context" ]]
 k() { kubectl --context="$context" "$@"; }
+# Retries failed downloads. Its plain kubectl uses the context checked above.
+source "$(dirname "${BASH_SOURCE[0]}")/../../deploy/kind/apply-remote.sh"
 ns=gameplane-games
 panel=gameplane-system
 game="aux-worker-drill"
@@ -62,9 +64,9 @@ k label node "$aux" "$key=management"
 # the disposable kind cluster. The external provisioner and driver manifests
 # come from immutable revisions. Game Pods still mount ordinary PVCs.
 csi_base=https://raw.githubusercontent.com/kubernetes-csi/csi-driver-host-path/fd04e6e0ba610170ec488864ded0df919986ebdf/deploy/kubernetes-distributed/hostpath
-k apply -f https://raw.githubusercontent.com/kubernetes-csi/external-provisioner/12a344a40072d655cb9374a93483305f1a1be557/deploy/kubernetes/rbac.yaml
+apply_remote_manifest https://raw.githubusercontent.com/kubernetes-csi/external-provisioner/12a344a40072d655cb9374a93483305f1a1be557/deploy/kubernetes/rbac.yaml
 for component in driverinfo plugin storageclass-fast; do
-  k apply -f "$csi_base/csi-hostpath-$component.yaml"
+  apply_remote_manifest "$csi_base/csi-hostpath-$component.yaml"
 done
 k -n default rollout status daemonset/csi-hostpathplugin --timeout=4m
 # Provision the node-bound game claim before adding any taint to the worker.
