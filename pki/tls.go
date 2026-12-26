@@ -64,8 +64,21 @@ func (s Server) TLSConfig() (*tls.Config, error) {
 	if err := Check(s.Source); err != nil {
 		return nil, err
 	}
-	s.Allowed = slices.Clone(s.Allowed)
 	base := serverConfig()
+	s.Configure(base)
+	return base, nil
+}
+
+// Configure does the same to a configuration that a library made for its own
+// listener, and does not need a certificate yet: until there is one, every
+// handshake fails.
+func (s Server) Configure(base *tls.Config) {
+	s.Allowed = slices.Clone(s.Allowed)
+	base.MinVersion = tls.VersionTLS13
+	base.SessionTicketsDisabled = true
+	base.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return nil, errors.New("no certificate was chosen for this connection")
+	}
 	if s.AllowLegacy {
 		// This is only the floor for reading the greeting; the configuration
 		// chosen below sets the version that is negotiated.
@@ -85,7 +98,6 @@ func (s Server) TLSConfig() (*tls.Config, error) {
 		s.Guard(config)
 		return config, nil
 	}
-	return base, nil
 }
 
 // Guard adds the check of the caller to a configuration that already holds the

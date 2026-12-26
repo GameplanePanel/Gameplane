@@ -287,6 +287,18 @@ func TestReadFailureOfOnePartDoesNotStopTheOthers(t *testing.T) {
 	}
 }
 
+func TestTheSamePartInSeveralLists(t *testing.T) {
+	const monitoring = `[{"role":"monitoring","calls":true}]`
+	parts, err := parseParts(map[string][]byte{"dns": []byte(monitoring), "monitoring": []byte(monitoring)})
+	if err != nil || len(parts) != 1 || parts[0].Role != pki.RoleMonitoring {
+		t.Errorf("same entry in two lists: %v, %v", parts, err)
+	}
+	other := `[{"role":"monitoring","calls":true,"serves":true,"dnsNames":["prometheus"]}]`
+	if _, err := parseParts(map[string][]byte{"dns": []byte(monitoring), "monitoring": []byte(other)}); err == nil {
+		t.Error("two lists that disagree on a part: accepted")
+	}
+}
+
 func TestPartListRefusals(t *testing.T) {
 	for name, list := range map[string]string{
 		"unknown role":           `[{"role":"other","calls":true}]`,
