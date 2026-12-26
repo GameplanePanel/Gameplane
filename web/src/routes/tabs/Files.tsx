@@ -45,6 +45,7 @@ import {
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { APIError } from "@/lib/api";
+import { watchSession } from "@/lib/browserSession";
 import { createResourceClient, type FileEntry } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -93,6 +94,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const resourceClient = useMemo(() => createResourceClient(resourceTarget), [resourceTarget]);
   const { Files } = resourceClient;
   const qc = useQueryClient();
+  const [sessionChanged] = useState(watchSession);
   const listKey = (cwd: string) => resourceKey(resourceTarget, "files", name, cwd, ns);
   const editorId = useId();
 
@@ -341,11 +343,37 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
     },
   });
 
+  function currentDownload(origin: FileView) {
+    return isCurrent(origin) && !sessionChanged() && qc.getQueryData(draftKey) === drafts;
+  }
+
+  // Recheck the original paths at handoff, independent of the current checkboxes
+  // and their polling interval. A directory needs a full descendant review.
+  async function confirmDownload(origin: FileView, verb: "download" | "archiveDownload", roots: Pick<FileEntry, "path" | "dir">[]) {
+    if (!currentDownload(origin) || !roots.length) return false;
+    if (!projected) return true;
+    if (!resourceTarget.uid || !ns) return false;
+    const checks: Record<string, ActionRequest> = {};
+    for (const entry of roots) {
+      if (entry.dir) {
+        const review = await Files.reviewDirectory(name, entry.path, undefined, ns);
+        if (!currentDownload(origin)) return false;
+        if (!review?.policyTag || review.actions?.[verb] !== true) throw new APIError(403, "");
+      } else {
+        checks[entry.path] = fileRequest(verb, entry.path, "file");
+      }
+    }
+    const decisions = await readServerActionDecisions(resourceTarget, checks);
+    if (Object.keys(checks).some(key => decisions[key] !== true)) throw new APIError(403, "");
+    return true;
+  }
+
   const archiveMutation = useMutation({
-    mutationFn: async ({ origin, dest }: { origin: FileView; dest?: string }) => {
-      const paths = selectedRoots.map((entry) => entry.path);
+    mutationFn: async ({ origin, roots, dest }: { origin: FileView; roots: FileEntry[]; dest?: string }) => {
+      if (!dest && !currentDownload(origin)) return;
+      const paths = roots.map((entry) => entry.path);
       const blob = await Files.archive(name, paths, dest && joinPath(origin.cwd, dest), ns);
-      if (blob && isCurrent(origin)) {
+      if (blob && await confirmDownload(origin, "archiveDownload", roots) && currentDownload(origin)) {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
@@ -355,12 +383,15 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
       }
     },
     onSuccess: (_, { origin, dest }) => {
+      if (!dest && !currentDownload(origin)) return;
       void qc.invalidateQueries({ queryKey: listKey(origin.cwd) });
       if (!isCurrent(origin)) return;
       if (dest) setPrompt(null);
       setOpError(null);
     },
-    onError: operationFailed,
+    onError: (error, variables) => {
+      if (variables.dest || currentDownload(variables.origin)) operationFailed(error, variables);
+    },
   });
 
   const mkdirMutation = useMutation({
@@ -530,9 +561,15 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
     pumpUploads();
   }
 
-  function downloadSelected() {
-    if (!selected || selected.dir || !allow("download"+selected.path,true)) return;
-    window.location.assign(Files.downloadURL(name, selected.path, ns));
+  async function downloadSelected() {
+    if (!selected || !mayRead || !allow("download" + selected.path, true)) return;
+    try {
+      if (await confirmDownload(view, "download", [selected]) && currentDownload(view)) {
+        window.location.assign(Files.downloadURL(name, selected.path, ns));
+      }
+    } catch (error) {
+      if (currentDownload(view)) operationFailed(error, { origin: view });
+    }
   }
 
   return (
@@ -589,7 +626,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
       {checked.length > 0 && (
         <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
           <span>{intl.formatMessage({ id: "web.routes.tabs.files.selected_count", defaultMessage: "{count} selected", description: "Number of checked file paths." }, { count: checked.length })}</span>
-          <Button size="sm" isDisabled={!selectedRoots.every(e=>allowSelection("archiveDownload",e,true)) || archiveMutation.isPending} onPress={() => archiveMutation.mutate({ origin: view })}>{intl.formatMessage({ id: "web.routes.tabs.files.download_zip", defaultMessage: "Download ZIP", description: "Download the selected paths as one ZIP archive." })}</Button>
+          <Button size="sm" isDisabled={!selectedRoots.every(e=>allowSelection("archiveDownload",e,true)) || archiveMutation.isPending} onPress={() => archiveMutation.mutate({ origin: view, roots: selectedRoots })}>{intl.formatMessage({ id: "web.routes.tabs.files.download_zip", defaultMessage: "Download ZIP", description: "Download the selected paths as one ZIP archive." })}</Button>
           <Button size="sm" isDisabled={!canArchive || archiveMutation.isPending} onPress={() => setPrompt({ origin: view, action: "archive" })}>{intl.formatMessage({ id: "web.routes.tabs.files.create_zip", defaultMessage: "Create ZIP", description: "Create a ZIP of the selected files on the server." })}</Button>
           <Button size="sm" variant="danger" isDisabled={!selectedRoots.every(e=>allowSelection("delete",e,canControl)) || deleteMutation.isPending} onPress={() => setConfirmDelete(selectedRoots)}>{intl.formatMessage({ id: "web.routes.tabs.files.delete_selected", defaultMessage: "Delete selected", description: "Delete all selected files and folders." })}</Button>
         </div>
@@ -759,7 +796,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
         label={intl.formatMessage({ id: "web.routes.tabs.files.zip_name", defaultMessage: "Archive filename (.zip)", description: "Label for the name of a ZIP to save on the server." })}
         confirmLabel={intl.formatMessage({ id: "web.routes.tabs.files.create", defaultMessage: "Create", description: "Files tab: confirm button of the new file and new folder prompts that creates the item; keep it short" })}
         target={resourceTarget} destination={cwd} operation="create" legacyWrite={canControl}
-        canSubmit={canArchive} busy={archiveMutation.isPending} onSubmit={(dest) => archiveMutation.mutate({ origin: view, dest })} />
+        canSubmit={canArchive} busy={archiveMutation.isPending} onSubmit={(dest) => archiveMutation.mutate({ origin: view, roots: selectedRoots, dest })} />
       <NamePromptDialog
         open={openPrompt === "mkdir"}
         onOpenChange={closePrompt}

@@ -285,6 +285,146 @@ describe("FilesTab", () => {
     }
   });
 
+  it.each(["permitted", "revoked", "unavailable", "cookie change", "session rebind"])(
+    "checks the current session and exact path before browser download (%s)", async (outcome) => {
+      document.cookie = "gameplane_csrf=editor; Path=/";
+      bindBrowserSession();
+      const originalLocation = window.location;
+      const assign = vi.fn();
+      const { client, unmount } = renderProjectedFiles(() => true, [], undefined, undefined, undefined, {
+        preview: requests => {
+          if (requests.length !== 1 || requests[0].action !== "files.download") return;
+          if (outcome === "unavailable") return textRes("private diagnostic", 503);
+          return jsonRes([{ status: outcome === "revoked" ? "denied" : "permitted" }]);
+        },
+      });
+      try {
+        fireEvent.click(await screen.findByRole("button", { name: "server.properties" }));
+        await screen.findByTestId("monaco");
+        const button = screen.getByRole("button", { name: "Download" });
+        await waitFor(() => expect(button).toBeEnabled());
+        const stale = outcome === "cookie change" || outcome === "session rebind";
+        if (stale) document.cookie = "gameplane_csrf=other; Path=/";
+        if (outcome === "session rebind") bindBrowserSession();
+        Object.defineProperty(window, "location", { writable: true, value: { assign } });
+        fetchMock.mockClear();
+        await act(async () => { fireEvent.click(button); });
+        if (outcome === "permitted") await waitFor(() => expect(assign).toHaveBeenCalledOnce());
+        if (outcome === "revoked") await screen.findByText("forbidden");
+        if (outcome === "unavailable") await screen.findByText("request failed (503)");
+        const previews = fetchMock.mock.calls.filter(([url]) => url.includes("/access/preview"));
+        if (stale) {
+          expect(previews).toHaveLength(0);
+        } else {
+          expect(previews).toHaveLength(1);
+          expect(JSON.parse(previews[0][1].body)).toEqual({
+            expectedUid: "alpha-uid",
+            requests: [{
+              action: "files.download", operation: { transport: "HTTP", name: "GET /servers/{name}/files/download" },
+              selector: { mode: "exact", path: "server.properties" }, value: "file",
+            }],
+          });
+        }
+        if (outcome === "permitted") {
+          const url = new URL(assign.mock.calls[0][0], "http://localhost");
+          expect(url.pathname).toBe("/servers/alpha/files/download");
+          expect(Object.fromEntries(url.searchParams)).toEqual({
+            cluster: "remote", namespace: "games", expectedUID: "alpha-uid", path: "/server.properties",
+          });
+        } else {
+          expect(assign).not.toHaveBeenCalled();
+          expect(document.body).not.toHaveTextContent("private diagnostic");
+        }
+      } finally {
+        Object.defineProperty(window, "location", { value: originalLocation });
+        unmount();
+        client.clear();
+        document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+        bindBrowserSession();
+      }
+    },
+  );
+
+  it.each(["permitted", "file revoked", "directory revoked", "cookie change", "eviction"])(
+    "rechecks the original ZIP roots after reading the body (%s)", async (outcome) => {
+      document.cookie = "gameplane_csrf=editor; Path=/";
+      bindBrowserSession();
+      const createURL = vi.fn(() => "blob:selection");
+      vi.stubGlobal("URL", class extends URL {
+        static createObjectURL = createURL;
+        static revokeObjectURL = vi.fn();
+      });
+      const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      const body = deferredResponse();
+      const response = textRes("archive");
+      const read = vi.spyOn(response, "blob").mockImplementation(async () => (await body.promise).blob());
+      let received = false;
+      const review = vi.fn((_url: URL, _init?: FetchInit) => jsonRes({
+        policyTag: "tree", actions: { archiveDownload: !received || outcome !== "directory revoked" },
+      }));
+      const files: FileIntent[] = [];
+      const archive = vi.fn((_url: URL) => response);
+      const { client, unmount } = renderProjectedFiles(intent => {
+        if (received && intent.action === "files.archiveDownload") {
+          files.push(intent);
+          return outcome !== "file revoked" || intent.selector.path !== "server.properties";
+        }
+        return true;
+      }, [], review, undefined, archive);
+      try {
+        fireEvent.click(await screen.findByRole("button", { name: "config.yaml" }));
+        const editor = await screen.findByTestId("monaco");
+        const file = screen.getByRole("checkbox", { name: "Select /server.properties" });
+        const directory = screen.getByRole("checkbox", { name: "Select /config" });
+        fireEvent.click(file);
+        fireEvent.click(directory);
+        const download = screen.getByRole("button", { name: "Download ZIP" });
+        await waitFor(() => expect(download).toBeEnabled());
+        fireEvent.click(download);
+        await waitFor(() => expect(read).toHaveBeenCalledOnce());
+        expect(archive.mock.calls[0][0].searchParams.getAll("path")).toEqual(["/server.properties", "/config"]);
+        expect(createURL).not.toHaveBeenCalled();
+        // Neither a new selection nor an unrelated edit grants the old ZIP.
+        fireEvent.click(file);
+        fireEvent.click(directory);
+        fireEvent.click(screen.getByRole("checkbox", { name: "Select /config.yaml" }));
+        await waitFor(() => expect(client.isFetching()).toBe(0));
+        if (outcome === "cookie change") document.cookie = "gameplane_csrf=other; Path=/";
+        else if (outcome === "eviction") client.removeQueries({ predicate: q => q.queryKey.includes("editor-drafts") });
+        else fireEvent.change(editor, { target: { value: "unrelated edit" } });
+        review.mockClear();
+        received = true;
+        await act(async () => { body.resolve(textRes("completed ZIP")); });
+        await waitFor(() => expect(client.isMutating()).toBe(0));
+        expect(click).toHaveBeenCalledTimes(outcome === "permitted" ? 1 : 0);
+        expect(createURL).toHaveBeenCalledTimes(outcome === "permitted" ? 1 : 0);
+        if (outcome === "cookie change" || outcome === "eviction") {
+          expect(review).not.toHaveBeenCalled();
+          expect(files).toEqual([]);
+        } else {
+          expect(screen.getByTestId("monaco")).toHaveValue("unrelated edit");
+          expect(review).toHaveBeenCalledOnce();
+          const [url, init] = review.mock.calls[0];
+          expect(url.searchParams.get("path")).toBe("/config");
+          expect(url.searchParams.has("policyTag")).toBe(false);
+          expect(new Headers(init?.headers).get("X-Gameplane-Server-UID")).toBe("alpha-uid");
+          if (outcome !== "directory revoked") {
+            expect(files).toEqual([expect.objectContaining({
+              value: "file", selector: { mode: "exact", path: "server.properties" },
+              operation: { transport: "HTTP", name: "GET /servers/{name}/files/archive" },
+            })]);
+          }
+        }
+      } finally {
+        click.mockRestore();
+        client.clear();
+        unmount();
+        document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+        bindBrowserSession();
+      }
+    },
+  );
+
   it.each([
     { action: "events.view", change: "add", save: true },
     { action: "files.upload", change: "add", save: true },
