@@ -34,6 +34,33 @@ function getHandlerSet(): Parameters<typeof setupWorker>[0][] {
       if (dataset === "sso-only") {
         return buildSsoOnlyHandlers();
       }
+      if (dataset === "credential-review") {
+        const createdAt = "2026-02-12T00:00:00Z";
+        let passwordSet = true;
+        let revokedAt: string | null = null;
+        return [
+          http.get("/users/2/sftp", () => HttpResponse.json({
+            userId: 2, username: "operator-bob", editable: true, keys: [],
+            password: passwordSet ? { length: 24, createdAt, lastUsedAt: null } : null,
+          })),
+          http.delete("/users/2/sftp/password", () => {
+            passwordSet = false;
+            return new HttpResponse(null, { status: 204 });
+          }),
+          http.get("/users/2/mcp-tokens", () => HttpResponse.json({
+            editable: true,
+            items: [{
+              id: 11, name: "desk", prefix: "gpmcp_test", createdAt,
+              expiresAt: "2099-01-15T00:00:00Z", lastUsedAt: null, revokedAt,
+            }],
+          })),
+          http.delete("/users/2/mcp-tokens/11", () => {
+            revokedAt = new Date().toISOString();
+            return new HttpResponse(null, { status: 204 });
+          }),
+          ...handlers,
+        ];
+      }
     if (dataset === "personal-sftp") {
       const {username} = makeUser();
       let password: {length:number; createdAt:string; lastUsedAt:null} | null = null;

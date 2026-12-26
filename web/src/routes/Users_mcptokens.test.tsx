@@ -6,6 +6,7 @@ import { renderWithQuery } from "@/test/render";
 import { UsersPage } from "./Users";
 
 const usersList = vi.fn();
+let identityError: Error | null = null;
 vi.mock("@/lib/endpoints", () => ({
   Users: {
     list: () => usersList(),
@@ -32,7 +33,7 @@ vi.mock("@/lib/auth", async (orig) => ({
   ...(await orig<typeof import("@/lib/auth")>()),
   useMe: () => ({
     data: { id: 1, username: "root", displayName: "Root", email: "r@x", role: "admin" },
-    error: null,
+    error: identityError,
     isLoading: false,
   }),
   can: (me: unknown, perm: string) => canMock(me, perm),
@@ -98,6 +99,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  identityError = null;
   vi.clearAllMocks();
 });
 
@@ -130,6 +132,21 @@ describe("UsersPage MCP tokens dialog", () => {
     expect(dialog.queryByRole("button", {name: "Revoke"})).toBeNull();
   });
 
+  it("withdraws token revocation if the operator identity cannot refresh", async () => {
+    canMock.mockImplementation(() => true);
+    const view = renderWithQuery(<UsersPage />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Actions for smoke-collab" }));
+    await user.click(await screen.findByRole("menuitem", { name: /MCP tokens/ }));
+    const drawer = within(await screen.findByRole("dialog", { name: "MCP tokens for smoke-collab" }));
+    expect(await drawer.findByRole("button", { name: "Revoke" })).toBeEnabled();
+    identityError = new TypeError("temporarily unavailable");
+    view.rerender(<UsersPage />);
+    expect(drawer.getByRole("button", { name: "Close" })).toBeVisible();
+    expect(drawer.queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(revokeUserMcpToken).not.toHaveBeenCalled();
+  });
+
   it("revokes an active token with users:manage and refreshes the list", async () => {
     canMock.mockImplementation(() => true);
     const user = await openTokensDialog();
@@ -141,6 +158,39 @@ describe("UsersPage MCP tokens dialog", () => {
     await waitFor(() => expect(listUserMcpTokens.mock.calls.length).toBeGreaterThan(1));
   });
 
+  it("locks revocations through the refresh and restores keyboard dismissal", async () => {
+    canMock.mockImplementation(() => true);
+    let finish!: () => void;
+    const refreshing = new Promise<void>(resolve => { finish = resolve; });
+    listUserMcpTokens.mockResolvedValueOnce({ items: tokens, editable: true })
+      .mockImplementationOnce(async () => {
+        await refreshing;
+        return { items: tokens.slice(1), editable: false };
+      });
+    const user = await openTokensDialog();
+    const dialog = await screen.findByRole("dialog", { name: "MCP tokens for smoke-collab" });
+    const drawer = within(dialog);
+    const revoke = await drawer.findByRole("button", { name: "Revoke" });
+    const close = drawer.getByRole("button", { name: "Close" });
+    try {
+      await user.click(revoke);
+      await waitFor(() => expect(listUserMcpTokens).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(drawer.getByRole("heading", { name: "MCP tokens for smoke-collab" })).toHaveFocus());
+      expect(close).toBeDisabled();
+      expect(revoke).toBeDisabled();
+      await user.keyboard("{Escape}");
+      expect(dialog).toBeVisible();
+      expect(revokeUserMcpToken).toHaveBeenCalledOnce();
+    } finally {
+      finish();
+    }
+    await waitFor(() => expect(close).toHaveFocus());
+    expect(close).toBeEnabled();
+    expect(drawer.queryByText("collab-cli")).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  });
+
   it("shows the revoke error", async () => {
     canMock.mockImplementation(() => true);
     revokeUserMcpToken.mockRejectedValue(new Error("not allowed"));
@@ -148,6 +198,8 @@ describe("UsersPage MCP tokens dialog", () => {
     const dialog = await screen.findByRole("dialog", { name: "MCP tokens for smoke-collab" });
     await user.click(await within(dialog).findByRole("button", { name: "Revoke" }));
     expect(await within(dialog).findByText("not allowed")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Close" })).toHaveFocus();
+    expect(listUserMcpTokens).toHaveBeenCalledTimes(2);
   });
 
   it("shows the empty text when the user has no tokens and closes", async () => {

@@ -68,6 +68,7 @@ import {accessMessages} from "@/components/access/accessMessages";
 import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
 import { ResetPasswordDialog } from "@/components/ui/admin/ResetPasswordDialog";
 import { SftpAccessDrawer } from "@/components/ui/admin/SftpAccessDrawer";
+import { credentialQueryOptions, useCredentialRevocation } from "@/components/ui/admin/useCredentialRevocation";
 import { APIError, listUserMcpTokens, revokeUserMcpToken, type McpToken } from "@/lib/api";
 import { watchSession } from "@/lib/browserSession";
 import { transientReadFailure } from "@/lib/queryClient";
@@ -540,9 +541,11 @@ function UsersContent({location, onNavigate, me, identityUnavailable}: UsersPage
       )}
       {sftpUser && (
         <SftpAccessDrawer
+          key={JSON.stringify([sftpUser.id, sftpUser.username])}
+          authority={accountAuthority(me)}
           userId={sftpUser.id}
-          canRemoveKey={manages || can(me, "userSftp:revokeKey")}
-          canRevokePassword={manages || can(me, "userSftp:revokePassword")}
+          canRemoveKey={!identityUnavailable && (manages || can(me, "userSftp:revokeKey"))}
+          canRevokePassword={!identityUnavailable && (manages || can(me, "userSftp:revokePassword"))}
           username={sftpUser.username}
           onClose={() => setSftpUser(null)}
         />
@@ -557,8 +560,10 @@ function UsersContent({location, onNavigate, me, identityUnavailable}: UsersPage
       )}
       {tokensOf && (
         <UserMcpTokensDialog
+          key={JSON.stringify([tokensOf.id, tokensOf.username])}
+          authority={accountAuthority(me)}
           user={tokensOf}
-          canRevoke={manages || can(me, "userTokens:revoke")}
+          canRevoke={!identityUnavailable && (manages || can(me, "userTokens:revoke"))}
           onClose={() => setTokensOf(null)}
         />
       )}
@@ -643,23 +648,21 @@ const MCP_DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: "numeric", month: "
 
 // UserMcpTokensDialog lists another user's personal MCP tokens (no secrets).
 // The exact user token projection supplies the per-subject revocation decision.
-function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdentity; canRevoke: boolean; onClose: () => void }) {
+function UserMcpTokensDialog({ user, authority, canRevoke, onClose }: {
+  user: AccountIdentity;
+  authority: string;
+  canRevoke: boolean;
+  onClose: () => void;
+}) {
   const intl = useOptionalIntl();
   const fmt = useFormat();
-  const qc = useQueryClient();
-  const queryKey = ["user-mcp-tokens", user.id];
+  const queryKey = ["user-mcp-tokens", user.id, user.username, authority] as const;
   const { data, error, isPending } = useQuery({
     queryKey,
     queryFn: () => listUserMcpTokens(user.id),
-    refetchInterval: 10_000,
-    retry: false,
+    ...credentialQueryOptions,
   });
-  const revoke = useMutation({
-    mutationFn: (tokenId: number) => revokeUserMcpToken(user.id, tokenId),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey });
-    },
-  });
+  const revoke = useCredentialRevocation(queryKey, (tokenId: number) => revokeUserMcpToken(user.id, tokenId));
   const tokens = error ? [] : data?.items ?? [];
   // Advances once a minute so a token that expires while the dialog is open turns Expired.
   // Lazy init and the interval callback keep render pure (react-hooks/purity).
@@ -672,11 +675,12 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
   return (
     <ModalBackdrop
       isOpen onOpenChange={(open) => { if (!open) onClose(); }}
+      isDismissable={!revoke.isPending} isKeyboardDismissDisabled={revoke.isPending}
     >
       <ModalContainer>
         <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
           <ModalHeader>
-            <ModalHeading>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_for_username", defaultMessage: "MCP tokens for {username}", description: "Users: title of the dialog listing a user's MCP tokens; {username} is the user name" }, { username: user.username })}</ModalHeading>
+            <ModalHeading ref={revoke.heading} tabIndex={-1}>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_for_username", defaultMessage: "MCP tokens for {username}", description: "Users: title of the dialog listing a user's MCP tokens; {username} is the user name" }, { username: user.username })}</ModalHeading>
           </ModalHeader>
           <ModalBody className="space-y-1">
             <ErrorLine error={error} />
@@ -718,7 +722,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
             <ErrorLine error={revoke.error} />
           </ModalBody>
           <ModalFooter className="flex-wrap flex items-center justify-end">
-            <Button size="sm" variant="ghost" onPress={onClose}>
+            <Button ref={revoke.close} isDisabled={revoke.isPending} size="sm" variant="ghost" onPress={onClose}>
               {intl.formatMessage({ id: "web.routes.users.mcp_tokens_close", defaultMessage: "Close", description: "Users: MCP tokens dialog, button that closes the dialog; keep it short" })}
             </Button>
           </ModalFooter>

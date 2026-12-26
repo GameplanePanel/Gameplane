@@ -3,7 +3,7 @@
 // user's row menu on Users & RBAC. An admin can remove a key or revoke the
 // password. Independent revocation rights require a matching user projection.
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Button,
   Description,
@@ -20,45 +20,39 @@ import { errorTextIntl } from "@/lib/errors";
 import { formatRelative } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { getUserSftp, removeUserSftpKey, revokeUserSftpPassword } from "@/lib/api";
+import { credentialQueryOptions, useCredentialRevocation } from "./useCredentialRevocation";
 
 export function SftpAccessDrawer({
   userId,
   username,
+  authority,
   canRemoveKey=false,
   canRevokePassword=false,
   onClose,
 }: {
   userId: number;
   username: string;
+  authority: string;
   canRemoveKey?:boolean;
   canRevokePassword?:boolean;
   onClose: () => void;
 }) {
   const intl = useOptionalIntl();
-  const qc = useQueryClient();
-  const queryKey = ["users", userId, "sftp"] as const;
+  const queryKey = ["users", userId, "sftp", username, authority] as const;
 
   const { data, error, isPending } = useQuery({
     queryKey,
     queryFn: () => getUserSftp(userId),
-    refetchInterval: 10_000,
-    retry: false,
+    ...credentialQueryOptions,
   });
 
-  // Keep dismissal and other revocations disabled until metadata catches up.
-  const refresh = () => qc.invalidateQueries({ queryKey });
-  const removeKey = useMutation({
-    mutationFn: (keyId: number) => removeUserSftpKey(userId, keyId),
-    onSuccess: refresh,
-  });
-  const revoke = useMutation({
-    mutationFn: () => revokeUserSftpPassword(userId),
-    onSuccess: refresh,
-  });
-
-  const busy = removeKey.isPending || revoke.isPending;
-  const actionError = removeKey.error ?? revoke.error;
-  const selected = !error && data?.userId === userId && data.editable === true;
+  const revoke = useCredentialRevocation(queryKey, (credential: number | "password") =>
+    credential === "password" ? revokeUserSftpPassword(userId) : removeUserSftpKey(userId, credential),
+  );
+  const { isPending: busy, error: actionError } = revoke;
+  // ID-only help desk lookups use "#<id>" until a name is available.
+  const mismatch = data && (data.userId !== userId || (username !== "#" + userId && data.username !== username));
+  const selected = !error && !mismatch && data?.editable === true;
 
   return (
     <ModalBackdrop
@@ -68,7 +62,7 @@ export function SftpAccessDrawer({
         <ModalContainer>
           <ModalDialog className="ml-auto h-full w-[420px] max-w-full rounded-none">
             <ModalHeader>
-              <ModalHeading>
+              <ModalHeading ref={revoke.heading} tabIndex={-1}>
                 {intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.title", defaultMessage: "SFTP access · {username}", description: "Admin SFTP drawer: heading; {username} is the account name" }, { username })}
               </ModalHeading>
               {selected && canRemoveKey && canRevokePassword && <Description className="text-sm text-muted">
@@ -76,7 +70,7 @@ export function SftpAccessDrawer({
               </Description>}
             </ModalHeader>
             <ModalBody className="space-y-6">
-              {error || (data && data.userId !== userId) ? (
+              {error || mismatch ? (
                 <p role="alert" className="text-sm text-danger">
                   {errorTextIntl(intl, error, intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.load_failed", defaultMessage: "Could not load SFTP access.", description: "Admin SFTP drawer: error when the user's SFTP credentials cannot be loaded" }))}
                 </p>
@@ -100,7 +94,7 @@ export function SftpAccessDrawer({
                             {intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.key_added_last_used", defaultMessage: "Added {added} · {lastUsed}", description: "Admin SFTP drawer: when a key was added and last used; {added} and {lastUsed} are relative times" }, { added: formatRelative(k.createdAt, intl), lastUsed: k.lastUsedAt ? formatRelative(k.lastUsedAt, intl) : intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.never_used", defaultMessage: "Never used", description: "Admin SFTP drawer: a key that has never logged in" }) })}
                           </p>
                         </div>
-                        {selected && canRemoveKey && <Button size="sm" variant="danger" className="shrink-0" isDisabled={busy} onPress={() => removeKey.mutate(k.id)}>
+                        {selected && canRemoveKey && <Button size="sm" variant="danger" className="shrink-0" isDisabled={busy} onPress={() => revoke.mutate(k.id)}>
                           <Trash2 className="h-4 w-4" />{intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.remove", defaultMessage: "Remove", description: "Admin SFTP drawer: button that removes a user's SSH key or revokes the password; keep it short" })}
                         </Button>}
                       </div>
@@ -114,7 +108,7 @@ export function SftpAccessDrawer({
                         <p className="text-sm">
                           {intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.password_set", defaultMessage: "Set · Created {created} · {lastUsed}", description: "Admin SFTP drawer: password status line; {created} and {lastUsed} are relative times" }, { created: formatRelative(data.password.createdAt, intl), lastUsed: data.password.lastUsedAt ? formatRelative(data.password.lastUsedAt, intl) : intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.never_used", defaultMessage: "Never used", description: "Admin SFTP drawer: a key that has never logged in" }) })}
                         </p>
-                        {selected && canRevokePassword && <Button size="sm" variant="danger" className="shrink-0" isDisabled={busy} onPress={() => revoke.mutate()}>
+                        {selected && canRevokePassword && <Button size="sm" variant="danger" className="shrink-0" isDisabled={busy} onPress={() => revoke.mutate("password")}>
                           <Trash2 className="h-4 w-4" />{intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.revoke", defaultMessage: "Revoke", description: "Admin SFTP drawer: button that revokes the user's SFTP password; keep it short" })}
                         </Button>}
                       </div>
@@ -131,7 +125,7 @@ export function SftpAccessDrawer({
               )}
             </ModalBody>
             <ModalFooter className="flex items-center justify-end">
-              <Button size="sm" isDisabled={busy} onPress={onClose}>{intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.done", defaultMessage: "Done", description: "Admin SFTP drawer: button that closes the drawer; keep it short" })}</Button>
+              <Button ref={revoke.close} size="sm" isDisabled={busy} onPress={onClose}>{intl.formatMessage({ id: "web.components.ui.admin.sftp_access_drawer.done", defaultMessage: "Done", description: "Admin SFTP drawer: button that closes the drawer; keep it short" })}</Button>
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
