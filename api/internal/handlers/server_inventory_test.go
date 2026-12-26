@@ -314,3 +314,91 @@ func TestNamespaceDiscoverySkipsUnassignedTemplates(t *testing.T) {
 	}
 	check(false)
 }
+
+func TestInventoryReportsMissingEvidenceOnlyForVisibleServers(t *testing.T) {
+	ctx := t.Context()
+	const ns = scope.DefaultNamespace
+	withAllowedNamespaces(t, []string{ns})
+	rt, reader, k, arena := inlineTestPlacement(t, "servers:read")
+	direct := &auth.User{ID: seedUser(t, rt.Store, "inventory-member", assignedServersOnly, ""), Role: assignedServersOnly}
+	if _, err := rt.Store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships
+		(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+		VALUES(?,'local',?,'stage','local-generation',?,'stage-uid','[{"action":"server.view"}]')`, direct.ID, ns, "uid-"+ns); err != nil {
+		t.Fatal(err)
+	}
+	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	for _, name := range []string{"alpha", "stage"} {
+		item := arena.DeepCopy()
+		item.SetName(name)
+		item.SetUID(types.UID(name + "-uid"))
+		if name == "alpha" {
+			item.SetAnnotations(map[string]string{"gameplane.local/owner-id": fmt.Sprint(direct.ID)})
+		}
+		if _, err := servers.Create(ctx, item, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only the server between the owned and directly assigned rows has a broken pin.
+	arena.SetAnnotations(map[string]string{kube.EffectiveTemplateRevisionAnnotation: strings.Repeat("1", 64)})
+	if _, err := servers.Update(ctx, arena, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	typed := k.Typed.(*kubefake.Clientset)
+	router := mountedFleet(rt)
+	check := func(user *auth.User, partial bool, want ...string) {
+		t.Helper()
+		rr := doWithUser(t, router, http.MethodGet, "/fleet/servers?cluster=local&namespace="+ns, nil, user)
+		var got fleetResult[fleetResource]
+		if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &got) != nil || len(got.Items) != len(want) ||
+			got.TotalReturned != len(want) || got.Partial != partial || !partial && len(got.Issues) != 0 ||
+			partial && (len(got.Issues) != 1 || got.Issues[0].Code != "unavailable") {
+			t.Fatalf("fleet for %d: %d %s", user.ID, rr.Code, rr.Body)
+		}
+		for i, name := range want {
+			if got.Items[i].Target.Name != name {
+				t.Fatalf("row %d: %s", i, rr.Body)
+			}
+		}
+	}
+	typed.ClearActions()
+	check(direct, false, "alpha", "stage")
+	rr := doWithUser(t, router, http.MethodGet, "/servers", nil, direct)
+	var listed metav1.PartialObjectMetadataList
+	if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &listed) != nil || len(listed.Items) != 2 {
+		t.Fatalf("selected list: %d %s", rr.Code, rr.Body)
+	}
+	names := map[string]bool{listed.Items[0].Name: true, listed.Items[1].Name: true}
+	if !names["alpha"] || !names["stage"] {
+		t.Fatalf("unexpected visible names: %v", names)
+	}
+	for _, a := range typed.Actions() {
+		if a.GetResource().Resource == "configmaps" {
+			t.Fatalf("unassigned sibling caused a %s on ConfigMaps", a.GetVerb())
+		}
+	}
+	check(reader, true, "alpha", "arena", "stage")
+	// Apply a Block after resolving the row, before the final policy snapshot.
+	sawPin, blocked := false, false
+	typed.PrependReactor("get", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
+		sawPin = true
+		return false, nil, nil
+	})
+	typed.PrependReactor("get", "namespaces", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if sawPin && !blocked {
+			if err := blockContentAction(ctx, rt, reader.ID, "server.view"); err != nil {
+				t.Error(err)
+			}
+			blocked = true
+		}
+		return false, nil, nil
+	})
+	check(reader, false, "alpha", "stage")
+	if !blocked {
+		t.Fatal("did not exercise a mid-read Block")
+	}
+	check(reader, false, "alpha", "stage")
+	if _, err := rt.Store.DB.ExecContext(ctx, "DELETE FROM server_access_memberships WHERE user_id=?", direct.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(direct, false, "alpha")
+}

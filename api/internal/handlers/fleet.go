@@ -314,11 +314,12 @@ type fleetScope struct {
 }
 
 type fleetScopeResult struct {
-	read     *collectionRead
-	verified bool
-	items    []fleetResource
-	issue    *fleetIssue
-	partial  bool
+	read       *collectionRead
+	verified   bool
+	items      []fleetResource
+	issue      *fleetIssue
+	partial    bool
+	incomplete map[string]bool
 }
 
 func (h fleetHandler) resources(kind string) http.HandlerFunc {
@@ -457,6 +458,12 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 			b, visible := views[i]
 			if !visible || !out.read.record(b.Server.Object, b.Snapshot) {
 				continue
+			}
+			if b.Server.InventoryIncomplete() {
+				if out.incomplete == nil {
+					out.incomplete = make(map[string]bool)
+				}
+				out.incomplete[b.Server.Target.UID] = true
 			}
 			permissions := effectiveFleetAccess(ctx, b)
 			actions := recoveryCreateActions(ctx, b)

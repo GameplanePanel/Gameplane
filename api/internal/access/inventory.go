@@ -91,9 +91,13 @@ func (rt Runtime) inventory(ctx context.Context, pin kube.WorkloadClientPin, id 
 	if ctx.Err() != nil || !pin.Current(rt.Registry, id.Cluster) {
 		return nil, errInventoryRead
 	}
-	targets := make([]Target, len(servers))
+	indices := make([]int, 0, len(servers))
+	targets := make([]Target, 0, len(servers))
 	for i := range servers {
-		targets[i] = servers[i].Target
+		if servers[i].Object != nil {
+			indices = append(indices, i)
+			targets = append(targets, servers[i].Target)
+		}
 	}
 	tx, err := beginPolicyRead(ctx, rt.Store)
 	if err != nil {
@@ -117,13 +121,11 @@ func (rt Runtime) inventory(ctx context.Context, pin kube.WorkloadClientPin, id 
 		return nil, errInventoryRead
 	}
 	visible := make(map[int]Binding)
-	for i, s := range snapshots {
+	for j, s := range snapshots {
 		if !pin.Current(rt.Registry, id.Cluster) || ctx.Err() != nil {
 			return nil, errInventoryRead
 		}
-		if servers[i].Object == nil {
-			continue
-		}
+		i := indices[j]
 		if len(s.Mismatches) > 0 {
 			if err := s.PersistSuspensions(ctx, rt.Store.DB); err != nil {
 				readErr = err
@@ -195,11 +197,35 @@ func (scan inventoryScan) current(ctx context.Context, k *kube.Client, ns string
 	}
 }
 
+// InventoryIncomplete reports missing template evidence for this row. Fleet
+// responses may report the failure only while the caller can see the server.
+func (s Server) InventoryIncomplete() bool {
+	return s.templateErr != nil
+}
+
+// Only a live list can rule out a direct assignment or ownership before
+// the template reads. A positive result never replaces the final decision.
+func (rt Runtime) inventoryCandidates(ctx context.Context, id scope.WorkloadIdentity, live map[string]*unstructured.Unstructured) (map[string]bool, error) {
+	caller := auth.UserFromContext(ctx)
+	if len(live) == 0 || caller == nil || caller.Can("servers:read", true, id.Cluster, id.Namespace) {
+		return nil, nil
+	}
+	items := make([]unstructured.Unstructured, 0, len(live))
+	for _, obj := range live {
+		items = append(items, *obj)
+	}
+	return rt.discoveryCandidates(ctx, caller.ID, id, items)
+}
+
 func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, refs []InventoryRef, scan inventoryScan) ([]Server, error) {
 	k := pin.Client()
 	live, fetchMissing, readErr := scan.current(ctx, k, id.Namespace, refs)
 	if len(live) == 0 && !fetchMissing {
 		return nil, readErr
+	}
+	candidates, candidateErr := rt.inventoryCandidates(ctx, id, live)
+	if candidateErr != nil {
+		return nil, candidateErr
 	}
 	servers := make([]Server, len(refs))
 	// Give the live credential, SQL policy and scope checks time to finish
@@ -228,6 +254,9 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 					continue
 				}
 				obj := live[row.name]
+				if obj != nil && candidates != nil && !candidates[string(row.uid)] {
+					continue
+				}
 				if obj == nil && fetchMissing {
 					var err error
 					obj, err = readLiveServer(ctx, k, id, row.name)
@@ -243,14 +272,10 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 				}
 				tmpl, err := catalog.template(evidence, k, obj)
 				server, complete := resolveWithTemplate(evidence, k, id, obj, tmpl, proofs)
-				servers[i] = server
 				if err != nil || !complete {
-					failure.Do(func() {
-						if readErr == nil {
-							readErr = errInventoryRead
-						}
-					})
+					server.templateErr = errInventoryRead
 				}
+				servers[i] = server
 			}
 		})
 	}

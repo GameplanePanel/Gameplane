@@ -71,6 +71,11 @@ func (r *fleetScopeResult) refresh(actor *auth.User, kind string) {
 	}
 	perms := fleetPermissions(actor, id.Cluster, id.Namespace)
 	for i := range r.items {
+		// Report missing evidence only for a row that survived the final policy check.
+		if !r.partial && r.incomplete[r.items[i].Target.UID] {
+			r.partial = true
+			r.issue = fleetSafeIssue(id.Cluster, id.Namespace, "unavailable")
+		}
 		r.items[i].Permissions = perms
 	}
 }
