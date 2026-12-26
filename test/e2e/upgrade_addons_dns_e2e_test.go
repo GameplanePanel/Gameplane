@@ -229,9 +229,14 @@ func TestDNS_UpgradeSplit(t *testing.T) {
 	if err != nil || svc.Annotations["meta.helm.sh/release-name"] != dnsRelease || svc.Spec.Type != corev1.ServiceTypeNodePort {
 		t.Fatalf("Service %s after the add-on install: err %v, want it a NodePort owned by %s", dnsZoneService, err, dnsRelease)
 	}
+	// The move replaces the hub as well as the zone manager. A new hub sends the
+	// zone under a higher serial, so the secondaries keep following it; a lower
+	// one would make them ignore the zone.
 	envInstance.Eventually(t, 4*time.Minute, func() (bool, string) {
 		got, ok := fx.zoneManagerSerial(t)
-		return ok && got == serial, fmt.Sprintf("hosted zone serial %d (answered=%v) from the add-on, want %d", got, ok, serial)
+		status := dnsZoneSerial(t, hosted)
+		return ok && got >= serial && got == status,
+			fmt.Sprintf("hosted zone serial %d (answered=%v) from the add-on, want at least %d and the zone status's %d", got, ok, serial, status)
 	})
 
 	// The add-on does real work on the kept objects: only the port changes.
