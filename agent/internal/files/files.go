@@ -87,6 +87,8 @@ type handler struct {
 	beforeOpen func(stage, dir, name string)
 	// Test seam for a filesystem that refuses access-metadata restoration.
 	preserveAccess func(*os.File, fileAccess) error
+	// Test seam for volumes without rename flags. Kept on the shared handler.
+	renameat2 func(int, string, int, string, uint) error
 
 	// maxUploadBytes caps one /files/stream upload (offset prefix included).
 	maxUploadBytes int64
