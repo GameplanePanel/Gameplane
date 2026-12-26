@@ -119,7 +119,7 @@ func bundledDBCount(t *testing.T, sql string) string {
 
 // Keep the checkpoint off the cluster between backup and restore. Verify
 // before cleanup, since revoking restored credentials changes the fingerprint.
-func bundledDBCheckAccess(t *testing.T, expected []byte) []byte {
+func bundledDBCheckAccess(t *testing.T, expected, stale []byte) []byte {
 	t.Helper()
 	dep, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(t.Context(), "gameplane-api", metav1.GetOptions{})
 	if err != nil || dep.Spec.Replicas == nil || *dep.Spec.Replicas != 0 {
@@ -130,15 +130,41 @@ func bundledDBCheckAccess(t *testing.T, expected []byte) []byte {
 	defer job.close()
 	args := []string{"/work/api", "access-reset", "checkpoint", "--local-admin", adminUsername, "--namespace=" + bundledDBNamespace}
 	if expected != nil {
-		job.run(string(expected), "sh", "-ec", "umask 077; cat > /work/checkpoint.json")
 		args[2] = "verify-recovery"
 		args = append(args, "--checkpoint-file=/work/checkpoint.json")
+		if stale != nil {
+			job.run(string(stale), "sh", "-ec", "umask 077; cat > /work/checkpoint.json")
+			out, diagnostic, err := job.execute(adminPassword+"\n", args...)
+			if err == nil || len(out) != 0 || !strings.Contains(diagnostic, "differs from independently retained decisions") {
+				t.Fatalf("expected the pre-cleanup checkpoint to be refused: %v %s", err, diagnostic)
+			}
+		}
+		job.run(string(expected), "sh", "-ec", "umask 077; cat > /work/checkpoint.json")
 	}
 	got := job.run(adminPassword+"\n", args...)
 	if !json.Valid(got) || expected != nil && !bytes.Equal(got, expected) {
 		t.Fatal("bundled database access checkpoint does not match the backup")
 	}
 	return got
+}
+
+// Capture the checkpoint independently before the dump, verify it again
+// afterwards, and return only that verified policy digest for reopening.
+func bundledDBRecoveryBackup(t *testing.T, stale []byte) (checkpoint []byte, dump, policy string) {
+	t.Helper()
+	bundledDBPanelState(t, bundledDBNamespace, 0)
+	checkpoint = bundledDBCheckAccess(t, nil, nil)
+	dump = bundledDBBackupNow(t, bundledDBNamespace)
+	verified := bundledDBCheckAccess(t, checkpoint, stale)
+	var result struct {
+		Version int
+		Policy  string
+	}
+	if err := json.Unmarshal(verified, &result); err != nil || result.Version != 2 || len(result.Policy) != 64 {
+		t.Fatal("no verified access policy for the bundled database backup")
+	}
+	bundledDBPanelState(t, bundledDBNamespace, 0)
+	return checkpoint, dump, result.Policy
 }
 
 // Match the S3 snapshot to this exact dump. A scheduled backup may run
@@ -185,23 +211,17 @@ type bundledDBEnded struct {
 // Pods of before, the panel is still stopped when the sign-ins are ended and
 // the accounts reviewed, and nothing that was ended or removed since the
 // backup can be used once the panel runs again.
-func bundledDBRestoreByGuide(t *testing.T, kubeconfig string, ended bundledDBEnded, failFirst bool) {
+func bundledDBRestoreByGuide(t *testing.T, kubeconfig, chart string, want int32, ended bundledDBEnded, failFirst bool) {
 	t.Helper()
 	ctx := t.Context()
-	want, _ := bundledDBAPIReplicas(ctx, t)
-	if want == 0 {
-		t.Fatal("the panel is stopped before the restore")
-	}
+	bundledDBPanelState(t, bundledDBNamespace, 0)
 	stopped := func(step string) {
 		t.Helper()
 		replicas, noted := bundledDBAPIReplicas(ctx, t)
 		if replicas != 0 || noted != strconv.Itoa(int(want)) {
 			t.Fatalf("after %s: %d panel Pods asked for (want 0), %q noted (want %d)", step, replicas, noted, want)
 		}
-		pods, err := envInstance.K8s.CoreV1().Pods(bundledDBNamespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=gameplane-api"})
-		if err != nil || len(pods.Items) != 0 {
-			t.Fatalf("after %s: panel Pods are there (%v)", step, err)
-		}
+		bundledDBPanelState(t, bundledDBNamespace, 0)
 	}
 	if failFirst {
 		// A backup that does not exist: the job fails and the step with it.
@@ -217,9 +237,16 @@ func bundledDBRestoreByGuide(t *testing.T, kubeconfig string, ended bundledDBEnd
 			t.Fatalf("name the verified backup: %v", err)
 		}
 	}
-	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore")
+	restored := "restored /tmp/s3/backups/" + ended.dump
+	if failFirst {
+		restored = "restored /backups/" + ended.dump
+	}
+	out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore")
+	if err != nil || !strings.Contains(out, restored) {
+		t.Fatalf("expected the original named dump %s to be restored: %v\n%s", ended.dump, err, out)
+	}
 	stopped("the restore")
-	bundledDBCheckAccess(t, ended.checkpoint)
+	bundledDBCheckAccess(t, ended.checkpoint, nil)
 	// The backup brought everything back, usable if the panel ran now.
 	for sql, count := range map[string]string{
 		"SELECT count(*) FROM sessions":                                                                                                               "",
@@ -306,7 +333,18 @@ func bundledDBRestoreByGuide(t *testing.T, kubeconfig string, ended bundledDBEnd
 			t.Fatalf("before the panel starts, %s: %s, want 0", sql, got)
 		}
 	}
-	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-start")
+	// Cleanup changed the durable credential state. The original checkpoint
+	// remains the evidence for the old dump, never a ticket to reopen.
+	updated, cleaned, policy := bundledDBRecoveryBackup(t, ended.checkpoint)
+	if bytes.Equal(updated, ended.checkpoint) || cleaned == ended.dump {
+		t.Fatal("credential cleanup needs a separate checkpoint and backup")
+	}
+	if out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore-start", "PANEL_CHART="+chart, "VERIFIED_POLICY=fresh"); err == nil || !strings.Contains(out, "Expected a verified policy digest") {
+		t.Fatalf("expected the guide to reject fresh for a recovered database: %v\n%s", err, out)
+	}
+	stopped("refusing fresh")
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-start", "PANEL_CHART="+chart, "VERIFIED_POLICY="+policy)
+	bundledDBPanelState(t, bundledDBNamespace, want)
 	if replicas, noted := bundledDBAPIReplicas(ctx, t); replicas != want || noted != "" {
 		t.Fatalf("after the start: %d panel Pods asked for (want %d), note %q left", replicas, want, noted)
 	}
@@ -325,7 +363,13 @@ func bundledDBLose(t *testing.T, backups bool) {
 	t.Helper()
 	ctx := t.Context()
 	claims := envInstance.K8s.CoreV1().PersistentVolumeClaims(bundledDBNamespace)
-	if err := envInstance.Dyn.Resource(cnpgClusters).Namespace(bundledDBNamespace).Delete(ctx, bundledDBName, metav1.DeleteOptions{}); err != nil {
+	old, err := bundledDBGet(ctx, bundledDBNamespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := old.GetUID()
+	bundledDBPanelState(t, bundledDBNamespace, 0)
+	if err := envInstance.Dyn.Resource(cnpgClusters).Namespace(bundledDBNamespace).Delete(ctx, bundledDBName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil {
 		t.Fatalf("delete the database: %v", err)
 	}
 	envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
@@ -493,23 +537,37 @@ func TestBundledDB_Recovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	values := filepath.Join(t.TempDir(), "values.yaml")
-	if err := os.WriteFile(values, []byte(bundledDBHelm(t, "get", "values", "gameplane", "--output", "yaml")), 0o600); err != nil {
-		t.Fatal(err)
+	saveValues := func() {
+		t.Helper()
+		if err := os.WriteFile(values, []byte(bundledDBHelm(t, "get", "values", "gameplane", "--output", "yaml")), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// The install command an admin keeps. Without --wait: after a loss the
-	// panel is not ready until the restore, and the documented commands wait
-	// for the database themselves.
-	install := func() {
-		bundledDBHelm(t, "upgrade", "gameplane", chart, "--values", values,
-			"--set", "api.db.bundled.backup.s3.existingSecret="+bundledDBS3Secret, "--timeout", "8m")
-	}
-	install()
+	saveValues()
+	major := bundledDBCount(t, "SELECT current_setting('server_version_num')::integer / 10000")
+	bundledDBHelm(t, "upgrade", "gameplane", chart, "--values", values,
+		"--set", "api.db.bundled.postgresVersion="+major, "--set", "api.db.bundled.backup.s3.existingSecret="+bundledDBS3Secret,
+		"--wait", "--timeout", "8m")
+	// Keep the original settings including the PostgreSQL major, S3 Secret
+	// reference and normal replica count outside the failed installation.
+	saveValues()
 	replicas, _ := bundledDBAPIReplicas(ctx, t)
-	bundledDBScaleAPI(t, bundledDBNamespace, 0)
-	ended.checkpoint = bundledDBCheckAccess(t, nil)
-	ended.dump = bundledDBBackupNow(t, bundledDBNamespace)
-	bundledDBScaleAPI(t, bundledDBNamespace, replicas)
+	if replicas < 1 {
+		t.Fatal("expected a running panel before the recovery drill")
+	}
+	kubeconfig := bundledDBKubeconfig(t)
+	maintenance := func() {
+		t.Helper()
+		bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-maintenance", "PANEL_CHART="+chart, "PANEL_VALUES="+values)
+		bundledDBPanelState(t, bundledDBNamespace, 0)
+	}
+	maintenance()
+	var policy string
+	ended.checkpoint, ended.dump, policy = bundledDBRecoveryBackup(t, nil)
 	snapshot := bundledDBSnapshot(t, ended.dump)
+	bundledDBHelm(t, "upgrade", "gameplane", chart, "--reuse-values", "--set", "api.accessMaintenance=false",
+		"--set-string", "api.accessResetCheckpoint="+policy, "--wait", "--timeout", "10m")
+	bundledDBPanelState(t, bundledDBNamespace, replicas)
 	// The upgrade replaced the panel Pod that the first connection went to.
 	if out, err := envInstance.Kubectl(ctx, "-n", bundledDBNamespace, "rollout", "status", "deployment/gameplane-api", "--timeout=5m"); err != nil {
 		t.Fatalf("the panel after the upgrade: %v\n%s", err, out)
@@ -524,20 +582,28 @@ func TestBundledDB_Recovery(t *testing.T) {
 		t.Fatalf("the sign-in of a removed account: %s", detail)
 	}
 
-	kubeconfig := bundledDBKubeconfig(t)
+	replace := func(backups bool) {
+		t.Helper()
+		maintenance()
+		bundledDBLose(t, backups)
+		maintenance()
+		bundledDBWaitHealthy(t, bundledDBNamespace, 3, 10*time.Minute)
+		bundledDBPanelState(t, bundledDBNamespace, 0)
+		if bundledDBCount(t, "SELECT to_regclass('public.users') IS NULL AND to_regclass('public.access_reset_state') IS NULL") != "t" {
+			t.Fatal("the replacement database was initialized before restore")
+		}
+	}
 
 	// The database and its volumes are lost; the backup volume is left.
 	start := time.Now()
-	bundledDBLose(t, false)
-	install()
-	bundledDBRestoreByGuide(t, kubeconfig, ended, true)
+	replace(false)
+	bundledDBRestoreByGuide(t, kubeconfig, chart, replicas, ended, true)
 	bundledDBRecovered(t, username, "the backup volume", start)
 
 	// Everything is lost but the S3 copy.
 	start = time.Now()
-	bundledDBLose(t, true)
-	install()
+	replace(true)
 	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-from-s3", "SNAPSHOT="+snapshot)
-	bundledDBRestoreByGuide(t, kubeconfig, ended, false)
+	bundledDBRestoreByGuide(t, kubeconfig, chart, replicas, ended, false)
 	bundledDBRecovered(t, username, "S3", start)
 }

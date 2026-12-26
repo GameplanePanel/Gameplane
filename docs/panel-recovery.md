@@ -130,15 +130,40 @@ The procedure is the same after a mistake, after the database was lost and
 after the whole cluster was lost. Game servers keep running throughout.
 Block external access, isolate old writers and pause automated rollouts first.
 Keep that fence until the restored policy and all later changes are verified.
-Run the shell blocks with `set -eu` and stop at any error.
+Run the shell blocks with `set -eu` and stop at any error. They use Helm,
+`kubectl` and `jq` with the recovery cluster as the current context.
 
-1. Only when the database or the cluster is gone: install CloudNativePG and
-   run your usual `helm upgrade --install` with the same values. This creates
-   a new, empty database. A standalone panel needs its
-   [encryption key](#missing-or-wrong-management-key) back first.
+1. Restore CloudNativePG, the namespace and required Secrets if lost. A
+   standalone panel needs its [encryption key](#missing-or-wrong-management-key)
+   back first. Set `PANEL_CHART` to the verified chart directory and
+   `PANEL_VALUES` to the protected values file for this release, including
+   the original database major version, backup settings and normal number
+   of API replicas. Confirm these match your installation before proceeding.
+   Stop the old API before Helm can create a replacement database. Keep the
+   release in maintenance even when the cluster is new.
+
+   <!-- e2e:bundled-db-restore-maintenance -->
+   ```sh
+   : "${PANEL_CHART:?set PANEL_CHART}" "${PANEL_VALUES:?set PANEL_VALUES}"
+   deployment=$(kubectl -n gameplane-system get deployment gameplane-api --ignore-not-found -o name)
+   if [ -n "$deployment" ]; then
+     kubectl -n gameplane-system scale deployment/gameplane-api --replicas=0
+   fi
+   pods=$(kubectl -n gameplane-system get pods -l app.kubernetes.io/name=gameplane-api --field-selector='status.phase!=Succeeded,status.phase!=Failed' -o name)
+   for pod in $pods; do
+     kubectl -n gameplane-system wait --for=delete "$pod" --timeout=5m
+   done
+   pods=$(kubectl -n gameplane-system get pods -l app.kubernetes.io/name=gameplane-api --field-selector='status.phase!=Succeeded,status.phase!=Failed' -o name)
+   test -z "$pods"
+   helm upgrade --install gameplane "$PANEL_CHART" -n gameplane-system --values "$PANEL_VALUES" \
+     --set api.accessMaintenance=true --set-string api.accessResetCheckpoint= --wait --timeout 10m
+   deployment=$(kubectl -n gameplane-system get deployment gameplane-api -o json)
+   printf '%s\n' "$deployment" | jq -e '.spec.replicas == 0 and .metadata.annotations["gameplane.local/access-reset-protocol"] == "pending"'
+   ```
 2. Select the backup that matches the retained evidence. For S3, use
    `restic snapshots --host gameplane-db --tag gameplane-db` to match the
-   recorded dump path and set `SNAPSHOT` to its snapshot ID.
+   recorded dump path and set `SNAPSHOT` to its full snapshot ID (use
+   `--json` to see all 64 characters).
 
    <!-- e2e:bundled-db-restore-from-s3 -->
    ```sh
@@ -151,33 +176,51 @@ Run the shell blocks with `set -eu` and stop at any error.
    `s3:latest` selects the newest S3 snapshot. Either could be a backup
    of a replacement database. The next `helm upgrade` resets the choice
    to the newest file on the volume.
-3. Stop the panel and restore. The panel stays stopped afterwards:
+3. Verify the fence and restore. The panel stays stopped afterwards.
 
    <!-- e2e:bundled-db-restore -->
    ```sh
    kubectl -n gameplane-system wait --for=condition=Ready clusters.postgresql.cnpg.io/gameplane-db --timeout=10m
-   kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.metadata.annotations.gameplane\.local/replicas-before-restore}' | grep -q . ||
-     kubectl -n gameplane-system annotate deployment gameplane-api gameplane.local/replicas-before-restore="$(kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.spec.replicas}')"
-   kubectl -n gameplane-system scale deployment/gameplane-api --replicas=0
-   kubectl -n gameplane-system wait --for=delete pod -l app.kubernetes.io/name=gameplane-api --timeout=5m
+   deployment=$(kubectl -n gameplane-system get deployment gameplane-api -o json)
+   printf '%s\n' "$deployment" | jq -e '.spec.replicas == 0 and .metadata.annotations["gameplane.local/access-reset-protocol"] == "pending"'
+   pods=$(kubectl -n gameplane-system get pods -l app.kubernetes.io/name=gameplane-api --field-selector='status.phase!=Succeeded,status.phase!=Failed' -o name)
+   test -z "$pods"
+   replicas=$(helm get values gameplane -n gameplane-system --all -o json | jq -er '.api.replicas | tonumber | select(. > 0)')
+   test -n "$replicas"
+   noted=$(kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.metadata.annotations.gameplane\.local/replicas-before-restore}')
+   if [ -n "$noted" ]; then
+     test "$noted" = "$replicas"
+   else
+     kubectl -n gameplane-system annotate deployment gameplane-api gameplane.local/replicas-before-restore="$replicas"
+   fi
+   restore=$(kubectl -n gameplane-system get cronjob gameplane-db-restore -o json)
+   printf '%s\n' "$restore" |
+     jq -e '.spec.jobTemplate.spec.template.spec |
+       [(.initContainers[]?, .containers[]?) | .env[]? | select(.name == "BACKUP") | .value] |
+       unique | length == 1 and (.[0] | test("^((gameplane|before-restore)-[0-9]{8}T[0-9]{6}Z[.]dump|s3:[0-9a-f]{64})$"))'
    kubectl -n gameplane-system delete job gameplane-db-restore-now --ignore-not-found
    kubectl -n gameplane-system create job --from=cronjob/gameplane-db-restore gameplane-db-restore-now
-   until kubectl -n gameplane-system get job gameplane-db-restore-now -o jsonpath='{.status.conditions[*].type}' | grep -Eq 'Complete|Failed'; do sleep 5; done
+   remaining=720
+   while [ "$remaining" -gt 0 ]; do
+     state=$(kubectl -n gameplane-system get job gameplane-db-restore-now -o jsonpath='{.status.conditions[*].type}')
+     case "$state" in *Complete*|*Failed*) break ;; esac
+     remaining=$((remaining - 1))
+     sleep 5
+   done
    kubectl -n gameplane-system logs job/gameplane-db-restore-now --all-containers
    kubectl -n gameplane-system wait --for=condition=complete job/gameplane-db-restore-now --timeout=10s
    ```
 
-   The second command notes how many panel Pods ran, on the Deployment
-   itself, so that step 6 starts as many again, also when this step is run a
-   second time. Go on only when the log ends with `restored` and the name of
+   The Deployment annotation records the normal replica count from Helm
+   across retries. The backup selection must be an exact filename or full
+   snapshot ID. Go on only when the log ends with `restored` and the name of
    the backup, and the last command succeeds. Otherwise the log says why the
    job stopped: it refuses to run while the panel is still connected, when
    the backup it was asked for does not exist or cannot be read to its end,
    when another backup or restore still runs, and when the backup volume has
    no room to save what the database holds now. A restore that fails leaves
    the database as it was and the panel stopped: fix the cause and run this
-   step again. Do not run `helm upgrade` before step 6: it would start the
-   panel.
+   step again. Leave the maintenance release unchanged until step 6.
 
    **Before modifying the restored database**, use the
    [bundled PostgreSQL maintenance environment](upgrades/per-server-access.md#bundled-postgresql)
@@ -374,14 +417,32 @@ Run the shell blocks with `set -eu` and stop at any error.
    list. Retain service-token revocation records and rotate stale seed Secrets.
    Review single sign-on access at your provider too.
 
-6. Keep ingress and ordinary sign-ins blocked. Start the panel with as many
-   Pods as before for the remaining administrator checks.
+6. Keep ingress and ordinary sign-ins blocked. While the API is still stopped,
+   [take a new checkpoint](upgrades/per-server-access.md#refresh-the-recovery-checkpoint)
+   and matching backup after cleanup. Keep both outside the cluster alongside
+   the originals. Run `access-reset verify-recovery` with the new checkpoint
+   and the same trusted settings. Stop on any mismatch. Set `VERIFIED_POLICY`
+   to the returned `policy` digest and start the panel for the remaining
+   administrator checks. Never use `fresh` or the pre-cleanup digest here.
 
    <!-- e2e:bundled-db-restore-start -->
    ```sh
+   : "${VERIFIED_POLICY:?set VERIFIED_POLICY}"
+   test "${#VERIFIED_POLICY}" = 64 && printf '%s\n' "$VERIFIED_POLICY" | grep -Eq '^[0-9a-f]{64}$' || {
+     echo 'Expected a verified policy digest' >&2
+     exit 1
+   }
+   deployment=$(kubectl -n gameplane-system get deployment gameplane-api -o json)
+   printf '%s\n' "$deployment" | jq -e '.spec.replicas == 0 and .metadata.annotations["gameplane.local/access-reset-protocol"] == "pending"'
+   pods=$(kubectl -n gameplane-system get pods -l app.kubernetes.io/name=gameplane-api --field-selector='status.phase!=Succeeded,status.phase!=Failed' -o name)
+   test -z "$pods"
    replicas=$(kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.metadata.annotations.gameplane\.local/replicas-before-restore}')
-   kubectl -n gameplane-system scale deployment/gameplane-api --replicas="${replicas:?step 3 did not stop the panel}"
+   desired=$(helm get values gameplane -n gameplane-system --all -o json | jq -er '.api.replicas | tonumber | select(. > 0)')
+   test "${replicas:?step 3 did not record the replica count}" = "$desired"
+   helm upgrade gameplane "${PANEL_CHART:?set PANEL_CHART}" -n gameplane-system --reuse-values \
+     --set api.accessMaintenance=false --set-string "api.accessResetCheckpoint=$VERIFIED_POLICY" --wait --timeout 10m
    kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=5m
+   test "$(kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.spec.replicas}')" = "$replicas"
    kubectl -n gameplane-system annotate deployment gameplane-api gameplane.local/replicas-before-restore-
    ```
 
@@ -403,10 +464,12 @@ nightly backup can therefore stay on during a recovery. While the database is
 empty and backups exist, on the volume or on S3, the nightly backup fails on
 purpose, so that it cannot replace them.
 
-CI runs the marked command blocks as they stand here, after it deleted the
-database and its volumes, and again from S3 after it also deleted the backup
-volume. It checks that the panel stays stopped when the restore fails, that
-it starts with as many Pods as before, and that a sign-in, a personal MCP
+CI runs the marked command blocks after losing the database and its volumes
+and again from S3 after also losing the backup volume. It checks that the
+replacement database stays empty until restore and the API stays stopped
+through a failed restore and a retry. The drill verifies the original
+checkpoint, checks that cleanup invalidates it and starts the original
+number of Pods only after verifying the new checkpoint. A sign-in, a personal MCP
 token, a share link, an SFTP session, an account and a grant from the backup
 that were ended or removed since cannot be used afterwards
 (`TestBundledDB_Recovery`).
