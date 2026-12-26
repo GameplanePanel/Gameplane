@@ -122,6 +122,11 @@ func (p *splitPanel) legacyChart() string {
 	if err := os.CopyFS(legacy, os.DirFS(p.chart)); err != nil {
 		t.Fatalf("copy the main chart: %v", err)
 	}
+	// The chart before the split has no hand-over step. Left in, it would give
+	// the objects to the add-ons again on the way back.
+	if err := os.Remove(filepath.Join(legacy, "templates", "handover-hook.yaml")); err != nil {
+		t.Fatalf("remove the hand-over step: %v", err)
+	}
 	if err := os.WriteFile(filepath.Join(legacy, "templates", "legacy-receiver.yaml"), []byte(legacyReceiverTemplate), 0o600); err != nil {
 		t.Fatalf("write the legacy receiver template: %v", err)
 	}
