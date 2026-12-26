@@ -49,6 +49,7 @@ function jsonRes(body: unknown, status = 200): Response {
 // The Servers.effectiveTemplate query fires whenever templateRef is set; default it.
 function stubTemplate() {
   fetchMock.mockImplementation(async (url: string) => {
+    if (url.startsWith("/servers/mc-survival:shares")) return jsonRes([]);
     if (url.startsWith("/servers/mc-survival/capabilities")) return jsonRes({
       target: {cluster:"local", name:"mc-survival", namespace:"gameplane-games", uid:"mc-uid"},
       capture:{enabled:true, state:"ready", files:true, defaultRetentionSeconds:86400, maxRetentionSeconds:604800,
@@ -817,24 +818,18 @@ describe("SettingsTab", () => {
     stubTemplate();
     renderWithQuery(<SettingsTab gs={gs()} name="mc-survival" />);
 
-    // Share links tab should exist
-    const shareLinksTab = screen.getByRole("tab", { name: /Share links/i });
-    expect(shareLinksTab).toBeInTheDocument();
-
-    // Click to navigate to Share links section
+    const shareLinksTab = await screen.findByRole("tab", { name: "Share Links" });
+    const sections = within(screen.getByRole("navigation"));
+    expect(sections.queryByRole("tab", { name: /access/i })).toBeNull();
+    expect(sections.getAllByRole("tab").slice(-3)).toEqual([
+      sections.getByRole("tab", { name: "Security" }),
+      shareLinksTab,
+      sections.getByRole("tab", { name: "Danger Zone" }),
+    ]);
     fireEvent.click(shareLinksTab);
-
-    // Section should render
-    await waitFor(() => {
-      expect(screen.getByText(/Let people without a Gameplane account/i)).toBeInTheDocument();
-    });
-
-    // Membership management has its own top-level server tab.
-    const tabs = screen.getAllByRole("tab");
-    expect(screen.queryByRole("tab", { name: /access/i })).toBeNull();
-    const shareLinksIdx = tabs.indexOf(shareLinksTab);
-    const dangerIdx = tabs.findIndex((t) => t.textContent?.includes("Danger"));
-    expect(shareLinksIdx).toBeLessThan(dangerIdx);
+    expect(await screen.findByText("No share links yet")).toBeVisible();
+    expect(screen.getByText(/Let people without a Gameplane account/i)).toBeVisible();
+    expect(shareLinksTab).toHaveAttribute("aria-selected", "true");
   });
 });
 

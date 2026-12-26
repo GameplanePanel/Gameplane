@@ -394,7 +394,7 @@ export function FieldEditor({
             : intl.formatMessage(messages.denied)}
         </p>
       )}
-      {(draft || Object.entries(data.controls ?? {}).some(([key,control]) => editableControl(control,baseline.controls?.[key]))) && (
+      {draft || Object.entries(data.controls ?? {}).some(([key, control]) => editableControl(control, baseline.controls?.[key])) ? (
         <div className="flex gap-2">
           <Button
             size="sm"
@@ -412,6 +412,8 @@ export function FieldEditor({
             {intl.formatMessage(messages.save)}
           </Button>
         </div>
+      ) : section === "game" && (
+        <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.you_need_permission_to_change_this", defaultMessage: "You need permission to change this server's settings.", description: "Settings tab: footer text shown to users who can view but not change this server's settings" })}</p>
       )}
     </div>
   );
