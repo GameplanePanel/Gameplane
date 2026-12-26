@@ -883,7 +883,21 @@ export function buildSsoOnlyHandlers() {
  */
 const wsOrigin = typeof window !== "undefined" ? window.location.origin.replace(/^http/, "ws") : "ws://localhost:5173";
 
+function createScreenshotLinks() {
+  return {
+    pty: ws.link(`${wsOrigin}/ws/servers/*/console-pty*`),
+    console: ws.link(`${wsOrigin}/ws/servers/*/console*`),
+    pod: ws.link(`${wsOrigin}/ws/servers/*/logs/pod*`),
+    file: ws.link(`${wsOrigin}/ws/servers/*/logs*`),
+  };
+}
+
+// Each MSW link installs a permanent broadcast listener. Reuse the four links,
+// but create fresh connection handlers so each dataset keeps its own log lines.
+let screenshotLinks: ReturnType<typeof createScreenshotLinks> | undefined;
+
 export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActions = false } = {}) {
+  screenshotLinks ??= createScreenshotLinks();
   const activeCapture = {
     controls: {stop:true, download:false, delete:false},
     uid: "uid-cap-running",
@@ -1914,7 +1928,7 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
     ),
 
     // WebSocket: PTY Console (registered before RCON console to match narrower pattern first)
-    ws.link(`${wsOrigin}/ws/servers/*/console-pty*`).addEventListener("connection", ({ client }) => {
+    screenshotLinks.pty.addEventListener("connection", ({ client }) => {
       // Send initial attachment message
       setTimeout(() => {
         const attachMsg = "[PTY] Attached to terminal\r\n";
@@ -1950,7 +1964,7 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
     }),
 
     // WebSocket: RCON Console
-    ws.link(`${wsOrigin}/ws/servers/*/console*`).addEventListener("connection", ({ client }) => {
+    screenshotLinks.console.addEventListener("connection", ({ client }) => {
       // Wildcard /* matches across path segments, so /console-pty also matches /console*; skip if more specific handler should handle this
       const url = new URL(client.url);
       if (url.pathname.endsWith("/console-pty")) return;
@@ -1997,7 +2011,7 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
     }),
 
     // WebSocket: Pod Logs
-    ws.link(`${wsOrigin}/ws/servers/*/logs/pod*`).addEventListener("connection", ({ client }) => {
+    screenshotLinks.pod.addEventListener("connection", ({ client }) => {
       if (typeof document !== "undefined" && document.cookie.includes("e2e_server_variant=failed")) return;
       // Send log lines at intervals
       data.logLines.forEach((line, index) => {
@@ -2008,7 +2022,7 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
     }),
 
     // WebSocket: File Logs
-    ws.link(`${wsOrigin}/ws/servers/*/logs*`).addEventListener("connection", ({ client }) => {
+    screenshotLinks.file.addEventListener("connection", ({ client }) => {
       // Wildcard /* matches across path segments, so /logs/pod also matches /logs*; skip if more specific handler should handle this
       const url = new URL(client.url);
       if (url.pathname.endsWith("/logs/pod")) return;
