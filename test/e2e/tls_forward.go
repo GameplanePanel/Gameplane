@@ -12,19 +12,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/tools/portforward"
-	"k8s.io/client-go/transport/spdy"
 )
 
 // installCA is the ConfigMap with the install's CA certificate.
@@ -136,108 +130,10 @@ func (e *Env) partCertificate(ctx context.Context, ns, name string) (certPEM, ke
 	return secret.Data["tls.crt"], secret.Data["tls.key"], nil
 }
 
-// podPort finds the Pod and its port that a forward to target would use: a
-// running Pod, a ready one when there is any.
-func (e *Env) podPort(ctx context.Context, ns, target string, port int) (string, int, error) {
-	kind, name, _ := strings.Cut(target, "/")
-	if kind != "svc" {
-		return name, port, nil
-	}
-	service, err := e.K8s.CoreV1().Services(ns).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return "", 0, fmt.Errorf("read Service %s: %w", name, err)
-	}
-	pods, err := e.K8s.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: labels.SelectorFromSet(service.Spec.Selector).String()})
-	if err != nil {
-		return "", 0, fmt.Errorf("list the Pods of Service %s: %w", name, err)
-	}
-	var chosen *corev1.Pod
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		if pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning {
-			continue
-		}
-		ready := slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
-			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
-		})
-		if ready {
-			chosen = pod
-			break
-		}
-		if chosen == nil {
-			chosen = pod
-		}
-	}
-	if chosen == nil {
-		return "", 0, fmt.Errorf("no running Pod behind Service %s", name)
-	}
-	for _, p := range service.Spec.Ports {
-		if int(p.Port) != port {
-			continue
-		}
-		if p.TargetPort.Type == intstr.Int {
-			return chosen.Name, p.TargetPort.IntValue(), nil
-		}
-		for _, container := range chosen.Spec.Containers {
-			for _, named := range container.Ports {
-				if named.Name == p.TargetPort.StrVal {
-					return chosen.Name, int(named.ContainerPort), nil
-				}
-			}
-		}
-	}
-	return "", 0, fmt.Errorf("port %d of Service %s leads to no port of Pod %s", port, name, chosen.Name)
-}
-
-// dialPart opens a connection to a part. release frees what carries it.
-type dialPart func(ctx context.Context) (conn net.Conn, release func(), err error)
-
-// forwardPerConnection gives every connection a port-forward of its own. One
-// port-forward ends, with all its connections, as soon as a server resets one
-// of them. A Go server does that over TLS when it answers without reading the
-// whole request, as after a stalled upload; without TLS it first ends the
-// connection in a way the port-forward takes as finished.
-func (e *Env) forwardPerConnection(ns, pod string, port int) dialPart {
-	return func(ctx context.Context) (net.Conn, func(), error) {
-		transport, upgrader, err := spdy.RoundTripperFor(e.Cfg)
-		if err != nil {
-			return nil, nil, fmt.Errorf("prepare a port-forward: %w", err)
-		}
-		address := e.K8s.CoreV1().RESTClient().Post().Resource("pods").Namespace(ns).Name(pod).SubResource("portforward").URL()
-		stop, ready, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-		forwarder, err := portforward.NewOnAddresses(spdy.NewDialer(upgrader, &http.Client{Transport: transport}, http.MethodPost, address),
-			[]string{"127.0.0.1"}, []string{fmt.Sprintf("0:%d", port)}, stop, ready, io.Discard, io.Discard)
-		if err != nil {
-			return nil, nil, fmt.Errorf("prepare a port-forward: %w", err)
-		}
-		release := sync.OnceFunc(func() { close(stop) })
-		go func() { ended <- forwarder.ForwardPorts() }()
-		select {
-		case <-ready:
-		case err := <-ended:
-			return nil, nil, fmt.Errorf("forward port %d of Pod %s: %w", port, pod, err)
-		case <-ctx.Done():
-			release()
-			return nil, nil, ctx.Err()
-		}
-		ports, err := forwarder.GetPorts()
-		if err != nil {
-			release()
-			return nil, nil, fmt.Errorf("read the forwarded port: %w", err)
-		}
-		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", ports[0].Local))
-		if err != nil {
-			release()
-			return nil, nil, fmt.Errorf("dial the forwarded port: %w", err)
-		}
-		return conn, release, nil
-	}
-}
-
 // tlsRelay lets a test use a plain local address: everything between this
 // process and the part is TLS. It stops accepting when done closes, so a test
 // sees a lost port-forward as a refused connection, as without the relay.
-func tlsRelay(ctx context.Context, dial dialPart, config *tls.Config, done <-chan struct{}) (int, error) {
+func tlsRelay(ctx context.Context, address string, config *tls.Config, done <-chan struct{}) (int, error) {
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, fmt.Errorf("listen for the TLS relay: %w", err)
@@ -257,7 +153,7 @@ func tlsRelay(ctx context.Context, dial dialPart, config *tls.Config, done <-cha
 			if err != nil {
 				return
 			}
-			go relayTLS(ctx, client, dial, config)
+			go relayTLS(ctx, client, address, config)
 		}
 	}()
 	return local.Port, nil
@@ -274,31 +170,21 @@ func (e *Env) apiNodeURL(t *testing.T, ns, node string, nodePort int32) *url.URL
 	}
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
-	dial := func(ctx context.Context) (net.Conn, func(), error) {
-		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(node, strconv.Itoa(int(nodePort))))
-		return conn, func() {}, err
-	}
-	port, err := tlsRelay(context.WithoutCancel(t.Context()), dial, config, done)
+	port, err := tlsRelay(context.WithoutCancel(t.Context()), net.JoinHostPort(node, strconv.Itoa(int(nodePort))), config, done)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
 }
 
-func relayTLS(ctx context.Context, client net.Conn, dial dialPart, config *tls.Config) {
+func relayTLS(ctx context.Context, client net.Conn, address string, config *tls.Config) {
 	defer func() { _ = client.Close() }()
-	raw, release, err := dial(ctx)
+	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: config}
+	part, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return
 	}
-	defer release()
-	part := tls.Client(raw, config)
 	defer func() { _ = part.Close() }()
-	handshake, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := part.HandshakeContext(handshake); err != nil {
-		return
-	}
 	finished := make(chan struct{}, 2)
 	pipe := func(to, from net.Conn) {
 		_, _ = io.Copy(to, from)

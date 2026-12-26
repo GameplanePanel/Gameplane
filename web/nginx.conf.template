@@ -146,6 +146,12 @@ server {
     ssl_certificate_key ${PKI_DIR}/tls.key;
     ssl_protocols       TLSv1.2 TLSv1.3;
 
+    # Take what a client still sends, its TLS goodbye included, for a moment
+    # after closing. Without this the kernel answers it with a reset, and one
+    # reset makes `kubectl port-forward` drop every connection it carries.
+    lingering_close   always;
+    lingering_timeout 1s;
+
     # No nginx version in the Server header or on nginx's own error pages:
     # those reach unauthenticated visitors, who must never learn versions
     # (login privacy, AGENTS.md core rule 3).

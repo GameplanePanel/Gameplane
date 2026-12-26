@@ -18,7 +18,8 @@ No connection uses these certificates yet. The parts move to them in the next st
 2. Issue (`issue.go`): a CA (ECDSA P-256, 10 years, or a supplied RSA or ECDSA one), leaf certificates with an own key each, and `Current`, which says whether a certificate still fits its request and why not. A certificate never ends after its CA.
 3. Load (`source.go`): a `Source` is asked again for every new connection. `DirSource` reads a mounted Secret from one `..data` generation. Broken material refuses connections; nothing falls back to older trust.
 4. Check callers (`tls.go`): `Server` lets in the listed roles only and refuses the rest in the handshake, before a request exists; `Client` checks that it reached the role, and for per-server roles the server, it meant.
-5. Keep certificates current (`issuer/`): a pass every 15 seconds compares each listed part with its Secret and creates, renews, repairs or removes it.
+5. Serve (`listen.go`): `ListenAndServeTLS` ends connections without a reset, which would make `kubectl port-forward` drop every connection it carries. Used by the API and the telemetry receiver, the Go parts people forward a port to; the web server does the same with `lingering_close`.
+6. Keep certificates current (`issuer/`): a pass every 15 seconds compares each listed part with its Secret and creates, renews, repairs or removes it.
 
 ## Non-goals / boundaries
 
@@ -35,6 +36,7 @@ pki/
 ├── issue.go        # CA, Request, Issue, Current
 ├── source.go       # Material, Source, DirSource, Check
 ├── tls.go          # Server, Client, Refusal, BrowserTLSConfig
+├── listen.go       # ListenAndServeTLS
 ├── issuer/         # Issuer loop, status, part lists, Store interface, FileStore
 └── kubestore/      # Store on the Kubernetes API
 ```
