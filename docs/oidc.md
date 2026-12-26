@@ -13,7 +13,7 @@ The issuer must be an `https://` URL, and so must the authorization and token en
 **Admin Settings → Authentication → Add provider**
 
 Fill in:
-- **Issuer URL**: the identity provider's OpenID configuration endpoint
+- **Issuer URL**: the identity provider's issuer, without the `/.well-known/openid-configuration` suffix
 - **Client ID**: the public identifier from your IdP
 - **Client Secret**: stored in a Kubernetes Secret (automatic)
 - **Display name** (optional): login button text; defaults to the provider name
@@ -41,6 +41,8 @@ sequenceDiagram
   A->>A: Create or update user by issuer and subject (a hand-set role is kept), audit the role decision, 403 on refusal
   A-->>B: Set session and CSRF cookies, 302 to /
 ```
+
+The provider configured through Helm values does not use the callback URL above: it uses `api.oidc.redirectURL`. Set that to `{External URL}/auth/oidc/callback` and register the same URL at your identity provider.
 
 **Note**: The Helm-flag single OIDC provider supports group→role mapping via Helm values `api.oidc.groupsClaim` and `api.oidc.roleMappings.{admin,operator,viewer}` (or CLI flags `--oidc-groups-claim` and `--oidc-role-mapping-{admin,operator,viewer}`) (since v0.3.0). See "Role Mapping at Install Time (No Bootstrap-Admin Required)" below for setup details and worked examples. <!-- doc-versions: historical -->
 
@@ -111,7 +113,7 @@ sequenceDiagram
    - Save
 
 7. **Groups are included by default**:
-   - Authentik's OIDC profile scope automatically returns `ak_groups` in the ID token
+   - Authentik's OIDC profile scope automatically returns `groups` in the ID token
    - From v0.2.0-beta.6+, these can be mapped to Gameplane roles via Authentication settings <!-- doc-versions: historical -->
 
 8. **In Gameplane**, set:
@@ -156,7 +158,7 @@ sequenceDiagram
 3. **Configure the application**:
    - App name: (choose one, e.g. `gameplane`)
    - Grant type: Authorization Code
-   - Sign-in redirect URIs: `https://gameplane.example.com/auth/oidc/okta/callback`
+   - Sign-in redirect URIs: `https://gameplane.example.com/auth/oidc/callback` (the Helm provider's callback, used in step 7)
    - Sign-out redirect URIs: `https://gameplane.example.com/auth/logout` (optional)
    - Save
 
@@ -190,7 +192,7 @@ api:
     clientSecretRef:
       name: "okta-oidc-secret"
       key: "clientSecret"
-    redirectURL: "https://gameplane.example.com/auth/oidc/okta/callback"
+    redirectURL: "https://gameplane.example.com/auth/oidc/callback"
     displayName: "Okta"
     groupsClaim: "groups"
     roleMappings:
@@ -214,7 +216,7 @@ api:
    - Supported account types: (choose based on your org; typically "Accounts in this organizational directory only")
    - Redirect URI:
      - Platform: Web
-     - URI: `https://gameplane.example.com/auth/oidc/azuread/callback`
+     - URI: `https://gameplane.example.com/auth/oidc/callback` (the Helm provider's callback, used in step 7)
    - Register
 
 3. **Get credentials**:
@@ -257,7 +259,7 @@ api:
     clientSecretRef:
       name: "azuread-oidc-secret"
       key: "clientSecret"
-    redirectURL: "https://gameplane.example.com/auth/oidc/azuread/callback"
+    redirectURL: "https://gameplane.example.com/auth/oidc/callback"
     displayName: "Azure AD"
     groupsClaim: "roles"
     roleMappings:
@@ -351,8 +353,6 @@ Setting a role by hand and returning a user to SSO control are both written to t
 
 The Authentication page edits the rule list as an ordered list: add, remove, reorder, and pick the role from the existing roles. Saving a rule list in the dashboard replaces the old per-role form for that provider. For the Helm provider, the dashboard override replaces the whole Helm rule list and fallback; **Reset to Helm default** removes the override.
 
-The rule editor, the role-source badge and the Return to SSO control action are in the dashboard. For the Helm provider, the dashboard override replaces the whole Helm rule list and fallback, as the steps below describe.
-
 ### Audit Log Reasons
 
 An SSO sign-in with mapping on writes one audit event when it changes, keeps or refuses a role. A sign-in whose rule result equals the stored role writes no event, except when it moves an `sso_pending` user to `sso` (`result=unchanged`). The reason has this form:
@@ -408,6 +408,8 @@ Suppose you have a Keycloak realm with groups:
 
 **2. Deploy Gameplane with Helm values**:
 
+In the Keycloak client, add `https://gameplane.example.com/auth/oidc/callback` to Valid Redirect URIs: the Helm provider uses this callback.
+
 For this checkout, use the `registry` and `tag` from the
 [source checkout instructions](install.md#install-from-a-source-checkout).
 
@@ -420,7 +422,7 @@ helm install gameplane ./charts/gameplane \
   --set api.oidc.clientID="gameplane" \
   --set api.oidc.clientSecretRef.name="keycloak-oidc-secret" \
   --set api.oidc.clientSecretRef.key="clientSecret" \
-  --set api.oidc.redirectURL="https://gameplane.example.com/auth/oidc/keycloak/callback" \
+  --set api.oidc.redirectURL="https://gameplane.example.com/auth/oidc/callback" \
   --set api.oidc.displayName="Keycloak" \
   --set api.oidc.groupsClaim="groups" \
   --set 'api.oidc.roleMappings.admin={gameplane-admins}' \
@@ -439,7 +441,7 @@ api:
     clientSecretRef:
       name: "keycloak-oidc-secret"
       key: "clientSecret"
-    redirectURL: "https://gameplane.example.com/auth/oidc/keycloak/callback"
+    redirectURL: "https://gameplane.example.com/auth/oidc/callback"
     displayName: "Keycloak"
     groupsClaim: "groups"
     roleMappings:
@@ -547,9 +549,9 @@ A user in both `gameplane-admins` (admin, Helm-seeded) and `dev-team` (viewer, D
 
 | Issue | Check |
 |-------|-------|
-| "issuer discovery failed" (login page won't load) | **Wrong issuer URL or TLS failure.** Verify the exact issuer URL in your IdP's OIDC endpoints, including trailing slash if present. Test locally: `curl https://issuer/.well-known/openid-configuration`. If the IdP uses a private CA, put the CA certificate in a ConfigMap and set `api.trustedCA.configMapName`. An `http://` issuer is refused: the API logs `oidc disabled` (Helm flags) or the provider's sign-in fails with the generic error (dashboard), and `helm upgrade` fails on an `http://` `api.oidc.issuer`. |
+| Sign-in with the provider is missing or fails at the start | **Wrong issuer URL or TLS failure.** Verify the exact issuer URL in your IdP's OIDC endpoints, including trailing slash if present. Test locally: `curl https://issuer/.well-known/openid-configuration`. If the IdP uses a private CA, put the CA certificate in a ConfigMap and set `api.trustedCA.configMapName`. An `http://` issuer is refused: the API logs `oidc disabled` (Helm flags) or the provider's sign-in fails with the generic error (dashboard), and `helm upgrade` fails on an `http://` `api.oidc.issuer`. |
 | "redirect_uri mismatch" at login | **External URL changed after registering the app.** If you set a new `External URL` in Admin Settings, update the redirect URI in your IdP's client config to match `{new-url}/auth/oidc/{provider-name}/callback`. |
-| "state mismatch" or "nonce mismatch" (login error) | **Cookies blocked or clock skew.** Ensure your browser accepts session cookies (`gameplane_oidc_state`, `gameplane_oidc_nonce`) and that server and IdP clocks are synchronized (within 5 minutes). Check browser DevTools → Network/Cookies for blocked third-party cookies if in an iframe. |
+| "state mismatch" or "nonce mismatch" (login error) | **Cookies blocked or expired.** Ensure your browser accepts the `gameplane_oidc_state` and `gameplane_oidc_nonce` cookies and that you finish signing in within 5 minutes. Check browser DevTools → Network/Cookies for blocked third-party cookies if in an iframe. |
 | New users are refused ("login not permitted") while existing users still sign in | **The provider has no role rules and no fallback role.** Add role rules, or set the provider's fallback role (`api.oidc.defaultRole` for Helm) to the role every account of the provider should get. The audit log shows `rule=none … result=refused_deny`. |
 | Login succeeds but user is stuck at viewer role | **The user got the fallback role.** An admin must promote them on the Users page (sidebar: Users & RBAC). From v0.2.0-beta.6+, group claims can map to roles automatically; check Authentication settings for the provider's role rules. <!-- doc-versions: historical --> |
 | Login succeeds but role did not update when groups changed at IdP | **Role set by hand, or last-admin demotion guard.** A user whose role was set by hand on the Users page keeps it at sign-in; return them to SSO control (see [Return to SSO Control](#return-to-sso-control)). Otherwise, roles are re-synced from IdP groups on each login, but to prevent lockout the system blocks any role change that would remove the *last* user capable of managing other users (i.e., the last admin or user-manager). If your group assignment change would demote the sole user-manager, the demotion is silently skipped: the login succeeds, but the user's stored role remains unchanged. To confirm the guard was triggered, look for an audit event whose reason contains `result=guard_last_manager` (see [Audit Log Reasons](#audit-log-reasons)), or a warn-level API log entry containing `oidc role resync skipped`. Verify you have at least one other admin or user-manager in a different group, then have the affected user log in again. |

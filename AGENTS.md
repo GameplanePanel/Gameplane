@@ -119,12 +119,15 @@ After cloning: `git submodule update --init modules` (required for `make dev-up`
 | gp-module | Go | module CLI: scaffold, offline validate, dry-run preview, OCI package |
 | operator | Go, controller-runtime | authoritative reconciler for 12 CRDs (`GameServer`, `GameTemplate`, `BackupExport`, …) |
 | api | Go, chi | REST/WS UX gateway; SQLite, experimental PostgreSQL |
-| agent | Go | pod sidecar: console (PTY/RCON), files, logs, heartbeats |
+| agent | Go | pod sidecar: console (RCON), files, logs, heartbeats |
 | audit-syslog-bridge | Go (submodule GameplanePanel/audit-syslog-bridge) | webhook audit events → RFC 5424 syslog |
 | telemetry-receiver | Go | opt-in anonymous usage stats |
 | sentinel | Go | holds ports while asleep, wakes pods on connect |
 | capture-sidecar | Go (submodule GameplanePanel/capture-sidecar) | ephemeral BPF packet capture |
 | mcp-server | Go (submodule GameplanePanel/mcp) | read-only MCP daemon (stdio) for cluster debugging |
+| sftp | Go (submodule GameplanePanel/sftp) | optional SFTP endpoint for game server files, through the API (spec 040) |
+| dns | Go (submodule GameplanePanel/dns) | optional DNS hub and per-provider record managers (spec 046) |
+| tunnel | Go (submodule GameplanePanel/tunnel) | relay client supervisor: frp, Tailscale, playit |
 | web | React 19, Vite, TS | dashboard (TanStack Router/Query, Tailwind, HeroUI v3) |
 | modules/ | OCI / oras | game templates (Minecraft, Terraria, Valheim, …) |
 

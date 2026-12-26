@@ -131,7 +131,7 @@ repo directly or through the submodule, a module lives on disk as a directory:
 
 ```
 modules/<name>/
-├── template.yaml   # GameTemplate spec (no metadata.name)
+├── template.yaml   # GameTemplate manifest (metadata.name = module name)
 ├── module.yaml     # Module metadata (see schema below)
 ├── README.md       # rendered in the catalog detail drawer
 └── icon.png        # optional, 256×256 recommended
@@ -584,10 +584,10 @@ modules/build.sh push --registry ghcr.io/you/your-modules --sign
 The CRD types in `operator/api/v1alpha1/gametemplate_types.go` are the
 source of truth; this section documents every author-facing block. The
 official modules are the canonical examples: **minecraft-java**
-(env-versioned catalog, per-loader mod volumes, three registries,
+(env-versioned catalog, per-loader mod volumes, four registries,
 env-mode modpacks), **valheim** (channel catalog, extract-mode BepInEx
 mods, deps-mode Thunderstore packs), **terraria** (tag catalog, pty
-console, configFiles), **factorio** (tag catalog, pty console,
+console, per-loader mod volumes), **factorio** (tag catalog, pty console,
 wizard-managed server-settings.json, portal registry), **palworld**
 (wrapper channels, REST admin API console, pak mods). The full
 catalog also includes 7-days-to-die, ark-survival-ascended,
@@ -669,6 +669,8 @@ Semantics:
   Modrinth's `paper`/`fabric`/`neoforge`) so browse filtering works.
 
 ### Custom version (`spec.customVersion`)
+
+For users: [Custom game versions](custom-game-versions.md).
 
 `spec.customVersion` (spec 050) lets a user run a game version that is not
 in `spec.versions`: the wizard and **Settings → Version** show a **Custom
@@ -967,8 +969,8 @@ Materialization rules:
 
 ### Config files
 
-Games that read a config *file* instead of env vars (Terraria's
-`serverconfig.txt` is the intended first adopter) declare
+Games that read a config *file* instead of env vars (for example
+Factorio's `config/server-settings.json`) declare
 `configFiles`: a list of files the operator renders from the resolved
 config values and places under `storage.mountPath` before the game
 starts.
@@ -1079,7 +1081,7 @@ checksum-framed packets and a mandatory client-side keepalive):
 rcon:
   protocol: battleye
   port: 2305
-  passwordEnv: BATTLEYE_PASSWORD
+  passwordEnv: BE_PASSWORD
 ```
 
 #### Satisfactory (HTTPS function-call API)
@@ -1127,6 +1129,7 @@ dedicated pod-local remote-command port with no authentication:
 rcon:
   protocol: nuclearoption
   port: 7779
+  authentication: false
 ```
 
 #### REST (Generic HTTP admin API)
@@ -1280,6 +1283,8 @@ on suspend/restart/stop instead of waiting out
 
 ### Shutdown time
 
+For server owners: [Server shutdown time](server-shutdown.md).
+
 The stop sequence runs only when Gameplane stops the server. When Kubernetes
 removes the pod itself, for example on a node drain, the game gets SIGTERM and
 a fixed time to save and exit before it is killed. That time is 30 seconds
@@ -1387,6 +1392,33 @@ fewer that says what breaks. Do not write markup in it. The module validators
 (`gp-module validate` and the module repository's `validate.py`) report a `risky`
 member that is not one of these four settings, and a reason longer than 200
 characters, as errors. A `volumeOwnershipCheck` without an `fsGroup` is a warning.
+
+### Ports (`spec.ports`)
+
+```yaml
+ports:
+  - name: game                # referenced by spec.srv
+    containerPort: 25565
+    protocol: TCP             # TCP (default) or UDP
+    wakeProtocol: minecraft   # see below
+  - name: rcon
+    containerPort: 25575
+    advertise: false          # default true; false keeps the port off the server's Service
+```
+
+`wakeProtocol` tells the wake sentinel how to read traffic on an advertised
+port while the server is asleep and wake on connect is on (see
+[Sleep an idle server](architecture.md#sleep-an-idle-server)):
+
+| Value | What wakes the server |
+|---|---|
+| `minecraft`, `terraria` | A real join. A Minecraft server-list ping is answered without waking the server. TCP only. |
+| `generic` (default) | Any TCP connection, or 3 UDP packets from one source within 10 seconds. |
+| `none` | Nothing. The sentinel does not listen on this port. |
+
+Use `none` on advertised ports that are not for joining, such as a query or
+status port. A template whose advertised ports are all `none` can't use wake
+on connect.
 
 ### Reserved in-pod ports
 
@@ -1708,6 +1740,26 @@ doesn't match this cycle is shown with an empty value rather than
 dropped, so the panel layout stays stable. When the game has no RCON the
 endpoint returns nothing and the dashboard omits the panel.
 
+Add `performance` to a metric that measures how well the game runs, so it is
+also exported to Prometheus and can raise alerts:
+
+```yaml
+- id: server-fps
+  displayName: Server frame rate
+  command: metrics
+  regex: '"serverfps"\s*:\s*(?P<value>[0-9]+)\s*[,}]'
+  unit: FPS
+  performance:
+    signal: frame_rate          # tick_rate | tick_duration | frame_rate
+    unit: per_second            # rates: per_second; tick_duration: seconds | milliseconds
+    degradedThreshold: "30"     # optional decimal string, in the unit above
+```
+
+A rate below `degradedThreshold`, or a duration above it, counts as degraded.
+Without it there is no degraded alert. The value must be a plain number. See
+[Declaring numeric game measurements](monitoring.md#declaring-numeric-game-measurements)
+for polling, limits and metric names.
+
 #### Mods
 
 `capabilities.mods` declares how the dashboard manages this game's
@@ -1881,8 +1933,6 @@ registry:
     - provider: factorio            # official Factorio mod portal
     - provider: steam               # Steam Workshop; needs an admin API key
       steamAppID: 4000              # required: the app to browse (4000 = Garry's Mod)
-      modpacks:                     # optional: browse Workshop Collections
-        refEnv: WORKSHOP_COLLECTION
     - provider: nexus               # Nexus Mods; needs an admin API key, browse-only
       community: skyrimspecialedition # required: the Nexus game domain slug
     - provider: spigot              # SpigotMC plugins via the Spiget API (keyless)
@@ -1891,6 +1941,9 @@ registry:
         owner: someorg             # required: the repository owner
         repo: somemod              # required: the repository name
     - provider: umod                # uMod / Oxide plugins (keyless)
+    - provider: ftb                 # FTB modpacks only (keyless)
+      modpacksOnly: true
+      modpacks: { refEnv: FTB_MODPACK_ID }
 ```
 
 - Up to 8 providers; the first is the dashboard's default and a switch
@@ -1916,13 +1969,12 @@ registry:
   credentials. Browsing still works (titles, thumbnails, subscriber
   counts via the Steam Web API), but `Versions` never returns an
   installable file, so the Mods tab shows "No compatible files." for it.
-  The one place this becomes genuinely one-click: declare `modpacks` with
-  `refEnv` pointing at the game image's Workshop-collection-id variable
-  (`WORKSHOP_COLLECTION` on most `steamcmd`-based images,
-  `HOST_WORKSHOP_COLLECTION` on some, e.g. joedwards32/cs2's
-  `CS2_HOST_WORKSHOP_COLLECTION`) — the Modpacks tab then browses
-  Collections instead of individual items, and installing one just pins
-  its id into that env var exactly like any other env-mode modpack.
+  Declaring `modpacks` with a `refEnv` makes the Modpacks tab list Workshop
+  Collections, but a collection can't be installed from there today: the
+  install needs a pack version, and Steam returns none. To let users load a
+  collection, expose the game image's collection variable as a
+  `configSchema` field where they enter the id, as the cs2 module does with
+  `CS2_HOST_WORKSHOP_COLLECTION`.
 - **`nexus` is browse-only too, and deliberately stays that way**: Nexus's
   real download links are minted per-caller (this API pod) and are
   premium-account-gated, but the *agent* pod in the game namespace is
@@ -1994,6 +2046,8 @@ logged or included in error messages.
 
 ##### Modpacks (`providers[].modpacks`)
 
+For users: [Modpacks](modpacks.md).
+
 Declaring `modpacks` on a provider adds a Modpacks tab. Two install
 modes, chosen by `refEnv`:
 
@@ -2009,8 +2063,8 @@ Env-mode providers can also declare these `modpacks` fields (all optional):
 
 | Field | Meaning |
 |---|---|
-| `versionEnv` | Env the operator sets to the pinned pack version id (`MODRINTH_VERSION`, `CF_FILE_ID`, `FTB_MODPACK_VERSION_ID`). Without it the registry is not offered for pinned install. Max 64 characters, env-name pattern. |
-| `apiKeyEnv` | Env that receives the admin-shared CurseForge API key (for example `CF_API_KEY`) through a `secretKeyRef` to a server-owned Secret, only while the admin has "Share the CurseForge key with game servers" on. Valid only when `provider: curseforge`. This replaces the earlier draft name `apiKeyFileEnv` (file mount): the `java8` images' mc-image-helper cannot read a key file. Delivery is pending open decision OD-9 (`specs/done_035-curseforge-modpacks/OPEN-DECISIONS.md`), so the field is declared and its env name is reserved, but nothing sets it yet. |
+| `versionEnv` | Env the operator sets to the pinned pack version id (`MODRINTH_VERSION`, `CF_FILE_ID`, `FTB_MODPACK_VERSION_ID`). Without it the chosen version is recorded but never reaches the game image. Max 64 characters, env-name pattern. |
+| `apiKeyEnv` | Env that receives the admin-shared CurseForge API key (for example `CF_API_KEY`) through a `secretKeyRef` to a server-owned Secret, only while the admin has "Share the CurseForge key with game servers" on. Valid only when `provider: curseforge`. |
 | `needsKeyImageTags` | Image tags (the part after `:` and before `@`) with no built-in CurseForge key, for example `[java8-multiarch, java8]`. Servers on these images get the provider only while key sharing is on (max 8). |
 | `missingFilesPath` | File relative to the data mount where the image lists files that need a manual download (`MODS_NEED_DOWNLOAD.txt`). The Modpacks tab shows its rows and tells the operator to upload the files to `downloads/`. No absolute path, no `..`. |
 | `adoptVersionFile` | `{ path, field }`: JSON file and top-level field where the image records the installed pack version (`.modrinth-modpack-manifest.json`, `versionId`). Lets Gameplane adopt servers that already run an unpinned pack and pin them to that version. |
@@ -2018,7 +2072,7 @@ Env-mode providers can also declare these `modpacks` fields (all optional):
 
 Provider-level `modpacksOnly: true` hides the provider from the Mods tab and offers it only in Modpacks (FTB has packs but no single-mod listing). `provider: ftb` is a keyless, modpack-only registry; pair it with `modpacksOnly: true`, `refEnv: FTB_MODPACK_ID`, `versionEnv: FTB_MODPACK_VERSION_ID`, `installMarkers: [.ftb-installed]` and `env: [{ name: TYPE, value: FTBA }]` on the itzg image.
 
-The operator strips every env name declared in any provider's `modpacks` block (`refEnv`, `versionEnv`, `apiKeyEnv`, `env[].name`) from the merged env and renders only the active pack's set, so a module never needs to guard against two packs. The active pack lives in `GameServer.spec.modpack`, not `spec.env`.
+Once a server has a pack in `spec.modpack`, the operator drops every env name declared in any provider's `modpacks` block (`refEnv`, `versionEnv`, `apiKeyEnv`, `env[].name`) from its `spec.env` and renders only the active pack's set, so a module never needs to guard against two packs. The active pack lives in `GameServer.spec.modpack`, not `spec.env`.
 
 ```yaml
 - provider: curseforge
@@ -2071,8 +2125,8 @@ cannot clone a server that has one.
 
 `spec.storage.mountPath` is where the PVC is mounted inside the game
 container. Pick the path the game writes its world/config files to —
-backups copy the primary claim mounted here. Separate PVCs mounted beneath
-that directory are not included.
+backups copy the primary claim mounted here. By default, separate PVCs mounted
+beneath that directory are not included.
 
 Extra persistent volumes can declare their recovery role:
 
@@ -2087,9 +2141,11 @@ spec:
 ```
 
 `backupRole: data` identifies recovery data; `rebuildable` declares that the
-contents can be downloaded or reconstructed. Neither includes the extra claim
-in today's single-volume backup. Omission remains valid and appears as
-unclassified/not covered. Do not mark an installation volume rebuildable if it
+contents can be downloaded or reconstructed. The default `primary-only` backup
+and CSI snapshots cover neither. A Restic backup with `volumePolicy: all-data`
+includes `data` volumes, reports `rebuildable` ones as excluded, and is refused
+while an extra volume has no `backupRole`. Omission remains valid otherwise and
+appears as unclassified/not covered. Do not mark an installation volume rebuildable if it
 also contains unique configuration or mods that cannot be reconstructed.
 The GameServer's existing `spec.storage.extra` override can supply the same field.
 

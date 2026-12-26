@@ -31,16 +31,10 @@ to their limits.
 ## What each server adds
 
 Every running server is one Pod with the game container and the agent, plus
-optional helpers. The helpers reserve the following and set no limits:
-
-| Container | CPU request | Memory request |
-| --- | --- | --- |
-| Agent and config initializer | 25m | 64Mi |
-| Wake sentinel (servers that use wake-on-connect) | 25m | 32Mi |
-| Tunnel, every provider | 25m | 64Mi |
-| Restic backup, repository initializer and restore (only while they run) | 100m | 128Mi |
-
-How to change them: [resource reservations](production-placement.md#overrides-and-upgrades).
+optional helpers (wake sentinel, tunnel, and backup workers while they run).
+The agent reserves 25m CPU and 64Mi. What each helper reserves, and how to
+change it, is in
+[resource reservations](production-placement.md#resource-reservations-and-management-placement).
 
 The game container's requests and limits come from its module and can be
 changed per server. Current defaults of some official modules, to show the

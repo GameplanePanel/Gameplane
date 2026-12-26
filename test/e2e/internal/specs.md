@@ -1,6 +1,6 @@
 # e2e game-bot harness — Specification
 
-**Status:** pre-v1 (v0.6.4), in-progress (fast set JOINED, heavy set not yet implemented)  
+**Status:** pre-v1 (v0.6.4); depth per game is listed in [`docs/game-coverage.md`](../../../docs/game-coverage.md)  
 **Module / package:** `test/e2e/internal/{probe,protocol,<game>}` — per-game protocol clients and the shared probe harness (plus `internal/fakeoidc`, an unrelated e2e fixture — see `test/e2e/api_auth_e2e_test.go`)  
 **Dependencies:** stdlib only (Go 1.27+), except `minecraft-bedrock`, which joins with the gophertunnel client library, and `vintage-story`, which uses `klauspost/compress` for zstd and `protowire` — per-game binaries build against `test/e2e/go.mod` with `GOWORK=off`, dragging no Kubernetes modules into the probe image
 
@@ -10,7 +10,7 @@ Prove that a Gameplane-managed game server is not merely "Running" in Kubernetes
 
 This harness exists in two independent layers:
 
-- **Path A** — through Gameplane — validates the full stack after Path B succeeds: API authentication, `/servers/{name}/actions/run` route, WebSocket log tailing, agent sidecar, and on down to the module's declared control protocol (RCON or stdin). Path A reuses the same running server from Path B rather than booting a second server; this proves the product works end-to-end without doubling boot time.
+- **Path A** — through Gameplane — validates the full stack after Path B succeeds: API authentication, `/servers/{name}/actions/run` route, the console WebSocket, agent sidecar, and on down to the module's declared control protocol (RCON or stdin). Path A reuses the same running server from Path B rather than booting a second server; this proves the product works end-to-end without doubling boot time.
 - **Path B** — the per-game client — proves the server itself is serving, independent of any Gameplane assumptions. It speaks the real game protocol, shares no code with the agent, and observes only the network facts: what does a real client see?
 
 Neither path alone is sufficient. Path A alone self-confirms (our API talking to our agent); Path B is the ground truth that the server is actually working. Path A + Path B together prove the product works end-to-end.
@@ -20,7 +20,7 @@ Neither path alone is sufficient. Path A alone self-confirms (our API talking to
 **Path B (probe):**
 1. Measure the exact join depth (JOINED, PARTIAL, or QUERY) each game's client reaches and assert it matches the expected depth.
 2. Reject depth regressions: if a game measured as PARTIAL must fail if it starts JOINED (credential gate moved) or drops to QUERY (protocol access lost).
-3. Provide a shared retry harness (`probe.Main`, `probe.Retry`) so every per-game binary avoids re-implementing deadline logic, retry loops, and depth validation.
+3. Provide a shared retry harness (`probecli.Main`, `probe.Retry`) so every per-game binary avoids re-implementing deadline logic, retry loops, and depth validation.
 4. Run per-game probes as Kubernetes Jobs inside the cluster (not via `kubectl port-forward`), using the same network path a real player uses.
 5. Build one multi-game probe image (`gameplane-test/gameprobe`) with all per-game binaries at `/probe/<game>`.
 6. Define the protocol specifications and shared family implementations (Source A2S, LiteNetLib, etc.) so new games reuse proven code.
@@ -28,11 +28,11 @@ Neither path alone is sufficient. Path A alone self-confirms (our API talking to
 
 **Path A (control channel):**
 1. After Path B proves the server is running and reachable via its real protocol, exercise the module's declared control channel (RCON or stdin/PTY) through the Gameplane API.
-2. For RCON games (Minecraft): POST `/servers/{name}/actions/run` with the `broadcast` action, passing a unique test message as a parameter, then tail `/ws/servers/{name}/logs` to observe the message in console output.
-3. For stdin/PTY games (Terraria): POST the `broadcast` action with a unique test message, then tail logs to observe the message in console output.
+2. For RCON games (Minecraft): POST `/servers/{name}/actions/run` with a named action (`save-world`) and check that the RCON reply holds the expected marker.
+3. For stdin/PTY games (Terraria): POST the `broadcast` action with a unique test message, then read `/ws/servers/{name}/console-pty` to observe the message in console output.
 4. For games with no control channel (Garry's Mod): skip Path A; document in the spec that no control surface is available.
 5. Reuse the same running server from Path B rather than booting a second server; this proves the product works without doubling boot time and CI costs.
-6. Assert the unique message appears in logs (not just the API response), proving the action actually reached the game process and produced observable output.
+6. Assert on output that came from the game (the RCON reply or the console), not only on the API status, proving the action actually reached the game process.
 
 ## Non-goals / boundaries
 
@@ -49,24 +49,24 @@ test/e2e/internal/
 ├── probe/                          # shared harness
 │   ├── probe.go                    # Depth type, Main(), Retry(), ParseFlags()
 │   └── probe_test.go               # harness unit tests
-├── protocol/                       # shared protocol families
-│   ├── <family>/                   # e.g. source_a2s/, liteNetLib/, etc.
-│   │   ├── protocol.go             # family impl (read-only, no game-specific state)
-│   │   └── protocol_test.go        # family unit tests (run on every make test-go)
-│   └── [more families...]
+├── protocol/                       # shared packages
+│   ├── joindepth/                  # JoinDepth, ProbeVerdict, transport-error classifier
+│   ├── probecli/                   # flags, retry, VERDICT line and exit code
+│   ├── a2sproto/                   # Steam server query; spec.md
+│   ├── sourceproto/                # Source engine connect and join; spec.md
+│   └── litenet/                    # LiteNetLib client; spec.md
 ├── minecraft-java/                 # game-specific
-│   ├── app.go                      # main(), implementation of probe.Run callback
-│   ├── protocol/                   # game-specific protocol quirks (optional)
-│   │   └── minecraft.go
+│   ├── app.go                      # main() of the probe
+│   ├── minecraftproto/             # game-specific protocol (optional)
 │   └── spec.md                     # depth measurement, protocol reference, how CI reaches it
 ├── terraria/
 │   ├── app.go
-│   └── spec.md
-├── [not yet implemented...]        # factorio/, garrys-mod/, cs2/, etc. — app.go & spec.md follow same pattern
-└── [more games...]
+│   ├── spec.md
+│   └── terrariaproto/
+└── [more games...]                 # one directory per probed game
 ```
 
-The `probe` package provides the harness; per-game `app.go` files (one per `internal/<game>/`) build to `/probe/<game>` via the Dockerfile's GOWORK=off build. Each `internal/<game>/spec.md` documents the measured depth and protocol reference. Shared families live once in `protocol/<family>/` with their own spec and unit tests; per-game `protocol/` dirs hold only game-specific deviations (version pins, packet subsets, quirks).
+The `probecli` and `probe` packages provide the harness; per-game `app.go` files (one per `internal/<game>/`) build to `/probe/<game>` via the Dockerfile's GOWORK=off build. Each `internal/<game>/spec.md` documents the measured depth and protocol reference. Shared families live once in `protocol/<family>/` with their own spec and unit tests; per-game `<name>proto/` dirs hold one game's own protocol.
 
 ## External interface / contracts
 
@@ -76,7 +76,7 @@ The `joindepth.JoinDepth` type represents the exact point a probe reached in a g
 
 **Three values, in strict ordering:**
 
-- **`QUERY`** — out-of-band reachability only. Proved via status query (A2S_INFO, RCON dial, bare socket dial), not a real join handshake. Exit 0 only if server was unreachable (under `-expect-fail`).
+- **`QUERY`** — out-of-band reachability only. Proved via status query (A2S_INFO, RCON dial, bare socket dial), not a real join handshake.
 - **`PARTIAL`** — server accepted the client's join handshake intent and the exchange proceeded, but was deliberately not completed (e.g., sentinel wake-on-connect tests). No post-join artifact from the server.
 - **`JOINED`** — client completed the full protocol login/join handshake and observed a server-originated post-join artifact proving it (e.g., Minecraft Login Success packet, Terraria WorldData frame). **Only JOINED constitutes join coverage per FR-006.**
 
@@ -86,7 +86,7 @@ The `joindepth.JoinDepth` type represents the exact point a probe reached in a g
 
 **Ordering:** `QUERY < PARTIAL < JOINED`. The `joindepth` package provides `Less`, `LessOrEqual`, `Greater`, `GreaterOrEqual` comparators.
 
-### Shared harness (`probe` package)
+### Shared harness (`probecli` and `probe` packages)
 
 **`Depth` type** — how far into a real join a client got:
 
@@ -129,44 +129,36 @@ Exit codes map probe outcomes to POSIX semantics:
 - **`2`** — connected to a live listener but reached the wrong depth. Protocol layer is broken, or handshake failed partway.
 - **`3`** — transport failure: nothing listening, connection refused, DNS failure, timeout, or no bytes exchanged.
 
-**Why 2 and 3 must stay distinguishable:** The automatic negative control (see below) asserts *specifically on exit code 3*. It proves the probe can fail when the address is genuinely unreachable. If a probe that has a bug elsewhere (e.g., its protocol parsing) still manages to reject a dead address, it will return 3 when run against `127.0.0.1:1`. But if the probe is broken in a way that prevents it from ever reaching any server (e.g., a malformed Dial), it will return 1 (internal error). Collapsing 2 and 3 into a single "failure" code would allow a probe with an unrelated bug to pass the negative control for the wrong reason — it would return what looks like "no server" (old code 2/3 bundle) when it actually means "probe has a bug that happens to look like transport failure".
+**Why 2 and 3 must stay distinguishable:** Exit 3 says nothing answered; exit 2 says a live server answered at the wrong depth. A failed positive control then points either at the network or boot, or at the protocol code.
 
-The test harness reads the exit code and the VERDICT line to distinguish these cases; see `verifyNegativeControlTransportFailure` in `gamebot_helpers_e2e_test.go`.
+The test harness reads the exit code and the VERDICT line to distinguish these cases.
 
 ### Automatic negative control: structural guarantee for FR-002
 
-Every game-bot test runs an **automatic negative control** immediately after the positive control. This proves the probe can fail when it must. The flow (in `runGameBotTest` and `runGameBotNegativeControl`):
+Every test that goes through `runGameBotTest` runs an **automatic negative control** immediately after the positive control. This proves the probe can fail when it must. The flow:
 
 1. **Positive control** — run the probe against the real game Service; expect exit 0 and depth matching `ExpectDepth`.
 2. **Negative control** — run the *same* probe against `127.0.0.1:1` (a reliably closed address, port 1 is reserved and never listens) with the `-expect-fail` flag.
    - Under `-expect-fail`, the probe inverts its logic: it exits 0 if it *fails* to reach `ExpectDepth` (the expected behavior when the address is unreachable).
-   - The probe must exit 3 (transport failure), not 1 (internal error) or 2 (wrong depth).
-   - The test calls `verifyNegativeControlTransportFailure()` to parse the VERDICT line and assert that `depth == UNKNOWN` — no protocol depth was measured because the connection failed at the transport level.
+   - The test requires exit 0. Otherwise it fails and reports the VERDICT depth.
 
 **Why this exists:** Spec FR-002 requires "the probe must fail on a dead address". Rather than making this a manual ritual ("manually test each probe with `nc -zv 127.0.0.1:1`"), the negative control is automatic and built into every test. It's a structural guarantee: if a probe is broken, the test *must* fail on the negative control before it ever passes. This prevents a probe that is silently always-passing or always-failing to ship.
 
-**`ParseFlags() Flags`** — parses `-addr`, `-deadline`, `-expect-depth` and any per-game flags. Must be called by every `app.go`:
+**`probecli.Main(attempt, fn)`**: never returns. It parses `-addr`, `-deadline`, `-expect-depth` and `-expect-fail`, calls `fn` until it succeeds or the deadline passes, prints the VERDICT line and exits with the code above:
 
 ```go
-flags := probe.ParseFlags()
-// flags.Addr: "minecraft-java.gameplane-games.svc.cluster.local:25565"
-// flags.Deadline: 4 * time.Minute (overall deadline; probe retries within this)
-// flags.Expect: probe.Joined (expected depth)
-```
-
-**`Main(Flags, RunFunc)`** — never returns; runs `RunFunc(ctx)`, asserts it reached exactly `Expect` depth, and exits 0 only if both succeed. Exits 1 on any other outcome:
-
-```go
-Main(flags, func(ctx context.Context) (Depth, error) {
-    // app.go implementation: dial, probe, measure depth, return (Joined, nil) or (Partial, nil) or (Query, nil)
+probecli.Main(30*time.Second, func(ctx context.Context, addr string) (joindepth.JoinDepth, string, error) {
+    // dial, probe, return the depth reached and the server's evidence
 })
 ```
+
+Probes that need their own flags parse them in `app.go` and use `joindepth` for the verdict and exit code. `probe.ParseFlags` and `probe.Main` print no VERDICT line, and no probe calls them.
 
 **`Retry(ctx, what, attempt, fn)`** — calls `fn` until success, ctx expires, or `fn` returns `ErrFatal`. Logs every failed attempt. Built into the probe harness for per-game use:
 
 ```go
-err := probe.Retry(ctx, "minecraft login", 30*time.Second, func(ctx context.Context) error {
-    // attempt a login, return nil on success or a retryable error
+err := probe.Retry(ctx, "a2s-info", 15*time.Second, func(ctx context.Context) error {
+    // attempt a query or login, return nil on success or a retryable error
 })
 ```
 
@@ -184,6 +176,7 @@ type GameProbe struct {
     ExpectDepth joindepth.JoinDepth    // JOINED | PARTIAL | QUERY
     ExpectFail  bool                   // if set, probe must NOT reach ExpectDepth; Job invoked with -expect-fail
     Args        []string               // extra per-game flags, e.g. []string{"-user", "bot"}
+    JobSuffix   string                 // optional; gives back-to-back probes their own Job
 }
 ```
 
@@ -193,45 +186,25 @@ type GameProbe struct {
 type ProbeResult struct {
     ExitCode int
     Verdict  *joindepth.ProbeVerdict
+    Metrics  json.RawMessage // the probe's METRICS line, when it prints one
 }
 ```
 
-**`Env.RunGameProbe(t, GameProbe) *ProbeResult`** — creates a one-shot Job in the `default` namespace, waits for it to finish or timeout, and returns a `ProbeResult` with the exit code and parsed VERDICT line. Fails the test if the probe didn't exit 0 (on positive control) or if the negative control's assertions fail. The Job dials the game Service at `<GSName>.<GameNS>.svc.cluster.local:<Port>`.
+**`Env.RunGameProbe(t, GameProbe) *ProbeResult`** — creates a one-shot Job in the `default` namespace, waits for it to finish or timeout, and returns a `ProbeResult` with the exit code and parsed VERDICT line. Fails the test if the Job cannot be run or does not finish in time; the caller checks the exit code. The Job dials the game Service at `<GSName>.<GameNS>.svc.cluster.local:<Port>`.
 
 ### Per-game implementation (`app.go`)
 
-Each `internal/<game>/app.go` is a tiny `main()` that:
+Each `internal/<game>/app.go` is a `main()` that:
 
-1. Calls `probe.ParseFlags()` to get the server address and deadline.
-2. Implements a callback function matching `func(context.Context) (probe.Depth, error)`.
-3. Calls `probe.Main(flags, callback)` and never returns.
+1. Takes the standard flags (through `probecli.Main`, or by parsing them itself).
+2. Dials the server and speaks the real game protocol (or the query protocol if that is all that is possible).
+3. Prints a VERDICT line with the depth reached and exits with the matching code.
 
-The callback dials the server, speaks the real game protocol (or query protocol if that's all that's possible), measures the join depth, and returns `(Joined, nil)`, `(Partial, nil)`, or `(Query, nil)`. If the server is misconfigured, return `(Query, probe.ErrFatal)` to skip retries.
-
-Example shape (Minecraft):
+Example (`garrys-mod`):
 
 ```go
-package main
-
-import (
-    "context"
-    "github.com/GameplanePanel/gameplane/test/e2e/internal/probe"
-    "github.com/GameplanePanel/gameplane/test/e2e/internal/minecraft-java/minecraftproto"
-)
-
 func main() {
-    flags := probe.ParseFlags()
-    probe.Main(flags, func(ctx context.Context) (probe.Depth, error) {
-        conn, err := net.DialContext(ctx, "tcp", flags.Addr)
-        if err != nil {
-            return probe.Query, err
-        }
-        defer conn.Close()
-        
-        // Measure depth via real protocol
-        depth, err := protocol.MeasureDepth(ctx, conn)
-        return depth, err
-    })
+    probecli.Main(30*time.Second, sourceproto.JoinProbe(sourceproto.GarrysMod))
 }
 ```
 
@@ -239,11 +212,11 @@ func main() {
 
 1. **Depth is a measured outcome, not a planning input.** The `ExpectDepth` in `GameProbe` is not a guess or a target — it is the *exact depth the real server reaches*, measured via a previous probe run against a known-good server. If a game's depth shifts (credential gate moves, protocol access lost), the test must fail to alert the maintainer that something changed.
 
-2. **Probe binaries import stdlib only.** The Dockerfile builds with `GOWORK=off` against `test/e2e/go.mod`. Any import of `k8s.io/*`, `github.com/GameplanePanel/gameplane/operator`, or external modules not in `test/e2e/go.mod` will compile fine locally and fail silently at docker-build time. Shared protocol families and the `probe` package itself live in `test/e2e/internal/` (OK); everything else must be stdlib.
+2. **Probe binaries import stdlib only.** The Dockerfile builds with `GOWORK=off` against `test/e2e/go.mod`. Any import of `k8s.io/*`, `github.com/GameplanePanel/gameplane/operator`, or external modules not in `test/e2e/go.mod` will compile fine locally and fail silently at docker-build time. Shared protocol families and the `probe` package itself live in `test/e2e/internal/` (OK); everything else must be stdlib or a library listed under Dependencies.
 
-3. **The probe is the single source of truth for join depth.** A game's `spec.md` documents the depth and cites the protocol reference (e.g., "Minecraft protocol § Login, § Encryption Request"). Tests read `ExpectDepth` from `spec.md`; `spec.md` is *not* a guess but a summary of what the probe actually measured against a reference server.
+3. **The probe is the single source of truth for join depth.** A game's `spec.md` documents the depth and cites the protocol reference (e.g., "Minecraft protocol § Login, § Encryption Request"). Each test sets `ExpectDepth` in code; `spec.md` is *not* a guess but a summary of what the probe actually measured against a reference server.
 
-4. **Exact-depth assertion prevents silent regressions.** If a `PARTIAL` game starts JOINED (e.g., the auth gate code path changed), `probe.Main` will exit 1 because `Joined != Partial`. If it drops to `QUERY`, that also exits 1. This is intentional: the test *must* fail so we notice.
+4. **Exact-depth assertion prevents silent regressions.** If a `PARTIAL` game starts JOINED (e.g., the auth gate code path changed), the probe exits 2 because `JOINED != PARTIAL`. If it drops to `QUERY`, that also exits 2. This is intentional: the test *must* fail so we notice.
 
 5. **Path A and Path B are independent.** Per-game `app.go` files share no code with `agent/internal/rcon/`, `api/internal/ws/`, or any Gameplane packages. This independence is the entire point — if a per-game client can reach a depth but the agent can't, that's a sign the agent's protocol layer is broken, not the game.
 
@@ -254,14 +227,15 @@ func main() {
 ## Dependencies
 
 **Internal to `test/e2e/internal/`:**
-- `probe` — shared harness and Depth type
-- `protocol/<family>/` — shared protocol implementations (Source A2S, Steam query, LiteNetLib, etc.)
+- `probe` — shared retry loop and Depth type
+- `protocol/joindepth`, `protocol/probecli`: verdict contract and command-line shell
+- `protocol/<family>/` — shared protocol implementations (`a2sproto`, `sourceproto`, `litenet`)
 
 **External:**
 - Stdlib only: `context`, `encoding/binary`, `fmt`, `io`, `log`, `net`, `os`, `strconv`, `strings`, `time`, and protocol-specific deps (e.g. `encoding/json` for Minecraft status).
 - Go 1.27+ (same as the main repo).
 
-No external modules in the probe image. If a game needs a special library, copy the implementation into `internal/protocol/<family>/` or `internal/<game>/`.
+The only third-party libraries are gophertunnel (`minecraft-bedrock`) and `klauspost/compress` with `protowire` (`vintage-story`). Otherwise, put an implementation in `internal/protocol/<family>/` or `internal/<game>/`.
 
 ## Security considerations
 
@@ -282,21 +256,21 @@ No external modules in the probe image. If a game needs a special library, copy 
 
 ### Per-game protocol packages
 
-Each `internal/protocol/<family>/` carries untagged unit tests that run on every `make test-go`:
-
-- **`TestMeasureDepth_<game>`** — exercises the protocol against pre-recorded server responses or a mock that simulates the exact packets a real server sends.
-- **`TestParsePackets`** — validates packet parsing on edge cases (truncated, malformed, out-of-order packets).
-- Protocol-family specs live in `internal/protocol/<family>/spec.md` and cite the external protocol reference (Minecraft protocol wiki, Source engine A2S docs, etc.).
+Each `internal/protocol/<family>/`, and most `internal/<game>/<name>proto/` packages, carry untagged unit tests. They run in the `go (test/e2e)` CI job and in `make test-go`. They parse recorded or mocked server packets, including truncated and malformed ones. The `a2sproto`, `sourceproto` and `litenet` families have a `spec.md` that cites the external protocol reference.
 
 ### E2E test registration
 
 Each game's e2e test (`TestGameServer_<Game>Bot_<Depth>`) is registered in `test/e2e/buckets.sh`:
 
-- **Fast set** (`bot-fast` bucket) — runs in the `e2e-game-bot` CI job on every PR (amd64 only):
+- **Fast set** (`bot-fast` bucket): the `e2e-game-bot` CI job (amd64 only) runs each selected test on its own runner when the changed paths select it. `buckets.sh list bot-fast` prints the tests. The protocol joins and queries are:
   - `TestGameServer_MinecraftJavaBot_Joined`
   - `TestGameServer_TerrariaBot_Joined`
   - `TestGameServer_FactorioBot_Joined`
+  - `TestGameServer_TModLoaderBot_Joined`
   - `TestGameServer_GarrysModBot_Joined`
+  - `TestGameServer_MinecraftBedrockBot_Joined`
+  - `TestGameServer_CoreKeeperBot_Query`
+  - `TestGameServer_VintageStoryBot_Joined`
   - `TestGameServer_ProjectZomboidBot_Joined` (runs the game's own test client, not a probe from this folder)
 
 - **Heavy set** (`bot-heavy` bucket) — **deliberately never runs in CI** — only on maintainer hand-run with `GAMEPLANE_E2E_GAMES=all`:
@@ -329,23 +303,27 @@ Path A exercises the module's control channel after Path B proves the server is 
 
 | Game | Control Channel | Path A Status | Notes |
 |---|---|---|---|
-| minecraft-java | RCON (protocol: source) | IMPLEMENTED | Runs the `broadcast` action with a unique per-run message, tails logs to confirm the message appears |
-| terraria | stdin/PTY (protocol: none, consoleMode: pty) | IMPLEMENTED | Runs the `broadcast` action with a unique per-run message, tails logs to confirm the message appears |
-| garrys-mod | none (protocol: none, no PTY) | SKIPPED | Template declares no control channel; no Path A test |
-| all others | — | NOT YET IMPLEMENTED | Path A will be implemented as games are added to the fast set |
+| minecraft-java | RCON | IMPLEMENTED | Runs `save-world` and checks the RCON reply |
+| terraria | stdin/PTY | IMPLEMENTED | Runs `broadcast` with a unique per-run message and reads it from the console |
+| minecraft-bedrock | stdin/PTY | IMPLEMENTED | Runs `broadcast` with a unique per-run message and reads it from the console |
+| vintage-story | RCON | IMPLEMENTED | `TestGameServer_VintageStory_RCON` runs `server-stats` and checks the reply |
+| conan-exiles, ark-survival-evolved | console (RCON command) | IMPLEMENTED (`bot-heavy`) | An administrator console command reads the player roster |
+| garrys-mod | none | SKIPPED | The test declares no control channel |
+| all others | none | NOT YET IMPLEMENTED | Some have separate RCON tests (`squad`, `team-fortress-2`) |
 
 ## Why fastGameSet is small
 
 Note: this section is about the design of `fastGameSet` in
 `gamebot_helpers_e2e_test.go` — the default game scope for a local
-`GAMEPLANE_E2E_GAME_BOT=1` run — 6 games: minecraft-java, terraria,
-garrys-mod, factorio, tmodloader and beammp. The CI `bot-fast` bucket (see
+`GAMEPLANE_E2E_GAME_BOT=1` run — 9 games: minecraft-java, terraria,
+garrys-mod, factorio, tmodloader, beammp, minecraft-bedrock, core-keeper and
+vintage-story. The CI `bot-fast` bucket (see
 `buckets.sh`) is a different set: it leaves out beammp, which is
 bucketed under `bot-heavy` instead of `bot-fast`, mainly to stay within
 the GitHub runner's CI disk budget (see `buckets.sh`'s `bot-heavy`
 comments) — not because they lack protocol variety.
 
-Four of `fastGameSet`'s six games cover the essential depth variety:
+Four of `fastGameSet`'s nine games cover the essential depth variety:
 
 - **minecraft-java (TCP, Java):** traditional login state machine, tests *JOINED* via Encryption Request rejection (offline-mode override) or Login Success.
 - **terraria (TCP, .NET):** different TCP framing (message length prefixes), tests *JOINED* via the initial handshake and player ID assignment.
@@ -362,40 +340,38 @@ Heavy games are not a testing gap — they are a provisioning constraint:
 - **Throughput:** Seven games (CS2, 7DTD, DayZ, ARK, Palworld, Valheim, Rust) run multi-GB SteamCMD or Proton downloads on first boot. CI runners (especially shared GitHub-hosted) have inconsistent upload/download throughput; a 20GB download can take 10+ minutes or fail partway.
 - **Duration:** Combining boot time (10–30 min per heavy game) and download throughput means a single CI job would timeout even if disk were not exhausted.
 
-**This is a standing decision, not temporary.** Heavy games' protocol packages and unit tests still ship and still run in `make test-go` on every PR — it is only the real-image boot that is maintainer-initiated. The command:
+**This is a standing decision, not temporary.** Heavy games' protocol packages and unit tests still ship and still run in the `go (test/e2e)` CI job — it is only the real-image boot that is maintainer-initiated. The command:
 
 ```bash
 GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 ```
 
-runs all 29 games with an implemented e2e bot test (`fastGameSet` plus `heavyGameSet` in `gamebot_helpers_e2e_test.go`) against a pre-existing cluster (e.g., the `kubelab` remote k3s). No CI job ever executes `bot-heavy` or sets `GAMEPLANE_E2E_GAMES` to `all` or `heavy`.
+runs all 34 games with an implemented e2e bot test (`fastGameSet` plus `heavyGameSet` in `gamebot_helpers_e2e_test.go`) against a pre-existing cluster (e.g., the `kubelab` remote k3s). No CI job ever executes `bot-heavy` or sets `GAMEPLANE_E2E_GAMES` to `all` or `heavy`.
 
 ## Shared protocol families
 
 Known families (each with its own `internal/protocol/<family>/` dir, spec, and unit tests):
 
-- **A2S / Source A2S query (`protocol/a2s`):** `A2S_GETCHALLENGE` + `A2S_INFO` connectionless query protocol, verified against Valve's specification. Used by cs2, garrys-mod, and others. Returns player count, server name, map, game version. Implementation is confirmed correct and determines QUERY depth.
-- **Source protocol (`protocol/source`):** Challenge and Connect handshake for login-phase connectivity. The challenge exchange (A2S_GETCHALLENGE → S2C_CHALLENGE) is CONFIRMED against a real Garry's Mod server (PR #197, 2026-07-24). The server's ability to parse C2S_CONNECT and reply with a structured rejection is CONFIRMED. The rejection-handling logic now correctly identifies response type 0x39 as a rejection. Packet layout remains unverified (server rejected before validating fields beyond the header). Protocol version is the measured next blocker. Currently used diagnostically for evidence; does not determine depth until the version constant is corrected and re-measured.
-- **Steam A2S (query-only):** Same as above; some servers support both query and a login state.
-- **LiteNetLib (Unity):** Connection-oriented UDP with per-message reliability flags, used by 7-days-to-die and possibly v-rising.
-- **Minecraft protocol:** Handshaking, Status (Server List Ping), Login states. Shared across Java and potential .NET Bedrock ports.
-- **Terraria protocol:** TCP message frames with length prefixes; per-player handshake and state.
+- **A2S query (`protocol/a2sproto`):** `A2S_INFO` and `A2S_PLAYER` with the challenge flow, per Valve's specification. Returns player count, server name, map, game version. Determines QUERY depth.
+- **Source engine (`protocol/sourceproto`):** `Join` logs in to Garry's Mod, Team Fortress 2 and Left 4 Dead 2 (JOINED). The older `Challenge` and `Connect` functions are used by the `cs2` and `squad` probes.
+- **LiteNetLib (`protocol/litenet`):** Connection-oriented UDP with per-message reliability flags, used by 7-days-to-die.
 
-Per-game `protocol/` dirs hold only game-specific deviations: Minecraft protocol version pinning (1.20.1, 1.21, etc.), Terraria mod-specific packet IDs, ARK's custom A2S extensions, etc.
+Protocols of one game live beside its probe, for example `minecraft-java/minecraftproto` and `terraria/terrariaproto`.
 
 ## References
 
 - **`specs/done_001-gameprotocol-e2e-coverage/contracts/probe-cli.md`** — authoritative probe CLI contract: flags, exit codes, VERDICT grammar, and `-expect-fail` semantics.
-- **`gameprobe_job.go`** — `RunGameProbe`, `ProbeResult`, `GameProbe` struct, and in-cluster Job harness. Also contains `runGameBotNegativeControl()` (the automatic negative control) and `verifyNegativeControlTransportFailure()` (validation).
+- **`gameprobe_job.go`** — `RunGameProbe`, `ProbeResult`, `GameProbe` struct, and in-cluster Job harness.
+- **`gamebot_helpers_e2e_test.go`**: `runGameBotTest`, including the automatic negative control.
 - **`internal/protocol/joindepth/depth.go`** — `JoinDepth` type, constants, and comparison methods.
 - **`internal/protocol/joindepth/verdict.go`** — `ProbeVerdict` struct, wire encoding (`Encode()`, `ParseVerdict()`), and exit code mapping (`ExitCodeFromVerdict()`).
 - **`probe/probe.go`** — `Depth`, `ParseFlags`, `Main`, `Retry` harness.
 - **`buckets.sh`** — e2e test bucketing, `bot-fast` / `bot-heavy` definitions, and `GAMEPLANE_E2E_GAME_BOT` / `GAMEPLANE_E2E_GAMES` gating.
-- **`.github/workflows/ci.yaml`** — `e2e-game-bot` job (amd64 only, 50-minute timeout, runs `bot-fast` bucket).
+- **`.github/workflows/ci.yaml`** — `e2e-game-bot` job (amd64 only, 60-minute timeout, one `bot-fast` test per runner).
 - **`Dockerfile`** — builds `gameplane-test/gameprobe` image, per-game probes, `GOWORK=off` constraint.
-- **`test/e2e/go.mod`** — minimal Go module for probe binaries (stdlib, probe package, protocol families).
+- **`test/e2e/go.mod`** — the Go module the probe binaries build in.
 - **`internal/<game>/spec.md`** — per-game depth measurement, protocol reference, how CI reaches the measured depth.
 - **Minecraft protocol reference:** https://wiki.vg/Protocol (authoritative source for packet IDs, Encryption Request, Login Success, etc.)
 - **Terraria protocol:** community reverse-engineering in `internal/terraria/spec.md` (Appendix: Wire Format section); no official spec.
-- **Source engine A2S:** https://developer.valvesoftware.com/wiki/Server_queries; used by garrys-mod and cs2.
-- **CLAUDE.md** — "Path A and Path B are independent" and "The operator is authoritative" principles.
+- **Source engine A2S:** https://developer.valvesoftware.com/wiki/Server_queries; used by cs2 and most of the query probes.
+- **CLAUDE.md** — the operator authority rule.

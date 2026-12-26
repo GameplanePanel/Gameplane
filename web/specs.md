@@ -96,76 +96,37 @@ The dashboard's visual surface composes its foundational atom components on `@he
 - **Sparkline** — mini inline chart for resource trends (CPU, memory)
 - **GameIcon** — cached game-specific icon with fallback
 
-Each atom composes HeroUI's headless react-aria-components (Adobe React Aria) and applies Gameplane's brand palette — orange accent, dark default mode, light mode supported — via HeroUI's semantic token layer. Token mapping from Gameplane brand values to HeroUI variables is documented in `specs/done_014-heroui-web-rebuild/contracts/theme-tokens.md` (FR-013).
+Each atom composes HeroUI's headless react-aria-components (Adobe React Aria) and applies Gameplane's brand palette — pink accent (orange in the Legacy preset), dark default mode, light mode supported — via HeroUI's semantic token layer. Token mapping from Gameplane brand values to HeroUI variables is documented in `specs/done_014-heroui-web-rebuild/contracts/theme-tokens.md` (FR-013).
 
-The multi-slice rebuild is complete: the previous Radix-based primitives that used to live in `web/src/components/ui/` have been deleted, and `web/src/components/hero/` was renamed to `web/src/components/ui/` to become the permanent HeroUI composition layer (OD-7, Settled 2026-09-03). **No screen imports `@radix-ui/*` or `class-variance-authority`** — this was enforced mechanically at review throughout the rebuild (FR-012) and is now enforced by their absence from `web/package.json`.
+Screens import HeroUI components from `@heroui/react` and atoms from `@/components/ui/`. No screen imports `@radix-ui/*` or `class-variance-authority`, and neither is in `web/package.json`.
 
-## T057 — Login Privacy Compliance (FR-005)
+## App shell, login and theming
 
-**Verdict: PASS.** The login page (`web/src/routes/Login.tsx`) and all pre-auth hero components comply with FR-005 (login privacy).
+### Shell components
 
-**Audit findings:**
-
-1. **Login.tsx pre-auth surface (lines 26–233):**
-   - ✅ No cluster name, version string, or hostname rendered
-   - ✅ No server count, deployment metrics, or internal status
-   - ✅ No user enumeration signals (error copy at line 94 is neutral: "Invalid credentials" or "Network error" only)
-   - ✅ Marketing panel (lines 196–231) contains static product copy only (no internal metrics)
-   - ✅ Explicit comment (lines 23–25) guards this rule at source
-
-2. **HeroUI components in pre-auth context:**
-   - Only `Input`, `Label`, `InputGroup` from `@heroui/react` are used before auth (lines 17–18)
-   - No other ui/* components are rendered pre-auth (AppLayout, Sidebar, TopBar, etc. all require `useMe()`, which 401-redirects unauthenticated users)
-   - All HeroUI imports follow FR-012 (from "@heroui/react" and "@/components/ui/" only; no @radix-ui or class-variance-authority leakage)
-
-3. **SSO button labels (SSOButtons, lines 249–267; MarketingRow, lines 269–278):**
-   - Provider display names come from the pre-auth `Auth.providers()` API response (`p.label`, line 262 in SSOButtons)
-   - Never issuer URLs or internal identifiers
-   - Compliant with the login-privacy rule
-
-**Conclusion:** No metrics, hostnames, versions, cluster names, or enumeration hints leak on the unauthenticated surface. Error copy is neutral and user-facing. The pre-auth privacy invariant (CLAUDE.md rule 3) is satisfied.
-
-## T058 — Slice 1: Shell + Login Architecture
-
-**Scope:** Slice 1 (tasks T040–T053, feature 014) rebuilt the authenticated shell (AppLayout, Sidebar, TopBar) and the login page on HeroUI, establishing the visual layer for all downstream screens. The old Radix-based primitives that used to live in `web/src/components/ui/` were fully removed once slices 2–5 migrated their respective screens (see T198, T201).
-
-### Components Added (T045–T052)
-
-**New composition root:**
+**Composition root:**
 - **`AppLayout.tsx` (T042)** — layout orchestrator: composes `AppShell` (layout), `Sidebar` (fixed or drawer variant), `TopBar` (breadcrumbs + search + notifications), and the authenticated page outlet. Owns identity loading, 401 redirects, permission-aware navigation and appearance integration. The ordinary shell has no global cluster selector; infrastructure navigation uses the registry's inventory capabilities.
 
-**New layout atoms (T045–T048, T050, T052):**
-- **`ui/AppShell.tsx` (T045)** — pure layout wrapper: renders sidebar fixed-width, topbar + main content in flex column. No mobile logic (owned by Sidebar's drawer variant).
-- **`ui/Sidebar.tsx` (T046, T052)** — left navigation: fixed variant (always visible on desktop) or drawer variant (mobile off-canvas). Renders nav groups + items, active route highlighting, appearance toggle footer, and user-info footer with logout. Permission gating is computed by AppLayout; Sidebar renders whatever nav items it receives.
-- **`ui/TopBar.tsx` (T047)** — horizontal header: hamburger (mobile), breadcrumb slot, cluster selector slot, global search slot, notifications slot, user menu (avatar + logout). All four slots are ReactNode — each slot component fetches its own data (no centralized fetching in TopBar).
-- **`ui/Breadcrumbs.tsx` (T048)** — route-hierarchy breadcrumbs: renders the tree path (gameplane / Servers / my-server) using `buildCrumbs` logic kept from the old AppLayout. Distinct from `ui/PageHeader.tsx`'s internal page-level breadcrumbs.
+**Layout atoms:**
+- **`ui/AppShell.tsx`** — pure layout wrapper: renders sidebar fixed-width, topbar + main content in flex column. No mobile logic (owned by Sidebar's drawer variant).
+- **`ui/Sidebar.tsx`** — left navigation: fixed variant (always visible on desktop) or drawer variant (mobile off-canvas). Renders nav groups + items, active route highlighting, appearance toggle footer, and user-info footer with logout. Permission gating is computed by AppLayout; Sidebar renders whatever nav items it receives.
+- **`ui/TopBar.tsx`** — horizontal header: hamburger (mobile), breadcrumb slot, cluster selector slot, global search slot, notifications slot, user menu (avatar + logout). All four slots are ReactNode — each slot component fetches its own data (no centralized fetching in TopBar). `AppLayout` passes no cluster selector. The user menu also links to Theme & Appearance and MCP tokens.
+- **`ui/Breadcrumbs.tsx`** — route-hierarchy breadcrumbs: renders the tree path (gameplane / Servers / my-server) from `buildCrumbs`. Distinct from `ui/PageHeader.tsx`'s internal page-level breadcrumbs.
 - **`ui/NotificationsPanel.tsx` (T049)** — bell icon + popover + SSE notification list: owns the `openEventStream` subscription and local state (same as today's `Notifications()` in AppLayout). Fetching moved into the component, not centralized in AppLayout. Each watch event schedules an invalidation of the queries that show its kind (`queryFilterForKind` in `lib/sse.ts`: the `["templates"]` prefix, or a predicate matching the `["fleet", <kind>, …]` lists, the per-server `["resource", …, "collection", <kind>]` lists and, for servers, the server-detail `["resource", …, "server"]` query), and events of the same kind within 500 ms (`INVALIDATE_COALESCE_MS`) share one invalidation. A MODIFIED event is ignored (no notice, no invalidation) when the object's `(metadata.generation, status.phase)` signature equals the last one seen for it, which filters out the agent's ~20 s status heartbeat patches; ADDED and DELETED are always shown, DELETED forgets the signature. If a fetch for that kind is already in flight when the timer fires, the invalidation waits for it to settle (re-checking every 500 ms) and then refetches. The in-flight read is never cancelled, which would starve it under a steady event stream, and its possibly pre-event result is never taken as current. Pending timers are cleared on unmount.
 - **`ui/GlobalSearch.tsx` (T050)** — search field + results popover: owns the `useQuery` call for servers list and client-side filter. Kept from today's AppLayout.
 - **`ui/AppearanceToggle.tsx` (T052)** — three-state appearance mode selector (light/dark/system): dispatches `onChange` to parent (AppLayout), which owns the `useTheme()` hook. Uses HeroUI `ToggleButtonGroup` or fallback three-button set.
 
-**Refactored on HeroUI:**
-- **`PageHeader.tsx` (T043)** — route-level page header: thin wrapper around `ui/PageHeader` (slice-0 atom), passing through `title/subtitle/actions/breadcrumbs` unchanged. Called by ~30+ route pages; no changes required in call sites.
-- **`ClusterSelector.tsx` (T044)** — HeroUI dropdown on the Cluster inventory page, with authorized registrations, phase colors and a **View all clusters** action. It changes the infrastructure selection without setting a default target for server operations.
-- **`Login.tsx` (T040)** — login form: refactored from raw DOM to HeroUI `TextField`/`Label`/`Input`/`InputGroup`, `Alert` for errors, `Button` for actions. Kept all state, error handling, SSO provider rendering, and marketing panel. Verified compliant with FR-005 (login privacy).
-- **`Dashboard.tsx` (T041)** — landing page: renders fleet server/player summaries and inventory statistics, with optional cluster filtering and partial-coverage indicators. Missing measurements remain unknown. Recent-activity rows for audit entries whose path ends in `/auth/login` read "<actor> signed in" for a 2xx status and "<actor> failed to sign in" otherwise.
+**Page-level components:**
+- **`PageHeader.tsx`** — route-level page header: thin wrapper around `ui/PageHeader`, passing through `title/subtitle/actions/breadcrumbs` unchanged. Used by route pages.
+- **`ClusterSelector.tsx`** — HeroUI dropdown used by `ModuleTarget` (Modules and Module sources), with authorized registrations, phase colors and a **View all clusters** action. It changes the infrastructure selection without setting a default target for server operations.
+- **`Login.tsx`** — login form on HeroUI `Label`/`Input`, `Alert` for errors and `Button` for actions, plus the SSO buttons, the language picker and a static marketing panel. SSO buttons show the provider's display name from the pre-auth `Auth.providers()` response, never an issuer URL. Follows the pre-auth privacy rule (see Security considerations).
+- **`Dashboard.tsx`** — landing page: renders fleet server/player summaries and inventory statistics, with optional cluster filtering and partial-coverage indicators. Missing measurements remain unknown. Recent-activity rows for audit entries whose path ends in `/auth/login` read "<actor> signed in" for a 2xx status and "<actor> failed to sign in" otherwise.
 
-### Design Import Rule (FR-012)
-
-Every file touched in slice 1 imports **only** from:
-- `@heroui/react` (HeroUI components)
-- `@/components/ui/` (Gameplane compositions over HeroUI)
-
-**Forbidden imports (removed from the dependency tree entirely):**
-- `@radix-ui/*` (raw Radix)
-- `class-variance-authority` (replaced by HeroUI's variant system)
-
-This rule was enforced by lint and review throughout the rebuild: any rebuilt file importing from forbidden sources failed CI. Both packages have since been removed from `web/package.json`.
-
-### Theme Integration & Boot Script (T053)
+### Theme Integration & Boot Script
 
 **Appearance selection:** Two mechanisms work together to avoid theme flicker on page load:
 
-1. **Boot script in `index.html`** (T053; extended by feature 016 — see "User Theme Customization" below):
+1. **Boot script in `index.html`** (see "User Theme Customization" below):
    - Runs as the first script in `<head>` (before any stylesheet)
    - Reads `localStorage.getItem("gameplane-theme-prefs")` first (feature 016 prefs cache, authoritative); the legacy `gameplane-theme` key (light/dark/system only) remains the fallback when the prefs cache is absent
    - Resolves system theme via `window.matchMedia("(prefers-color-scheme: dark)")`
@@ -173,7 +134,7 @@ This rule was enforced by lint and review throughout the rebuild: any rebuilt fi
    - Boot-time unauthenticated guard (FR-011): on `/login` and `/share/*` the cached prefs are never applied — those routes force pink/no-overlay chrome for their whole lifetime
    - Gracefully handles localStorage unavailability; keeps the dark default from markup
 
-2. **`AppearanceToggle.tsx` + `AppLayout.tsx` (T052):**
+2. **`AppearanceToggle.tsx` + `AppLayout.tsx`:**
    - AppLayout calls `useAppearance()` (custom hook) to get theme state and setter
    - Passes `theme` and `setTheme` as props to Sidebar
    - Sidebar renders `AppearanceToggle` with `value` and `onChange` callbacks
@@ -183,12 +144,12 @@ This rule was enforced by lint and review throughout the rebuild: any rebuilt fi
 
 **Shipped default:** `<html class="dark" data-theme="dark">` in markup (dark theme as the no-JavaScript fallback; overridden by boot script if a stored preference exists).
 
-### User Theme Customization (feature 016 — non-UI plumbing, landed 2026-09-21)
+### User Theme Customization (spec 016)
 
-Spec: `specs/done_016-user-theme-customization/`. Both the non-UI plumbing and the UI have landed: preset tokens, the extended boot script, preferences sync, the isolation/safe-mode guards, the Theme Settings page (`ThemeSettings.tsx`), `SafeModeBanner`, the keyboard shortcut (`AppLayout.tsx`), the login-page safe-mode link (`Login.tsx`), the custom-colors derivation utility (`deriveCustomThemeTokens` in `lib/theme-derivation.ts`), and the export/import utilities (`lib/theme-export.ts`). Design specs live in `specs/done_016-user-theme-customization/contracts/` (theme-ui.md, theme-tokens-v2.md, theme-export.md). The `ThemeExport` wire type is declared in `src/types.ts` and is consumed by the export/import utilities.
+Spec: `specs/done_016-user-theme-customization/`. It covers the preset tokens, the extended boot script, preferences sync, the isolation/safe-mode guards, the Theme Settings page (`ThemeSettings.tsx`), `SafeModeBanner`, the keyboard shortcut (`AppLayout.tsx`), the login-page safe-mode link (`Login.tsx`), the custom-colors derivation utility (`deriveCustomThemeTokens` in `lib/theme-derivation.ts`), and the export/import utilities (`lib/theme-export.ts`). Design specs live in `specs/done_016-user-theme-customization/contracts/` (theme-ui.md, theme-tokens-v2.md, theme-export.md). The `ThemeExport` wire type is declared in `src/types.ts` and is consumed by the export/import utilities.
 
 **Preset token system (`web/src/styles/globals.css`):**
-- The default (Pink) preset keeps the HeroUI semantic tokens from the slice-0 rebuild: `[data-theme]` / `.dark` / `.light` blocks define `--accent` (pink `#FF4FA3` dark / `#DB2777` light), surfaces, borders, fields, focus, link, etc.
+- The default (Pink) preset keeps the HeroUI semantic tokens: `[data-theme]` / `.dark` / `.light` blocks define `--accent` (pink `#FF4FA3` dark / `#DB2777` light), surfaces, borders, fields, focus, link, etc.
 - The **Legacy preset** adds `data-theme-preset="legacy"` blocks (dark + light) that rebind the same HeroUI semantic variables to the historical Gameplane orange palette — dark accent `oklch(69.11% 0.1944 44.01)` (#F97316), light accent `oklch(62.0% 0.20 40.0)` (#EA580C), dark ground `#0F0F0F`, card `#1C1C1C`, border `#292929`. Only CSS variables rebind, so every screen adapts with zero component changes (research.md R-02)
 - The old `--gp-*` HSL triplets are retained alongside (renamed to avoid HeroUI token collisions) for legacy consumers
 - The active preset is selected by the `data-theme-preset` attribute on `<html>` ("pink" default | "legacy")
@@ -206,7 +167,7 @@ Spec: `specs/done_016-user-theme-customization/`. Both the non-UI plumbing and t
 
 **`useThemePreferences` (`web/src/lib/useThemePreferences.ts`) — AppLayout-owned preferences pipeline:**
 - Reconciles the backend `preferences` from `GET /users/me` over the localStorage cache: backend wins on drift (e.g. a change made on another device), rewriting the cache and re-applying the DOM
-- `updatePreferences(patch)`: optimistic DOM + cache first, then `PUT /users/me/preferences` via `Users.updatePreferences`; on failure the previous state is restored and the error is reported via the `onError` callback **and** a `gameplane-theme-error` window `CustomEvent` (no toast UI yet — the banner/modal are deferred)
+- `updatePreferences(patch)`: optimistic DOM + cache first, then `PUT /users/me/preferences` via `Users.updatePreferences`; on failure the previous state is restored and the error is reported via the `onError` callback **and** a `gameplane-theme-error` window `CustomEvent` (there is no toast layer; Theme settings shows the error inline)
 - Offline resilience: a connectivity failure (non-`APIError`, or `navigator.onLine === false`) queues the PUT and replays it when the browser fires `online`; the server response then re-reconciles cache and DOM
 - PUT body follows FR-012 retention: optional custom fields are omitted when unset — never sent as explicit nulls
 - Keeps `data-theme-preset` / `data-theme-type` / `data-custom-css` and the `#gameplane-custom-css` overlay in sync on every change ((re)append keeps the overlay last in `<head>`), and re-resolves the base theme when the OS preference flips while in "system" mode (matchMedia subscription)
@@ -234,31 +195,7 @@ Spec: `specs/043-theme-marketplace/`; API contract `contracts/themes-api.md`. Cl
 
 **Safe mode and unauthenticated views:** safe mode (`?safe-mode=1`, or the `gameplane-safe-mode` session flag) suspends the installed theme as well as the overlay and renders Modern Pink, so Settings → Theme stays reachable. Entering safe mode ends any active preview, re-applies the saved preferences and unmounts the overlay; stored preferences, the stored stylesheet and localStorage are kept. When the keyboard shortcut cannot write the session flag, safe mode is kept in memory for the page load (`markSafeModeActiveInMemory`). `enforceUnauthenticatedTheme()` also strips `#gameplane-installed-theme-css` on `/login` and `/share/*`. The spec 016 export records an installed theme as `{source, name, version}` only; importing it where that theme is not installed falls back to Modern Pink with a notice (`lib/theme-export.ts`).
 
-### Test Count Rule (FR-010)
-
-Each rewritten test file must maintain or exceed the original test count:
-- `Login.test.tsx`: ✅ ported all cases (new file)
-- `AppLayout.test.tsx`: ✅ 29 tests (old file had 28), porting every case including permission gating for nav items and 401-redirect behavior
-
-Selectors updated to query by role (`getByRole("textbox", { name: /username/i })`, `getByRole("button", { name: /sign in/i })`, `getByRole("alert")`) since HeroUI markup changes internal DOM structure. No `data-testid` added unless HeroUI components genuinely lack accessible role/name.
-
-### Playwright Specs TypeScript Check
-
-**Status:** Clean — `npx tsc --noEmit` passes with no errors across all Playwright specs (`e2e/specs/*.spec.ts`, `e2e/globalSetup.ts`, `e2e/globalTeardown.ts`, `e2e/pages/*.ts`).
-
-### Legacy Primitives (Removed)
-
-The old Radix-based `ui/` components that shipped before this rebuild — `button.tsx`, `card.tsx`, `input.tsx`, `dialog.tsx`, `select.tsx`, `tabs.tsx`, and ~30 others (full list in T198) — were deleted once slices 2–5 finished migrating every screen that used them (Servers, ServerDetail, Modules, Cluster, Users, AdminSettings, AuditLog, AdminLogs, Backups). No screen ever mixed the HeroUI and legacy Radix families at the same time (enforced by import rule FR-012 during the migration).
-
-### Deviation Notes
-
-1. **AppearanceToggle three-state vs. binary Switch (OD-7, decision #5):** Task T052 text suggests "using HeroUI Switch", but the contract specifies a three-state control (light/dark/system). Implementation uses HeroUI `ToggleButtonGroup` if available; if not, falls back to three `Button` elements with `isSelected` state. Binary `Switch` would discard the system-preference state — flagged as a deviation in the PR if justification is needed.
-
-2. **Dashboard.tsx narrowed scope (decision #6):** Task T041's literal wording ("displaying app-loading state and empty dashboard frame") narrows this slice's work to loading + empty states only. Full stat/table dashboard content is deferred; a `// TODO(slice-2+)` comment marks where it would be added. Flagged in PR description since this is a visible reduction from today's 470-line Dashboard.tsx.
-
-## T066–T088 — Slice 2a: Servers List and ServerDetail Screens
-
-**Scope:** Slice 2a (tasks T066–T088, `specs/done_014-heroui-web-rebuild/tasks.md`) rebuilds two core screens — the Servers list page and the ServerDetail (full server view with tabbed interface) — on HeroUI components. This is the primary user-facing surface after login, showing all game server instances and their live status. The slice composes existing ui/ atoms from slice 0 with new HeroUI form/table/dialog components.
+## Servers list and server detail
 
 ### Screens and Routes
 
@@ -277,44 +214,19 @@ The old Radix-based `ui/` components that shipped before this rebuild — `butto
    - Phase chip from ui/PhaseChip; game icon from ui/GameIcon
    - Lifecycle action buttons (start/stop/restart) gated by phase state
 
-### Design-Imported Compositions
-
-**Slice 2a uses the following ui/ atom compositions from slice 0** (line numbers below are the `import` line in each file, verified by grep against the current tree):
-
-- **StatCard** — metric display (players online, server uptime, resource usage gauges) in Servers list summary and Overview tab (`web/src/routes/tabs/Overview.tsx` line 7, `web/src/routes/Servers.tsx` line 23)
-- **PhaseChip** — server phase badge (Running/Stopped/Pending/Failed) in Servers list rows and ServerDetail header (`web/src/routes/Servers.tsx` line 24, `web/src/routes/ServerDetail.tsx` line 16)
-- **FilterPopover** — filter controls in Servers list (phase, template, namespace) (`web/src/routes/Servers.tsx` line 25)
-- **GameIcon** — cached game-specific icon in Servers list rows and ServerDetail header (`web/src/routes/Servers.tsx` line 26, `web/src/routes/ServerDetail.tsx` line 17)
-- **DropdownMenu** (`DropdownMenu`, `DropdownMenuContent`, `DropdownMenuItem`, `DropdownMenuSeparator`, `DropdownMenuTrigger`) — context menu (clone/transfer/wipe/delete) via ServerActionsMenu (`web/src/components/server/ServerActionsMenu.tsx` lines 12–17)
-- **ConfirmDialog** — used in **DeleteServerDialog.tsx** (`web/src/components/server/DeleteServerDialog.tsx` line 2) and the file-delete confirmation in Files (`web/src/routes/tabs/Files.tsx` line 35). CloneServerDialog, TransferServerDialog and WipeServerDialog do **not** use ui/ConfirmDialog — they build their own dialogs directly from HeroUI `Modal`/`AlertDialog` primitives (see Server Component Helpers below).
-- **ErrorBanner** — form/request error display in Files and Players tabs (`web/src/routes/tabs/Files.tsx` line 36, `web/src/routes/tabs/Players.tsx` line 16)
-- **ErrorCard** — error state display in Console tab ("No console available") (`web/src/routes/tabs/Console.tsx` line 5)
-- **LoadingCard** — skeleton placeholder in Console tab while data loads (`web/src/routes/tabs/Console.tsx` line 4)
-- **Sparkline** — mini inline CPU/memory/disk charts in Overview tab (`web/src/routes/tabs/Overview.tsx` line 8)
-
-**HeroUI Components imported directly** (component-name lists below are taken verbatim from each file's `@heroui/react` import, not restated from memory):
-
-- **Button** — from `@heroui/react`, imported in Servers.tsx (line 22), ServerDetail.tsx (line 4), Events.tsx (line 3), Logs.tsx (line 4), Players.tsx (line 14), ServerActionsMenu.tsx (line 9), and the dialog/card files below
-- **Card, CardHeader, CardTitle, CardContent, CardFooter, Alert** — from `@heroui/react`, imported together in Overview tab (`web/src/routes/tabs/Overview.tsx` line 6)
-- **Input** — from `@heroui/react` (search box in Servers list, player filter in Players tab, file/folder name fields in Files) (`web/src/routes/Servers.tsx` line 22, `web/src/routes/tabs/Players.tsx` line 14, `web/src/routes/tabs/Logs.tsx` line 4, `web/src/routes/tabs/Files.tsx` line 17)
-- **Chip, Tabs, Tab, Table** — from `@heroui/react` (`web/src/routes/Servers.tsx` line 22: `Button, Card, Input, Chip, Tabs, Tab, Table`; `web/src/routes/ServerDetail.tsx` line 4: `Button, Tabs, Tab`)
-- **Modal, ModalBackdrop, ModalContainer, ModalDialog, ModalHeader, ModalBody, ModalFooter** — from `@heroui/react` (file create/folder dialogs in Files tab, `web/src/routes/tabs/Files.tsx` lines 9–19; also used, with `ModalHeading`/`Label`/`Description`/`FieldError` added, in `CloneServerDialog.tsx` lines 4–17, `TransferServerDialog.tsx` lines 3–16 with `ListBox`/`ListBoxItem`/`Popover`/`PopoverTrigger`/`PopoverContent` instead of form fields, and `ServerActionsCard.tsx` lines 20–39)
-- **AlertDialog, AlertDialogBackdrop, AlertDialogContainer, AlertDialogDialog, AlertDialogHeader, AlertDialogHeading, AlertDialogBody, AlertDialogFooter, AlertDialogIcon, Checkbox** — from `@heroui/react` (`WipeServerDialog.tsx` lines 3–14)
-- **Alert** — from `@heroui/react`, also imported in `ServerSleepCard.tsx` (line 2) for the idle-state summary
-
-### Tab Components (Slice 2a)
+### Tab Components
 
 Six of the nine ServerDetail tabs are rebuilt in this slice:
 
-1. **Overview** (`web/src/routes/tabs/Overview.tsx`, 439 lines)
-   - Composes `ServerStatusCard`, `ServerSleepCard`, `ServerActionsCard`, `EventList` (imports at lines 9–12) for status, sleep state, lifecycle actions, and recent pod events
-   - Live metrics: CPU %, memory %, disk % via StatCard + Sparkline (`Sparkline` used at line 332)
-   - Uses HeroUI Card/CardHeader/CardTitle/CardContent/CardFooter/Alert (line 6); ui/ StatCard, Sparkline (lines 7–8)
+1. **Overview** (`web/src/routes/tabs/Overview.tsx`)
+   - Composes `ServerStatusCard`, `ServerSleepCard`, `ServerActionsCard`, `EventList` for status, sleep state, lifecycle actions, and recent pod events
+   - Live metrics: CPU %, memory %, disk % with Sparkline
+   - Uses HeroUI Card/CardHeader/CardContent/Alert; ui/ Sparkline
 
 2. **Events** (`web/src/routes/tabs/Events.tsx`, 97 lines)
    - Kubernetes events (image pull, scheduling, crash-loops, agent startup) rendered via `EventList` (`web/src/components/server/EventList.tsx`, imported line 6)
    - Filter state (all/info/warnings) via HeroUI Button
-   - Uses HeroUI Button, Card (line 3)
+   - Uses HeroUI Button, Card
 
 3. **Console** (`web/src/routes/tabs/Console.tsx`, 176 lines)
    - Interactive RCON/PTY terminal (xterm.js, lazy-loaded, NOT rebuilt — uses existing engine)
@@ -380,36 +292,16 @@ Console input/output and Logs streaming use existing bidirectional WebSocket (co
 - **PortOverridesEditor.tsx** (82 lines) — Port configuration helper; HeroUI Input/Button (line 1) (Settings tab, deferred)
 - **ConfigFields.tsx** — `ConfigFieldInput`/`ConfigFields`: schema-driven config field renderer shared by the Create wizard (variant `wizard`, stacked) and Settings > Game configuration (variant `settings`: label-left rows, required marker, write-only passwords with Remove/Undo via `removing`/`onRemove`/`onUndo`, file note, inline errors); native selects for enum and bool, text input with numeric keyboard for int
 
-### Design Import Rule (FR-012)
+### File uploads
 
-Every file in slice 2a follows the import rule:
+The Files tab uploads through `routes/tabs/UploadTray.tsx` (the tray) and `uploadQueue.ts` (statuses and error mapping). `Files.uploadStream` sends each file as one raw `PUT /servers/{name}/files/stream` with `XMLHttpRequest`, because `fetch` cannot report upload progress.
 
-- ✅ Imports **only** from `@heroui/react` and `@/components/ui/` (no `@radix-ui/*`, no `class-variance-authority`)
-- ✅ No mixed families within a single file
-- ✅ Verified by grep: `grep -rE '@radix-ui|class-variance-authority' web/src/routes/{Servers,ServerDetail}.tsx web/src/routes/tabs/{Overview,Events,Console,Logs,Files,Players}.tsx web/src/components/server/ 2>/dev/null` returns **zero results**
+- Files upload one at a time into the folder that was open when they were picked. The Upload button is disabled while an upload runs, without control access, and while the files pod is starting.
+- The tray sits at the bottom right. Each row shows Waiting, bytes sent with a percentage, Done, Cancelled, or "Failed at N%" with the reason: connection lost, larger than the upload limit (413, with the limit when the API names it), not enough free space (507), or the API's own message.
+- **Cancel** stops one file and **Cancel all** stops the batch. The server removes the part written so far and the old file stays, unless the upload had already finished on the server; the row then still shows Cancelled although the file was replaced. **Retry** sends a failed file again from the start.
+- When the batch ends, finished and cancelled rows go and failed rows stay. Leaving the tab cancels a running upload.
 
-**Mechanics:** Lint and review enforce the rule; any rebuilt file importing from forbidden sources fails CI.
-
-### Test Count Rule (FR-010)
-
-Each rewritten test file maintains or exceeds the original test count:
-
-- `Servers.test.tsx`: ported filter state, search, lifecycle action, and phase-counting cases
-- `ServerDetail.test.tsx`: ported tab switching and lifecycle action cases
-- `Overview.test.tsx`: ported metric display and event summary cases
-- `Events.test.tsx`: ported event filter and list cases
-- `Console.test.tsx`: ported loading/error state cases
-- `Logs.test.tsx`: ported log filtering and line rendering cases
-- `Players.test.tsx`: ported player action and list cases
-- `Files.test.tsx`: ported file browser and editor dialog cases
-
-Selectors updated to query by role (`getByRole("button", { name: /clone/i })`, `getByRole("table")`, `getByRole("tablist")`) since HeroUI markup changes internal DOM structure. No `data-testid` added unless HeroUI components genuinely lack accessible role/name.
-
-### Deviation Notes
-
-CloneServerDialog, TransferServerDialog and WipeServerDialog do not route through ui/ConfirmDialog the way DeleteServerDialog and the Files delete confirmation do — each builds its own dialog directly from HeroUI `Modal`/`AlertDialog` primitives, since their forms need bespoke fields (name/description/template picker, destination picker, wipe checkbox) that ui/ConfirmDialog's fixed layout does not support. This is a real, verified divergence from the atom-reuse framing above, not a workaround pending cleanup — no forbidden-import (`@radix-ui`, `class-variance-authority`) is involved, per the Design Import Rule grep above.
-
-## T097–T120 — Slice 2b: Mods, Modpacks, Backups Tab, and Settings
+## Mods, Modpacks, Backups and Settings tabs
 
 **Scope:** Slice 2b (tasks T097–T120, `specs/done_014-heroui-web-rebuild/tasks.md`) completes ServerDetail by rebuilding four tabbed interfaces — Mods (installed mod browsing and installation), Modpacks (modpack selection), Backups (per-server backup listing and restore), and Settings (11 sub-sections for server configuration). All nine tabs in ServerDetail are now HeroUI-based; legacy primitives are fully purged from the authenticated shell and server management surfaces.
 
@@ -451,7 +343,7 @@ Status: the API and CRD side has landed, and the first web surfaces exist: `web/
 - **Surfaces (planned):** registry switch (Modrinth, CurseForge, FTB; CurseForge hidden when `modpacksBlockedReason` is set); version picker for the server's Minecraft version and loader with newest preselected and release/beta badges; confirmation dialog with "Back up first" and a downgrade warning; Active modpack card (title, registry, version or "Not pinned", phase, Change version, Remove, "Retry remove" after a failed removal backup); missing-files notice with links and the `downloads/` upload instructions, or a start-the-server note when `missingFilesUnknown`; admin Mod registries "Share the CurseForge key with game servers" switch, disabled with a reason when only the startup flag supplies the key.
 - Mods tab hides providers with `modsBrowse=false`. The Modpacks tab (`Modpacks.tsx`) already uses the active card, version picker, confirmation dialog and missing-files notice.
 
-### Settings Sub-Sections (T101–T111)
+### Settings Sub-Sections
 
 All 11 sections render form controls from HeroUI (TextField, Select, Slider, Switch, Checkbox) with independent state management:
 
@@ -467,34 +359,12 @@ All 11 sections render form controls from HeroUI (TextField, Select, Slider, Swi
 10. **RBAC & access** (`web/src/routes/tabs/settings/Access.tsx`) — Per-role read/exec/admin permissions toggle matrix via HeroUI Switch grid
 11. **Danger zone** (`web/src/routes/tabs/settings/Danger.tsx`) — Destructive action buttons (Delete server, Wipe world, Transfer ownership to another user) wired to confirmation dialogs via HeroUI Button (danger variant) + ui/ ConfirmDialog
 
-### New Components (T112–T115)
-
-- **CaptureWidget.tsx** (T112) — Status display for active network packet capture; download + stop buttons via HeroUI Button; capture warning banner via ui/ component
-- **registry-browser.tsx** (T113) — Shared mod registry browser (Mods + Modpacks tabs); search, category filter, mod list via HeroUI Table/SearchField/Chip; provider logo display
-- **modules/InstallDialog.tsx** (T114) — Modal dialog for installing a module (name field pre-filled, version selector) via HeroUI Modal/TextField/Select/Button
-- **modules/UploadModuleDialog.tsx** (T115) — Modal dialog for uploading custom module (file input, version field) via HeroUI Modal/Input/TextField/Button
-
-### HeroUI Components Imported
-
-All rebuilt Slice 2b files import **only** from `@heroui/react` and `@/components/ui/`:
-
-- **Table** — Mods/Modpacks/Backups/Settings tabs (Networking, EnvVars, etc.) use HeroUI Table + Table.Header/Table.Column/Table.Body/Table.Row/Table.Cell (no `align`, `classNames`, `emptyContent`, `isLoading` props per HeroUI v3)
-- **Modal, ModalBackdrop, ModalContainer, ModalDialog, ModalHeader, ModalBody, ModalFooter** — Module dialogs (install/upload), restore/delete confirmations
-- **TextField, Input, Select, Checkbox, Switch, Slider, NumberField** — Settings form controls (no `onValueChange`, no `defaultValue` on Select; use `value`/`onChange`)
-- **Button** — Lifecycle actions (install, upgrade, uninstall, delete, wipe, transfer), navigation (next/previous in Backups detail)
-- **Tabs, Tab, TabList** — Settings sub-section navigation
-- **Dropdown, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSection, DropdownDivider** — Per-mod actions (upgrade, reinstall, uninstall)
-- **Popover, PopoverTrigger, PopoverContent** — Restore destination picker (if needed), filter popovers
-- **Drawer** — Backup detail drawer (if HeroUI Drawer is preferred; fallback to Modal anchored left)
-- **SearchField** — Registry browser search (Mods/Modpacks)
-- **Chip** — Phase badges (Backups), category tags (Modpacks)
-
 ### Registry Browser and Capture Widget
 
-**registry-browser.tsx** (T113) is a shared composition used by both Mods and Modpacks tabs:
-- Fetches mod list from configured registries (CurseForge, Modrinth, GitHub, custom)
-- Renders search field + category filter (both HeroUI) + paginated result table (HeroUI Table)
-- Displays mod name, version, downloads, authors, description; mod icon and provider logo
+**registry-browser.tsx** is a shared composition used by both Mods and Modpacks tabs:
+- Fetches mod list from configured registries (Modrinth, CurseForge, GitHub Releases and the others in `PROVIDER_LABELS`)
+- Renders search field, sort control, category chips and a grid of results with **Load more**
+- Each result card is drawn by the parent tab
 - Handles selection and passes back to parent tab (via callback or state mutation)
 
 **CaptureWidget.tsx** (T112) is a per-server status indicator:
@@ -513,14 +383,7 @@ Each Settings sub-section independently owns its form state (no shared parent pr
 - Discard button resets form to the last-fetched state
 - Navigation away without save prompts user (e.g., "You have unsaved changes")
 
-### Design Import Rule (FR-012)
-
-Every file in slice 2b imports **only** from `@heroui/react` and `@/components/ui/` (no `@radix-ui/*`, no `class-variance-authority`):
-
-- ✅ Verified by `grep -rl -e '@radix-ui' -e 'class-variance-authority' web/src/routes/tabs/{Mods,Modpacks,Backups,Settings}.tsx web/src/routes/tabs/settings/ web/src/components/{CaptureWidget,registry-browser}.tsx web/src/components/modules/{InstallDialog,UploadModuleDialog}.tsx 2>/dev/null` must return **zero results** (task T120)
-## T119–T137 — Slice 3: Create Server Wizard, Modules Catalog, and Backups Management
-
-**Scope:** Slice 3 (tasks T119–T137, `specs/done_014-heroui-web-rebuild/tasks.md`) rebuilds three onboarding and operational management surfaces on HeroUI components: the multi-step Create Server wizard (Steps 1–5), the Modules library catalog, and the Backups management interface (index, schedules, restores). This slice completes the foundational surfaces for server creation and backup operations, applying the same HeroUI component family and theme tokens established in slices 0–2a.
+## Create Server wizard, Modules catalog and Backups page
 
 ### Screens and Routes
 
@@ -547,28 +410,14 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
    - **Backups tab:** List all Backup CRs (manual + scheduled); filter by server/status; view backup metadata (size, created/expires); select row to open detail drawer, or restore — no inline delete action on the row
    - **Schedules tab:** List BackupSchedule CRs; create (per-server, no edit mode) and suspend/delete schedules; plain cron-expression input (no daily/weekly template pickers); retention policy form
    - **Restores tab:** List Restore operations in progress and completed; view status, source backup, destination server; no row actions (no view-details drawer, no cancel-restore)
-   - BackupDetailDrawer (slide-out panel) for full backup metadata, file size, retention expiry
+   - BackupDetailDrawer (slide-out panel) for backup status, volume coverage, snapshot ID, size and times
    - RestoreDialog (modal) for restore workflow (pick source backup, destination server, confirm)
    - ScheduleForm (inline, non-modal form) for creating a schedule with cron input and retention-window controls — no edit mode
 
-### Design-Imported Compositions
+### HeroUI components in these pages
 
-**Slice 3 uses the following ui/ atom compositions from slice 0:**
+Every component comes straight from `@heroui/react`; see each file's import.
 
-- **PhaseChip** — backup/restore phase badge (Completed/Failed/Pending) in Backups and Restores tables (`web/src/components/backups/BackupRow.tsx`, `web/src/routes/Backups.tsx`)
-- **BackupFilters** — search box + server/phase filters with a trailing "N of M" count, used by the Backups and Restores tabs (`web/src/components/backups/BackupFilters.tsx`, `web/src/routes/Backups.tsx`); `web/src/routes/Backups.tsx` does not use `StatCard` or `FilterPopover` (both exist elsewhere in `web/src` — `StatCard` in Dashboard.tsx/Servers.tsx/Players.tsx/tabs/Backups.tsx, `FilterPopover` in Servers.tsx — but neither is imported by the Backups management route)
-- **ErrorBanner** — error display in backup/schedule operations (`web/src/components/backups/ErrorBanner.tsx` line 1)
-- **ErrorCard** — error state display when backup operations fail (`web/src/components/backups/` components, used at error boundaries)
-
-**HeroUI Components imported directly** (component-name lists from `@heroui/react` import statements in each file):
-
-- **Button** — from `@heroui/react`, imported in CreateServer.tsx (line 22), Modules.tsx (line 8), Backups.tsx (line 15), ModuleCard.tsx, InstallDialog.tsx, SourceDialog.tsx, UploadModuleDialog.tsx, RestoreDialog.tsx, ScheduleForm.tsx, BackupDetailDrawer.tsx
-- **Input, Label, Description** — from `@heroui/react`, text/number fields in Create Server steps 1–5 and schedule/backup forms; label + description pattern for field validation and helper text
-- **Select, ListBox, ListBoxItem** — from `@heroui/react`, version picker (Step 2), game selector (Step 1), namespace/server picker in Backups restore workflow, template selector in Modules install
-- **Modal, ModalBackdrop, ModalContainer, ModalDialog, ModalHeader, ModalBody, ModalFooter, Tabs, Tab** — from `@heroui/react`, step progression UI in Create Server (using Tabs for step navigation; alternative: linear stepper), module install/upload dialogs (InstallDialog.tsx, UploadModuleDialog.tsx, SourceDialog.tsx), restore dialog (RestoreDialog.tsx), schedule form (ScheduleForm.tsx)
-- **Card, CardHeader, CardTitle, CardContent, CardFooter** — from `@heroui/react`, module cards (ModuleCard.tsx), backup detail drawer (BackupDetailDrawer.tsx), server summary cards in Create Server Step 5
-- **Checkbox, Radio** — from `@heroui/react`, configuration options in Step 3 (difficulty, world mode as checkboxes), retention policy toggles in ScheduleForm
-- **Chip** — from `@heroui/react`, status badges (backup phase, restore status), module version/provider tags in Modules catalog
 - **Table** — from `@heroui/react`, backup index table (Backups.tsx), schedules list (ScheduleForm.tsx scope), restores table in Backups tab 3
 - **Slider, NumberField, Switch** — from `@heroui/react`, resource/slot range inputs in Step 3 (CPU, memory, player slots), retention window/duration inputs in ScheduleForm, tunnel toggle in Step 4
 - **Popover, PopoverTrigger, PopoverContent** — from `@heroui/react`, underlying the `FilterPopover` composition, which is used only in `web/src/routes/Servers.tsx` (not in the top-level `Backups.tsx` route, which uses `BackupFilters` instead), module source selector in Modules
@@ -589,7 +438,7 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
 
 **Step 3 — Configuration:**
 - Dynamic form fields rendered from template's `spec.configSchema` (slots, difficulty, world size, etc.)
-- Input types: Text, Number, Select (enum), Checkbox (boolean), Slider (range)
+- Input types: text (numeric keyboard for int) and native selects for enum and bool
 - Each field carries its schema-declared label and description (helper text)
 - Client-side validation against declared constraints (min/max, enum values, string patterns)
 - CPU and memory (`ResourceInput`, defaults 2 cores / 4Gi, capped at the largest node's capacity when node data is available) are written as both requests and limits (Guaranteed QoS). The "Reserve less than the limit" switch (Burstable QoS) adds "Reserved CPU" / "Reserved memory" fields, which become the requests, from 0 (reserve nothing) up to the limit; turning the switch on starts them at the limits, and lowering a limit below its reservation lowers the reservation with it
@@ -663,10 +512,9 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
 - Empty state when no restores
 
 **BackupDetailDrawer.tsx:**
-- Slide-out right panel (modal positioned right-side or Drawer component)
-- Shows backup metadata: ID, server, size (human-readable), created/expires timestamps
+- Slide-out right panel (HeroUI `Drawer`)
+- Shows phase, server, achieved consistency, snapshot ID, size, and start and completion times
 - Shows recorded capture coverage with archive roots and saved recovery prerequisites. Coverage guidance states that primary-only backups exclude extra data volumes and separate mod claims, and that rebuildable volumes are excluded.
-- Retention expiry badge (green/yellow/red based on days remaining)
 - Associated backup file listing (if applicable)
 - Footer Download (spec 041), when the page passes `onDownload` and the user has `backups:read`: a finished restic backup with a snapshot ID gets an outline Download button between Delete and Restore; a volume-snapshot backup gets the note "Snapshot backups stay inside the storage system." instead; other backups get neither. Download closes the drawer and opens `BackupDownloadDialog` for that backup, keeping its cluster and namespace on the Backups page and on a server's Backups tab.
 - Close button or swipe-to-close
@@ -693,69 +541,30 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
 - **ScheduleForm.tsx** (222 lines) — Inline (non-modal) form for creating a schedule (cron expression, retention) — no edit mode
 - **RetentionFields.tsx** (107 lines) — Sub-component with a numeric count input per retention bucket (keep last/hourly/daily/weekly/monthly/yearly)
 - **ErrorBanner.tsx** (15 lines) — Error display for backup/schedule operations
+- **BackupDownloadDialog.tsx**, **DownloadAction.tsx** and **DownloadStartedNote.tsx**: backup download (below)
+- **UploadBackupDialog.tsx**: restores a server from an uploaded archive (server Backups tab)
+
+### Backup download (spec 041)
+
+`BackupDownloadDialog` opens from the row Download button or the detail drawer, on the Backups page and on a server's Backups tab. It needs `backups:read`. Only a Succeeded restic backup with a snapshot ID can be downloaded; a volume-snapshot row shows a dash with the note that it stays inside the storage system.
+
+- The user picks `.tar.gz` (default, keeps file permissions) or `.zip` (opens everywhere, permissions reset on restore). The dialog shows the estimated size and warns that the archive holds every server file, including configs that may contain passwords.
+- Download follows a plain link to `GET /backups/{name}:download?format=<format>` (`backupDownloadURL` in `lib/api.ts`), so the browser saves the archive and the page never holds it in memory.
+- The dialog then closes and "Download started." shows above the table for 30 seconds. The page cannot see a failed download; the browser's download list shows the reason.
 
 ### Modules-Related Components (`web/src/components/modules/`)
 
-- **ModuleCard.tsx** (332 lines) — Card displaying module metadata, install/manage actions
-- **InstallDialog.tsx** (201 lines) — Modal for module installation (source, destination, version selection)
-- **UploadModuleDialog.tsx** (186 lines) — Modal for bulk module file upload
-- **SourceDialog.tsx** (573 lines) — Modal for ModuleSource creation/edit (git URL, HTTP, local)
-- **ModuleSourcesPanel.tsx** (241 lines) — Panel for managing module sources (CRUD operations)
+- **ModuleCard.tsx** — Card displaying module metadata, install/manage actions
+- **InstallDialog.tsx** — Modal for module installation (source, destination, version selection)
+- **UploadModuleDialog.tsx** — Modal for uploading a module bundle
+- **SourceDialog.tsx** — Modal for ModuleSource creation/edit (git URL, HTTP, local)
+- **ModuleSourcesPanel.tsx** — Panel for managing module sources (CRUD operations)
 
-### Design Import Rule (FR-012)
+### Playwright Specs
 
-Every file in slice 3 follows the import rule:
-
-- ✅ Imports **only** from `@heroui/react` and `@/components/ui/` (no `@radix-ui/*`, no `class-variance-authority`)
-- ✅ No mixed families within a single file
-- ✅ Verified by grep: `grep -rE '@radix-ui|class-variance-authority' web/src/routes/{CreateServer,Modules,Backups}.tsx web/src/components/{modules,backups}/ 2>/dev/null` returns **zero results**
-
-**Mechanics:** Lint and review enforce the rule; any rebuilt file importing from forbidden sources fails CI.
-
-### T139 Compliance Findings (post-hoc, 2026-09-06) — resolved
-
-T139's original check above greps for the forbidden **import paths** (`@/components/ui/`, `@radix-ui`) — it passes, and that finding stands. After T198/T201 (2026-09-16), the old `ui/` directory was deleted, `hero/` became `ui/`, and the forbidden list is now `@radix-ui` and `class-variance-authority`.
-
-A tier+1 review at the time additionally found real HeroUI v2-API and syntax defects that the import-path check alone did not catch: curly-quote syntax corruption in `Backups.tsx`, v2-only props (`SelectItem`, `classNames`, `Table.Column align`, `Table.Body emptyContent`, `color="default"`, bare `disabled`/`onClick`) in `Backups.tsx`, and `Button ... asChild` in `Modules.tsx`. All of these have since been fixed: `web/src/routes/Backups.tsx` and `web/src/routes/Modules.tsx` use the v3 API throughout (`Modules.tsx` renders its admin link via `buttonVariants()` on a `Link`, not `asChild`), and a repo-wide grep for `SelectItem`, `emptyContent`, `classNames=`, and `asChild` under `web/src` returns nothing. Kept here as a historical record, not an open finding.
-
-### Test Count Rule (FR-010)
-
-Each rewritten test file maintains or exceeds the original test count:
-
-- `Mods.test.tsx` — ported mod install/upgrade/uninstall/delete cases; registry search cases
-- `Modpacks.test.tsx` — ported pack selection and toggle cases
-- `Backups.test.tsx` — ported backup list, filter, restore, and delete cases (server-detail Backups tab only; the /backups page is slice 3)
-- `Settings.test.tsx` — ported sub-section navigation and state preservation cases
-- `settings/General.test.tsx`, `settings/Version.test.tsx`, etc. — ported form field, save/discard, and validation cases per section
-- `CaptureWidget.test.tsx` — ported download/stop button interaction and status display cases
-- `registry-browser.test.tsx` — ported search, filter, and result list cases
-- `modules/InstallDialog.test.tsx`, `modules/UploadModuleDialog.test.tsx` — ported dialog open/close, form input, and submit cases
-
-Selectors updated to query by role (`getByRole("table")`, `getByRole("button", { name: /install/i })`, `getByRole("tab")`) since HeroUI markup changes internal DOM structure.
-
-### Playwright Specs (T116)
-
-**serverDetail.spec.ts** updated to navigate all ServerDetail tabs including the newly-rebuilt Mods and Modpacks tabs (added to the labels array in the tab-switching test; both tabs are gated by template capability, so the spec gracefully skips them if not present).
+**serverDetail.spec.ts** opens every ServerDetail tab and fails on browser console errors. Console, Mods and Modpacks depend on the template, so the spec skips them when absent.
 
 **settingsSubTabs.spec.ts** updated with all 11 Settings sub-section names (General, Version, Resources, Networking, Environment, Lifecycle, Scheduled backups, Network capture, Placement, RBAC & access, Danger zone) to exercise the full configuration surface without console errors.
-
-### Deviation Notes
-
-1. **Slice 2b Backups tab vs. Slice 3 /backups page:** The Backups TAB (per-server backups within ServerDetail) is rebuilt in slice 2b. The global Backups INDEX page (`web/src/routes/Backups.tsx`, showing backups across all servers) is a slice-3 task; that page still uses native `<select>` elements and is not modified here.
-
-2. **Registry browser data-testid:** The registry-browser table includes one `data-testid="mod-registry-results"` or similar to allow test selection when HeroUI Table's role-based queries alone do not narrow the scope tightly enough. No other data-testid is added unless justified by lack of accessible role/name.
-- `CreateServer.test.tsx`, `CreateServer_more.test.tsx`, `CreateServer_tunnel.test.tsx`: ported all step progression, validation, and error cases
-- `Modules.test.tsx`: ported catalog browse, install, upload cases
-- `Backups.test.tsx`, `Backups_flows.test.tsx`: ported backup list, schedule CRUD, restore cases
-- Component test files (`ModuleCard.test.tsx`, `InstallDialog.test.tsx`, `SourceDialog.test.tsx`, `UploadModuleDialog.test.tsx`, `BackupDetailDrawer.test.tsx`, `RestoreDialog.test.tsx`, `ScheduleForm.test.tsx`, `BackupFilters.test.tsx`, etc.): ported all interaction cases
-
-Selectors updated to query by role (`getByRole("button", { name: /install/i })`, `getByRole("tablist")`, `getByRole("table")`) since HeroUI markup changes internal DOM structure. No `data-testid` added unless HeroUI components genuinely lack accessible role/name.
-
-### Deviation Notes
-
-BackupDetailDrawer's slide-out panel is implemented as a Modal with right-side positioning rather than a dedicated Drawer component, since HeroUI v3's Drawer API is not yet stable. The visual effect (right-aligned overlay panel) is achieved via CSS positioning and modal backdrop styling; functionality is identical.
-
-ScheduleForm is a plain cron-expression text input (no daily/weekly template pickers or other cron-helper UI).
 
 ## Directory & Package Layout
 
@@ -769,17 +578,24 @@ src/
                             # ServerDetail sub-pages (tabs): Overview, Events, Console, Logs, Files,
                             # Mods, Modpacks, Players, Backups, Settings;
                             # Settings sub-sections: General, Version, Resources, Networking,
-                            # Environment, Lifecycle, Backups (scheduled), Placement, Access (RBAC), Danger
+                            # Environment, Lifecycle, Backups (scheduled), Network capture, Placement, Security, Access, Share links, Danger
+                            # Also: Clusters, Share, ThemeSettings, ThemeCatalog, ThemeDetail, ThemeSources,
+                            # ProfileSftp, McpTokens, DnsZoneDetail, NotFound
+  pages/                    # ClusterDetail, Nodes
+  demo/                     # Website demo start-up and mock handlers
   components/
     ui/                     # Gameplane compositions over HeroUI (@heroui/react): AppShell, Sidebar, TopBar, StatCard, PhaseChip,
                             # ConfirmDialog, DropdownMenu, FilterPopover, ErrorBanner, Meter, Sparkline, GameIcon, etc.
-    server/                 # Server-detail helpers: ServerActionsMenu, tab components
-    backups/                # Backup-flow components: restore wizard, destination selector
+    server/                 # Server-detail helpers: ServerActionsMenu, action dialogs, status cards, config fields
+    backups/                # Backup-flow components: restore, upload and download dialogs, schedules, filters
     modules/                # Module catalog, install flow, upload preview
+    clusters/ nodes/        # Cluster configuration, security, backup destinations, node inventory
+    dns/ sftp/ themes/      # DNS zones and records, SFTP access, theme catalog and sources
+    settings/ demo/         # Language pickers; website demo banner
     AppLayout.tsx           # Main nav shell, user menu, breadcrumbs, fleet search
     PageHeader.tsx          # Standardized page title + action buttons
     ClusterSelector.tsx     # Infrastructure inventory selection
-    RequireRole.tsx         # Permission gate middleware; wraps routes needing specific perms
+    RequireRole.tsx         # Permission gate; wraps routes needing specific perms
     registry-browser.tsx    # Shared mod registry search/browse UI (Mods + Modpacks tabs)
   lib/
     api.ts                  # Thin fetch wrapper: api<T>(), APIError, csrfHeaders(), cluster threading
@@ -790,27 +606,27 @@ src/
     ws.ts                   # openWS(): reconnecting WebSocket helper, exponential backoff
     sse.ts                  # openEventStream(): Server-Sent Events client for /events watch
     cluster.ts              # getCurrentCluster() / setCurrentCluster() for inventory selection
-    auth.ts                 # Local user session, OIDC provider detection, logout
+    auth.ts                 # useMe() and can() permission checks
     capabilities.ts         # Server capability resolution: resolveConsoleMode(), serverHasMods(),
                             # serverHasModpacks() — drives tab visibility
-    servers.ts              # Server validation, phase state helpers
-    games.ts                # Game-specific logic: icon URLs, console protocol detection
-    config.ts               # Global config: API base URL, feature flags, registry provider keys
-    errors.ts               # Custom error types
-    media.ts                # Image/icon URL helpers
+    servers.ts              # Phase counting and grouping
+    games.ts                # Module category helpers
+    config.ts               # Admin configuration hooks and credential helpers
+    errors.ts               # Error-to-text helpers
+    media.ts                # useMediaQuery()
     quantity.ts             # K8s quantity parsing (CPU, memory)
     events.ts               # Event severity / reason formatting
     annotations.ts          # K8s annotation key constants
-    verify.ts               # Audit trail verification helpers (hash chain validation)
-    destinations.ts         # Backup destination type detection
-    validation.ts           # Form field validators (domain names, port ranges, resource specs)
+    verify.ts               # Module signature verification badge state
+    destinations.ts         # Backup destination reads and permissions
+    validation.ts           # Name, quantity, version and config validators
     utils.ts                # capitalize(), formatUptime(), cn(), clsx helpers
   styles/
     globals.css             # Tailwind directives, CSS variables for theme, layout resets
   test/
-    setup.ts                # Vitest setup: DOM matchers, MSW worker initialization
+    setup.ts                # Vitest setup: DOM matchers, MSW server setup
     browser-msw.ts          # MSW request handlers for mock e2e tests
-    [*.test.tsx]            # Co-located unit + integration tests
+  __tests__/                # Cross-cutting tests; other *.test.tsx files sit beside their source
 e2e/
   [*.spec.ts]               # Playwright tests in e2e/specs/ (mock mode and live mode)
   globalSetup.ts            # Live mode: spawn kubectl port-forward, bootstrap admin, save auth state
@@ -867,7 +683,7 @@ package.json                # @gameplane/web v0.6.4; dev: vite, npm scripts for 
 
 2. **Dashboard** (`/`) → `DashboardPage`
    - Landing page for authenticated users
-   - Server count summary, recent events, admin shortcuts
+   - Server and player totals, fleet status, items needing attention, cluster resources and recent audit activity
 
 3. **Servers** (`/servers`) → `ServersPage`
    - List all GameServers in a table
@@ -1049,6 +865,9 @@ The warning is shown regardless of how many groups are being added (single or mu
     - Create dialog: name required, lifetime 7, 30, 90 or 365 days, default 30. Success moves to a one-time reveal with Copy buttons for the token and for an MCP client config snippet that uses the panel origin, plus a copy-failure hint when the clipboard refuses. The secret is dropped from component state and from the mutation cache on Done (`gcTime: 0`)
     - Revoke asks for confirmation, calls `DELETE /users/me/mcp-tokens/{id}`, and refetches the list
 
+15. **SFTP access** (`/settings/sftp`) → `ProfileSftpPage` (`web/src/routes/ProfileSftp.tsx`)
+    - No permission gate: every signed-in user manages their own SFTP keys, password and login name (spec 040)
+
 ## ServerDetail Tabs
 
 Visible tab set depends on server template + active version:
@@ -1109,7 +928,7 @@ Save fetches the latest server and applies only the changes from the original ba
 10. **RBAC & access** — Server owner + collaborator list, permission inheritance. The `setCollaborators` mutation runs unconditionally at component render (not gated by an early return), so hook invocation order is consistent. The mutation's namespace is derived from the GameServer's `metadata.namespace` (or `gameplane-games` as fallback); when no server is loaded, the mutation returns early without calling the API. On success, the mutation invalidates the `["server", gs.metadata.name]` query cache, clears input state, and resets errors; on error, it sets a locally-rendered error message and does not clear input, allowing retry.
 11. **Danger zone** — Wipe world data (confirm-dialog), transfer ownership (confirm-dialog), delete server (confirm-dialog); no Clone action (`web/src/routes/tabs/settings/Danger.tsx`)
 
-**Share links (T179):** `ShareLinksSection` in `web/src/routes/tabs/settings/ShareLinks.tsx` lets the server owner create, list, edit and revoke links. The table shows each link's non-secret ID, creation date, expiry, wake permission and status. An active row has a **Can start** switch and a **Revoke** button. Changing the switch updates wake access for everyone with the existing URL. Expired and revoked rows show a read-only capability chip. Revocation takes precedence over expiry. The create dialog sets expiry and wake permission, then shows the same link ID alongside the URL and its one-time copy prompt. The revoke dialog confirms revocation. An empty state appears when the server has no links (design xCJlu).
+**Share links:** `ShareLinksSection` in `web/src/routes/tabs/settings/ShareLinks.tsx` lets the server owner create, list, edit and revoke links. The table shows each link's non-secret ID, creation date, expiry, wake permission and status. An active row has a **Can start** switch and a **Revoke** button. Changing the switch updates wake access for everyone with the existing URL. Expired and revoked rows show a read-only capability chip. Revocation takes precedence over expiry. The create dialog sets expiry and wake permission, then shows the same link ID alongside the URL and its one-time copy prompt. The revoke dialog confirms revocation. An empty state appears when the server has no links (design xCJlu).
 
 **Configurable expiry (feature 017, `ShareLinks.tsx`):** The expiry selector offers exactly six choices — 15 days, 30 days, 60 days, 90 days, No expiry, Custom (date picker) — with 30 days pre-selected, replacing the old fixed 24h/7d/30d/90d menu and its "Maximum 90 days" help text. Selecting "No expiry" shows the warning "This link works until you revoke it." and sends `neverExpires: true`. Selecting "Custom" shows a date picker restricted to dates strictly after today (no maximum); choosing a date 365 days or more out additionally shows "Long-lived link — it stays valid for over a year unless you revoke it." Presets and the custom date are converted client-side to an absolute RFC3339 instant (a custom date is valid through 23:59:59 in the owner's local time) and sent as `expiresAt`; the dialog never sends the deprecated `expiresIn`. The Expires column renders "Never" for a link with `expiresAt: null`, and such a link is never shown as "Expired".
 
@@ -1160,7 +979,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **Cluster** — `info()`, `stats()`, `view()`, `addNode()` (POST), `kubeconfig()` (blob download)
 
-- **Clusters** — `list()` (multi-cluster registry)
+- **Clusters** — `list()`, `register(body)` and `remove(name)` (multi-cluster registry)
 
 - **Backups** — `list()`, `get(name)`, `create(opts)`, `remove(name)`
 
@@ -1186,17 +1005,19 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **ModRegistries** — `putSecret(provider, apiKey)`, `deleteSecret(provider)`
 
-- **Files** — `list(server, path, ns?)`, `read(server, path, ns?)`, `write(server, path, content, ns?)`, `create(server, path, content, ns?)`, `mkdir(server, path, ns?)`, `remove(server, path, recursive?, ns?)`, `upload(server, dir, files, ns?)`, `downloadURL(server, path, ns?)`
+- **Files** — `list(server, path, ns?)`, `read(server, path, ns?)`, `write(server, path, content, ns?)`, `create(server, path, content, ns?)`, `mkdir(server, path, ns?)`, `remove(server, path, recursive?, ns?)`, `upload(server, dir, files, ns?)`, `downloadURL(server, path, ns?)`, `uploadStream(server, dir, file, opts?, ns?)` and `archive(server, paths, dest?, ns?)`
 
-- **Logs** — `downloadURL(server, ns?)`, `fileStreamPath(server, ns?)` (WebSocket), `podStreamPath(server, ns?)` (WebSocket)
+- **Logs** — `history(server, source, before?, ns?)`, `downloadURL(server, ns?)`, `fileStreamPath(server, ns?)` (WebSocket), `podStreamPath(server, ns?)` (WebSocket)
 
 - **Modules** — `catalog()`, `list()`, `install(body)`, `upgrade(name, version)`, `uninstall(name)`
 
 - **ModuleSources** — `list()`, `create(name, spec)`, `update(name, spec)`, `remove(name)`, `upload(source, file, opts?)` (blob), `removeUpload(source, module)`
 
-- **ModuleBuilder** — `scaffold(body)`, `validate(body)`, `preview(body)`, `installToCluster(body)`, `downloadArchive(body)`
+- **ModuleBuilder** — `archetypes()`, `scaffold(body)`, `validate(body)`, `preview(body)`, `installToCluster(body)`, `downloadArchive(body)`
 
 - **Captures** (`web/src/lib/api.ts:218-272`) — wraps the 10 REST routes `api/internal/handlers/capture.go` mounts under `MountCapture` (all gated by the `captures:manage` permission, `api/internal/rbac/catalog.go`): `POST /servers/{name}:capture-enable`, `POST /servers/{name}:capture-disable`, `POST /servers/{name}:capture-node-enable`, `POST /servers/{name}:capture-node-disable`, `POST /servers/{name}:capture-start`, `POST /servers/{name}:capture-stop`, `GET /servers/{name}:captures` (list), `GET /servers/{name}:capture?id=` (status), `GET /servers/{name}:capture-file?id=` (download), `DELETE /servers/{name}:capture?id=`. Per `specs/done_003-network-capture-sidecar/research.md`'s "Decision 1: Download Path" (T007, resolved): the download handler streams directly from the capture sidecar's `:9091 GET /captures/{id}/file` through the existing `<gs>-agent` ClusterIP Service's second port — not proxied through the agent's general `/files/*` file-browser surface (which is single-rooted at `--data-root` and cannot serve the capture emptyDir). The dashboard API client is expected to call through that one `:capture-file` indirection point rather than reconstructing the sidecar path itself.
+
+- **Themes**, **ThemeSources** and **SecuritySettings** — theme marketplace and root-override calls. `lib/api.ts` also holds the config, telemetry, share, MCP token, SFTP, DNS and backup upload and download calls.
 
 **Helpers:** `withNS(path, ns?)` appends `?namespace=<ns>` when provided; `withCluster(path, clusterId)` uses an explicit cluster, defaulting to local. `createRequestClient` binds requests to a cluster and namespace; `createResourceClient` adds the target resource identity.
 
@@ -1213,7 +1034,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 - **config.ts** — admin-config hooks: `useConfig()`, `useUpdateConfigSection(section)`, `useResetRoleMapping()`
 - **errors.ts** — `errorText(err, fallback?)`, `errorTextWithStatus(err, fallback?)`
 - **cluster.ts** — `getCurrentCluster()` / `setCurrentCluster()` retain the localStorage-backed infrastructure selection; resource requests use their explicit target instead
-- **validation.ts** — domain, port, K8s resource validation
+- **validation.ts** — K8s name and quantity, version and config validation
 - **events.ts** — event severity / reason → display strings
 - **quantity.ts** — parse/format K8s quantities (500m → 0.5, 1Gi → 1073741824 bytes)
 
@@ -1221,7 +1042,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **Provider.** `src/lib/i18n/I18nProvider.tsx` wraps the whole app inside `QueryClientProvider` in `src/main.tsx`, so `/login` and `/share/*` are covered. It renders react-intl `IntlProvider` and react-aria `I18nProvider` with the same locale, and exposes `useLanguage()` (`language`, `setLanguage`, `direction`). Outside a provider `useLanguage()` and `useFormat()` fall back to English.
 - **Template picker.** `PickTemplate` in `src/routes/CreateServer.tsx` uses `useOptionalIntl()` for its existing messages: it follows the active locale inside the provider and falls back to English when rendered without one.
-- **App wiring** (`AppI18nProvider`, same file). `src/main.tsx` mounts `AppI18nProvider` rather than the bare provider. It supplies the two server inputs to resolution: the user's saved language, read from the cached `["me"]` profile (`preferences.language`) without starting a fetch, so the route guards stay the only `/users/me` caller and the value updates when that cache entry changes; and the instance default from `GET /auth/locale` (`Auth.locale()`, query key `["auth-locale"]`, `staleTime: Infinity`, no retry). A failed locale request leaves the instance default unset, so resolution falls through to `en`. `Users.setLanguage(tag | null)` (`PUT /users/me/language`) is the write path for the saved choice; the picker that calls it is not yet built.
+- **App wiring** (`AppI18nProvider`, same file). `src/main.tsx` mounts `AppI18nProvider` rather than the bare provider. It supplies the two server inputs to resolution: the user's saved language, read from the cached `["me"]` profile (`preferences.language`) without starting a fetch, so the route guards stay the only `/users/me` caller and the value updates when that cache entry changes; and the instance default from `GET /auth/locale` (`Auth.locale()`, query key `["auth-locale"]`, `staleTime: Infinity`, no retry). A failed locale request leaves the instance default unset, so resolution falls through to `en`. `Users.setLanguage(tag | null)` (`PUT /users/me/language`) is the write path for the saved choice, used by `LanguagePicker` on the Theme settings page. `CompactLanguagePicker` on the login and share pages sets the browser choice.
 - **Resolution order** (`src/lib/i18n/resolve.ts`): user choice, then browser choice (storage), then each `navigator.languages` entry (regional, then base language, so `fr-CA` resolves to `fr`), then the instance default, then `en`. Candidates that are not listed languages are skipped. Listing comes only from the generated manifest.
 - **Storage key.** `localStorage["gameplane-language"]` holds `{choice, applied}`. `choice` is the viewer's pick on this browser; `applied` is the language last rendered. Every access is guarded, and failures mean "no preference".
 - **Boot snippet.** `<script id="i18n-boot">` in `web/index.html` reads `applied` before React mounts and sets `<html lang>` (and `dir="ltr"`). It accepts only tags matching `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`.
@@ -1280,7 +1101,7 @@ openEventStream(opts: EventStreamOptions)
 - No-op fallback if EventSource is undefined (jsdom, ancient browser)
 
 **Used by:**
-- Global event listener in `main.tsx` or a provider component
+- `NotificationsPanel`, mounted by `AppLayout`
 - Invalidates the TanStack Query caches that show the event's kind (watches servers, templates, backups, schedules, restores) via `queryFilterForKind`; it never invalidates a whole `["fleet"]` or `["resource"]` prefix
 - Powers notifications panel (shows recent activity)
 
@@ -1313,7 +1134,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 **Runtime:**
 - `react@19.3.1` — React library
 - `react-dom@19.3.1` — DOM renderer
-- `@tanstack/react-router@1.171.0` — file-based routing (via tree.tsx)
+- `@tanstack/react-router@1.171.0` — code-based routing (`router/tree.tsx`)
 - `@tanstack/react-query@5.108.8` — data fetching, caching, invalidation
 - `@tanstack/react-virtual@3.15.3` — virtualized lists for large tables
 - `@heroui/react@3.2.9` — component library (Button, Card, Modal, Table, Tabs, etc.); underlies every atom in `web/src/components/ui/`
@@ -1325,6 +1146,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `@monaco-editor/react@^4.7.0` — code editor (lazy-loaded, file/config edit tabs)
 - `@xterm/xterm@^6.0.0` — terminal emulator (Console tab)
 - `@xterm/addon-fit@^0.11.0` — xterm fit-to-container addon
+- `react-intl@^12.2.3` — message formatting (spec 019)
 
 **Dev:**
 - `typescript@^7.1.2` — strict type checking
@@ -1376,7 +1198,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `src/styles/**` — CSS
 - `src/lib/config.ts` — config types and the admin-config hooks (`useConfig`, `useUpdateConfigSection`, `useResetRoleMapping`)
 
-**E2E testing:** Playwright in two modes:
+**E2E testing:** Playwright in two modes (`npm run typecheck:e2e` type-checks the specs, pages and global setup):
 
 1. **Mock mode** (`GAMEPLANE_E2E_TARGET=mock`, npm run test:e2e:mock)
    - Vite runs with `--mode mock`, loading `.env.mock` (sets `VITE_E2E_MOCK=true`)

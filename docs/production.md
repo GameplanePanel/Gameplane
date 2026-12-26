@@ -189,10 +189,12 @@ With your own certificate instead, create the TLS Secret `gameplane-tls` in
 upgrades and while that Pod moves. Games keep running. If the volume is
 node-local, the panel cannot move at all when its node fails.
 
-**PostgreSQL** is the only way to run two or more API Pods. It is marked
-experimental: CI tests PostgreSQL 17, failover, point-in-time recovery and an
-upgrade from an older release. Gameplane does not run the database for you. High availability, backups and failover are
-the job of your PostgreSQL service.
+**PostgreSQL** is the only way to run two or more API Pods. It remains
+experimental. CI exercises PostgreSQL 18, failover, point-in-time recovery
+and [upgrades from published releases](install.md#what-upgrades-are-tested).
+This guide uses an external PostgreSQL service. Arrange high availability,
+backups and failover with that service. For the [bundled database](install.md#bundled-postgresql-database),
+choose a chart that includes CloudNativePG integration before your first install.
 
 Put the whole connection string in a Secret:
 
@@ -381,8 +383,8 @@ send a test alert through it. In Gameplane, add a
 
 ## 7. Protect the data
 
-Gameplane does not back up its own database, and it cannot restore what you did
-not keep. Before the first real server:
+For the SQLite and external PostgreSQL setups in this guide, arrange your
+own database backups. Complete these steps before the first real server.
 
 1. Add a backup destination on other hardware in the dashboard, and give every
    server a schedule. [Homelab step 4](homelab.md#4-set-up-a-backup) lists the

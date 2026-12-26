@@ -47,7 +47,7 @@ flowchart LR
 | **UDP support** | Yes* | Yes | Yes |
 | **Address assignment** | Static (you set it) | MagicDNS (static name) | Dynamic (assigned at runtime) |
 | **VPS required** | Yes (you run frps) | No | No |
-| **Cost** | Your VPS cost | Free (open source) | Free (limits: 8 hours/day or paid unlimited) |
+| **Cost** | Your VPS cost | Free (open source) | Free (paid plan adds regions and ports) |
 | **Setup time** | 30–60 min (deploy frps) | 5 min (get auth key) | 2 min (sign up, get secret) |
 | **Best for** | Production, custom domains | Private homemade networks | Casual play, quick setup |
 
@@ -79,8 +79,7 @@ arbitrary game ports or UDP.
 Free public relay service. Gameplane writes a config file with your secret key,
 the tunnel pod connects and holds a tunnel, and playit assigns a public address
 at runtime. The address appears in `status.endpoints` once the tunnel pod
-reports it back. Free tier allows 8 hours/day per secret; paid plans unlock
-24/7. No VPS needed.
+reports it back. No VPS needed.
 
 ## Setup
 
@@ -117,7 +116,6 @@ bindPort = 7000
 
 # Require clients to authenticate with a token
 auth.method = "token"
-auth.additionalScopes = ["api"]
 auth.token = "your-secure-token-here"
 ```
 
@@ -381,8 +379,8 @@ playit address has no port (a `*.joinmc.link` name served through a DNS SRV
 record), it's shown with the game's port. The pod re-checks every 30 seconds, so
 a changed address shows up without a restart.
 
-> **Free tier limits.** By default, playit assigns 8 hours/day per secret. Upgrade
-> to a paid plan for 24/7 access.
+> **Free tier limits.** The free tier has fewer ports and no regional tunnels. See
+> [Playit Premium](https://playit.gg/support/playit-premium/).
 
 ## Cost and resource usage
 
@@ -396,7 +394,7 @@ Implications:
 
 - You pay for two pods instead of one while the server is running.
 - You pay for one pod (the tunnel) even when the game is asleep.
-- The tunnel pod is small (~50 MiB memory, negligible CPU), but it is not free.
+- The tunnel pod is small (it requests 25m CPU and 64Mi memory by default), but it is not free.
 
 If you have many servers and want to minimize idle costs, consider:
 
@@ -415,13 +413,16 @@ Service, not to traffic arriving through the tunnel:
 
 - **`hostname` / external-dns**: applies to the Service, not the tunnel address.
   If your tunnel provider assigns a public address, set your DNS CNAME to that
-  address, not to the `hostname` field.
+  address, not to the `hostname` field. With the [DNS layer](dns.md), Gameplane
+  publishes a public tunnel's IP address for the hostname itself (see
+  [the address record](dns.md#the-address-record)).
 - **`sourceRanges` (ingress allowlist)**: applies to the Service port. Traffic
   through the tunnel originates from the relay's address, not the player's,
   so `sourceRanges` does not gate tunnel traffic. The relay (frp, Tailscale, or
   playit) is responsible for authentication and access control.
-- **`portOverrides` (NodePort specifics)**: applies to NodePort-mode exposures
-  only. Tunnels ignore this entirely.
+- **`portOverrides`**: `nodePort` applies to NodePort exposure only. A
+  `servicePort` override changes the backing Service port, so the tunnel dials
+  that port.
 
 > **Planned:** Gameplane will report configuration mismatches as a status
 > condition (informational) if you set conflicting options — for example, both a
@@ -529,8 +530,11 @@ If you want to avoid reconnects on wake, consider:
    standard setup.
    
    If the tunnel pod cannot reach the relay:
+   The tunnel image has no shell tools, so test from a debug container that
+   shares the pod's network. The `restricted` profile is needed because the
+   games namespace refuses other containers by default:
    ```bash
-   kubectl -n gameplane-games exec <tunnel-pod-name> -- \
+   kubectl -n gameplane-games debug -it <tunnel-pod-name> --profile=restricted --image=busybox -- \
      nc -zv <relay-address> <relay-port>
    ```
    If this fails, the NetworkPolicy may be overly restrictive. Check the
@@ -540,7 +544,7 @@ If you want to avoid reconnects on wake, consider:
 ### Address keeps changing (playit.gg)
 
 On playit's free tier, the assigned address is not persistent — it may change if
-the tunnel pod restarts or if your daily 8-hour window resets. Upgrade to a paid
+the tunnel pod restarts. Upgrade to a paid
 plan for stable addresses, or accept that players must rejoin after address
 changes.
 

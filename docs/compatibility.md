@@ -35,8 +35,8 @@ share links) have no effect on them. Set the equivalents yourself.
 
 | Driver | Status | Tested in CI | API replicas |
 | --- | --- | --- | --- |
-| SQLite (default) | Production-tested | Every API and end-to-end suite | Exactly 1 |
-| PostgreSQL | Experimental | PostgreSQL 17: database tests, the auth, roles and RBAC end-to-end buckets, and the `postgres-availability`, `postgres-pitr`, `postgres-upgrade` and `postgres-ha` buckets | 1, or 2 and more with `api.postgresHA.enabled` on a combined install |
+| SQLite (default) | Production-tested | API tests and end-to-end suites using the default database | Exactly 1 |
+| PostgreSQL | Experimental | PostgreSQL 18 in API, auth, roles, RBAC, availability, PITR, upgrade and HA suites. Separate bundled database coverage includes a PostgreSQL 17 to 18 upgrade. | 1, or 2 and more with `api.postgresHA.enabled` on a combined install |
 
 The release API image contains both drivers. The exact conditions for more
 than one API replica are in

@@ -339,6 +339,8 @@ notice a backup file that is damaged or removed after a good run.
 | `gameplane_api_http_request_duration_seconds{method,route}` | Latency histogram, long streams excluded |
 | `gameplane_api_http_requests_in_flight`, `gameplane_api_open_streams` | Current requests and streams |
 | `go_sql_*{db_name="gameplane"}` | Database connection pool |
+| `gameplane_api_ratelimit_buckets{budget}` | Callers each rate limit currently holds in memory |
+| `gameplane_api_ratelimit_bucket_evictions_total{budget}` | Least recently used callers forgotten because a rate limit held its maximum (100,000). Not refused requests: a forgotten caller starts again with a full allowance |
 | `gameplane_api_build_info{version}`, `gameplane_operator_build_info{version}` | Running versions |
 | `gameplane_gameserver_phase{server_namespace,server,template,phase}` | Current phase of each server |
 | `gameplane_restores{phase}`, `gameplane_clusters{phase}` | Restore and cluster counts |
@@ -376,7 +378,6 @@ decimal string, up to nine integer and six fractional digits, for portable CRD
 handling. Rates below the threshold or durations above it trigger the degradation
 rule after five minutes. No default threshold or game-specific tick rate is
 invented. Modules must choose a read-only command and a meaningful threshold.
-No external module is opted in by this change.
 
 The source polls immediately and then 30 seconds after each completed cycle.
 There are at most 16 declared entries, 16 distinct commands per cycle, 1024 bytes
@@ -458,14 +459,15 @@ engine profiler, such as JVM allocation and GC events from Java Flight Recorder
 on a compatible Minecraft JVM. Allocation rate can rise while RSS stays flat.
 Native engine heap or frame profiles require that engine's profiling tools.
 
-At official module revision `48b8b65c`, Minecraft Java, ARK Survival
-Ascended, Palworld, Project Zomboid and CS2 have no numeric tick or frame
-declarations. Minecraft Java's `seed` readout is display-only. The
-[Palworld module change](https://github.com/GameplanePanel/module/pull/60)
+Among the official modules, only Palworld declares a numeric game measurement.
+Minecraft Java, ARK Survival Ascended, Project Zomboid, CS2 and the others have
+no numeric tick or frame declarations. Minecraft Java's `seed` readout is
+display-only. The
+[Palworld module](https://github.com/GameplanePanel/module/pull/60)
 declares instantaneous server FPS from the authenticated REST metrics
 endpoint. Its [engine fixture](https://github.com/GameplanePanel/module/blob/54e9a11a694c10b0dc2550391782b95bf1a883de/palworld/samples/metrics.json)
 records 59 FPS on Steam build 25247047. Its average FPS and frame time are
-separate fields. Select a module revision containing the declaration. Missing
+separate fields. Use a module version that contains the declaration. Missing
 or malformed responses leave the numeric series absent. A server tick-rate
 setting describes a configured target, while this series describes observed
 frames.

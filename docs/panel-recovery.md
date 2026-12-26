@@ -90,7 +90,9 @@ The file on the volume is written and old files are removed before S3 is
 contacted, so an S3 outage does not stop either. The job fails while S3 is
 away, and each new try of that job sends the same file again instead of
 writing another. Each try reads the file to its end first, and writes a new
-backup when the file can no longer be read:
+backup when the file can no longer be read.
+
+Create the Secret:
 
 ```sh
 kubectl -n gameplane-system create secret generic gameplane-db-s3 \
@@ -98,7 +100,15 @@ kubectl -n gameplane-system create secret generic gameplane-db-s3 \
   --from-literal=RESTIC_PASSWORD='a long password of your own' \
   --from-literal=AWS_ACCESS_KEY_ID='the access key' \
   --from-literal=AWS_SECRET_ACCESS_KEY='the secret key'
+```
+
+Then turn the copy on, with the chart version you have installed.
+`helm list -n gameplane-system` shows it at the end of the `CHART` column:
+
+```sh
+VERSION='your installed chart version'
 helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane -n gameplane-system \
+  --version "$VERSION" \
   --reuse-values --set api.db.bundled.backup.s3.existingSecret=gameplane-db-s3
 ```
 

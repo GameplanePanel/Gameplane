@@ -284,8 +284,8 @@ against a real live cluster or exercising CI-down fallback paths.
 
 Technology choices, coverage thresholds, module boundaries, and generated-artifact
 rules are governed in detail by `CLAUDE.md` at the repo root, which this constitution
-takes precedence over in case of conflict. In particular: Go 1.26 across the
-`go.work` modules, React 18 + TypeScript strict + Vite for the dashboard, the
+takes precedence over in case of conflict. In particular: Go 1.27 across the
+`go.work` modules, React 19 + TypeScript strict + Vite for the dashboard, the
 `controller-runtime`/`client-go` operator stack, `chi` + `coder/websocket` for the API,
 per-module coverage gates defined in each module's `.testcoverage.yml` (and
 `web/vitest.config.ts` for the frontend), and the CRD/RBAC/Helm codegen pipeline
@@ -300,10 +300,10 @@ per-module coverage gates defined in each module's `.testcoverage.yml` (and
    tier-appropriate model escalation and mandatory tier-up review before acceptance.
 4. Every logical unit of work is committed separately and signed (`git commit -s`),
    using conventional-commit prefixes, on its own branch; the branch is deleted
-   (remote + local) once merged into `main`.
+   (remote + local) once merged into `master`.
 5. Verification happens on CI, not locally (Principle VI); a change is not "done"
    until its E2E coverage (Principle I) is green on a pushed branch.
-6. Merges to `main` require all CI checks green, including the E2E tier — never
+6. Merges to `master` require all CI checks green, including the E2E tier — never
    merge on a partial-green or "flaky, ignore it" basis.
 
 ## Governance

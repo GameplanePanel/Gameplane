@@ -72,14 +72,14 @@ gateway:
 ```
 
 `clusterID` must equal the registered cluster name in the central installation.
-An empty namespace list selects only `gamesNamespace`; additional namespaces must
-already exist. The chart creates a Role/RoleBinding in each configured namespace. When
-`networkPolicies.enabled` is true, it also creates matching agent ingress rules.
-When game network policies are disabled, no new game Pod ingress isolation is
-introduced; any externally managed default-deny policies must allow gateway
-traffic on TCP 8090 and TCP 9091 for capture files. It does not grant cluster-wide
-gateway permissions. Enable `capture.enabled` in this remote chart when captures
-are wanted; the gateway advertises this cluster's capture settings to the central
+An empty namespace list selects only `gamesNamespace`. Other namespaces must
+already exist. The chart creates a Role and RoleBinding in each configured
+namespace. Enabling `networkPolicies.enabled` adds matching ingress policies for
+games, file-only pods and archive workers. If you manage ingress yourself,
+allow [only the corresponding gateway traffic](#private-networking). The
+gateway's own egress policy applies in both configurations.
+
+Enable `capture.enabled` in the remote chart to advertise capture settings to the central
 API. Upgrade the operator and capture-sidecar together so new capture files carry
 their server and capture UID bindings.
 
@@ -194,6 +194,16 @@ Remote all-namespace roles may contain `cluster:read`, `modules:read`,
 Wildcard or central-administration permissions are rejected, and a
 role cannot gain them later while it has remote all-namespace bindings.
 
+### Remote security settings
+
+To let the central panel change the [root override setting](security.md#server-security-overrides)
+of this cluster, set `operator.securitySettingsSubjects` in the remote install
+to the registered identity. The chart grants it `get`, `update` and `patch` on
+the `gameplane-security-settings` ConfigMap only. Register the cluster with
+`controlPlaneNamespace` set to the remote install's
+`operator.controlPlaneNamespace` if you set one, otherwise to its release
+namespace, for example `gameplane-system`. It defaults to `gameplane`.
+
 ### Optional OpenEBS thin-pool capacity
 
 Without an explicit pool reference, inventory reports node ephemeral-storage
@@ -257,26 +267,30 @@ private TLS-passthrough relay to reach it; this chart creates no public ingress,
 NodePort or LoadBalancer. TLS must reach the gateway unchanged, because the
 gateway verifies the central client's certificate itself.
 
-A dedicated NetworkPolicy is installed whenever the gateway is enabled, including
-when the chart's game network policies are disabled. It requires explicit peer
-and API endpoint allowlists. It permits only:
+The gateway has a dedicated NetworkPolicy even when game network policies
+are disabled. Set the peer and API endpoint allowlists. The policy allows
+the following traffic.
 
 - Incoming TCP 8443 from configured `peerCIDRs` or `peerSelectors`.
 - DNS on TCP/UDP 53 to configured DNS pods (or exact `dnsCIDRs` for NodeLocal DNS).
 - TCP 443/6443 to `apiServerCIDRs` in the local cluster.
-- TCP 8090 to game agents in the explicitly allowed namespaces.
-- TCP 9091 to capture sidecars in those same namespaces.
+- TCP 8090 to game agents and file-only pods in the configured namespaces.
+- TCP 9091 to game pods for capture sidecars in the same namespaces.
+- TCP 9443 to `gameplane.local/archive-worker` pods in `export` or `receive`
+  mode in those namespaces. Copy workers need no inbound gateway connection.
 
-The gateway's allowed flows are summarized below; the chart's policy lists the
-exact selectors.
+After upgrading, read a file on a stopped server and check an archive
+download and upload. A running game agent alone exercises only the first
+destination on port 8090.
 
 ```mermaid
 flowchart LR
     central["Central API<br/>peerCIDRs or peerSelectors"] -- "TCP 8443 mTLS" --> gw["Gateway Service"]
     gw -- "TCP 443 and 6443" --> kapi["Local Kubernetes API<br/>apiServerCIDRs"]
     gw -- "TCP and UDP 53" --> dns["DNS pods"]
-    gw -- "TCP 8090" --> agents["Game agents in allowed namespaces"]
-    gw -- "TCP 9091" --> sidecars["Capture sidecars in allowed namespaces"]
+    gw -- "TCP 8090" --> agents["Game agents and file-only pods"]
+    gw -- "TCP 9091" --> sidecars["Capture sidecars on game pods"]
+    gw -- "TCP 9443" --> workers["Archive export and receive workers"]
 ```
 
 Use the source IPs the target cluster actually observes, accounting for private

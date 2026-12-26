@@ -48,17 +48,23 @@ These are properties of the current design. No setting removes them.
 
 ## Defaults and hardened values
 
+[`charts/gameplane/examples/hardened-hosting-values.yaml`](../charts/gameplane/examples/hardened-hosting-values.yaml)
+sets most of the values below in one file. Copy it, replace every placeholder
+address, and pass it with `-f`.
+
 | Setting | Default | Hardened hosting |
 | --- | --- | --- |
 | `podSecurity.enforceRestricted` | `true` | keep `true` |
 | `networkPolicies.enabled` | `true` | keep `true`, on a CNI that enforces NetworkPolicy |
-| `networkPolicies.strict` | `false` | `true`, with real `kubeletCIDRs` and `apiServerCIDRs` |
+| `networkPolicies.strict` | `false` | `true`, with real `kubeletCIDRs` and `apiServerCIDRs` (fails closed without them) |
 | `networkPolicies.tenantIsolation` | `false` | `true` |
 | `networkPolicies.gameEgress.enabled` | `true` (public 80 and 443) | `false`, then open only what each game needs |
 | `networkPolicies.backupEgress` | ports 443 and 22 to any address | `toCIDRs` set to the repository addresses |
+| `operator.gameNamespaces` | `[]` | one namespace per tenant |
 | `operator.tenantQuotas` | none | one entry per tenant namespace |
 | `operator.gameWorkloadPolicy` | none | dedicated, tainted game workers with request and limit bounds |
 | `operator.allowedImageRegistries` | empty (no restriction) | the registries you approve |
+| `image.digests` | `{}` (images pulled by tag) | the release's `image-digests.yaml`, see [released images](security.md#released-images-digests-sbom-and-provenance) |
 | `defaultModuleSource.oci.verify.enabled` | `true` | keep `true` |
 | `themes.officialSource.verify.enabled` | `true` | keep `true` |
 | `api.trustedProxies` | loopback and all private ranges | the ranges your ingress proxies run in |

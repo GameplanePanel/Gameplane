@@ -18,7 +18,7 @@ on registered Kubernetes clusters, each with its own operator and agents.
 > See [Pre-v1 status & known limitations](#pre-v1-status--limitations) before
 > running it for anything you can't afford to lose.
 
-**Website:** <https://gameplanepanel.github.io/website/> — features,
+**Website:** <https://gameplane.net/> — features,
 docs, and comparisons. Source lives in
 [`GameplanePanel/website`](https://github.com/GameplanePanel/website),
 mounted here as the `website/` submodule.
@@ -44,14 +44,14 @@ Screenshots are captured against mocked data for consistency and reproducibility
 
 ## Pre-v1 Status & Limitations
 
-Gameplane is a **pre-v1 release** (`v0.6.4`). Core workflows — server deployment, live consoles, file management, backups/restores, game modules, multi-cluster management, and RBAC — work end-to-end and are verified by automated unit, integration, upgrade, and end-to-end test suites on every commit.
+Gameplane is a **pre-v1 release** (`v0.6.4`). Core workflows — server deployment, live consoles, file management, backups/restores, game modules, multi-cluster management, and RBAC — work end-to-end and are verified by automated unit, integration, upgrade, and end-to-end test suites in CI.
 
 Here are a few items to keep in mind:
 
 - **Multi-cluster access**: Pod stdout/startup logs and PTY attach use the selected Kubernetes API. An [optional private gateway](docs/multicluster-agent-gateway.md), updated operator and UID-aware agents add remote RCON, game log files, files, players, module actions and agent-based mods. The central API still needs direct Kubernetes connectivity. Capture downloads and cleanup require an upgraded gateway and sidecar with persisted file identity. Modpack and ID-list configuration use the selected Kubernetes client.
 - **Idle auto-sleep & wake-on-connect**: Sleeping servers require normal game boot time when waking up. Minecraft Java and Terraria support full protocol handshake parsing to hold client connections while waking; other games use packet heuristics where players reconnect once the server is ready.
 - **Relay Tunnels**: Integrated `frp`, `Tailscale`, and `playit` relays run in a separate tunnel pod per server. For `playit`, port-forward mappings are managed directly through your playit.gg account.
-- **Production readiness**: Automated release upgrade testing runs on every PR. There is a [disaster recovery runbook](docs/disaster-recovery.md) and a [sizing guide](docs/sizing.md); tested capacity figures for large fleets are still open (see [`docs/roadmap.md`](docs/roadmap.md)).
+- **Production readiness**: CI tests the upgrade from earlier releases. There is a [disaster recovery runbook](docs/disaster-recovery.md) and a [sizing guide](docs/sizing.md); tested capacity figures for large fleets are still open (see [`docs/roadmap.md`](docs/roadmap.md)).
 
 [`docs/roadmap.md`](docs/roadmap.md) tracks all items leading to a v1 GA release.
 
@@ -151,7 +151,7 @@ legacy default for custom deployments. See [storage and recovery](docs/standalon
 
 | Path | Language | Description |
 | ---- | -------- | ----------- |
-| `agent/` | Go | Sidecar running in each game pod for RCON, file ops, PTY console, and metrics. |
+| `agent/` | Go | Sidecar running in each game pod for RCON console, file ops, logs, and metrics. |
 | `api/` | Go | Front-end API gateway handling REST endpoints, WebSocket streaming, auth, and RBAC. |
 | `api/cmd/gateway.go` | Go | Optional private per-cluster gateway (`gateway` subcommand in the API image); proxies authorized agent and capture operations over mTLS. |
 | `operator/` | Go | Kubernetes controller reconciling Gameplane CRDs into K8s workloads and resources. |
@@ -197,7 +197,7 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 
 ```
 .
-├── agent/                # Game pod sidecar (RCON, files, PTY console, metrics)
+├── agent/                # Game pod sidecar (RCON console, files, logs, metrics)
 ├── api/                  # REST & WebSocket API gateway
 ├── operator/             # Kubernetes operator (controller-runtime)
 │   ├── api/v1alpha1/     # CRD Go type definitions
@@ -213,7 +213,7 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 ├── gameversion/          # Custom game version resolver (spec 050)
 ├── i18n/                 # Shared language packs, ICU formatter, pack checker
 ├── gp-module/            # Module authoring CLI (init, validate, preview, package)
-├── capture-sidecar/      # Optional packet capture sidecar
+├── capture-sidecar/      # Submodule: optional packet capture sidecar
 ├── netguard/             # SSRF dial-guard library
 ├── telemetryschema/      # Shared telemetry report contract (types, decoder, signing)
 ├── themepkg/             # Shared theme package validator (spec 043)
@@ -272,6 +272,9 @@ Guides for running it:
 | --- | --- |
 | [Production install](docs/production.md) | You run a panel that other people depend on |
 | [Homelab install](docs/homelab.md) | You want one k3s machine with the panel and a few servers |
+| [Everyday server tasks](docs/server-tasks.md) | You run a game server: files, players, mods, share links, clone, wipe |
+| [Modpacks](docs/modpacks.md) and [custom game versions](docs/custom-game-versions.md) | You want a modded Minecraft server or a version that is not listed |
+| [Idle sleep](docs/idle-sleep.md) and [server shutdown time](docs/server-shutdown.md) | You want empty servers to stop by themselves, or a game needs longer to save |
 | [Hardened multi-tenant hosting](docs/hardened-multi-tenant.md) | You host servers for people who do not trust each other |
 | [Sizing](docs/sizing.md) | You are choosing node sizes and quotas |
 | [Scalability](docs/scalability.md) | You plan to run more than a few hundred servers |
@@ -279,6 +282,8 @@ Guides for running it:
 | [Version compatibility](docs/compatibility.md) | You need to know which Kubernetes, database and component versions go together |
 | [Disaster recovery runbook](docs/disaster-recovery.md) | You are planning backups, or something is lost |
 | [Troubleshooting](docs/troubleshooting.md) | Something does not work |
+| [Network capture](docs/network-capture.md) | You need to record a server's traffic to find a connection problem |
+| [Personal MCP tokens](docs/mcp-tokens.md) | You want an AI assistant to read your panel |
 
 To report a security problem, see [`SECURITY.md`](SECURITY.md).
 
