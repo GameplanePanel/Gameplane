@@ -226,7 +226,7 @@ func bundledDBRestoreByGuide(t *testing.T, kubeconfig, chart string, want int32,
 		if replicas != 0 || noted != strconv.Itoa(int(want)) {
 			t.Fatalf("after %s: %d panel Pods asked for (want 0), %q noted (want %d)", step, replicas, noted, want)
 		}
-		current, err := restoreJobs.Get(ctx, bundledDBRestoreJob, metav1.GetOptions{})
+		current, err := restoreJobs.Get(t.Context(), bundledDBRestoreJob, metav1.GetOptions{})
 		if err != nil || original.UID != current.UID || original.Generation != current.Generation {
 			t.Fatalf("after %s: restore instructions changed the Helm CronJob: %v", step, err)
 		}
