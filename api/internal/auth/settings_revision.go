@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"time"
@@ -26,7 +27,7 @@ func settingsRevisionCipher(ctx context.Context) (cipher.AEAD, bool) {
 	if err != nil {
 		return nil, false
 	}
-	aead, err := cipher.NewGCMWithRandomNonce(block)
+	aead, err := cipher.NewGCM(block)
 	return aead, err == nil
 }
 
@@ -44,7 +45,12 @@ func SealSettingsRevision(ctx context.Context, binding []byte, heartbeat time.Ti
 	if err != nil {
 		return ""
 	}
-	return base64.RawURLEncoding.EncodeToString(aead.Seal(nil, nil, data, binding))
+	// Prefix a fresh nonce, preserving the NewGCMWithRandomNonce wire format.
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, data, binding))
 }
 
 // OpenSettingsRevision recovers the reviewed heartbeat only for the same binding.
@@ -58,10 +64,11 @@ func OpenSettingsRevision(ctx context.Context, binding []byte, token string) (ti
 		return time.Time{}, false
 	}
 	aead, ok := settingsRevisionCipher(ctx)
-	if !ok {
+	if !ok || len(data) < aead.NonceSize()+aead.Overhead() {
 		return time.Time{}, false
 	}
-	plain, err := aead.Open(nil, nil, data, binding)
+	n := aead.NonceSize()
+	plain, err := aead.Open(nil, data[:n], data[n:], binding)
 	if err != nil {
 		return time.Time{}, false
 	}

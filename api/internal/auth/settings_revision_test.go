@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -93,15 +94,21 @@ func TestSettingsRevisionRejectsInvalidTokens(t *testing.T) {
 	if !ok {
 		t.Fatal("missing revision cipher")
 	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatal(err)
+	}
 	for name, invalid := range map[string]string{
 		"empty":            "",
 		"oversized":        strings.Repeat("A", 129),
 		"invalid encoding": "!?",
 		"truncated":        token[:4],
+		"nonce only":       base64.RawURLEncoding.EncodeToString(nonce),
+		"truncated tag":    base64.RawURLEncoding.EncodeToString(data[:aead.NonceSize()+aead.Overhead()-1]),
 		"padding":          token + "=",
 		"newline":          token + "\n",
 		"tampered":         base64.RawURLEncoding.EncodeToString(data),
-		"invalid time":     base64.RawURLEncoding.EncodeToString(aead.Seal(nil, nil, []byte("invalid time"), binding)),
+		"invalid time":     base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte("invalid time"), binding)),
 	} {
 		if got, ok := OpenSettingsRevision(ctx, binding, invalid); ok || !got.IsZero() {
 			t.Errorf("accepted %s revision", name)
