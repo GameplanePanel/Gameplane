@@ -18,7 +18,7 @@ def dns(*managers, **values):
     enabled = {name: {"enabled": True} for name in managers}
     for name, extra in values.pop("managers", {}).items():
         enabled[name] = {**enabled.get(name, {}), **extra}
-    return {"clusterID": "cluster-a", "offlineCertificates": True, "managers": enabled, **values}
+    return {"clusterID": "cluster-a", "managers": enabled, **values}
 
 
 def render(chart, values, failure=None, release=NAME, **main):
@@ -44,7 +44,8 @@ def check_each_manager(chart):
         objects = render(chart, dns(provider))
         name = f"gameplane-dns-{provider}"
         assert names(objects, "Deployment") == sorted(["gameplane-dns-hub", name])
-        assert names(objects, "Secret") == sorted(["gameplane-dns-ca", "gameplane-dns-hub-tls", f"{name}-tls"])
+        # The main install issues the certificates (spec 057).
+        assert not names(objects, "Secret")
         namespace = f"{CONTROL}-dns" if provider == "zone" else f"{CONTROL}-dns-{provider}"
         assert names(objects, "Namespace") == sorted({f"{CONTROL}-dns", namespace})
         # Credentials, their namespaces and the identity outlive helm uninstall.
@@ -148,8 +149,6 @@ def check_refusals(chart):
     render(chart, dns(), failure="gameplane-dns requires at least one manager")
     render(chart, {**dns("cloudflare"), "clusterID": ""}, failure="gameplane-dns needs a cluster identity")
     render(chart, {**dns("cloudflare"), "clusterID": "Not_A_Label"}, failure="clusterID")
-    # New certificates on every render would restart every DNS pod.
-    render(chart, {**dns("cloudflare"), "offlineCertificates": False}, failure="set offlineCertificates=true")
     render(chart, dns("cloudflare"), operatorEnabled=False, failure="needs the Gameplane operator")
     render(chart, dns("cloudflare"), release="dns", failure=f'must be installed under the release name "{NAME}", not "dns"')
     render(chart, dns("cloudflare"), gamesNamespaces=f"gameplane-games,{CONTROL}-dns", failure="is already used by Gameplane for something else")
