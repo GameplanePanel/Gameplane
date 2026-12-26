@@ -127,9 +127,7 @@ after the whole cluster was lost. Game servers keep running throughout.
 1. Only when the database or the cluster is gone: install CloudNativePG and
    run your usual `helm upgrade --install` with the same values. This creates
    a new, empty database. A standalone panel needs its
-   [encryption key](#missing-or-wrong-management-key) back first. With
-   backups on S3, the log of the job `gameplane-db-first-backup` says that
-   they are there, and every daily backup fails until one is restored.
+   [encryption key](#missing-or-wrong-management-key) back first.
 2. Only to restore from S3, or from a file other than the newest on the
    volume, say which backup. `s3:latest` is the newest S3 snapshot,
    `s3:<snapshot id>` another one, and a file name such as
