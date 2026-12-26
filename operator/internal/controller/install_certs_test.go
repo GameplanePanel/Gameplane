@@ -130,8 +130,8 @@ func TestOldServerMovesOnceItsAgentChecksCallers(t *testing.T) {
 				t.Fatal(err)
 			}
 			old := serverSecret(t, r, "srv-agent-tls")
-			report := LegacyCertificates(r.Client, "ns", "agent-ca")
-			if seen, err := report(t.Context()); err != nil || len(seen.Dependents) != 1 || len(seen.Authorities) != 1 {
+			report := (&LegacyReporter{Reader: r.Client, Status: issuerStatus(t, "another"), Namespace: "ns", CANamespace: "ns", CAName: "agent-ca"}).read
+			if seen, err := report(t.Context()); err != nil || len(seen.dependents) != 1 || len(seen.authorities) != 1 {
 				t.Fatalf("before the move: %+v, %v", seen, err)
 			}
 
@@ -147,8 +147,8 @@ func TestOldServerMovesOnceItsAgentChecksCallers(t *testing.T) {
 				if now.ResourceVersion != old.ResourceVersion {
 					t.Error("the old certificate was replaced")
 				}
-				if len(seen.Dependents) != 1 || seen.Dependents[0].String() != "ns/srv/agent" {
-					t.Errorf("dependents %v", seen.Dependents)
+				if len(seen.dependents) != 1 || seen.dependents[0].String() != "ns/srv/agent" {
+					t.Errorf("dependents %v", seen.dependents)
 				}
 				return
 			}
@@ -156,7 +156,7 @@ func TestOldServerMovesOnceItsAgentChecksCallers(t *testing.T) {
 			if slices.Equal(now.Data["ca.crt"], old.Data["ca.crt"]) {
 				t.Error("the agent still trusts the old CA")
 			}
-			if len(seen.Dependents) != 0 || len(seen.Authorities) != 1 {
+			if len(seen.dependents) != 0 || len(seen.authorities) != 1 {
 				t.Errorf("after the move: %+v", seen)
 			}
 

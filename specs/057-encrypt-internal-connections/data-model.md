@@ -13,6 +13,7 @@ No database table and no CRD changes. Everything is Kubernetes objects in the re
 | `<server>-agent-tls`, `<server>-tunnel-tls`, capture and worker Secrets | Secret | operator, owned by the GameServer or its Job | the server or the Job |
 | `gameplane-pki-parts`, `gameplane-pki-parts-<add-on>` | ConfigMap | main chart, each add-on chart | the release that wrote it |
 | `gameplane-pki-status` | ConfigMap | issuer | the install |
+| `gameplane-pki-legacy` | ConfigMap | operator | the install, until the closing release |
 | `gameplane-agent-ca`, `gameplane-agent-client`, `gameplane-dns-ca`, old DNS Secrets | Secret | chart, unchanged | upgraded installs only, until the closing release |
 
 Fields, names and annotations of the Secrets: [contracts/identities.md](contracts/identities.md). Status keys: [contracts/transition.md](contracts/transition.md).
@@ -31,9 +32,9 @@ The issuer deletes a managed Secret whose role is no longer in the list.
 ## Rules
 
 - One URI per certificate; the role in it equals the `role` of its list entry or per-server kind.
-- A Secret's `ca.crt` never contains an authority that `gameplane-pki-status` does not list.
+- A Secret's `ca.crt` never contains an authority that `gameplane-pki-status` or `gameplane-pki-legacy` does not list.
 - A per-server Secret is `legacy` or `install`, never a mix (one update moves it).
-- The issuer acts only as leader when the operator runs several replicas.
+- One issuer writes at a time: the Deployment has one replica and replaces it with `Recreate`. The store refuses a write to a Secret that changed since it was read.
 - `ca.key` is mounted by no Pod; the issuer reads it through the Kubernetes API.
 
 ## States

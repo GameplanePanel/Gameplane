@@ -3,11 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sync"
 	"time"
 
-	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -22,26 +20,23 @@ import (
 	"github.com/GameplanePanel/gameplane/pki/kubestore"
 )
 
-// setupPartCertificates makes the leader issue the certificates of
-// Gameplane's own parts. The issuer reads the API server directly: a cache of
-// Secrets would need the right to list all of them in the release namespace.
-func setupPartCertificates(mgr ctrl.Manager, cfg issuer.Config) error {
+// setupLegacyReport makes the leader say what still runs on certificates from
+// before the install CA.
+func setupLegacyReport(mgr ctrl.Manager, namespace, caNamespace, caName string) error {
 	client, err := kubernetes.NewForConfigAndClient(mgr.GetConfig(), mgr.GetHTTPClient())
 	if err != nil {
 		return fmt.Errorf("kube client: %w", err)
 	}
-	cfg.Store = kubestore.New(client, cfg.Namespace)
-	cfg.Log = slog.New(logr.ToSlogHandler(ctrl.Log.WithName("pki")))
-	loop, err := issuer.New(cfg)
-	if err != nil {
-		return err
+	reporter := &controller.LegacyReporter{
+		Reader: mgr.GetClient(), Status: mgr.GetAPIReader(), Publisher: kubestore.New(client, namespace),
+		Namespace: namespace, CANamespace: caNamespace, CAName: caName,
 	}
-	if err := metrics.Registry.Register(controller.NewPartCertificateCollector(loop)); err != nil {
-		return fmt.Errorf("register certificate metrics: %w", err)
+	if err := metrics.Registry.Register(reporter); err != nil {
+		return fmt.Errorf("register the metric of old certificates: %w", err)
 	}
 	// A plain RunnableFunc runs on the leader only.
-	if err := mgr.Add(manager.RunnableFunc(loop.Run)); err != nil {
-		return fmt.Errorf("add the issuer: %w", err)
+	if err := mgr.Add(manager.RunnableFunc(reporter.Run)); err != nil {
+		return fmt.Errorf("add the report on old certificates: %w", err)
 	}
 	return nil
 }
@@ -93,8 +88,8 @@ func (h *heldSecrets) Get(ctx context.Context, key client.ObjectKey, obj client.
 }
 
 // ownCertificate reads the operator's certificate from its Secret rather than
-// from a mount: on the first start the operator issues it itself, and a mount
-// would hold the Pod back or show the files a minute late.
+// from a mount: a mount would hold the Pod back until the issuer has made it,
+// and would show a renewed one a minute late.
 func ownCertificate(reader client.Reader, namespace string) pki.Source {
 	key := types.NamespacedName{Namespace: namespace, Name: issuer.Part{Role: pki.RoleOperator}.SecretName()}
 	return pki.SourceFunc(func() (pki.Material, error) {

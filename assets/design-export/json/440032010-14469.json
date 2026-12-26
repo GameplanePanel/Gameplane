@@ -3,7 +3,7 @@
   "name": "Server Detail · Settings · Networking · DNS records (ExternalDNS hand-over)",
   "type": "FRAME",
   "x": 16360,
-  "y": 51997,
+  "y": 53564,
   "width": 1440,
   "height": 1665,
   "fills": [{"type": "SOLID", "color": "#121114"}],

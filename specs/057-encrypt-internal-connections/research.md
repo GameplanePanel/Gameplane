@@ -8,12 +8,14 @@ Checked on master `1e142bf` (v0.6.4) by reading the code, the chart and the spli
 
 **Decision.** Certificates are issued while the install runs, never by the chart.
 
-- The operator issues every certificate of its cluster: the per-server ones as today, and one per control-plane part, from a list the chart writes into a ConfigMap.
-- A chart without an operator (the standalone panel) runs the same issuing loop as a small Deployment `gameplane-pki`, from the API image with its own ServiceAccount.
+- The operator issues the per-server certificates, as today.
+- A small Deployment `gameplane-pki`, from the API image with its own ServiceAccount, issues one certificate per control-plane part, from a list the chart writes into a ConfigMap.
 - The Docker Compose panel runs the same code as a `pki` service that writes files to a volume.
 - The code lives in one new Go module, `pki/`, used by the operator and the API binary.
 
-**Why.** It satisfies FR-011, FR-024, FR-028 and FR-031 with one mechanism, removes the Argo CD and DNS restrictions above, and adds no Pod to a normal install (SC-007). The operator must hold the CA key anyway to sign per-server certificates at the rate the scalability tests need.
+_Changed in the build (2026-12-26)._ The first plan ran the loop for the control-plane parts in the operator, to add no Pod. Creating Secrets cannot be limited to names in Kubernetes, and an account that may create and read Secrets in the release namespace can get a token of any ServiceAccount there. `TestHelmInstall_OperatorSecretNamespaceBoundary` refuses that right for the operator, so the loop has a Pod and an account of its own. It writes the ends of the certificates into `gameplane-pki-status`, and the operator turns them into metrics.
+
+**Why.** It satisfies FR-011, FR-024, FR-028 and FR-031 with one mechanism, removes the Argo CD and DNS restrictions above, and adds one small Pod to an install (54 MiB, R14). The operator must hold the CA key anyway to sign per-server certificates at the rate the scalability tests need.
 
 **Alternatives.** cert-manager: refused by the spec's assumption of no new dependency. A hook Job plus a CronJob: cannot serve the expiry metrics of FR-029 or bring a deleted Secret back at once. One issuer Pod that also signs per-server certificates: puts a network hop or a watch delay into every server creation.
 
@@ -64,7 +66,7 @@ Two facts shape the transition.
 - An agent, capture sidecar or other per-server part stays entirely on the old authority until the operator has seen that it checks callers. The agent says so in its answer to the identity call the operator already makes (`GET /v2/pods/{uid}/identity`, new field `callerCheck`). Then the operator replaces that server's Secret in one step: certificate from the install CA, trust in the install CA only. The agent picks it up without a restart (R6).
 - Callers hold both: the API, the operator, the gateway and the DNS hub mount their new certificate and the old client certificate, trust both authorities, and present the one the server asks for. A TLS server names the authorities it accepts in the handshake, and Go gives that list to `GetClientCertificate`. No per-server bookkeeping is needed in the callers.
 - A new receiver accepts a certificate of an old authority only on a connection that is valid today and only under the old name (`gameplane-api-client` on agents, `gameplane-dns-hub` on DNS managers). The links this feature adds trust the install CA alone (FR-022a).
-- The operator writes what still depends on an old authority into the ConfigMap `gameplane-pki-status` and exports it as a metric (FR-022b).
+- The operator writes what still depends on an old authority into the ConfigMap `gameplane-pki-legacy` and exports it as a metric (FR-022b).
 - A server that is stopped or asleep keeps its old Secret during the transition. The closing release issues from the install CA for every server without asking, because by then no supported agent lacks the check.
 
 **Consequence.** An agent image pinned to a release older than the transition release (`operator.agentImage`, or `spec.agent.image` in a GameTemplate) keeps working during the transition and is refused by the closing release. The preflight of R10 lists such servers.
@@ -106,7 +108,7 @@ With one API replica (the default, `Recreate`) there is a gap while the API rest
 
 ## R10: The closing release and its guard (FR-022c)
 
-**Decision.** The closing chart has a hook Job `gameplane-pki-preflight` (`pre-upgrade` for Helm, `PreSync` for Argo CD) that reads `gameplane-pki-status` and fails, before anything changes, when:
+**Decision.** The closing chart has a hook Job `gameplane-pki-preflight` (`pre-upgrade` for Helm, `PreSync` for Argo CD) that reads `gameplane-pki-legacy` and `gameplane-pki-status` and fails, before anything changes, when:
 
 - the status object does not exist while an old authority Secret does (the transition release was skipped), or
 - any part is still listed as depending on an old authority.

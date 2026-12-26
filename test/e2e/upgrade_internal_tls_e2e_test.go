@@ -41,12 +41,12 @@ func checkInternalTLSUpgrade(t *testing.T, ns, gs string) {
 		return true, ""
 	})
 	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
-		status, err := core.ConfigMaps("gameplane-system").Get(ctx, "gameplane-pki-status", metav1.GetOptions{})
+		status, err := core.ConfigMaps("gameplane-system").Get(ctx, "gameplane-pki-legacy", metav1.GetOptions{})
 		if err != nil {
 			return false, err.Error()
 		}
 		// The phase stays "transition" while the old CA exists.
-		done := status.Data["phase"] == "transition" && status.Data["legacyAuthorities"] != "" && status.Data["problem"] == "" &&
+		done := status.Data["phase"] == "transition" && status.Data["legacyAuthorities"] != "" &&
 			!strings.Contains(status.Data["legacyDependents"], ns+"/"+gs+"/agent")
 		return done, fmt.Sprintf("status %v", status.Data)
 	})

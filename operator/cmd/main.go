@@ -316,9 +316,9 @@ func main() {
 		controlPlaneNamespaceDefault = "gameplane-system"
 	}
 	flag.StringVar(&pkiNamespace, "pki-namespace", "",
-		"Release namespace in which the operator issues the certificates of Gameplane's own parts. Empty issues none.")
+		"Release namespace of the certificate issuer (gameplane-pki), whose CA signs the certificates of game servers. Empty uses the agent CA only.")
 	flag.StringVar(&pkiCASecret, "pki-ca-secret-name", "",
-		"Secret with your own CA (ca.crt, ca.key) that signs those certificates. Empty creates one.")
+		"Secret with your own CA (ca.crt, ca.key). Empty is the one the issuer creates.")
 	flag.StringVar(&pkiCASecretNamespace, "pki-ca-secret-namespace", "",
 		"Namespace of --pki-ca-secret-name. Empty is --pki-namespace.")
 	flag.DurationVar(&pkiLifetime, "pki-certificate-lifetime", pki.DefaultLifetime, "How long an issued certificate is valid.")
@@ -836,15 +836,13 @@ func main() {
 	}
 
 	if pkiNamespace != "" {
-		if err := setupPartCertificates(mgr, issuer.Config{
-			Namespace:           pkiNamespace,
-			SuppliedCA:          pkiCASecret,
-			SuppliedCANamespace: pkiCASecretNamespace,
-			Lifetime:            pkiLifetime,
-			RenewBefore:         pkiRenewBefore,
-			Legacy:              controller.LegacyCertificates(mgr.GetClient(), agentCASecretNamespace, agentCASecretName),
-		}); err != nil {
-			setupLog.Error(err, "unable to set up the certificate issuer")
+		if err := issuer.CheckLifetimes(pkiLifetime, pkiRenewBefore); err != nil {
+			setupLog.Error(err, "invalid certificate lifetimes")
+			os.Exit(1)
+		}
+		metrics.Registry.MustRegister(controller.NewPartCertificateCollector(mgr.GetAPIReader(), pkiNamespace))
+		if err := setupLegacyReport(mgr, pkiNamespace, agentCASecretNamespace, agentCASecretName); err != nil {
+			setupLog.Error(err, "unable to set up the report on old certificates")
 			os.Exit(1)
 		}
 	}

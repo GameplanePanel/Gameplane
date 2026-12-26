@@ -35,10 +35,7 @@ type Config struct {
 	Lifetime            time.Duration
 	RenewBefore         time.Duration
 	Interval            time.Duration
-	// Legacy reports what still depends on a CA from before the install CA.
-	// Nil on an install that never had one.
-	Legacy func(ctx context.Context) (*Legacy, error)
-	Log    *slog.Logger
+	Log                 *slog.Logger
 	// Now replaces the clock in tests.
 	Now func() time.Time
 }
@@ -65,14 +62,12 @@ type Snapshot struct {
 	CANotAfter    time.Time
 	// Certificates holds the end of each part's certificate by Secret name.
 	Certificates map[string]Certificate
-	// Legacy is nil when it is not known.
-	Legacy *Legacy
 }
 
 // Certificate is one issued certificate in a Snapshot.
 type Certificate struct {
-	Role     pki.Role
-	NotAfter time.Time
+	Role     pki.Role  `json:"role"`
+	NotAfter time.Time `json:"notAfter"`
 }
 
 // New checks the configuration and returns an Issuer.
@@ -162,7 +157,7 @@ func (i *Issuer) Pass(ctx context.Context) error {
 
 	ca, err := i.authority(ctx)
 	if err != nil {
-		return errors.Join(err, i.publish(ctx, nil, nil, err))
+		return errors.Join(err, i.publish(ctx, nil, err))
 	}
 	lists, err := i.cfg.Store.PartLists(ctx)
 	if err != nil {
@@ -183,15 +178,13 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	if listErr == nil {
 		problems = append(problems, i.removeUnlisted(ctx, parts))
 	}
-	legacy, err := i.legacy(ctx, ca)
-	problems = append(problems, err)
 
 	i.mu.Lock()
-	i.snapshot = Snapshot{CAFingerprint: ca.Fingerprint(), CANotAfter: ca.NotAfter(), Certificates: certificates, Legacy: legacy}
+	i.snapshot = Snapshot{CAFingerprint: ca.Fingerprint(), CANotAfter: ca.NotAfter(), Certificates: certificates}
 	i.mu.Unlock()
 
 	err = errors.Join(problems...)
-	return errors.Join(err, i.publish(ctx, ca, legacy, err))
+	return errors.Join(err, i.publish(ctx, ca, err))
 }
 
 // authority returns the install CA, creating it on a new install.
@@ -330,10 +323,10 @@ func (i *Issuer) removeUnlisted(ctx context.Context, parts []Part) error {
 }
 
 // publish writes the public CA and the status, when they changed or an hour
-// passed. ca is nil when there is none to use, legacy when it is not known.
-func (i *Issuer) publish(ctx context.Context, ca *pki.CA, legacy *Legacy, problem error) error {
+// passed. ca is nil when there is none to use.
+func (i *Issuer) publish(ctx context.Context, ca *pki.CA, problem error) error {
 	status := map[string]string{"installCAFingerprint": "", "problem": ""}
-	maps.Copy(status, legacy.status())
+	maps.Copy(status, i.Snapshot().status())
 	if problem != nil {
 		status["problem"] = strings.ReplaceAll(problem.Error(), "\n", "; ")
 	}

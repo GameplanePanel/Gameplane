@@ -6,6 +6,8 @@
 
 import type {
   AddonList,
+  AddonName,
+  AddonRunRequest,
   ArchiveFormat,
   CaptureStatus,
   NetworkCapture,
@@ -360,6 +362,10 @@ export interface TelemetryInfo {
 export const Addons = {
   // GET /admin/addons (administrators only).
   list: () => api<AddonList>("/admin/addons"),
+  // POST /admin/addons/{name}/runs (main admin only) — 202 once the installer
+  // in the cluster was asked; the list then carries the run.
+  run: (name: AddonName, body: AddonRunRequest) =>
+    api<undefined>(`/admin/addons/${name}/runs`, { method: "POST", body }),
 };
 
 export const Telemetry = {
