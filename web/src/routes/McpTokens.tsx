@@ -14,7 +14,6 @@ import {
   Input,
   Label,
   ListBox,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -31,6 +30,7 @@ import { defineMessages } from "react-intl";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SettingsNav } from "@/components/ui/SettingsNav";
+import { useConfirmedDisclosure } from "@/lib/useConfirmedDisclosure";
 import type { User } from "@/types";
 import {
   APIError,
@@ -80,6 +80,7 @@ const messages = defineMessages({
   cancel: { id: "web.routes.mcp_tokens.cancel", defaultMessage: "Cancel", description: "MCP tokens: button that closes a dialog without changes; keep it short" },
   create: { id: "web.routes.mcp_tokens.create", defaultMessage: "Create", description: "MCP tokens: submit button of the create-token dialog; keep it short" },
   createdTitle: { id: "web.routes.mcp_tokens.token_created", defaultMessage: "Token created", description: "MCP tokens: title of the dialog that shows the new token once" },
+  confirmFailed: { id: "web.routes.mcp_tokens.confirm_failed", defaultMessage: "Could not confirm the new token. Check the list and revoke any unused token before trying again.", description: "MCP tokens: the panel accepted creation but could not confirm the new token in the account list" },
   copyWarning: { id: "web.routes.mcp_tokens.copy_warning", defaultMessage: "Copy this token now. It will not be shown again.", description: "MCP tokens: warning that the full token is shown only once" },
   tokenField: { id: "web.routes.mcp_tokens.token_field", defaultMessage: "Token", description: "MCP tokens: label above the new token in the reveal dialog" },
   copy: { id: "web.routes.mcp_tokens.copy", defaultMessage: "Copy", description: "MCP tokens: button that copies the token or the client configuration; keep it short" },
@@ -91,9 +92,18 @@ const messages = defineMessages({
 });
 
 function tokenState(t: McpToken, now: number): "active" | "expired" | "revoked" {
-  if (t.revokedAt) return "revoked";
-  if (Date.parse(t.expiresAt) < now) return "expired";
-  return "active";
+  if (t.revokedAt != null) return "revoked";
+  return Date.parse(t.expiresAt) > now ? "active" : "expired";
+}
+
+type TokenList = Awaited<ReturnType<typeof listMcpTokens>>;
+
+function listedToken(list: TokenList, issued: CreatedMcpToken) {
+  const row = list.items.find(item => item.id === issued.id);
+  return !!row && Number.isSafeInteger(row.id) && row.id > 0 && !!row.prefix &&
+    row.prefix === issued.prefix && !!issued.token && issued.token.startsWith(row.prefix) &&
+    row.createdAt === issued.createdAt && row.expiresAt === issued.expiresAt &&
+    row.name === issued.name && tokenState(row, Date.now()) === "active";
 }
 
 // middleEllipsis shortens a token for display; the full value is only copied.
@@ -162,12 +172,14 @@ export function McpTokensPage() {
   if (!me) return null;
   const denied = list.error instanceof APIError && [401,403,404].includes(list.error.status);
   return <PersonalTokens key={JSON.stringify([me.id, me.username, denied])} me={me}
-    tokens={list.isSuccess ? list.data.items : []} loaded={list.isSuccess} error={list.error}/>;
+    list={list.isSuccess ? list.data : undefined} error={list.error}/>;
 }
 
-function PersonalTokens({me, tokens, loaded, error}: {
-  me:User; tokens:McpToken[]; loaded:boolean; error:Error | null;
+function PersonalTokens({me, list, error}: {
+  me: User; list: TokenList | undefined; error: Error | null;
 }) {
+  const loaded = !!list;
+  const tokens = list?.items ?? [];
   const intl = useOptionalIntl();
   const fmt = useFormat();
   const navigate = useNavigate();
@@ -175,7 +187,8 @@ function PersonalTokens({me, tokens, loaded, error}: {
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [days, setDays] = useState<McpTokenLifetimeDays>(DEFAULT_LIFETIME);
-  const [created, setCreated] = useState<CreatedMcpToken | null>(null);
+  const queryKey = ["mcp-tokens", me.id, me.username];
+  const disclosure = useConfirmedDisclosure(queryKey, list, listedToken);
   const [revoking, setRevoking] = useState<McpToken | null>(null);
 
   // Advances once a minute so a token that expires while the page is open turns Expired.
@@ -190,24 +203,22 @@ function PersonalTokens({me, tokens, loaded, error}: {
   }, []);
 
   const create = useMutation({
-    mutationFn: () => createMcpToken(name.trim(), days),
-    // gcTime 0 drops the cached mutation (and the token it holds) once nothing uses it.
     gcTime: 0,
-    onSuccess: (token) => {
-      void qc.invalidateQueries({ queryKey: ["mcp-tokens", me.id, me.username] });
+    mutationFn: async () => {
+      // The mutation must never publish the bearer token to its cache.
+      await disclosure.confirm(await createMcpToken(name.trim(), days));
+    },
+    onSuccess: () => {
       setCreateOpen(false);
       setName("");
       setDays(DEFAULT_LIFETIME);
-      setCreated(token);
-      // reset() detaches the observer; gcTime 0 removes the cached entry. Only the reveal state keeps the secret.
-      create.reset();
     },
   });
 
   const revoke = useMutation({
     mutationFn: (id: number) => revokeMcpToken(id),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["mcp-tokens", me.id, me.username] });
+      void qc.invalidateQueries({ queryKey, exact: true });
       setRevoking(null);
     },
   });
@@ -217,10 +228,6 @@ function PersonalTokens({me, tokens, loaded, error}: {
     setName("");
     setDays(DEFAULT_LIFETIME);
     create.reset();
-  };
-
-  const closeCreated = () => {
-    setCreated(null);
   };
 
   return (
@@ -251,6 +258,9 @@ function PersonalTokens({me, tokens, loaded, error}: {
               {errorTextIntl(intl, error, intl.formatMessage(messages.loadFailed))}
             </p>
           )}
+      {disclosure.unconfirmed && loaded && (
+        <p role="alert" className="text-sm text-danger">{intl.formatMessage(messages.confirmFailed)}</p>
+      )}
 
           {loaded && tokens.length === 0 ? (
             <Card>
@@ -322,67 +332,70 @@ function PersonalTokens({me, tokens, loaded, error}: {
         </div>
       </div>
 
-      <Modal isOpen={createOpen} onOpenChange={(open) => { if (!open) closeCreate(); }}>
-        <ModalBackdrop isDismissable={!create.isPending} isKeyboardDismissDisabled={create.isPending}>
-          <ModalContainer>
-            <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
-              <ModalHeader>
-                <ModalHeading>{intl.formatMessage(messages.createTitle)}</ModalHeading>
-              </ModalHeader>
-              <ModalBody className="gap-3">
-                <Label htmlFor="mcp-token-name" className="text-xs">{intl.formatMessage(messages.nameLabel)}</Label>
-                <Input
-                  id="mcp-token-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={intl.formatMessage(messages.namePlaceholder)}
-                  disabled={create.isPending}
-                  autoComplete="off"
-                />
-                <Select
-                  className="flex flex-col gap-1.5"
-                  value={String(days)}
-                  onChange={(v) => {
-                    const next = LIFETIME_OPTIONS.find((o) => String(o) === String(v));
-                    if (next) setDays(next);
-                  }}
-                  isDisabled={create.isPending}
+      <ModalBackdrop
+        isOpen={createOpen} onOpenChange={(open) => { if (!open) closeCreate(); }}
+        isDismissable={!create.isPending} isKeyboardDismissDisabled={create.isPending}
+      >
+        <ModalContainer>
+          <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
+            <ModalHeader>
+              <ModalHeading>{intl.formatMessage(messages.createTitle)}</ModalHeading>
+            </ModalHeader>
+            <ModalBody className="gap-3">
+              <Label htmlFor="mcp-token-name" className="text-xs">{intl.formatMessage(messages.nameLabel)}</Label>
+              <Input
+                id="mcp-token-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={intl.formatMessage(messages.namePlaceholder)}
+                disabled={create.isPending}
+                autoComplete="off"
+              />
+              <Select
+                className="flex flex-col gap-1.5"
+                value={String(days)}
+                onChange={(v) => {
+                  const next = LIFETIME_OPTIONS.find((o) => String(o) === String(v));
+                  if (next) setDays(next);
+                }}
+                isDisabled={create.isPending}
+              >
+                <Label htmlFor="mcp-token-days" className="text-xs">{intl.formatMessage(messages.expiresIn)}</Label>
+                <Select.Trigger
+                  id="mcp-token-days"
+                  className="w-full items-center rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80"
                 >
-                  <Label htmlFor="mcp-token-days" className="text-xs">{intl.formatMessage(messages.expiresIn)}</Label>
-                  <Select.Trigger
-                    id="mcp-token-days"
-                    className="w-full items-center rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80"
-                  >
-                    <Select.Value />
-                    <Select.Indicator className="ml-auto h-4 w-4" />
-                  </Select.Trigger>
-                  <Select.Popover className="rounded border border-border">
-                    <ListBox className="p-0" aria-label={intl.formatMessage(messages.expiresIn)}>
-                      {LIFETIME_OPTIONS.map((o) => (
-                        <TextOption key={o} id={String(o)}>
-                          {intl.formatMessage({ id: "web.routes.mcp_tokens.lifetime_days", defaultMessage: "{count} days", description: "MCP tokens: a token lifetime option; {count} is the number of days" }, { count: o })}
-                        </TextOption>
-                      ))}
-                    </ListBox>
-                  </Select.Popover>
-                </Select>
-                <p className="text-sm text-muted">{intl.formatMessage(messages.createHint)}</p>
-                <ErrorLine error={create.error} />
-              </ModalBody>
-              <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
-                <Button variant="ghost" size="sm" onPress={closeCreate} isDisabled={create.isPending}>
-                  {intl.formatMessage(messages.cancel)}
-                </Button>
-                <Button size="sm" isDisabled={name.trim() === "" || create.isPending} onPress={() => create.mutate()}>
-                  {intl.formatMessage(messages.create)}
-                </Button>
-              </ModalFooter>
-            </ModalDialog>
-          </ModalContainer>
-        </ModalBackdrop>
-      </Modal>
+                  <Select.Value />
+                  <Select.Indicator className="ml-auto h-4 w-4" />
+                </Select.Trigger>
+                <Select.Popover className="rounded border border-border">
+                  <ListBox className="p-0" aria-label={intl.formatMessage(messages.expiresIn)}>
+                    {LIFETIME_OPTIONS.map((o) => (
+                      <TextOption key={o} id={String(o)}>
+                        {intl.formatMessage({ id: "web.routes.mcp_tokens.lifetime_days", defaultMessage: "{count} days", description: "MCP tokens: a token lifetime option; {count} is the number of days" }, { count: o })}
+                      </TextOption>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+              <p className="text-sm text-muted">{intl.formatMessage(messages.createHint)}</p>
+              <ErrorLine error={create.error} />
+            </ModalBody>
+            <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
+              <Button variant="ghost" size="sm" onPress={closeCreate} isDisabled={create.isPending}>
+                {intl.formatMessage(messages.cancel)}
+              </Button>
+              <Button size="sm" isDisabled={name.trim() === "" || create.isPending} onPress={() => create.mutate()}>
+                {intl.formatMessage(messages.create)}
+              </Button>
+            </ModalFooter>
+          </ModalDialog>
+        </ModalContainer>
+      </ModalBackdrop>
 
-      {created && <CreatedTokenDialog token={created} onClose={closeCreated} />}
+      {disclosure.visible && (
+        <CreatedTokenDialog token={disclosure.visible} canCopy={disclosure.canCopy} onClose={disclosure.dismiss} />
+      )}
 
       {revoking && (
         <ConfirmDialog
@@ -412,7 +425,9 @@ function PersonalTokens({me, tokens, loaded, error}: {
 
 // CreatedTokenDialog shows the secret exactly once. It is mounted only while a
 // freshly created token is held, and onClose drops that state.
-function CreatedTokenDialog({ token, onClose }: { token: CreatedMcpToken; onClose: () => void }) {
+function CreatedTokenDialog({ token, canCopy, onClose }: {
+  token: CreatedMcpToken; canCopy: () => boolean; onClose: () => void;
+}) {
   const intl = useOptionalIntl();
   const configText = clientConfig(token.token, window.location.origin);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -422,54 +437,53 @@ function CreatedTokenDialog({ token, onClose }: { token: CreatedMcpToken; onClos
     onClose();
   };
   const copyToClipboard = (text: string) => {
+    if (!canCopy()) return;
     void copyText(text).then(() => setCopyFailed(false), () => setCopyFailed(true));
   };
 
   return (
-    <Modal isOpen onOpenChange={(open) => { if (!open) dismiss(); }}>
-      <ModalBackdrop>
-        <ModalContainer>
-          <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
-            <ModalHeader>
-              <ModalHeading>{intl.formatMessage(messages.createdTitle)}</ModalHeading>
-            </ModalHeader>
-            <ModalBody className="gap-4">
-              <div role="alert" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-                <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden />
-                <span>{intl.formatMessage(messages.copyWarning)}</span>
-              </div>
+    <ModalBackdrop isOpen onOpenChange={(open) => { if (!open) dismiss(); }}>
+      <ModalContainer>
+        <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
+          <ModalHeader>
+            <ModalHeading>{intl.formatMessage(messages.createdTitle)}</ModalHeading>
+          </ModalHeader>
+          <ModalBody className="gap-4">
+            <div role="alert" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
+              <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden />
+              <span>{intl.formatMessage(messages.copyWarning)}</span>
+            </div>
 
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium">{intl.formatMessage(messages.tokenField)}</div>
-                <div className="flex items-center gap-2">
-                  <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-surface px-3 py-2 font-mono text-sm">
-                    {middleEllipsis(token.token)}
-                  </code>
-                  <Button size="sm" variant="secondary" onPress={() => copyToClipboard(token.token)}>
-                    {intl.formatMessage(messages.copy)}
-                  </Button>
-                </div>
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium">{intl.formatMessage(messages.tokenField)}</div>
+              <div className="flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-surface px-3 py-2 font-mono text-sm">
+                  {middleEllipsis(token.token)}
+                </code>
+                <Button size="sm" variant="secondary" onPress={() => copyToClipboard(token.token)}>
+                  {intl.formatMessage(messages.copy)}
+                </Button>
               </div>
+            </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-xs font-medium">{intl.formatMessage(messages.configLabel)}</div>
-                  <Button size="sm" variant="secondary" onPress={() => copyToClipboard(configText)}>
-                    {intl.formatMessage(messages.copy)}
-                  </Button>
-                </div>
-                <pre className="max-h-72 overflow-auto rounded-md border border-border bg-surface p-3 font-mono text-xs">
-                  <code>{configText}</code>
-                </pre>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-medium">{intl.formatMessage(messages.configLabel)}</div>
+                <Button size="sm" variant="secondary" onPress={() => copyToClipboard(configText)}>
+                  {intl.formatMessage(messages.copy)}
+                </Button>
               </div>
-              {copyFailed && <p className="text-sm text-danger">{intl.formatMessage(messages.copyFailed)}</p>}
-            </ModalBody>
-            <ModalFooter className="flex-wrap flex items-center justify-end">
-              <Button size="sm" onPress={dismiss}>{intl.formatMessage(messages.done)}</Button>
-            </ModalFooter>
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border border-border bg-surface p-3 font-mono text-xs">
+                <code>{configText}</code>
+              </pre>
+            </div>
+            {copyFailed && <p className="text-sm text-danger">{intl.formatMessage(messages.copyFailed)}</p>}
+          </ModalBody>
+          <ModalFooter className="flex-wrap flex items-center justify-end">
+            <Button size="sm" onPress={dismiss}>{intl.formatMessage(messages.done)}</Button>
+          </ModalFooter>
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }

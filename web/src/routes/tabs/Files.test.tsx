@@ -4,6 +4,7 @@ import { bindBrowserSession } from "@/lib/browserSession";
 import { useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { FakeXHR } from "@/test/fakeXHR";
 import { FilesTab } from "./Files";
@@ -670,12 +671,14 @@ describe("FilesTab", () => {
   });
 
   it("creates a new folder via /files/mkdir", async () => {
-    let mkdirURL: string | null = null;
+    const user = userEvent.setup();
+    const pending = deferredResponse();
+    const writes: string[] = [];
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
       if (url.startsWith("/servers/mc-survival/files/list")) return jsonRes(ROOT_ENTRIES);
       if (url.startsWith("/servers/mc-survival/files/mkdir") && init?.method === "POST") {
-        mkdirURL = url;
-        return new Response(null, { status: 204 });
+        writes.push(url);
+        return pending.promise;
       }
       throw new Error(`unexpected fetch: ${url} ${init?.method ?? "GET"}`);
     });
@@ -685,14 +688,18 @@ describe("FilesTab", () => {
     fireEvent.click(screen.getByRole("button", { name: /New folder/ }));
     const input = await screen.findByPlaceholderText("my-folder");
     fireEvent.change(input, { target: { value: "mods-disabled" } });
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /^Create$/ }));
-    });
-    await waitFor(() =>
-      expect(mkdirURL).toBe(
-        "/servers/mc-survival/files/mkdir?path=%2Fmods-disabled",
-      ),
-    );
+    try {
+      await user.click(screen.getByRole("button", { name: /^Create$/ }));
+      await waitFor(() => expect(input).toBeDisabled());
+      await user.keyboard("{Escape}");
+      expect(screen.getByRole("dialog", { name: "New folder" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(input).toHaveValue("mods-disabled");
+      expect(writes).toEqual(["/servers/mc-survival/files/mkdir?path=%2Fmods-disabled"]);
+    } finally {
+      pending.resolve(new Response(null, { status: 204 }));
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   // Below `md` the tree and editor stack instead of sitting side by side;
