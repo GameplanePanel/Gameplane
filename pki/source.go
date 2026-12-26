@@ -37,26 +37,49 @@ func (f SourceFunc) Load() (Material, error) { return f() }
 // DirSource reads the material from a mounted Secret.
 type DirSource string
 
-// Load reads the three files from one generation of the mount. Kubernetes
-// swaps the "..data" link when a Secret changes; following it once keeps a
-// certificate of one generation from meeting the key of the next.
+// Load reads the three files from one generation of the mount.
 func (d DirSource) Load() (Material, error) {
-	dir := string(d)
-	target, err := os.Readlink(filepath.Join(dir, "..data"))
-	switch {
-	case err == nil:
-		dir = filepath.Join(dir, target)
-	case !errors.Is(err, os.ErrNotExist):
-		return Material{}, fmt.Errorf("resolve the mounted certificate: %w", err)
-	}
+	return FileSource{
+		Cert: filepath.Join(string(d), CertFile),
+		Key:  filepath.Join(string(d), KeyFile),
+		CA:   filepath.Join(string(d), CAFile),
+	}.Load()
+}
+
+// FileSource reads the material from three named files, which may lie in
+// different mounts.
+type FileSource struct {
+	Cert, Key, CA string
+}
+
+// Load reads every file of one mount from one generation of it. Kubernetes
+// swaps the "..data" link when a Secret changes; following it once per folder
+// keeps a certificate of one generation from meeting the key of the next.
+func (f FileSource) Load() (Material, error) {
+	generations := map[string]string{}
 	var m Material
 	for _, file := range []struct {
-		name string
+		path string
 		into *[]byte
-	}{{CertFile, &m.Cert}, {KeyFile, &m.Key}, {CAFile, &m.CA}} {
-		data, err := os.ReadFile(filepath.Join(dir, file.name))
+	}{{f.Cert, &m.Cert}, {f.Key, &m.Key}, {f.CA, &m.CA}} {
+		path := filepath.Clean(file.path)
+		dir := filepath.Dir(path)
+		generation, ok := generations[dir]
+		if !ok {
+			target, err := os.Readlink(filepath.Join(dir, "..data"))
+			switch {
+			case err == nil:
+				generation = filepath.Join(dir, target)
+			case errors.Is(err, os.ErrNotExist):
+				generation = dir
+			default:
+				return Material{}, fmt.Errorf("resolve the mounted certificate: %w", err)
+			}
+			generations[dir] = generation
+		}
+		data, err := os.ReadFile(filepath.Join(generation, filepath.Base(path)))
 		if err != nil {
-			return Material{}, fmt.Errorf("read %s: %w", filepath.Join(string(d), file.name), err)
+			return Material{}, fmt.Errorf("read %s: %w", path, err)
 		}
 		*file.into = data
 	}
@@ -66,6 +89,7 @@ func (d DirSource) Load() (Material, error) {
 // parsed is material ready for a handshake.
 type parsed struct {
 	cert tls.Certificate
+	cas  []*x509.Certificate
 	pool *x509.CertPool
 }
 
@@ -86,7 +110,7 @@ func load(src Source) (*parsed, error) {
 	for _, ca := range cas {
 		pool.AddCert(ca)
 	}
-	return &parsed{cert: cert, pool: pool}, nil
+	return &parsed{cert: cert, cas: cas, pool: pool}, nil
 }
 
 // Check reports whether the source has usable material now. A part calls it
