@@ -88,7 +88,7 @@ var (
 
 // dnsLayer is what the chart install of the DNS layer gives the tests.
 type dnsLayer struct {
-	// clusterID is dns.clusterID: unique per CI run, so records left at a real
+	// clusterID is the add-on's clusterID: unique per CI run, so records left at a real
 	// provider by another run are never this run's (dns_providers_e2e_test.go).
 	clusterID string
 	// credNS is the namespace of the zone manager's TSIG keys (OD-10), read
@@ -105,6 +105,7 @@ type dnsFixture struct {
 	probeIP       string // allowed secondary address (positive control)
 	strangerIP    string // not on the allowed list
 	xfrSecret     string // base64 TSIG secret of gp-xfr
+	updateSecret  string // base64 TSIG secret of gp-update, which may also transfer test.lan
 }
 
 var (
@@ -485,27 +486,53 @@ func TestDNS_MinecraftJavaSRVJoin_Joined(t *testing.T) {
 	})
 }
 
-// ensureDNSLayer enables the DNS layer once per test process and returns what
-// the tests need from it. A failure is reported by the test that ran the
-// upgrade; the others fail with a pointer to it.
+// dnsRelease is the DNS add-on chart's fixed release name (spec 058).
+const dnsRelease = "gameplane-dns"
+
+// dnsLayerValues turns on the managers the shared fixture needs, and every
+// provider manager this run has an account for. They all come with the first
+// install, before any test starts restarting individual deployments: another
+// Helm upgrade can restart them all.
+func dnsLayerValues(clusterID string) string {
+	values := "clusterID=" + clusterID +
+		",managers.rfc2136.enabled=true,managers.zone.enabled=true,managers.zone.serviceType=NodePort"
+	for _, provider := range configuredDNSProviders() {
+		values += ",managers." + provider + ".enabled=true"
+	}
+	return values
+}
+
+// upgradeDNSAddon installs the DNS add-on beside the bucket's panel, or
+// changes the installed one. Values set by an earlier call are kept.
+func upgradeDNSAddon(t *testing.T, values string) {
+	t.Helper()
+	chart := addonChartDir(dnsRelease)
+	if out, err := addonHelm(t.Context(), "dependency", "build", chart); err != nil {
+		t.Fatalf("helm dependency build %s: %v\n%s", chart, err, out)
+	}
+	if out, err := addonHelm(t.Context(), "upgrade", "--install", dnsRelease, chart, "--namespace", dnsSystemNS,
+		"--reuse-values", "--set", values, "--wait", "--timeout", "6m"); err != nil {
+		t.Fatalf("helm upgrade --install %s (%s): %v\n%s", dnsRelease, values, err, out)
+	}
+}
+
+// ensureDNSLayer installs the DNS add-on once per test process and returns
+// what the tests need from it. A failure is reported by the test that ran the
+// install; the others fail with a pointer to it.
 func ensureDNSLayer(t *testing.T) dnsLayer {
+	t.Helper()
+	return ensureDNSLayerWith(t, func(clusterID string) { upgradeDNSAddon(t, dnsLayerValues(clusterID)) })
+}
+
+// ensureDNSLayerWith is ensureDNSLayer with another way to install the layer,
+// for the test that starts from a release made before the split.
+func ensureDNSLayerWith(t *testing.T, install func(clusterID string)) dnsLayer {
 	t.Helper()
 	dnsLayerOnce.Do(func() {
 		id := dnsRunClusterID()
-		sets := []string{
-			"dns.enabled=true",
-			"dns.clusterID=" + id,
-			"dns.managers.rfc2136.enabled=true",
-			"dns.managers.zone.enabled=true",
-			"dns.managers.zone.serviceType=NodePort",
-		}
-		// Install every configured manager before any test starts restarting
-		// individual deployments. Another Helm upgrade can restart them all.
-		for _, provider := range configuredDNSProviders() {
-			sets = append(sets, "dns.managers."+provider+".enabled=true")
-		}
-		helmUpgradeReuse(t.Context(), t, sets...)
-		// The operator restarts with --dns-enabled; the hub and the managers are new.
+		install(id)
+		// The hub and the managers are new. The operator keeps running and
+		// notices the add-on by itself within two minutes.
 		for _, d := range []string{"gameplane-operator", dnsHubDeploy, dnsRFCDeploy, dnsZoneDeploy} {
 			dnsRollout(t, d)
 		}
@@ -537,7 +564,7 @@ func setupDNSFixture(t *testing.T, layer dnsLayer) dnsFixture {
 	t.Helper()
 	ctx := t.Context()
 	fx := dnsFixture{dnsLayer: layer, xfrSecret: randomTSIGSecret(t)}
-	updateSecret := randomTSIGSecret(t)
+	fx.updateSecret = randomTSIGSecret(t)
 
 	zm, err := envInstance.K8s.CoreV1().Services(dnsSystemNS).Get(ctx, dnsZoneService, metav1.GetOptions{})
 	if err != nil {
@@ -556,7 +583,7 @@ func setupDNSFixture(t *testing.T, layer dnsLayer) dnsFixture {
 	}
 	conf := renderNamedConf(t, map[string]any{
 		"UpdateKey":     dnsUpdateKey,
-		"UpdateSecret":  updateSecret,
+		"UpdateSecret":  fx.updateSecret,
 		"XfrKey":        dnsXfrKey,
 		"XfrSecret":     fx.xfrSecret,
 		"RFCZone":       dnsRFCZone,
@@ -614,7 +641,7 @@ func setupDNSFixture(t *testing.T, layer dnsLayer) dnsFixture {
 			"server":        net.JoinHostPort(fx.bindIP, "53"),
 			"tsigName":      dnsUpdateKey,
 			"tsigAlgorithm": "hmac-sha256",
-			"tsigSecret":    updateSecret,
+			"tsigSecret":    fx.updateSecret,
 		},
 	})
 	for _, zone := range []string{dnsHostedZone, dnsJoinZone} {
@@ -642,7 +669,7 @@ func setupDNSFixture(t *testing.T, layer dnsLayer) dnsFixture {
 	return fx
 }
 
-// dnsRunClusterID is the dns.clusterID of this run: unique per CI run and
+// dnsRunClusterID is the add-on's clusterID of this run: unique per CI run and
 // attempt, random otherwise. It is a DNS label, as the chart requires.
 func dnsRunClusterID() string {
 	if run := os.Getenv("GITHUB_RUN_ID"); run != "" {

@@ -91,7 +91,7 @@ runs:
         redact() { sed -E -f "$GITHUB_ACTION_PATH/redact.sed"; }
 
         ctx="$DUMP_CONTEXT"
-        # The DNS hub and managers (spec 046) exist only when dns.enabled is set.
+        # The DNS hub and managers (spec 046) exist only with the gameplane-dns add-on (spec 058).
         for d in $(kubectl --context "$ctx" get deployments -n gameplane-system -o name 2>/dev/null | grep '/gameplane-dns-' || true); do
           echo "=== $d ==="
           kubectl --context "$ctx" logs -n gameplane-system "$d" --tail=300 2>&1 | redact || true

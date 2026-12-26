@@ -17,8 +17,8 @@ import (
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
-// withGameServerReconcilerDNS is withGameServerReconciler with DNSEnabled set,
-// so the operator builds DNSRecordSets for game servers (spec 046).
+// withGameServerReconcilerDNS is withGameServerReconciler with the DNS add-on
+// installed, so the operator builds DNSRecordSets for game servers (spec 046).
 func withGameServerReconcilerDNS(t *testing.T, ns string) setupReconciler {
 	t.Helper()
 	seedAgentCA(t, ns, "agent-ca")
@@ -30,7 +30,7 @@ func withGameServerReconcilerDNS(t *testing.T, ns string) setupReconciler {
 			AgentImage:             "ghcr.io/gameplanepanel/gameplane/agent:test",
 			AgentCASecretName:      "agent-ca",
 			AgentCASecretNamespace: ns,
-			DNSEnabled:             true,
+			Addons:                 dnsAddonInstalled(t),
 		}).SetupWithManager(mgr)
 	}
 }

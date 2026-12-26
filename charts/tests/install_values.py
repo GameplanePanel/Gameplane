@@ -11,13 +11,17 @@ import sys
 
 import yaml
 
+TEXTS = (
+    "version", "gamesNamespaces", "podSecurityVersion", "controlPlaneNamespace",
+    "apiServerCIDRs", "kubeletCIDRs", "privateCIDRs", "ciliumPolicies",
+)
 BOOLEANS = ("networkPolicies", "apiEnabled", "operatorEnabled", "standalone", "databaseBackup")
 
 
 def install_values(objects):
     """Return the add-on values that describe the main install in objects."""
     record = next(obj["data"] for obj in objects if obj["kind"] == "ConfigMap" and obj["metadata"]["name"] == "gameplane-install")
-    main = {key: record[key] for key in ("version", "gamesNamespaces", "podSecurityVersion")}
+    main = {key: record[key] for key in TEXTS}
     main.update({key: record[key] == "true" for key in BOOLEANS})
     main["databaseInstances"] = int(record["databaseInstances"])
     return {"main": main, "image": {"registry": record["imageRegistry"], "tag": record["imageTag"]}}

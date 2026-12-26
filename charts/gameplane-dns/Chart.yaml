@@ -1,0 +1,18 @@
+apiVersion: v2
+name: gameplane-dns
+description: Gameplane add-on. DNS hub and record managers that publish DNS records for game servers.
+type: application
+version: 0.6.4
+appVersion: "0.6.4"
+kubeVersion: ">=1.30.0-0"
+annotations:
+  gameplane.local/source-checkout: "true"
+home: https://github.com/GameplanePanel/gameplane
+sources:
+  - https://github.com/GameplanePanel/gameplane
+maintainers:
+  - name: Gameplane contributors
+dependencies:
+  - name: gameplane-lib
+    version: ">=0.0.0-0"
+    repository: file://../gameplane-lib

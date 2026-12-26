@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -68,10 +69,10 @@ type GameServerReconciler struct {
 	// OD-7). Empty disables key sharing and disallows root overrides (fail
 	// closed).
 	ControlPlaneNamespace string
-	// DNSEnabled turns on DNSRecordSet publication for game servers (spec
-	// 046). When false the reconciler builds no record sets and does not
-	// watch DNSRecordSet objects, so the CRD may be absent.
-	DNSEnabled bool
+	// Addons tells which add-ons are installed (spec 058). While the DNS
+	// add-on is, the reconciler publishes DNSRecordSets for game servers (spec
+	// 046). Without a reader no add-on is, and DNSRecordSets are not watched.
+	Addons AddonReader
 
 	Scheme *runtime.Scheme
 
@@ -858,9 +859,13 @@ func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&gameplanev1alpha1.GameTemplate{}, handler.EnqueueRequestsFromMapFunc(r.mapTemplateToGameServers),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapSecuritySettingsToGameServers))
-	// The DNSRecordSet CRD may be absent, so it is only watched when DNS is on.
-	if r.DNSEnabled {
-		b = b.Owns(&gameplanev1alpha1.DNSRecordSet{})
+	if r.Addons.Reader != nil {
+		changes := make(chan event.GenericEvent)
+		if err := mgr.Add(r.Addons.notifier(changes)); err != nil {
+			return fmt.Errorf("follow add-on changes: %w", err)
+		}
+		b = b.Owns(&gameplanev1alpha1.DNSRecordSet{}).
+			WatchesRawSource(source.Channel(changes, handler.EnqueueRequestsFromMapFunc(r.mapAddonsToGameServers)))
 	}
 	return b.Complete(r)
 }
@@ -899,6 +904,21 @@ func (r *GameServerReconciler) mapTemplateToGameServers(ctx context.Context, obj
 		if gs.Spec.TemplateRef.Name == obj.GetName() {
 			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(gs)})
 		}
+	}
+	return requests
+}
+
+// mapAddonsToGameServers wakes every server when an add-on appears or goes,
+// because what a server publishes depends on it.
+func (r *GameServerReconciler) mapAddonsToGameServers(ctx context.Context, _ client.Object) []reconcile.Request {
+	var servers gameplanev1alpha1.GameServerList
+	if err := r.List(ctx, &servers); err != nil {
+		log.FromContext(ctx).Error(err, "list servers for an add-on change")
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(servers.Items))
+	for i := range servers.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&servers.Items[i])})
 	}
 	return requests
 }

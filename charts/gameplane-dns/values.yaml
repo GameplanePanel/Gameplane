@@ -1,0 +1,97 @@
+# Gameplane add-on: DNS record managers (spec 046). One hub per game cluster reconciles DNSZone
+# and DNSRecordSet objects and calls each enabled manager over HTTPS with mutual TLS (TLS 1.3,
+# port 8443); the chart generates the CA and the certificates. Each enabled manager is its own
+# Deployment with its own ServiceAccount, and only a manager can read credential Secrets (the hub
+# cannot read any). While this chart is installed the operator builds the record sets of game
+# servers. DNS Secrets live in namespaces of their own that the chart creates and keeps on
+# uninstall: each provider manager's credentials in the control-plane namespace plus
+# "-dns-<provider>" (by default <release namespace>-credentials-dns-cloudflare and so on), and
+# the zone manager's TSIG keys in the control-plane namespace plus "-dns". Each manager can read
+# Secrets in its own namespace only, and nothing else is stored there.
+#
+# Install it under its own name, in the namespace of the gameplane release:
+#   helm install gameplane-dns oci://ghcr.io/gameplanepanel/charts/gameplane-dns \
+#     --version <Gameplane version> -n <namespace> --set managers.cloudflare.enabled=true
+
+image:
+  # Empty = the registry and tag of the main install.
+  registry: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+  # Pin images by digest: {dns-hub: "sha256:...", dns-manager: "sha256:..."}.
+  digests: {}
+  pullSecrets: []
+
+# Stable identity of this cluster, written into the ownership marker of every record it
+# publishes so two clusters that share a zone never touch each other's records. Empty uses
+# gateway.clusterID of the main install, then the UID of kube-system (read from the live
+# cluster at install or upgrade). An offline render has neither and fails: set it.
+# The identity in use is stored in the ConfigMap gameplane-dns-identity and never changes on its
+# own afterwards; a different explicit value here is refused.
+clusterID: ""
+hub:
+  # Empty repository and tag => {image.registry}/dns-hub:{image.tag} (image.digests applies).
+  # Set either to replace that part of the reference.
+  image: {repository: "", tag: ""}
+  resources: {}
+# One Deployment per enabled manager; at least one is required. Every manager also accepts
+# `resources` (a Kubernetes resources block; default none).
+managers:
+  cloudflare: {enabled: false}
+  ovh: {enabled: false}
+  hetzner: {enabled: false}
+  # ports: egress ports of the dynamic-update server named in each zone's credentials Secret
+  # (TCP and UDP), when the main install has network policies on.
+  rfc2136: {enabled: false, ports: [53]}
+  zone:
+    enabled: false
+    # The hidden primary serves zone transfers and change notices to the allowed secondaries
+    # on port 53 (TCP and UDP). LoadBalancer or NodePort: the secondaries are outside the cluster.
+    serviceType: LoadBalancer
+    # LoadBalancer only: requested external IP, when the cloud supports it. Empty = provider default.
+    loadBalancerIP: ""
+    # NodePort only: fixed node port (30000-32767), used for both TCP and UDP. null = Kubernetes chooses.
+    nodePort: null
+# Image of every manager. Empty repository and tag => {image.registry}/dns-manager:{image.tag}.
+managerImage: {repository: "", tag: ""}
+# Remote operator-only installs (api.enabled=false): the identity the central panel uses on
+# this cluster, as subjects of its registered kubeconfig. They get what the API needs to manage
+# zones here: DNSZone objects, the Admin record sets in the control-plane namespace and the
+# credential Secrets in the DNS namespace. Empty creates no grant, and zones on this cluster
+# cannot be managed from the panel. Same shape as operator.securitySettingsSubjects.
+panelSubjects: []
+# Prometheus Operator scraping of the hub's HTTPS metrics. scrapeNamespaceSelector is the
+# namespaceSelector of your Prometheus; it opens port 8443 to it when
+# the main install has network policies on.
+serviceMonitor: {enabled: false, labels: {}, scrapeNamespaceSelector: {}}
+# Alert when that target is down. Needs serviceMonitor.enabled.
+prometheusRule: {enabled: false, labels: {}}
+# Placement of the hub and every manager.
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+
+# The chart makes the DNS CA and certificates at install time and reads them back from the
+# cluster later. A render without a cluster cannot, so it would replace them every time and is
+# refused, unless this is true.
+offlineCertificates: false
+
+# The main install, for renders without a cluster (helm template). On a live cluster these are
+# read from the main install and may stay empty.
+main:
+  version: ""
+  gamesNamespaces: ""
+  networkPolicies: null
+  apiEnabled: null
+  operatorEnabled: null
+  standalone: null
+  podSecurityVersion: ""
+  # Empty = the release namespace.
+  controlPlaneNamespace: ""
+  # Comma-separated lists and mode of the main chart's networkPolicies; empty = its defaults.
+  apiServerCIDRs: ""
+  kubeletCIDRs: ""
+  privateCIDRs: ""
+  ciliumPolicies: ""

@@ -22,7 +22,7 @@ import (
 // test writes only names under <clusterID>-<provider>.<zone> and the
 // _gameplane-check TXT record of the write test.
 //
-// Every run uses its own dns.clusterID (ensureDNSLayer), so deleting the zone
+// Every run uses its own clusterID (ensureDNSLayer), so deleting the zone
 // with keep_records=false withdraws only this run's records, never another
 // run's. Records are read back from the zone's authoritative name servers
 // (NS lookup through the runner's resolver, then direct queries to the first

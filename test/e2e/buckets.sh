@@ -600,14 +600,17 @@ EOF
 }
 
 # dns (spec 046): DNS record managers. Owns its cluster like sftp: the first
-# TestDNS_* test runs `helm upgrade --reuse-values` to enable the DNS layer
-# (hub, rfc2136 and zone managers) and brings up the BIND fixture from
-# testdata/dns/. The cloud provider tests skip unless their DNS_E2E_* secrets
+# TestDNS_* test installs the DNS add-on chart gameplane-dns (hub, rfc2136 and
+# zone managers) and brings up the BIND fixture from testdata/dns/.
+# TestDNS_UpgradeSplit (spec 058) is not parallel, so it runs before the rest:
+# it starts from a release that rendered DNS itself, moves it to the add-on,
+# and leaves that add-on for the others. The cloud provider tests skip unless their DNS_E2E_* secrets
 # are set. TestDNS_MinecraftJavaSRVJoin_Joined needs GAMEPLANE_E2E_GAME_BOT=1
 # (the CI leg sets it). Login tally: one e2e-admin login for the shared
 # fixture plus one per provider test that runs, at most 4 of the ~7 ceiling.
 # amd64 only, like sftp.
 bucket_dns() { cat <<'EOF'
+TestDNS_UpgradeSplit
 TestDNS_RecordManagers
 TestDNS_MinecraftJavaSRVJoin_Joined
 TestDNS_ProviderCloudflare

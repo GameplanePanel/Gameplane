@@ -390,8 +390,7 @@ A record you keep yourself must be updated by hand when that happens, or
 players reach the old address. A ClusterIP server keeps reporting its cluster
 address.
 
-With the optional [DNS layer](dns.md) on (`dns.enabled`), the hint is not
-replaced. When the hostname is in a zone you connected to Gameplane, Gameplane
+With the optional [DNS add-on](dns.md) installed, the hint is not replaced. When the hostname is in a zone you connected to Gameplane, Gameplane
 also publishes the address record and the SRV records of the server's template,
 with the port players actually reach, and keeps them in step when the address
 or port changes. It never changes a record it did not create, so it can sit

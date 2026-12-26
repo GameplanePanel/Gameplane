@@ -960,7 +960,7 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
 
 ## DNS layer (spec 046, optional)
 
-The DNS layer (`dns.enabled`, off by default; see [dns.md](dns.md)) holds
+The DNS layer (the add-on chart `gameplane-dns`; see [dns.md](dns.md)) holds
 credentials for your DNS providers and can serve your zones, so it is built so
 that the part that talks to the network holds the secrets and the part that
 decides does not.
@@ -1024,7 +1024,7 @@ decides does not.
   from the hub and the kubelet. Besides cluster DNS and the Kubernetes API, the
   Cloudflare, OVH and Hetzner managers can dial only public addresses on port
   443, and the RFC 2136 manager can dial the ports in
-  `dns.managers.rfc2136.ports`. Only the zone manager accepts traffic from
+  `managers.rfc2136.ports`. Only the zone manager accepts traffic from
   anywhere, and only on its DNS port.
 - **Pods.** The hub and every manager run as a non-root user with a read-only
   root filesystem, no added capabilities and the runtime default seccomp
