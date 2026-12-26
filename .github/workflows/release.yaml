@@ -412,6 +412,16 @@ jobs:
           if ! grep -q '[^[:space:]]' notes.md; then
             echo "::warning::no CHANGELOG section for ${GITHUB_REF_NAME#v} — falling back to generated notes"
             rm notes.md
+          else
+            # The add-on charts (spec 058) are released at the version of the
+            # main chart, so the notes give one install line for each.
+            {
+              printf '\n### Charts\n\n```sh\n'
+              while read -r chart; do
+                echo "helm install ${chart} oci://ghcr.io/gameplanepanel/charts/${chart} --version ${GITHUB_REF_NAME#v} -n gameplane-system"
+              done < <(echo gameplane; hack/list-charts.sh --names)
+              printf '```\n\nThe first line is Gameplane itself. The others are optional: https://github.com/GameplanePanel/Gameplane/blob/%s/docs/addons.md\n' "$GITHUB_REF_NAME"
+            } >> notes.md
           fi
       # image-digests.yaml is a Helm values file that pins every released
       # image by digest (image.digests in the chart). Pass it with -f to make

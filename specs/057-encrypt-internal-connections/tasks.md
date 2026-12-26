@@ -24,12 +24,14 @@ US2 and US3 come before US1. All three are P1; the caller check and the two-auth
 
 The first release that contains PR 2 is the **transition release**. PR 7 is opened only after a release with PRs 1 to 6 is published, and ships in the release after (the **closing release**). PRs 3, 4 and 5 do not depend on each other.
 
+**Charts**: spec 058 ships first (its OD-5). DNS, SFTP, the MCP server, the syslog bridge, the telemetry receiver, monitoring and node diagnostics are add-on charts, `charts/gameplane-<name>/`. The main chart cannot see at render time which of them is installed, so the issuer's part list also covers parts that an add-on brings. Tasks that name a chart path moved by the split carry a note.
+
 ---
 
 ## Phase 1: Setup
 
 - [ ] T001 Create `feat/057-1-issuer` from current `master`. Check whether PR #1237 (spec 039), sftp#11 or spec 055 merged; if so, correct the file names and line references in `specs/057-encrypt-internal-connections/research.md` and in the tasks below before writing code.
-- [ ] T002 [P] Check every port number proposed in `specs/057-encrypt-internal-connections/contracts/ports.md` against the container ports, Service ports and NetworkPolicies of `charts/gameplane/templates/` and against the operator's pod builders. Correct the contract where a number is taken. Names are fixed; numbers may change.
+- [ ] T002 [P] Check every port number proposed in `specs/057-encrypt-internal-connections/contracts/ports.md` against the container ports, Service ports and NetworkPolicies of `charts/gameplane/templates/` and `charts/gameplane-*/templates/` and against the operator's pod builders. Correct the contract where a number is taken. Names are fixed; numbers may change. _Chart path changed by spec 058._
 - [ ] T003 [P] Measure on a kind cluster built from `master` and write the numbers into `specs/057-encrypt-internal-connections/research.md` R14: time for a changed Secret to reach a running Pod (kind and k3s), packaged chart size against Helm's limit, and the time of `helm upgrade` from v0.6.3 to v0.6.4 with the dashboard polled once a second (the baseline of SC-005).
 - [ ] T004 [P] Record the baseline of SC-007 on v0.6.4 with the scalability suite's tools: dashboard open, console open, 1 GB upload, and control-plane memory. Store method and numbers in `specs/057-encrypt-internal-connections/research.md` R14.
 
@@ -58,7 +60,7 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 
 ### Chart
 
-- [ ] T018 `charts/gameplane/templates/pki.yaml`: ConfigMap `gameplane-pki-parts` with one entry per enabled part (roles and Secret names of `contracts/identities.md`), Role and RoleBinding `gameplane-pki` limited to the named Secrets, and the Deployment `gameplane-pki` only when the chart installs no operator. Helper for the part list in `charts/gameplane/templates/_helpers.tpl`.
+- [ ] T018 `charts/gameplane/templates/pki.yaml`: ConfigMap `gameplane-pki-parts` with one entry per part of the main chart and per add-on chart that can be installed beside it (roles and Secret names of `contracts/identities.md`), Role and RoleBinding `gameplane-pki` limited to the named Secrets, and the Deployment `gameplane-pki` only when the chart installs no operator. Helper for the part list in `charts/gameplane/templates/_helpers.tpl`. _Chart path changed by spec 058._
 - [ ] T019 `charts/gameplane/values.yaml` and `values.schema.json`: the `pki.*` values of `contracts/chart-values.md`, the alias with `api.agentMTLS.caSecretRef.name`, and the two render failures in `charts/gameplane/templates/validate.yaml`.
 - [ ] T020 [P] Chart tests `charts/tests/check_pki.py`: the part list for every combination of optional parts, the Role names exactly the listed Secrets, no certificate or key in any rendered template, two renders without cluster access are identical, `gameplane-pki` present only without an operator. Add it to the chart test job.
 - [ ] T021 Measure with the issuer in place and write into `research.md` R14: time from `helm install` to all Pods ready when Pods wait for their Secret, memory of the issuing loop in the operator and of `gameplane-pki`, chart size. If Pods wait longer than a default install does today, add the issuer as an install hook and say so in `plan.md`.
@@ -84,7 +86,7 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 - [ ] T030 [US2] Chart: mount `gameplane-api-tls`, `gameplane-operator-tls` and `gameplane-gateway-agent-tls` in `charts/gameplane/templates/api.yaml`, `operator.yaml` and `gateway.yaml`; remove the `gameplane.mtlsChecksum` roll for the new Secrets since they reload.
 - [ ] T031 [P] [US2] **capture-sidecar PR**: role check in `internal/auth/tls.go` (own copy of the check, about 60 lines, with tests), allowed `api`, `operator`, `gateway`; `callerCheck` in `internal/httpserver/identity.go`; update `specs.md`.
 - [ ] T032 [P] [US2] **dns PR**: `internal/managerapi/tls.go` accepts the role `dns-hub` from the install CA; `internal/managerclient/client.go` verifies the role `dns-manager`; update `specs.md`.
-- [ ] T033 [US2] `charts/gameplane/templates/dns.yaml`, `_dns.tpl`: hub and managers mount their issued Secrets (`gameplane-dns-hub-tls`, `gameplane-dns-<provider>-tls`).
+- [ ] T033 [US2] `charts/gameplane-dns/templates/dns.yaml`, `_helpers.tpl`: hub and managers mount their issued Secrets (`gameplane-dns-hub-tls`, `gameplane-dns-<provider>-tls`). _Chart path changed by spec 058._
 - [ ] T034 [P] [US2] Envtest for T028 in `operator/internal/controller/agent_certs_install_envtest_test.go`: names, lifetimes, one Secret per role, owner references, no shared key.
 - [ ] T035 [US2] Bump the `capture-sidecar` and `dns` pointers after their PRs merge.
 
@@ -101,11 +103,11 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 - [ ] T036 [US3] `pki/legacy.go`: a loader that holds two certificates and picks one in `GetClientCertificate` from the authorities the server lists (the new one when both are listed), and a trust pool of install CA plus old authorities for verifying servers. Used only where `contracts/transition.md` names it.
 - [ ] T037 [US3] `operator/internal/controller/agent_certs.go` and a new `agent_certs_move.go`: a per-server Secret stays `legacy` (issued from the old agent CA, trust in it alone) until the identity answer of that server's agent shows `callerCheck`; then one update replaces certificate, key and `ca.crt`. Capture, tunnel and worker Secrets of the server move with it. A new server on an upgraded install starts on the install CA.
 - [ ] T038 [US3] API, operator and gateway use T036: mount the old client certificate next to the new Secret (`charts/gameplane/templates/api.yaml`, `operator.yaml`, `gateway.yaml`), only when an old authority exists.
-- [ ] T039 [US3] `charts/gameplane/templates/mtls.yaml` and `dns-tls.yaml`: keep rendering existing old Secrets unchanged through `lookup`, never generate one (a new install renders none, FR-022d); with a user-supplied CA treat it as the install CA and only the DNS CA as old (FR-013).
-- [ ] T040 [US3] `charts/gameplane/templates/validate-argocd.yaml` and `validate-dns.yaml`: remove the requirement for external CA and client Secrets and the refusal of `dns.enabled`; an Argo CD install that supplies them today keeps working.
+- [ ] T039 [US3] `charts/gameplane/templates/mtls.yaml` and `charts/gameplane-dns/templates/dns-tls.yaml`: keep rendering existing old Secrets unchanged through `lookup`, never generate one (a new install renders none, FR-022d); with a user-supplied CA treat it as the install CA and only the DNS CA as old (FR-013). _Chart path changed by spec 058._
+- [ ] T040 [US3] `charts/gameplane/templates/validate-argocd.yaml` and `charts/gameplane-dns/templates/validate-dns.yaml`: remove the requirement for external CA and client Secrets, and the DNS add-on's need for `offlineCertificates` under Argo CD; an Argo CD install that supplies them today keeps working. _Chart path changed by spec 058._
 - [ ] T041 [P] [US3] **dns PR** (same as T032): managers also accept the old DNS CA with the common name `gameplane-dns-hub`, and the hub uses the two-certificate handling, until the closing release.
 - [ ] T042 [US3] Issuer: detect old authorities, set `phase` to `transition`, list dependents in `gameplane-pki-status` (cap 200 plus total) and in the metric (`pki/issuer/status.go`, `operator/internal/controller/partcerts_controller.go`).
-- [ ] T043 [P] [US3] Panel "Parts on an old certificate authority" in `charts/gameplane/dashboards/gameplane-overview.json`, and a condition text for a pinned old agent image through `operator/hack/condition-ids/main.go`.
+- [ ] T043 [P] [US3] Panel "Parts on an old certificate authority" in `charts/gameplane-monitoring/dashboards/gameplane-overview.json`, and a condition text for a pinned old agent image through `operator/hack/condition-ids/main.go`. _Chart path changed by spec 058._
 - [ ] T044 [P] [US3] Tests `pki/legacy_test.go`: server lists old only, new only, both, none; a new receiver refuses an old certificate (FR-022a).
 - [ ] T045 [P] [US3] Envtest `operator/internal/controller/agent_certs_move_envtest_test.go`: stays legacy without `callerCheck`, moves once with it, stopped server untouched, new server starts on the install CA, operator restart during a move, rollback (an older operator's fingerprint check re-issues from the agent CA).
 - [ ] T046 [P] [US3] Chart tests in `charts/tests/check_pki.py` and `check_argocd.py`: upgrade render with existing old Secrets, new install renders none, supplied CA, Argo CD with and without supplied Secrets, DNS with Argo CD.
@@ -148,9 +150,9 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 
 - [ ] T062 [US1] `charts/gameplane/templates/api.yaml`: container ports `mtls`, `health`; Service entry `mtls` added, `http` 80 kept targeting the named port `http` (transition, research R8); probes on `health`; the bridge and telemetry addresses of `contracts/ports.md`.
 - [ ] T063 [US1] `charts/gameplane/templates/web.yaml`: `API_UPSTREAM` over HTTPS on 8443, mount `gameplane-web-tls`, ports `https` and `health`, Service keeps `http` for the transition, probes on `health`.
-- [ ] T064 [P] [US1] `charts/gameplane/templates/sftp.yaml`: API address on 8443, mount `gameplane-sftp-tls`, remove the insecure variable.
-- [ ] T065 [P] [US1] `charts/gameplane/templates/audit-syslog-bridge.yaml` and `telemetry-receiver.yaml`: new ports, Secret mounts, probes on `health`, old Service entries kept for the transition.
-- [ ] T066 [US1] `charts/gameplane/templates/networkpolicies.yaml`: new ports between the parts, health ports reachable from node addresses only.
+- [ ] T064 [P] [US1] `charts/gameplane-sftp/templates/sftp.yaml`: API address on 8443, mount `gameplane-sftp-tls`, remove the insecure variable. _Chart path changed by spec 058._
+- [ ] T065 [P] [US1] `charts/gameplane-audit-syslog-bridge/templates/audit-syslog-bridge.yaml` and `charts/gameplane-telemetry-receiver/templates/telemetry-receiver.yaml`: new ports, Secret mounts, probes on `health`, old Service entries kept for the transition. _Chart path changed by spec 058._
+- [ ] T066 [US1] `charts/gameplane/templates/networkpolicies.yaml`, and the policies each add-on chart renders for its own Pods (`charts/gameplane-lib/templates/_network.tpl`): new ports between the parts, health ports reachable from node addresses only. _Chart path changed by spec 058._
 - [ ] T067 [P] [US1] Chart tests `charts/tests/check_internal_tls.py`: no `http://` between parts in any render, every container port is on the list of `contracts/ports.md`, every probe targets a `health` port, both Service entries present. Existing assertions in `check_workloads.py` and `check_network_isolation.py` that name the old ports change: sign-off first.
 - [ ] T068 [US1] `deploy/standalone/compose.yaml` and `compose.provisioned-key.yaml`: service `pki`, volume `panel-pki`, API on 8443 with health on 8081, web published on `127.0.0.1:8443` over HTTPS (OD-5); `deploy/standalone/smoke.py` uses HTTPS with the CA from the volume (existing test: sign-off).
 - [ ] T069 [P] [US1] `docs/standalone-panel.md` and `deploy/standalone/README.md`: the new port and the one-line change for Caddy, nginx and Traefik in front of the Compose panel.
@@ -176,14 +178,14 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 
 ### Metrics (PR 4)
 
-- [ ] T076 [US5] Add the role `monitoring` with Secret `gameplane-monitoring-tls` to the part list when `serviceMonitors.enabled` (`charts/gameplane/templates/pki.yaml`).
+- [ ] T076 [US5] Add the role `monitoring` with Secret `gameplane-monitoring-tls` to the part list (`charts/gameplane/templates/pki.yaml`), for the add-on `gameplane-monitoring`. _Chart path changed by spec 058._
 - [ ] T077 [US5] Metrics servers over mTLS for the role `monitoring`: `api/cmd/metrics.go`, `operator/cmd/main.go` (controller-runtime metrics options with `pki.ServerConfig`), `agent/internal/metrics/`, `telemetry-receiver/main.go` (its own `metrics` port 9090, off the dashboard port).
 - [ ] T078 [US5] Per-server certificates carry the fixed metrics DNS name per role (`operator/internal/controller/agent_certs.go`).
 - [ ] T079 [P] [US5] **sftp PR** (may be the one of T058 if still open, else a second): `internal/sshserver/metrics.go` over mTLS for `monitoring`.
 - [ ] T080 [P] [US5] **tunnel PR**: split health (8091, status only) from metrics (9092, mTLS for `monitoring`) in `main.go`, `relay_metrics.go`, `forward_metrics.go`; mount of `<server>-tunnel-tls` in `operator/internal/controller/gameserver_tunnel.go`; update `specs.md`.
 - [ ] T081 [P] [US5] **dns PR** (may ride with T032): the hub's metrics server asks for the `monitoring` certificate in `cmd/hub/main.go`.
-- [ ] T082 [US5] `charts/gameplane/templates/servicemonitors.yaml`: `scheme: https` and `tlsConfig` with the monitoring Secret and the server names; `networkpolicies.yaml` for the changed ports; `monitoring-validation.yaml` if it names ports.
-- [ ] T083 [P] [US5] Alerts in `charts/gameplane/templates/prometheusrule.yaml` and `monitoring-rules.yaml`: certificate with 14 days left, CA with 180 days left, refused callers rising, parts on an old authority for more than 7 days. Panel "Certificate time left" in `charts/gameplane/dashboards/gameplane-overview.json`.
+- [ ] T082 [US5] `charts/gameplane-monitoring/templates/servicemonitors.yaml`: `scheme: https` and `tlsConfig` with the monitoring Secret and the server names; its `networkpolicies.yaml` for the changed ports; `monitoring-validation.yaml` if it names ports. _Chart path changed by spec 058._
+- [ ] T083 [P] [US5] Alerts in `charts/gameplane-monitoring/templates/prometheusrule.yaml` and `monitoring-rules.yaml`: certificate with 14 days left, CA with 180 days left, refused callers rising, parts on an old authority for more than 7 days. Panel "Certificate time left" in `charts/gameplane-monitoring/dashboards/gameplane-overview.json`. _Chart path changed by spec 058._
 - [ ] T084 [P] [US5] Tests: unit tests next to each metrics server; chart assertions in `charts/tests/check_internal_tls.py`; `monitoring` bucket case that every Gameplane target is `up` and that a scrape without a certificate fails. Existing monitoring tests that scrape over plain HTTP change: sign-off first.
 - [ ] T085 [US5] `docs/monitoring.md`: the snippet for people who write their own scrape settings (Secret, CA ConfigMap, server names).
 - [ ] T086 [US5] Bump the `tunnel` (and `sftp`, `dns` if changed) pointers; changelog `changelog/unreleased/<PR>-metrics-mtls.md` titled `Breaking:`; open PR 4 with labels `type: feature`, `breaking`, `area: chart`, `area: operator`, `area: api`, `area: agent`.
@@ -194,7 +196,7 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 - [ ] T088 [US5] `api/cmd/main.go` and a new `api/cmd/ingress_listener.go`: with `web.enabled=false`, a second port `ingress` 8444, HTTPS without client certificate, serving only the routes a browser uses (list them in `api/specs.md`); chart wiring in `charts/gameplane/templates/api.yaml`.
 - [ ] T089 [P] [US5] Tests `api/cmd/ingress_listener_test.go`: a route outside the browser list is `404` on that port, sessions and CSRF work, the mTLS port is unchanged.
 - [ ] T090 [P] [US5] `charts/tests/check_internal_tls.py`: Ingress backends for `web.enabled` true and false, user annotation wins.
-- [ ] T091 [US5] `telemetry-receiver/dashboard.go` and `main.go`: dashboard on `dashboard` 8444 over HTTPS with its token; chart ports in `charts/gameplane/templates/telemetry-receiver.yaml`.
+- [ ] T091 [US5] `telemetry-receiver/dashboard.go` and `main.go`: dashboard on `dashboard` 8444 over HTTPS with its token; chart ports in `charts/gameplane-telemetry-receiver/templates/telemetry-receiver.yaml`. _Chart path changed by spec 058._
 - [ ] T092 [P] [US5] `docs/networking.md` (or the Ingress section it links) and `docs/install.md`: Traefik (`ServersTransport`), a Gateway API controller (`BackendTLSPolicy`), how to verify web's certificate with `gameplane-ca-bundle`, and a client certificate for the controller as optional hardening (FR-035a).
 - [ ] T093 [US5] E2E case in `test/e2e/internal_tls_ingress_e2e_test.go`: the dashboard through ingress-nginx, backend scheme `https`. Changelog `changelog/unreleased/<PR>-ingress-https-backend.md` titled `Breaking:`; open PR 5 with labels `type: feature`, `breaking`, `area: chart`, `area: api`, `area: web`.
 
@@ -248,7 +250,7 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 **Independent test**: quickstart part 6.
 
 - [ ] T117 [US3] `charts/gameplane/templates/pki.yaml`: hook Job `gameplane-pki-preflight` (`pre-upgrade`, Argo CD `PreSync`) running `gameplane-api pki preflight`, with a Role that reads only `gameplane-pki-status` and the names of the old Secrets; `api/cmd/pki.go` implements the three failures and their messages from `contracts/transition.md`.
-- [ ] T118 [US3] Remove from the chart: `templates/mtls.yaml` and `templates/dns-tls.yaml` old Secrets, the old Service port entries in `api.yaml`, `web.yaml`, `audit-syslog-bridge.yaml`, `telemetry-receiver.yaml`, and the values of `contracts/chart-values.md` ("Removed in the closing release") from `values.yaml` and `values.schema.json`, with a render failure that names each removed value still set.
+- [ ] T118 [US3] Remove from the main chart and the add-on charts that hold them now: `mtls.yaml` and `gameplane-dns`'s `dns-tls.yaml` old Secrets, the old Service port entries in `api.yaml`, `web.yaml`, `audit-syslog-bridge.yaml`, `telemetry-receiver.yaml`, and the values of `contracts/chart-values.md` ("Removed in the closing release") from `values.yaml` and `values.schema.json`, with a render failure that names each removed value still set. _Chart path changed by spec 058._
 - [ ] T119 [US3] Remove `pki/legacy.go` and its users in the API, operator and gateway; the operator issues from the install CA for every server, including those stopped during the whole transition (FR-023), and drops the RSA path.
 - [ ] T120 [P] [US3] **capture-sidecar and dns PRs**: remove the acceptance of old authorities.
 - [ ] T121 [P] [US3] Tests `api/cmd/pki_preflight_test.go` and chart assertions: each failure and the pass; removed values fail the render; no old Secret in any render. Tests written for the transition are removed with the code they cover: list them on a sign-off card first.

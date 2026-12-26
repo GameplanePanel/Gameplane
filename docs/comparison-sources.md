@@ -44,7 +44,7 @@ verified.
 **Cell**: Optional frp, Tailscale or playit.gg relays in a separate tunnel pod per server, plus optional DNS records (Cloudflare, OVH, Hetzner, RFC 2136 or a hosted zone). Playit mappings are user-managed. (optional; disabled by default)  
 **Evidence**: operator/api/v1alpha1/gameserver_types.go:648, 712 (`GameServerTunnel`); docs/tunnels.md:32; charts/gameplane/values.yaml:156, 208, 965-966; operator/api/v1alpha1/dnszone_types.go:21; docs/dns.md; CHANGELOG.md:569-572  
 **Checked on**: 2026-12-22  
-**What was verified**: Each tunnel provider (frp, Tailscale, playit) runs its relay client in a separate tunnel pod, configured per GameServer; the chart's tunnel settings are `operator.tunnelImages` and `operator.tunnelResources`. The optional DNS layer is off by default (`dns.enabled: false`) and publishes records through Cloudflare, OVH, Hetzner, RFC 2136 or a hosted zone manager. playit port mappings are managed by the user in the playit account.  
+**What was verified**: Each tunnel provider (frp, Tailscale, playit) runs its relay client in a separate tunnel pod, configured per GameServer; the chart's tunnel settings are `operator.tunnelImages` and `operator.tunnelResources`. The optional DNS layer is an add-on chart (`gameplane-dns`) that publishes records through Cloudflare, OVH, Hetzner, RFC 2136 or a hosted zone manager. playit port mappings are managed by the user in the playit account.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/blob/master/docs/tunnels.md
 
 <a id="gameplane-row-d"></a>

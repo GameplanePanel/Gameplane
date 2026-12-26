@@ -59,3 +59,4 @@ Raised by the implementation ([research R12](research.md#r12-chart-size)). With 
 - This feature does not change the chart for its size, and its chart check does not test the size.
 - The size has to be back under the limit before 0.7.0 is released. Until then a chart built from `master` cannot be embedded in a k3s `HelmChart`; installs from the registry are not affected.
 - **Closed on 2026-12-24.** The maintainer then chose "First sentence, on every field" for #1397 and merged it the same day: the chart's own CRD copy keeps the first sentence of each field description. That takes about 30 kB off the package, which leaves the chart with the backups near 169 kB, under the limit.
+- **Settled for good by spec 058.** The optional features are add-on charts now. The packaged main chart went from 177,680 to 139,926 bytes, and CI keeps it under 166,608 (`hack/check-chart-size.sh`).

@@ -1731,8 +1731,9 @@ Secrets Gameplane reads or creates, by convention:
   credentials when an admin
   adds a zone; you create TSIG keys. Only the DNS managers read them. See
   [DNS layer](#dns-layer-spec-046-optional).
-- telemetry receiver credentials — `api.telemetry.receiver.dashboard.tokenSecretRef`
-  (dashboard and `/metrics` token, at least 32 characters) and `api.telemetry.receiver.pepperSecretRef`
+- telemetry receiver credentials, in the `gameplane-telemetry-receiver` add-on —
+  `dashboard.tokenSecretRef` (dashboard and `/metrics` token, at least 32
+  characters) and `pepperSecretRef`
   (install-ID pepper), both user-supplied and injected as env vars
   (`DASHBOARD_TOKEN`, `ID_PEPPER`), never flags. See
   [telemetry-provider.md](telemetry-provider.md#rotating-secrets).

@@ -77,7 +77,7 @@ flowchart TD
   apiq -- "web.enabled (default)" --> web["Web dashboard"]
   apiq -- "ingress.enabled" --> ing["Ingress"]
   release -- "not api.standalone and crds.autoApply.enabled" --> hook["CRD apply hook Job: CRDs, then the default ModuleSource"]
-  apiq -- "api.telemetry.receiver.enabled and empty endpoint" --> tr["Telemetry receiver"]
+  addon["helm install of an add-on chart"] --> parts["DNS, SFTP, monitoring and other optional parts"]
 ```
 
 ### Edge channel (latest edge build)
@@ -138,8 +138,7 @@ make dev-push REGISTRY="$registry" TAG="$tag"
 
 helm upgrade --install gameplane ./charts/gameplane \
   --namespace gameplane-system --create-namespace \
-  --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
-  --set api.telemetry.receiver.enabled=true
+  --set-string "image.registry=$registry" --set-string "image.tag=$tag"
 kubectl -n gameplane-system rollout status deployment/gameplane-operator --timeout=5m
 kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=5m
 ```
@@ -1012,43 +1011,43 @@ expire after 90 days without a report) is at
   `https://telemetry.example.com/ingest`); it replaces the default and never
   also sends to it. The URL must be `https://`: an `http://` endpoint fails
   the chart render (the bundled receiver below needs no endpoint).
-- `api.telemetry.receiver.enabled` — deploy the bundled
-  [telemetry-receiver](../telemetry-receiver/README.md) [optional] next to
-  the API and point the API at it automatically (when `endpoint` is
-  empty). The bundled receiver stores daily aggregates in a PVC
-  (`api.telemetry.receiver.persistence.enabled`, default `true`, 1Gi; the
-  chart runs a single replica while persistence is on). It serves
-  aggregate figures on a private dashboard and, optionally, a public
-  summary; see the next two options. To run a receiver for other
-  installs, see the [provider runbook](telemetry-provider.md).
-- `api.telemetry.receiver.dashboard.tokenSecretRef` — name a Secret (key
-  `token` by default) holding the dashboard token. With a token set, the
-  receiver starts a dashboard listener on port `8081` that you reach by
-  `kubectl port-forward` (or from peers listed in
-  `api.telemetry.receiver.dashboard.ingressFrom`). Without a token there
-  is no dashboard. The same token (as a Bearer token) protects the
-  receiver's `/metrics`, which moved to this port.
-- `api.telemetry.receiver.publicSummary.enabled` — set `true` to enable
-  `GET /v1/summary`, a public, unauthenticated endpoint that returns only
-  five headline counts. Off by default.
-- `api.telemetry.receiver.retentionDays` (default `730`, minimum `365`)
-  and `api.telemetry.receiver.activityExpiryDays` (default `90`, minimum
-  `31`) — how long the receiver keeps daily aggregates and per-install
-  activity records. Lower values fail rendering.
+- The [telemetry receiver](../telemetry-receiver/README.md) is the add-on chart
+  `gameplane-telemetry-receiver`. While it is installed and `endpoint` is
+  empty, the API sends its reports there. It stores daily aggregates in a PVC
+  (`persistence.enabled`, default `true`, 1Gi; the chart runs a single replica
+  while persistence is on). It serves aggregate figures on a private dashboard
+  and, optionally, a public summary; see the next options. To run a receiver
+  for other installs, see the [provider runbook](telemetry-provider.md). These
+  are settings of the add-on:
+  - `dashboard.tokenSecretRef` — name a Secret (key `token` by default)
+    holding the dashboard token. With a token set, the receiver starts a
+    dashboard listener on port `8081` that you reach by `kubectl port-forward`
+    (or from peers listed in `dashboard.ingressFrom`). Without a token there is
+    no dashboard. The same token (as a Bearer token) protects the receiver's
+    `/metrics`, which is on this port.
+  - `publicSummary.enabled` — set `true` to enable `GET /v1/summary`, a public,
+    unauthenticated endpoint that returns only five headline counts. Off by
+    default.
+  - `retentionDays` (default `730`, minimum `365`) and `activityExpiryDays`
+    (default `90`, minimum `31`) — how long the receiver keeps daily aggregates
+    and per-install activity records. Lower values fail rendering.
 - `api.telemetry.authSecretRef` — optional shared ingest token, sourced
   from a Secret. The API sends it verbatim as the `Authorization` header
-  and the bundled receiver requires it — recommended when the receiver is
-  enabled, since its Service is reachable by other in-cluster pods.
+  and the receiver add-on requires it when its own `authSecretRef` names the
+  same Secret. Recommended with the add-on, since its Service is reachable by
+  other in-cluster pods.
 
   ```sh
   kubectl -n gameplane-system create secret generic telemetry-ingest \
     --from-literal=token='Bearer some-long-random-string'
   kubectl -n gameplane-system create secret generic telemetry-dashboard \
     --from-literal=token="$(openssl rand -base64 32)"
-  helm upgrade ... \
-    --set api.telemetry.receiver.enabled=true \
-    --set api.telemetry.authSecretRef.name=telemetry-ingest \
-    --set api.telemetry.receiver.dashboard.tokenSecretRef.name=telemetry-dashboard
+  helm upgrade ... --set api.telemetry.authSecretRef.name=telemetry-ingest
+  helm install gameplane-telemetry-receiver \
+    oci://ghcr.io/gameplanepanel/charts/gameplane-telemetry-receiver \
+    --version <version> --namespace gameplane-system \
+    --set authSecretRef.name=telemetry-ingest \
+    --set dashboard.tokenSecretRef.name=telemetry-dashboard
   kubectl -n gameplane-system port-forward svc/gameplane-telemetry-receiver 8081:8081
   ```
 

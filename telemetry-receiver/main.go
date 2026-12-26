@@ -7,7 +7,7 @@
 //
 // It is deliberately standalone (own module, stdlib + client_golang +
 // modernc.org/sqlite, no cgo) so it can run anywhere: in-cluster via the
-// Helm chart's api.telemetry.receiver.enabled, or on a public host
+// gameplane-telemetry-receiver add-on chart, or on a public host
 // collecting reports from many installs. Aggregates live in a SQLite file
 // under DATA_DIR (see store.go); raw reports are never stored.
 package main

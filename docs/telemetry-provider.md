@@ -113,7 +113,7 @@ error.
 
 This section sets up a standalone provider in its own namespace, `gameplane-telemetry`. It follows the shape of the project's provider at `telemetry.gameplane.net`: Cloudflare's proxy in front, Traefik on k3s as the ingress, a certificate from cert-manager through a Cloudflare DNS-01 challenge, a private dashboard and proof-of-work.
 
-Other ingress controllers and CDNs work the same way. The parts to adapt are the Ingress annotations, the NetworkPolicy peer and `TRUSTED_PROXY_CIDRS`. The repository ships no manifests for this, so copy the ones below. For a receiver that serves a single Gameplane install, use the chart instead (`api.telemetry.receiver.enabled=true`).
+Other ingress controllers and CDNs work the same way. The parts to adapt are the Ingress annotations, the NetworkPolicy peer and `TRUSTED_PROXY_CIDRS`. The repository ships no manifests for this, so copy the ones below. For a receiver that serves a single Gameplane install, use the add-on chart `gameplane-telemetry-receiver` instead ([add-ons](addons.md)).
 
 ### Prerequisites
 

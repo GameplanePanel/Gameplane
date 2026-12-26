@@ -241,7 +241,7 @@ Choose where the panel and game workloads run:
 
 | Installation | Panel host | Game workloads | Guide |
 |---|---|---|---|
-| Combined Helm install | Kubernetes | Local and registered remote clusters | [Combined installation](docs/install.md) |
+| Combined Helm install | Kubernetes | Local and registered remote clusters | [Combined installation](docs/install.md), [add-ons](docs/addons.md) |
 | Standalone panel | Docker Compose, or a panel-only Helm release | Registered remote Kubernetes clusters | [Standalone setup](docs/standalone-panel.md) |
 | Remote operator and optional gateway | Central panel runs elsewhere | This Kubernetes cluster | [Remote cluster setup](docs/standalone-panel.md#install-and-register-remote-game-clusters) |
 
