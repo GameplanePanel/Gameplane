@@ -115,14 +115,14 @@ func TestCaptureStartAllowsOnlyAnInterveningHeartbeat(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			rt, actor, k, dyn := capturePolicyFixture(t, "captures:manage", false)
 			const ns, path = scope.DefaultNamespace, "/servers/arena:capture-start"
-			ctx := t.Context()
 			r := chi.NewRouter()
 			auditor := audit.New(rt.Store)
 			r.Use(rbac.MiddlewareWithServerAccess(rt, nil, auditor))
 			// Publish a newer version after admission, before the start handler.
 			r.Use(func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-					b, ok := access.ServerFrom(req.Context())
+					ctx := req.Context()
+					b, ok := access.ServerFrom(ctx)
 					if !ok || b.Server.Object.GetResourceVersion() != "15" {
 						t.Fatal("missing initial GameServer admission")
 					}
@@ -159,6 +159,7 @@ func TestCaptureStartAllowsOnlyAnInterveningHeartbeat(t *testing.T) {
 			})
 			MountCapture(r, rt.Registry, auditor, captureTestCfg, "", "", "")
 			rr := doWithUser(t, r, http.MethodPost, path, captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024}, actor)
+			ctx := t.Context()
 			want, wantWrites := http.StatusForbidden, 0
 			if change == "heartbeat" {
 				want, wantWrites = http.StatusAccepted, 1
