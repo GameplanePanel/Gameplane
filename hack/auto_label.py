@@ -68,6 +68,7 @@ AREA_BY_DIR = {
     "bundlefetch": "area: shared",
     "gameversion": "area: shared",
     "addon": "area: shared",
+    "pki": "area: shared",
     "i18n": "area: shared",
 }
 

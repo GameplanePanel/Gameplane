@@ -5,7 +5,7 @@
 | Item | Value |
 |---|---|
 | Secret | `gameplane-ca` in the release namespace, keys `ca.crt` and `ca.key` |
-| Created by | The issuer, when the Secret is missing and no CA was supplied |
+| Created by | The issuer, when the Secret is missing and no CA was supplied. A running issuer puts a deleted CA back; it never replaces one it cannot read |
 | Supplied CA | `pki.caSecretRef.name` (alias: `api.agentMTLS.caSecretRef.name`). Must hold `ca.crt` and `ca.key`. Never replaced by the issuer |
 | Key | ECDSA P-256 for a generated CA. A supplied CA may be RSA or ECDSA |
 | Lifetime | 10 years for a generated CA |
@@ -27,20 +27,22 @@ A receiver compares the role, and for per-server parts a caller compares the nam
 
 | Role | Holder | Secret | Used as |
 |---|---|---|---|
-| `operator` | Operator | `gameplane-operator-tls` | client, metrics server |
-| `api` | API | `gameplane-api-tls` | server, client, metrics server |
-| `web` | Web (nginx) | `gameplane-web-tls` | server to the Ingress controller, client to the API |
-| `sftp` | SFTP endpoint | `gameplane-sftp-tls` | client, metrics server |
-| `audit-bridge` | Syslog bridge | `gameplane-audit-syslog-bridge-tls` | server |
-| `telemetry-receiver` | Telemetry receiver | `gameplane-telemetry-receiver-tls` | server, metrics server |
-| `dns-hub` | DNS hub | `gameplane-dns-hub-tls` | client, metrics server |
-| `dns-manager` | Each DNS manager | `gameplane-dns-<provider>-tls` | server |
-| `gateway` | Gateway | `gameplane-gateway-agent-tls` | client to agents. Its server certificate for the central API stays the user's Secret |
-| `monitoring` | Prometheus | `gameplane-monitoring-tls` | client |
+| `operator` | Operator | `gameplane-pki-operator` | client, metrics server |
+| `api` | API | `gameplane-pki-api` | server, client, metrics server |
+| `web` | Web (nginx) | `gameplane-pki-web` | server to the Ingress controller, client to the API |
+| `sftp` | SFTP endpoint | `gameplane-pki-sftp` | client, metrics server |
+| `audit-bridge` | Syslog bridge | `gameplane-pki-audit-bridge` | server |
+| `telemetry-receiver` | Telemetry receiver | `gameplane-pki-telemetry-receiver` | server, metrics server |
+| `dns-hub` | DNS hub | `gameplane-pki-dns-hub` | client, metrics server |
+| `dns-manager` | Each DNS manager | `gameplane-pki-dns-manager-<provider>` | server |
+| `gateway` | Gateway | `gameplane-pki-gateway` | client to agents. Its server certificate for the central API stays the user's Secret |
+| `monitoring` | Prometheus | `gameplane-pki-monitoring` | client |
 | `agent` | Agent of one server | `<server>-agent-tls` | server, metrics server |
 | `capture` | Capture sidecar of one server, diagnostic capture Pod | as today | server |
 | `archive-worker` | Archive worker, file Pod of a stopped server | as today | server |
 | `tunnel` | Tunnel of one server | `<server>-tunnel-tls` | metrics server |
+
+The Secret of a control-plane part is always `gameplane-pki-<role>`, or `gameplane-pki-<role>-<provider>` for a DNS manager. The issuer derives it from the role, so a part list can never point it at another Secret. The first plan used `<part>-tls`; `gameplane-dns-hub-tls` was already taken by a Secret that the chart renders.
 
 Server certificates also carry the DNS names their callers use, as today. Per-server certificates that serve metrics carry one fixed extra DNS name per role (`agent.metrics.gameplane.internal`, `tunnel.metrics.gameplane.internal`), so that one scrape setting can verify all of them.
 
@@ -60,7 +62,7 @@ Every Secret a part mounts has the keys `tls.crt`, `tls.key` and `ca.crt`, type 
 |---|---|
 | Part and per-server certificates | 90 days, key ECDSA P-256, a new key at every renewal |
 | Renewal | When 30 days are left |
-| Check interval | At least once an hour, and at once when a managed Secret changes or disappears |
+| Check interval | Every 15 seconds for control-plane parts. The issuer reads its Secrets by name, so it needs no right to list Secrets |
 | Alert | 14 days left on any certificate, 180 days left on the CA |
 | Clock tolerance | Valid from one hour before issue |
 
@@ -75,9 +77,9 @@ Every Secret a part mounts has the keys `tls.crt`, `tls.key` and `ca.crt`, type 
 
 | Metric | Exported by | Labels |
 |---|---|---|
-| `gameplane_pki_certificate_not_after_seconds` | issuer | `role`, `namespace`, `server` |
+| `gameplane_pki_certificate_not_after_seconds` | issuer | `role`, `secret` |
 | `gameplane_pki_ca_not_after_seconds` | issuer | `authority` |
 | `gameplane_pki_legacy_dependents` | issuer | `role` |
-| `gameplane_tls_refused_callers_total` | every Go receiver | `reason` (`no_certificate`, `unknown_authority`, `role_not_allowed`, `wrong_target`) |
+| `gameplane_tls_refused_callers_total` | every Go receiver | `reason` (`no_certificate`, `unknown_authority`, `expired`, `role_not_allowed`) |
 
 A refused caller is logged with the URI or common name of its certificate and nothing else from it (FR-020).

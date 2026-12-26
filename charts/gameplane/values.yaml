@@ -584,6 +584,27 @@ api:
     caSecretRef:   { name: gameplane-agent-ca }
     clientCertRef: { name: gameplane-agent-client }
 
+# Certificates of Gameplane's own parts. One CA signs a certificate for each
+# part and renews it on its own; nothing here needs a value.
+pki:
+  # A Secret with your own CA (keys ca.crt and ca.key). Empty: Gameplane makes
+  # one and keeps it in the Secret gameplane-ca. The Secret is only read.
+  caSecretRef: { name: "" }
+  # A whole number of hours, minutes or seconds. At least 1h.
+  certificateLifetime: 2160h
+  # Time left at which a certificate is renewed. At most half the lifetime.
+  renewBefore: 720h
+  # The gameplane-pki Pod, which issues the certificates. The panel keeps
+  # running without it; only new and renewed certificates wait.
+  resources:
+    requests: { cpu: 5m, memory: 48Mi }
+    limits:   { cpu: 100m, memory: 128Mi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+
 # Optional per-cluster agent gateway, using the API image's gateway subcommand.
 # It has no login/database and only read-only, namespace-scoped Kubernetes RBAC.
 # TLS Secrets must already exist in the release namespace; do not reuse the

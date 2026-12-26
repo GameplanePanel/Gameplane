@@ -9,9 +9,9 @@ No database table and no CRD changes. Everything is Kubernetes objects in the re
 | `gameplane-ca` | Secret | issuer (or the user, when supplied) | the install; kept on uninstall |
 | `gameplane-ca-bundle` | ConfigMap | issuer | the install |
 | `gameplane-<part>-tls` | Secret, one per control-plane part | issuer | while the part is enabled |
-| `gameplane-monitoring-tls` | Secret | issuer | while `serviceMonitors.enabled` |
+| `gameplane-pki-monitoring` | Secret | issuer | while `serviceMonitors.enabled` |
 | `<server>-agent-tls`, `<server>-tunnel-tls`, capture and worker Secrets | Secret | operator, owned by the GameServer or its Job | the server or the Job |
-| `gameplane-pki-parts` | ConfigMap | chart | the release |
+| `gameplane-pki-parts`, `gameplane-pki-parts-<add-on>` | ConfigMap | main chart, each add-on chart | the release that wrote it |
 | `gameplane-pki-status` | ConfigMap | issuer | the install |
 | `gameplane-agent-ca`, `gameplane-agent-client`, `gameplane-dns-ca`, old DNS Secrets | Secret | chart, unchanged | upgraded installs only, until the closing release |
 
@@ -33,7 +33,7 @@ The issuer deletes a managed Secret whose role is no longer in the list.
 - One URI per certificate; the role in it equals the `role` of its list entry or per-server kind.
 - A Secret's `ca.crt` never contains an authority that `gameplane-pki-status` does not list.
 - A per-server Secret is `legacy` or `install`, never a mix (one update moves it).
-- The issuer acts only as leader when the operator runs several replicas.
+- One issuer writes at a time: the Deployment has one replica and replaces it with `Recreate`. The store refuses a write to a Secret that changed since it was read.
 - `ca.key` is mounted by no Pod; the issuer reads it through the Kubernetes API.
 
 ## States

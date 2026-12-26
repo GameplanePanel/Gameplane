@@ -1,0 +1,354 @@
+package issuer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/GameplanePanel/gameplane/pki"
+)
+
+const (
+	// defaultInterval is how often the issuer looks. It is what brings a
+	// deleted Secret back within seconds; a pass reads about a dozen objects.
+	defaultInterval = 15 * time.Second
+	// publishInterval refreshes the public objects even when nothing changed.
+	publishInterval = time.Hour
+	passTimeout     = time.Minute
+)
+
+// Config says what to issue and for whom.
+type Config struct {
+	Store Store
+	// Namespace is the release namespace.
+	Namespace string
+	// SuppliedCA names a Secret with the user's own CA, in SuppliedCANamespace
+	// or the release namespace. Empty: the issuer creates its own.
+	SuppliedCA          string
+	SuppliedCANamespace string
+	Lifetime            time.Duration
+	RenewBefore         time.Duration
+	Interval            time.Duration
+	Log                 *slog.Logger
+	// Now replaces the clock in tests.
+	Now func() time.Time
+}
+
+// Issuer keeps the certificates of one install current.
+type Issuer struct {
+	cfg Config
+
+	// lastCA lets the issuer put a deleted CA Secret back instead of making
+	// a new CA that no running part trusts.
+	lastCA *Secret
+
+	lastError     string
+	lastPublished map[string]map[string]string
+	publishedAt   time.Time
+
+	mu       sync.Mutex
+	snapshot Snapshot
+}
+
+// Snapshot is what the last pass saw, for metrics.
+type Snapshot struct {
+	CAFingerprint string
+	CANotAfter    time.Time
+	// Certificates holds the end of each part's certificate by Secret name.
+	Certificates map[string]Certificate
+}
+
+// Certificate is one issued certificate in a Snapshot.
+type Certificate struct {
+	Role     pki.Role  `json:"role"`
+	NotAfter time.Time `json:"notAfter"`
+}
+
+// New checks the configuration and returns an Issuer.
+func New(cfg Config) (*Issuer, error) {
+	if cfg.Store == nil || cfg.Namespace == "" {
+		return nil, errors.New("issuer: store and namespace are required")
+	}
+	if cfg.Lifetime == 0 {
+		cfg.Lifetime = pki.DefaultLifetime
+	}
+	if cfg.RenewBefore == 0 {
+		cfg.RenewBefore = pki.DefaultRenewBefore
+	}
+	if err := CheckLifetimes(cfg.Lifetime, cfg.RenewBefore); err != nil {
+		return nil, err
+	}
+	if cfg.Interval == 0 {
+		cfg.Interval = defaultInterval
+	}
+	if cfg.SuppliedCANamespace == "" {
+		cfg.SuppliedCANamespace = cfg.Namespace
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Issuer{cfg: cfg}, nil
+}
+
+// CheckLifetimes reports whether a lifetime and a renewal time fit together.
+func CheckLifetimes(lifetime, renewBefore time.Duration) error {
+	if lifetime < time.Hour {
+		return fmt.Errorf("certificate lifetime %s is shorter than 1h", lifetime)
+	}
+	if renewBefore <= 0 || renewBefore > lifetime/2 {
+		return fmt.Errorf("renewal time %s must be positive and at most half the lifetime %s", renewBefore, lifetime)
+	}
+	return nil
+}
+
+// Snapshot returns what the last pass saw.
+func (i *Issuer) Snapshot() Snapshot {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	s := i.snapshot
+	s.Certificates = maps.Clone(s.Certificates)
+	return s
+}
+
+// Run issues until ctx ends. A failed pass is logged and tried again.
+func (i *Issuer) Run(ctx context.Context) error {
+	ticker := time.NewTicker(i.cfg.Interval)
+	defer ticker.Stop()
+	for {
+		i.report(i.Pass(ctx))
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// report logs a problem once, and once more when it is gone.
+func (i *Issuer) report(err error) {
+	text := ""
+	if err != nil {
+		text = err.Error()
+	}
+	if text == i.lastError {
+		return
+	}
+	i.lastError = text
+	if err != nil {
+		i.cfg.Log.Error("certificates are not all current", "error", err)
+		return
+	}
+	i.cfg.Log.Info("certificates are current")
+}
+
+// Pass brings every certificate up to date once.
+func (i *Issuer) Pass(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, passTimeout)
+	defer cancel()
+
+	ca, err := i.authority(ctx)
+	if err != nil {
+		return errors.Join(err, i.publish(ctx, nil, err))
+	}
+	lists, err := i.cfg.Store.PartLists(ctx)
+	if err != nil {
+		return fmt.Errorf("read part lists: %w", err)
+	}
+	parts, listErr := parseParts(lists)
+	problems := []error{listErr}
+	certificates := map[string]Certificate{}
+	for _, part := range parts {
+		notAfter, err := i.reconcile(ctx, ca, part)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", part.SecretName(), err))
+			continue
+		}
+		certificates[part.SecretName()] = Certificate{Role: part.Role, NotAfter: notAfter}
+	}
+	// A list that could not be read may name a part that then looks removed.
+	if listErr == nil {
+		problems = append(problems, i.removeUnlisted(ctx, parts))
+	}
+
+	i.mu.Lock()
+	i.snapshot = Snapshot{CAFingerprint: ca.Fingerprint(), CANotAfter: ca.NotAfter(), Certificates: certificates}
+	i.mu.Unlock()
+
+	err = errors.Join(problems...)
+	return errors.Join(err, i.publish(ctx, ca, err))
+}
+
+// authority returns the install CA, creating it on a new install.
+func (i *Issuer) authority(ctx context.Context) (*pki.CA, error) {
+	if i.cfg.SuppliedCA != "" {
+		secret, err := i.cfg.Store.GetSecret(ctx, i.cfg.SuppliedCANamespace, i.cfg.SuppliedCA)
+		if err != nil {
+			return nil, fmt.Errorf("read the supplied CA Secret %s/%s: %w", i.cfg.SuppliedCANamespace, i.cfg.SuppliedCA, err)
+		}
+		ca, err := pki.ParseCA(secret.Data[pki.CAFile], secret.Data[CAKeyFile])
+		if err != nil {
+			return nil, fmt.Errorf("supplied CA Secret %s/%s: %w", i.cfg.SuppliedCANamespace, i.cfg.SuppliedCA, err)
+		}
+		return ca, nil
+	}
+
+	secret, err := i.cfg.Store.GetSecret(ctx, i.cfg.Namespace, CASecret)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return i.createAuthority(ctx)
+	case err != nil:
+		return nil, fmt.Errorf("read %s: %w", CASecret, err)
+	}
+	ca, err := pki.ParseCA(secret.Data[pki.CAFile], secret.Data[CAKeyFile])
+	if err != nil {
+		// Never replaced on its own: the running parts trust it.
+		return nil, fmt.Errorf("%s cannot be used, restore it from a backup or delete it to get a new CA: %w", CASecret, err)
+	}
+	i.lastCA = secret
+	return ca, nil
+}
+
+func (i *Issuer) createAuthority(ctx context.Context) (*pki.CA, error) {
+	secret := &Secret{
+		Namespace: i.cfg.Namespace, Name: CASecret,
+		Annotations: map[string]string{ManagedByKey: ManagedByValue},
+	}
+	if i.lastCA != nil {
+		secret.Data = i.lastCA.Data
+	} else {
+		_, certPEM, keyPEM, err := pki.NewCA(CASecret, i.cfg.Now())
+		if err != nil {
+			return nil, err
+		}
+		secret.Data = map[string][]byte{pki.CAFile: certPEM, CAKeyFile: keyPEM}
+	}
+	if err := i.cfg.Store.CreateSecret(ctx, secret); err != nil {
+		return nil, fmt.Errorf("create %s: %w", CASecret, err)
+	}
+	ca, err := pki.ParseCA(secret.Data[pki.CAFile], secret.Data[CAKeyFile])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", CASecret, err)
+	}
+	i.cfg.Log.Info("created the install CA", "secret", CASecret, "restored", i.lastCA != nil, "fingerprint", ca.Fingerprint())
+	i.lastCA = secret
+	return ca, nil
+}
+
+// reconcile brings one part's Secret up to date and returns the end of its
+// certificate.
+func (i *Issuer) reconcile(ctx context.Context, ca *pki.CA, part Part) (time.Time, error) {
+	request := pki.Request{
+		Identity: pki.Identity{Role: part.Role, Namespace: i.cfg.Namespace},
+		DNSNames: part.DNSNames, Serves: part.Serves, Calls: part.Calls, Lifetime: i.cfg.Lifetime,
+	}
+	secret, err := i.cfg.Store.GetSecret(ctx, i.cfg.Namespace, part.SecretName())
+	missing := errors.Is(err, ErrNotFound)
+	if err != nil && !missing {
+		return time.Time{}, fmt.Errorf("read: %w", err)
+	}
+	now := i.cfg.Now()
+	why := "missing"
+	if !missing {
+		if !secret.managed() {
+			return time.Time{}, errors.New("a Secret with this name exists and was not made by Gameplane, delete or rename it")
+		}
+		material := pki.Material{Cert: secret.Data[pki.CertFile], Key: secret.Data[pki.KeyFile], CA: secret.Data[pki.CAFile]}
+		reason, current := ca.Current(material, request, i.cfg.RenewBefore, now)
+		if current {
+			return pki.NotAfter(material.Cert)
+		}
+		why = string(reason)
+	} else {
+		secret = &Secret{Namespace: i.cfg.Namespace, Name: part.SecretName()}
+	}
+
+	material, err := ca.Issue(request, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if secret.Annotations == nil {
+		secret.Annotations = map[string]string{}
+	}
+	secret.Annotations[ManagedByKey] = ManagedByValue
+	secret.Annotations[FingerprintKey] = ca.Fingerprint()
+	secret.Data = map[string][]byte{pki.CertFile: material.Cert, pki.KeyFile: material.Key, pki.CAFile: material.CA}
+	write := i.cfg.Store.UpdateSecret
+	if missing {
+		write = i.cfg.Store.CreateSecret
+	}
+	if err := write(ctx, secret); err != nil {
+		return time.Time{}, fmt.Errorf("write: %w", err)
+	}
+	notAfter, err := pki.NotAfter(material.Cert)
+	if err != nil {
+		return time.Time{}, err
+	}
+	i.cfg.Log.Info("issued a certificate", "secret", part.SecretName(), "reason", why, "notAfter", notAfter)
+	return notAfter, nil
+}
+
+// removeUnlisted deletes the certificates of parts that were uninstalled.
+func (i *Issuer) removeUnlisted(ctx context.Context, parts []Part) error {
+	var problems []error
+	for _, name := range AllSecretNames() {
+		if slices.ContainsFunc(parts, func(p Part) bool { return p.SecretName() == name }) {
+			continue
+		}
+		secret, err := i.cfg.Store.GetSecret(ctx, i.cfg.Namespace, name)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err == nil && !secret.managed() {
+			continue
+		}
+		if err == nil {
+			err = i.cfg.Store.DeleteSecret(ctx, secret)
+		}
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			problems = append(problems, fmt.Errorf("remove %s: %w", name, err))
+			continue
+		}
+		i.cfg.Log.Info("removed the certificate of a part that is no longer installed", "secret", name)
+	}
+	return errors.Join(problems...)
+}
+
+// publish writes the public CA and the status, when they changed or an hour
+// passed. ca is nil when there is none to use.
+func (i *Issuer) publish(ctx context.Context, ca *pki.CA, problem error) error {
+	status := map[string]string{"installCAFingerprint": "", "problem": ""}
+	maps.Copy(status, i.Snapshot().status())
+	if problem != nil {
+		status["problem"] = strings.ReplaceAll(problem.Error(), "\n", "; ")
+	}
+	objects := map[string]map[string]string{Status: status}
+	if ca != nil {
+		status["installCAFingerprint"] = ca.Fingerprint()
+		objects[CABundle] = map[string]string{pki.CAFile: string(ca.Bundle())}
+	}
+	now := i.cfg.Now()
+	due := now.Sub(i.publishedAt) >= publishInterval
+	if !due && maps.EqualFunc(objects, i.lastPublished, maps.Equal[map[string]string, map[string]string]) {
+		return nil
+	}
+	for name, data := range objects {
+		written := maps.Clone(data)
+		if name == Status {
+			written["observedAt"] = now.UTC().Format(time.RFC3339)
+		}
+		if err := i.cfg.Store.Publish(ctx, name, written); err != nil {
+			return fmt.Errorf("publish %s: %w", name, err)
+		}
+	}
+	i.lastPublished, i.publishedAt = objects, now
+	return nil
+}

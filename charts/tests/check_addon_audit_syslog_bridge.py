@@ -18,7 +18,8 @@ def bridge(objects):
 def check_objects(chart):
     objects = render(chart)
     assert sorted((obj["kind"], obj["metadata"]["name"]) for obj in objects) == [
-        ("ConfigMap", "gameplane-addon-audit-syslog-bridge"), ("Deployment", NAME), ("NetworkPolicy", NAME), ("Service", NAME),
+        ("ConfigMap", "gameplane-addon-audit-syslog-bridge"), ("ConfigMap", "gameplane-pki-parts-audit-syslog-bridge"),
+        ("Deployment", NAME), ("NetworkPolicy", NAME), ("Service", NAME),
     ]
     # The API sends events only to this address, and only while the record is there.
     assert one(objects, "ConfigMap", "gameplane-addon-audit-syslog-bridge")["data"] == {

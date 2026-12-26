@@ -153,6 +153,7 @@ func main() {
 		moduleConfigMapNamespace         string
 		moduleLocalRoot                  string
 		controlPlaneNamespace            string
+		pkiNamespace                     string
 		wakeStartLimit                   int
 		remoteClusters                   bool
 		gameNamespaces                   string
@@ -308,6 +309,8 @@ func main() {
 	if controlPlaneNamespaceDefault == "" {
 		controlPlaneNamespaceDefault = "gameplane-system"
 	}
+	flag.StringVar(&pkiNamespace, "pki-namespace", "",
+		"Release namespace whose certificate issuer (gameplane-pki) this operator reports on. Empty reports none.")
 	flag.StringVar(&controlPlaneNamespace, "control-plane-namespace", controlPlaneNamespaceDefault,
 		"Namespace where registered cluster kubeconfig Secrets are stored.")
 	flag.IntVar(&wakeStartLimit, "wake-start-limit", 0, "Maximum concurrent idle cold starts across the fleet; zero disables admission.")
@@ -800,6 +803,10 @@ func main() {
 			setupLog.Error(err, "unable to set up controller", "controller", "Cluster")
 			os.Exit(1)
 		}
+	}
+
+	if pkiNamespace != "" {
+		metrics.Registry.MustRegister(controller.NewPartCertificateCollector(mgr.GetAPIReader(), pkiNamespace))
 	}
 
 	// Fleet metrics: report GameServers, Backups, Restores and schedules,

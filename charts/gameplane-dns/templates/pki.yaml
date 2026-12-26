@@ -1,0 +1,5 @@
+{{- $parts := list (dict "role" "dns-hub" "service" "gameplane-dns-hub" "calls" true) }}
+{{- range include "gameplane-dns.managers" . | fromJsonArray }}
+{{- $parts = append $parts (dict "role" "dns-manager" "instance" . "service" (printf "gameplane-dns-%s" .)) }}
+{{- end }}
+{{ include "gameplane-lib.pkiParts" (dict "root" . "name" "dns" "parts" $parts) }}

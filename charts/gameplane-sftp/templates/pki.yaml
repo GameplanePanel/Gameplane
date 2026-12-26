@@ -1,0 +1,1 @@
+{{ include "gameplane-lib.pkiParts" (dict "root" . "name" "sftp" "parts" (list (dict "role" "sftp" "service" "gameplane-sftp-metrics" "calls" true))) }}

@@ -165,6 +165,7 @@ legacy default for custom deployments. See [storage and recovery](docs/standalon
 | `gameaction/` | Go | Security guard and command renderer for custom module admin actions. |
 | `gameversion/` | Go | Shared custom game version resolver (spec 050) used by the operator, API and `gp-module`. |
 | `addon/` | Go | Shared add-on presence records (spec 058) used by the API and the operator. |
+| `pki/` | Go | Certificates and caller checks of the internal connections (spec 057), used by the operator and the API. |
 | `i18n/` | Go | Shared language packs, ICU message formatter and pack checker used by the API, dashboard, operator and `gp-module`. |
 | `gp-module/` | Go | Module authoring CLI: scaffold, offline validate, dry-run preview and OCI package. |
 | `netguard/` | Go | SSRF protection layer for outgoing mod downloads and OCI module fetches. |
@@ -213,6 +214,7 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 ├── gameaction/           # Console injection guard & action command renderer
 ├── gameversion/          # Custom game version resolver (spec 050)
 ├── addon/                # Add-on presence records (spec 058)
+├── pki/                  # Internal certificates and caller checks (spec 057)
 ├── i18n/                 # Shared language packs, ICU formatter, pack checker
 ├── gp-module/            # Module authoring CLI (init, validate, preview, package)
 ├── capture-sidecar/      # Optional packet capture sidecar

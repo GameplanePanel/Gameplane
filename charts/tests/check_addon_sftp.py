@@ -32,7 +32,8 @@ def endpoint(objects):
 def check_local(chart):
     objects = render(chart)
     assert names(objects) == [
-        ("ConfigMap", "gameplane-addon-sftp"), ("Deployment", NAME), ("NetworkPolicy", NAME),
+        ("ConfigMap", "gameplane-addon-sftp"), ("ConfigMap", "gameplane-pki-parts-sftp"),
+        ("Deployment", NAME), ("NetworkPolicy", NAME),
         ("Role", "gameplane-api-sftp-host-key"), ("Role", "gameplane-api-sftp-service-token"),
         ("RoleBinding", "gameplane-api-sftp-host-key"), ("RoleBinding", "gameplane-api-sftp-service-token"),
         ("Secret", "gameplane-sftp-host-key"), ("Secret", "gameplane-sftp-service-token"), ("Service", NAME),
@@ -55,7 +56,8 @@ def check_remote(chart):
         objects = render(chart, REMOTE, apiEnabled=api)
         # This cluster's API does not serve the endpoint, so it may read none of its Secrets.
         assert names(objects) == [
-            ("ConfigMap", "gameplane-addon-sftp"), ("Deployment", NAME), ("NetworkPolicy", NAME),
+            ("ConfigMap", "gameplane-addon-sftp"), ("ConfigMap", "gameplane-pki-parts-sftp"),
+            ("Deployment", NAME), ("NetworkPolicy", NAME),
             ("Secret", "gameplane-sftp-host-key"), ("Service", NAME),
         ], names(objects)
         assert record(objects)["local"] == "false" and record(objects)["serviceTokenSecret"] == ""
