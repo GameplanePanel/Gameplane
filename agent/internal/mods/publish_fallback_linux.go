@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"strings"
 	"syscall"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/filepublish"
@@ -61,6 +62,19 @@ func moveToReservation(root *os.Root, src, dest string, info fs.FileInfo, check 
 // A directory cannot be hard linked. An exclusive mkdir claims a new
 // destination, and rename will refuse a populated directory or a symlink.
 func moveDirectory(root *os.Root, src, dest string, info fs.FileInfo, check func() error) error {
+	if src == dest {
+		return fs.ErrInvalid
+	}
+	for _, component := range []string{src, dest} {
+		if component == "." || !fs.ValidPath(component) || strings.Contains(component, "/") || validateComponent(component) != nil {
+			return fs.ErrInvalid
+		}
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
 	if err := root.Mkdir(dest, 0o700); err != nil {
 		return err
 	}
@@ -80,7 +94,10 @@ func moveDirectory(root *os.Root, src, dest string, info fs.FileInfo, check func
 	if !sameEntry(root, dest, slot) || !sameEntry(root, src, info) {
 		return errContentChanged
 	}
-	if err := root.Rename(src, dest); err != nil {
+	// os.Root.Rename refuses an existing empty directory. Use renameat
+	// within the same pinned directory to replace our verified empty slot.
+	fd := int(dir.Fd())
+	if err := unix.Renameat(fd, src, fd, dest); err != nil {
 		if errors.Is(err, unix.ENOTEMPTY) {
 			return fs.ErrExist
 		}

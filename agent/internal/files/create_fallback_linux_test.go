@@ -33,7 +33,7 @@ func checkFallbackBytes(t *testing.T, path, want string) {
 
 // Inject only the native rename failure. The actual directory descriptors,
 // staged file, fallback publication and cleanup all use the test filesystem.
-func tryCreateFallback(t *testing.T, ctx context.Context, implicit bool, failure error, before func(string, string)) (string, unix.Stat_t, error) {
+func tryCreateFallback(ctx context.Context, t *testing.T, implicit bool, failure error, before func(string, string)) (string, unix.Stat_t, error) {
 	t.Helper()
 	policy := effectPolicy("read", "unrelated")
 	h := &handler{root: t.TempDir(), policy: &policy, ctx: ctx, operation: "write"}
@@ -97,7 +97,7 @@ func TestCreateNoReplaceFallback(t *testing.T) {
 		{"implicit write", unix.EOPNOTSUPP, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root, staged, err := tryCreateFallback(t, t.Context(), tc.implicit, tc.err, nil)
+			root, staged, err := tryCreateFallback(t.Context(), t, tc.implicit, tc.err, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +117,7 @@ func TestCreateFallbackPreservesCompetitor(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			var competitor unix.Stat_t
 			var data string
-			root, _, err := tryCreateFallback(t, t.Context(), false, unix.EINVAL, func(_, dest string) {
+			root, _, err := tryCreateFallback(t.Context(), t, false, unix.EINVAL, func(_, dest string) {
 				data = dest
 				switch kind {
 				case "directory":
@@ -157,7 +157,7 @@ func TestCreateFallbackPreservesCompetitor(t *testing.T) {
 func TestCreateFallbackRejectsSubstitutedStage(t *testing.T) {
 	var source, moved string
 	var replacement unix.Stat_t
-	root, staged, err := tryCreateFallback(t, t.Context(), false, unix.ENOSYS, func(temp, dest string) {
+	root, staged, err := tryCreateFallback(t.Context(), t, false, unix.ENOSYS, func(temp, dest string) {
 		source, moved = temp, filepath.Join(filepath.Dir(dest), "moved")
 		if err := os.Rename(source, moved); err != nil {
 			t.Fatal(err)
@@ -184,7 +184,7 @@ func TestCreateFallbackRejectsSubstitutedStage(t *testing.T) {
 }
 
 func TestCreateDoesNotFallbackOnIOError(t *testing.T) {
-	root, _, err := tryCreateFallback(t, t.Context(), false, unix.EIO, nil)
+	root, _, err := tryCreateFallback(t.Context(), t, false, unix.EIO, nil)
 	if !errors.Is(err, unix.EIO) {
 		t.Fatalf("got %v, want I/O error", err)
 	}
@@ -194,7 +194,7 @@ func TestCreateDoesNotFallbackOnIOError(t *testing.T) {
 func TestCreateFallbackHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	root, _, err := tryCreateFallback(t, ctx, false, unix.EOPNOTSUPP, func(_, _ string) { cancel() })
+	root, _, err := tryCreateFallback(ctx, t, false, unix.EOPNOTSUPP, func(_, _ string) { cancel() })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, want cancellation", err)
 	}

@@ -71,7 +71,7 @@ func newFallbackMod(t *testing.T, folder, update bool) *fallbackMod {
 	return m
 }
 
-func (m *fallbackMod) attempt(t *testing.T, ctx context.Context, failure error, race func()) error {
+func (m *fallbackMod) attempt(ctx context.Context, t *testing.T, failure error, race func()) error {
 	t.Helper()
 	want := uint(unix.RENAME_NOREPLACE)
 	if m.previous != nil {
@@ -108,7 +108,7 @@ func TestModPublishFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newFallbackMod(t, tc.folder, tc.update)
-			if err := m.attempt(t, t.Context(), tc.failure, nil); err != nil {
+			if err := m.attempt(t.Context(), t, tc.failure, nil); err != nil {
 				t.Fatal(err)
 			}
 			checkFallbackContent(t, m.root, m.name, "new", m.staged)
@@ -135,7 +135,7 @@ func TestModPublishFallbackPreservesCompetitor(t *testing.T) {
 			m := newFallbackMod(t, kind == "folder", false)
 			var winner fs.FileInfo
 			name := m.name
-			err := m.attempt(t, t.Context(), unix.EINVAL, func() {
+			err := m.attempt(t.Context(), t, unix.EINVAL, func() {
 				if kind == "symlink" {
 					name = "target"
 					if err := m.root.Symlink(name, m.name); err != nil {
@@ -168,9 +168,9 @@ func TestModPublishFallbackStopsOnErrorOrCancellation(t *testing.T) {
 				var want error = unix.EIO
 				if interrupted {
 					want = context.Canceled
-					err = m.attempt(t, ctx, unix.ENOSYS, cancel)
+					err = m.attempt(ctx, t, unix.ENOSYS, cancel)
 				} else {
-					err = m.attempt(t, ctx, unix.EIO, nil)
+					err = m.attempt(ctx, t, unix.EIO, nil)
 				}
 				if !errors.Is(err, want) {
 					t.Fatalf("got %v, want %v", err, want)
@@ -190,7 +190,7 @@ func TestModPublishFallbackRechecksProjectAndStage(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			m := newFallbackMod(t, false, true)
 			var changed fs.FileInfo
-			err := m.attempt(t, t.Context(), unix.EOPNOTSUPP, func() {
+			err := m.attempt(t.Context(), t, unix.EOPNOTSUPP, func() {
 				if change == "ledger" {
 					changed = putFallbackContent(t, m.root, manifestName, fallbackLedger("different"), false)
 					return
@@ -212,6 +212,27 @@ func TestModPublishFallbackRechecksProjectAndStage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMoveDirectoryRejectsInvalidLeaves(t *testing.T) {
+	m := newFallbackMod(t, true, false)
+	check := func(src, dest string) {
+		t.Helper()
+		err := moveDirectory(m.root, src, dest, m.staged, func() error { return nil })
+		if !errors.Is(err, fs.ErrInvalid) {
+			t.Fatalf("moveDirectory(%q, %q) returned %v, want fs.ErrInvalid", src, dest, err)
+		}
+		checkFallbackContent(t, m.root, m.src, "new", m.staged)
+		if _, err := m.root.Lstat(m.name); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("unexpected reservation after invalid move: %v", err)
+		}
+	}
+	for _, invalid := range []string{"", ".", "..", "../sibling", "parent/child", "parent/../pack"} {
+		check(invalid, m.name)
+		check(m.src, invalid)
+	}
+	check(m.src, m.src)
+	check(m.name, m.name)
 }
 
 func TestMoveToReservationPreservesCompetingChild(t *testing.T) {

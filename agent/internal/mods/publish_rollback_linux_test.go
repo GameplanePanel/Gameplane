@@ -15,7 +15,7 @@ func TestUpdateCannotDisplaceAFileThatCannotBeLinkedBack(t *testing.T) {
 	if err := m.root.Link(m.name, "other"); err != nil {
 		t.Fatal(err)
 	}
-	err := m.attempt(t, t.Context(), unix.EINVAL, nil)
+	err := m.attempt(t.Context(), t, unix.EINVAL, nil)
 	if !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("expected refusal before moving the installed name, got %v", err)
 	}
