@@ -887,6 +887,7 @@ const wsOrigin = typeof window !== "undefined" ? window.location.origin.replace(
 export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActions = false } = {}) {
   const activeCapture = {
     controls: {stop:true, download:false, delete:false},
+    uid: "uid-cap-running",
     captureId: "cap-running",
     serverName: "mc-survival",
     phase: "Running",
@@ -1276,6 +1277,7 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
         return HttpResponse.json({
           captures: [
             {
+              uid: "uid-cap-001",
               captureId: "cap-001",
               controls: {download:true, delete:true, stop:false},
               serverName: "mc-survival",
@@ -1289,6 +1291,7 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
               filter: "tcp port 25565",
             },
             {
+              uid: "uid-cap-002",
               captureId: "cap-002",
               controls: {download:true, delete:true, stop:false},
               serverName: "mc-survival",
@@ -1309,9 +1312,16 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
       }
       return HttpResponse.json({ captures: [], total: 0, limit: 100, offset: 0 });
     }),
-    http.get(/\/servers\/[^/]+:capture$/, ({ cookies }) => {
+    http.get(/\/servers\/[^/]+:capture$/, ({ cookies, request }) => {
       if (cookies.e2e_capture_variant === "running") {
-        return HttpResponse.json(activeCapture);
+        const url = new URL(request.url);
+        if (url.pathname !== "/servers/mc-survival:capture" ||
+          !matchesSurvival(request, request.headers.get("X-Gameplane-Server-UID")) ||
+          request.headers.get("X-Gameplane-Capture-UID") !== activeCapture.uid ||
+          url.searchParams.get("id") !== activeCapture.captureId) {
+          return new HttpResponse(null, { status: 409 });
+        }
+        return HttpResponse.json({ ...activeCapture, maxDurationSeconds: 300, maxSizeBytes: 1024 * 1024 });
       }
       return HttpResponse.json({
         captureId: "cap-12345",

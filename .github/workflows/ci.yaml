@@ -446,15 +446,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: summarize test selection
         id: summary
-        # Writes the per-suite ran/skipped table to this job's summary (spec 023
-        # FR-008). Never blocks CI: a failure here only loses the table.
+        # Full runs cite one reason for every suite (spec 023 FR-008). Omit the
+        # file lists, which can exceed Linux's per-variable limit before Bash starts.
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           CI_FULL_RUN: "${{ contains(github.event.pull_request.labels.*.name, 'ci: full-run') }}"
           SCOPE_OUTPUTS: ${{ toJSON(steps.scope.outputs) }}
-          FILTER_OUTPUTS: ${{ toJSON(steps.filter.outputs) }}
+          FILTER_OUTPUTS: ${{ (steps.scope.outputs.all == 'true' || steps.e2e.outputs.all == 'true') && '{}' || toJSON(steps.filter.outputs) }}
           GATE_OUTPUTS: ${{ toJSON(steps.combine.outputs) }}
           BOT_MATRIX: ${{ steps.bots.outputs.matrix }}
           E2E_OUTPUTS: ${{ toJSON(steps.e2e.outputs) }}
