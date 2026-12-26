@@ -12,9 +12,14 @@ import (
 // could otherwise reuse an observation from before a stream's current tick.
 const streamScopeWindow = 25 * time.Millisecond
 
+// Final event checks can queue behind other frames, so keep this window
+// shorter than the periodic scope check window.
+const eventScopeWindow = time.Millisecond
+
 type streamScopeKey struct {
 	pin       WorkloadClientPin
 	namespace string
+	window    time.Duration
 }
 
 type streamScopeBatch struct {
@@ -29,17 +34,27 @@ type streamScopeBatch struct {
 // stream check. Callers still reload their own session, server and grants.
 // Admissions, ordinary requests and SQL transactions never join a batch.
 func (p WorkloadClientPin) CurrentStreamScope(ctx context.Context, id scope.WorkloadIdentity) bool {
+	return p.currentStreamScope(ctx, id, streamScopeWindow)
+}
+
+// CurrentEventScope lets concurrent SSE recipients await the same final
+// scope lookup. Each recipient still rechecks its own policy and credentials.
+func (p WorkloadClientPin) CurrentEventScope(ctx context.Context, id scope.WorkloadIdentity) bool {
+	return p.currentStreamScope(ctx, id, eventScopeWindow)
+}
+
+func (p WorkloadClientPin) currentStreamScope(ctx context.Context, id scope.WorkloadIdentity, window time.Duration) bool {
 	r := p.registry
 	if ctx.Err() != nil || !id.Verified() || id.Namespace == "*" || !p.Current(r, id.Cluster) || r.streamLifetime.Err() != nil {
 		return false
 	}
-	key := streamScopeKey{pin: p, namespace: id.Namespace}
+	key := streamScopeKey{pin: p, namespace: id.Namespace, window: window}
 	r.mu.Lock()
 	b := r.streamScopes[key]
 	if b == nil {
 		b = &streamScopeBatch{key: key, done: make(chan struct{})}
 		r.streamScopes[key] = b
-		time.AfterFunc(streamScopeWindow, b.check)
+		time.AfterFunc(window, b.check)
 	}
 	b.waiters++
 	r.mu.Unlock()

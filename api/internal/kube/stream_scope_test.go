@@ -91,6 +91,55 @@ func TestStreamScopeBatchesOnlyPendingChecks(t *testing.T) {
 	})
 }
 
+func TestEventScopeSeparatesFramesFromPeriodicChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg, typed, id := localTickRegistry()
+		pin := reg.PinWorkloadClient(id.Cluster)
+		ctx := t.Context()
+		start := time.Now()
+		periodic := tickResult(ctx, pin, id)
+		const recipients = 32
+		frames := make(chan bool, recipients)
+		for range recipients {
+			go func() { frames <- pin.CurrentEventScope(ctx, id) }()
+		}
+		wrong := id
+		wrong.NamespaceUID = "replacement"
+		mismatch := make(chan bool, 1)
+		go func() { mismatch <- pin.CurrentEventScope(ctx, wrong) }()
+
+		for range recipients {
+			if !<-frames {
+				t.Fatal("current event scope rejected")
+			}
+		}
+		if <-mismatch {
+			t.Fatal("event accepted a different namespace UID")
+		}
+		if elapsed := time.Since(start); elapsed != eventScopeWindow {
+			t.Fatalf("event checks took %v, want %v", elapsed, eventScopeWindow)
+		}
+		if got := len(typed.Actions()); got != 2 {
+			t.Fatalf("concurrent event checks made %d reads, want 2", got)
+		}
+		if !<-periodic {
+			t.Fatal("current periodic scope rejected")
+		}
+		if elapsed := time.Since(start); elapsed != streamScopeWindow {
+			t.Fatalf("periodic check took %v, want %v", elapsed, streamScopeWindow)
+		}
+		if got := len(typed.Actions()); got != 4 {
+			t.Fatalf("event and periodic checks made %d reads, want 4", got)
+		}
+		if !pin.CurrentEventScope(ctx, id) {
+			t.Fatal("later event scope rejected")
+		}
+		if got := len(typed.Actions()); got != 6 {
+			t.Fatalf("checks including a later event made %d reads, want 6", got)
+		}
+	})
+}
+
 func TestStreamScopeDetachesBeforeLookup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg, typed, id := localTickRegistry()

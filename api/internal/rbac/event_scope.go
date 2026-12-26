@@ -92,6 +92,9 @@ func (e *eventScope) permitted(ctx context.Context, actor int64) bool {
 			e.server.Store(&name)
 		}
 	}
+	if auth.StreamTick(ctx) {
+		return e.client.CurrentStreamScope(ctx, e.id) && e.matches(ctx, e.id)
+	}
 	live, err := rt.Registry.ResolveWorkloadScope(ctx, e.id.Cluster, e.id.Namespace)
 	return err == nil && e.matches(ctx, live)
 }

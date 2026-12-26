@@ -363,7 +363,7 @@ func TestSnapshotSourceAndFailedHistoryRespectBlocks(t *testing.T) {
 	failed.Object["status"] = map[string]any{"phase": "Failed", "message": "private diagnostic"}
 	history := func(want bool) {
 		t.Helper()
-		projection, ok := projectRecovery(ctx, rt, id, "local", ns, "restores", failed, recoveryOp("GET", "/fleet/restores"))
+		projection, ok := projectRecoveryRow(ctx, rt, id, "local", ns, "restores", failed, recoveryOp("GET", "/fleet/restores"), nil)
 		if ok != want || ok && (strAt(projection, "status", "phase") != "Failed" || projection.Object["spec"] != nil || strAt(projection, "status", "message") != "") {
 			t.Fatalf("history projection = %v, want visible=%v", projection, want)
 		}

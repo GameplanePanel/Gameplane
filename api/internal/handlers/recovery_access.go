@@ -34,10 +34,6 @@ func recoveryAllowed(ctx context.Context, b access.Binding, id string, op sa.Ope
 	return access.RecoveryDecision(ctx, b, id, op, job, true).Status == access.Permitted
 }
 
-func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, ns, kind string, obj *unstructured.Unstructured, op sa.Operation) (*unstructured.Unstructured, bool) {
-	return projectRecoveryRow(ctx, rt, actor, cl, ns, kind, obj, op, nil)
-}
-
 func projectRecoveryRow(ctx context.Context, rt *access.Runtime, actor int64, cl, ns, kind string, obj *unstructured.Unstructured, op sa.Operation, read *collectionRead) (*unstructured.Unstructured, bool) {
 	if !accessRuntimeReady(rt) || actor <= 0 || obj == nil || kind == "" || access.RecoveryKind(kind) != kind {
 		return nil, false

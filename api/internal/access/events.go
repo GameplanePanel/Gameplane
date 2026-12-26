@@ -49,22 +49,22 @@ func (s Snapshot) canViewEvent(ctx context.Context, server Server) bool {
 	return false
 }
 
-// CanViewDeletedEvent checks current policy even when the first frame for a
+// DeletedEventSnapshot checks current policy even when the first frame for a
 // UID is its deletion. Only an object from the authenticated Kubernetes watch
 // may supply the deleted server's owner and template or a recovery parent.
-func (rt Runtime) CanViewDeletedEvent(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, actor int64, kind string, obj *unstructured.Unstructured, op sa.Operation) bool {
+func (rt Runtime) DeletedEventSnapshot(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, actor int64, kind string, obj *unstructured.Unstructured, op sa.Operation) (Snapshot, bool) {
 	if !id.Verified() || id.Namespace == "*" || rt.Registry == nil || rt.Store == nil || k == nil || obj == nil || obj.GetNamespace() != id.Namespace || obj.GetName() == "" || obj.GetUID() == "" {
-		return false
+		return Snapshot{}, false
 	}
 	if current, ok := rt.Registry.Get(id.Cluster); !ok || current != k {
-		return false
+		return Snapshot{}, false
 	}
 	if kind != "servers" {
 		if RecoveryKind(kind) == "" {
-			return false
+			return Snapshot{}, false
 		}
 		b, err := rt.ChildBinding(ctx, actor, id.Cluster, id.Namespace, kind, obj)
-		return err == nil && b.Server.Target.RegistrationUID == id.RegistrationUID && b.Server.Target.NamespaceUID == id.NamespaceUID &&
+		return b.Snapshot, err == nil && b.Server.Target.RegistrationUID == id.RegistrationUID && b.Server.Target.NamespaceUID == id.NamespaceUID &&
 			RecoveryDecision(ctx, b, kind+".view", op, nil, true).Status == Permitted
 	}
 
@@ -72,20 +72,20 @@ func (rt Runtime) CanViewDeletedEvent(ctx context.Context, k *kube.Client, id sc
 	// that opened the watch. A live server GET cannot succeed after deletion.
 	current, err := rt.Registry.ResolveWorkloadScope(ctx, id.Cluster, id.Namespace)
 	if err != nil || current != id {
-		return false
+		return Snapshot{}, false
 	}
 	server := rt.resolveObject(ctx, k, id, obj)
 	current, err = rt.Registry.ResolveWorkloadScope(ctx, id.Cluster, id.Namespace)
 	if err != nil || current != id {
-		return false
+		return Snapshot{}, false
 	}
 	// A terminal payload can establish this frame's identity, but must never
 	// persist template suspensions based on historical server state.
 	snap, err := readSnapshot(ctx, rt.Store, actor, server.Target)
 	if err != nil {
-		return false
+		return Snapshot{}, false
 	}
 	gates := server.Gates(ctx)
-	return snap.Decide(Request{Action: "server.view", Operation: Projection("server.view")}, gates).Status == Permitted &&
+	return snap, snap.Decide(Request{Action: "server.view", Operation: Projection("server.view")}, gates).Status == Permitted &&
 		snap.Decide(Request{Action: "server.view", Operation: op}, gates).Status == Permitted
 }

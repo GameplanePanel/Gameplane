@@ -76,7 +76,13 @@ func beginTypedCollection(ctx context.Context, rt *access.Runtime, k *kube.Clien
 	if err != nil || pin.Client() != k || !pin.Current(rt.Registry, cl) || !id.Verified() || id.Cluster != cl || id.Namespace != ns {
 		return nil
 	}
-	return &collectionRead{rt: rt, k: k, pin: pin, id: id, seen: map[string]access.Snapshot{}, stale: map[string]bool{}, rows: map[string]string{}}
+	return pinnedCollection(rt, pin, id)
+}
+
+// pinnedCollection requires a verified initial scope. Confirm the recorded
+// policies after the final scope check and before releasing any rows.
+func pinnedCollection(rt *access.Runtime, pin kube.WorkloadClientPin, id scope.WorkloadIdentity) *collectionRead {
+	return &collectionRead{rt: rt, k: pin.Client(), pin: pin, id: id, seen: map[string]access.Snapshot{}, stale: map[string]bool{}, rows: map[string]string{}}
 }
 
 // Bind the row internally even for failed restores whose server identity must
@@ -84,7 +90,7 @@ func beginTypedCollection(ctx context.Context, rt *access.Runtime, k *kube.Clien
 func (c *collectionRead) record(obj *unstructured.Unstructured, s access.Snapshot) bool {
 	if c == nil {
 		return true
-	} // Single-object or event projection.
+	} // Single-object projection.
 	t := s.Target
 	if obj == nil || obj.GetUID() == "" || t.UID == "" || t.Cluster != c.id.Cluster || t.Namespace != c.id.Namespace ||
 		t.RegistrationUID != c.id.RegistrationUID || t.NamespaceUID != c.id.NamespaceUID {
