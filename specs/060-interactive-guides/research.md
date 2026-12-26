@@ -62,7 +62,9 @@ The attribute is not a documented interface, so a unit test guards it on each de
 
 **Rationale**: the demo holds its data in memory, the screens hold theirs in React state, and dialogs hold half-filled forms. Saving and restoring all of it is not realistic. Repeating the steps always gives the right state, and uses the actions that **Show me** needs anyway. The same mechanism repairs a guide whose sample server the reader deleted.
 
-**Consequence**: after going back, fields hold the guide's sample values, not the reader's own.
+**The reader's own choices**: the player notes what the reader typed or chose in the controls that the steps name, and replay uses that instead of the sample value. A server the reader called `castle` is still `castle` after going back. Files are the exception: replay uses the sample file. The notes pass through the reload in the frame's `window.name`, are read and cleared at once, and disappear with the frame. **Start over** drops them.
+
+**Limit**: what the reader did outside the guide's steps is not repeated.
 
 ## R6: Naming controls
 

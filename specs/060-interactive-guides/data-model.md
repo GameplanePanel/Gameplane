@@ -21,7 +21,7 @@ Nothing here is stored. Guide and Step are source files; the rest exists only wh
 |---|---|---|
 | `id` | Named in failed checks | unique in the guide |
 | `text` | What to do and why | at most 60 words (FR-008) |
-| `target` | `data-guide` name of the control | required on action steps |
+| `target` | `data-guide` name of the control, or of the part being explained | required |
 | `kind` | `explain` or `act` | |
 | `done` | The result that ends an `act` step | never free text alone (R4) |
 | `show` | Actions that perform the step | required on `act`; must lead to `done` |
@@ -63,10 +63,12 @@ State names are the real ones. Durations are starting values and are set per scr
 |---|---|
 | Server, new or started | Pending, Starting, Running |
 | Backup | Pending, Running, Succeeded |
-| Restore from a backup | Pending, Suspending, Running, Resuming, Succeeded |
-| Restore from an upload | uploading, checking, AwaitingConfirmation, then as above |
+| Restore from a backup | Pending, Suspending, Running, Succeeded |
+| Restore from an upload | Receiving, AwaitingConfirmation, Suspending, Running, Succeeded |
 | Modpack | Pending, BackingUp, Applying, Applied |
 | Tunnel address | none, then an address from the documentation ranges |
+
+`Receiving` covers the dialog's own steps "Upload" and "Check", which show progress but are not states. The API also defines `Resuming` for restores, but the operator never sets it.
 
 The first task compares this table with the CRD types on `master`.
 

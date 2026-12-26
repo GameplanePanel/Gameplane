@@ -82,7 +82,7 @@ The card must work above the dashboard's dialogs, which make everything outside 
 
 [contracts/guide-definition.md](contracts/guide-definition.md) defines a guide. A step names its control by a `data-guide` attribute, never by its text or CSS class. What counts as done is a **result** (a screen, a dialog, a changed sample server), not a click. So a step also counts when the reader did it earlier or another way, and does not count when the dashboard refused it ([R4](research.md#r4-knowing-that-a-step-is-done)).
 
-Each step also lists the actions that perform it. **Show me** uses them, and so do **Back**, **Start over** and "take me back": the demo reloads, performs the earlier steps unseen and stops at the wanted one ([R5](research.md#r5-going-back)).
+Each step also lists the actions that perform it. **Show me** uses them, and so do **Back**, **Start over** and "take me back": the demo reloads, performs the earlier steps unseen with the reader's own entries, and stops at the wanted one ([R5](research.md#r5-going-back)).
 
 The texts are plain English data and stay out of the dashboard's language packs. Guide mode sets the dashboard to English, so that button names match the texts.
 

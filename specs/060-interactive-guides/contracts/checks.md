@@ -6,13 +6,15 @@ Reads the guide files and needs no code per guide. Settings: `GUIDES_HOST`, and 
 
 | Run | How | Proves |
 |---|---|---|
-| Mouse | performs each step's `show` with real mouse and keyboard input at 1440 × 900 | each step can be done and is recognised |
-| Show me | presses **Show me** on each step | FR-011 |
+| Mouse | performs each action step's `show` with real mouse and keyboard input at 1440 × 900 | each action can be done and is recognised |
+| Show me | presses **Show me** on each action step | FR-011 |
 | Keyboard | the same without mouse, using F6 | SC-007 |
 | Phone | 390 × 844, touch | control and card both visible, the card not over the control |
-| Back | from the last step back to the middle, then to the end | replay |
+| Back | with a server name of its own, from the last step back to the middle, then to the end | replay keeps the reader's choices |
 
-At every step of each run: the target exists exactly once, the step was **not** already done when it appeared (unless marked so), and bold names in the text match the control. During a whole run: no request to another origin, no browser error, nothing in the real storage.
+Steps that only explain are passed with **Continue** in every run.
+
+At every step of each run: the target exists exactly once, and each bold name in the text matches one of the step's controls ([rule 4](guide-definition.md#rules)). At every action step: it was **not** already done when it appeared. During a whole run: no request to another origin, no browser error, nothing in the real storage.
 
 A failure reads `create-server › name: not recognised as done after its actions`.
 
@@ -28,7 +30,7 @@ A job **web guides** builds the demo and runs the suite with `GUIDES_VIA=demo`. 
 
 1. Build the site, then the demo from the pin (as today).
 2. `scripts/check-guides.sh`: `src/data/guides.json` equals the built one; each guide has one block, on its `docsPage`.
-3. Serve `dist/` and run the pinned commit's suite with `GUIDES_VIA=docs`: mouse, phone and Show me.
+3. Serve `dist/` and run the pinned commit's suite with `GUIDES_VIA=docs`, all five runs.
 4. On every docs page with a guide: before the start, no request under `/demo/`.
 
 `deploy.yaml` runs steps 1 to 4 before the upload, so a failed guide leaves the old site online (FR-028).

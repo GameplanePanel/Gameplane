@@ -20,14 +20,14 @@ type Step = ExplainStep | ActStep;
 interface StepBase {
   id: string;
   text: string;                     // plain text, `code` allowed, at most 60 words
-  target?: Anchor;                  // value of a data-guide attribute
+  target: Anchor;                   // value of a data-guide attribute
+  mentions?: Anchor[];              // other controls named in the text, not used in `show`
   notice?: "overwrites" | "made-up-secret" | "outside";
   link?: { label: string; href: string };   // docs page or https address, opens in a new tab
 }
 interface ExplainStep extends StepBase { kind: "explain" }
 interface ActStep extends StepBase {
   kind: "act";
-  target: Anchor;
   done: Result;
   show: Action[];
   usually?: string;                 // "2 to 5 minutes"
@@ -52,9 +52,10 @@ type Action =
 1. `Anchor` is a union of all names in use, so a misspelt name does not compile. Names are `<screen>.<control>`.
 2. An anchor marks one control on the screen. In a list, the row carries the anchor with its name: `servers.row:lobby`.
 3. After `show`, `done` must hold. The checks prove it for every step.
-4. `text` names buttons exactly as the English dashboard does. The checks compare names in **bold** with the target's accessible name.
-5. No real host names, addresses or people: use `example.com`, `192.0.2.0/24` and the sample users.
-6. A guide does not repeat facts that are missing in its docs page (FR-017). Reviewers check this.
+4. `text` names buttons exactly as the English dashboard does. Each name in **bold** must be the accessible name of the step's `target`, of a control used in `show`, or of one in `mentions`. The checks compare them.
+5. An explaining step points at the part of the screen it explains, for example a whole section.
+6. No real host names, addresses or people: use `example.com`, `192.0.2.0/24` and the sample users.
+7. A guide does not repeat facts that are missing in its docs page (FR-017). Reviewers check this.
 
 ## Example
 
