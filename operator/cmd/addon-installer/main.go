@@ -49,6 +49,8 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("find the cluster: %w", err)
 	}
+	// Every look at the seven add-ons takes 14 calls.
+	config.QPS, config.Burst = 20, 40
 	client, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return fmt.Errorf("connect to the cluster: %w", err)
