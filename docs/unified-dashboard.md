@@ -35,7 +35,10 @@ Authenticated fleet reads return items with explicit `{cluster, namespace, name,
 
 Collection reads use bounded concurrency, timeouts and response limits. They return explicit partial/error/truncation indicators and stable identity ordering. Unauthorized registrations must not leak through counts or error messages. An authoritative empty result, a denied scope and an unavailable scope are different states. No failed remote query falls back to local data.
 
-Filters issue a narrower backend read rather than only hiding rows from a capped combined response. Scope metadata exposes explicitly permitted scopes and scopes containing returned owned/collaborating servers, allowing stable Cluster / namespace choices without revealing unrelated registrations.
+Changing a filter sends a narrower request to the API. Cluster and namespace
+choices include authorized collections and scopes with visible results.
+A direct server grant can reveal its own placement. A hidden sibling must
+not reveal another placement through a count or an error.
 
 Authenticated fleet reads such as `GET /fleet/servers` follow the flow below. Each
 scope is read independently, so one unavailable site yields partial data rather

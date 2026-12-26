@@ -46,8 +46,10 @@ pod.
 2. On the server, open the **Capture** tab and select **Enable Capture**. The
    game is not restarted.
 
-The same switch is in the server's **Settings → Network capture**, where you can
-also change how long its captures are kept.
+The switch in **Settings → Network capture** uses the same enable and
+disable operations on save. New servers start with capture and node
+diagnostics off, including clones and servers created from CSI snapshots.
+Enable them explicitly on the new server.
 
 ## Record traffic
 
@@ -89,10 +91,27 @@ The Helm values are listed in the
 
 ## Permissions
 
-One permission, `captures:manage`, covers everything on this page except
-`:capture-node-enable`, which only an administrator can call. Of the built-in
-roles, only `admin` has it. A custom role can include it. Being the server's
-owner or a collaborator gives no capture rights.
+Check where the recorder runs. For a server pod, grant `captures:server:read`
+at the server's placement. For the separate node worker, grant
+`captures:node:read` across that cluster. A read grant shows metadata.
+It cannot download packet contents.
+
+| Task | Additional permission for that recorder |
+| --- | --- |
+| Enable or disable | `captures:server:enable` or `captures:server:disable`, or the corresponding `captures:node:` key |
+| Start or stop | `captures:server:start` or `captures:server:stop`, or the corresponding `captures:node:` key |
+| Download or delete a recording | `captures:server:download` or `captures:server:delete`, or the corresponding `captures:node:` key |
+
+The node diagnostic opt-in and opt-out also require cluster-wide
+administrative authority. The broad `captures:manage` grant keeps its
+original scope. To change default retention in Settings you need full
+server settings read and write access, capture visibility and
+`captures:manage` for the active backend. Ownership alone grants no
+capture duties.
+
+For local downloads and deletions, upgrade to a sidecar that checks the
+capture UID. The panel refuses a filename alone. See the
+[upgrade procedure](upgrades/per-server-access.md#before-the-window).
 
 ## Turn it off
 
@@ -104,7 +123,7 @@ pod is next recreated, because Kubernetes cannot remove it from a running pod.
 
 | What you see | What to do |
 | --- | --- |
-| No **Capture** tab | You do not have `captures:manage`. |
+| No **Capture** tab | Check the cluster feature gate and the read permission for the active recorder. |
 | "New captures are disabled at this cluster…" | `capture.enabled` is off on that cluster. |
 | "capture already in progress on this server" | Stop the running capture first. |
 | "cannot delete a running capture; stop it first" | Stop it, then delete it. |

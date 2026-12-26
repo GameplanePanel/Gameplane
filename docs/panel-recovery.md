@@ -689,14 +689,13 @@ chart-managed HA Pod starts with `--postgres-ha-protocol=1`. A legacy
 binary rejects this flag before opening the database. To downgrade to a
 version without this protocol, return to one writer before changing images. A
 session created on either API works on both, and logout and credential changes
-affect the next request on either replica. Long-lived consoles, event streams
-and transfers recheck their session and permissions every five seconds. Each
-stream authorized through GameServer ownership or collaboration adds one
-Kubernetes GET per check on the selected cluster to verify the original UID and
-current grant. Namespace-wide permissions require only the database check.
-A revoked grant or failed lookup cancels the stream on that check. The database
-and Kubernetes reads share a five-second deadline, so an outage just after a
-successful check can take up to ten seconds to cancel the stream. Provider edits,
+affect the next request on either replica. Consoles, event streams and
+file transfers recheck their credentials and permissions every 2.5 seconds.
+Each check has a 2.5-second deadline. The API closes the affected stream
+within five seconds of revocation or a failed check. Checks for the same
+scope can share a live lookup. Each server stream still checks the
+workload identity and the caller's current grants. See
+[per-server access](security.md#per-server-access). Provider edits,
 Secret rotation and redirect changes are read on the next dashboard-managed OIDC
 handshake.
 

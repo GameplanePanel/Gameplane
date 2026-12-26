@@ -51,13 +51,17 @@ flowchart LR
 
 ### Snapshot data and namespace storage trust
 
-Creating or changing a GameServer's `spec.storage.dataSource` through the API
-requires both `servers:write` and `backups:restore` in that cluster and namespace.
-The API checks that the named VolumeSnapshot has a Backup controller owner whose
-UID matches the live Backup in the same namespace. Imported snapshots, orphaned
-snapshots and references to replaced Backup objects are rejected, including for
-administrators. Removing the source also requires both permissions; editing
-other fields while retaining an unchanged source does not.
+Setting, replacing or removing `spec.storage.dataSource` requires
+`servers:write` and `backups:restore` at the placement. For an existing
+target, the caller also needs `restores.view` and `restores.applyExisting`
+on that server. Saving an unrelated field with the same selection does
+not repeat these checks.
+
+Selecting a snapshot requires `backups.view`, `backups.download`,
+`restores.view` and `restores.createNew` on its source server. The API
+checks the snapshot, the successful Backup that controls it and their
+UIDs in the same namespace. It rejects imported or orphaned snapshots
+and references to replaced Backups, including for administrators.
 
 Direct Kubernetes CRD writers bypass this API gate and are trusted over the
 namespace's storage. Kubernetes PVC data sources are name references, so those

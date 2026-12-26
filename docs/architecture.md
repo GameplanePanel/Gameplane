@@ -689,9 +689,10 @@ flowchart LR
 - **Operator → capture-sidecar [optional]**: network packet capture sidecar
   injected into game pods as an ephemeral container; captures AF_PACKET frames
   matching a BPF filter to PCAPNG output, exposed via mTLS on port `:9091`.
-  Opt-in per GameServer via `spec.capture.enabled` and admin-only (`captures:manage`
-  permission). Disabled by default; enabled cluster-wide via `capture.enabled`
-  Helm value. See the [`GameplanePanel/capture-sidecar`](https://github.com/GameplanePanel/capture-sidecar) repo (the `capture-sidecar/` submodule).
+  The cluster feature gate defaults to off. Each server needs a separate
+  opt-in. The node worker and server recorder have separate
+  [capture permissions](network-capture.md#permissions) for metadata,
+  changes and file access. See the [capture sidecar](https://github.com/GameplanePanel/capture-sidecar).
 - **sftp [optional]**: an SFTP endpoint for game server files (submodule
   `GameplanePanel/sftp`, the `sftp/` folder; spec 040), enabled by `sftp.enabled`.
   It holds no game volumes and no credential store: each login and file

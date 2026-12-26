@@ -475,7 +475,11 @@ Revoking a key, revoking or regenerating the password, disabling a user, or
 deleting a user closes their open SFTP sessions. This happens within about 60
 seconds. New logins with the revoked credential fail straight away.
 
-Admins do this from the user's row in **Users**, with `users:manage`.
+On the user's row in **Users**, `userSftp:read` shows key fingerprints
+and password status. Revoking a key also needs `userSftp:revokeKey`.
+Revoking the password instead needs `userSftp:revokePassword`. The broader
+`users:manage` covers these operations. The panel checks whether you can
+manage credentials for that account.
 
 Resetting a user's dashboard password, there or with `bootstrap-admin --force`,
 also removes all of their SFTP keys and their SFTP password. The user adds their

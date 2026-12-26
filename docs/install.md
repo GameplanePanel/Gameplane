@@ -698,11 +698,10 @@ Top-level knobs (see `values.yaml` for the full list):
 - `operator.templateHostnames` — default player hostnames keyed by GameTemplate
   name for NodePort and LoadBalancer servers. Each server can override its
   template default in Networking settings. See [Default player hostname per game template](networking.md#default-player-hostname-per-game-template).
-- `capture.enabled` — the optional network packet capture sidecar [optional] for GameServers
-  (default `false`). When enabled cluster-wide, admins can opt individual GameServers
-  into live AF_PACKET capture with BPF filtering and download PCAPNG files. Captures
-  are always opt-in per server via `spec.capture.enabled` and admin-only (`captures:manage`
-  permission). Key sub-values:
+- `capture.enabled` enables packet capture at the cluster level (default
+  `false`). Each server starts with capture off. Authorize the recorder's
+  metadata view and the operation separately. Node diagnostics also require
+  explicit opt-in. See [capture permissions](network-capture.md#permissions).
   - `capture.defaultRetentionSeconds` — how long a completed capture is kept before
     automatic deletion (default `86400` = 24 hours).
   - `capture.maxRetentionSeconds` — cluster-wide maximum retention, clamping per-server
@@ -1192,12 +1191,14 @@ agent mTLS. In each allowed game namespace the registered kubeconfig needs:
 | core | `pods/log` | `get` | Stream init and game container logs |
 | core | `pods/attach` | `create` | Interactive PTY input/output over SPDY |
 
-These are the minimum **streaming** permissions, in addition to any CRD management
-permissions used by other dashboard operations. Attach is write-capable and
-requires Gameplane's `servers:console` permission; logs use `servers:read`. Bind
-Kubernetes permissions only in the intended game namespaces. The chart adds the
-StatefulSet read permission for the local API; existing custom remote credentials
-must be updated too.
+These Kubernetes rights cover streaming. Bind them only in the intended
+game namespaces. The chart grants the local API the StatefulSet read.
+Update existing remote credentials too.
+
+For the person using the panel, check `server.view` on the selected server.
+Interactive console input needs `console.send` and `logs.live`. Live-only
+readers start at the end. Earlier output and log downloads have separate
+permissions. See [everyday server tasks](server-tasks.md#who-can-do-what).
 
 For either registration path, grant the remote kubeconfig identity [`get` on each managed Namespace by name](gateway-install.md#remote-workload-identity). A cluster can report healthy while its workloads remain hidden if the API cannot verify their namespace UIDs. Include namespaced Service reads to verify LoadBalancer addresses on personal share links.
 

@@ -108,11 +108,21 @@ audited_files=(
     "FEATURES.md"
 )
 
-# Spec 039 also checks links between the API, account setup and cutover
-# instructions. These extra files do not change the version audit.
+# Spec 039 also checks the guides that describe access to individual
+# servers, credentials, capture and recovery. Keep the version audit separate.
 audited_files+=(
     "api/specs.md"
+    "docs/custom-game-versions.md"
+    "docs/idle-sleep.md"
+    "docs/mcp-tokens.md"
+    "docs/modpacks.md"
+    "docs/network-capture.md"
+    "docs/panel-recovery.md"
+    "docs/server-shutdown.md"
+    "docs/server-tasks.md"
+    "docs/sftp.md"
     "docs/standalone-panel.md"
+    "docs/unified-dashboard.md"
     "docs/upgrades/per-server-access.md"
 )
 
