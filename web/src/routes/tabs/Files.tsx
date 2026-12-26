@@ -44,6 +44,7 @@ import {
 
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { APIError } from "@/lib/api";
 import { createResourceClient, type FileEntry } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -54,6 +55,12 @@ import { UploadTray } from "./UploadTray";
 import { isFilesStartingError, type UploadItem } from "./uploadQueue";
 
 const ROOT = "/";
+
+interface DeleteError {
+  count: number;
+  total: number;
+  failures: ({ entry: FileEntry; detail: string } | null)[];
+}
 
 interface FileLocation {
   path?: string;
@@ -108,6 +115,9 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   useSyncExternalStore(drafts.subscribe, drafts.snapshot);
   const [confirmDelete, setConfirmDelete] = useState<FileEntry[] | null>(null);
   const [checked, setChecked] = useState<FileEntry[]>([]);
+  const [opError, setOpError] = useState<string | DeleteError | null>(null);
+  const failedDeletes = typeof opError === "object" && opError
+    ? opError.failures.flatMap(failure => failure ? [failure.entry] : []) : [];
   const paths = [...new Set([...drafts.paths(), ...(selectedPath ? [selectedPath] : [])])];
   const folderAccess = useServerActionDecisions(resourceTarget, {
     list: fileRequest("list", cwd, "directory"),
@@ -129,8 +139,14 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   for (const item of [...checked,...(confirmDelete ?? [])]) {
     for (const op of ["delete","archiveCreate","archiveDownload"]) requests[op+item.path]=fileRequest(op,item.path,item.dir?"directory":"file");
   }
+  // A failure may outlive both the selection and its permissions. Check the
+  // name and delete authority for each path while its error is displayed.
+  for (const { path, dir } of failedDeletes) {
+    requests["failure" + path] = dir ? fileRequest("list", path, "directory") : fileRequest("read", path, "file");
+    if (!dir) requests["delete" + path] = fileRequest("delete", path, "file");
+  }
   const allow=useServerActionDecisions(resourceTarget,[...openFiles, requests]);
-  const reviewed = useDirectoryReviews(resourceTarget, [...checked, ...(confirmDelete ?? [])], projected);
+  const reviewed = useDirectoryReviews(resourceTarget, [...checked, ...(confirmDelete ?? []), ...failedDeletes], projected);
   const allowSelection = (verb: string, item: FileEntry, fallback: boolean) =>
     item.dir && projected ? reviewed(verb, item.path) === true : allow(verb + item.path, fallback);
   const mayList = folderAccess("list", true);
@@ -154,7 +170,16 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const serverContent = loadedFile?.saved ?? null;
   const editorValue = loadedFile?.text ?? "";
   const [loadError, setLoadError] = useState<{ path: string; message: string } | null>(null);
-  const [opError, setOpError] = useState<string | null>(null);
+  const forbidden = intl.formatMessage({id:"server.forbidden",defaultMessage:"forbidden",description:"API error when the caller, or the API\u0027s service identity in Kubernetes, is not allowed to perform the operation."});
+  const errorText = typeof opError === "string" || !opError ? opError : intl.formatMessage({
+    id: "web.routes.tabs.files.partial_delete", defaultMessage: "Deleted {count} of {total}. {errors}",
+    description: "Reports how many selected paths were deleted and which paths failed.",
+  }, {
+    count: opError.count, total: opError.total,
+    errors: opError.failures.map(failure => failure && allow("failure" + failure.entry.path, true) &&
+      allowSelection("delete", failure.entry, canControl)
+      ? failure.entry.path + " — " + failure.detail : forbidden).join("; "),
+  });
 
   async function closeFile(path: string) {
     try {
@@ -251,25 +276,28 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const deleteMutation = useMutation({
     mutationFn: async (items: FileEntry[]) => {
       const removed: string[] = [];
-      const errors: string[] = [];
+      const failures: DeleteError["failures"] = [];
       for (const entry of items) {
         try {
           await drafts.remove(entry.path, entry.dir, () => Files.remove(name, entry.path, entry.dir, ns));
           removed.push(entry.path);
         } catch (err) {
-          errors.push(entry.path + " — " + (err as Error).message);
+          // A refusal can arrive before the next preview, and even the
+          // response body can identify the now-hidden path.
+          failures.push(projected && err instanceof APIError && [401, 403, 404].includes(err.status)
+            ? null : { entry, detail: (err as Error).message });
         }
       }
-      return { removed, errors, total: items.length };
+      return { removed, failures, total: items.length };
     },
-    onSuccess: ({ removed, errors, total }) => {
+    onSuccess: ({ removed, failures, total }) => {
       const deleted = (p: string) => removed.some((root) => p === root || p.startsWith(root + "/"));
       const current = currentLocation.current.replace(/\/$/, "");
       const root = removed.find((entry) => current === entry || current.startsWith(entry + "/"));
       if (root) navigateTo(parentOf(root));
       setChecked((items) => items.filter((entry) => !deleted(entry.path)));
       setConfirmDelete(null);
-      if (errors.length) setOpError(intl.formatMessage({ id: "web.routes.tabs.files.partial_delete", defaultMessage: "Deleted {count} of {total}. {errors}", description: "Reports how many selected paths were deleted and which paths failed." }, {count: removed.length, total, errors: errors.join("; ")}));
+      setOpError(failures.length ? { count: removed.length, total, failures } : null);
       void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "files") });
       void qc.invalidateQueries({ queryKey: ["fleet"] });
     },
@@ -408,7 +436,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
       try {
         const results=await readServerActionDecisions(resourceTarget,requests);
         if (Object.keys(requests).some(key=>!results[key])) {
-          setOpError(intl.formatMessage({id:"server.forbidden",defaultMessage:"forbidden",description:"API error when the caller, or the API\u0027s service identity in Kubernetes, is not allowed to perform the operation."}));
+          setOpError(forbidden);
           return;
         }
       } catch(err) {
@@ -509,7 +537,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
         </div>
       </div>
 
-      {opError && <ErrorBanner err={opError} onDismiss={() => setOpError(null)} />}
+      {errorText && <ErrorBanner err={errorText} onDismiss={() => setOpError(null)} />}
       {loadedFile?.error && <ErrorBanner err={loadedFile.error} />}
       {listError && !filesStarting && <ErrorBanner err={listError} />}
       {checked.length > 0 && (

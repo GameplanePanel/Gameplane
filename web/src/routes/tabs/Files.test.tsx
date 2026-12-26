@@ -81,7 +81,8 @@ interface FileIntent {
 
 function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: string[],
   review?: (url: URL, init?: FetchInit) => Response,
-  availableActions = ["files.list"]) {
+  availableActions = ["files.list"],
+  remove?: (url: URL) => Response | Promise<Response>) {
   fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
     if (url.includes("/access/preview")) {
       const { requests } = JSON.parse(String(init?.body)) as { requests: FileIntent[] };
@@ -91,6 +92,7 @@ function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: 
     if (url.includes("/files/list")) return jsonRes(TWO_FILES);
     if (url.includes("/files/read")) return textRes("content");
     writes.push(new URL(url, "http://localhost").pathname);
+    if (url.includes("/files/delete") && remove) return remove(new URL(url, "http://localhost"));
     return new Response(null, { status: 204 });
   });
   return baseRenderWithQuery(
@@ -204,6 +206,49 @@ describe("FilesTab", () => {
     expect(screen.getByRole("button", {name:"config.yaml"})).toBeInTheDocument();
     unmount();
     expect(writes).toEqual([]);
+  });
+
+  it("does not repeat a hidden path or the body of a delayed delete refusal before the next preview", async () => {
+    const pending = deferredResponse();
+    const writes: string[] = [];
+    let blocked = false;
+    const { client } = renderProjectedFiles(({ selector }) => !blocked || selector.path !== "server.properties",
+      writes, undefined, ["files.list", "files.read", "files.delete"], () => pending.promise);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select /server.properties" }));
+    const remove = screen.getByRole("button", { name: "Delete selected" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    fireEvent.click(remove);
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete$/ }));
+    await waitFor(() => expect(writes).toEqual(["/servers/alpha/files/delete"]));
+
+    blocked = true;
+    await act(async () => { pending.resolve(textRes("private diagnostic for /server.properties", 403)); });
+    expect(await screen.findByText("Deleted 0 of 1. forbidden")).toBeVisible();
+    expect(document.body).not.toHaveTextContent("private diagnostic");
+    await act(async () => { await client.invalidateQueries({predicate: q => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(document.body).not.toHaveTextContent("server.properties"));
+    expect(screen.getByRole("button", { name: "config.yaml" })).toBeVisible();
+  });
+
+  it("withdraws a failed delete's name and diagnostic on revocation while retaining an authorized sibling error", async () => {
+    let blocked = false;
+    const writes: string[] = [];
+    const { client } = renderProjectedFiles(({ selector }) => !blocked || selector.path !== "server.properties",
+      writes, undefined, ["files.list", "files.read", "files.delete"], url =>
+        textRes(url.searchParams.get("path") === "/server.properties" ? "locked by another editor" : "volume busy", 400));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select /server.properties" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select /config.yaml" }));
+    const remove = screen.getByRole("button", { name: "Delete selected" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    fireEvent.click(remove);
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete$/ }));
+    expect(await screen.findByText(/Deleted 0 of 2.*server\.properties.*locked by another editor.*config\.yaml.*volume busy/)).toBeVisible();
+
+    blocked = true;
+    await act(async () => { await client.invalidateQueries({predicate: q => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(document.body).not.toHaveTextContent(/server\.properties|locked by another editor/));
+    expect(screen.getByText(/Deleted 0 of 2.*forbidden.*config\.yaml.*volume busy/)).toBeVisible();
+    expect(writes).toEqual(["/servers/alpha/files/delete", "/servers/alpha/files/delete"]);
   });
 
   it.each(["eviction", "cookie change"])("never flushes another session's editor on %s", async (reason) => {
