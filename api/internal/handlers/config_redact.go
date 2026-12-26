@@ -157,6 +157,10 @@ func redactServerConfig(gs *unstructured.Unstructured, loadRules func() configRu
 		}
 	}
 	gs.SetManagedFields(nil)
+	// A malformed legacy trust bundle can contain a private key.
+	if !validSavedRelayTrust(gs) {
+		unstructured.RemoveNestedField(gs.Object, fieldPath("networking", "tunnel.frp.caCertificate")...)
+	}
 	env, hasEnv, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "env")
 	if hasEnv {
 		rows, ok := env.([]any)

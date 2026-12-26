@@ -23,7 +23,7 @@ const SECTIONS = (Object.keys(SECTION_LABELS) as SectionKey[]).map(key => ({ key
 
 export const sectionActions: Partial<Record<SectionKey, string>> = { version: "version", config: "game", env: "environment" };
 
-export function visibleSections(access: ServerAccess, full?: { draft: GameServer; template?: GameTemplate; raw: boolean }) {
+export function visibleSections(access: ServerAccess, full?: { draft: GameServer; template?: GameTemplate; raw: boolean; projectedVersion?: boolean }) {
   return SECTIONS.filter(({key}) => {
     switch (key) {
       case "danger": return access.canDelete;
@@ -34,7 +34,7 @@ export function visibleSections(access: ServerAccess, full?: { draft: GameServer
     const typed = hasServerAction(access, "settings." + (sectionActions[key] ?? key) + ".view");
     if (!full) return typed;
     const { draft, template, raw } = full;
-    if (key === "version") return typed && (!!template?.spec.versions?.length || !!template?.spec.customVersion);
+    if (key === "version") return typed && (full.projectedVersion || !!template?.spec.versions?.length || !!template?.spec.customVersion);
     if (key === "config") return raw ? !!template?.spec.configSchema?.length ||
       Object.keys(draft.spec.config ?? {}).length > 0 : !!template && typed;
     if (key === "env") return raw || (!!template && typed);

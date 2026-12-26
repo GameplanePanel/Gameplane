@@ -20,6 +20,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -123,19 +124,16 @@ func TestOwnerPatchesRecheckBeforeDispatch(t *testing.T) {
 		}, http.StatusNotFound)
 		reg.Set(cluster, k)
 	}
-	exec(`CREATE TRIGGER revoke_before_patch AFTER INSERT ON access_owner_transfer_journal
-		BEGIN DELETE FROM sessions; END`)
-	call("transfer", body, nil, http.StatusNotFound)
-	exec("DROP TRIGGER revoke_before_patch")
-	exec(`CREATE TRIGGER suspend_recipient AFTER INSERT ON access_owner_transfer_journal
-		BEGIN UPDATE users SET suspended=1 WHERE username='recipient'; END`)
-	call("transfer", body, nil, http.StatusNotFound)
-	exec("DROP TRIGGER suspend_recipient")
+	recheck := func(statement string) {
+		t.Helper()
+		restore := dbtest.AfterWrite(ctx, t, store, "INSERT", "access_owner_transfer_journal", "", statement)
+		call("transfer", body, nil, http.StatusNotFound)
+		restore()
+	}
+	recheck("DELETE FROM sessions")
+	recheck("UPDATE users SET suspended=1 WHERE username='recipient'")
 	exec("UPDATE users SET suspended=0 WHERE id=?", recipient)
-	exec(`CREATE TRIGGER policy_changed AFTER INSERT ON access_owner_transfer_journal
-		BEGIN UPDATE access_reset_state SET revision=revision+1 WHERE id=1; END`)
-	call("transfer", body, nil, http.StatusNotFound)
-	exec("DROP TRIGGER policy_changed")
+	recheck("UPDATE access_reset_state SET revision=revision+1 WHERE id=1")
 	var pending, successes int
 	if err := store.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM access_owner_transfer_journal),
 		(SELECT COUNT(*) FROM audit_events WHERE path LIKE '/servers/arena:%' AND status BETWEEN 200 AND 299)`).Scan(&pending, &successes); err != nil || pending != 0 || successes != 0 {
@@ -273,9 +271,8 @@ func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 		t.Fatal("failed patch recorded a success", n, err)
 	}
 	conflict = false
-	if _, err := store.DB.ExecContext(t.Context(), `CREATE TRIGGER reject_transfer BEFORE INSERT ON audit_events WHEN NEW.path='/servers/arena:transfer' AND NEW.status=204 BEGIN SELECT RAISE(ABORT,'audit unavailable'); END`); err != nil {
-		t.Fatal(err)
-	}
+	restoreAudit := dbtest.RejectWrites(t.Context(), t, store, "INSERT", "audit_events",
+		"NEW.path='/servers/arena:transfer' AND NEW.status=204", "audit unavailable")
 	call(old, 500)
 	if _, err := store.LookupShareLink(t.Context(), nextToken); err != nil {
 		t.Fatal("partial transfer committed revocation without the receipt", err)
@@ -304,9 +301,7 @@ func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 		json.Unmarshal([]byte(raw), &pending) != nil || json.Unmarshal([]byte(pending.Reason), &entry) != nil || len(entry.Targets) != 2 || entry.OperationID != retained.OperationID {
 		t.Fatal("pending transfer lost its original decision evidence", err)
 	}
-	if _, err := store.DB.ExecContext(t.Context(), "DROP TRIGGER reject_transfer"); err != nil {
-		t.Fatal(err)
-	}
+	restoreAudit()
 	handler := ownershipHandler{auditor: auditor, db: store, reg: reg}
 	wrongObject := live.DeepCopy()
 	wrongObject.SetUID("replacement-uid")

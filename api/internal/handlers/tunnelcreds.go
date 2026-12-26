@@ -198,7 +198,7 @@ func savedTunnelProvider(gs *unstructured.Unstructured) string {
 	if len(tunnelProviderKeys[provider]) == 0 {
 		return ""
 	}
-	if provider == "frp" && !networkDestination(strAt(gs, "spec", "networking", "tunnel", "frp", "serverAddr"), true) {
+	if provider == "frp" && (!networkDestination(strAt(gs, "spec", "networking", "tunnel", "frp", "serverAddr"), true) || !validSavedRelayTrust(gs)) {
 		return ""
 	}
 	return provider

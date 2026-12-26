@@ -332,19 +332,26 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 		t.Fatalf("POST /servers?cluster=%s: status=%d body=%s", clusterID, resp.StatusCode, string(body))
 	}
 	resp.Body.Close()
-	t.Cleanup(func() {
-		r, _, _ := operatorClient.Delete("/servers/" + gsName + "?cluster=" + clusterID)
-		if r != nil {
-			r.Body.Close()
-		}
-	})
 
 	// --- Ground truth: read each cluster's own Kubernetes API directly,  ----
 	// --- entirely bypassing the Gameplane API.                           ----
-	if _, err := envB.Dyn.Resource(gameServerGVR).Namespace(ns).
-		Get(context.Background(), gsName, metav1.GetOptions{}); err != nil {
+	remoteServers := envB.Dyn.Resource(gameServerGVR).Namespace(ns)
+	remoteGS, err := remoteServers.Get(t.Context(), gsName, metav1.GetOptions{})
+	if err != nil || remoteGS.GetUID() == "" || remoteGS.GetDeletionTimestamp() != nil {
 		t.Fatalf("gameserver %s/%s not found directly on cluster B: %v", ns, gsName, err)
 	}
+	selected := *operatorClient
+	selected.serverUID = string(remoteGS.GetUID())
+	deletePath := "/servers/" + gsName + "?cluster=" + clusterID
+	deleted := false
+	t.Cleanup(func() {
+		if !deleted {
+			r, _, _ := selected.Delete(deletePath)
+			if r != nil {
+				r.Body.Close()
+			}
+		}
+	})
 	if _, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).
 		Get(context.Background(), gsName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("gameserver %s/%s unexpectedly reachable directly on cluster A (err=%v)", ns, gsName, err)
@@ -456,8 +463,19 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 		checkInstalledUpload(t, admin, viewer, viewerID, clusterID)
 	})
 
+	// One UID-pinned request must remove B's server, leaving A's namesake.
+	checkedWorkloadRequest(t, &selected, http.MethodDelete, deletePath, nil, http.StatusNoContent)
+	deleted = true
+	live, err := remoteServers.Get(t.Context(), gsName, metav1.GetOptions{})
+	if !apierrors.IsNotFound(err) && (err != nil || live.GetUID() != remoteGS.GetUID() || live.GetDeletionTimestamp() == nil) {
+		t.Fatalf("remote server %s was not deleted or marked for deletion: %v", gsName, err)
+	}
+	home, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).Get(t.Context(), gsName, metav1.GetOptions{})
+	if err != nil || home.GetDeletionTimestamp() != nil {
+		t.Fatalf("remote deletion affected the home server %s: %v", gsName, err)
+	}
 	// Last, because it removes cluster B's registration.
-	checkClusterRemoval(t, admin, operatorClient, clusterID, gsName, tmplName)
+	checkClusterRemoval(t, admin, operatorClient, clusterID, tmplName)
 }
 
 // Prove there really is data behind the denied selectors. The local role
@@ -693,22 +711,12 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 // resolving at once, the kubeconfig Secret the API created goes with it, and
 // a Secret the API did not create stays in place when a Cluster that names
 // it is removed.
-func checkClusterRemoval(t *testing.T, admin, operatorClient *APIClient, clusterID, gsName, tmplName string) {
+func checkClusterRemoval(t *testing.T, admin, operatorClient *APIClient, clusterID, tmplName string) {
 	t.Helper()
 	ctx := context.Background()
 
-	// The GameServer and GameTemplate on cluster B are reached through the
-	// registration removed below, so delete them first. Their cleanups,
-	// registered earlier, then become no-ops.
-	resp, body, err := operatorClient.Delete("/servers/" + gsName + "?cluster=" + clusterID)
-	if err != nil {
-		t.Fatalf("DELETE /servers/%s?cluster=%s: %v", gsName, clusterID, err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		t.Fatalf("DELETE /servers/%s?cluster=%s: status=%d body=%s", gsName, clusterID, resp.StatusCode, string(body))
-	}
-	resp, body, err = operatorClient.Delete("/templates/" + tmplName + "?cluster=" + clusterID)
+	// Delete the remote template while the registration still resolves.
+	resp, body, err := operatorClient.Delete("/templates/" + tmplName + "?cluster=" + clusterID)
 	if err != nil {
 		t.Fatalf("DELETE /templates/%s?cluster=%s: %v", tmplName, clusterID, err)
 	}

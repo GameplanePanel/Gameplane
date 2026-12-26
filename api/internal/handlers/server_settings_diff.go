@@ -41,9 +41,12 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 		return false
 	}
 	resourceChange := false
-	for _, section := range []string{"general", "resources", "networking", "lifecycle", "placement", "security"} {
+	for _, section := range []string{"general", "version", "resources", "networking", "lifecycle", "placement", "security"} {
 		id := "settings." + section + ".edit"
 		for _, field := range sa.StaticFields(id) {
+			if section == "version" && field == "version" {
+				continue // checkVersionDiff consumed both catalog and custom selections.
+			}
 			path := fieldPath(section, field)
 			if len(path) == 0 {
 				continue
@@ -53,11 +56,21 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 			if e1 != nil || e2 != nil {
 				return false
 			}
-			if had != has || !reflect.DeepEqual(old, value) {
+			sel := sa.Selector{Field: field}
+			// A correct guess of an invisible value must fail just like a
+			// wrong guess. Security overrides already went through their
+			// own admission, which restores omitted fields before this diff.
+			visible := func() bool {
 				view := "settings." + section + ".view"
-				sel := sa.Selector{Field: field}
 				see := b.Server.Request(view, sel, access.Projection(view))
-				if had && !has && b.Snapshot.Decide(see, b.Server.Gates(r.Context())).Status != access.Permitted {
+				return b.Snapshot.Decide(see, b.Server.Gates(r.Context())).Status == access.Permitted
+			}
+			if has && section != "security" && !b.Snapshot.FullBaselineRead() && !visible() {
+				return false
+			}
+			if had != has || !reflect.DeepEqual(old, value) {
+				redacted := field == "tunnel.frp.caCertificate" && !validSavedRelayTrust(live)
+				if had && !has && (redacted || !visible()) {
 					if err := unstructured.SetNestedField(desired.Object, old, path...); err != nil {
 						return false
 					}

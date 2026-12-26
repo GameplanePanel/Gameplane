@@ -20,6 +20,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -81,12 +82,8 @@ func TestRootPolicyChecksAtDispatch(t *testing.T) {
 			case "action-revoked":
 				before = func() { revoke(grants[1]) }
 			case "audit":
-				_, err := rt.Store.DB.ExecContext(ctx, `CREATE TRIGGER withdraw_root AFTER INSERT ON audit_events
-					WHEN NEW.reason LIKE 'allowRootOverrides:%'
-					BEGIN DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission='security:rootOverrides:enable'; END`)
-				if err != nil {
-					t.Fatal(err)
-				}
+				dbtest.AfterWrite(ctx, t, rt.Store, "INSERT", "audit_events", "NEW.reason LIKE 'allowRootOverrides:%'",
+					"DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission='security:rootOverrides:enable'")
 			case "client":
 				before = func() { rt.Registry.Set("local", &kube.Client{Typed: cs, Dynamic: home.Dynamic}) }
 			case "namespace":

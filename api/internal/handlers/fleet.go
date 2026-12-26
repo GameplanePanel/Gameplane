@@ -30,6 +30,7 @@ import (
 const (
 	fleetMaxItems     = 2000
 	fleetPageSize     = 200
+	fleetPageLimit    = (fleetMaxItems + fleetPageSize - 1) / fleetPageSize
 	fleetMaxScopes    = 128
 	fleetMaxScan      = 10000
 	fleetWorkers      = 4
@@ -432,33 +433,69 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 		out.read = nil
 		return fail("unavailable")
 	}
+	var refs []serverpolicy.InventoryRef
+	code := scanFleetScope(ctx, s, kind, budget, func(obj *unstructured.Unstructured) {
+		if kind == "servers" {
+			refs = append(refs, serverpolicy.ListedServer(obj))
+			return
+		}
+		projected, ok := projectListedRecovery(ctx, rt, s.cluster.k, u.ID, s.cluster.id, s.namespace, kind, obj, "/fleet/"+kind, out.read)
+		if ok {
+			out.appendResource(s, projected, nil)
+		}
+	})
+	if len(refs) > 0 {
+		views, err := rt.FleetInventoryViews(ctx, out.read.pin, out.read.id, refs, fleetPageSize, fleetPageLimit)
+		for i := range refs {
+			b, visible := views[i]
+			if !visible || !out.read.record(b.Server.Object, b.Snapshot) {
+				continue
+			}
+			permissions := effectiveFleetAccess(ctx, b)
+			actions := recoveryCreateActions(ctx, b)
+			permissions.Recovery = &actions
+			out.appendResource(s, projectCurrentServer(ctx, b), &permissions)
+		}
+		if err != nil {
+			return fail(fleetErrorCode(err))
+		}
+	}
+	if code != "" {
+		return fail(code)
+	}
+	return out
+}
+
+func (out *fleetScopeResult) appendResource(s fleetScope, obj *unstructured.Unstructured, access *fleetServerAccess) {
+	out.items = append(out.items, fleetResource{Target: fleetTarget{
+		Cluster: s.cluster.id, Namespace: s.namespace, Name: obj.GetName(), UID: string(obj.GetUID()),
+	}, Resource: *obj, Access: access})
+}
+
+// Keep enumeration and verification on independent cursors. A failed later
+// page still allows the previously seen rows to be verified before handoff.
+func scanFleetScope(ctx context.Context, s fleetScope, kind string, budget *atomic.Int64, visit func(*unstructured.Unstructured)) string {
 	continuation := ""
 	tokens := map[string]bool{}
 	seen := map[string]bool{}
 	for scanned := 0; ; {
 		if ctx.Err() != nil {
-			return fail("unavailable")
+			return "unavailable"
 		}
-		if scanned >= fleetMaxItems || !reserveFleetPage(budget) {
-			return fail("limit")
+		if len(tokens) >= fleetPageLimit || scanned >= fleetMaxItems || !reserveFleetPage(budget) {
+			return "limit"
 		}
 		list, err := s.cluster.k.Dynamic.Resource(kube.GVRs[kind]).Namespace(s.namespace).
 			List(ctx, metav1.ListOptions{Limit: fleetPageSize, Continue: continuation})
 		if err != nil || list == nil {
-			return fail(fleetErrorCode(err))
+			return fleetErrorCode(err)
 		}
 		if len(list.Items) < fleetPageSize {
 			budget.Add(int64(fleetPageSize - len(list.Items)))
 		}
-		count := min(len(list.Items), fleetPageSize, fleetMaxItems-scanned)
-		var views map[int]serverpolicy.Binding
-		if kind == "servers" {
-			complete := continuation == "" && count == len(list.Items) && !incompleteInventory(list, count, fleetPageSize)
-			views = out.read.rt.InventoryViews(ctx, out.read.pin, out.read.id, list.Items[:count], complete)
-		}
 		for i := range min(len(list.Items), fleetPageSize) {
 			if scanned >= fleetMaxItems {
-				return fail("limit")
+				return "limit"
 			}
 			scanned++
 			obj := list.Items[i]
@@ -470,36 +507,16 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 				continue
 			}
 			seen[obj.GetName()] = true
-			var access *fleetServerAccess
-			if kind == "servers" {
-				b, visible := views[i]
-				if !visible || !out.read.record(&obj, b.Snapshot) {
-					continue
-				}
-				permissions := effectiveFleetAccess(ctx, b)
-				actions := recoveryCreateActions(ctx, b)
-				permissions.Recovery = &actions
-				obj = *projectCurrentServer(ctx, b)
-				access = &permissions
-			} else {
-				projected, ok := projectListedRecovery(ctx, rt, s.cluster.k, u.ID, s.cluster.id, s.namespace, kind, &obj, "/fleet/"+kind, out.read)
-				if !ok {
-					continue
-				}
-				obj = *projected
-			}
-			out.items = append(out.items, fleetResource{Target: fleetTarget{
-				Cluster: s.cluster.id, Namespace: s.namespace, Name: obj.GetName(), UID: string(obj.GetUID()),
-			}, Resource: obj, Access: access})
+			visit(&obj)
 		}
 		if len(list.Items) > fleetPageSize || unfinishedPage(list) {
-			return fail("limit")
+			return "limit"
 		}
 		if list.GetContinue() == "" {
-			return out
+			return ""
 		}
 		if tokens[list.GetContinue()] {
-			return fail("limit")
+			return "limit"
 		}
 		continuation = list.GetContinue()
 		tokens[continuation] = true
@@ -519,6 +536,9 @@ func reserveFleetPage(budget *atomic.Int64) bool {
 }
 
 func fleetErrorCode(err error) string {
+	if errors.Is(err, serverpolicy.ErrInventoryLimit) {
+		return "limit"
+	}
 	if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
 		return "forbidden"
 	}

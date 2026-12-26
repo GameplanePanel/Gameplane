@@ -3,6 +3,7 @@ import type { FleetIssue, FleetItem, FleetResult } from "@/lib/fleet";
 import type { GameServer, GameTemplate, User } from "@/types";
 import { can } from "@/lib/auth";
 import { controlledTemplate } from "@/lib/contentConfig";
+import { imageTag, selectedVersion } from "@/lib/customVersion";
 import { makeBackup, makeClusterStats, makeClusterView, makeDestination, makeRestore, makeSchedule, makeServer, makeTemplate } from "./factories";
 import { fixtureActions } from "./serverActions";
 
@@ -39,6 +40,43 @@ async function fixture(request: Request, path: string) {
   return fetch(new URL(path, request.url), { headers: { cookie: request.headers.get("cookie") ?? "" } }).catch(() => new Response(null, { status: 503 }));
 }
 
+function pickerOptions({versions, customVersion}: GameTemplate["spec"]) {
+  const ranges = (values: NonNullable<typeof customVersion>["images"]) =>
+    values.map(({below, image, runtimeTag}) => ({below, runtimeTag: runtimeTag ?? imageTag(image ?? "")}));
+  return {
+    versions: versions?.map(({id,displayName,loader,default: primary})=>({id,displayName,loader,default:primary})),
+    customVersion: customVersion && {
+      displayName:customVersion.displayName, placeholder:customVersion.placeholder, pattern:customVersion.pattern,
+      selectionOnly:true,
+      loaders:customVersion.loaders.map(({loader,displayName})=>({loader,displayName})),
+      images:ranges(customVersion.images),
+      snapshotImages:customVersion.snapshotImages && ranges(customVersion.snapshotImages),
+    },
+  };
+}
+
+async function versionSection(request: Request, path: string, search: string, uid: string, editable: boolean) {
+  const response = await fixture(request, path+search);
+  if (!response.ok) return new HttpResponse(null,{status:response.status});
+  const {metadata,spec,status} = await response.json() as GameServer;
+  if (metadata.uid !== uid) return new HttpResponse(null,{status:409});
+  const templateResponse = await fixture(request, path+"/template"+search);
+  if (!templateResponse.ok) return new HttpResponse(null,{status:templateResponse.status});
+  const template = await templateResponse.json() as GameTemplate;
+  if (template.metadata.name !== spec.templateRef.name) return new HttpResponse(null,{status:409});
+  const versionChoices = pickerOptions(template.spec);
+  const selectable = !!versionChoices.versions?.length || !!versionChoices.customVersion;
+  const desired = status?.templateRevision?.desired;
+  return HttpResponse.json({
+    uid,resourceVersion:metadata.resourceVersion ?? "1",
+    fields:{version:selectedVersion(spec) || null,templateRollout:spec.templateRollout ?? null},
+    controls:{
+      version:{kind:"string",editable:editable && selectable,versionChoices:selectable ? versionChoices : undefined},
+      templateRollout:{kind:"json",editable,desiredTemplateRevision:desired && /^[0-9a-f]{64}$/.test(desired) ? desired : undefined},
+    },
+  });
+}
+
 export const fleetHandlers = [
   http.get("/access/review", () => HttpResponse.json({items:[],people:0,servers:0,scopes:0,unknown:0,observations:0})),
   http.get("/servers/:name/players/operators", () => HttpResponse.json([])),
@@ -46,14 +84,16 @@ export const fleetHandlers = [
     active:null,phase:"",message:"",backupName:"",keyShared:false,missingFiles:[],
     missingFilesUnknown:false,downloadsPath:"",backupAvailable:false,
   })),
-  http.get("/servers/:name/settings/security", async ({params,request}) => {
+  ...(["security","version"] as const).map(section => http.get("/servers/:name/settings/"+section, async ({params,request}) => {
     const url = new URL(request.url);
-    const response = await fixture(request, "/servers/"+encodeURIComponent(String(params.name))+"/access"+url.search);
+    const path = "/servers/"+encodeURIComponent(String(params.name));
+    const response = await fixture(request, path+"/access"+url.search);
     if (!response.ok) return new HttpResponse(null,{status:response.status});
     const access = await response.json() as {target:{uid:string}; permissions:string[]; availableActions:string[]};
     const uid = access.target.uid;
     if (!uid || url.searchParams.get("expectedUid") !== uid) return new HttpResponse(null,{status:409});
-    if (!access.availableActions?.includes("settings.security.view")) return new HttpResponse(null,{status:403});
+    if (!access.availableActions?.includes("settings."+section+".view")) return new HttpResponse(null,{status:403});
+    if (section === "version") return versionSection(request,path,url.search,uid,access.availableActions.includes("settings.version.edit"));
     const editable = access.availableActions.includes("settings.security.edit") &&
       access.permissions.some(key => key === "*" || key === "servers:security");
     const id = {kind:"security-id",editable};
@@ -63,7 +103,7 @@ export const fleetHandlers = [
       controls:{runAsUser:id,runAsGroup:id,fsGroup:id,
         volumeOwnershipCheck:{kind:"string",editable,choices:["EveryStart","OnlyWhenWrong"]}},
     });
-  }),
+  })),
   http.get("/servers/:name/template", async ({ params, request }) => {
     const response = await fixture(request, `/servers/${encodeURIComponent(String(params.name))}${new URL(request.url).search}`);
     if (!response.ok) return new HttpResponse(null, { status: response.status });

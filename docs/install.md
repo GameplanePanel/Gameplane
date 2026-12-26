@@ -287,24 +287,58 @@ Argo CD) cannot know that version, so an admission policy refuses a change of
 major version that `postgresVersion` did not ask for: set
 `api.db.bundled.postgresVersion` to the running version in such a setup. To move:
 
-1. [Take a backup by hand](panel-recovery.md#what-is-backed-up-and-where) and
-   check that it completed.
-2. Set `api.db.bundled.postgresVersion` to the new version and upgrade. The
-   database is stopped while it moves, about two minutes for a small panel,
-   and the panel is away for that time. Game servers keep running.
-3. PostgreSQL does not carry its planner statistics over. Rebuild them:
+1. Record the running major version and the release settings. Fence ingress
+   and other writers, pause automatic reconciliation and stop all API replicas.
+   Keep the current major version and upgrade with `api.accessMaintenance=true`
+   and `api.accessResetCheckpoint=""`. Confirm the API Deployment reports zero
+   replicas, the access protocol is `pending` and no API Pods remain.
+2. Use the [bundled maintenance environment](upgrades/per-server-access.md#bundled-postgresql)
+   to [record the access checkpoint](upgrades/per-server-access.md#refresh-the-recovery-checkpoint).
+   [Take a manual backup](panel-recovery.md#what-is-backed-up-and-where) and
+   verify the checkpoint again. Keep the exact dump name, SHA-256, checkpoint
+   and audit head outside the cluster with the backup. For a standalone
+   panel, protect the matching management key separately.
+3. Keep maintenance on, set `api.db.bundled.postgresVersion` to the new
+   version and upgrade. The database is stopped while it moves, about two
+   minutes for a small panel. Game servers keep running.
+4. Wait for all database instances to become healthy. Rebuild the planner
+   statistics, which PostgreSQL does not carry over.
 
    ```sh
    kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
      psql -d gameplane -c "ANALYZE"
    ```
 
+5. Run `access-reset verify-recovery` against the independent checkpoint from
+   step 2 before starting the API. On success, upgrade with
+   `api.accessMaintenance=false` and set `api.accessResetCheckpoint` to the
+   verified policy digest. Keep the chosen PostgreSQL version. Verify sign-in
+   and the panel data before reopening traffic or resuming reconciliation.
+
 PostgreSQL cannot go back to a lower major version, and the chart stops an
-upgrade that asks for one. If the move fails before the new version runs, set
-the old version again. After that, the way back is a new database: delete the
-`Cluster` and its volumes as in [Removing the bundled database](#removing-the-bundled-database),
-upgrade with the old version set, and [restore](panel-recovery.md#restore) the
-backup of step 1. A backup made on the new version cannot be read by the old one.
+upgrade that asks for one. If the move fails before the new version runs,
+confirm the data is still on the old version, set that version again under
+maintenance and repeat the verification. Once the new version has run, going
+back requires a replacement database. The old version cannot read a backup
+made on the new one.
+
+1. Reinstate the fence from step 1 on the running version. Confirm there are
+   zero API replicas. Preserve a separate backup and checkpoint for the newer
+   database. Verify the original dump's SHA-256 and confirm you can restore
+   it on the old version in isolation. Account for every change since that
+   backup, including revocations. Stop if evidence is missing.
+2. Prefer a separate recovery environment so you can keep the current
+   database intact. If you deliberately replace it in place, verify the
+   cluster identity first. [Deleting the database](#removing-the-bundled-database)
+   destroys its data volumes. Keep the release, backup volume and panel
+   key. Recreate the database on the old major with maintenance still on
+   and the checkpoint value empty. Confirm the API remains at zero.
+3. Follow the [restore procedure](panel-recovery.md#restore) using the exact
+   pre-move dump or snapshot. Keep the Helm maintenance fence throughout,
+   skipping manual replica changes. Verify the old checkpoint before
+   credential cleanup. Reconcile later changes under the fence and retain
+   a new matching backup and checkpoint. Use the verified digest to reopen
+   through Helm as in step 5 above. Never use `fresh` for this recovery.
 
 **CloudNativePG itself** is upgraded with its own Helm command, the one from
 the install with a newer `--version`. It then restarts the copies of every

@@ -47,13 +47,13 @@ function selfBody(over: Partial<{ loginName: string; customLoginName: boolean; e
   };
 }
 
-function useSelf(body: ReturnType<typeof selfBody>) {
+function mockSftpSelf(body: ReturnType<typeof selfBody>) {
   server.use(http.get("/users/me/sftp", () => HttpResponse.json(body)));
 }
 
 const issuedAt = "2026-10-03T10:00:01.123456789Z";
 function issuePassword(password: string, length = 32, createdAt = issuedAt) {
-  useSelf(selfBody({password: {length, createdAt, lastUsedAt:null}}));
+  mockSftpSelf(selfBody({password: {length, createdAt, lastUsedAt:null}}));
   return HttpResponse.json({length, createdAt, password});
 }
 
@@ -69,7 +69,7 @@ afterEach(() => {
 describe("ProfileSftpPage", () => {
   it("opens an authorized server section from the settings navigation", async () => {
     server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ username:"alice" }))));
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     renderWithQuery(<ProfileSftpPage />);
     await userEvent.click(await screen.findByRole("button",{name:"Authentication"}));
     expect(navigate).toHaveBeenCalledWith({to:"/admin",search:{section:"auth"}});
@@ -77,7 +77,7 @@ describe("ProfileSftpPage", () => {
 
   it.each(["account","denied"])("drops a one-time password and prior keys on %s change", async (reason) => {
     const user = userEvent.setup();
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     server.use(http.post("/users/me/sftp/password", () => issuePassword("alice-secret")));
     const {client} = renderWithQuery(<ProfileSftpPage />);
     await user.click(await screen.findByRole("button", {name:"Regenerate"}));
@@ -95,7 +95,7 @@ describe("ProfileSftpPage", () => {
     await screen.findByRole("alert");
     expect(screen.queryByText("laptop")).toBeNull();
     expect(screen.queryByRole("button",{name:"Revoke"})).toBeNull();
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     await act(async () => {
       client.setQueryData(["me"],makeUser({role:"viewer",username:"alice"}));
       await client.refetchQueries({queryKey:["users","me","sftp"]});
@@ -107,7 +107,7 @@ describe("ProfileSftpPage", () => {
   it.each(["revoked", "replaced", "session"])("closes an issued password when %s", async reason => {
     const user = userEvent.setup();
     const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     server.use(http.post("/users/me/sftp/password", () => issuePassword("visible-once")));
     const {client} = renderWithQuery(<ProfileSftpPage />);
     await user.click(await screen.findByRole("button", {name: "Regenerate"}));
@@ -126,17 +126,17 @@ describe("ProfileSftpPage", () => {
       }
     } else {
       const replacement = { ...passwordSet, createdAt: "2026-10-03T10:00:01.123456790Z" };
-      useSelf(selfBody({password: reason === "revoked" ? null : replacement}));
+      mockSftpSelf(selfBody({password: reason === "revoked" ? null : replacement}));
       await act(async () => { await client.refetchQueries({queryKey:["users","me","sftp"]}); });
     }
     await waitFor(() => expect(screen.queryByText("visible-once")).toBeNull());
-    useSelf(selfBody({password: { ...passwordSet, createdAt: issuedAt }}));
+    mockSftpSelf(selfBody({password: { ...passwordSet, createdAt: issuedAt }}));
     await act(async () => { await client.refetchQueries({queryKey:["users","me","sftp"]}); });
     expect(screen.queryByText("visible-once")).toBeNull();
   });
 
   it.each([undefined, issuedAt])("withholds a password when the current profile cannot confirm its issuance (%s)", async createdAt => {
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     server.use(http.post("/users/me/sftp/password", () =>
       HttpResponse.json({password:"unconfirmed-secret", length:32, createdAt})));
     renderWithQuery(<ProfileSftpPage />);
@@ -147,11 +147,11 @@ describe("ProfileSftpPage", () => {
   });
 
   it("discards a pending revocation if another password replaces the reviewed one", async () => {
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     const {client} = renderWithQuery(<ProfileSftpPage />);
     await userEvent.click(await screen.findByRole("button",{name:"Revoke"}));
     await screen.findByRole("alertdialog");
-    useSelf(selfBody({password:{...passwordSet,createdAt:"2026-11-01T12:21:00Z"}}));
+    mockSftpSelf(selfBody({password:{...passwordSet,createdAt:"2026-11-01T12:21:00Z"}}));
     await act(async () => { await client.refetchQueries({queryKey:["users","me","sftp"]}); });
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(screen.getByRole("button",{name:"Revoke"})).toBeEnabled();
@@ -192,7 +192,7 @@ describe("ProfileSftpPage", () => {
   it("copies connection details and keeps a regenerated password only until Done", async () => {
     const user = userEvent.setup();
     const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     let attempts = 0;
     server.use(
       http.post("/users/me/sftp/password", async ({ request }) => {
@@ -234,7 +234,7 @@ describe("ProfileSftpPage", () => {
   });
 
   it("keeps the existing password when generation or revocation is cancelled", async () => {
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     renderWithQuery(<ProfileSftpPage />);
     await userEvent.click(await screen.findByRole("button", { name: /Regenerate/ }));
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
@@ -247,7 +247,7 @@ describe("ProfileSftpPage", () => {
     expect(screen.getByRole("button", { name: /Regenerate/ })).toBeVisible();
   });
   it("shows the address, the username forms, the keys and the password state", async () => {
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     renderWithQuery(<ProfileSftpPage />);
     await screen.findByRole("heading", { name: "SFTP access" });
     expect(await screen.findByText("sftp.gameplane.example")).toBeInTheDocument();
@@ -260,14 +260,14 @@ describe("ProfileSftpPage", () => {
   });
 
   it("shows the not-enabled note and no address rows when the cluster has no endpoint", async () => {
-    useSelf(selfBody({ endpoint: null }));
+    mockSftpSelf(selfBody({ endpoint: null }));
     renderWithQuery(<ProfileSftpPage />);
     expect(await screen.findByText(/SFTP is not enabled on this cluster/)).toBeInTheDocument();
     expect(screen.queryByText("sftp.gameplane.example")).not.toBeInTheDocument();
   });
 
   it("offers Generate password when none is set", async () => {
-    useSelf(selfBody({ password: null, keys: [] }));
+    mockSftpSelf(selfBody({ password: null, keys: [] }));
     renderWithQuery(<ProfileSftpPage />);
     expect(await screen.findByRole("button", { name: /Generate password/ })).toBeInTheDocument();
     expect(screen.getByText("No SSH keys yet.")).toBeInTheDocument();
@@ -275,7 +275,7 @@ describe("ProfileSftpPage", () => {
   });
 
   it("shows the inline server error when a key is refused", async () => {
-    useSelf(selfBody({ password: null, keys: [] }));
+    mockSftpSelf(selfBody({ password: null, keys: [] }));
     server.use(
       http.post("/users/me/sftp/keys", () =>
         HttpResponse.json(
@@ -294,7 +294,7 @@ describe("ProfileSftpPage", () => {
   });
 
   it("generates a password with the default length of 32 and shows it once", async () => {
-    useSelf(selfBody({ password: null, keys: [] }));
+    mockSftpSelf(selfBody({ password: null, keys: [] }));
     let requestedLength: number | undefined;
     server.use(
       http.post("/users/me/sftp/password", async ({ request }) => {
@@ -314,7 +314,7 @@ describe("ProfileSftpPage", () => {
   });
 
   it("confirms before revoking the password", async () => {
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     let revoked = false;
     server.use(
       http.delete("/users/me/sftp/password", () => {
@@ -332,7 +332,7 @@ describe("ProfileSftpPage", () => {
   });
 
   it("confirms before removing a key", async () => {
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     let removedId: string | undefined;
     server.use(
       http.delete("/users/me/sftp/keys/:id", ({ params }) => {
@@ -348,7 +348,7 @@ describe("ProfileSftpPage", () => {
   });
 
   it("shows the SFTP username row with the Default tag and builds the forms from loginName", async () => {
-    useSelf(selfBody({ loginName: "Alice Smith".replace(" ", "_") }));
+    mockSftpSelf(selfBody({ loginName: "Alice Smith".replace(" ", "_") }));
     renderWithQuery(<ProfileSftpPage />);
     expect(await screen.findByText("Default")).toBeInTheDocument();
     expect(screen.getAllByText("Alice_Smith").length).toBeGreaterThan(0);
@@ -358,13 +358,13 @@ describe("ProfileSftpPage", () => {
   });
 
   it("shows the Custom tag when the user chose the username", async () => {
-    useSelf(selfBody({ loginName: "ally", customLoginName: true }));
+    mockSftpSelf(selfBody({ loginName: "ally", customLoginName: true }));
     renderWithQuery(<ProfileSftpPage />);
     expect(await screen.findByText("Custom")).toBeInTheDocument();
   });
 
   it("saves a new SFTP username from the Change dialog", async () => {
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     let sent: unknown;
     server.use(
       http.put("/users/me/sftp/login-name", async ({ request }) => {
@@ -386,7 +386,7 @@ describe("ProfileSftpPage", () => {
   });
 
   it("sends an empty name when Reset to default is pressed", async () => {
-    useSelf(selfBody({ loginName: "ally", customLoginName: true }));
+    mockSftpSelf(selfBody({ loginName: "ally", customLoginName: true }));
     let sent: unknown;
     server.use(
       http.put("/users/me/sftp/login-name", async ({ request }) => {
@@ -402,7 +402,7 @@ describe("ProfileSftpPage", () => {
   });
 
   it("shows a taken-name refusal under the input", async () => {
-    useSelf(selfBody());
+    mockSftpSelf(selfBody());
     server.use(
       http.put("/users/me/sftp/login-name", () =>
         HttpResponse.json(
