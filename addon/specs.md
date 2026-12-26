@@ -15,7 +15,7 @@ Shared contract of the add-on presence records (spec 058). Each add-on chart (`g
 1. Name things (`Names`, `Known`, `RecordName`, `ChartName`, `Keys`, `Label`): the seven add-ons, their record and chart names and the data keys of each record.
 2. Decode a record (`Decode`): schema `1` only, a version is required, the add-on's own keys go into a typed part (`SFTPRecord`, `BridgeRecord`, `TelemetryRecord`, `DiagnosticsRecord`).
 3. Compare versions (`State`): `ok`, `behind` or `ahead` by semantic version, pre-releases included; `unreadable` when a side is not a version (two equal strings are always `ok`).
-4. Follow mounted records (`Reader`): reads `<dir>/<name>/<key>` files every 30 seconds, keeps the last known state when a read fails, and tells subscribers when something changed.
+4. Follow mounted records (`Reader`): reads `<dir>/<name>/<key>` files every 30 seconds, reads a record again until two reads agree (a record can be replaced mid-read), keeps the last known state when a read fails, and tells subscribers when something changed.
 
 ## Non-goals / boundaries
 
