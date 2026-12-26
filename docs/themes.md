@@ -25,8 +25,10 @@ The rest of this page is for authors. In short, for users and admins:
 - **Admins** with the `themes:manage` permission manage where themes come from
   on **Settings → Theme sources** (`/settings/theme-sources`). A source is of
   type `oci`, `git`, `http` or `local`. The built-in official source lists the
-  official themes with nothing to set up; the Helm value
-  `themes.officialSource` turns it off or points it at a mirror.
+  official themes with nothing to set up. The Helm value
+  `themes.officialSource` decides whether a new install creates it and where
+  it points; turning it off later leaves the existing source as it is, so
+  disable that one on **Settings → Theme sources**.
 - A private `git` or `http` source gets its credential only when the Secret
   carries the annotation `gameplane.local/git-source-url` or
   `gameplane.local/http-source-url` with the exact URL of the source, as for
