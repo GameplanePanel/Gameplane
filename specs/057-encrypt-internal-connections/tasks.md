@@ -88,7 +88,7 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 - [x] T032 [P] [US2] **dns PR**: `internal/managerapi/tls.go` accepts the role `dns-hub` from the install CA; `internal/managerclient/client.go` verifies the role `dns-manager`; update `specs.md`.
 - [x] T033 [US2] `charts/gameplane-dns/templates/dns.yaml`, `_helpers.tpl`: hub and managers mount their issued Secrets (`gameplane-pki-dns-hub`, `gameplane-pki-dns-manager-<provider>`). _Chart path changed by spec 058._
 - [x] T034 [P] [US2] Envtest for T028 in `operator/internal/controller/agent_certs_install_envtest_test.go`: names, lifetimes, one Secret per role, owner references, no shared key. _Built as plain tests against a fake client in `install_certs_test.go`, which need no API server._
-- [ ] T035 [US2] Bump the `capture-sidecar` and `dns` pointers after their PRs merge.
+- [x] T035 [US2] Bump the `capture-sidecar` and `dns` pointers. _They point at the heads of capture-sidecar#23 and dns#32, which stay on `master` once those merge._
 
 **Checkpoint**: on a new install every existing mTLS link uses the install CA and checks roles.
 
