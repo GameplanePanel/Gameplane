@@ -562,7 +562,7 @@ EOF
 
 bucket_network_isolation() {
 	printf '%s\n' TestNetworkIsolation_EnforcedAndUpgrade TestNetworkIsolation_ProbeOutput TestNetworkIsolation_BundledDatabase \
-		TestNetworkIsolation_InClusterGatewayAndRepository
+		TestNetworkIsolation_InClusterGatewayAndRepository TestAddon_NetworkRules
 }
 
 # standalone owns its cluster (spec 025 OD-7): TestStandalone_HelmPanelLifecycle
@@ -683,6 +683,9 @@ TestAddon_UpgradeSplit_TelemetryReceiver
 TestAddon_UpgradeSplit_NothingToMove
 TestAddon_UpgradeSplit_Monitoring
 TestAddon_Monitoring_InstallRemove
+TestAddon_UpgradeSplit_Everything
+TestAddon_VersionBehind
+TestEmbeddedChart_Applies
 EOF
 }
 

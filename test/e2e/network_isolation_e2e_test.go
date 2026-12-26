@@ -342,6 +342,13 @@ func isolationProbe(t *testing.T, ns, server string, isolated bool) string {
 
 func isolationClient(t *testing.T, ns, name string, labels map[string]string) string {
 	t.Helper()
+	return isolationPod(t, ns, name, labels, nil)
+}
+
+// isolationPod is isolationClient with a readiness probe. A probe that always
+// fails keeps a Pod that borrows a component's labels out of its Service.
+func isolationPod(t *testing.T, ns, name string, labels map[string]string, readiness *corev1.Probe) string {
+	t.Helper()
 	noToken := false
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels},
 		Spec: corev1.PodSpec{AutomountServiceAccountToken: &noToken,
@@ -349,6 +356,7 @@ func isolationClient(t *testing.T, ns, name string, labels map[string]string) st
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 			Containers: []corev1.Container{{
 				Name: "probe", Image: "busybox:1.36", Command: []string{"sleep", "3600"},
+				ReadinessProbe: readiness,
 				SecurityContext: &corev1.SecurityContext{
 					AllowPrivilegeEscalation: ptr.To(false),
 					Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
