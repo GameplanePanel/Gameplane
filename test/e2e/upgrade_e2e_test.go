@@ -261,6 +261,8 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	localClient := envInstance.APIClient(t, adminUser, adminPass)
 	defer localClient.Close()
 	waitAgentReachable(t, localClient, gs)
+	checkInternalTLSUpgrade(t, ns, gs)
+	waitAgentReachable(t, localClient, gs)
 	verifyLocalClusterDiscovery(t, localClient)
 
 	if os.Getenv("GAMEPLANE_E2E_ARGOCD") == "1" {
