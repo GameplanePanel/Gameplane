@@ -123,11 +123,27 @@ also distinguishes process stop and Pod shutdown timers, load balancer
 selection, public DNS mappings and the frp trust bundle.
 
 An action in a template's quick menu needs an approved permission and a
-supported command mapping. The Vintage Story `server-stats` mapping accepts
+supported command mapping. Review and dispatch use `ClassifyNamedCommand`.
+The preview shows whether the command is classified, its effective RCON or
+stdin transport and its unconditional permissions. The exact supported
+`/kick`, `/ban` and `/unban` forms still require their independent player
+permissions and views. The API rechecks the live target before dispatch.
+Other spellings cannot inherit those mappings. A metric or command sequence
+cannot stand in for a moderation or power operation.
+
+The Vintage Story `server-stats` mapping accepts
 only the argument-free `stats` command over Source RCON. It also requires
 `players.count`. Only the anonymous count reaches the caller. Review a
 new command's parameters, effects and output before adding a mapping.
 Unrecognized commands stay unavailable even to the panel administrator.
+
+Showing existing prerequisites and inferred transports preserves prior
+approvals. Review changes to command IDs, implementations, parameters,
+transport settings or authority before use. An approval of Vintage Story
+stats from before the count check needs reapproval. Once a changed definition
+has been observed, reverting the module cannot lift that UID's suspension.
+Replace invalid aliases and disguised metric operations with supported
+declarations before submitting them for review.
 
 The API and agent use `pkg/serveraccess.FilePolicy.AllowsRename` for the
 source, destination and any replacement. Moving a directory requires

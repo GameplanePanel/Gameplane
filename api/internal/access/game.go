@@ -9,19 +9,7 @@ import (
 )
 
 func (s Server) consoleMode() string {
-	mode, _, _ := unstructured.NestedString(s.templateSpec, "consoleMode")
-	if mode != "" {
-		return mode
-	}
-	protocol, _, _ := unstructured.NestedString(s.templateSpec, "rcon", "protocol")
-	switch protocol {
-	case "", "none":
-		return "none"
-	case "cli":
-		return "pty"
-	default:
-		return "rcon"
-	}
+	return sa.ConsoleMode(s.templateSpec)
 }
 
 // SameCommand compares the implementation about to run with the authorized snapshot.
@@ -53,38 +41,8 @@ func (s Server) NamedCommand(id string) (effect string, supported bool) {
 		}
 		matched = a
 	}
-	if matched == nil || matched["commands"] != nil {
-		return "", false
-	}
-	transport, _ := matched["transport"].(string)
-	protocol, _, _ := unstructured.NestedString(s.templateSpec, "rcon", "protocol")
-	if transport == "" {
-		if protocol != "" && protocol != "none" {
-			transport = "rcon"
-		} else {
-			transport = "stdin"
-		}
-	}
-	if transport == "stdin" && s.consoleMode() != "pty" || transport == "rcon" && (protocol == "" || protocol == "none") || transport != "rcon" && transport != "stdin" {
-		return "", false
-	}
-	if sa.IsVintageStoryPlayerCount(s.templateSpec, matched) {
-		return "players.count", true
-	}
-	cmd, _ := matched["command"].(string)
-	switch cmd {
-	case "mp_pause_match", "mp_unpause_match", `say "{{.Params.message}}"`, "say {{.Params.message}}", "save-all flush", "AdminBroadcast {{.Params.message}}":
-		return "", true
-	case "shutdown {{.Params.seconds}} {{.Params.message}}":
-		return "power.restart", true
-	case "kick {{.Params.player}}", "/kick {{.Params.player}} {{.Params.reason}}":
-		return "players.kick", true
-	case "ban {{.Params.player}}", "/ban {{.Params.player}} {{.Params.reason}}":
-		return "players.ban", true
-	case "pardon {{.Params.player}}", "/unban {{.Params.player}}":
-		return "players.unban", true
-	}
-	return "", false
+	command := sa.ClassifyNamedCommand(s.templateSpec, matched)
+	return command.Effect, command.Supported
 }
 
 func (s Server) gameGate(r Request) ([]Request, bool) {
