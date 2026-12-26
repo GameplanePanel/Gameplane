@@ -11,7 +11,10 @@ import { booleanChoice, CONFIG_REDACTED_MARKER } from "@/lib/validation";
 import { ManagedContentField } from "@/components/server/ManagedContentField";
 import { plainLaunchArguments } from "@/lib/contentConfig";
 import { resolveCustomVersion, selectedVersion, versionChoice } from "@/lib/customVersion";
+import { publicCertificatePem, settingFieldLabel, settingLabels, validShutdownGrace } from "@/lib/settingFields";
+import { validRolloutEdit, validTemplateRollout } from "@/lib/templateRollout";
 import { VersionPicker } from "./Version";
+import { TemplateRolloutEditor } from "./TemplateRolloutEditor";
 import { ScopedTunnelCredentials } from "./ScopedTunnelCredentials";
 import { tunnelRecipient, useTunnelPresence } from "./useTunnelPresence";
 import { editableControl, fieldPreview, useSettingsDrafts, useTypedSettings, type Draft, type Section } from "./useTypedSettings";
@@ -169,7 +172,7 @@ export function FieldEditor({
 }) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
-  const { queryKey, query, data, path } = useTypedSettings(target, section);
+  const { queryKey, data, path, loading, refetch } = useTypedSettings(target, section);
   const networking = section === "networking";
   const tunnel = useTunnelPresence(target, networking && data?.controls?.["tunnel.credentials"]?.kind === "credentials" &&
     Object.hasOwn(data.fields, "tunnel.credentials"));
@@ -194,7 +197,7 @@ export function FieldEditor({
       stale = true;
       continue;
     }
-    if (section === "version") {
+    if (section === "version" && key === "version") {
       const { customVersion } = versionChoice(text);
       const choices = ctrl.versionChoices;
       if (!choices || (customVersion && !resolveCustomVersion(choices.customVersion, customVersion).ok)) {
@@ -203,7 +206,17 @@ export function FieldEditor({
       }
     }
     const parsed = parseInput(text, ctrl.kind);
+    if (section === "version" && key === "templateRollout" &&
+      (ctrl.kind !== "json" || !validRolloutEdit(parsed.value, ctrl.desiredTemplateRevision))) {
+      valid = false;
+      continue;
+    }
+    if (section === "lifecycle" && key === "terminationGracePeriodSeconds" && !validShutdownGrace(parsed.value)) {
+      valid = false;
+      continue;
+    }
     if (networking && (tunnelRecipient(key) && recipientLocked ||
+      key === "tunnel.frp.caCertificate" && (ctrl.kind !== "string" || !publicCertificatePem(parsed.value)) ||
       key === "tunnel.enabled" && parsed.value === true && !canEnable ||
       key === "tunnel.provider" && !["frp","tailscale","playit"].includes(text))) {
       valid = false;
@@ -239,7 +252,7 @@ export function FieldEditor({
       ]);
     },
   });
-  if (query.isPending) return <p role="status">{intl.formatMessage(messages.loading)}</p>;
+  if (loading) return <p role="status">{intl.formatMessage(messages.loading)}</p>;
   if (!data || !baseline) return <p role="alert">{intl.formatMessage(messages.denied)}</p>;
   const change = (key: string, text: string, useDefault = false) => {
     const control = data.controls?.[key];
@@ -274,6 +287,7 @@ export function FieldEditor({
             />
           );
         const label =
+          settingFieldLabel(intl, section, key) ||
           control?.label ||
           (key === "hostname"
             ? intl.formatMessage(messages.hostname)
@@ -290,6 +304,14 @@ export function FieldEditor({
         }
         const text = (editable ? draft?.edits[key] : undefined) ?? displayInput(val, kind, control?.choices);
         const disabled = !editable || saving || (recipientLocked && tunnelRecipient(key));
+        if (section === "version" && key === "templateRollout") {
+          const parsed = parseInput(text, kind);
+          if (kind !== "json" || !parsed.valid || !validTemplateRollout(parsed.value)) {
+            return <p key={key} role="alert">{intl.formatMessage(messages.denied)}</p>;
+          }
+          return <TemplateRolloutEditor key={key} value={parsed.value} desired={control?.desiredTemplateRevision}
+            disabled={disabled} onChange={value => change(key, displayInput(value, kind))} />;
+        }
         if (section === "version" && key === "version") {
           const locked = disabled || !control?.versionChoices;
           return <div key={key} className="space-y-3">
@@ -304,6 +326,10 @@ export function FieldEditor({
         const options = provider ? ["frp","tailscale","playit"] :
           kind === "boolean" ? ["true", "false"] : kind === "password" ? undefined : control?.choices;
         const status = data.securityStatus?.[key];
+        const shutdown = section === "lifecycle" && key === "terminationGracePeriodSeconds";
+        const invalidShutdown = shutdown && text !== "" && (!/^\d+$/.test(text) || !validShutdownGrace(Number(text)));
+        const ca = networking && key === "tunnel.frp.caCertificate" && kind === "string";
+        const invalidCA = ca && !publicCertificatePem(text || null);
         return (
           <div key={key} className="space-y-1">
             <label className="block text-sm font-medium">
@@ -323,10 +349,12 @@ export function FieldEditor({
                     </option>
                   ))}
                 </select>
-              ) : kind === "json" ? (
+              ) : kind === "json" || ca ? (
                 <textarea
                   className={inputStyle + " font-mono"}
+                  aria-invalid={invalidCA || undefined}
                   rows={4}
+                  spellCheck={false}
                   disabled={disabled}
                   value={text}
                   onChange={(e) => change(key, e.target.value)}
@@ -340,6 +368,7 @@ export function FieldEditor({
                     ["integer", "numeric-string", "security-id"].includes(kind) ? "numeric" : undefined
                   }
                   autoComplete={kind === "password" ? "new-password" : "off"}
+                  aria-invalid={invalidShutdown || undefined}
                   value={text === "image" && kind === "security-id" ? "" : text}
                   placeholder={
                     kind === "security-id" && text === "image"
@@ -352,6 +381,9 @@ export function FieldEditor({
                 />
               )}
             </label>
+            {invalidShutdown && <p role="alert" className="text-xs text-danger">{intl.formatMessage(settingLabels.shutdownRange)}</p>}
+            {ca && <p className="text-xs text-muted">{intl.formatMessage(settingLabels.caHint)}</p>}
+            {invalidCA && <p role="alert" className="text-xs text-danger">{intl.formatMessage(settingLabels.caInvalid)}</p>}
             {editable && control.contentControl === "appendMods" && draft?.edits[key] !== undefined && !plainLaunchArguments(text) && (
               <p className="text-xs text-danger" role="alert">
                 {intl.formatMessage({ id: "web.lib.validation.launch_arguments", defaultMessage: "Use plain launch arguments without mod flags.", description: "Configuration field shared with the template's appended mod list" })}
@@ -394,7 +426,7 @@ export function FieldEditor({
             : intl.formatMessage(messages.denied)}
         </p>
       )}
-      {(draft || Object.entries(data.controls ?? {}).some(([key,control]) => editableControl(control,baseline.controls?.[key]))) && (
+      {draft || Object.entries(data.controls ?? {}).some(([key, control]) => editableControl(control, baseline.controls?.[key])) ? (
         <div className="flex gap-2">
           <Button
             size="sm"
@@ -403,7 +435,7 @@ export function FieldEditor({
             onPress={() => {
               changeDraft();
               save.reset();
-              void query.refetch();
+              void refetch();
             }}
           >
             {intl.formatMessage(messages.discard)}
@@ -412,6 +444,8 @@ export function FieldEditor({
             {intl.formatMessage(messages.save)}
           </Button>
         </div>
+      ) : section === "game" && (
+        <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.you_need_permission_to_change_this", defaultMessage: "You need permission to change this server's settings.", description: "Settings tab: footer text shown to users who can view but not change this server's settings" })}</p>
       )}
     </div>
   );

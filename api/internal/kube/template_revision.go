@@ -66,7 +66,7 @@ func (c *Client) EffectiveGameTemplate(ctx context.Context, gs *unstructured.Uns
 	}
 	identity := sha256.Sum256([]byte(string(gs.GetUID()) + "/" + gs.GetNamespace() + "/" + gs.GetName()))
 	snapshotName := fmt.Sprintf("gpt-%x-%s", identity[:8], revision[:32])
-	cm, err := c.Typed.CoreV1().ConfigMaps(gs.GetNamespace()).Get(ctx, snapshotName, metav1.GetOptions{})
+	cm, err := c.getAccessRecord(ctx, gs.GetNamespace(), snapshotName)
 	if err != nil {
 		return nil, fmt.Errorf("read pinned template snapshot: %w", err)
 	}

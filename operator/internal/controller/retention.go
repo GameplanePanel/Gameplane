@@ -53,23 +53,6 @@ func (r *BackupScheduleReconciler) trimBackups(
 		return fmt.Errorf("list backups for retention: %w", err)
 	}
 
-	// Don't yank a backup out from under an in-flight Restore.
-	var restores gameplanev1alpha1.RestoreList
-	if err := r.scheduleReader().List(ctx, &restores, client.InNamespace(sched.Namespace)); err != nil {
-		return fmt.Errorf("list restores for retention: %w", err)
-	}
-	pinned := map[string]bool{}
-	for _, rs := range restores.Items {
-		switch rs.Status.Phase {
-		case gameplanev1alpha1.RestorePhaseSucceeded, gameplanev1alpha1.RestorePhaseFailed:
-			continue
-		}
-		if rs.Spec.BackupRef == nil {
-			continue
-		}
-		pinned[rs.Spec.BackupRef.Name] = true
-	}
-
 	// Only restorable backups this schedule provably generated are
 	// candidates for trimming.
 	succeeded := make([]gameplanev1alpha1.Backup, 0, len(list.Items))
@@ -95,9 +78,28 @@ func (r *BackupScheduleReconciler) trimBackups(
 	})
 
 	keep := selectKept(succeeded, ret)
+	if len(keep) == len(succeeded) {
+		return nil
+	}
+
+	// Only a potential deletion needs the namespace-wide live Restore list.
+	// Read it once before any deletions so a failed read protects all backups.
+	var restores gameplanev1alpha1.RestoreList
+	if err := r.scheduleReader().List(ctx, &restores, client.InNamespace(sched.Namespace)); err != nil {
+		return fmt.Errorf("list restores for retention: %w", err)
+	}
+	for _, rs := range restores.Items {
+		switch rs.Status.Phase {
+		case gameplanev1alpha1.RestorePhaseSucceeded, gameplanev1alpha1.RestorePhaseFailed:
+			continue
+		}
+		if rs.Spec.BackupRef != nil {
+			keep[rs.Spec.BackupRef.Name] = true
+		}
+	}
 
 	for i := range succeeded {
-		if keep[succeeded[i].Name] || pinned[succeeded[i].Name] {
+		if keep[succeeded[i].Name] {
 			continue
 		}
 		if err := deleteScheduledBackup(ctx, r.Client, &succeeded[i]); err != nil {

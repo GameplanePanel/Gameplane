@@ -141,22 +141,29 @@ func (s *Snapshot) applyPublication(ctx context.Context, q db.Reader, p Publicat
 	return nil
 }
 
+func emptyPublication(identity string) Publication {
+	return Publication{Identity: identity, Permissions: map[string]PublishedPermission{}, Declared: map[string][]string{}, Recommendations: map[string][]string{}, Roles: map[string]sa.DeclaredRole{}}
+}
+
 // ReadPublication loads the panel-local decision independently of the package.
 func ReadPublication(ctx context.Context, q db.Reader, identity string) (Publication, error) {
-	p := Publication{Identity: identity, Permissions: map[string]PublishedPermission{}, Declared: map[string][]string{}, Recommendations: map[string][]string{}, Roles: map[string]sa.DeclaredRole{}}
 	var raw string
 	err := q.QueryRowContext(ctx, "SELECT policy FROM access_template_reviews WHERE template_identity=?", identity).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return p, nil
+		return emptyPublication(identity), nil
 	}
 	if err != nil {
-		return p, fmt.Errorf("read template review: %w", err)
+		return emptyPublication(identity), fmt.Errorf("read template review: %w", err)
 	}
+	return decodePublication(identity, raw)
+}
+
+func decodePublication(identity, raw string) (Publication, error) {
 	var stored storedPublication
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-		return p, fmt.Errorf("decode template review: %w", err)
+		return emptyPublication(identity), fmt.Errorf("decode template review: %w", err)
 	}
-	p = stored.Publication
+	p := stored.Publication
 	p.predecessors = stored.Predecessors
 	if p.Identity != identity || p.Identity == "" || p.Permissions == nil || p.Declared == nil || p.Roles == nil || p.Recommendations == nil {
 		return Publication{}, errors.New("invalid stored template review")

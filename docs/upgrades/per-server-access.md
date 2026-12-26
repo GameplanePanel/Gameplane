@@ -15,6 +15,7 @@ Before the dry run, verify each [remote workload identity](../gateway-install.md
 Update game agents, capture sidecars and remote gateways before reopening the panel. Roll out the new images to existing game pods as well. Verify the following capabilities on each connected cluster, and repeat the checks before bringing an offline registration back into use.
 
 - Live-only log and console readers need the dedicated `/logs/live` stream. A reader without history starts at the end and cannot replay old output after rotation.
+- Named RCON actions require `POST /scoped/actions/run` through the agent and any remote gateway. Check that the game pod has loaded the reviewed command and parameter definitions. The API does not retry a mismatch on the legacy route.
 - Kick and Ban, including named game actions, require an uncached roster from `/scoped/players`. A cached player list alone cannot authorize moderation.
 - Content listing, installation, upload and removal require the agent's `/scoped/content/v1/mods` routes. The API and gateway do not retry against legacy paths.
 - Open an authorized file on a stopped server. Its file-only agent and any remote gateway must support `GET /scoped/files/ready` on the UID-bound route. If the file service keeps starting, [check the deployed agent and gateway versions](../sftp.md#troubleshooting).
@@ -25,6 +26,7 @@ New, cloned and CSI-restored servers start with capture off. Enable it on the ta
 The earlier `v0.7.0-beta.1` tag contains CS2 1.1.0. CS2 1.2.0 updates the game image. Once CS2 1.3.0 is published, review its proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
 Before upgrading clients, check these workflows.
 
+- Inventory [named game actions](../module-authoring.md#actions) used by people and automation. The bundled command review covers only the matching verified Team Fortress 2 broadcast. For other commands, review the effective template's declarations and grant the exact `actions.run` selector with `server.view` and any required effects. Check the preview on each effective revision. Unclassified commands and sequences stay unavailable even after approval. Clients should expect an acknowledgement and consume only the documented save or player-count replies.
 - Review public links with their creators. A suspended owner or a Block on `server.view` stops a link from working. Restoring access can make it usable again unless it expired or was revoked. Issue a fresh link if a legacy row cannot establish the original server.
 - Keep the returned server UID with its cluster, namespace and name. When provisioning returns `201` or cloning returns `200` with no body, the write succeeded but the panel could not verify a readable result. Refresh the server list. Retrying the write or opening a saved name can select a different server.
 - An occupied load-balancer address still appears as `AddressInUse`. Open server details to follow the holder link if you can view both servers. Inventory, events and write responses omit that identity. A Kubernetes administrator can inspect the original GameServer condition or Service events for the address manager’s full diagnostic.
@@ -39,6 +41,68 @@ Before upgrading clients, check these workflows.
 - Check that each managed child has a single controller reference to its current parent UID. A same-named replacement cannot adopt old resources. Investigate conflicting owners before retrying. To [re-attach retained data](../operator-operations.md#re-attach-retained-data), verify the ownerless primary claim and use the documented annotation. Keep the original claim until you have verified the restored server.
 - For [template changes](../../operator/specs.md#template-revision-admission), clear protected inputs before changing their environment target or provider. Re-enter fresh credentials on the new revision. A module update cannot turn a stored password into an ordinary field.
 - Inventory outstanding CSI restores and live input references before the window. When a plan references a replaced Secret, ConfigMap or server, review the current sources and submit a fresh restore. Do not edit a controller's copy plan or identity annotations to force a retry.
+
+### Bundled PostgreSQL
+
+Keep the release on its existing database throughout maintenance and recovery.
+Check the running API Deployment's `GAMEPLANE_DB_DRIVER` and
+`GAMEPLANE_DB_DSN` source before changing the chart. A bundled installation
+uses `api.db.driver=postgres` with no external DSN or existing Secret.
+CloudNativePG manages the `gameplane-db` Cluster. Preserve its existing
+PostgreSQL major version, instance count and storage settings. Keep an external
+PostgreSQL installation's connection values in **both** Helm upgrades. Dropping
+them selects the bundled database. Keep SQLite on `api.db.driver=sqlite`.
+
+For every reset command on the bundled database, run a private maintenance
+Pod in the release namespace. Use the new API binary and PostgreSQL client
+tools compatible with the installed major version. A combined panel uses the
+`gameplane-api` service account for the inventory and drain check. For a
+standalone panel, disable Kubernetes token mounting, mount its original
+management key read-only and pass `--standalone`, `--panel-key-file` and any
+configured `--remote-allowed-cidrs` on every command. Keep the operator and
+database replicas running.
+
+Use the backup Pod label allowed by the chart's database NetworkPolicy.
+The `gameplane-api` Pod label selects serving endpoints and would prevent
+the drain check from succeeding. Copy the following settings into the
+maintenance Pod along with the namespace and credential settings below.
+Project only the CA certificate, leaving the private key in its Secret.
+
+```yaml
+metadata:
+  labels:
+    app.kubernetes.io/name: gameplane-db-backup
+spec:
+  containers:
+    - name: maintenance
+      env:
+        - { name: GAMEPLANE_DB_DRIVER, value: postgres }
+        - name: GAMEPLANE_DB_DSN
+          valueFrom:
+            secretKeyRef: { name: gameplane-db-app, key: uri }
+        - { name: PGSSLMODE, value: verify-full }
+        - { name: PGSSLROOTCERT, value: /etc/gameplane/db-ca/ca.crt }
+      volumeMounts:
+        - { name: db-ca, mountPath: /etc/gameplane/db-ca, readOnly: true }
+  volumes:
+    - name: db-ca
+      secret:
+        secretName: gameplane-db-ca
+        items: [{ key: ca.crt, path: ca.crt }]
+```
+
+At the SQL backup step below, take a [manual bundled backup](../panel-recovery.md#what-is-backed-up-and-where)
+**after** draining API replicas and writers. Record the exact `gameplane-*.dump`
+filename from the completed Job. Copy that file from `gameplane-db-backups`
+to private maintenance storage as `panel.backup` and retain an independent
+copy. For a ReadWriteOnce claim, release the backup Job's mount before
+attaching it read-only to a transfer Pod. Ensure no scheduled backup, restore,
+pool or external client is connected to the panel database during activation.
+If you pause the backup schedule, record its previous state and restore it
+after verification. A nightly dump from before the fence can omit recent
+decisions. Verify the archive, its SHA-256 and the audit head as below.
+Keep the full checkpoint outside the backup volume and take a new matching
+dump and checkpoint after activation.
 
 ### Prepare the inventory
 

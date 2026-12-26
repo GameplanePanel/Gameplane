@@ -215,9 +215,25 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 
 	b, bound := access.ServerFrom(req.Context())
 	backend, allowed := captureWorkloadBackend(req.Context(), k, b.Server.Object)
-	if !bound || !allowed || gs == nil || gs.DeletionTimestamp != nil || b.Server.Target.UID != string(gs.UID) || b.Server.Object.GetResourceVersion() != gs.ResourceVersion {
+	if !bound || !allowed || gs == nil || gs.DeletionTimestamp != nil || b.Server.Target.UID != string(gs.UID) ||
+		gs.Namespace != ns || gs.Name != name || gs.ResourceVersion == "" {
 		h.captureBackendDenied(w, req, name)
 		return
+	}
+	if b.Server.Object.GetResourceVersion() != gs.ResourceVersion {
+		// The typed projection omits most of the server. On a version
+		// change, require the full object at that exact version and prove
+		// that only a newer agent heartbeat intervened. Never replay a start.
+		live, readErr := k.GetServer(req.Context(), ns, name)
+		if readErr != nil || live == nil || live.GetResourceVersion() != gs.ResourceVersion ||
+			!onlyAgentHeartbeatChanged(b.Server.Object, live) {
+			h.captureBackendDenied(w, req, name)
+			return
+		}
+		if currentBackend, ok := captureWorkloadBackend(req.Context(), k, live); !ok || currentBackend != backend {
+			h.captureBackendDenied(w, req, name)
+			return
+		}
 	}
 	if !isCaptureEnabled(gs) {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "capture_not_enabled", http.StatusBadRequest) {

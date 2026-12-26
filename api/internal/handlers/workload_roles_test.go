@@ -169,8 +169,12 @@ func commitScopeRole(t *testing.T, r http.Handler, verb, name, query string, bod
 func TestScopedRoleTargetSelectionsReplacedAndDeleted(t *testing.T) {
 	store := newTestStore(t)
 	ctx := t.Context()
-	if _, err := store.DB.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
-		t.Fatal(err)
+	// SQLite must clean up without cascades. PostgreSQL enforces the
+	// foreign keys throughout the same create, edit and delete sequence.
+	if store.Driver == "sqlite" {
+		if _, err := store.DB.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	router, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), bindingTestRegistry())
 	const role = "selected-security"

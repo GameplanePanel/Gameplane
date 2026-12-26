@@ -92,7 +92,9 @@ reports it back. Free tier allows 8 hours/day per secret; paid plans unlock
 
 Credential replacement and removal each require the corresponding server permission and the credential field view. Enabling and disabling require the tunnel switch's own view and edit permissions. A Block on either field applies to that field's operations. Rotating a key preserves inactive providers' keys when the editor lacks removal authority. The operator mounts just the active key.
 
-**Changing provider or frp relay.** Disable the tunnel and save. Remove the credential with **Remove tunnel credentials** or `DELETE /servers/{name}:tunnel-credentials`. Save the new provider and relay settings before supplying a fresh credential. A disabled tunnel retains its credential until you remove it.
+**Changing provider, frp relay or trusted CA.** Disable the tunnel and save. Remove the credential with **Remove tunnel credentials** or `DELETE /servers/{name}:tunnel-credentials`. Save the new provider, relay settings and trust bundle before supplying a fresh credential. A disabled tunnel retains its credential until you remove it.
+
+The `tunnel.frp.caCertificate` field has its own Networking view and edit permissions. Paste public PEM certificates only, up to 16 KiB in total. The API rejects malformed certificates and private keys. It hides an invalid legacy bundle and refuses to link a fresh credential to it. To replace one, disable the tunnel, remove its credential, and enter the verified CA certificate in **Settings → Networking**.
 
 **After an interrupted save or removal.** The panel writes the Secret and the GameServer separately. A conflict or a change in your access between writes can leave a Secret without a link to the server. Refresh **Settings → Networking** and check the saved provider and credential status before retrying. To reconnect, supply a fresh credential for that provider. If you intended to remove it, ask a cluster administrator to verify the Secret's owner UID and other consumers before cleaning up the unlinked Secret.
 

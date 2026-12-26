@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -127,23 +129,34 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 		return
 	}
 
-	if scoped {
-		allowed := func(ctx context.Context, check access.Binding) bool {
-			if !check.Server.SameCommand(tmpl, body.ID) {
-				return false
-			}
-			if common != "" {
-				verb := strings.TrimPrefix(common, "players.")
-				return check.Snapshot.MappedModeration(check.Server, common) == body.ID && gameOperation(ctx, check, common, "POST", "/players/"+verb, sa.Selector{})
-			}
-			return gameOperation(ctx, check, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID})
+	allowed := func(check access.Binding) bool {
+		if !check.Server.SameCommand(tmpl, body.ID) {
+			return false
 		}
-		if b.Server.Target.UID != string(server.GetUID()) || !allowed(req.Context(), b) {
+		if common != "" {
+			verb := strings.TrimPrefix(common, "players.")
+			return check.Snapshot.MappedModeration(check.Server, common) == body.ID && gameOperation(req.Context(), check, common, "POST", "/players/"+verb, sa.Selector{})
+		}
+		return gameOperation(req.Context(), check, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID})
+	}
+	var effect string
+	stillAllowed := func() bool {
+		current, ok := refreshGameBinding(req.Context(), b, effect)
+		return ok && allowed(current)
+	}
+	if scoped {
+		if b.Server.Target.UID != string(server.GetUID()) || !allowed(b) {
 			http.Error(w, "command unavailable", http.StatusForbidden)
 			return
 		}
-		effect, _ := b.Server.NamedCommand(body.ID)
-		if strings.HasPrefix(effect, "players.") {
+		effect, _ = b.Server.NamedCommand(body.ID)
+		switch effect {
+		case "players.count":
+			if len(body.Params) != 0 {
+				http.Error(w, "invalid command parameters", http.StatusBadRequest)
+				return
+			}
+		case "players.kick", "players.ban", "players.unban":
 			if !p.preparePlayerAction(w, req, b, effect, body.Params) {
 				return
 			}
@@ -152,7 +165,7 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 			http.Error(w, "invalid command parameters", http.StatusBadRequest)
 			return
 		}
-		if current, ok := refreshGameBinding(req.Context(), b, effect); !ok || !allowed(req.Context(), current) {
+		if !stillAllowed() {
 			http.Error(w, "command unavailable", http.StatusForbidden)
 			return
 		}
@@ -170,14 +183,26 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	transport := resolveTransport(actionTransport, rconProtocol)
 
 	if transport == "rcon" {
-		// Unchanged proxy path: same mTLS, headers, and agentHost
-		// resolution as every other /servers/{name}/... route. Nothing
-		// about the request other than its body-read state has changed,
-		// and that was restored above.
-		if _, scoped := access.ServerFrom(req.Context()); scoped {
+		// Scoped actions require the agent to match the reviewed definition.
+		// Only the permitted projection of its reply may reach the caller.
+		if scoped {
 			result, ok := gameResult(req, p.httpProxy("/scoped/actions/run"))
 			if !ok {
 				http.Error(w, "command unavailable", gameErrorStatus(result.status))
+				return
+			}
+			if effect == "players.count" {
+				// The query may outlive a grant or the reviewed implementation.
+				if !stillAllowed() {
+					http.Error(w, "command unavailable", http.StatusForbidden)
+					return
+				}
+				count := vintageStoryPlayerCount(result.body.Bytes())
+				if count == "" {
+					http.Error(w, "player query unavailable", http.StatusBadGateway)
+					return
+				}
+				writeJSON(w, actionRunResp{OK: true, Raw: count})
 				return
 			}
 			command, _ := action["command"].(string)
@@ -361,6 +386,27 @@ func (p *proxy) runStdinAction(w http.ResponseWriter, req *http.Request, ns, nam
 		return
 	}
 	writeJSON(w, actionRunResp{OK: true})
+}
+
+var vintageStoryCountLine = regexp.MustCompile(`(?m)^[ \t]*Players online: ([0-9]+) / ([0-9]+)[ \t]*\r?$`)
+
+// Vintage Story's stats reply also contains private server information. Return
+// only the same two numbers as the anonymous /players projection.
+func vintageStoryPlayerCount(body []byte) string {
+	var ack actionRunResp
+	if !strictjson.Decode(body, &ack) || !ack.OK {
+		return ""
+	}
+	matches := vintageStoryCountLine.FindAllStringSubmatch(ack.Raw, 2)
+	if len(matches) != 1 {
+		return ""
+	}
+	online, err := strconv.Atoi(matches[0][1])
+	maximum, maxErr := strconv.Atoi(matches[0][2])
+	if err != nil || maxErr != nil {
+		return ""
+	}
+	return fmt.Sprintf("Players online: %d / %d", online, maximum)
 }
 
 func scopedActionReply(command string, body []byte) actionRunResp {

@@ -1,15 +1,66 @@
 package controller
 
 import (
+	"context"
+	"strconv"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
+
+func TestAccessHistoryStableHeartbeatsSkipPageIO(t *testing.T) {
+	r, gs, original := revisionFixture(t)
+	original.UID = "installation-a"
+	original.Spec.ServerAccess = &gp.TemplateServerAccess{Permissions: []gp.TemplatePermission{
+		{ID: "power", Action: "power.start"},
+	}}
+	current := original.DeepCopy()
+	current.Spec.ServerAccess.Permissions[0].Action = "power.stop"
+	if changed, err := r.recordAccessTransition(t.Context(), gs, original, current); err != nil || !changed {
+		t.Fatalf("record departure: changed=%v err=%v", changed, err)
+	}
+	raw := gs.Annotations[sa.HistoryAnnotation]
+	history, err := sa.ReadHistory(raw)
+	if err != nil || len(history.Active) != 1 || len(history.Pages) != 1 {
+		t.Fatalf("expected one active definition and one departure page: %+v, err=%v", history, err)
+	}
+
+	// Changing resource versions and agent status leave the definitions
+	// unchanged. The annotation alone is sufficient for these observations.
+	calls := 0
+	guard := fake.NewClientBuilder().WithScheme(r.Scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			calls++
+			return nil
+		},
+		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+			calls++
+			return nil
+		},
+		Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+			calls++
+			return nil
+		},
+	}).Build()
+	r.Client, r.APIReader = guard, guard
+	for i := range 20 {
+		beat := metav1.NewTime(time.Unix(1000+int64(i)*20, 0))
+		gs.ResourceVersion = strconv.Itoa(1000 + i)
+		gs.Status.Agent = &gp.AgentStatus{LastHeartbeat: &beat}
+		changed, err := r.recordAccessTransition(t.Context(), gs, current, current)
+		if err != nil || changed || gs.Annotations[sa.HistoryAnnotation] != raw || calls != 0 {
+			t.Fatalf("heartbeat %d rewrote history or touched a page: changed=%v calls=%d err=%v", i, changed, calls, err)
+		}
+	}
+}
 
 func TestAccessHistoryAcrossUnobservedRollback(t *testing.T) {
 	r, gs, original := revisionFixture(t)

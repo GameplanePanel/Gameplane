@@ -1,5 +1,6 @@
 import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
 import { type Grant, describeGrant } from "@/lib/serverAccess";
+import { selectorFieldLabel } from "@/lib/settingFields";
 
 // Display names for the ordinary actions in gp-module/pkg/serveraccess/catalog.go.
 // Keep an unfamiliar ID visible when a newer server adds an action.
@@ -102,7 +103,12 @@ export function actionLabel(intl: IntlShape, id: string): string {
 }
 
 export function grantLabel(intl: IntlShape, grant: Grant): string {
-  return describeGrant({ ...grant, action: actionLabel(intl, grant.action) });
+  return describeGrant({
+    ...grant,
+    action: actionLabel(intl, grant.action),
+    selectors: grant.selectors?.map(s => s.field
+      ? {...s, field: selectorFieldLabel(intl, grant.action, s.field)} : s),
+  });
 }
 
 const statuses: Record<string, MessageDescriptor> = defineMessages({

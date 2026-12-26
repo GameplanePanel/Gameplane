@@ -119,7 +119,7 @@ func TestScopedRemovalBindsEntryType(t *testing.T) {
 	for _, q := range []string{"", "&type=file"} {
 		t.Run("delete"+q, func(t *testing.T) {
 			p := effectPolicy("read", "item")
-			h := &handler{root: t.TempDir(), policy: &p, ctx: t.Context()}
+			h := &handler{root: filepath.Clean(t.TempDir()), policy: &p, ctx: t.Context()}
 			item := filepath.Join(h.root, "item")
 			if err := os.Mkdir(item, 0o700); err != nil {
 				t.Fatal(err)
@@ -143,7 +143,7 @@ func TestScopedRemovalBindsEntryType(t *testing.T) {
 
 func TestScopedRenameRechecksDirectoryCoverage(t *testing.T) {
 	p := effectPolicy("mkdir", "moved/new-child")
-	h := &handler{root: t.TempDir(), policy: &p, ctx: t.Context()}
+	h := &handler{root: filepath.Clean(t.TempDir()), policy: &p, ctx: t.Context()}
 	item := filepath.Join(h.root, "item")
 	put(t, item, "original")
 	raceAt(t, h, "commit", "", "moved", 1, func() {

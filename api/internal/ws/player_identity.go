@@ -26,7 +26,7 @@ func refreshGameBinding(ctx context.Context, previous access.Binding, effect str
 		server.Target.NamespaceUID != t.NamespaceUID || server.Target.RegistrationUID != t.RegistrationUID {
 		return access.Binding{}, false
 	}
-	snapshot, err := access.Load(ctx, rt.Store, u.ID, server.Target)
+	snapshot, err := access.ReloadForCaller(ctx, rt.Store, u.ID, server.Target)
 	if err != nil {
 		return access.Binding{}, false
 	}
