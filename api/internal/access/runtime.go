@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -35,6 +36,7 @@ type Server struct {
 	template         *unstructured.Unstructured
 	templateErr      error
 	templateSpec     map[string]any
+	metrics          func() map[string]metricBinding
 	templateUID      string
 	image, dataRoot  string
 }
@@ -184,6 +186,12 @@ func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadI
 	}
 	s.templateUID = string(tmpl.GetUID())
 	s.templateSpec, _, _ = unstructured.NestedMap(tmpl.Object, "spec")
+	if rows, _, _ := unstructured.NestedFieldNoCopy(s.templateSpec, "capabilities", "status", "metrics"); rows != nil {
+		// Compile readout rules at most once per immutable server snapshot,
+		// even when previewing a template change for several assignees.
+		spec := s.templateSpec
+		s.metrics = sync.OnceValue(func() map[string]metricBinding { return metricBindings(spec) })
+	}
 	s.image, s.dataRoot = effectiveRuntime(obj, s.templateSpec)
 	if s.image == "" || s.dataRoot == "" {
 		return s, true

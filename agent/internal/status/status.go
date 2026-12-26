@@ -14,6 +14,7 @@ import (
 	"github.com/GameplanePanel/gameplane/agent/internal/caps"
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
 	"github.com/GameplanePanel/gameplane/agent/internal/rcon"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -27,8 +28,8 @@ const (
 	performanceInterval  = 30 * time.Second
 	performanceFreshness = 75 * time.Second
 	cycleTimeout         = 10 * time.Second
-	maxCommandBytes      = 1024
-	maxRegexBytes        = 4096
+	maxCommandBytes      = sa.MaxStatusCommandBytes
+	maxRegexBytes        = sa.MaxStatusRegexBytes
 	maxResponseBytes     = 64 * 1024
 )
 
@@ -52,6 +53,8 @@ type Result struct {
 type Source struct {
 	rc             Rcon
 	metrics        []metric
+	definitions    map[string]string
+	onDemand       map[string]cachedReading // protected by refreshMu
 	automatic      bool
 	mu             sync.Mutex
 	refreshMu      sync.Mutex
@@ -84,9 +87,9 @@ func (s *Source) Mount(r chi.Router) { r.Get("/status", s.serve) }
 var metricID = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 func compile(specs []caps.StatusMetric) []metric {
-	out := make([]metric, 0, min(len(specs), 16))
+	out := make([]metric, 0, min(len(specs), sa.MaxStatusMetrics))
 	seen := map[string]bool{}
-	for _, s := range specs[:min(len(specs), 16)] {
+	for _, s := range specs[:min(len(specs), sa.MaxStatusMetrics)] {
 		if seen[s.ID] || len(s.ID) > 63 || !metricID.MatchString(s.ID) || s.Command == "" || len(s.Command) > maxCommandBytes || s.Regex == "" || len(s.Regex) > maxRegexBytes {
 			continue
 		}
@@ -175,12 +178,21 @@ func (s *Source) refresh(ctx context.Context) {
 	if fresh {
 		return
 	}
+	results, samples := s.fetch(ctx, s.metrics)
+	s.mu.Lock()
+	s.lastFetch, s.cached, s.samples = time.Now(), results, samples
+	s.mu.Unlock()
+}
+
+// fetch runs only the supplied declarations and deduplicates their commands.
+// The caller owns refreshMu and decides which cache receives the results.
+func (s *Source) fetch(ctx context.Context, metrics []metric) ([]Result, map[string]performanceSample) {
 	ctx, cancel := context.WithTimeout(ctx, cycleTimeout)
 	defer cancel()
-	results := make([]Result, 0, len(s.metrics))
+	results := make([]Result, 0, len(metrics))
 	samples := map[string]performanceSample{}
 	commands := map[string]commandResult{}
-	for _, m := range s.metrics {
+	for _, m := range metrics {
 		reply, ok := commands[m.command]
 		if !ok {
 			reply = s.execute(ctx, m.command)
@@ -205,9 +217,7 @@ func (s *Source) refresh(ctx context.Context) {
 		}
 		results = append(results, res)
 	}
-	s.mu.Lock()
-	s.lastFetch, s.cached, s.samples = time.Now(), results, samples
-	s.mu.Unlock()
+	return results, samples
 }
 
 func (s *Source) serve(w http.ResponseWriter, r *http.Request) {
@@ -217,13 +227,17 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request) {
 	if !s.automatic && !fresh {
 		s.refresh(r.Context())
 	}
+	httpjson.Write(w, http.StatusOK, s.snapshot())
+}
+
+func (s *Source) snapshot() []Result {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	cached := append([]Result{}, s.cached...)
 	if s.automatic && time.Since(s.lastFetch) >= performanceFreshness {
 		for i := range cached {
 			cached[i].Value = ""
 		}
 	}
-	s.mu.Unlock()
-	httpjson.Write(w, http.StatusOK, cached)
+	return cached
 }

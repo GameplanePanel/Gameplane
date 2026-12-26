@@ -1,9 +1,11 @@
 package access
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -51,7 +53,8 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 	players, _, _ := unstructured.NestedMap(s.templateSpec, "capabilities", "players")
 	switch r.Action {
 	case "metrics.view":
-		return nil, hasRcon && r.Selector.Definition != ""
+		_, proof := s.MetricImplementation(r.Selector.Field)
+		return nil, hasRcon && r.Selector.Definition != "" && proof != ""
 	case "players.count":
 		// The agent reports unknown counts (-1) even on modules without a query.
 		return nil, s.templateSpec != nil
@@ -125,6 +128,50 @@ func (s Snapshot) reviewedCommand(sel sa.Selector) bool {
 // authorized before returning its display label, value or unit.
 func (s Server) MetricIDs() []string {
 	return s.capabilityIDs("capabilities", "status", "metrics")
+}
+
+// MetricImplementation identifies the exact readout the running agent must
+// have compiled. An ID alone cannot identify a command or its extraction rule.
+func (s Server) MetricImplementation(id string) (sa.StatusMetric, string) {
+	var binding metricBinding
+	if s.metrics != nil {
+		binding = s.metrics()[id]
+	} else {
+		binding = metricBindings(s.templateSpec)[id]
+	}
+	return binding.metric, binding.proof
+}
+
+type metricBinding struct {
+	metric sa.StatusMetric
+	proof  string
+}
+
+func metricBindings(spec map[string]any) map[string]metricBinding {
+	rows, _, _ := unstructured.NestedSlice(spec, "capabilities", "status", "metrics")
+	if len(rows) == 0 || len(rows) > sa.MaxStatusMetrics {
+		return nil
+	}
+	game, _, _ := unstructured.NestedString(spec, "game")
+	protocol, _, _ := unstructured.NestedString(spec, "rcon", "protocol")
+	out := make(map[string]metricBinding, len(rows))
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		id, _ := row["id"].(string)
+		_, seen := out[id]
+		out[id] = metricBinding{}
+		if seen || id == "" {
+			continue
+		}
+		var m sa.StatusMetric
+		data, err := json.Marshal(row)
+		if err == nil && strictjson.Decode(data, &m) && m.ID == id {
+			if proof := m.Definition(game, protocol); proof != "" {
+				out[id] = metricBinding{metric: m, proof: proof}
+			}
+		}
+	}
+	return out
 }
 
 // CommandIDs lists the module's candidate action IDs for permission checks.

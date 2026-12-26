@@ -16,6 +16,7 @@ Update game agents, capture sidecars and remote gateways before reopening the pa
 
 - Live-only log and console readers need the dedicated `/logs/live` stream. A reader without history starts at the end and cannot replay old output after rotation.
 - Named RCON actions require `POST /scoped/actions/run` through the agent and any remote gateway. Check that the game pod has loaded the reviewed command and parameter definitions. The API does not retry a mismatch on the legacy route.
+- Verify a [game status readout](../../api/specs.md#game-status-and-player-lists-spec-039) on each cluster. The agent and gateway need `GET /scoped/status/v1` on the UID-bound route. A missing route or a different metric definition makes the readout unavailable. Check the effective template and roll out the matching game pod before retrying. The dashboard and MCP keep using `GET /servers/{name}/status`. The panel never falls back to the agent’s unfiltered `/status` route.
 - Kick and Ban, including named game actions, require an uncached roster from `/scoped/players`. A cached player list alone cannot authorize moderation.
 - Content listing, installation, upload and removal require the agent's `/scoped/content/v1/mods` routes. The API and gateway do not retry against legacy paths.
 - Open an authorized file on a stopped server. Its file-only agent and any remote gateway must support `GET /scoped/files/ready` on the UID-bound route. If the file service keeps starting, [check the deployed agent and gateway versions](../sftp.md#troubleshooting).
