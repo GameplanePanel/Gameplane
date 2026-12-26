@@ -669,8 +669,9 @@ with a particular base role. Put optional suggestions in
 `baseRoleRecommendations`. Use `roles` to offer a named bundle that a
 membership manager can assign separately.
 
-Run `gp-module validate` against the module directory. A selector for
-`actions.run` needs exactly one command ID in `capabilities.actions`.
+Run `gp-module validate` against the module directory. For `actions.run`,
+set `selector.actionId` to a unique ID in `capabilities.actions`. Check
+the [supported command templates](#actions) before submitting a mapping.
 A `metrics.view` selector needs a unique `capabilities.status.metrics`
 ID in `field`. Use the key from `configSchema[].name` for a setting,
 including one exported under another `envName`. A field with `target: file`
@@ -1703,91 +1704,112 @@ capabilities:
   declaring it has no effect since the operator has no transport to run
   it over and scales straight down instead.
 
-> The agent has **no per-game special-casing** — every capability above
-> (and the two below) comes from this block. A template that declares
-> nothing reports those features unsupported and the UI hides them.
-
 #### Actions
 
-`capabilities.actions` declares named operator buttons on the server
-detail page. Each runs a console command built from a Go `text/template`
-rendered with the parameters the user fills in, sent over RCON.
+A named action needs both an implementation in `spec.capabilities.actions`
+and a reviewed permission mapping. The following **proposed** Minecraft
+Java fragment uses two commands the panel recognizes. Merge it into a
+template with working RCON. Each permission can be assigned separately
+after [approval](#server-permissions-specserveraccess).
 
 ```yaml
-capabilities:
-  actions:
-    - id: broadcast                 # stable, unique within the template
-      displayName: Broadcast message
-      description: Send a chat message to everyone.   # shown in the dialog
-      icon: megaphone               # optional lucide-react icon name
-      command: "say {{.Params.message}}"
-      params:
-        - name: message             # referenced as {{.Params.message}}
-          displayName: Message
-          type: string              # string | int | bool | enum
-          required: true
-    - id: set-weather
-      displayName: Set weather
-      command: "weather {{.Params.weather}}"
-      confirm: false                # require a confirm step in the UI
-      danger: false                 # red styling for destructive actions
-      params:
-        - name: weather
-          type: enum
-          enum: ["clear", "rain", "thunder"]
-          default: clear
-    - id: save-world
-      displayName: Save world
-      command: "save-all"           # no params is fine
-    - id: announce-restart
-      displayName: Announce restart
-      group: Server                 # buttons are grouped by this label
-      danger: true
-      commands:                     # a sequence, run in order
-        - 'say "Server restarting in 60s"'
-        - "save-all"
-        - "stop"
+spec:
+  capabilities:
+    actions:
+      - id: broadcast
+        displayName: Broadcast message
+        description: Send a chat message to everyone.
+        icon: megaphone
+        group: Server
+        command: "say {{.Params.message}}"
+        params:
+          - name: message
+            displayName: Message
+            type: string
+            required: true
+      - id: save-world
+        displayName: Save world
+        group: World
+        command: "save-all flush"
+  serverAccess:
+    permissions:
+      - id: send-announcement
+        action: actions.run
+        selector: {actionId: broadcast}
+      - id: save-now
+        action: actions.run
+        selector: {actionId: save-world}
 ```
 
-- **`command` vs `commands`** — set exactly one. `command` is a single
-  console command; `commands` is a sequence run in order (each a Go
-  template rendered with the same `.Params`), mirroring how
-  `capabilities.lifecycle.stop` and `capabilities.quiesce` express
-  sequences. A mid-sequence failure aborts the remaining steps.
-- **`group`** (optional) labels a section on the server detail page, so a
-  game with many actions reads as World / Server / Players groups rather
-  than one flat list. Ungrouped actions fall under a trailing "Actions"
-  section; if no action declares a group the card stays a flat list.
-- **`transport`** (optional, `rcon` | `stdin`) selects how the commands
-  reach the game. Empty resolves to `rcon` when `rcon.protocol` isn't
-  `none`, else `stdin`. Stdin actions are written to the game container's
-  stdin via pod-attach — this is what lets a `consoleMode: pty` game
-  (Terraria, Don't Starve Together) carry actions at all. Stdin is
-  **fire-and-forget**: no output is returned inline (it appears in the
-  Console tab), so the dashboard shows "sent" rather than command output.
-- Parameter values are validated by `type` and sanitized before
-  rendering: CR/LF, other control characters and the shell/RCON metacharacters ``; & | $ ` \ " '`` are rejected so a value
-  can never chain a second console command. `int`/`bool`/`enum` values
-  must parse/match; missing optional params fall back to `default`. The
-  same validation runs on both transports and on both the API and the
-  agent — the shared `gameaction` module — so neither is trusted blind.
-- A command template that fails to parse disables only that one action
-  (logged), never the whole panel.
-- **`currentFrom`** (optional, on a param) names a
-  `capabilities.status.metrics[].id`. When the dialog opens, the dashboard
-  pre-fills the param with that metric's live value, so a "set" action
-  starts on the current setting. An `enum` param takes the option that
-  matches case-insensitively (a reading of `Easy` selects `easy`), a `bool`
-  takes `true`/`false` and an `int` takes an integer. With no reading, or
-  no valid match, the param falls back to `default`; the user's own choice
-  always wins. Readings come from the Status metrics below, so they need
-  RCON. Minecraft's `set-difficulty` uses `currentFrom: difficulty`.
+A caller needs `server.view` on the selected server UID and an effective
+`actions.run` grant for the trusted template, action ID and reviewed
+definition. The panel resolves the template and definition from the
+installation. Review the resolved transport, parameters, command and
+effects before approving. A Block on the action or a required operation
+still applies. Even a primary panel administrator cannot run an unreviewed
+or unclassified action.
+
+**Which commands can I propose?** The
+[command classifier](../gp-module/pkg/serveraccess/commands.go) matches
+one exact `command` string. Keep the spelling, quoting and parameter names
+shown here. Each row still needs the named grant and a working transport.
+
+| Command template | Additional checks |
+| --- | --- |
+| `mp_pause_match`, `mp_unpause_match` | Review pause and resume individually. |
+| `say {{.Params.message}}`, `say "{{.Params.message}}"`, `AdminBroadcast {{.Params.message}}` | Match the game's expected quoting and declare the message parameter. |
+| `save-all flush` | Use the full Minecraft Java command, including `flush`. |
+| `/kick {{.Params.player}} {{.Params.reason}}` | `players.kick` and `players.roster` |
+| `/ban {{.Params.player}} {{.Params.reason}}` | `players.ban` and `players.bans`, plus `players.roster` for a connected player |
+| `/unban {{.Params.player}}` | `players.unban` and `players.bans` |
+| `stats` | Only `game: vintage-story`, action ID `server-stats`, Source RCON, no parameters and `players.count`. |
+
+Kick and Ban check a fresh roster before dispatch. Prefer the
+[standard player controls](../specs/039-per-server-access/contracts/permission-catalog.md#operations)
+for moderation and the power controls for stops and restarts. The validator
+rejects attempts to publish bare `kick`, `ban`, `pardon` or `shutdown` as
+ordinary buttons. Renaming an action or putting the command in a metric
+does not authorize its effects.
+
+The template schema also accepts a `commands` sequence. The panel cannot
+dispatch a sequence as a named action, even if one step is recognized.
+For example, Minecraft Java's weather command, plain `save-all` and the
+announce/save/stop sequence are unavailable. Lifecycle and backup hooks
+have separate rules. An unfamiliar command may pass structural validation
+and still be unavailable at runtime.
+
+**Transport and replies.** Set `transport` to `rcon` or `stdin`. If omitted,
+the panel uses RCON when `rcon.protocol` is set to a value other than
+`none`, otherwise stdin. Stdin requires a PTY console and uses pod attach.
+A successful stdin write acknowledges delivery only. RCON normally returns
+an acknowledgement too. The panel can return `Saved the game` for a
+recognized flush acknowledgement or `Players online: N / M` for the
+authorized Vintage Story query. The rest of the game's reply stays private.
+Reading console output requires separate access.
+
+**Parameters and presentation.** Use Go `text/template` expressions such
+as `{{.Params.message}}`. The API validates declared values before dispatch.
+The RCON agent also checks the command definition and validates the values
+before rendering. A required parameter must have a value. A missing value
+can use its declared `default`. Strings are limited to 512 characters.
+String and enum values reject control characters and shell or RCON
+metacharacters. Integers, booleans and enums must match their types.
+If a command template fails to parse, the agent disables that action.
+
+Use `group` to organize buttons, `icon` for a Lucide icon name, `confirm`
+for a confirmation step and `danger` for destructive styling. A parameter's
+`currentFrom` can name a live status metric. The dashboard uses an available
+reading until the user edits the value. Without a usable reading it falls
+back to the default. The user needs access to that metric separately.
 
 #### Status
 
 `capabilities.status.metrics` declares live readouts on the Overview
-tab. Each runs an RCON command and extracts a value via a named-group
-regex (the group must be `value`).
+tab. Each runs a read-only RCON query and extracts a value via a named-group
+regex (the group must be `value`). Access requires `metrics.view` for the
+specific metric. A metric cannot stand in for a named action. For example,
+the permission validator rejects `save-all flush`, `say` and `kick` when
+referenced as metrics.
 
 ```yaml
 capabilities:

@@ -57,7 +57,7 @@ func (s Snapshot) WithBlock(id string, proposed *BlockRule) Snapshot {
 	s.blocks = slices.DeleteFunc(slices.Clone(s.blocks), func(b block) bool { return b.id == id })
 	t := s.Target
 	if proposed == nil || proposed.Cluster != t.Cluster || proposed.Namespace != t.Namespace || proposed.Server != "" && proposed.Server != t.Name ||
-		(proposed.SubjectUser != s.UserID && !s.roles[proposed.SubjectRole]) {
+		(proposed.SubjectUser != s.UserID && !s.blockRole(proposed.SubjectRole)) {
 		return s
 	}
 	stale := proposed.RegistrationUID != t.RegistrationUID || proposed.NamespaceUID != t.NamespaceUID || proposed.ServerUID != "" && proposed.ServerUID != t.UID

@@ -647,13 +647,15 @@ flowchart LR
   (`netguard/`) refuses cloud-metadata and other unroutable-for-the-caller
   addresses — permissive for the operator's admin-configured ModuleSource
   fetches, strict for the agent's user-triggered mod-install downloads.
-- **Agent/API → game console (module actions)**: a shared console-injection
-  guard and command-template renderer (`gameaction/`) validates every
-  module-declared action's inputs before rendering — rejecting control
-  characters and shell/RCON metacharacters (; & | $ ` \ " ') and enforcing types, enum membership, a length cap, and
-  required-ness. Both importers (the agent's RCON path and the API's stdin
-  pod-attach) call it independently; each is its own trust boundary, so
-  validation is never skipped because the other side already checked. The agent's player-moderation reason (kick/ban) uses the same policy function (gameaction.CheckText).
+- **Agent/API → game console (module actions)**. The API checks the
+  [named action](module-authoring.md#actions) against the server UID,
+  approved implementation, exact grant and any additional permissions.
+  It validates parameters with `gameaction.Resolve` before dispatch.
+  The RCON agent compares the implementation digest with its loaded
+  command and parameters and validates them independently. The API
+  filters the reply. For stdin the API renders the command and writes
+  to the verified game pod. Player moderation reasons use the same
+  character checks through `gameaction.CheckText`.
 - **DNS hub → managers [optional]**: HTTPS with mutual TLS (TLS 1.3, port 8443)
   from the hub to each DNS manager, with certificates from a chart-generated CA.
   Provider credentials are read only by the manager of that provider and never

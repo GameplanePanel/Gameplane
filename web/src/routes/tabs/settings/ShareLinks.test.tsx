@@ -83,11 +83,11 @@ const Wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={queryClient}><ResourceTargetProvider target={{ cluster: "local", name: "mc-survival" }} access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions: ["*"] }}>{children}</ResourceTargetProvider></QueryClientProvider>
 );
 
-function ownerPanel(isOwner: boolean, uid?: string) {
+function ownerPanel(isOwner: boolean, uid?: string, canWrite = true) {
   return (
     <QueryClientProvider client={queryClient}>
       <ResourceTargetProvider target={{ cluster: "local", name: "mc-survival", uid }}
-        access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner, isCollaborator: false }}>
+        access={{ canWrite, canControl: true, canConsole: true, canDelete: true, isOwner, isCollaborator: false }}>
         <ShareLinksSection name="mc-survival" />
       </ResourceTargetProvider>
     </QueryClientProvider>
@@ -234,6 +234,24 @@ describe("ShareLinksSection", () => {
     await userEvent.setup().click(toggle);
     expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
     expect(toggle).toBeChecked();
+  });
+
+  it.each([true, false])("reserves the personal list and wake controls for the owner with canWrite=%s", async (canWrite) => {
+    const list = vi.fn(() => HttpResponse.json(listedLinks));
+    server.use(http.get(/\/servers\/[^/]+:shares$/, list));
+    const { rerender } = render(ownerPanel(false, "alpha-uid", canWrite));
+    await act(async () => { await queryClient.invalidateQueries(); });
+    expect(list).not.toHaveBeenCalled();
+    expect(screen.queryByRole("grid")).toBeNull();
+    expect(screen.queryByText("link-1")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Create link|Revoke/ })).toBeNull();
+
+    rerender(ownerPanel(true, "alpha-uid", canWrite));
+    expect(await screen.findByText("link-1")).toBeVisible();
+    expect(screen.getByRole("grid")).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("switch", { name: "Allow anyone with link link-1 to wake the server" })).toBeChecked();
   });
 
   it("drops the personal list and active controls when the viewer is no longer the owner", async () => {

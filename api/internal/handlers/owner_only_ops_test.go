@@ -45,8 +45,8 @@ func TestOwnerDispatchRequiresVersionAndExcludesMembershipWrites(t *testing.T) {
 				k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("patch", "gameservers", func(a clienttesting.Action) (bool, runtime.Object, error) {
 					patches++
 					assertIdentityPatch(t, a, string(server.GetUID()), version)
-					// SQLite admits exactly one management transaction. Another
-					// writer must wait until this compare-and-swap has finished.
+					// Another management writer must wait until this compare-and-swap
+					// has finished, including on a pooled PostgreSQL connection.
 					wait, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 					defer cancel()
 					tx, err := store.BeginUserManagement(wait)
@@ -105,6 +105,14 @@ func ownerOperationRoutes(t *testing.T, reg *kube.Registry) (http.Handler, *db.S
 	rt := fleetTestRuntime(t, reg)
 	router := fleetTestRoutes(t, rt, testAdminUser(), testOperatorUser(), serverOwnerUser(),
 		namespaceAdminUser(), otherClusterAdminUser(), &auth.User{ID: otherOwnerID})
+	// The callers have fixed IDs to match the server annotations. Unlike
+	// SQLite, PostgreSQL does not advance the identity sequence on those
+	// explicit inserts. Let it allocate the subsequent recipients above them.
+	if rt.Store.Driver == "postgres" {
+		if _, err := rt.Store.DB.ExecContext(t.Context(), "SELECT setval(pg_get_serial_sequence('users', 'id'), MAX(id)) FROM users"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return router, rt.Store
 }
 

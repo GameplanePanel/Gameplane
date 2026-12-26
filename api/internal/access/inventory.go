@@ -2,28 +2,84 @@ package access
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
 
-// InventoryViews refreshes one LIST under the client pin and scope captured
-// before enumeration. The caller checks the visible policies and scope again
-// at response handoff, including after any other pages or clusters.
+// InventoryRef keeps only the original identity while a fleet read advances
+// through the remaining pages. Never return fields from that first snapshot.
+type InventoryRef struct {
+	namespace, name string
+	uid             types.UID
+}
+
+func ListedServer(obj *unstructured.Unstructured) InventoryRef {
+	if obj == nil || obj.GetDeletionTimestamp() != nil {
+		return InventoryRef{}
+	}
+	return InventoryRef{obj.GetNamespace(), obj.GetName(), obj.GetUID()}
+}
+
+var (
+	errInventoryRead  = errors.New("inventory verification failed")
+	ErrInventoryLimit = errors.New("inventory verification limit reached")
+)
+
+// InventoryViews supports the single-list API. A caller with only a slice of
+// the collection cannot assume that a fresh LIST starts at the same place.
 func (rt Runtime) InventoryViews(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, items []unstructured.Unstructured, complete bool) map[int]Binding {
+	refs := make([]InventoryRef, len(items))
+	for i := range items {
+		refs[i] = ListedServer(&items[i])
+	}
+	var scan inventoryScan
+	if complete {
+		scan.pageSize = len(items)
+	}
+	views, _ := rt.inventory(ctx, pin, id, refs, scan)
+	return views
+}
+
+// FleetInventoryViews verifies a bounded prefix against an independent,
+// paginated snapshot. A failed read is distinct from an authorization filter.
+// The caller must recheck policy and scope before returning visible rows.
+func (rt Runtime) FleetInventoryViews(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, refs []InventoryRef, pageSize, maxPages int) (map[int]Binding, error) {
+	if pageSize <= 0 || maxPages <= 0 {
+		return nil, ErrInventoryLimit
+	}
+	return rt.inventory(ctx, pin, id, refs, inventoryScan{pageSize: pageSize, maxPages: maxPages})
+}
+
+type inventoryScan struct {
+	pageSize int
+	maxPages int // Zero permits point reads for an incomplete single-list request.
+}
+
+func (rt Runtime) inventory(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, refs []InventoryRef, scan inventoryScan) (map[int]Binding, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
 	caller := auth.UserFromContext(ctx)
-	if len(items) == 0 || caller == nil || caller.ID <= 0 || rt.Store == nil ||
+	if caller == nil || caller.ID <= 0 || rt.Store == nil ||
 		!id.Verified() || id.Namespace == "*" || !scope.Allowed(id.Namespace) ||
 		!pin.Current(rt.Registry, id.Cluster) || pin.Client().Dynamic == nil {
-		return nil
+		return nil, errInventoryRead
 	}
-	servers := rt.refreshPage(ctx, pin, id, items, complete)
-	if len(servers) == 0 || ctx.Err() != nil || !pin.Current(rt.Registry, id.Cluster) {
-		return nil
+	servers, readErr := rt.refreshPage(ctx, pin, id, refs, scan)
+	if len(servers) == 0 {
+		return nil, readErr
+	}
+	if ctx.Err() != nil || !pin.Current(rt.Registry, id.Cluster) {
+		return nil, errInventoryRead
 	}
 	targets := make([]Target, len(servers))
 	for i := range servers {
@@ -31,94 +87,165 @@ func (rt Runtime) InventoryViews(ctx context.Context, pin kube.WorkloadClientPin
 	}
 	tx, err := beginPolicyRead(ctx, rt.Store)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
-		return nil
+		return nil, err
 	}
 	snapshots, err := LoadInventoryIn(ctx, tx, caller.ID, targets)
-	if err != nil || tx.Commit() != nil {
-		return nil
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	// Standalone registration checks can need the same SQLite connection.
 	// A replaced scope must never cause durable template suspensions.
 	current, err := rt.Registry.ResolveWorkloadScope(ctx, id.Cluster, id.Namespace)
 	if err != nil || current != id || !pin.Current(rt.Registry, id.Cluster) {
-		return nil
+		return nil, errInventoryRead
 	}
 	visible := make(map[int]Binding)
 	for i, s := range snapshots {
-		if servers[i].Object == nil || !pin.Current(rt.Registry, id.Cluster) || ctx.Err() != nil {
+		if !pin.Current(rt.Registry, id.Cluster) || ctx.Err() != nil {
+			return nil, errInventoryRead
+		}
+		if servers[i].Object == nil {
 			continue
 		}
-		if len(s.Mismatches) > 0 && s.PersistSuspensions(ctx, rt.Store.DB) != nil {
-			continue
+		if len(s.Mismatches) > 0 {
+			if err := s.PersistSuspensions(ctx, rt.Store.DB); err != nil {
+				readErr = err
+				continue
+			}
 		}
 		if s.canViewServer(ctx, servers[i]) {
 			visible[i] = Binding{Server: servers[i], Snapshot: s}
 		}
 	}
-	return visible
+	return visible, readErr
 }
 
-// Use a second consistent LIST for a whole namespace. Only names present on
-// both reads with the same UID may supply current values. An individual row
-// or a partial page uses live GETs to avoid repeatedly scanning other pages.
-func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, items []unstructured.Unstructured, complete bool) []Server {
-	k := pin.Client()
-	var live map[string]*unstructured.Unstructured
-	fetchMissing := true
-	if complete && len(items) > 1 {
-		list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(id.Namespace).
-			List(ctx, metav1.ListOptions{Limit: int64(len(items))})
-		if err != nil || list == nil {
-			return nil
-		}
-		// A concurrent addition can push a still-live UID off this page.
-		remaining := list.GetRemainingItemCount()
-		fetchMissing = list.GetContinue() != "" || remaining != nil && *remaining > 0
-		live = make(map[string]*unstructured.Unstructured, len(list.Items))
-		for i := range list.Items {
-			obj := &list.Items[i]
-			if _, duplicate := live[obj.GetName()]; duplicate {
-				return nil
-			}
-			live[obj.GetName()] = obj
+// Follow only this scan's continuation tokens. Concurrent insertions can
+// move a wanted name across a page boundary; matching the UID happens below.
+func (scan inventoryScan) current(ctx context.Context, k *kube.Client, ns string, refs []InventoryRef) (map[string]*unstructured.Unstructured, bool, error) {
+	if scan.pageSize == 0 || len(refs) == 1 {
+		return nil, true, nil
+	}
+	wanted := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		if ref.namespace == ns && ref.name != "" && ref.uid != "" {
+			wanted[ref.name] = true
 		}
 	}
-	servers := make([]Server, len(items))
+	live := make(map[string]*unstructured.Unstructured, len(wanted))
+	opts := metav1.ListOptions{Limit: int64(scan.pageSize)}
+	seen := map[string]bool{}
+	for page := 1; ; page++ {
+		list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(ctx, opts)
+		if err != nil {
+			return live, false, err
+		}
+		if list == nil {
+			return live, false, errInventoryRead
+		}
+		if scan.maxPages != 0 && len(list.Items) > scan.pageSize {
+			return live, false, ErrInventoryLimit
+		}
+		for i := range list.Items {
+			obj := &list.Items[i]
+			name := obj.GetName()
+			if !wanted[name] || obj.GetNamespace() != ns {
+				continue
+			}
+			if live[name] != nil {
+				return nil, false, errInventoryRead
+			}
+			live[name] = obj
+		}
+		next, remaining := list.GetContinue(), list.GetRemainingItemCount()
+		if scan.maxPages == 0 {
+			return live, next != "" || remaining != nil && *remaining > 0, nil
+		}
+		if next == "" {
+			if remaining != nil && *remaining != 0 {
+				return live, false, ErrInventoryLimit
+			}
+			return live, false, nil
+		}
+		if len(live) == len(wanted) {
+			return live, false, nil
+		}
+		if seen[next] || page >= scan.maxPages {
+			return live, false, ErrInventoryLimit
+		}
+		seen[next] = true
+		opts.Continue = next
+	}
+}
+
+func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, refs []InventoryRef, scan inventoryScan) ([]Server, error) {
+	k := pin.Client()
+	live, fetchMissing, readErr := scan.current(ctx, k, id.Namespace, refs)
+	if len(live) == 0 && !fetchMissing {
+		return nil, readErr
+	}
+	servers := make([]Server, len(refs))
+	// Give the live credential, SQL policy and scope checks time to finish
+	// even when pinned ConfigMaps are slow. Only template evidence uses
+	// this shorter deadline. The parent still controls all authorization.
+	evidence := ctx
+	if deadline, ok := ctx.Deadline(); ok && scan.maxPages > 0 {
+		var cancel context.CancelFunc
+		reserve := min(time.Second, time.Until(deadline)/4)
+		evidence, cancel = context.WithDeadline(ctx, deadline.Add(-reserve))
+		defer cancel()
+	}
 	var catalog pageTemplates
 	proofs := kube.NewAccessTemplatePage(k, rt.OperatorNamespace, id.RegistrationUID)
 	var group sync.WaitGroup
+	var failure sync.Once
 	const workers = 4
-	for worker := range min(workers, len(items)) {
+	for worker := range min(workers, len(refs)) {
 		group.Go(func() {
-			for i := worker; i < len(items); i += workers {
+			for i := worker; i < len(refs); i += workers {
 				if ctx.Err() != nil || !pin.Current(rt.Registry, id.Cluster) {
 					return
 				}
-				row := &items[i]
-				if row.GetNamespace() != id.Namespace || row.GetName() == "" || row.GetUID() == "" || row.GetDeletionTimestamp() != nil {
+				row := refs[i]
+				if row.namespace != id.Namespace || row.name == "" || row.uid == "" {
 					continue
 				}
-				obj := live[row.GetName()]
+				obj := live[row.name]
 				if obj == nil && fetchMissing {
 					var err error
-					obj, err = readLiveServer(ctx, k, id, row.GetName())
+					obj, err = readLiveServer(ctx, k, id, row.name)
 					if err != nil {
+						if !apierrors.IsNotFound(err) {
+							failure.Do(func() { readErr = err })
+						}
 						continue
 					}
 				}
-				if obj == nil || obj.GetNamespace() != id.Namespace || obj.GetUID() != row.GetUID() || obj.GetDeletionTimestamp() != nil {
+				if obj == nil || obj.GetNamespace() != id.Namespace || obj.GetUID() != row.uid || obj.GetDeletionTimestamp() != nil {
 					continue
 				}
-				servers[i] = resolveWithTemplate(ctx, k, id, obj, catalog.template(ctx, k, obj), proofs)
+				tmpl, err := catalog.template(evidence, k, obj)
+				server, complete := resolveWithTemplate(evidence, k, id, obj, tmpl, proofs)
+				servers[i] = server
+				if err != nil || !complete {
+					failure.Do(func() {
+						if readErr == nil {
+							readErr = errInventoryRead
+						}
+					})
+				}
 			}
 		})
 	}
 	group.Wait()
-	return servers
+	return servers, readErr
 }
 
 // Only the catalog object may be shared within this page. Pinned snapshots
@@ -126,16 +253,15 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 // evaluated for each object independently.
 type pageTemplates struct {
 	mu    sync.Mutex
-	loads map[string]func() *unstructured.Unstructured
+	loads map[string]func() (*unstructured.Unstructured, error)
 }
 
-func (c *pageTemplates) template(ctx context.Context, k *kube.Client, obj *unstructured.Unstructured) *unstructured.Unstructured {
-	load := func() *unstructured.Unstructured {
-		tmpl, err := k.EffectiveGameTemplate(ctx, obj)
-		if err != nil {
-			return nil
+func (c *pageTemplates) template(ctx context.Context, k *kube.Client, obj *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	load := func() (*unstructured.Unstructured, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		return tmpl
+		return k.EffectiveGameTemplate(ctx, obj)
 	}
 	_, pinned, err := unstructured.NestedString(obj.Object, "metadata", "annotations", kube.EffectiveTemplateRevisionAnnotation)
 	if pinned || err != nil {
@@ -143,14 +269,14 @@ func (c *pageTemplates) template(ctx context.Context, k *kube.Client, obj *unstr
 	}
 	name, _, err := unstructured.NestedString(obj.Object, "spec", "templateRef", "name")
 	if name == "" || err != nil {
-		return nil
+		return nil, err
 	}
 	c.mu.Lock()
 	if c.loads == nil {
-		c.loads = make(map[string]func() *unstructured.Unstructured)
+		c.loads = make(map[string]func() (*unstructured.Unstructured, error))
 	}
 	if c.loads[name] == nil {
-		c.loads[name] = sync.OnceValue(load)
+		c.loads[name] = sync.OnceValues(load)
 	}
 	lookup := c.loads[name]
 	c.mu.Unlock()

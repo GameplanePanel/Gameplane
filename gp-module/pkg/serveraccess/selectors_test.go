@@ -84,3 +84,25 @@ func TestValidateLocalSelector(t *testing.T) {
 		}
 	}
 }
+
+func TestAdditionalSettingsKeepExactFieldScope(t *testing.T) {
+	for _, pair := range [][3]string{
+		{"lifecycle", "terminationGracePeriodSeconds", "stopGracePeriodSeconds"},
+		{"networking", "loadBalancerClass", "addressPool"},
+		{"networking", "tunnel.frp.caCertificate", "tunnel.frp.serverAddr"},
+		{"networking", "dns.publicMappings", "dns.publish"},
+		{"version", "templateRollout", "version"},
+	} {
+		for _, verb := range []string{"view", "edit"} {
+			field := Selector{Field: pair[1]}
+			grant := Grant{Action: "settings." + pair[0] + "." + verb, Selectors: []Selector{field}}
+			if err := ValidateGrant(grant); err != nil || !grant.Covers(field) || grant.Covers(Selector{Field: pair[2]}) {
+				t.Errorf("%s does not isolate %s from %s: %v", grant.Action, pair[1], pair[2], err)
+			}
+			grant.Selectors = []Selector{{Field: pair[1] + ".future"}}
+			if ValidateGrant(grant) == nil {
+				t.Errorf("unknown field accepted for %s", grant.Action)
+			}
+		}
+	}
+}

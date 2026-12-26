@@ -84,13 +84,10 @@ const iconMap: Record<string, LucideIcon> = {
   "lock-open": LockOpen,
 };
 
-// resolveTransport mirrors the API's transport resolution so the UI can tell
-// a fire-and-forget stdin action (shows "sent") from an rcon one (shows
-// output): the action's explicit transport wins, else rcon when the game has
-// a live console, else stdin.
-function resolveTransport(action: ServerActionDecl, hasRcon: boolean): "rcon" | "stdin" {
-  if (action.transport) return action.transport;
-  return hasRcon ? "rcon" : "stdin";
+// Match the API's action transport. The agent's CLI adapter accepts
+// named commands independently of the interactive PTY console.
+function resolveTransport(action: ServerActionDecl, hasAgent: boolean): "rcon" | "stdin" {
+  return action.transport ?? (hasAgent ? "rcon" : "stdin");
 }
 
 function actionIcon(name?: string): LucideIcon {
@@ -153,12 +150,12 @@ export function ServerActionsCard({
   const actions = candidates.filter(action => mayRun(action.id) &&
     (!action.moderation || verified?.[action.moderation] === true));
   const hasRcon = rconAvailable(tmpl);
-  // stdin-transport actions are written to the game container over pod
-  // attach (the API's runStdinAction), so they only need an attachable
-  // console (rcon or pty), not RCON. rcon-transport actions need RCON.
-  const consoleAttachable = resolveConsoleMode(tmpl) !== "none";
-  const transportReady = (a: ServerActionDecl) =>
-    resolveTransport(a, hasRcon) === "rcon" ? hasRcon : consoleAttachable;
+  const hasAgent = hasRcon || tmpl?.spec.rcon?.protocol === "cli";
+  const mode = resolveConsoleMode(tmpl);
+  const transportReady = (a: ServerActionDecl) => {
+    const transport = resolveTransport(a, hasAgent);
+    return transport === "rcon" ? hasAgent : transport === "stdin" && mode === "pty";
+  };
 
   // Live readings for params that pre-fill from a status metric. Same key as
   // ServerStatusCard, so both share one cache entry and one poll.
@@ -187,13 +184,9 @@ export function ServerActionsCard({
     onSuccess: (resp, vars) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
       setActive(null);
-      // Base sent-vs-output on the action's TRANSPORT, not on whether the
-      // response body is empty: an rcon command legitimately returns no
-      // output (cs2's `say`, project-zomboid's `servermsg`), and that must
-      // still read as "ran", not the fire-and-forget "sent" chip. Only a
-      // stdin action truly returns nothing because the output goes to the
-      // Console stream.
-      if (resolveTransport(vars.action, hasRcon) === "stdin") {
+      // A successful CLI write or pod attach can confirm delivery only.
+      // Network RCON commands can legitimately return an empty reply.
+      if (!hasRcon || resolveTransport(vars.action, hasAgent) === "stdin") {
         setStatus({ action:vars.action, kind: "ok", type: "sent", text: intl.formatMessage({ id: "web.components.server.server_actions_card.action_sent", defaultMessage: "{name} sent", description: "Server actions card: status line after a fire-and-forget action is sent; {name} is the action name" }, { name: vars.action.displayName }) });
       } else {
         setStatus({
@@ -333,7 +326,9 @@ export function ServerActionsCard({
       <CardContent className="space-y-3.5 px-3 pt-1 pb-3">
         {actions.some((a) => !transportReady(a)) && (
           <p className="px-6 pb-2 text-xs text-muted">
-            {consoleAttachable
+            {mode === "rcon"
+              ? intl.formatMessage({ id: "web.components.server.server_actions_card.no_pty", defaultMessage: "Some actions require a PTY console.", description: "A command needs standard input through pod attach, which requires the server's PTY console" })
+              : mode === "pty"
               ? intl.formatMessage({ id: "web.components.server.server_actions_card.no_rcon", defaultMessage: "Some actions need RCON; this game has none.", description: "Server actions card: note when this game has no RCON console" })
               : intl.formatMessage({ id: "web.components.server.server_actions_card.no_console", defaultMessage: "Actions need a live console; this game has none.", description: "Server actions card: note when this game has no live console" })}
           </p>

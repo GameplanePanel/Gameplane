@@ -41,11 +41,11 @@ function gs(config?: Record<string, string>): GameServer {
   };
 }
 
-function stubTemplate(opts: { schema?: unknown[]; versions?: boolean } = {}, putBody?: { current: unknown }, latest?: GameServer) {
+function stubTemplate(opts: { schema?: unknown[]; versions?: boolean; editable?: boolean } = {}, putBody?: { current: unknown }, latest?: GameServer) {
   fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
     if (url.startsWith("/servers/mc-survival/settings/game?")) return jsonRes({
       uid: "original", resourceVersion: "100", fields: { MAX_PLAYERS: "24" },
-      controls: { MAX_PLAYERS: { kind: "numeric-string", label: "Max players", editable: false } },
+      controls: { MAX_PLAYERS: { kind: "numeric-string", label: "Max players", editable: opts.editable ?? false } },
     });
     if (url.startsWith("/servers/mc-survival/template")) {
       return jsonRes({
@@ -69,9 +69,8 @@ function stubTemplate(opts: { schema?: unknown[]; versions?: boolean } = {}, put
   });
 }
 
-function renderTab(ui: ReactElement, canWrite = true, canViewVersion = false) {
-  const availableActions = ["settings.game.view", "settings.environment.view"];
-  if (canViewVersion) availableActions.push("settings.version.view");
+function renderTab(ui: ReactElement, canWrite = true, ...extraActions: string[]) {
+  const availableActions = ["settings.game.view", "settings.environment.view", ...extraActions];
   return baseRenderWithQuery(
     <ResourceTargetProvider
       target={{ cluster: "local", name: "mc-survival", uid: "original", namespace: "games" }}
@@ -256,7 +255,7 @@ describe("SettingsTab game configuration section", () => {
 
   it("appears after Version and before Resources when the template has a configSchema", async () => {
     stubTemplate({ schema: SCHEMA, versions: true });
-    renderTab(<SettingsTab gs={gs()} name="mc-survival" />, true, true);
+    renderTab(<SettingsTab gs={gs()} name="mc-survival" />, true, "settings.version.view");
     await screen.findByRole("tab", { name: /Game configuration/i });
     const names = screen.getAllByRole("tab").map((t) => t.textContent ?? "");
     const v = names.findIndex((n) => n.includes("Version"));
@@ -315,8 +314,19 @@ describe("SettingsTab game configuration section", () => {
     renderTab(<SettingsTab gs={gs()} name="mc-survival" />, false);
     fireEvent.click(await screen.findByRole("tab", { name: /Game configuration/i }));
     expect(await screen.findByLabelText(/Max players/)).toHaveValue("24");
+    expect(screen.getByText("You need permission to change this server's settings.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Save changes/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Discard/i })).toBeNull();
     expect(screen.getByLabelText(/Max players/)).toBeDisabled();
+  });
+
+  it("omits the read-only note when the server grants a game field edit without full settings access", async () => {
+    stubTemplate({ editable: true });
+    renderTab(<SettingsTab gs={gs()} name="mc-survival" />, false, "settings.game.edit");
+    fireEvent.click(await screen.findByRole("tab", { name: /Game configuration/i }));
+    expect(await screen.findByLabelText(/Max players/)).toBeEnabled();
+    expect(screen.queryByText("You need permission to change this server's settings.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
   });
 });

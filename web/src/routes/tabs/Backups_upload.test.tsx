@@ -166,7 +166,14 @@ describe("BackupsTab upload backup", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("offers only the target game for a plain archive and sends it", async () => {
+  it.each([
+    { template: "minecraft-vanilla", label: "Minecraft (Vanilla)", other: "Valheim" },
+    { template: "valheim-default", label: "Valheim", other: "Minecraft (Vanilla)" },
+  ])("binds plain uploads to the verified $template server when the catalog has multiple games", async ({ template, label, other }) => {
+    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer({
+      metadata: { name: "alpha", namespace: "games", uid: "local/games/alpha" },
+      spec: { templateRef: { name: template } },
+    }))));
     renderTab();
     const { u, dialog } = await openDialog();
     await pick(u, "data-folder.zip");
@@ -174,11 +181,40 @@ describe("BackupsTab upload backup", () => {
     expect(dialog).toHaveTextContent("Gameplane cannot check this archive");
     expect(dialog).toHaveTextContent("Only the safety checks run: paths, links, device files and size.");
     const game = screen.getByLabelText("Game");
-    // The target server's own game is preselected once the lists have loaded.
-    await waitFor(() => expect(game).toHaveValue("minecraft-vanilla"));
-    expect(within(game).queryByRole("option", { name: /valheim/i })).not.toBeInTheDocument();
+    // The display name confirms the catalog has loaded before checking the available options.
+    expect(await within(game).findByRole("option", { name: label })).toHaveValue(template);
+    expect(game).toHaveValue(template);
+    expect(game).toBeDisabled();
+    expect(within(game).queryByRole("option", { name: other })).not.toBeInTheDocument();
+    expect(within(game).getAllByRole("option").map(option => option.getAttribute("value"))).toEqual(["", template]);
     await u.click(within(dialog).getByRole("button", { name: /^next$/i }));
-    expect(FakeXHR.instances[0].url).toBe("/restores:upload?server=alpha&format=zip&fileName=data-folder.zip&template=minecraft-vanilla&namespace=games");
+    expect(FakeXHR.instances[0].headers["X-Gameplane-Server-UID"]).toBe("local/games/alpha");
+    expect(FakeXHR.instances[0].url).toBe(`/restores:upload?server=alpha&format=zip&fileName=data-folder.zip&template=${template}&namespace=games`);
+  });
+
+  it("keeps Next disabled for a plain archive until the target server confirms its own game", async () => {
+    renderTab();
+    const { u, dialog } = await openDialog();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const read = vi.fn(async () => {
+      await pending;
+      return HttpResponse.json(makeServer({ metadata: { name: "alpha", namespace: "games", uid: "local/games/alpha" } }));
+    });
+    server.use(http.get("/servers/alpha", read));
+    await pick(u, "data-folder.zip");
+    await u.click(screen.getByRole("checkbox", { name: /not a gameplane backup/i }));
+    const next = within(dialog).getByRole("button", { name: /^next$/i });
+    try {
+      await waitFor(() => expect(read).toHaveBeenCalled());
+      expect(within(dialog).getByLabelText("Game")).toHaveValue("");
+      expect(next).toBeDisabled();
+      expect(FakeXHR.instances).toHaveLength(0);
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(next).toBeEnabled());
+    expect(within(dialog).getByLabelText("Game")).toHaveValue("minecraft-vanilla");
   });
 
   it("uses the verified target template without listing a hidden catalog", async () => {

@@ -109,9 +109,6 @@ type dnsFixture struct {
 }
 
 var (
-	// dnsHelmMu serialises every helm upgrade of the DNS add-on (the layer
-	// itself and the provider managers of dns_providers_e2e_test.go).
-	dnsHelmMu       sync.Mutex
 	dnsLayerOnce    sync.Once
 	dnsLayerReady   bool
 	dnsLayerState   dnsLayer
@@ -492,10 +489,17 @@ func TestDNS_MinecraftJavaSRVJoin_Joined(t *testing.T) {
 // dnsRelease is the DNS add-on chart's fixed release name (spec 058).
 const dnsRelease = "gameplane-dns"
 
-// dnsLayerValues turns on the managers the shared fixture needs.
+// dnsLayerValues turns on the managers the shared fixture needs, and every
+// provider manager this run has an account for. They all come with the first
+// install, before any test starts restarting individual deployments: another
+// Helm upgrade can restart them all.
 func dnsLayerValues(clusterID string) string {
-	return "clusterID=" + clusterID +
+	values := "clusterID=" + clusterID +
 		",managers.rfc2136.enabled=true,managers.zone.enabled=true,managers.zone.serviceType=NodePort"
+	for _, provider := range configuredDNSProviders() {
+		values += ",managers." + provider + ".enabled=true"
+	}
+	return values
 }
 
 // upgradeDNSAddon installs the DNS add-on beside the bucket's panel, or
@@ -525,8 +529,6 @@ func ensureDNSLayer(t *testing.T) dnsLayer {
 func ensureDNSLayerWith(t *testing.T, install func(clusterID string)) dnsLayer {
 	t.Helper()
 	dnsLayerOnce.Do(func() {
-		dnsHelmMu.Lock()
-		defer dnsHelmMu.Unlock()
 		id := dnsRunClusterID()
 		install(id)
 		// The hub and the managers are new. The operator keeps running and

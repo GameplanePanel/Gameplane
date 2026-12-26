@@ -139,7 +139,7 @@ func PreviewNewServerMembership(ctx context.Context, q db.Reader, target Target,
 	if err := after.readTemplate(ctx, q); err != nil {
 		return nil, err
 	}
-	if err := after.readBlocks(ctx, q); err != nil {
+	if err := after.readBlocks(ctx, q, nil); err != nil {
 		return nil, err
 	}
 	return Preview(before, after, PreviewRequests(before, after), gates), nil
@@ -184,6 +184,7 @@ type policyChange struct {
 	role                *db.LiveServerRole
 	publication         *Publication
 	previewReactivation bool
+	batch               *policyBatch
 }
 
 // PreviewRole resolves all existing sources and their prerequisites with the
@@ -193,11 +194,13 @@ func PreviewRole(ctx context.Context, q db.Reader, userID int64, target Target, 
 }
 
 // LoadInventoryIn evaluates multiple UIDs for a single actor in one caller-
-// supplied repeatable-read transaction. Only the account and binding rows
-// are shared. Each target resolves its own role sources, template and Blocks.
+// supplied repeatable-read transaction. Fetch ordered inputs in bounded groups
+// but resolve each UID's roles, template, history and Blocks independently.
 func LoadInventoryIn(ctx context.Context, q db.Reader, userID int64, targets []Target) ([]Snapshot, error) {
 	items := make([]Snapshot, len(targets))
 	var actor *policyPrincipal
+	var batch *policyBatch
+	var end int
 	for i, target := range targets {
 		s := Snapshot{Target: target, UserID: userID, roles: map[string]bool{}}
 		if !s.validTarget() || userID <= 0 {
@@ -211,7 +214,18 @@ func LoadInventoryIn(ctx context.Context, q db.Reader, userID int64, targets []T
 			}
 			actor = &p
 		}
-		live, err := s.loadSources(ctx, q, *actor, policyChange{})
+		if i >= end && actor.user.ID == userID {
+			end = i + policyBatchLength(targets[i:])
+			batch = nil
+			if end-i > 1 {
+				var err error
+				batch, err = readPolicyBatch(ctx, q, userID, targets[i:end])
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		live, err := s.loadSources(ctx, q, *actor, policyChange{batch: batch})
 		if err != nil {
 			return nil, err
 		}
@@ -293,7 +307,7 @@ func (s Snapshot) loadSources(ctx context.Context, q db.Reader, actor policyPrin
 				s.fleet = append(s.fleet, fleetGrant{key: key, namespaced: grant.Scope.Namespace != "*", source: Source{Kind: "scoped-fleet", ID: key, Role: grant.Role, Scope: scopeID}})
 			}
 		}
-		if err := s.readRoles(ctx, q, Source{Kind: "inherited-role", ID: grant.Role, Scope: scopeID},
+		if err := s.readRoles(ctx, q, Source{Kind: "inherited-role", ID: grant.Role, Scope: scopeID}, change.batch,
 			`SELECT r.id,r.grants,r.template_identity FROM workload_role_inheritance i
 			JOIN server_access_roles r ON r.id=i.server_role_id WHERE r.target_server_uid='' AND i.role_name=? ORDER BY r.id`, grant.Role); err != nil {
 			return Snapshot{}, err
@@ -303,7 +317,7 @@ func (s Snapshot) loadSources(ctx context.Context, q db.Reader, actor policyPrin
 	if change.membership != nil {
 		err = s.proposedMembership(ctx, q, *change.membership)
 	} else if !change.provision {
-		err = s.readMembership(ctx, q)
+		err = s.readMembership(ctx, q, change.batch)
 	}
 	if err != nil {
 		return Snapshot{}, err
@@ -317,13 +331,15 @@ func (s Snapshot) loadSources(ctx context.Context, q db.Reader, actor policyPrin
 	}
 	if change.publication != nil && change.publication.Identity == target.Template {
 		err = s.applyPublication(ctx, q, *change.publication)
+	} else if change.batch != nil {
+		err = s.applyTemplateBatch(change.batch.templates[target.Template])
 	} else {
 		err = s.readTemplate(ctx, q)
 	}
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if err := s.readBlocks(ctx, q); err != nil {
+	if err := s.readBlocks(ctx, q, change.batch); err != nil {
 		return Snapshot{}, err
 	}
 	return s, nil
@@ -344,81 +360,10 @@ func (s *Snapshot) proposedMembership(ctx context.Context, q db.Reader, proposed
 		s.allows = append(s.allows, assignment{source, proposed.Grants})
 	}
 	for _, id := range proposed.RoleIDs {
-		if err := s.readRoles(ctx, q, source, "SELECT id,grants,template_identity FROM server_access_roles WHERE id=? AND "+db.ServerRoleOnTarget,
+		if err := s.readRoles(ctx, q, source, nil, "SELECT id,grants,template_identity FROM server_access_roles WHERE id=? AND "+db.ServerRoleOnTarget,
 			id, s.Target.RegistrationUID, s.Target.NamespaceUID, s.Target.UID); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func (s *Snapshot) readMembership(ctx context.Context, q db.Reader) error {
-	t := s.Target
-	args := []any{s.UserID, t.RegistrationUID, t.NamespaceUID, t.UID}
-	var raw string
-	err := q.QueryRowContext(ctx, `SELECT grants FROM server_access_memberships WHERE user_id=? AND
-		registration_uid=? AND namespace_uid=? AND server_uid=?`, args...).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read direct membership: %w", err)
-	}
-	grants, err := decodeGrants(raw)
-	if err != nil {
-		return err
-	}
-	source := Source{Kind: "direct-role", ID: strconv.FormatInt(s.UserID, 10), Scope: t.UID}
-	if len(grants) > 0 {
-		var count int
-		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM server_access_member_roles WHERE user_id=?
-			AND registration_uid=? AND namespace_uid=? AND server_uid=?`, args...).Scan(&count); err != nil {
-			return fmt.Errorf("check direct membership form: %w", err)
-		}
-		if count != 0 {
-			return errors.New("ambiguous direct membership")
-		}
-		source.Kind = "direct-grant"
-		s.allows = append(s.allows, assignment{source, grants})
-		return nil
-	}
-	return s.readRoles(ctx, q, source, `SELECT r.id,r.grants,r.template_identity
-		FROM server_access_member_roles m JOIN server_access_roles r ON r.id=m.role_id
-		WHERE m.user_id=? AND m.registration_uid=? AND m.namespace_uid=? AND m.server_uid=?
-		AND (r.target_server_uid='' OR (r.target_registration_uid=m.registration_uid AND r.target_namespace_uid=m.namespace_uid AND r.target_server_uid=m.server_uid))
-		ORDER BY r.id`, args...)
-}
-
-func (s *Snapshot) readRoles(ctx context.Context, q db.Reader, source Source, query string, args ...any) error {
-	rows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return fmt.Errorf("read live server roles: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id, raw, template string
-		if err := rows.Scan(&id, &raw, &template); err != nil {
-			return fmt.Errorf("scan server role: %w", err)
-		}
-		if template != "" && (template != s.Target.Template || !s.Target.TemplateRoles[id]) {
-			continue
-		}
-		// Existing references to retired roles remain live, even on future
-		// matching UIDs. Retirement is checked when making a new assignment.
-		s.roles[id] = true
-		entry := assignment{source: source}
-		entry.source.Role = id
-		if template == "" {
-			entry.grants, err = decodeGrants(raw)
-			if err != nil {
-				return err
-			}
-		}
-		// A published template role resolves only its approved local refs.
-		s.allows = append(s.allows, entry)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate server roles: %w", err)
 	}
 	return nil
 }
@@ -434,41 +379,4 @@ func decodeGrants(raw string) ([]sa.Grant, error) {
 		}
 	}
 	return grants, nil
-}
-
-func (s *Snapshot) readBlocks(ctx context.Context, q db.Reader) error {
-	t := s.Target
-	var userID any
-	if !s.prospective {
-		userID = s.UserID
-	}
-	rows, err := q.QueryContext(ctx, `SELECT id,COALESCE(subject_role,''),registration_uid,namespace_uid,server_uid,action,selectors
-		FROM access_blocks WHERE (subject_user=? OR subject_role IS NOT NULL) AND cluster=? AND namespace=?
-		AND (server_name='' OR server_name=?) ORDER BY id`, userID, t.Cluster, t.Namespace, t.Name)
-	if err != nil {
-		return fmt.Errorf("read server Blocks: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var b block
-		var reg, ns, uid, raw string
-		if err := rows.Scan(&b.id, &b.role, &reg, &ns, &uid, &b.action, &raw); err != nil {
-			return fmt.Errorf("scan Block: %w", err)
-		}
-		if b.role != "" && !s.roles[b.role] {
-			continue
-		}
-		if err := json.Unmarshal([]byte(raw), &b.selectors); err != nil {
-			return fmt.Errorf("decode Block selectors: %w", err)
-		}
-		if err := sa.ValidateGrant(sa.Grant{Action: b.action, Selectors: b.selectors}); err != nil {
-			return fmt.Errorf("validate Block: %w", err)
-		}
-		b.stale = reg != t.RegistrationUID || ns != t.NamespaceUID || uid != "" && uid != t.UID
-		s.blocks = append(s.blocks, b)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate Blocks: %w", err)
-	}
-	return nil
 }

@@ -3,6 +3,8 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -13,6 +15,44 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
+
+// onlyAgentHeartbeatChanged recognizes the agent's periodic status patch.
+// Require a newer observation and compare the entire remaining server,
+// including owner, labels, spec, lifecycle and capture status. Kubernetes
+// advances resourceVersion and updates managedFields on the status write.
+func onlyAgentHeartbeatChanged(reviewed, current *unstructured.Unstructured) bool {
+	if reviewed == nil || reviewed.GetDeletionTimestamp() != nil ||
+		!sameServerResult(current, reviewed.GetNamespace(), reviewed.GetName(), string(reviewed.GetUID())) ||
+		reviewed.GetResourceVersion() == "" || current.GetResourceVersion() == "" ||
+		reviewed.GetResourceVersion() == current.GetResourceVersion() {
+		return false
+	}
+	next, err := time.Parse(time.RFC3339, strAt(current, "status", "agent", "lastHeartbeat"))
+	if err != nil {
+		return false
+	}
+	previous, found, err := unstructured.NestedString(reviewed.Object, "status", "agent", "lastHeartbeat")
+	if err != nil {
+		return false
+	}
+	if found {
+		before, err := time.Parse(time.RFC3339, previous)
+		if err != nil || !next.After(before) {
+			return false
+		}
+	}
+	withoutHeartbeat := func(obj *unstructured.Unstructured) map[string]any {
+		view := obj.DeepCopy()
+		view.SetResourceVersion("")
+		view.SetManagedFields(nil)
+		unstructured.RemoveNestedField(view.Object, "status", "agent")
+		if status, ok := view.Object["status"].(map[string]any); ok && len(status) == 0 {
+			delete(view.Object, "status")
+		}
+		return view.Object
+	}
+	return reflect.DeepEqual(withoutHeartbeat(reviewed), withoutHeartbeat(current))
+}
 
 // Bind lifecycle reads and writes to the target that passed middleware.
 // A missing UID or resource version cannot support a conditional write.

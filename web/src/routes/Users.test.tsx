@@ -936,6 +936,109 @@ describe("delegated workload assignments",()=>{
     await user.click(await screen.findByRole("option",{name:/remote-1/i}));
     return user;
   }
+  async function selectScope(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(await screen.findByRole("button", {name: /Access scope/}));
+    await user.click(await screen.findByRole("option", {name}));
+  }
+  async function selectRole(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(await screen.findByRole("button", {name: "Assign role"}));
+    await user.click(screen.getByRole("button", {name: /Role name/}));
+    await user.click(await screen.findByRole("option", {name}));
+  }
+  it("offers assignment on an empty scope without a second per-namespace empty state", async () => {
+    mockScope();
+    const user = await openEditor();
+    await selectScope(user, "games");
+    expect(await screen.findByText("No role assignments in this scope.")).toBeVisible();
+    expect(screen.queryByText(/No per-namespace grants/i)).toBeNull();
+    expect(await screen.findByRole("button", {name: "Assign role"})).toBeEnabled();
+  });
+  it.each([
+    {name: "module-admin", permissions: ["modules:read", "modules:manage", "templates:read", "templates:write"]},
+    {name: "cluster-reader", permissions: ["cluster:read"]},
+  ])("assigns the existing $name role to all namespaces on the selected remote cluster", async ({name, permissions}) => {
+    const {role} = mockScope();
+    const scope = {cluster: "remote-1", namespace: "*", registrationUid: "registered"};
+    const grant = {...role, name, permissions, scope};
+    const preview = vi.fn(), save = vi.fn();
+    server.use(
+      http.get("/scope-roles", ({request}) => {
+        const query = new URL(request.url).searchParams;
+        return HttpResponse.json(query.get("cluster") === scope.cluster && query.get("namespace") === "*" ? [grant] : []);
+      }),
+      http.post("/users/2/bindings/preview", async ({request}) => {
+        preview(await request.json());
+        return HttpResponse.json({subjectId: 2, scope, add: grant, preview: "cluster-impact"});
+      }),
+      http.post("/users/2/bindings", async ({request}) => {
+        save(await request.json());
+        return HttpResponse.json({});
+      }),
+    );
+    const user = await openEditor();
+    await selectScope(user, "games");
+    await selectScope(user, "Whole cluster");
+    await selectRole(user, name);
+    await user.click(screen.getByRole("button", {name: "Preview impact"}));
+    const confirm = await screen.findByRole("button", {name: "Confirm change"});
+    const assignment = {cluster: "remote-1", namespace: "*", roleName: name, kind: "workload", operation: "assign"};
+    expect(preview).toHaveBeenCalledWith(assignment);
+    expect(screen.getByText(permissions.join(", "), {exact: false})).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+    await user.click(confirm);
+    await waitFor(() => expect(save).toHaveBeenCalledWith({...assignment, preview: "cluster-impact"}));
+    expect(rolesCreate).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+  it("revokes a remote whole-cluster workload grant while preserving primary and legacy wildcard panel roles", async () => {
+    const {role} = mockScope();
+    const scope = {cluster: "remote-1", namespace: "*", registrationUid: "registered"};
+    const grant = {...role, name: "cluster-reader", permissions: ["cluster:read"], scope};
+    const preview = vi.fn(), revoke = vi.fn();
+    server.use(
+      http.get("/scope-roles", () => HttpResponse.json([grant])),
+      http.get("/access/people/2", () => HttpResponse.json({
+        primary: {role: "operator", source: "manual"}, memberships: [],
+        bindings: [
+          // Even stale action flags cannot make a panel role a workload binding.
+          {kind: "legacy", roleName: "admin", ...scope, active: true, revocable: true},
+          {kind: "workload", roleName: grant.name, ...scope, active: true, revocable: true},
+        ],
+      })),
+      http.post("/users/2/bindings/preview", async ({request}) => {
+        preview(await request.json());
+        return HttpResponse.json({subjectId: 2, scope, priorScope: scope, remove: grant, preview: "revoke-workload"});
+      }),
+      http.delete("/users/2/bindings/:role/:namespace", ({params, request}) => {
+        revoke(params.role, params.namespace, Object.fromEntries(new URL(request.url).searchParams));
+        return new HttpResponse(null, {status: 204});
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", {name: "alice"}));
+    const row = within(await screen.findByRole("listitem", {name: "cluster-reader"}));
+    expect(row.getByText("remote-1 / Whole cluster")).toBeVisible();
+    const remove = await row.findByRole("button", {name: "Remove"});
+    expect(within(screen.getByRole("listitem", {name: "operator"})).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("listitem", {name: "admin"})).toBeNull();
+    expect(screen.getAllByRole("button", {name: "Remove"})).toHaveLength(1);
+    await user.click(remove);
+    await user.click(screen.getByRole("button", {name: "Preview impact"}));
+    const confirm = await screen.findByRole("button", {name: "Confirm change"});
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(preview).toHaveBeenCalledWith({
+      cluster: "remote-1", namespace: "*", roleName: "cluster-reader", kind: "workload", operation: "revoke",
+    });
+    expect(revoke).not.toHaveBeenCalled();
+    await user.click(confirm);
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("cluster-reader", "*", {
+      cluster: "remote-1", kind: "workload", preview: "revoke-workload",
+    }));
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(removeBinding).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
   it("offers only a readable remote namespace and drops the editor if the registry removes it",async()=>{
     mockScope();
     useMeMock.mockReturnValue({data:{...ME,role:"desk",permissionsByCluster:{
@@ -958,8 +1061,7 @@ describe("delegated workload assignments",()=>{
     server.use(http.post("/users/2/bindings/preview",async({request})=>{preview(await request.json());return HttpResponse.json({subjectId:2,scope,add:role,preview:"impact"});}),
       http.post("/users/2/bindings",async({request})=>{save(await request.json());return HttpResponse.json({});}));
     const user=await openEditor();
-    await user.click(await screen.findByRole("button",{name:/Access scope/}));
-    await user.click(await screen.findByRole("option",{name:"games"}));
+    await selectScope(user, "games");
     await user.click(await screen.findByRole("button",{name:"Assign role"}));
     expect(screen.getByRole("button",{name:"Preview impact"})).toBeDisabled();
     await user.click(screen.getByRole("button", {name: /Role name/}));
@@ -977,19 +1079,59 @@ describe("delegated workload assignments",()=>{
       http.post("/users/2/bindings/preview",()=>HttpResponse.json({subjectId:2,scope,priorScope:scope,remove:role,preview:"revocation"})),
       http.delete("/users/2/bindings/inventory/games",({request})=>{del(new URL(request.url).searchParams.get("cluster"));return new HttpResponse(null,{status:204});}));
     const user=await openEditor();
-    await user.click(await screen.findByRole("button",{name:"Remove"}));
+    const row = within(await screen.findByRole("listitem", {name: "alice"}));
+    expect(row.getByText("inventory")).toBeVisible();
+    expect(row.getByText("games")).toBeVisible();
+    expect(screen.queryByText("No role assignments in this scope.")).toBeNull();
+    await user.click(await row.findByRole("button", {name: "Remove"}));
     expect(del).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button",{name:"Preview impact"}));
     await user.click(await screen.findByRole("button",{name:"Confirm change"}));
     await waitFor(()=>expect(del).toHaveBeenCalledWith("remote-1"));
   });
+  it.each(["assign", "revoke"])("shows a failed %s after a successful preview and requires a fresh preview", async (operation) => {
+    const {scope, role} = mockScope();
+    const revoke = operation === "revoke";
+    const save = vi.fn();
+    const error = revoke ? "Removal denied" : "Assignment no longer allowed";
+    server.use(
+      http.get("/scope-bindings", () => HttpResponse.json(revoke ? [
+        {...scope, userId: 2, username: "alice", roleName: role.name, active: true, revocable: true},
+      ] : [])),
+      http.post("/users/2/bindings/preview", () => HttpResponse.json({
+        subjectId: 2, scope, preview: "approved-impact",
+        ...(revoke ? {priorScope: scope, remove: role} : {add: role}),
+      })),
+      http.delete("/users/2/bindings/inventory/games", ({request}) => {
+        save("DELETE", Object.fromEntries(new URL(request.url).searchParams));
+        return new HttpResponse(error, {status: 403});
+      }),
+      http.post("/users/2/bindings", async ({request}) => {
+        save("POST", await request.json());
+        return new HttpResponse(error, {status: 409});
+      }),
+    );
+    const user = await openEditor();
+    await selectScope(user, "games");
+    if (revoke) await user.click(await screen.findByRole("button", {name: "Remove"}));
+    else await selectRole(user, role.name);
+    await user.click(screen.getByRole("button", {name: "Preview impact"}));
+    const confirm = await screen.findByRole("button", {name: "Confirm change"});
+    expect(save).not.toHaveBeenCalled();
+    await user.click(confirm);
+    await waitFor(() => expect(screen.getAllByRole("alert").some(el => el.textContent?.includes(error))).toBe(true));
+    const verified = {kind: "workload", cluster: "remote-1", preview: "approved-impact"};
+    expect(save).toHaveBeenCalledTimes(1);
+    if (revoke) expect(save).toHaveBeenCalledWith("DELETE", verified);
+    else expect(save).toHaveBeenCalledWith("POST", {...verified, roleName: "inventory", namespace: "games", operation});
+    expect(screen.queryByRole("button", {name: "Confirm change"})).toBeNull();
+    expect(screen.getByRole("button", {name: "Preview impact"})).toBeEnabled();
+  });
   it("shows a stale preview failure without saving an assignment",async()=>{
     mockScope();const save=vi.fn();
     server.use(http.post("/users/2/bindings/preview",()=>new HttpResponse("Scope changed",{status:409})),http.post("/users/2/bindings",()=>{save();return HttpResponse.json({})}));
     const user=await openEditor();
-    await user.click(await screen.findByRole("button",{name:"Assign role"}));
-    await user.click(screen.getByRole("button", {name: /Role name/}));
-    await user.click(await screen.findByRole("option", {name: "inventory"}));
+    await selectRole(user, "inventory");
     await user.click(screen.getByRole("button",{name:"Preview impact"}));
     await waitFor(()=>expect(screen.getAllByRole("alert").some(e=>e.textContent?.includes("Scope changed"))).toBe(true));
     expect(save).not.toHaveBeenCalled();
