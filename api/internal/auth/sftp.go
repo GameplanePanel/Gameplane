@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
@@ -137,22 +138,28 @@ func (s *SessionStore) AddSFTPKey(ctx context.Context, userID int64, name, publi
 	return s.InsertSFTPKey(ctx, userID, name, parsed.Normalized, parsed.Fingerprint)
 }
 
-// GenerateAndStoreSFTPPassword generates a password of the given length, hashes it with HashPassword,
-// replaces the user's row (SetSFTPPassword, which revokes old password sessions) and returns the
-// clear text exactly once.
+// GenerateAndStoreSFTPPassword is for callers that need only the one-time value.
 func (s *SessionStore) GenerateAndStoreSFTPPassword(ctx context.Context, userID int64, length int) (string, error) {
+	pw, _, err := s.IssueSFTPPassword(ctx, userID, length)
+	return pw, err
+}
+
+// IssueSFTPPassword returns the one-time value and the creation time written
+// with its hash. A separate read could pick up a concurrent replacement.
+func (s *SessionStore) IssueSFTPPassword(ctx context.Context, userID int64, length int) (string, time.Time, error) {
 	pw, err := GenerateSFTPPassword(length)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	hash, err := HashPassword(ctx, pw)
 	if err != nil {
-		return "", fmt.Errorf("sftp password: hash: %w", err)
+		return "", time.Time{}, fmt.Errorf("sftp password: hash: %w", err)
 	}
-	if err := s.SetSFTPPassword(ctx, userID, hash, length); err != nil {
-		return "", err
+	createdAt := time.Now().UTC()
+	if err := s.setSFTPPassword(ctx, userID, hash, length, createdAt); err != nil {
+		return "", time.Time{}, err
 	}
-	return pw, nil
+	return pw, createdAt, nil
 }
 
 // VerifySFTPPassword checks pw for username. It ALWAYS spends an argon2 verify (VerifyDummy when the
