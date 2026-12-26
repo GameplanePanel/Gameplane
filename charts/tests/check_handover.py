@@ -9,6 +9,8 @@ by the end-to-end upgrade tests.
 """
 import re
 
+from check_argocd import objects as argocd_objects
+from check_argocd import render as argocd_render
 from check_gateway import CHART, render
 
 ADDONS = {
@@ -85,7 +87,8 @@ def check_list():
 
 def check_hook():
     # Without a cluster nothing exists, so neither an install nor an upgrade
-    # renders the step: Argo CD and `helm template` users get no stray Job.
+    # renders the step: `helm template` users get no stray Job. Argo CD's
+    # profile has its own, see check_argocd_hook.
     for upgrade in (False, True):
         names = [obj["metadata"]["name"] for obj in render(upgrade=upgrade)]
         assert not [name for name in names if "handover" in name], names
@@ -98,10 +101,36 @@ def check_hook():
     assert '"annotate" "--overwrite"' in text, "the step only annotates"
 
 
+def check_argocd_hook():
+    """Argo CD prunes what leaves the chart, so its profile marks the objects before each sync."""
+    listed = [line.split() for line in (CHART / "files" / "handover.list").read_text(encoding="utf-8").splitlines()
+              if line.strip() and not line.startswith("#")]
+    hooks = [obj for obj in argocd_objects(argocd_render()) if obj["metadata"]["name"].endswith("-handover")]
+    assert {obj["kind"] for obj in hooks} == {
+        "ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "Job"}, hooks
+    for obj in hooks:
+        annotations = obj["metadata"]["annotations"]
+        assert annotations["argocd.argoproj.io/hook"] == "PreSync", obj["metadata"]
+        assert "HookSucceeded" in annotations["argocd.argoproj.io/hook-delete-policy"], obj["metadata"]
+        for rule in obj.get("rules") or []:
+            assert rule["resourceNames"] and set(rule["verbs"]) == {"get", "list", "patch"}, rule
+    job = next(obj for obj in hooks if obj["kind"] == "Job")
+    containers = job["spec"]["template"]["spec"]["containers"]
+    assert len(containers) == len(listed), "one container per listed object"
+    for container, (kind, _, addon) in zip(containers, listed):
+        args = container["args"]
+        assert args[0] == "annotate" and kind.lower() in args[3], args
+        assert [arg for arg in args if arg.startswith("--field-selector=metadata.name=")], args
+        # What the add-on already owns keeps the mark of the add-on's Application.
+        assert f"--selector=app.kubernetes.io/instance notin ({addon})" in args, args
+        assert args[-2:] == ["argocd.argoproj.io/sync-options=Prune=false", "argocd.argoproj.io/tracking-id-"], args
+
+
 def main():
     check_refusal()
     check_list()
     check_hook()
+    check_argocd_hook()
     print("handover checks passed")
 
 
