@@ -106,7 +106,7 @@ assert hk is not None and hk['metadata']['annotations']['helm.sh/resource-policy
 tok=find(local,'Secret','gameplane-sftp-service-token')
 assert tok is not None and tok['metadata']['annotations']['helm.sh/resource-policy']=='keep', tok
 env=env_of(local)
-assert env['GAMEPLANE_SFTP_API_URL']=='http://gameplane-api.gameplane-system.svc', env
+assert env['GAMEPLANE_SFTP_API_URL']=='https://gameplane-api.gameplane-system.svc:8443', env
 assert env['GAMEPLANE_SFTP_SERVICE_TOKEN_FILE']=='/etc/gameplane/sftp-token/token', env
 # GitOps can supply both Secrets. Local mode must never enroll a remote token.
 existing=docs('local-existing.yaml')
@@ -187,10 +187,11 @@ for rendered, name in [(off,None), (local,'gameplane-sftp-host-key'), (hostkey,'
     op_pod=find(rendered,'Deployment','gameplane-operator')['spec']['template']['spec']
     assert record_mount(op_pod), op_pod['volumes']
     assert not [v for v in op_pod['volumes'] if 'sftp' in (v.get('secret') or {}).get('secretName','')], op_pod['volumes']
-# 7. Transport and metrics hardening: only local mode may use plain HTTP to the API (pod network),
+# 7. Transport and metrics hardening: no mode may use plain HTTP to the API, the local one uses mTLS,
 #    /metrics is off unless a ServiceMonitor scrapes it, and the public Service never carries it.
 env=env_of(local)
-assert env['GAMEPLANE_SFTP_ALLOW_INSECURE_API']=='true', env
+assert 'GAMEPLANE_SFTP_ALLOW_INSECURE_API' not in env, 'local mode must not allow plain HTTP'
+assert env['GAMEPLANE_SFTP_PKI_DIR']=='/etc/gameplane/pki', env
 assert env['GAMEPLANE_SFTP_METRICS_ADDR']=='', env
 assert env['GAMEPLANE_SFTP_MAX_PREAUTH_PER_IP']=='8', env
 dep=find(local,'Deployment','gameplane-sftp')

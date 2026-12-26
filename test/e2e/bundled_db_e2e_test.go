@@ -5,12 +5,10 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -127,7 +125,7 @@ func bundledDBServiceClient(t *testing.T, admin *APIClient) *APIClient {
 	svc, err := api.Services(bundledDBNamespace).Create(t.Context(), &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Selector: map[string]string{"app.kubernetes.io/name": "gameplane-api"},
-			Ports: []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromString("http")}}},
+			Ports: []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromString("ingress")}}},
 	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatalf("create NodePort Service: %v", err)
@@ -143,7 +141,7 @@ func bundledDBServiceClient(t *testing.T, admin *APIClient) *APIClient {
 		if addr.Type != corev1.NodeInternalIP {
 			continue
 		}
-		base := &url.URL{Scheme: "http", Host: net.JoinHostPort(addr.Address, strconv.Itoa(int(svc.Spec.Ports[0].NodePort)))}
+		base := envInstance.apiNodeURL(t, bundledDBNamespace, addr.Address, svc.Spec.Ports[0].NodePort)
 		source, err := url.Parse(admin.BaseURL)
 		if err != nil {
 			t.Fatal(err)

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -411,7 +410,7 @@ func haServiceClient(t *testing.T, nodeName string, admin *APIClient) *APIClient
 	svc, err := api.Services(haNamespace).Create(t.Context(), &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: "ha-drill"},
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Selector: map[string]string{"app.kubernetes.io/name": "gameplane-api"},
-			Ports: []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromString("http")}}},
+			Ports: []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromString("ingress")}}},
 	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -422,7 +421,7 @@ func haServiceClient(t *testing.T, nodeName string, admin *APIClient) *APIClient
 	}
 	for _, addr := range node.Status.Addresses {
 		if addr.Type == corev1.NodeInternalIP {
-			base := &url.URL{Scheme: "http", Host: net.JoinHostPort(addr.Address, strconv.Itoa(int(svc.Spec.Ports[0].NodePort)))}
+			base := envInstance.apiNodeURL(t, haNamespace, addr.Address, svc.Spec.Ports[0].NodePort)
 			u, _ := url.Parse(admin.BaseURL)
 			cli := &http.Client{Jar: newInsecureCookieJar(), Timeout: 3 * time.Second}
 			cli.Jar.SetCookies(base, admin.HTTP.Jar.Cookies(u))

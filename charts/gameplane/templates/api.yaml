@@ -644,9 +644,6 @@ spec:
             # The token the audit syslog bridge add-on generated.
             - { name: addon-audit-bridge-token, mountPath: /etc/gameplane/addon-secrets/audit-syslog-bridge, readOnly: true }
       volumes:
-        # The API's own certificate. The Pod waits until the issuer has made it.
-        - name: pki
-          secret: { secretName: gameplane-pki-api }
         {{- if $db.bundled }}
         # Only ca.crt: the same Secret holds the CA's private key. No subPath,
         # so the kubelet updates the file when CloudNativePG renews the CA.
@@ -687,6 +684,9 @@ spec:
         - name: agent-client
           secret: { secretName: {{ .Values.api.agentMTLS.clientCertRef.name }}, optional: true }
         {{- end }}
+        # The API's own certificate. The Pod waits until the issuer has made it.
+        - name: pki
+          secret: { secretName: gameplane-pki-api }
         {{- with (.Values.api.trustedCA | default dict).configMapName }}
         - name: trusted-ca
           configMap: { name: {{ . | quote }} }

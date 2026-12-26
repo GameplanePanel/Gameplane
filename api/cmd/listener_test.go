@@ -188,7 +188,7 @@ func TestAPIDoesNotStartWithoutItsCertificate(t *testing.T) {
 
 func TestPartTransportNeverSendsInClearText(t *testing.T) {
 	transport := partTransport(partDir(t, newTestCA(t), pki.RoleAPI), pki.RoleAuditBridge)
-	if _, err := ask(t, transport, "http://127.0.0.1:1/", ""); err == nil || !strings.Contains(err.Error(), "https") {
+	if _, err := ask(t, transport, "http://192.0.2.1:1/", ""); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("a plain address was not refused: %v", err)
 	}
 }

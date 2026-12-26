@@ -452,7 +452,7 @@ func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort 
 				return local, stop, nil
 			}
 			if streak >= 2 {
-				relay, err := tlsRelay(ctx, local, tlsConfig, exited)
+				relay, err := tlsRelay(ctx, fmt.Sprintf("127.0.0.1:%d", local), tlsConfig, exited)
 				if err != nil {
 					stop()
 					return 0, nil, err
