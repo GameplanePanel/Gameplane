@@ -23,6 +23,7 @@ kind: Namespace
 metadata:
   name: {{ $d.namespace }}
   labels:
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/enforce-version: {{ $install.podSecurityVersion | default "v1.34" | quote }}
 ---
