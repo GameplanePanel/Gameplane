@@ -193,9 +193,10 @@ const (
 
 // State compares the version in a record with the reader's own version.
 // Add-on charts carry the Gameplane version, so anything but an equal version
-// means one of the two has not been upgraded yet. A version that cannot be
-// parsed on either side gives StateUnreadable, except that two equal strings
-// are always StateOK (a development build compared with itself).
+// means one of the two has not been upgraded yet. A record version that cannot
+// be parsed gives StateUnreadable, unless both strings are equal. A reader
+// without a release version (a development build, "dev" or "edge") cannot
+// compare: it takes every readable record as StateOK, so its add-ons work.
 func State(recordVersion, ownVersion string) VersionState {
 	recordVersion = strings.TrimPrefix(strings.TrimSpace(recordVersion), "v")
 	ownVersion = strings.TrimPrefix(strings.TrimSpace(ownVersion), "v")
@@ -208,7 +209,7 @@ func State(recordVersion, ownVersion string) VersionState {
 	}
 	own, ok := parseVersion(ownVersion)
 	if !ok {
-		return StateUnreadable
+		return StateOK
 	}
 	switch c := rec.compare(own); {
 	case c < 0:
