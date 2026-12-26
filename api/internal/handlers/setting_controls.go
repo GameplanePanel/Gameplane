@@ -9,13 +9,14 @@ import (
 )
 
 type settingControl struct {
-	Kind           string         `json:"kind"`
-	Label          string         `json:"label,omitempty"`
-	Choices        []string       `json:"choices,omitempty"`
-	Editable       bool           `json:"editable"`
-	ContentControl string         `json:"contentControl,omitempty"`
-	RemovalOnly    bool           `json:"removalOnly,omitempty"`
-	VersionChoices map[string]any `json:"versionChoices,omitempty"`
+	Kind                    string         `json:"kind"`
+	Label                   string         `json:"label,omitempty"`
+	Choices                 []string       `json:"choices,omitempty"`
+	Editable                bool           `json:"editable"`
+	ContentControl          string         `json:"contentControl,omitempty"`
+	RemovalOnly             bool           `json:"removalOnly,omitempty"`
+	VersionChoices          map[string]any `json:"versionChoices,omitempty"`
+	DesiredTemplateRevision string         `json:"desiredTemplateRevision,omitempty"`
 }
 
 // describeSetting exposes editor metadata only after the precise field view
@@ -43,11 +44,11 @@ func describeSetting(r *http.Request, b access.Binding, section, field string, s
 		}
 	default:
 		switch field {
-		case "portOverrides", "sourceRanges", "dns.publicMappings", "tunnel.frp.remotePorts", "tunnel.tailscale.tags", "idle.wakeWindows", "nodeSelector", "affinity", "tolerations":
+		case "templateRollout", "portOverrides", "sourceRanges", "dns.publicMappings", "tunnel.frp.remotePorts", "tunnel.tailscale.tags", "idle.wakeWindows", "nodeSelector", "affinity", "tolerations":
 			c.Kind = "json"
 		case "tunnel.enabled", "dns.publish", "suspend", "idle.enabled", "idle.wakeOnConnect":
 			c.Kind = "boolean"
-		case "tunnel.frp.serverPort", "stopGracePeriodSeconds", "idle.afterMinutes":
+		case "tunnel.frp.serverPort", "stopGracePeriodSeconds", "terminationGracePeriodSeconds", "idle.afterMinutes":
 			c.Kind = "integer"
 		case "expose":
 			c.Choices = []string{"ClusterIP", "NodePort", "LoadBalancer", "Hostport"}
@@ -77,7 +78,23 @@ func describeSetting(r *http.Request, b access.Binding, section, field string, s
 			}
 		}
 	}
-	if section == "version" && !contentSelectionSafe(b, sa.PackAlias|sa.IDAlias) {
+	if section == "version" {
+		switch field {
+		case "version":
+			c.VersionChoices = b.Server.VersionChoices()
+			if len(c.VersionChoices) == 0 {
+				return c
+			}
+		case "templateRollout":
+			if desired := strAt(b.Server.Object, "status", "templateRevision", "desired"); templateRevisionDigest.MatchString(desired) {
+				c.DesiredTemplateRevision = desired
+			}
+		}
+		if !contentSelectionSafe(b, sa.PackAlias|sa.IDAlias) {
+			return c
+		}
+	}
+	if section == "networking" && tunnelRecipientField(field) && !tunnelRecipientEditable(b.Server.Object) {
 		return c
 	}
 	gates := b.Server.Gates(r.Context())

@@ -160,7 +160,7 @@ func (s Snapshot) transferable(grants []sa.Grant, discardStale bool) bool {
 			return false
 		}
 		for _, b := range s.blocks {
-			if (b.role == "" || s.roles[b.role]) && grantsOverlap(sa.Grant{Action: b.action, Selectors: b.selectors}, g) {
+			if (b.role == "" || s.blockRole(b.role)) && grantsOverlap(sa.Grant{Action: b.action, Selectors: b.selectors}, g) {
 				return false
 			}
 		}
@@ -207,7 +207,7 @@ func PreviewRequests(before, after Snapshot) []Request {
 						// A more specific Block can leave the root permitted
 						// while denying a child covered by this same grant.
 						for _, b := range s.blocks {
-							if b.action != g.Action || (b.role != "" && !s.roles[b.role]) {
+							if b.action != g.Action || (b.role != "" && !s.blockRole(b.role)) {
 								continue
 							}
 							for _, child := range b.selectors {

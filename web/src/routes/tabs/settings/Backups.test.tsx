@@ -53,6 +53,24 @@ describe("BackupsSection", () => {
     renderWithQuery(<BackupsSection draft={baseDraft} onChange={() => {}} />);
     expect(await screen.findByRole("link", { name: "Manage destinations" })).toHaveAttribute("href", "/clusters/east?tab=configuration&ns=games");
   });
+  it("keeps the management link after loading the scheduled backup's existing destination", async () => {
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({
+        permissionsByCluster: { east: { games: ["destinations:read", "destinations:manage"] } },
+      }))),
+    );
+    const draft = makeServer({
+      metadata: { namespace: target.namespace, uid: target.uid },
+      spec: { backupPolicy: { schedule: "0 0 * * *", repoRef: { name: "backup-repo", key: "repo" } } },
+    });
+    renderWithQuery(<BackupsSection draft={draft} onChange={() => {}} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "backup-repo" })).toBeEnabled());
+    expect(screen.getByRole("switch", { name: /Enable scheduled backups/i })).toBeChecked();
+    expect(screen.queryByText("Configure a backup destination first.")).toBeNull();
+    expect(await screen.findByRole("link", { name: "Manage destinations" })).toHaveAttribute(
+      "href", "/clusters/east?tab=configuration&ns=games",
+    );
+  });
   it("omits the management link when access belongs only to a different cluster", async () => {
     server.use(
       http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: { west: { "*": ["*"] } } }))),

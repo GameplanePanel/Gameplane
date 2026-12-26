@@ -21,6 +21,7 @@ import (
 	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -395,6 +396,118 @@ func TestServerIdentity_DeleteConflictPreservesServer(t *testing.T) {
 	}
 	if _, err := k.GetServer(t.Context(), scope.DefaultNamespace, "alpha"); err != nil {
 		t.Fatalf("conflicting server was deleted: %v", err)
+	}
+}
+
+func TestServerIdentity_DeleteRetriesOneVerifiedHeartbeat(t *testing.T) {
+	for _, change := range []string{
+		"heartbeat", "contention", "version-pinned", "if-match", "replacement", "owner", "labels",
+		"spec", "active-capture", "stale-heartbeat", "session", "registration", "forbidden",
+	} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			const ns = scope.DefaultNamespace
+			gs := newShareTestServer("arena", ownerOnlyTestOwnerID)
+			if err := unstructured.SetNestedField(gs.Object, "2026-12-25T12:00:00Z", "status", "agent", "lastHeartbeat"); err != nil {
+				t.Fatal(err)
+			}
+			k := shareTestClient(gs)
+			reg := clusterTestRegistry(shareTestClient(gs.DeepCopy()))
+			reg.Set("remote", k)
+			rt := fleetTestRuntime(t, reg)
+			actor := serverOwnerUser()
+			router := fleetTestRoutes(t, rt, actor)
+			token, _, err := rt.Store.CreateShareLinkForServer(ctx, "remote", ns, "arena", string(gs.GetUID()), actor.ID, false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+			gvr := kube.GVRs["servers"]
+			deletes := 0
+			dyn.PrependReactor("delete", "gameservers", func(a ktesting.Action) (bool, runtime.Object, error) {
+				deletes++
+				p := a.(ktesting.DeleteAction).GetDeleteOptions().Preconditions
+				if p == nil || p.UID == nil || *p.UID != gs.GetUID() || p.ResourceVersion == nil || *p.ResourceVersion != strconv.Itoa(deletes) {
+					t.Fatalf("attempt %d lost reviewed UID or version: %+v", deletes, p)
+				}
+				if _, err := rt.Store.LookupShareLink(ctx, token); err != nil {
+					t.Fatalf("share revoked before deletion committed: %v", err)
+				}
+				if deletes == 2 && change == "heartbeat" {
+					return false, nil, nil
+				}
+				live := gs.DeepCopy()
+				live.SetResourceVersion(strconv.Itoa(deletes + 1))
+				live.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "gameplane-agent", Subresource: "status"}})
+				stamp := "2026-12-25T12:00:20Z"
+				switch change {
+				case "replacement":
+					live.SetUID("replacement")
+				case "owner":
+					live.SetAnnotations(map[string]string{ownerIDAnnotation: "99"})
+				case "labels":
+					live.SetLabels(map[string]string{"scope": "changed"})
+				case "spec":
+					if err := unstructured.SetNestedField(live.Object, true, "spec", "suspend"); err != nil {
+						t.Fatal(err)
+					}
+				case "active-capture":
+					if err := unstructured.SetNestedField(live.Object, "another", "status", "capture", "activeCapture"); err != nil {
+						t.Fatal(err)
+					}
+				case "stale-heartbeat":
+					stamp = "2026-12-25T11:59:40Z"
+				case "session":
+					if _, err := rt.Store.DB.ExecContext(ctx, "UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", actor.ID); err != nil {
+						t.Fatal(err)
+					}
+				case "registration":
+					reg.Remove("remote")
+				case "forbidden":
+					return true, nil, apierrors.NewForbidden(gvr.GroupResource(), "arena", errors.New("access lost"))
+				}
+				if err := unstructured.SetNestedField(live.Object, stamp, "status", "agent", "lastHeartbeat"); err != nil {
+					t.Fatal(err)
+				}
+				if err := dyn.Tracker().Update(gvr, live, ns); err != nil {
+					t.Fatal(err)
+				}
+				return true, nil, apierrors.NewConflict(gvr.GroupResource(), "arena", errors.New("status updated during delete"))
+			})
+			path := "/servers/arena?cluster=remote&namespace=" + ns
+			if change == "version-pinned" {
+				path += "&expectedResourceVersion=1"
+			}
+			selected := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				req.Header.Set("X-Gameplane-Server-UID", string(gs.GetUID()))
+				if change == "if-match" {
+					req.Header.Set("If-Match", strconv.Quote(gs.GetResourceVersion()))
+				}
+				router.ServeHTTP(w, req)
+			})
+			rr := doWithUser(t, selected, http.MethodDelete, path, nil, actor)
+			want, attempts := http.StatusConflict, 1
+			switch change {
+			case "heartbeat":
+				want, attempts = http.StatusNoContent, 2
+			case "contention":
+				attempts = 2
+			case "forbidden":
+				want = http.StatusForbidden
+			}
+			if rr.Code != want || deletes != attempts {
+				t.Fatalf("status=%d deletes=%d, want %d/%d: %s", rr.Code, deletes, want, attempts, rr.Body)
+			}
+			_, serverErr := k.GetServer(ctx, ns, "arena")
+			_, shareErr := rt.Store.LookupShareLink(ctx, token)
+			if want == http.StatusNoContent {
+				if !apierrors.IsNotFound(serverErr) || !errors.Is(shareErr, db.ErrShareLinkInvalid) {
+					t.Fatalf("committed delete left server or share: %v, %v", serverErr, shareErr)
+				}
+			} else if serverErr != nil || shareErr != nil {
+				t.Fatalf("unsuccessful deletion affected server or share: %v, %v", serverErr, shareErr)
+			}
+		})
 	}
 }
 

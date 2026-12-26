@@ -84,18 +84,19 @@ type fleetGrant struct {
 
 // Snapshot contains only grants that match this caller and target.
 type Snapshot struct {
-	Target       Target
-	UserID       int64
-	PrimaryAdmin bool
-	enabled      bool
-	prospective  bool
-	provision    bool
-	allows       []assignment
-	roles        map[string]bool
-	fleet        []fleetGrant
-	blocks       []block
-	Mismatches   []Suspension
-	approved     map[string]approved
+	Target          Target
+	UserID          int64
+	PrimaryAdmin    bool
+	enabled         bool
+	prospective     bool
+	provision       bool
+	allows          []assignment
+	roles           map[string]bool
+	unverifiedRoles map[string]bool
+	fleet           []fleetGrant
+	blocks          []block
+	Mismatches      []Suspension
+	approved        map[string]approved
 }
 
 func (s Snapshot) validTarget() bool {
@@ -108,6 +109,13 @@ func (s Snapshot) validTarget() bool {
 // HasServerRole checks both direct and inherited assignments against the live target.
 func (s Snapshot) HasServerRole(id string) bool {
 	return s.enabled && s.roles[id]
+}
+
+// A missing template or origin proof disables role grants. It cannot
+// establish that a role assigned to this UID or its scope no longer
+// matches for a Block. A verified different template is conclusive.
+func (s Snapshot) blockRole(id string) bool {
+	return s.roles[id] || s.unverifiedRoles[id]
 }
 
 // The status vocabulary is identical for enforcement and preview.
@@ -296,7 +304,7 @@ func ownerMembership(id string) bool {
 func (s Snapshot) blockSources(r Request) []Source {
 	var out []Source
 	for _, b := range s.blocks {
-		if b.action != r.Action || (b.role != "" && !s.roles[b.role]) {
+		if b.action != r.Action || (b.role != "" && !s.blockRole(b.role)) {
 			continue
 		}
 		if !blockMatches(b, r) {

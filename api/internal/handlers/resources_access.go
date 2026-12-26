@@ -42,6 +42,26 @@ func sameServerResult(obj *unstructured.Unstructured, ns, name, uid string) bool
 		obj.GetNamespace() == ns && obj.GetDeletionTimestamp() == nil
 }
 
+// A caller's version precondition must never be advanced on its behalf.
+// Only a plain server DELETE with placement selectors can be reconsidered,
+// after reloading both the original caller's authority and the target.
+func serverAfterDeleteConflict(r *http.Request, reg *kube.Registry, k *kube.Client, prior access.Binding, reviewed *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
+	if r.ContentLength != 0 || len(r.Header.Values("If-Match")) != 0 || len(r.Header.Values("If-Unmodified-Since")) != 0 {
+		return nil, false
+	}
+	for key := range r.URL.Query() {
+		if key != "cluster" && key != "namespace" {
+			return nil, false
+		}
+	}
+	live, ok := currentResourceServer(r, reg, k, prior)
+	if !ok || !live.Snapshot.OwnerAuthority(live.Server.Gates(r.Context())) ||
+		!onlyAgentHeartbeatChanged(reviewed, live.Server.Object) {
+		return nil, false
+	}
+	return live.Server.Object, true
+}
+
 // Both provisioning and cloning create a new owner and server identity.
 // Authorizing the proposal does not authorize reading the result.
 func (p *createScope) commitServer(w http.ResponseWriter, r *http.Request, auditor *audit.Auditor, obj *unstructured.Unstructured, status int) {

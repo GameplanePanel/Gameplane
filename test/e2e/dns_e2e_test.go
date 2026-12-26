@@ -108,9 +108,6 @@ type dnsFixture struct {
 }
 
 var (
-	// dnsHelmMu serialises every helm upgrade of the DNS layer (the layer
-	// itself and the provider managers of dns_providers_e2e_test.go).
-	dnsHelmMu       sync.Mutex
 	dnsLayerOnce    sync.Once
 	dnsLayerReady   bool
 	dnsLayerState   dnsLayer
@@ -494,16 +491,20 @@ func TestDNS_MinecraftJavaSRVJoin_Joined(t *testing.T) {
 func ensureDNSLayer(t *testing.T) dnsLayer {
 	t.Helper()
 	dnsLayerOnce.Do(func() {
-		dnsHelmMu.Lock()
-		defer dnsHelmMu.Unlock()
 		id := dnsRunClusterID()
-		helmUpgradeReuse(t.Context(), t,
+		sets := []string{
 			"dns.enabled=true",
-			"dns.clusterID="+id,
+			"dns.clusterID=" + id,
 			"dns.managers.rfc2136.enabled=true",
 			"dns.managers.zone.enabled=true",
 			"dns.managers.zone.serviceType=NodePort",
-		)
+		}
+		// Install every configured manager before any test starts restarting
+		// individual deployments. Another Helm upgrade can restart them all.
+		for _, provider := range configuredDNSProviders() {
+			sets = append(sets, "dns.managers."+provider+".enabled=true")
+		}
+		helmUpgradeReuse(t.Context(), t, sets...)
 		// The operator restarts with --dns-enabled; the hub and the managers are new.
 		for _, d := range []string{"gameplane-operator", dnsHubDeploy, dnsRFCDeploy, dnsZoneDeploy} {
 			dnsRollout(t, d)

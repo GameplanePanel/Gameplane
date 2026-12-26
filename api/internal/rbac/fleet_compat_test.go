@@ -137,12 +137,8 @@ func TestFleetCompatibilityDispatch(t *testing.T) {
 	h := sessions.MCPTokenGuard(sessions.SFTPSessionGuard(MiddlewareWithFiles(fetch, NewFileAccess(fetch, fetch))(sentinel)))
 	viewer := userForRole(t, store, RoleViewer)
 	operator := userForRole(t, store, RoleOperator)
-	result, err := store.DB.ExecContext(t.Context(), `INSERT INTO users(username, role) VALUES (?, ?)`, "compat-admin", RoleAdmin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminID, err := result.LastInsertId()
-	if err != nil {
+	var adminID int64
+	if err := store.DB.QueryRowContext(t.Context(), `INSERT INTO users(username, role) VALUES (?, ?) RETURNING id`, "compat-admin", RoleAdmin).Scan(&adminID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetClusterRoleBinding(t.Context(), nil, adminID, scope.DefaultCluster, RoleAdmin); err != nil {

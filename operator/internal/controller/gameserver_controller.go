@@ -56,6 +56,9 @@ const lifecycleConflictRetry = time.Second
 type GameServerReconciler struct {
 	client.Client
 	APIReader client.Reader
+	// captureIndex is the manager cache with the pending capture owner index.
+	// Standalone reconcilers without an index always use live discovery.
+	captureIndex client.Reader
 	// WakeStartLimit caps simultaneous idle cold starts across managed namespaces.
 	WakeStartLimit     int
 	WakeStartNamespace string
@@ -828,6 +831,10 @@ const gameServerWorkers = 8
 
 // SetupWithManager configures the controller manager to watch GameServer and its owned resources.
 func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &gameplanev1alpha1.NetworkCapture{}, captureStopOwnerIndex, captureStopOwner); err != nil {
+		return fmt.Errorf("index capture stop candidates: %w", err)
+	}
+	r.captureIndex = mgr.GetCache()
 	b := ctrl.NewControllerManagedBy(mgr).
 		WithOptions(controller.Options{MaxConcurrentReconciles: gameServerWorkers}).
 		For(&gameplanev1alpha1.GameServer{}).
@@ -2825,18 +2832,27 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 // the annotation, so replaying an already-stopped capture on every
 // reconcile can't keep bumping it and churning the status patch forever.
 func (r *GameServerReconciler) stopActiveCaptures(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
-	var captures gameplanev1alpha1.NetworkCaptureList
-	if err := r.wipeReader().List(ctx, &captures, client.InNamespace(gs.Namespace)); err != nil {
+	captures, err := r.captureStopCandidates(ctx, gs)
+	if err != nil {
 		return fmt.Errorf("list network captures for %s: %w", gs.Name, err)
 	}
 
 	now := metav1.Now()
-	for i := range captures.Items {
-		nc := &captures.Items[i]
-		if nc.Spec.ServerRef.Name != gs.Name || isTerminalCapturePhase(nc.Status.Phase) || !captureOwnerMatches(nc, gs) {
+	for i := range captures {
+		nc := &captures[i]
+		if isTerminalCapturePhase(nc.Status.Phase) || !captureOwnerMatches(nc, gs) {
 			continue
 		}
 		if _, requested := nc.Annotations[stopRequestedAnnotation]; !requested {
+			// A stale disabled observation must not stop a newly enabled
+			// server's capture, even if the server name and UID still match.
+			var live gameplanev1alpha1.GameServer
+			if err := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(gs), &live); err != nil {
+				return fmt.Errorf("verify disabled capture on %s: %w", gs.Name, err)
+			}
+			if live.UID != gs.UID || live.Generation != gs.Generation || live.Spec.Capture != nil && live.Spec.Capture.Enabled {
+				return captureChanged(nc)
+			}
 			base := nc.DeepCopy()
 			if nc.Annotations == nil {
 				nc.Annotations = map[string]string{}

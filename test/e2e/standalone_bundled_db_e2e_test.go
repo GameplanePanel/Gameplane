@@ -3,10 +3,13 @@
 package e2e
 
 import (
+	"bytes"
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,8 +60,8 @@ func TestStandaloneBundledDB_Lifecycle(t *testing.T) {
 	defer admin.Close()
 	p.waitHealthy(admin)
 
-	p.rotateKey("panel-rotated.key")
 	admin.Close()
+	p.rotateKey("panel-rotated.key")
 	admin = p.login()
 	defer admin.Close()
 	// The stored kubeconfig decrypts with the new key, or the cluster would
@@ -77,20 +80,112 @@ func TestStandaloneBundledDB_Lifecycle(t *testing.T) {
 	}
 }
 
-// rotateKey rotates the panel key of a Helm install with a generated key: the
-// API is stopped, a Job with the API's own database settings and key volume
-// runs `rotate-panel-key` into fileName, and the release is upgraded to that
-// file, which starts the API again.
+type rotationScope struct {
+	Cluster, Namespace, RegistrationUID, NamespaceUID string
+	Unknown                                           bool
+}
+
+// Keep the old and new recovery records outside the panel and its backup PVC.
+type rotationCheckpoint struct {
+	Version                     int
+	Policy, Boundary, AuditHash string
+	AuditID                     int64
+	raw                         []byte
+	dump                        string
+	scope                       rotationScope
+	originalKeyDigest           []byte
+}
+
+func (p *standalonePanel) checkpointKey(template corev1.PodSpec, fileName string, previous *rotationCheckpoint) rotationCheckpoint {
+	t := p.t
+	t.Helper()
+	api := template.Containers[0]
+	cidrs := "--remote-allowed-cidrs=" + standaloneAllowedCIDR(t)
+	if api.Name != "api" || !slices.Contains(api.Args, "--standalone") || !slices.Contains(api.Args, cidrs) ||
+		!slices.Contains(api.Args, "--panel-key-file=/keys/panel.key") ||
+		template.AutomountServiceAccountToken == nil || *template.AutomountServiceAccountToken {
+		t.Fatal("standalone maintenance requires the deployed panel's restricted remote access settings")
+	}
+	job := startAccessMaintenanceIn(t, standaloneNamespace, template, api.Image)
+	defer job.close()
+	command := func(op string, extra ...string) []string {
+		return append([]string{"/work/api", "access-reset", op, "--local-admin=admin", "--standalone",
+			"--namespace=" + standaloneNamespace, "--panel-key-file=/keys/" + fileName, cidrs}, extra...)
+	}
+	password := p.password + "\n"
+	var report struct {
+		Scopes []rotationScope
+	}
+	p.decode(job.run(password, command("dry-run")...), &report)
+	if len(report.Scopes) != 1 || report.Scopes[0].Unknown || report.Scopes[0].Cluster != standaloneCluster ||
+		report.Scopes[0].Namespace != standaloneGames || report.Scopes[0].RegistrationUID == "" || report.Scopes[0].NamespaceUID == "" {
+		t.Fatal("standalone key did not resolve the registered cluster and game namespace")
+	}
+	current := rotationCheckpoint{
+		scope:             report.Scopes[0],
+		originalKeyDigest: job.run("", "sha256sum", "/keys/panel.key"),
+	}
+
+	verify := command("verify-recovery", "--checkpoint-file=/work/checkpoint.json")
+	write := func(raw []byte) {
+		job.run(string(raw), "sh", "-ec", "umask 077; cat > /work/checkpoint.json")
+	}
+	if previous != nil {
+		if previous.scope != current.scope || !bytes.Equal(previous.originalKeyDigest, current.originalKeyDigest) {
+			t.Fatal("rotation changed the registered scope identity or the key needed by the old backup")
+		}
+		write(previous.raw)
+		out, diagnostic, err := job.execute(password, verify...)
+		if err == nil || len(out) != 0 || !strings.Contains(diagnostic, "recovered access or audit position differs") {
+			t.Fatal("the rotated database must reject the pre-rotation checkpoint as stale")
+		}
+	}
+	current.raw = job.run(password, command("checkpoint")...)
+	p.decode(current.raw, &current)
+	if current.Version != 2 || current.Boundary == "" || len(current.Policy) != 64 || current.AuditID <= 0 || len(current.AuditHash) != 64 {
+		t.Fatal("invalid standalone recovery checkpoint")
+	}
+	if previous != nil && (previous.Policy == current.Policy || previous.Boundary != current.Boundary ||
+		previous.AuditID != current.AuditID || previous.AuditHash != current.AuditHash) {
+		t.Fatal("rotation must change the credential fingerprint and preserve the access boundary and audit head")
+	}
+	current.dump = bundledDBBackupNow(t, standaloneNamespace)
+	write(current.raw)
+	if !bytes.Equal(job.run(password, verify...), current.raw) {
+		t.Fatal("standalone access checkpoint changed during the backup")
+	}
+	return current
+}
+
+// Rehearse the generated Helm key procedure with an already active database.
+// Keep the existing access boundary throughout the offline maintenance window.
 func (p *standalonePanel) rotateKey(fileName string) {
 	t := p.t
 	t.Helper()
 	ctx := t.Context()
-	deployment, err := envInstance.K8s.AppsV1().Deployments(standaloneNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get the API Deployment: %v", err)
+	chart := filepath.Join("..", "..", "charts", "gameplane")
+	base := []string{"upgrade", standaloneRelease, chart, "--namespace", standaloneNamespace,
+		"--kube-context", envInstance.Context, "--reuse-values", "--wait", "--timeout", "10m"}
+	upgrade := func(stage string, args ...string) {
+		t.Helper()
+		if out, err := exec.CommandContext(ctx, "helm", append(base, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", stage, err, out)
+		}
 	}
 	bundledDBScaleAPI(t, standaloneNamespace, 0)
+	keyValue := "api.panelKey.fileName=" + fileName
+	// Protocol 1 at zero also describes an older cutover fence. Changing
+	// the key filename must not grant an exception to the checkpoint gate.
+	migrationDryRun(ctx, t, append(base, "--set-string", keyValue), "rotation without a checkpoint", "The API is fenced")
+	upgrade("fence standalone key rotation", "--set", "api.accessMaintenance=true", "--set-string", "api.accessResetCheckpoint=")
+	deployments := envInstance.K8s.AppsV1().Deployments(standaloneNamespace)
+	deployment, err := deployments.Get(ctx, "gameplane-api", metav1.GetOptions{})
+	if err != nil || deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 0 ||
+		deployment.Annotations["gameplane.local/access-reset-protocol"] != "pending" {
+		t.Fatalf("missing standalone maintenance fence: %v", err)
+	}
 
+	before := p.checkpointKey(deployment.Spec.Template.Spec, "panel.key", nil)
 	pod := *deployment.Spec.Template.Spec.DeepCopy()
 	pod.RestartPolicy = corev1.RestartPolicyNever
 	pod.InitContainers = nil
@@ -111,8 +206,8 @@ func (p *standalonePanel) rotateKey(fileName string) {
 	ok, logs := bundledDBRunJob(t, standaloneNamespace, "rotate-panel-key", batchv1.JobSpec{
 		BackoffLimit: new(int32),
 		Template: corev1.PodTemplateSpec{
-			// The API's labels: the database's NetworkPolicy lets these in.
-			ObjectMeta: metav1.ObjectMeta{Labels: deployment.Spec.Template.Labels},
+			// Reach PostgreSQL without selecting this Job as a serving API.
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app.kubernetes.io/name": bundledDBBackupJob}},
 			Spec:       pod,
 		},
 	})
@@ -120,12 +215,19 @@ func (p *standalonePanel) rotateKey(fileName string) {
 		t.Fatalf("rotate-panel-key failed: %s", logs)
 	}
 
-	chart := filepath.Join("..", "..", "charts", "gameplane")
-	cmd := exec.CommandContext(ctx, "helm", "upgrade", standaloneRelease, chart,
-		"--namespace", standaloneNamespace, "--kube-context", envInstance.Context,
-		"--reuse-values", "--set", "api.panelKey.fileName="+fileName, "--wait", "--timeout", "10m")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("upgrade to the rotated key: %v: %s", err, out)
+	after := p.checkpointKey(deployment.Spec.Template.Spec, fileName, &before)
+	files := bundledDBBackupFiles(t, standaloneNamespace)
+	if before.dump == after.dump || !slices.Contains(files, before.dump) || !slices.Contains(files, after.dump) {
+		t.Fatal("rotation must retain separate backups for both keys")
 	}
-	bundledDBScaleAPI(t, standaloneNamespace, 1)
+	migrationDryRun(ctx, t, append(base, "--set", "api.accessMaintenance=false", "--set-string", keyValue,
+		"--set-string", "api.accessResetCheckpoint=fresh"), "reuse fresh for a rotated key", "The API is fenced")
+	upgrade("upgrade to the rotated key", "--set", "api.accessMaintenance=false", "--set-string", keyValue,
+		"--set-string", "api.accessResetCheckpoint="+after.Policy)
+	p.checkDeployment()
+	deployment, err = deployments.Get(ctx, "gameplane-api", metav1.GetOptions{})
+	if err != nil || deployment.Status.ReadyReplicas != 1 || deployment.Annotations["gameplane.local/access-reset-protocol"] != "1" ||
+		!slices.Contains(deployment.Spec.Template.Spec.Containers[0].Args, "--panel-key-file=/keys/"+fileName) {
+		t.Fatalf("Helm did not reopen the standalone API with the rotated key: %v", err)
+	}
 }

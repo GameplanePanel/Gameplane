@@ -2691,6 +2691,22 @@
     "defaultMessage": "Inviter un membre",
     "description": "Start an explicit direct server assignment"
   },
+  "web.access.invite_clear": {
+    "defaultMessage": "Effacer les filtres",
+    "description": "Return to all authorized servers in the invitation form"
+  },
+  "web.access.invite_cluster": {
+    "defaultMessage": "Nom du cluster",
+    "description": "Exact cluster name for the invitation server filter"
+  },
+  "web.access.invite_filter": {
+    "defaultMessage": "Filtrer les serveurs",
+    "description": "Refresh the invitation server list for the chosen scope"
+  },
+  "web.access.invite_filter_help": {
+    "defaultMessage": "Certains serveurs peuvent manquer. Saisissez le nom exact du cluster ou de l’espace de noms pour affiner la liste.",
+    "description": "Invitation inventory is incomplete and can be requested again for a smaller scope"
+  },
   "web.access.join_token_lifetime": {
     "defaultMessage": "L’ajout d’un nœud exige l’activation des opérations de cluster. Un jeton d’amorçage déjà émis reste valide jusqu’à sa révocation côté cluster ou son expiration après {hours} heures.",
     "description": "Impact and lifetime of an issued Kubernetes bootstrap token"
@@ -5814,6 +5830,10 @@
   "web.components.server.server_actions_card.no_control_characters": {
     "defaultMessage": "Aucun caractère de contrôle",
     "description": "Server actions card: validation error for a parameter containing control characters"
+  },
+  "web.components.server.server_actions_card.no_pty": {
+    "defaultMessage": "Certaines actions nécessitent une console PTY.",
+    "description": "A command needs standard input through pod attach, which requires the server's PTY console"
   },
   "web.components.server.server_actions_card.no_rcon": {
     "defaultMessage": "Certaines actions nécessitent RCON ; ce jeu n’en a pas.",
@@ -12711,6 +12731,10 @@
     "defaultMessage": "Attribution actuelle",
     "description": "Networking: field label for the address and pool the operator has currently bound to this server"
   },
+  "web.routes.tabs.settings.networking.dns_public_mappings": {
+    "defaultMessage": "Correspondances de ports DNS publics",
+    "description": "Per-port public addresses and ports for DNS publishing"
+  },
   "web.routes.tabs.settings.networking.e_g_203_0_113_50": {
     "defaultMessage": "ex. 203.0.113.50",
     "description": "Networking: example placeholder in the requested address box; an example address, not a default"
@@ -12742,6 +12766,18 @@
   "web.routes.tabs.settings.networking.from_pool_pool": {
     "defaultMessage": "depuis le pool ''{pool}'",
     "description": "Networking: sentence with pool in span"
+  },
+  "web.routes.tabs.settings.networking.frp_ca_certificate": {
+    "defaultMessage": "Certificat de l’autorité de certification frp",
+    "description": "PEM certificate for verifying the frp relay and the corresponding permission selector"
+  },
+  "web.routes.tabs.settings.networking.frp_ca_certificate_hint": {
+    "defaultMessage": "Collez le certificat de l’autorité de certification du relais au format PEM. Désactivez le tunnel et supprimez ses identifiants avant de modifier le certificat.",
+    "description": "Trust anchor for the frp relay, locked while credentials are bound"
+  },
+  "web.routes.tabs.settings.networking.frp_ca_invalid": {
+    "defaultMessage": "Saisissez uniquement des certificats publics au format PEM, dans la limite de 16 Kio au total. Ne collez jamais de clé privée.",
+    "description": "A relay trust bundle contains malformed PEM, a private key, or too much data"
   },
   "web.routes.tabs.settings.networking.frp_port_mapping_required": {
     "defaultMessage": "Au moins un mappage de port est requis pour frp",
@@ -12782,6 +12818,14 @@
   "web.routes.tabs.settings.networking.key_value_separator": {
     "defaultMessage": "=",
     "description": "Networking: separator shown between an annotation key and its value"
+  },
+  "web.routes.tabs.settings.networking.load_balancer_class": {
+    "defaultMessage": "Classe d’équilibreur de charge",
+    "description": "Kubernetes Service loadBalancerClass setting and permission selector"
+  },
+  "web.routes.tabs.settings.networking.load_balancer_class_hint": {
+    "defaultMessage": "Laissez ce champ vide pour utiliser l’équilibreur de charge par défaut du cluster.",
+    "description": "Explanation of the optional Kubernetes Service class for a load balancer"
   },
   "web.routes.tabs.settings.networking.load_balancer_hostname_hint": {
     "defaultMessage": "Laissez ce champ vide pour utiliser le nom d’hôte du modèle ou l’adresse du LoadBalancer.",
@@ -13454,6 +13498,46 @@
   "web.routes.tabs.settings.version.pick_a_version_loader_from_the_template": {
     "defaultMessage": "Choisissez une version et un loader dans le catalogue du modèle. L'enregistrement redémarre le serveur sur la nouvelle version.",
     "description": "Version: hint under the game version heading saying the version and loader come from the template catalog and saving restarts the server"
+  },
+  "web.routes.tabs.settings.version.rollout_automatic": {
+    "defaultMessage": "Automatique",
+    "description": "Automatically adopt the installed template revision"
+  },
+  "web.routes.tabs.settings.version.rollout_clear": {
+    "defaultMessage": "Annuler la demande",
+    "description": "Remove the requested revision from the settings draft"
+  },
+  "web.routes.tabs.settings.version.rollout_default": {
+    "defaultMessage": "Utiliser la valeur par défaut (automatique)",
+    "description": "Clear the server override for template updates"
+  },
+  "web.routes.tabs.settings.version.rollout_hint": {
+    "defaultMessage": "Le mode automatique applique les mises à jour du modèle dès leur installation. Le mode à la demande conserve le modèle actuel jusqu’à ce que vous demandiez une révision précise. Une mise à jour peut redémarrer le serveur.",
+    "description": "How the template update policy affects a running server"
+  },
+  "web.routes.tabs.settings.version.rollout_installed": {
+    "defaultMessage": "Révision installée",
+    "description": "The exact installed template digest this server can request"
+  },
+  "web.routes.tabs.settings.version.rollout_on_request": {
+    "defaultMessage": "À la demande",
+    "description": "Wait for an explicit request before adopting an installed template revision"
+  },
+  "web.routes.tabs.settings.version.rollout_request": {
+    "defaultMessage": "Demander cette révision",
+    "description": "Select the displayed template revision for the next settings save"
+  },
+  "web.routes.tabs.settings.version.rollout_requested": {
+    "defaultMessage": "Révision demandée",
+    "description": "The exact template digest in the current server settings draft"
+  },
+  "web.routes.tabs.settings.version.rollout_unavailable": {
+    "defaultMessage": "Aucune révision installée du modèle ne peut être demandée.",
+    "description": "A template revision must be advertised by the selected server before it can be requested"
+  },
+  "web.routes.tabs.settings.version.template_updates": {
+    "defaultMessage": "Mises à jour du modèle",
+    "description": "Policy and requested revision for adopting updates to the server template"
   },
   "web.routes.tabs.settings.version.the_selected_version_s_image_is_ignored": {
     "defaultMessage": "Substitution d'image active ({image}) : l'image de la version sélectionnée est ignorée jusqu'à ce qu'elle soit effacée.",
@@ -14851,6 +14935,10 @@
   "web.components.modpack_version_picker.loading_versions": {
     "defaultMessage": "Chargement des versions…"
   },
+  "web.components.modpack_version_picker.no_compatible": {
+    "defaultMessage": "Aucune version compatible de ce pack n’est disponible.",
+    "description": "Empty filtered modpack list when the server's version and loader are unavailable"
+  },
   "web.components.modpack_version_picker.no_runnable_versions": {
     "defaultMessage": "Ce serveur ne peut exécuter aucune version de ce pack.",
     "description": "Modpack version picker: empty state with All loaders on; the server's game version and loader cannot run any version of this pack"
@@ -15867,6 +15955,10 @@
   },
   "web.routes.tabs.files.expand": {
     "defaultMessage": "Développer {path}"
+  },
+  "web.components.modpack_version_picker.showing_compatible": {
+    "defaultMessage": "Les versions compatibles sont affichées de la plus récente à la plus ancienne.",
+    "description": "Filtered modpack versions when the server's game version and loader are unavailable"
   },
   "web.components.modpack_version_picker.showing_versions": {
     "defaultMessage": "Versions pour {mcLabel}, de la plus récente à la plus ancienne."
@@ -17415,6 +17507,14 @@
   "web.access.template_dashboard.choose_server": {
     "defaultMessage": "Choisir un serveur",
     "description": "Expand to find a server using this installed game and open its Access tab"
+  },
+  "web.access.template_dashboard.command_transport": {
+    "defaultMessage": "{transport, select, rcon {Utilise RCON.} stdin {Utilise l’entrée standard du serveur de jeu.} other {Impossible de vérifier le mode d’exécution de cette commande.}}",
+    "description": "Effective transport of a named game command or a neutral fallback when the API cannot confirm it"
+  },
+  "web.access.template_dashboard.command_unavailable": {
+    "defaultMessage": "Cette commande est indisponible. L’approbation de cette permission ne l’activera pas.",
+    "description": "The API has no supported implementation for this named game command, even after approval"
   },
   "web.access.template_dashboard.current": {
     "defaultMessage": "Publication actuelle",

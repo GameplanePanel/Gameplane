@@ -5,6 +5,7 @@ import { AlertCircle, X } from "lucide-react";
 import type { ResourceTarget } from "@/lib/resourceTarget";
 import type { GameServerNetworking, GameServerTunnel, RemotePortMapping } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { publicCertificatePem, settingLabels } from "@/lib/settingFields";
 import { Field } from "./Field";
 import { ScopedTunnelCredentials } from "./ScopedTunnelCredentials";
 import { sameTunnel, type TunnelControls } from "./useTunnelPresence";
@@ -31,6 +32,8 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
   const changed = !sameTunnel(stored, tunnel);
   const locked = !controls.status || controls.bound || !!stored?.enabled || controls.saving;
   const canEnable = !!stored && tunnel?.provider === stored.provider && controls.status?.configured === true;
+  const invalidCA = tunnel?.frp?.caCertificate !== stored?.frp?.caCertificate &&
+    !publicCertificatePem(tunnel?.frp?.caCertificate);
   const providerLabel = intl.formatMessage({ id: "web.routes.tabs.settings.networking.provider", defaultMessage: "Provider", description: "Networking: field label for the tunnel provider picker." });
 
   // Compute tunnel configuration validity.
@@ -44,6 +47,7 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
 
     // Provider-specific validation.
     if (tunnel.provider === "frp" && (tunnel.enabled || JSON.stringify(tunnel.frp) !== JSON.stringify(stored?.frp) || stored?.provider !== "frp")) {
+      if (invalidCA) errors.push(intl.formatMessage(settingLabels.caInvalid));
       if (!tunnel.frp?.serverAddr) {
         errors.push(intl.formatMessage({ id: "web.routes.tabs.settings.networking.frp_server_address_required", defaultMessage: "Server address is required for frp", description: "Networking: validation error when the frp server address is empty" }));
       }
@@ -201,6 +205,19 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
                   placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.networking.frp_server_port_placeholder", defaultMessage: "7000", description: "Networking: default frp server port shown as the server port input placeholder" })}
                   inputMode="numeric"
                 />
+              </Field>
+              <Field label={intl.formatMessage(settingLabels.caCertificate)} hint={intl.formatMessage(settingLabels.caHint)}>
+                <textarea aria-label={intl.formatMessage(settingLabels.caCertificate)}
+                  aria-invalid={invalidCA || undefined}
+                  className="block w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-sm disabled:opacity-65"
+                  rows={5} disabled={locked} spellCheck={false} value={tunnel.frp?.caCertificate ?? ""}
+                  onChange={event => setNet({
+                    ...net,
+                    tunnel: {...tunnel, frp: {
+                      ...tunnel.frp, serverAddr: tunnel.frp?.serverAddr ?? "", remotePorts: tunnel.frp?.remotePorts ?? [],
+                      caCertificate: event.target.value || undefined,
+                    }},
+                  })} />
               </Field>
               <div>
                 <div className="text-sm text-fg">{intl.formatMessage({ id: "web.routes.tabs.settings.networking.port_mappings", defaultMessage: "Port mappings", description: "Networking: heading of the frp port mappings list; the line under it explains each entry names a game port and its remote port" })}</div>

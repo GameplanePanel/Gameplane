@@ -271,9 +271,14 @@ func (p *standalonePanel) bootstrapAdmin() {
 
 // login opens a fresh port-forward (a restart breaks the old one) and signs in.
 func (p *standalonePanel) login() *APIClient {
+	p.t.Helper()
+	return p.loginIn(standaloneNamespace)
+}
+
+func (p *standalonePanel) loginIn(namespace string) *APIClient {
 	t := p.t
 	t.Helper()
-	port, stop := envInstance.PortForward(t, standaloneNamespace, "svc/gameplane-api", 80)
+	port, stop := envInstance.PortForward(t, namespace, "svc/gameplane-api", 80)
 	t.Cleanup(stop)
 	c := &APIClient{BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port), HTTP: &http.Client{Jar: newInsecureCookieJar(), Timeout: 20 * time.Second}, stop: stop}
 	var login struct {

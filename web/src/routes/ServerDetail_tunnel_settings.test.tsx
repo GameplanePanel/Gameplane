@@ -204,6 +204,42 @@ describe("NetworkingSection tunnel configuration", () => {
     expect(screen.getAllByPlaceholderText("8080")[0]).toHaveValue(8080);
   });
 
+  it("blocks an otherwise valid FRP save until the server address is supplied and sends the edited relay and ports", async () => {
+    const { choose, user, save, settings, client, requests } = await openNetworking();
+    await choose("frp");
+    fireEvent.change(screen.getByDisplayValue("7000"), { target: { value: "7100" } });
+    await user.click(screen.getByRole("button", { name: "Add port mapping" }));
+    fireEvent.change(screen.getByPlaceholderText("game"), { target: { value: "game" } });
+    fireEvent.change(screen.getByPlaceholderText("8080"), { target: { value: "25565" } });
+
+    // Isolate address validation after the valid port edit has passed authorization.
+    await waitFor(() => {
+      expect(requests).toContainEqual(expect.objectContaining({
+        selector: { field: "tunnel.frp.remotePorts" }, value: [{ name: "game", remotePort: 25565 }],
+      }));
+      expect(client.isFetching({ queryKey: resourceKey(target, "decisions") })).toBe(0);
+    });
+    expect(screen.getByText("Server address is required for frp")).toBeVisible();
+    expect(save).toBeDisabled();
+    await user.click(save);
+    expect(settings).toEqual([]);
+
+    fireEvent.change(screen.getByPlaceholderText("relay.example.com"), { target: { value: "frp.example.org" } });
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(screen.queryByText("Server address is required for frp")).toBeNull();
+    await user.click(save);
+    await waitFor(() => expect(settings).toHaveLength(1));
+    expect(settings[0].spec.networking?.tunnel).toEqual({
+      provider: "frp",
+      enabled: false,
+      frp: {
+        serverAddr: "frp.example.org",
+        serverPort: 7100,
+        remotePorts: [{ name: "game", remotePort: 25565 }],
+      },
+    });
+  });
+
   it("requires a permitted removal of all FRP mappings before saving a different provider", async () => {
     const {choose,save,denied,requests} = await openNetworking({provider:"frp",enabled:false,
       frp:{serverAddr:"relay.example.com",remotePorts:[{name:"game",remotePort:8080}]}});
