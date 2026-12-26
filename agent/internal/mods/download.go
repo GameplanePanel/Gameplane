@@ -32,6 +32,12 @@ func (h *handler) downloadToTemp(ctx context.Context, root *os.Root, rawURL stri
 	if !hostAllowed(u.Hostname(), h.allowed) {
 		return nil, 0, errHostNotAllowed
 	}
+	// Both attempts and the retry delay share one download timeout.
+	if h.client.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, h.client.Timeout)
+		defer cancel()
+	}
 	// Build the request from the validated *url.URL rather than from rawURL,
 	// so the value that reaches the client is the one the checks above ran
 	// against. http.NewRequestWithContext would re-parse rawURL to the same
@@ -44,6 +50,21 @@ func (h *handler) downloadToTemp(ctx context.Context, root *os.Root, rawURL stri
 	resp, err := h.client.Do(req)
 	if err != nil {
 		return nil, 0, redactURLErr(err)
+	}
+	if h.client.Jar == nil && retryModDownload(u, resp) {
+		_ = resp.Body.Close()
+		select {
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		resp, err = h.client.Do(req.Clone(ctx))
+		if err != nil {
+			return nil, 0, redactURLErr(err)
+		}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -68,7 +89,33 @@ func (h *handler) downloadToTemp(ctx context.Context, root *os.Root, rawURL stri
 	return tmp, n, nil
 }
 
+// Only the original anonymous GET can repeat before any bytes are consumed.
+// Redirects and credentialed requests are never replayed.
+func retryModDownload(u *url.URL, resp *http.Response) bool {
+	if u == nil || resp == nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	switch resp.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	default:
+		return false
+	}
+	req := resp.Request
+	return len(resp.Header.Values("Retry-After")) == 0 &&
+		req != nil && req.Method == http.MethodGet && req.Response == nil && req.URL != nil && req.URL.String() == u.String() &&
+		len(req.Header.Values("Authorization")) == 0 && len(req.Header.Values("Cookie")) == 0
+}
+
 func (h *handler) downloadInto(ctx context.Context, p modPublication, rawURL string) (int64, error) {
+	// Avoid fetching an existing mod. Publication still enforces atomic
+	// no-replace if another writer creates the destination during download.
+	if p.exclusive {
+		if _, err := p.root.Lstat(p.name); err == nil {
+			return 0, os.ErrExist
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return 0, fmt.Errorf("check mod destination: %w", err)
+		}
+	}
 	tmp, n, err := h.downloadToTemp(ctx, p.root, rawURL)
 	if err != nil {
 		return 0, err
@@ -219,9 +266,6 @@ func newSafeClient(allowed []string) *http.Client {
 		if !hostAllowed(req.URL.Hostname(), allowed) {
 			return errHostNotAllowed
 		}
-		// Go copies Referer onto redirects, and a Factorio download URL
-		// carries the account's username and token in its query string.
-		req.Header.Del("Referer")
 		// Go copies Referer onto redirects, and a Factorio download URL
 		// carries the account's username and token in its query string.
 		req.Header.Del("Referer")
