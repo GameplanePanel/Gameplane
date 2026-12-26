@@ -1032,6 +1032,8 @@
   "web.access.template_dashboard.approve": "6a47708f4e14",
   "web.access.template_dashboard.builtin": "50a1eb2cb108",
   "web.access.template_dashboard.choose_server": "89d099e88aef",
+  "web.access.template_dashboard.command_transport": "5311c68cc91b",
+  "web.access.template_dashboard.command_unavailable": "fee294cedebd",
   "web.access.template_dashboard.current": "57104296b094",
   "web.access.template_dashboard.danger": "cfd01e45e61e",
   "web.access.template_dashboard.item_state": "04e50d3a82b0",

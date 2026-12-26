@@ -1,5 +1,5 @@
 import { Button, Chip } from "@heroui/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { CircleCheck, Clock3, Shield, TriangleAlert } from "lucide-react";
 import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
@@ -67,6 +67,8 @@ const messages = defineMessages({
   needsPermissions: {id:"web.access.template_dashboard.needs_permissions",defaultMessage:"Publish the requested permission definitions before applying this change.",description:"An individual role or recommendation needs current, published permission definitions"},
   reviewFirst: {id:"web.access.template_dashboard.review_first",defaultMessage:"Review the requested permissions first to make this option available.",description:"An optional recommendation needs its permissions approved first"},
   danger: {id:"web.access.template_dashboard.danger",defaultMessage:"Destructive game actions",description:"Visible list of commands the selected template marks as destructive"},
+  commandTransport: {id:"web.access.template_dashboard.command_transport",defaultMessage:"{transport, select, rcon {Uses RCON.} stdin {Uses the game server’s standard input.} other {Could not verify how this command runs.}}",description:"Effective transport of a named game command or a neutral fallback when the API cannot confirm it"},
+  commandUnavailable: {id:"web.access.template_dashboard.command_unavailable",defaultMessage:"This command is unavailable. Approving this permission won’t enable it.",description:"The API has no supported implementation for this named game command, even after approval"},
   advanced: {id:"web.access.template_dashboard.advanced",defaultMessage:"Advanced permissions",description:"Expand to manage permissions individually and inspect their definitions"},
   removedPermission: {id:"web.access.template_dashboard.removed_permission",defaultMessage:"This revision no longer declares this permission. Earlier approvals only apply on servers with the matching definition.",description:"A saved publication whose permission has disappeared from this revision"},
   removedRole: {id:"web.access.template_dashboard.removed_role",defaultMessage:"Approving this revision removes this role’s published permissions.",description:"An earlier named server role has disappeared from the current template declaration"},
@@ -112,7 +114,42 @@ function StateBadge({state}: {state: string}) {
   </Chip>;
 }
 
-function Actions({ids, resolve}: {ids: string[]; resolve: (id: string) => string}) {
+// Limit command details to the public review fields, including in the
+// technical disclosure. A transport or diagnostic string is never a label.
+function reviewDefinition(d: Definition): Definition {
+  if (d.action !== "actions.run") return d;
+  const {id,action,definition,meaning} = d;
+  const actionId = d.selector?.actionId;
+  const selector = typeof actionId === "string" ? {actionId} : undefined;
+  const transport = meaning?.transport;
+  return {id,action,definition,selector,meaning:{
+    action:meaning?.action === action ? action : undefined,
+    selector:meaning?.selector ? selector : undefined,
+    commandId:meaning?.commandId === actionId ? selector?.actionId : undefined,
+    viewField:meaning?.viewField === "" ? "" : undefined,
+    transport:transport === "rcon" || transport === "stdin" ? transport : undefined,
+    classified:typeof meaning?.classified === "boolean" ? meaning.classified : undefined,
+    danger:typeof meaning?.danger === "boolean" ? meaning.danger : undefined,
+    check:meaning?.check === "reviewed-command-and-effects" ? meaning.check : undefined,
+    // Keep unfamiliar action IDs for a newer API, as actionLabel does.
+    requires:Array.isArray(meaning?.requires)
+      ? meaning.requires.filter((value): value is string => typeof value === "string" && /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(value))
+      : undefined,
+  }};
+}
+
+function commandNote(intl: IntlShape, d?: Definition) {
+  if (d?.action !== "actions.run") return null;
+  const {classified,transport} = d.meaning;
+  if (classified === false) {
+    return <span className="block text-xs font-medium">{intl.formatMessage(labels.commandUnavailable)}</span>;
+  }
+  return <span className="block text-xs text-muted">{intl.formatMessage(labels.commandTransport, {
+    transport:classified === true && typeof transport === "string" ? transport : "unknown",
+  })}</span>;
+}
+
+function Actions({ids, resolve}: {ids: string[]; resolve: (id: string) => ReactNode}) {
   return <ul className="space-y-1 text-sm">
     {ids.map(id => <li key={id} className="flex min-w-0 items-baseline gap-2">
       <span aria-hidden className="relative -top-0.5 size-1 shrink-0 rounded-full bg-muted" />
@@ -159,7 +196,7 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
 }) {
   const intl = useOptionalIntl();
   const [advanced, setAdvanced] = useState(false);
-  const definitions = new Map((candidate.permissions ?? []).map(p => [p.id, p]));
+  const definitions = new Map((candidate.permissions ?? []).map(p => [p.id, reviewDefinition(p)]));
   const requestedRoles = new Map((candidate.roles ?? []).map(r => [r.id, r]));
   const publishedRoles = new Map(Object.entries(policy.roles ?? {}).map(([key, role]) => [role.id ?? key, role]));
   const roleName = distinctNames([...requestedRoles, ...publishedRoles].map(([id,role]) => ({id,name:role.displayName})));
@@ -192,6 +229,7 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
     const definition = definitions.get(id);
     return definition ? grantLabel(intl, {action: definition.action, selectors: definition.selector ? [definition.selector] : []}) : resolvePublished(id);
   };
+  const requestedRow = (id: string) => <>{resolveRequested(id)}{commandNote(intl,definitions.get(id))}</>;
   const dangerous = [...definitions.values()].filter(d => d.meaning?.danger === true);
   const usedInRoles = new Set([...requestedRoles.values()].flatMap(role => role.permissions)
     .concat(...additions.values(), ...suggested.values()));
@@ -205,7 +243,7 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
       </div>}
       {requested && <div>
         {changes && <p className="mb-1 text-xs font-medium text-muted">{intl.formatMessage(labels.requested)}</p>}
-        <Actions ids={requested} resolve={resolveRequested} />
+        <Actions ids={requested} resolve={requestedRow} />
       </div>}
     </>;
   };
@@ -282,7 +320,7 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
     {!!standalone.length && <section className="space-y-2">
       <h4 className="font-semibold">{intl.formatMessage(labels.otherPermissions)}</h4>
       <p className="text-sm text-muted">{intl.formatMessage(labels.otherHelp)}</p>
-      <Actions ids={standalone} resolve={resolveRequested} />
+      <Actions ids={standalone} resolve={requestedRow} />
     </section>}
     <details className="rounded-lg border border-border px-3 py-2" onToggle={event => setAdvanced(event.currentTarget.open)}>
       <summary className="cursor-pointer text-sm font-semibold">{intl.formatMessage(labels.advanced)}</summary>
@@ -308,6 +346,7 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
             {d && stored && !isCurrent(id) && <p className="text-sm text-muted">
               {intl.formatMessage(m.labelDetail,{label:intl.formatMessage(labels.current),detail:resolvePublished(id)})}
             </p>}
+            {commandNote(intl,d)}
             {!!d?.meaning?.requires && Array.isArray(d.meaning.requires) && d.meaning.requires.length > 0 &&
               <p className="text-xs text-muted">{intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),
                 detail:intl.formatList(d.meaning.requires.filter((value): value is string => typeof value === "string").map(value => actionLabel(intl, value)))})}</p>}

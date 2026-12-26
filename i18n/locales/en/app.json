@@ -4131,6 +4131,14 @@
     "defaultMessage": "Choose a server",
     "description": "Expand to find a server using this installed game and open its Access tab"
   },
+  "web.access.template_dashboard.command_transport": {
+    "defaultMessage": "{transport, select, rcon {Uses RCON.} stdin {Uses the game server’s standard input.} other {Could not verify how this command runs.}}",
+    "description": "Effective transport of a named game command or a neutral fallback when the API cannot confirm it"
+  },
+  "web.access.template_dashboard.command_unavailable": {
+    "defaultMessage": "This command is unavailable. Approving this permission won’t enable it.",
+    "description": "The API has no supported implementation for this named game command, even after approval"
+  },
   "web.access.template_dashboard.current": {
     "defaultMessage": "Currently published",
     "description": "Label for permissions in the stored policy before a requested update"
