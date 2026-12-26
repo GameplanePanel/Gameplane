@@ -1822,6 +1822,35 @@ make a selected action unavailable for review and execution. A parameter's
 reading until the user edits the value. Without a usable reading it falls
 back to the default. The user needs access to that metric separately.
 
+##### Quick action exceptions
+
+Even a primary panel admin cannot use these buttons. The [module revision
+reviewed for the cutover](https://github.com/GameplanePanel/module/tree/3e3197ec30f73cb1a4b0da52f16c971614872e9c)
+declares 124 actions across 26 games. The [panel checks](../api/internal/access/shipped_commands_test.go)
+cover each action and withhold the 26 below. A Block, a missing prerequisite
+or an unavailable transport can hide more actions on a particular server.
+
+| Module | Withheld action IDs | Reason |
+| --- | --- | --- |
+| `ark-survival-ascended` | `kick-player`, `ban-player` | The panel cannot verify the EOS ID against a current roster. |
+| `ark-survival-evolved` | `kick-player` | The game command has no verified target mapping. |
+| `conan-exiles` | `list-players`, `list-bans`, `kick-player`, `ban-player` | Both lists return raw data. The moderation commands lack verified target mappings. |
+| `dayz` | `kick-player` | The numbered kick command lacks a verified mapping to a live connection. |
+| `factorio` | `ban-player`, `unban-player` | Both require a ban list. This module provides an online roster only. |
+| `left-4-dead-2` | `kick-player` | The user argument lacks a verified target mapping. |
+| `minecraft-bedrock` | `list-players`, `allow-player`, `disallow-player`, `kick-player` | The roster is raw. The panel lacks a verified allowlist view and kick target. |
+| `project-zomboid` | `kick-player`, `ban-player`, `unban-player` | The game commands lack verified target mappings and a ban list. |
+| `squad` | `kick-player` | The admin command lacks a verified target mapping. |
+| `terraria` | `kick-player`, `ban-player` | The panel cannot check a fresh roster or a ban list. |
+| `the-isle` | `kick-player` | The user argument lacks a verified target mapping. |
+| `unturned` | `list-players`, `kick-player` | The roster is raw and the kick command lacks a verified target mapping. |
+| `vintage-story` | `list-players`, `kick-player` | The client list is raw and the kick command lacks a verified target mapping. |
+
+Use the scoped player controls where available. Raw output requires separate
+console access. To add a moderation action, provide a supported command and
+player lookup, verify the intended target on the running server and test the
+required views and Blocks. Granting `actions.run` alone cannot enable it.
+
 #### Status
 
 `capabilities.status.metrics` declares live readouts on Overview. Use one
