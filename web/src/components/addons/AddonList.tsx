@@ -1,7 +1,9 @@
 // Add-ons card of Admin settings (spec 058, T092; designs 757114568-523 list,
 // -1216 light, -1909 problem states, -2602 mobile). It lists the seven
 // add-ons with their version and state, and gives the Helm command for the
-// ones that are missing or behind. The panel never runs a command itself.
+// ones that are missing or behind. When installing from the panel is on, the
+// main admin also gets the buttons that do the same (User Story 6; designs
+// "Add-ons (Install from the panel)").
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Chip } from "@heroui/react";
@@ -9,24 +11,43 @@ import { Copy, Info } from "lucide-react";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { Addons } from "@/lib/api";
-import { useOptionalIntl } from "@/lib/i18n/format";
+import { useFormat, useOptionalIntl } from "@/lib/i18n/format";
 import { useMediaQuery } from "@/lib/media";
-import type { AddonEntry } from "@/types";
-import { addonBadge, addonMessages as M, addonText } from "./messages";
+import type { AddonAction, AddonEntry, AddonInstall, AddonName } from "@/types";
+import { AddonRunDialog } from "./AddonRunDialog";
+import { addonMessages as M, addonRunMessages as R, addonRunText, addonText } from "./messages";
+import { ADDONS_KEY, badgeOf, commandOf, managedBy, startedAgo } from "./model";
 
 const REFRESH_MS = 30_000;
+const RUN_REFRESH_MS = 3_000;
 const COPIED_MS = 2_000;
 
 export function AddonList() {
   const intl = useOptionalIntl();
   const mobile = useMediaQuery("(max-width: 767px)");
-  const query = useQuery({ queryKey: ["addons"], queryFn: Addons.list, refetchInterval: REFRESH_MS });
+  const [dialog, setDialog] = useState<{ name: AddonName; action: AddonAction } | null>(null);
+  const query = useQuery({
+    queryKey: ADDONS_KEY,
+    queryFn: Addons.list,
+    refetchInterval: ({ state }) => (state.data?.addons.some((entry) => entry.run?.state === "running") ? RUN_REFRESH_MS : REFRESH_MS),
+  });
 
   if (query.isPending) return <LoadingCard />;
   // A failed refresh keeps the list that is already shown.
   if (!query.data) return <ErrorCard message={intl.formatMessage(M.loadFailed)} onRetry={() => void query.refetch()} />;
 
-  const { addons, panelVersion } = query.data;
+  const { addons, panelVersion, install } = query.data;
+  const usable = install?.allowed && install.available;
+  const rowProps = {
+    panelVersion,
+    // Installed rows keep the room of the buttons the others have.
+    withButtons: usable,
+    onAct: (entry: AddonEntry) => { if (entry.action) setDialog({ name: entry.name, action: entry.action }); },
+  };
+  const opened = dialog && addons.find((entry) => entry.name === dialog.name);
+  const runDialog = dialog && opened && install && (
+    <AddonRunDialog entry={opened} action={dialog.action} install={install} onClose={() => setDialog(null)} />
+  );
   if (mobile) {
     return (
       <section aria-label={intl.formatMessage(M.title)} className="space-y-4" data-testid="addons-card">
@@ -36,10 +57,11 @@ export function AddonList() {
         </div>
         <ul className="space-y-4">
           {addons.map((entry) => (
-            <AddonRow key={entry.name} entry={entry} panelVersion={panelVersion} mobile className="rounded-xl border border-border bg-surface" />
+            <AddonRow key={entry.name} entry={entry} {...rowProps} mobile className="rounded-xl border border-border bg-surface" />
           ))}
         </ul>
-        <Footer />
+        <Footer install={install} />
+        {runDialog}
       </section>
     );
   }
@@ -51,35 +73,53 @@ export function AddonList() {
       </Card.Header>
       <Card.Content className="gap-0 p-0">
         <ul className="divide-y divide-border border-y border-border">
-          {addons.map((entry) => <AddonRow key={entry.name} entry={entry} panelVersion={panelVersion} />)}
+          {addons.map((entry) => <AddonRow key={entry.name} entry={entry} {...rowProps} />)}
         </ul>
-        <div className="px-5 py-4"><Footer /></div>
+        <div className="px-5 py-4"><Footer install={install} /></div>
+        {runDialog}
       </Card.Content>
     </Card>
   );
 }
 
-function Footer() {
+function Footer({ install }: { install: AddonInstall | undefined }) {
   const intl = useOptionalIntl();
+  const text = !install?.allowed ? M.footer : install.available ? R.footer : R.unavailable;
   return (
     <p className="flex items-start gap-2 text-xs text-muted">
       <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-      <span>{intl.formatMessage(M.footer)}</span>
+      <span>{intl.formatMessage(text)}</span>
     </p>
   );
 }
 
-function AddonRow({ entry, panelVersion, mobile = false, className = "" }: {
+function AddonRow({ entry, panelVersion, withButtons = false, onAct, mobile = false, className = "" }: {
   entry: AddonEntry;
   panelVersion: string;
+  withButtons?: boolean;
+  onAct: (entry: AddonEntry) => void;
   mobile?: boolean;
   className?: string;
 }) {
   const intl = useOptionalIntl();
+  const { relative } = useFormat();
   const text = addonText[entry.name];
-  const badge = addonBadge[entry.state];
+  const badge = badgeOf(entry);
   const name = intl.formatMessage(text.name);
-  const command = entry.installCommand ?? entry.upgradeCommand;
+  const command = commandOf(entry);
+  const managed = managedBy(entry);
+  const { action, run } = entry;
+  const button = action && (
+    <Button
+      variant="primary"
+      size="sm"
+      className={mobile ? "w-full" : ""}
+      aria-label={intl.formatMessage(run ? R.retryFor : addonRunText[action].title, { name })}
+      onPress={() => onAct(entry)}
+    >
+      {intl.formatMessage(run ? R.retry : addonRunText[action].button)}
+    </Button>
+  );
   const chip = <Chip color={badge.color} size="sm" variant={badge.color === "default" ? "secondary" : "soft"} className="shrink-0">{intl.formatMessage(badge.label)}</Chip>;
   const version = entry.version && <span className="font-mono text-xs text-muted">{entry.version}</span>;
   return (
@@ -94,10 +134,22 @@ function AddonRow({ entry, panelVersion, mobile = false, className = "" }: {
           <div className="flex shrink-0 items-center gap-4">
             {version}
             <div className="flex min-w-28 justify-end">{chip}</div>
+            {withButtons && <div className="flex min-w-20 justify-end">{button}</div>}
           </div>
         )}
       </div>
-      {badge.text && <p className={`text-xs ${badge.textClass}`}>{intl.formatMessage(badge.text, { version: panelVersion })}</p>}
+      {badge.text && (
+        <p className={`text-xs [overflow-wrap:anywhere] ${badge.textClass}`}>
+          {intl.formatMessage(badge.text, {
+            version: panelVersion,
+            user: run?.requestedBy,
+            ago: run && relative(...startedAgo(run.startedAt, Date.now())),
+            error: run?.error,
+          })}
+        </p>
+      )}
+      {managed && <p className="text-xs text-muted">{intl.formatMessage(managed)}</p>}
+      {mobile && button}
       {command && <CommandBlock command={command} name={name} mobile={mobile} />}
     </li>
   );
