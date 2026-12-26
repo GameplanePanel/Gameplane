@@ -13,9 +13,9 @@ import (
 	"github.com/GameplanePanel/gameplane/pki/issuer"
 )
 
-// monitoringSecretName is the certificate every metrics port asks for. An
+// monitoringCertName is the certificate every metrics port asks for. An
 // install has it only with an add-on that brings a scrape setting.
-const monitoringSecretName = "gameplane-pki-monitoring"
+const monitoringCertName = "gameplane-pki-monitoring"
 
 // monitoringCertificate issues the certificate Prometheus presents, from the
 // CA of the install in ns. A test has its own, so that it works in a bucket

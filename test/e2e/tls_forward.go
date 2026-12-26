@@ -44,7 +44,7 @@ var tlsPorts = map[string]map[int][]tlsPort{
 	"gameplane-telemetry-receiver": {
 		8080: {{port: 8443, certificate: "gameplane-pki-api"}},
 		8081: {{port: 8444}},
-		9090: {{port: 9090, certificate: monitoringSecretName}},
+		9090: {{port: 9090, certificate: monitoringCertName}},
 	},
 	"gameplane-audit-syslog-bridge": {
 		8514: {{port: 8515, certificate: "gameplane-pki-api"}},
@@ -119,7 +119,7 @@ func (e *Env) partTLS(ctx context.Context, ns, part, certificate string) (*tls.C
 }
 
 func (e *Env) partCertificate(ctx context.Context, ns, name string) (certPEM, keyPEM []byte, err error) {
-	if name == monitoringSecretName {
+	if name == monitoringCertName {
 		material, err := e.monitoringCertificate(ctx, ns)
 		return material.Cert, material.Key, err
 	}
