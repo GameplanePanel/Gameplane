@@ -263,6 +263,26 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 
 All cluster-dispatch routes accept `?cluster={name}` (validates against registered Cluster CRDs; default is `local`).
 
+### Named game actions (Spec 039)
+
+`POST /servers/{name}/actions/run` accepts an action `id` and optional
+string-valued `params`. Select the cluster and namespace with query
+parameters. Send the GameServer UID in the `X-Gameplane-Server-UID` header.
+The API checks `server.view`, the exact reviewed
+`actions.run` selector and every applicable effect on the live server.
+An approval preview reports the resolved transport, classification and
+unconditional prerequisites. Dispatch also checks the target, including
+a fresh roster for Kick and Ban. A primary administrator cannot bypass
+command review. See the [supported command templates](../docs/module-authoring.md#actions).
+
+The API sends a definition digest to the agent's `/scoped/actions/run`
+for RCON. Stdin uses pod attach on the selected cluster. A successful
+response normally contains only `{"ok":true}`. The optional `raw` string
+is limited to `Saved the game` for a recognized `save-all flush` reply
+or `Players online: N / M` for Vintage Story's approved `server-stats`
+action. The latter requires `players.count` and another access check
+after the query. Missing or ambiguous counts fail the request.
+
 ### WebSocket bridge
 
 - **`/ws/servers/{name}/console` (GET upgrade)** — RCON to game pod via agent; write-capable
