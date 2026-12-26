@@ -32,6 +32,22 @@ test.describe("server detail tabs", () => {
     await loginIfNeeded(page);
   });
 
+  test("keeps both Overview columns within a narrow phone screen", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    await new ServerDetailPage(page).goto("alpha");
+    const cards = page.locator('[data-slot="card"]');
+    for (const label of ["CPU", "Memory", "Disk", "Connection", "Game status"]) {
+      await expect(cards.filter({ has: page.getByText(label, { exact: true }) })).toBeVisible();
+    }
+    // Include cards below the fold. The tab strip above them scrolls independently.
+    const overflow = await cards.evaluateAll(elements => elements.flatMap(card => {
+      const { left, right } = card.getBoundingClientRect();
+      if (left >= 0 && right <= window.innerWidth && card.scrollWidth <= card.clientWidth) return [];
+      return [{ label: card.textContent?.trim().slice(0, 48), left, right, width: card.clientWidth, scroll: card.scrollWidth }];
+    }));
+    expect(overflow).toEqual([]);
+  });
+
   test("renders header and switches between tabs without errors", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(err.message));

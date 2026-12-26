@@ -4,6 +4,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Table } from "@heroui/react";
 import { BackupRow } from "./BackupRow";
+import { BackupDownloadDialog } from "./BackupDownloadDialog";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { makeBackup } from "@/test/factories";
 
 function tableWrap(children: React.ReactNode) {
@@ -61,5 +63,30 @@ describe("BackupRow download action", () => {
   it("has no Download control when the page does not wire downloads", () => {
     renderRow(makeBackup({canDownload:true}));
     expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+  });
+
+  it("does not launch an open backup dialog's transfer in a replacement session", async () => {
+    const backup = makeBackup({canDownload: true});
+    const onStarted = vi.fn();
+    const onClose = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    bindBrowserSession();
+    try {
+      render(<BackupDownloadDialog
+        backup={{...backup, metadata: {...backup.metadata, uid: "original-backup"}}}
+        ns="games" onStarted={onStarted} onClose={onClose}
+      />);
+      const download = await screen.findByRole("button", { name: "Download" });
+      document.cookie = "gameplane_csrf=replacement; Path=/";
+      bindBrowserSession();
+      await userEvent.click(download);
+      expect(click).not.toHaveBeenCalled();
+      expect(onStarted).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      click.mockRestore();
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 });

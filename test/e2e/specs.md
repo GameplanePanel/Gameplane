@@ -501,7 +501,12 @@ test/e2e/
 
 ## External interface / contracts
 
-This module has no runtime HTTP/RPC surface of its own — its "interface" is the `go test -tags=e2e -run <bucket regex>` invocation CI makes per bucket, plus the environment variables the suite reads:
+CI runs each live bucket with `go test -tags=e2e -count=1 -run <bucket regex>`.
+The build cache can supply compiled packages. Each test must run against the
+current cluster because a release image, policy or chart can change while
+the Go test binary stays the same.
+
+The suite reads these environment variables.
 
 | Env var | Purpose |
 |---|---|

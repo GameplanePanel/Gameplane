@@ -1922,12 +1922,20 @@ jobs:
   # The name must not start with "go (" or the report's `go` matcher would
   # absorb it.
   api-postgres:
-    name: api (postgres)
+    name: api (postgres) / ${{ matrix.group }}
     needs: [changes]
     if: (contains(fromJSON(needs.changes.outputs.modules), 'api')) || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'api-postgres')
     runs-on: ubuntu-latest
-    # The full PostgreSQL handlers suite alone can take over 15 minutes.
-    # Reserve time for setup, envtest and the other packages as well.
+    # Handler fixtures migrate a fresh schema per store. Split that work
+    # across independent services while keeping each test with its subtests.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: TestA through TestP
+            filter: run
+          - group: remaining tests
+            filter: skip
     timeout-minutes: 40
     permissions:
       contents: read
@@ -1978,16 +1986,20 @@ jobs:
         with:
           path: ~/.local/share/kubebuilder-envtest
           key: envtest-1.36.2-${{ runner.os }}-${{ runner.arch }}
-      - name: test the whole API against PostgreSQL
+      - name: test API against PostgreSQL (${{ matrix.group }})
         working-directory: api
         env:
+          # The same pattern with -run and -skip covers new test names,
+          # examples and fuzz seeds exactly once across both jobs.
+          TEST_PATTERN: '^Test[A-P]'
+          TEST_FILTER: ${{ matrix.filter }}
           GAMEPLANE_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/gameplane_test?sslmode=disable
           GAMEPLANE_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
           KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
           export KUBEBUILDER_ASSETS
-          go test -tags postgres,envtest -count=1 -timeout 30m ./...
+          go test -tags postgres,envtest -count=1 -timeout 30m "-${TEST_FILTER}=${TEST_PATTERN}" ./...
 
   # ---------------------------------------------------------------------
   # kind e2e — one job per suite, each with its own throwaway cluster on
@@ -2257,7 +2269,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            "${prefix[@]}" go test -tags=e2e -timeout ${{ matrix.test_timeout }} -v \
+            "${prefix[@]}" go test -tags=e2e -count=1 -timeout ${{ matrix.test_timeout }} -v \
               -parallel ${{ matrix.parallel }} -run "$RUN_REGEX" ./...
       - name: upload measured panel recovery report
         if: always() && matrix.bucket == 'recovery'
@@ -2276,7 +2288,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 5m -v -run "$TAIL_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 5m -v -run "$TAIL_REGEX" ./...
       - name: dump cluster state on failure (e2e-go)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2411,7 +2423,7 @@ jobs:
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_CLUSTER_B="$CLUSTER_B" \
             GAMEPLANE_E2E_REQUIRE_GATEWAY=1 \
-            go test -tags=e2e -timeout 45m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 45m -v -run "$RUN_REGEX" ./...
       - name: dump cluster state on failure (multicluster A)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2578,7 +2590,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 5m -v -run '^TestAPI_BootstrapAndLogin$' ./...
+            go test -tags=e2e -count=1 -timeout 5m -v -run '^TestAPI_BootstrapAndLogin$' ./...
       - name: restic repo ready
         # backup-restic-secret.yaml + restic-server.yaml + warm-up Job persist in the
         # cluster (no cleanup), so backup-restore.spec.ts can back up to the shared repo.
@@ -2586,7 +2598,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 10m -v -run '^TestE2E_ResticRepoReady$' ./...
+            go test -tags=e2e -count=1 -timeout 10m -v -run '^TestE2E_ResticRepoReady$' ./...
       - name: playwright browser cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -2709,7 +2721,7 @@ jobs:
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_GAME_BOT=1 \
-            go test -tags=e2e -timeout 30m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 30m -v -run "$RUN_REGEX" ./...
       - name: upload cold-join and node-pressure measurements
         if: always() && matrix.test == 'TestColdWakeFleet_ConcurrentJoins'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2777,7 +2789,7 @@ jobs:
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_GAME_BOT=1 \
-            go test -tags=e2e -timeout 40m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 40m -v -run "$RUN_REGEX" ./...
       - name: upload capture overhead metrics
         if: always()
         continue-on-error: true
@@ -2839,7 +2851,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 15m -v -parallel 4 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 15m -v -parallel 4 -run "$RUN_REGEX" ./...
       - name: restart the API between suites
         run: |
           kubectl --context "$CTX" --namespace gameplane-system rollout restart deployment/gameplane-api
@@ -2851,7 +2863,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 10m -v -parallel 3 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 10m -v -parallel 3 -run "$RUN_REGEX" ./...
       - name: restart the API again between suites
         run: |
           kubectl --context "$CTX" --namespace gameplane-system rollout restart deployment/gameplane-api
@@ -2863,7 +2875,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 10m -v -parallel 4 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 10m -v -parallel 4 -run "$RUN_REGEX" ./...
       - name: run go e2e (PostgreSQL singleton upgrade and outage recovery)
         run: |
           bash deploy/kind/wait-postgres-login-budget.sh "$CTX"
@@ -2871,7 +2883,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
       - name: verify Secret-backed PostgreSQL configuration after upgrade
         run: bash deploy/kind/check-postgres-secret.sh "$CTX"
       - name: run go e2e (postgres-pitr)
@@ -2880,7 +2892,7 @@ jobs:
           RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-pitr)"
           cd test/e2e
           GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
       - name: dump cluster state on failure (e2e-postgres)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2937,7 +2949,7 @@ jobs:
           RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-ha)"
           cd test/e2e
           GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=gameplane-postgres-ha \
-            go test -tags=e2e -timeout 20m -v -parallel 1 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 20m -v -parallel 1 -run "$RUN_REGEX" ./...
       - name: dump the HA cluster on failure
         if: failure() && (steps.pg_ha_setup.outcome == 'failure' || steps.pg_ha.outcome == 'failure')
         uses: ./.github/actions/dump-cluster-state
@@ -3306,7 +3318,7 @@ jobs:
               'standalone-compose': (n) => n === 'standalone Compose smoke',
               'workflow-lint': (n) => n === 'workflow lint',
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
-              'api-postgres': (n) => n === 'api (postgres)',
+              'api-postgres': (n) => n.startsWith('api (postgres) / '),
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
               'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single) \//.test(n) && n.includes('/ amd64 '),
               'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|bundled-db-single) \//.test(n) && n.includes('/ arm64 '),

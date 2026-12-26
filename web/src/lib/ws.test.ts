@@ -48,18 +48,24 @@ describe("openWS", () => {
     vi.unstubAllGlobals();
   });
 
-  it("discards queued and live commands and stops reconnects after another tab signs in", () => {
+  it.each([false, true])("drops commands, frames and retries on session change (rebound=%s)", rebound => {
     document.cookie = "gameplane_csrf=first; Path=/";
     bindBrowserSession();
     try {
-      const start = () => openWS("/ws/servers/game/console", { onMessage: () => {} });
+      const onMessage = vi.fn();
+      const start = () => openWS("/ws/servers/game/console", { onMessage });
       const pending = start();
       pending.send("queued");
       const connected = start();
       FakeSocket.instances[1].triggerOpen();
+      FakeSocket.instances[1].triggerMessage("current");
+      expect(onMessage).toHaveBeenCalledWith("current");
       start();
       FakeSocket.instances[2].triggerClose();
       document.cookie = "gameplane_csrf=second; Path=/";
+      if (rebound) bindBrowserSession();
+      FakeSocket.instances[1].triggerMessage("obsolete");
+      expect(onMessage).toHaveBeenCalledTimes(1);
       FakeSocket.instances[0].triggerOpen();
       connected.send("live");
       vi.advanceTimersByTime(60_000);

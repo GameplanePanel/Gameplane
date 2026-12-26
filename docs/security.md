@@ -99,6 +99,12 @@ refreshes and temporary connection errors preserve the current account’s
 drafts. A rejected identity clears its cached data. The API checks the
 session, CSRF header and current access independently on each mutation.
 
+The dashboard checks the original session again when a response body
+finishes, before handing a file, log or backup to the browser, and as it
+receives stream messages. A new sign-in in the same tab also invalidates
+requests from the previous session. Downloads already handed to the browser
+remain in its download manager. Changing accounts cannot erase a saved file.
+
 On first OIDC login for a subject, Gameplane creates a user row. Without
 role mappings the role is `viewer` and admins must promote new OIDC users
 manually; with role mappings the role comes from the user's IdP groups (see
