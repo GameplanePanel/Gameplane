@@ -2636,7 +2636,7 @@ jobs:
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_GAME_BOT=1 \
-            go test -tags=e2e -timeout 30m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -timeout 40m -v -run "$RUN_REGEX" ./...
       - name: upload cold-join and node-pressure measurements
         if: always() && matrix.test == 'TestColdWakeFleet_ConcurrentJoins'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

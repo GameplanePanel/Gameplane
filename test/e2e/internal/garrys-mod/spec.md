@@ -209,7 +209,7 @@ No external modules.
 ### Boot Time and Disk
 
 **Configured budgets:**
-- **Ready timeout budget:** 10 minutes (configured in `garrysmod_bot_e2e_test.go`). First boot requires pulling the image from Docker registry.
+- **Ready timeout budget:** 20 minutes (configured in `garrysmod_bot_e2e_test.go`). First boot requires pulling the image from Docker registry.
 - **Storage size:** 2Gi (allocated in PVC; actual usage depends on server save data, typically small).
 - **Probe deadline:** 4 minutes (configured in `garrysmod_bot_e2e_test.go`; how long the in-cluster probe retries A2S and source queries before timing out).
 - **CPU/memory requests:** 500m CPU, 1Gi memory; limits 2 CPU, 2Gi memory.
