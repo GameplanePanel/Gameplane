@@ -787,6 +787,19 @@ const oidcHelmAdminGroup = "gameplane-e2e-oidc-admins"
 // server-side, over the cluster-internal issuer URL.
 func oidcHelmLogin(t *testing.T, apiBase, idpBase, sub, email string, groups []string) string {
 	t.Helper()
+	_, me := oidcHelmSession(t, apiBase, idpBase, sub, email, groups)
+	return me.Role
+}
+
+type oidcPanelUser struct {
+	ID   int64  `json:"id"`
+	Role string `json:"role"`
+}
+
+// oidcHelmSession keeps the original browser cookies for authenticated writes.
+// The caller owns the port-forward used for this session.
+func oidcHelmSession(t *testing.T, apiBase, idpBase, sub, email string, groups []string) (*APIClient, oidcPanelUser) {
+	t.Helper()
 
 	cli := &http.Client{
 		Jar:           newInsecureCookieJar(),
@@ -803,9 +816,39 @@ func oidcHelmLogin(t *testing.T, apiBase, idpBase, sub, email string, groups []s
 	if startResp.StatusCode != http.StatusFound {
 		t.Fatalf("oidc start status = %d, want 302", startResp.StatusCode)
 	}
-	authorizeURL, err := url.Parse(startResp.Header.Get("Location"))
+	query := oidcAuthorize(t, cli, startResp.Header.Get("Location"), idpBase, sub, email, groups, "")
+
+	// 4. GET /auth/oidc/helm/callback — the API exchanges the code
+	// against the fake IdP's /token (dialed server-side, in-cluster),
+	// verifies the ID token, computes the role, and creates/updates the
+	// user before redirecting to "/" with a session cookie.
+	callbackResp := oidcDo(t, cli, http.MethodGet, apiBase+"/auth/oidc/helm/callback?"+query, nil)
+	_ = callbackResp.Body.Close()
+	if callbackResp.StatusCode != http.StatusFound {
+		t.Fatalf("oidc callback status = %d, want 302", callbackResp.StatusCode)
+	}
+
+	// 5. GET /users/me with the session cookie the callback just set.
+	me := oidcCurrentUser(t, cli, apiBase)
+	session := &APIClient{BaseURL: apiBase, HTTP: cli}
+	for _, cookie := range cli.Jar.Cookies(nil) {
+		if cookie.Name == "gameplane_csrf" {
+			session.CSRF = cookie.Value
+		}
+	}
+	if session.CSRF == "" {
+		t.Fatal("oidc login set no gameplane_csrf cookie")
+	}
+	return session, me
+}
+
+// Only the dashboard-managed provider needs a redirect override. The Helm
+// path must use the redirect configured by the chart.
+func oidcAuthorize(t *testing.T, cli *http.Client, location, idpBase, sub, email string, groups []string, redirect string) string {
+	t.Helper()
+	authorizeURL, err := url.Parse(location)
 	if err != nil {
-		t.Fatalf("parse start Location: %v", err)
+		t.Fatal("invalid OIDC start location")
 	}
 
 	// 2. Rewrite the authorize URL onto the fake IdP's port-forward, and
@@ -814,11 +857,14 @@ func oidcHelmLogin(t *testing.T, apiBase, idpBase, sub, email string, groups []s
 	// screen).
 	idpURL, err := url.Parse(idpBase)
 	if err != nil {
-		t.Fatalf("parse idp base: %v", err)
+		t.Fatal("invalid test IdP base URL")
 	}
 	authorizeURL.Scheme = idpURL.Scheme
 	authorizeURL.Host = idpURL.Host
 	q := authorizeURL.Query()
+	if redirect != "" {
+		q.Set("redirect_uri", redirect)
+	}
 	q.Set("sub", sub)
 	q.Set("email", email)
 	q.Set("groups", strings.Join(groups, ","))
@@ -835,34 +881,27 @@ func oidcHelmLogin(t *testing.T, apiBase, idpBase, sub, email string, groups []s
 	}
 	callbackLoc, err := url.Parse(authorizeResp.Header.Get("Location"))
 	if err != nil {
-		t.Fatalf("parse authorize Location: %v", err)
+		t.Fatal("invalid OIDC callback location")
 	}
-
-	// 4. GET /auth/oidc/helm/callback — the API exchanges the code
-	// against the fake IdP's /token (dialed server-side, in-cluster),
-	// verifies the ID token, computes the role, and creates/updates the
-	// user before redirecting to "/" with a session cookie.
-	callbackResp := oidcDo(t, cli, http.MethodGet, apiBase+"/auth/oidc/helm/callback?"+callbackLoc.RawQuery, nil)
-	cbBody, _ := io.ReadAll(callbackResp.Body)
-	_ = callbackResp.Body.Close()
-	if callbackResp.StatusCode != http.StatusFound {
-		t.Fatalf("oidc callback status = %d, want 302: %s", callbackResp.StatusCode, string(cbBody))
+	if callbackLoc.Query().Get("code") == "" || callbackLoc.Query().Get("state") == "" {
+		t.Fatal("test IdP callback lacks a code or state")
 	}
+	return callbackLoc.RawQuery
+}
 
-	// 5. GET /users/me with the session cookie the callback just set.
+func oidcCurrentUser(t *testing.T, cli *http.Client, apiBase string) oidcPanelUser {
+	t.Helper()
 	meResp := oidcDo(t, cli, http.MethodGet, apiBase+"/users/me", nil)
-	meBody, _ := io.ReadAll(meResp.Body)
-	_ = meResp.Body.Close()
+	defer func() { _ = meResp.Body.Close() }()
 	if meResp.StatusCode != http.StatusOK {
-		t.Fatalf("/users/me %d: %s", meResp.StatusCode, string(meBody))
+		t.Fatalf("/users/me status = %d, want 200", meResp.StatusCode)
 	}
-	var me struct {
-		Role string `json:"role"`
+	var me oidcPanelUser
+	raw, err := io.ReadAll(meResp.Body)
+	if err != nil || json.Unmarshal(raw, &me) != nil || me.ID <= 0 || me.Role == "" {
+		t.Fatal("missing or invalid OIDC user identity or panel role")
 	}
-	if err := json.Unmarshal(meBody, &me); err != nil {
-		t.Fatalf("decode /users/me: %v\n%s", err, string(meBody))
-	}
-	return me.Role
+	return me
 }
 
 // oidcNoRedirect stops http.Client from following redirects on its own:
@@ -877,11 +916,11 @@ func oidcDo(t *testing.T, cli *http.Client, method, rawURL string, body io.Reade
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, rawURL, body)
 	if err != nil {
-		t.Fatalf("build request for %s: %v", rawURL, err)
+		t.Fatalf("build OIDC %s request (URL withheld): %T", method, err)
 	}
 	resp, err := cli.Do(req)
 	if err != nil {
-		t.Fatalf("do %s %s: %v", method, rawURL, err)
+		t.Fatalf("send OIDC %s request (URL withheld): %T", method, err)
 	}
 	return resp
 }

@@ -329,6 +329,15 @@ Go invocation has a 45-minute deadline within the existing 60-minute job budget.
 
 ### Credential responses
 
+In the multicluster account-removal test, wait for the new GameServer UID
+and its admitted template revision before issuing the share. The first
+anonymous read must identify that server and deny wake access. After
+account deletion and again after SSO creates a fresh viewer, require the
+same 404 body while the original server is still present. Keep share
+tokens, OIDC codes, state and credential bodies out of failure messages.
+Fixture cleanup uses the UID returned by creation. A subtest that reuses a
+Busybox template or server must leave it in place for its creator.
+
 The MCP and SFTP tests check that a one-time token, password or session response
 disables caching. Never include credential response bodies in failure messages,
 including requests that should have been denied. Compare the IDs and revocation
