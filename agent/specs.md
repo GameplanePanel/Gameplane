@@ -64,7 +64,7 @@ for a configured Minecraft Java checkpoint adapter. Its pod-bound
 ```
 agent/
 ├── cmd/main.go              # Entry point: flag parsing, auth setup, chi router, heartbeat goroutine
-├── cmd/metrics.go           # Separate plain-HTTP /metrics listener (--metrics-addr), off the mTLS control mux
+├── cmd/metrics.go           # Separate mTLS /metrics listener (--metrics-addr) for the monitoring certificate, off the control mux
 ├── internal/
 │   ├── a2s/                 # Valve A2S_INFO client for player counts (capabilities.players.query)
 │   ├── actions/             # Module-declared operator actions (templated RCON)
@@ -140,7 +140,7 @@ Mode: In-pod HTTP/HTTPS sidecar (runs as a container sidecar or as a pod share-p
 | Flag | Default | Env var | Purpose |
 |------|---------|---------|---------|
 | `--addr` | `:8090` | — | HTTP listen address for the mTLS control mux (e.g., `:8090` for all interfaces) |
-| `--metrics-addr` | `:9090` | `GAMEPLANE_METRICS_ADDR` | Listen address for the separate Prometheus metrics listener, plain HTTP with no auth (empty disables it); never shares `--addr`'s mTLS control mux, so a scraper needs no client cert |
+| `--metrics-addr` | `:9090` | `GAMEPLANE_METRICS_ADDR` | Listen address for the separate Prometheus metrics listener, mTLS for the role `monitoring` only (empty disables it). Never shares `--addr`'s control mux, so the certificate of a scraper opens no control route |
 | `--data-root` | `/data` | — | Root path for file operations (agent restricts all I/O here) |
 | `--rcon-host` | `127.0.0.1` | — | RCON server host (loopback in-pod) |
 | `--rcon-port` | `25575` | — | RCON server port (game-specific default) |
@@ -182,26 +182,21 @@ While a GameServer is stopped, the operator can run a short-lived `<gs>-files` p
 **Outside the auth middleware, on the `--addr` control mux:**
 - `GET /healthz` — Liveness probe; returns `200 ok`. Registered outside the auth middleware. In mTLS mode (always used by the operator) the TLS handshake requires a verified client certificate for every path, including this one.
 
-**Unauthenticated, on the separate `--metrics-addr` listener — not the control mux above, and never TLS:**
+**mTLS for the role `monitoring` only, on the separate `--metrics-addr` listener, not the control mux above:**
 - `GET /metrics` — Prometheus metrics exposition. (F-216, canonical rationale;
-  other mentions of F-216 elsewhere in the repo point back here.) The
-  agent's only listener used to be the mTLS control port, so a plain-HTTP
-  PodMonitor scrape of that port always failed the TLS handshake and every
-  agent target showed "down" in Prometheus. An earlier fix instead handed
-  Prometheus the same mTLS client cert the API presents to agents — rejected,
-  because `RequireAndVerifyClientCert` accepts that cert for every control
-  route (console, files, RCON), not just `/metrics`, which is more trust
-  than a scraper needs. The fix here is this separate, unauthenticated
-  `--metrics-addr` listener: a scraper never needs the client cert that
-  unlocks console/files/RCON on the control mux. `buildAgentContainer`
-  (`operator/internal/controller/gameserver_controller.go`) declares this
-  listener's port as a named `metrics` containerPort (9090), and the monitoring
-  add-on's agent `PodMonitor` targets it by that name rather than a bare
-  `portNumber`, so the scrape works on any Prometheus-Operator CRD version.
-  The games-namespace `default-deny-ingress` policy admits this port only
-  when an operator opts in via `serviceMonitors.scrapeNamespaceSelector` of
-  the monitoring add-on (see `charts/gameplane-monitoring/templates/networkpolicies.yaml`'s
-  `allow-prometheus-to-agent` policy and `docs/security.md`).
+  other mentions of F-216 elsewhere in the repo point back here.) A scraper
+  must not hold a certificate that opens the control routes (console, files,
+  RCON), so metrics have a listener of their own, and since spec 057 a
+  certificate of their own: the control mux refuses the role `monitoring` and
+  this listener refuses every other one. A refused caller is counted in
+  `gameplane_tls_refused_callers_total{reason}`. An agent that still holds a
+  certificate of the old agent CA refuses every scrape until the operator has
+  given it a new one. `buildAgentContainer`
+  (`operator/internal/controller/gameserver_controller.go`) declares the port
+  as `metrics-tls` (9090); the plain port of earlier releases was named
+  `metrics`, so Prometheus never tries TLS on a Pod that does not speak it. The network
+  opens the port through the add-on's `serviceMonitors.scrapeNamespaceSelector`
+  (`allow-prometheus-to-agent`).
 
 **Protected (all require the certificate of a part that may use the route):**
 
@@ -303,7 +298,7 @@ For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspec
 
 ## Key invariants
 
-- **Every protected request is authenticated**: The `auth` package gates all protected game-data routes (`/files`, `/logs`, `/console`, `/players`, RCON) by the certificate of the caller. The documented public endpoints (`/healthz` on the control mux, `/metrics` on its separate listener) are the only exceptions; see above.
+- **Every protected request is authenticated**: The `auth` package gates all protected game-data routes (`/files`, `/logs`, `/console`, `/players`, RCON) by the certificate of the caller. The documented public endpoints (`/healthz` on the control mux, `/metrics` on its separate listener, for the role `monitoring`) are the only exceptions; see above.
 - **File write access**: `files.write` and `files.savePart` publish replacements owned by the unprivileged agent. For a different original owner, a Linux POSIX access ACL preserves that exact UID's owner permissions. The original group and all existing effective named-user, named-group and other permissions are retained; widening the ACL mask never revives previously masked grants. Subsequent edits retain this ACL. New files use `0o644` (`0o664` when the agent has a shared group, see **New files join the game's group**) and do not inherit extra named grants. Replacing another UID's file requires POSIX ACL support; preserving the original group requires that group to be available to the agent. Unsupported access metadata, a refused group change, or a detected concurrent regular-file replacement returns a conflict and leaves the previous file intact. This does not add privileges or grant access to other users. As with ordinary rename-based writes, an external process can still replace the destination after the final metadata check; callers must coordinate concurrent writers.
 - **Cross-UID file access regression**: The amd64 agent CI job runs `TestFileAccessAcrossUIDs` from a compiled test binary under a root harness. The harness launches capability-free agent UID 65532 and game UID 1000 subprocesses, checks writes and multipart uploads over real game-owned `0600`/`0644` files, verifies masked named-user/group access, and verifies atomic failure. The normal unprivileged suite skips this harness; production privileges are unchanged.
 - **Direct mod file permissions**: Non-extracted mod uploads and downloads are set to `mods.moduleFileMode` (`0o644`) before rename. Extracted mod files remain covered by the existing world-readable invariant.
@@ -372,7 +367,7 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 - **No half-written uploads, and no lost files on a failed write**: `files.write` and `files.savePart` write to a temp file in the destination directory first and rename it over the target only once the copy succeeds. A failure partway through (truncated body, read error, over-limit part, out of space) removes only the temp file — a pre-existing file at that path is never truncated or deleted by a failed write or upload. The temp file is created, chmodded, fsynced and renamed through the same parent directory descriptor.
 - **Extracted mod files are 0o644, not 0o600**: `mods.moduleFileMode` grants group+world read so the game container — which runs under whatever uid its own image needs (not the agent's uid) — can read its shared mods volume; `FSGroup` alone doesn't help here since it only changes group ownership, not mode bits. The tradeoff is scoped: the `.golangci.yml` gosec G302 exclusion applies to `agent/internal/mods/mods.go` only.
 - **Low privilege within pod**: The agent is a sidecar container (not privileged, not root unless the game container is). It reads `/proc` only for the game process and the pause process; it cannot access other pods' data.
-- **No unauthenticated game-data exposure**: `/metrics` (its own separate, unauthenticated listener) is public, and `/healthz` is outside the auth middleware on the control mux (in mTLS mode the TLS handshake still requires a verified client certificate for it); all game data (`/files`, `/logs`, `/console`, `/players`) requires authentication. `/metrics` is deliberately never reachable through the mTLS control mux, so a Prometheus scraper is never handed the client cert that would also unlock those authenticated routes.
+- **No unauthenticated game-data exposure**: `/metrics` is on its own listener and answers only to the role `monitoring`, and `/healthz` is outside the auth middleware on the control mux (in mTLS mode the TLS handshake still requires a verified client certificate for it); all game data (`/files`, `/logs`, `/console`, `/players`) requires authentication. `/metrics` is deliberately never reachable through the mTLS control mux, and the control mux refuses the role `monitoring`, so a Prometheus scraper never holds a certificate that unlocks those routes.
 - **Network context**: The agent runs inside the game pod and is reached via service DNS (e.g., `gameserver-pod-0.gameplane-games.svc.cluster.local:8090`). The pod's NetworkPolicy may restrict egress (e.g., games namespace has default-deny-egress); the agent's mod downloads and heartbeat calls must be compatible with that policy.
 
 ## Testing & coverage

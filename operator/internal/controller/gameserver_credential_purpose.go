@@ -44,7 +44,7 @@ func (r *GameServerReconciler) generatedSecretAllowed(gs *gp.GameServer, sec *co
 	labels := sec.Labels
 	kind := corev1.SecretTypeOpaque
 	switch sec.Name {
-	case agentTLSSecretName(gs), captureTLSSecretName(gs):
+	case agentTLSSecretName(gs), captureTLSSecretName(gs), tunnelTLSSecretName(gs):
 		kind = corev1.SecretTypeTLS
 	case curseforgeKeySecretName(gs):
 		if existing && labels[curseforgeKeyCopyLabel] != "true" {

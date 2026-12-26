@@ -91,7 +91,7 @@ finalizer until those references are gone. These explicit waits use
 Existing restore fence-write requeues and writer-drain polling remain unchanged,
 and every resumed restore pass still verifies the workload fence and live writers.
 
-- Preserve explicit optional numeric performance declarations in template capabilities passed to the agent; CRD validation restricts signal/unit pairs and finite decimal thresholds. Tunnel containers name their existing 8091 listener `relay-metrics` for PodMonitor discovery; health, resources and provider identity policies remain unchanged.
+- Preserve explicit optional numeric performance declarations in template capabilities passed to the agent; CRD validation restricts signal/unit pairs and finite decimal thresholds. Tunnel containers name port 8091 `health` (plain, `ok` or `not ok` only) and port 9092 `metrics-tls`, which the PodMonitor discovers. The operator issues `<server>-tunnel-tls` for it, mounts it at `/etc/gameplane/pki` and deletes it with the tunnel.
 
 - **Relay health:** frp identities use GameServer UID without changing advertised port names. frp/Playit Deployments use one replica, Recreate, a wrapper startup probe and a provider readiness probe on TCP 8091. `TunnelReady` requires the current observed generation and updated/ready replicas with the new probe; legacy unprobed Pods cannot report success. Playit v1.0.10's cached IPC assignment cannot confirm a relay connection, so it reports unknown/not ready rather than optimistic success. Preserve `TunnelResources` defaults and override removal. See `docs/relay-health.md` for health bounds, migration and the provider limitation.
 
@@ -136,7 +136,7 @@ These refusals are workload rejections too (Ready/Failed with the reason, a
 suspended server still scales down; `gameserver_workload_guards.go`):
 
 - **Sidecar ports** (`validateSidecarPorts`): a template may not advertise TCP
-  8090 (agent mTLS control), 9090 (agent plain-HTTP metrics) or 9091 (capture
+  8090 (agent mTLS control), 9090 (agent mTLS metrics) or 9091 (capture
   sidecar). The sidecars share the game pod's network namespace, so an
   advertised one would publish the sidecar on the game Service, Hostport or
   tunnel. UDP and unadvertised ports are unaffected. A held rollout to such a
@@ -944,7 +944,7 @@ The root hold is decided in `security_settings.go`. The operator reads the Confi
 
 | Flag | Type | Default | Purpose |
 |------|------|---------|---------|
-| `--metrics-bind-address` | string | `:8080` | Prometheus metrics endpoint address. |
+| `--metrics-bind-address` | string | `:8080` | Prometheus metrics endpoint address, mTLS for the role `monitoring` only. Without `--pki-namespace` (local runs) the endpoint is off. |
 | `--health-probe-bind-address` | string | `:8081` | Liveness/readiness probes address. |
 | `--leader-elect` | bool | `false` | Enable leader election (multi-replica deployments). |
 | `--agent-image` | string | `ghcr.io/gameplanepanel/gameplane/agent:dev` | Container image for injected agent sidecar. |

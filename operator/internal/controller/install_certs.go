@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -33,6 +34,13 @@ const (
 	callerCheckTimeout = 3 * time.Second
 
 	captureTLSVolume = "capture-tls"
+	tunnelTLSVolume  = "tunnel-tls"
+	tunnelTLSDir     = "/etc/gameplane/pki"
+
+	// metricsTLSPort names a metrics port that needs the monitoring
+	// certificate. Pods of older releases serve theirs in the clear under
+	// other names, so no scrape reaches the wrong kind.
+	metricsTLSPort = "metrics-tls"
 )
 
 // InstallCertificates issues the certificates of the parts that belong to one
@@ -87,6 +95,26 @@ func (c *InstallCertificates) holds(sec *corev1.Secret) bool {
 // captureTLSSecretName returns the Secret of a server's capture sidecar.
 func captureTLSSecretName(gs *gameplanev1alpha1.GameServer) string { return gs.Name + "-capture-tls" }
 
+// tunnelTLSSecretName returns the Secret of a server's tunnel.
+func tunnelTLSSecretName(gs *gameplanev1alpha1.GameServer) string { return gs.Name + "-tunnel-tls" }
+
+// metricsDNSName is the name Prometheus expects in the certificate of a part
+// that it finds by Pod address. It is the same for all servers, because a
+// PodMonitor has one server name for all its Pods.
+func metricsDNSName(role pki.Role) string { return string(role) + ".metrics.gameplane.internal" }
+
+// reconcileTunnelCertificate keeps the certificate of a server's tunnel.
+func (r *GameServerReconciler) reconcileTunnelCertificate(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
+	if r.InstallCertificates == nil {
+		return nil
+	}
+	ca, err := r.InstallCertificates.authority(ctx)
+	if err != nil {
+		return err
+	}
+	return r.reconcileServerCertificate(ctx, gs, ca, tunnelTLSSecretName(gs), pki.RoleTunnel, []string{metricsDNSName(pki.RoleTunnel)})
+}
+
 // reconcileServerCertificates keeps the certificates of a server's agent and
 // capture sidecar current. An agent that still runs on the agent CA of an
 // older release stays there until it says that it checks its callers.
@@ -109,7 +137,8 @@ func (r *GameServerReconciler) reconcileServerCertificates(ctx context.Context, 
 	if legacy {
 		return r.reconcileAgentTLS(ctx, gs)
 	}
-	return r.reconcileServerCertificate(ctx, gs, ca, agentTLSSecretName(gs), pki.RoleAgent, dnsNames)
+	return r.reconcileServerCertificate(ctx, gs, ca, agentTLSSecretName(gs), pki.RoleAgent,
+		append(slices.Clone(dnsNames), metricsDNSName(pki.RoleAgent)))
 }
 
 // staysOnAgentCA reports whether the server's agent must keep a certificate

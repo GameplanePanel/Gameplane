@@ -207,6 +207,10 @@ func (r *GameServerReconciler) reconcileTunnel(
 		return r.clearTunnelCredentialRefused(ctx, gs)
 	}
 
+	if err := r.reconcileTunnelCertificate(ctx, gs); err != nil {
+		return err
+	}
+
 	// Create or update the tunnel Deployment.
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -259,10 +263,10 @@ func (r *GameServerReconciler) reconcileTunnel(
 				ContainerPort: p.ContainerPort,
 				Protocol:      p.Protocol,
 			}
-			// The generated health port owns this discovery name. Forwarded
-			// port metadata is optional; the provider still uses the unchanged
-			// template/API name in its actual mapping.
-			if cp.Name == "relay-metrics" {
+			// The generated ports own these discovery names, the last one in
+			// older releases. Forwarded port metadata is optional; the provider
+			// still uses the unchanged template/API name in its actual mapping.
+			if cp.Name == "health" || cp.Name == metricsTLSPort || cp.Name == "relay-metrics" {
 				cp.Name = ""
 			}
 			ports = append(ports, cp)
@@ -401,6 +405,14 @@ func (r *GameServerReconciler) reconcileTunnel(
 		var volumes []corev1.Volume
 		var volumeMounts []corev1.VolumeMount
 
+		if r.InstallCertificates != nil {
+			envVars = append(envVars, corev1.EnvVar{Name: "TUNNEL_PKI_DIR", Value: tunnelTLSDir})
+			volumes = append(volumes, corev1.Volume{Name: tunnelTLSVolume, VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{SecretName: tunnelTLSSecretName(gs)},
+			}})
+			volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: tunnelTLSVolume, MountPath: tunnelTLSDir, ReadOnly: true})
+		}
+
 		if tunnel.CredentialsSecretRef != nil && tunnel.CredentialsSecretRef.Name != "" {
 			secName := tunnel.CredentialsSecretRef.Name
 			credKey, credKeyKnown := tunnelCredentialKey(tunnel.Provider)
@@ -453,7 +465,11 @@ func (r *GameServerReconciler) reconcileTunnel(
 			readiness = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt(8091)}}, PeriodSeconds: 5, TimeoutSeconds: 2, FailureThreshold: 1}
 		}
 		dep.Spec.Template.Spec.Volumes = volumes
-		ports = append(ports, corev1.ContainerPort{Name: "relay-metrics", ContainerPort: 8091, Protocol: corev1.ProtocolTCP})
+		ports = append(ports, corev1.ContainerPort{Name: "health", ContainerPort: 8091, Protocol: corev1.ProtocolTCP})
+		// Without a certificate of its own the relay serves no metrics.
+		if r.InstallCertificates != nil {
+			ports = append(ports, corev1.ContainerPort{Name: metricsTLSPort, ContainerPort: 9092, Protocol: corev1.ProtocolTCP})
+		}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "tunnel",
 			Image:           image,
@@ -749,7 +765,10 @@ func frpLiteralServerCIDR(addr string) (string, bool) {
 
 func (r *GameServerReconciler) deleteTunnel(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
 	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-tunnel", Namespace: gs.Namespace}}
-	return r.deleteIfControlledBy(ctx, gs, dep, client.PropagationPolicy(metav1.DeletePropagationBackground))
+	if err := r.deleteIfControlledBy(ctx, gs, dep, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil {
+		return err
+	}
+	return r.deleteIfControlledBy(ctx, gs, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: tunnelTLSSecretName(gs), Namespace: gs.Namespace}})
 }
 
 // relayBackingPorts maps each advertised port name to the main Service's

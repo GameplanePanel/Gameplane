@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -217,5 +219,76 @@ func TestCaptureSidecarUsesItsOwnCertificateWhereThePodHasIt(t *testing.T) {
 	pod := &corev1.Pod{Spec: corev1.PodSpec{Volumes: r.captureCertificateVolume(agentOwnershipGameServer())}}
 	if got := withCaptureCertificate(pod, *container.DeepCopy()).VolumeMounts[0].Name; got != captureTLSVolume {
 		t.Errorf("mounts %s, want %s", got, captureTLSVolume)
+	}
+}
+
+func TestTunnelMetricsNeedACertificateOfTheTunnel(t *testing.T) {
+	r, gs := moveReconciler(t, &askedAgent{})
+	gs.Spec.Networking.Tunnel = &gameplanev1alpha1.GameServerTunnel{
+		Enabled: true, Provider: "frp", Frp: &gameplanev1alpha1.FrpTunnelSpec{ServerAddr: "relay.example"},
+	}
+	tmpl := singlePortTemplate(true, "minecraft")
+	tmpl.Spec.Ports[0].Name = "health"
+	if err := r.reconcileTunnel(t.Context(), gs, tmpl, true); err != nil {
+		t.Fatal(err)
+	}
+	sec := serverSecret(t, r, "srv-tunnel-tls")
+	assertInstallCertificate(t, sec, pki.RoleTunnel)
+	certs, err := pki.ParseCertificates(sec.Data["tls.crt"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(certs[0].DNSNames, []string{"tunnel.metrics.gameplane.internal"}) {
+		t.Errorf("DNS names %v, want the one Prometheus expects", certs[0].DNSNames)
+	}
+
+	var dep appsv1.Deployment
+	key := types.NamespacedName{Namespace: "ns", Name: "srv-tunnel"}
+	if err := r.Get(t.Context(), key, &dep); err != nil {
+		t.Fatal(err)
+	}
+	container := dep.Spec.Template.Spec.Containers[0]
+	ports := map[string]int32{}
+	for _, port := range container.Ports {
+		if port.Name != "" {
+			ports[port.Name] = port.ContainerPort
+		}
+	}
+	// The template's own port named "health" has lost its name.
+	if len(ports) != 2 || ports["health"] != 8091 || ports["metrics-tls"] != 9092 {
+		t.Errorf("named ports %v", ports)
+	}
+	if !slices.Contains(container.Env, corev1.EnvVar{Name: "TUNNEL_PKI_DIR", Value: "/etc/gameplane/pki"}) {
+		t.Errorf("environment %v", container.Env)
+	}
+	mounted := slices.ContainsFunc(dep.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool {
+		return v.Secret != nil && v.Secret.SecretName == "srv-tunnel-tls"
+	})
+	if !mounted || !slices.ContainsFunc(container.VolumeMounts, func(m corev1.VolumeMount) bool {
+		return m.MountPath == "/etc/gameplane/pki" && m.ReadOnly
+	}) {
+		t.Errorf("the certificate is not mounted: %v, %v", dep.Spec.Template.Spec.Volumes, container.VolumeMounts)
+	}
+
+	if err := r.reconcileTunnel(t.Context(), gs, tmpl, false); err != nil {
+		t.Fatal(err)
+	}
+	var gone corev1.Secret
+	if err := r.Get(t.Context(), types.NamespacedName{Namespace: "ns", Name: "srv-tunnel-tls"}, &gone); !apierrors.IsNotFound(err) {
+		t.Errorf("the certificate of a removed tunnel: %v, want not found", err)
+	}
+}
+
+func TestAgentCertificateHasTheNamePrometheusExpects(t *testing.T) {
+	r, gs := moveReconciler(t, &askedAgent{})
+	if err := r.reconcileServerCertificates(t.Context(), gs); err != nil {
+		t.Fatal(err)
+	}
+	certs, err := pki.ParseCertificates(serverSecret(t, r, "srv-agent-tls").Data["tls.crt"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := certs[0].VerifyHostname("agent.metrics.gameplane.internal"); err != nil {
+		t.Error(err)
 	}
 }

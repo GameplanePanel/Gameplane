@@ -745,13 +745,17 @@ func main() {
 
 	// Prometheus metrics get their own listener, so the public API port
 	// (the one the ingress and the web front end route to) never serves
-	// them. The chart's ServiceMonitor scrapes this port in-cluster.
+	// them. It lets in the monitoring certificate only.
 	var metricsSrv *http.Server
 	if cfg.metricsAddr != "" {
-		metricsSrv = newMetricsServer(cfg.metricsAddr)
+		metricsSrv, err = newMonitoredServer(cfg.metricsAddr, cfg.pkiDir)
+		if err != nil {
+			logger.Error("start the metrics listener", "err", err)
+			os.Exit(1)
+		}
 		go func() {
 			logger.Info("metrics listening", "addr", cfg.metricsAddr)
-			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := metricsSrv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Error("metrics listen", "err", err)
 				os.Exit(1)
 			}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/pki"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // The addresses of a receiver that runs beside a panel (PKI_DIR is set).
@@ -16,6 +17,7 @@ const (
 	defaultPartListen          = ":8443"
 	defaultPartDashboardListen = ":8444"
 	defaultHealthListen        = ":8081"
+	defaultMetricsListen       = ":9090"
 )
 
 // listener is one address the receiver serves.
@@ -51,7 +53,8 @@ func (s *server) listeners() ([]listener, error) {
 
 // partListeners serves reports to the panel's API only, checked in the
 // handshake, and what people open in a browser over HTTPS on a port of its
-// own. The kubelet's port says that the process answers and nothing else.
+// own. Metrics go to the monitoring certificate, on their port alone. The
+// kubelet's port says that the process answers and nothing else.
 func (s *server) partListeners(source pki.Source) ([]listener, error) {
 	callers, err := pki.Server{Source: source, Allowed: []pki.Role{pki.RoleAPI}, OnRefused: s.callerRefused}.TLSConfig()
 	if err != nil {
@@ -59,7 +62,15 @@ func (s *server) partListeners(source pki.Source) ([]listener, error) {
 	}
 	ingest := newHTTPServer(s.cfg.listen, s.routes())
 	ingest.TLSConfig = callers
-	out := []listener{{"ingest", ingest}, {"health", newHTTPServer(s.cfg.healthListen, healthRoutes())}}
+	scrapers, err := pki.Server{Source: source, Allowed: []pki.Role{pki.RoleMonitoring}, OnRefused: s.callerRefused}.TLSConfig()
+	if err != nil {
+		return nil, fmt.Errorf("load the certificate from %s: %w", s.cfg.pkiDir, err)
+	}
+	monitored := http.NewServeMux()
+	monitored.Handle("GET /metrics", promhttp.HandlerFor(s.reg, promhttp.HandlerOpts{}))
+	metrics := newHTTPServer(s.cfg.metricsListen, monitored)
+	metrics.TLSConfig = scrapers
+	out := []listener{{"ingest", ingest}, {"metrics", metrics}, {"health", newHTTPServer(s.cfg.healthListen, healthRoutes())}}
 
 	if s.cfg.dashboardToken == "" && !s.cfg.publicSummary {
 		return out, nil
@@ -67,6 +78,7 @@ func (s *server) partListeners(source pki.Source) ([]listener, error) {
 	mux := http.NewServeMux()
 	if s.cfg.dashboardToken != "" {
 		mux.Handle("/", s.dashboardRoutes())
+		mux.HandleFunc("/metrics", http.NotFound)
 	}
 	// Its callers have no certificate of this install, so they cannot use the
 	// ingest port.
@@ -115,8 +127,12 @@ func (c config) validateListeners() error {
 	if c.pkiDir == "" {
 		return nil
 	}
-	if c.listen == c.healthListen || c.listen == c.dashboardListen || c.healthListen == c.dashboardListen {
-		return errors.New("LISTEN_ADDR, HEALTH_ADDR and DASHBOARD_LISTEN_ADDR must differ")
+	seen := map[string]bool{}
+	for _, addr := range []string{c.listen, c.healthListen, c.dashboardListen, c.metricsListen} {
+		if seen[addr] {
+			return errors.New("LISTEN_ADDR, HEALTH_ADDR, METRICS_ADDR and DASHBOARD_LISTEN_ADDR must differ")
+		}
+		seen[addr] = true
 	}
 	return nil
 }

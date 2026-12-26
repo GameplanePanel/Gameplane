@@ -126,7 +126,7 @@ The main listener (`--addr`, default `:8443`) serves these route groups over mTL
 
 `--ingress-addr` (empty by default; the chart sets `:8444` with `web.enabled=false`) serves the same routes over HTTPS without a client certificate, for an Ingress controller that calls the API directly. `--health-addr` (default `:8081`, `cmd/health.go`) is the only plain listener: `GET /healthz`, `/readyz` and `/readyz/postgres-ha` answer a status with `ok` or `not ok`, everything else an empty 404 or 405. All listener addresses must differ.
 
-Prometheus metrics are not on these listeners: a separate metrics listener (`--metrics-addr`, env `GAMEPLANE_METRICS_ADDR`, default `:9090`, empty disables it; `cmd/metrics.go`) routes only `GET /metrics`, and the chart's ServiceMonitor scrapes it.
+Prometheus metrics are not on these listeners: a separate metrics listener (`--metrics-addr`, env `GAMEPLANE_METRICS_ADDR`, default `:9090`, empty disables it; `cmd/metrics.go`) routes only `GET /metrics`, over mTLS for the role `monitoring`, with the certificate in `--pki-dir`. The monitoring add-on's ServiceMonitor scrapes it.
 
 HTTP metrics (`internal/httpmetrics`, mounted before every other middleware): `gameplane_api_http_requests_total{method,route,code}` and `gameplane_api_http_request_duration_seconds{method,route}`, where `route` is the chi route pattern (`unmatched` when none answered) and unknown methods are `other`; streams (WebSocket, SSE, large transfers, followed system logs) are counted when they end, left out of the histogram, and gauged by `gameplane_api_open_streams` instead of `gameplane_api_http_requests_in_flight`. The listener also serves the database pool's `go_sql_*{db_name="gameplane"}` and `gameplane_api_build_info{version}`.
 
