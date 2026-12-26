@@ -571,6 +571,22 @@ it("represents security ID overrides separately from image defaults and effectiv
   );
 });
 
+it("uses the refreshed settings revision when removing a tunnel credential", async () => {
+  const { writes, refetch } = mount({
+    networking: {
+      fields: { "tunnel.credentials": null },
+      controls: { "tunnel.credentials": { kind: "credentials", editable: false } },
+    },
+  }, ["tunnelCredentials.remove"]);
+  expect(await screen.findByText("Configured")).toBeVisible();
+  await refetch("networking", "42");
+  await userEvent.click(await screen.findByRole("button", { name: "Remove tunnel credentials" }));
+  expect(await screen.findByText("Not configured")).toBeVisible();
+  expect(writes).toEqual([{
+    method: "DELETE", path: "/servers/arena:tunnel-credentials", version: "42", revision: "proof-42", body: undefined,
+  }]);
+});
+
 it.each(["replace", "remove"] as const)(
   "separates the tunnel %s duty from its sibling and pins the mutation",
   async (duty) => {
@@ -606,6 +622,7 @@ it.each(["replace", "remove"] as const)(
       method: duty === "replace" ? "PUT" : "DELETE",
       path: "/servers/arena:tunnel-credentials",
       version: "41",
+      revision: "proof-41",
       body: duty === "replace" ? { provider: "tailscale", values: { authKey: "new-key" } } : undefined,
     });
     expect(JSON.stringify(previews)).not.toContain("new-key");
