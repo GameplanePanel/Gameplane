@@ -35,17 +35,27 @@ var (
 	moduleSourceGVR   = schema.GroupVersionResource{Group: "gameplane.local", Version: "v1alpha1", Resource: "modulesources"}
 )
 
-// applyBusyboxTemplate creates (or reuses) a cluster-scoped GameTemplate
-// named tmplName with a tiny busybox spec. Test registers a Cleanup to
-// delete it.
-//
-// We don't wait for the template to be picked up by anything — it's
-// just a static blueprint, and the GameServer reconciler reads it on
-// demand.
+// Only the creator owns cleanup. A second user of a shared test fixture
+// must leave the original resource in place when that subtest ends.
+func applyBusyboxResource(t *testing.T, resources dynamic.ResourceInterface, obj *unstructured.Unstructured) {
+	t.Helper()
+	created, err := resources.Create(t.Context(), obj, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return
+	}
+	if err != nil {
+		t.Fatalf("create %s %s: %v", obj.GetKind(), obj.GetName(), err)
+	}
+	cleanupCreatedCR(t, resources, obj.GetName(), created.GetUID())
+}
+
 func applyBusyboxTemplate(t *testing.T, tmplName string) {
 	t.Helper()
-	ctx := context.Background()
-	tmpl := &unstructured.Unstructured{Object: map[string]any{
+	applyBusyboxResource(t, envInstance.Dyn.Resource(gameTemplateGVR), newBusyboxTemplate(tmplName))
+}
+
+func newBusyboxTemplate(tmplName string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameTemplate",
 		"metadata":   map[string]any{"name": tmplName},
@@ -60,14 +70,6 @@ func applyBusyboxTemplate(t *testing.T, tmplName string) {
 			},
 		},
 	}}
-	if _, err := envInstance.Dyn.Resource(gameTemplateGVR).
-		Create(ctx, tmpl, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		t.Fatalf("create template %s: %v", tmplName, err)
-	}
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(gameTemplateGVR).
-			Delete(context.Background(), tmplName, metav1.DeleteOptions{})
-	})
 }
 
 // applyBusyboxGameServer creates a namespaced GameServer pointing at
@@ -90,7 +92,6 @@ func applyBusyboxGameServerWithCapture(t *testing.T, ns, gsName, tmplName string
 
 func applyBusyboxGameServerSpec(t *testing.T, ns, gsName, tmplName string, captureEnabled bool) {
 	t.Helper()
-	ctx := context.Background()
 	spec := map[string]any{
 		"templateRef": map[string]any{"name": tmplName},
 	}
@@ -103,14 +104,7 @@ func applyBusyboxGameServerSpec(t *testing.T, ns, gsName, tmplName string, captu
 		"metadata":   map[string]any{"name": gsName, "namespace": ns},
 		"spec":       spec,
 	}}
-	if _, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).
-		Create(ctx, gs, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		t.Fatalf("create gameserver %s/%s: %v", ns, gsName, err)
-	}
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).
-			Delete(context.Background(), gsName, metav1.DeleteOptions{})
-	})
+	applyBusyboxResource(t, envInstance.Dyn.Resource(gameServerGVR).Namespace(ns), gs)
 }
 
 // waitPVCBound polls until the PVC reaches Bound (or timeout). The
@@ -199,7 +193,7 @@ func cleanupCreatedCR(t *testing.T, resources dynamic.ResourceInterface, name st
 // createRestore applies a Restore CR and registers cleanup on t.
 func createRestore(t *testing.T, ns, name, gsName, backupName string) *unstructured.Unstructured {
 	t.Helper()
-	return createRestoreContext(context.Background(), t, ns, name, gsName, backupName)
+	return createRestoreContext(t.Context(), t, ns, name, gsName, backupName)
 }
 
 func createRestoreContext(ctx context.Context, t *testing.T, ns, name, gsName, backupName string) *unstructured.Unstructured {
@@ -213,17 +207,12 @@ func createRestoreContext(ctx context.Context, t *testing.T, ns, name, gsName, b
 			"serverRef": map[string]any{"name": gsName},
 		},
 	}}
-	created, err := envInstance.Dyn.Resource(restoreGVR).Namespace(ns).
-		Create(ctx, rs, metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
+	restores := envInstance.Dyn.Resource(restoreGVR).Namespace(ns)
+	created, err := restores.Create(ctx, rs, metav1.CreateOptions{})
+	if err != nil {
 		t.Fatalf("create restore %s/%s: %v", ns, name, err)
 	}
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		_ = envInstance.Dyn.Resource(restoreGVR).Namespace(ns).
-			Delete(cleanupCtx, name, metav1.DeleteOptions{})
-	})
+	cleanupCreatedCR(t, restores, name, created.GetUID())
 	return created
 }
 
@@ -327,7 +316,6 @@ func waitStatefulSetReplicas(t *testing.T, ns, name string, want int32, timeout 
 // non-PTY mode (no controlling tty), which would crashloop the pod.
 func applyBusyboxPTYTemplate(t *testing.T, tmplName string) {
 	t.Helper()
-	ctx := context.Background()
 	tmpl := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameTemplate",
@@ -344,14 +332,7 @@ func applyBusyboxPTYTemplate(t *testing.T, tmplName string) {
 			},
 		},
 	}}
-	if _, err := envInstance.Dyn.Resource(gameTemplateGVR).
-		Create(ctx, tmpl, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		t.Fatalf("create pty template %s: %v", tmplName, err)
-	}
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(gameTemplateGVR).
-			Delete(context.Background(), tmplName, metav1.DeleteOptions{})
-	})
+	applyBusyboxResource(t, envInstance.Dyn.Resource(gameTemplateGVR), tmpl)
 }
 
 // applyBusyboxLogTickerTemplate creates a GameTemplate that appends the
@@ -361,7 +342,6 @@ func applyBusyboxPTYTemplate(t *testing.T, tmplName string) {
 // streamed frames.
 func applyBusyboxLogTickerTemplate(t *testing.T, tmplName, marker string) {
 	t.Helper()
-	ctx := context.Background()
 	tmpl := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameTemplate",
@@ -378,14 +358,7 @@ func applyBusyboxLogTickerTemplate(t *testing.T, tmplName, marker string) {
 			},
 		},
 	}}
-	if _, err := envInstance.Dyn.Resource(gameTemplateGVR).
-		Create(ctx, tmpl, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		t.Fatalf("create log-ticker template %s: %v", tmplName, err)
-	}
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(gameTemplateGVR).
-			Delete(context.Background(), tmplName, metav1.DeleteOptions{})
-	})
+	applyBusyboxResource(t, envInstance.Dyn.Resource(gameTemplateGVR), tmpl)
 }
 
 // dialAuthedWS opens a WebSocket against the API client's port-forward,
@@ -459,6 +432,36 @@ func waitBackupCount(t *testing.T, ns, schedName string, want int, timeout time.
 		}
 		return false, "succeeded labelled Backups got=" + itoa(got) + " want=" + itoa(want)
 	})
+}
+
+func TestGameServer_SharedFixtureKeepsOriginalUID(t *testing.T) {
+	t.Parallel()
+	const ns = "gameplane-games"
+	name := fmt.Sprintf("e2e-shared-fixture-%d", time.Now().UnixNano())
+	templates := envInstance.Dyn.Resource(gameTemplateGVR)
+	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
+	liveUID := func(resources dynamic.ResourceInterface) types.UID {
+		t.Helper()
+		obj, err := resources.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("read shared fixture %s: %v", name, err)
+		}
+		if obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil {
+			t.Fatalf("%s %s has no live identity", obj.GetKind(), name)
+		}
+		return obj.GetUID()
+	}
+	applyBusyboxTemplate(t, name)
+	applyBusyboxGameServer(t, ns, name, name)
+	templateUID, serverUID := liveUID(templates), liveUID(servers)
+
+	t.Run("reuse", func(t *testing.T) {
+		applyBusyboxTemplate(t, name)
+		applyBusyboxGameServer(t, ns, name, name)
+	})
+	if liveUID(templates) != templateUID || liveUID(servers) != serverUID {
+		t.Fatal("reusing the fixtures replaced a resource")
+	}
 }
 
 // itoa is a tiny strconv.Itoa shim — saves an import in the helper file
