@@ -133,6 +133,7 @@ func checkTenantNetworkProfile(t *testing.T, ns, a, b, probeA string) {
 		"networkPolicies.backupEgress.enabled=true", "networkPolicies.backupEgress.toCIDRs[0]="+peerIP+"/32",
 		"networkPolicies.backupEgress.ports[0].port=8000", "networkPolicies.backupEgress.ports[0].protocol=TCP",
 		"networkPolicies.gameIngress.fromCIDRs[0]="+peerIP+"/32")
+	upgradeMonitoringAddon(ctx, t)
 	profileApplied := time.Now().UTC().Truncate(time.Second)
 	secondTemplate := fmt.Sprintf("second-probe-%d", stamp)
 	isolationTemplate(t, secondTemplate, true)
