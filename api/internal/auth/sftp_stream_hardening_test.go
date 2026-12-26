@@ -55,13 +55,14 @@ func TestRevalidateStreams_SFTPTransferSlidesSession(t *testing.T) {
 
 	handler := s.RevalidateStreams(
 		func(*http.Request) bool { return true },
-		10*time.Millisecond,
+		// Also the time limit of each re-check, so it must leave room for a slow database query.
+		2*time.Second,
 		func(context.Context, int64) bool { return true },
 	)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			w.WriteHeader(http.StatusGatewayTimeout)
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(5 * time.Second):
 			w.WriteHeader(http.StatusOK)
 		}
 	}))
