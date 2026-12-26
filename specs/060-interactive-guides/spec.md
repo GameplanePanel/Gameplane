@@ -12,7 +12,7 @@ Read as: for the tasks that matter most, or that are **hard** to explain by text
 
 ## Context
 
-The docs explain the dashboard almost only in words. Of about 85 pages, one (Themes) has pictures of it. "Create a server" describes a five-step wizard without showing any step.
+The docs explain the dashboard almost only in words. Of about 100 pages, one (Themes) has pictures of it. "Create a server" describes a five-step wizard without showing any step.
 
 The website already has a **demo**: the real dashboard with sample data, at `/demo/`. It runs fully in the browser, talks to no server, and starts again on reload. It opens on the home page and leaves the visitor to explore: nothing says what to click, and no docs page links to it.
 
