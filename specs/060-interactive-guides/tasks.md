@@ -163,7 +163,7 @@ Each guide below is three tasks: mock with unit tests; attributes and guide file
 
 ## Phase 8: Polish
 
-- [ ] T055 [P] Update "Website demo" in `web/specs.md`, and explain in `docs/contributing.md` how to write a guide and what a `data-guide` attribute means for whoever edits a component (FR-026)
+- [ ] T055 [P] Bring "Website demo" in `web/specs.md` up to date in **every** Gameplane pull request that changes how the demo or the guides behave (constitution IV), and explain in `docs/contributing.md` how to write a guide and what a `data-guide` attribute means for whoever edits a component (FR-026)
 - [ ] T056 [P] Update `website/src/content/docs/public-website-development.mdx` and `website/README.md`: moving the pin, `guides.json`, running the checks
 - [ ] T057 [P] Add the guides to `website/src/content/docs/roadmap.mdx` and then to `docs/roadmap.md`, and move them to done after the last guide
 - [ ] T058 Measure on the published site (SC-005, SC-006): first step within 5 seconds at 20 Mbit/s, docs pages as fast as before. Record both in `specs/060-interactive-guides/research.md`
@@ -175,13 +175,15 @@ Each guide below is three tasks: mock with unit tests; attributes and guide file
 
 ## Pull requests
 
+T055 is spread over the Gameplane pull requests from 2a on: each updates its part of `web/specs.md`. The contributor text comes with 2d.
+
 Gameplane pull requests are stacked with the GitHub stack feature. A website pull request opens once its Gameplane pull request is merged, because the pin needs a commit on `master`.
 
 | Step | Gameplane | Website |
 |---|---|---|
 | Before | T001 to T003, spec corrections | |
 | 1 Design | T004 | T005; then T006 for both |
-| 2 First guide | 2a: T007 to T010 · 2b: T011 to T020 · 2c: T025, T042 to T045 · 2d: T047, T048, T051, T054, T055 | T021 to T024, T046, T049, T050, T052, T053, T056 |
+| 2 First guide | 2a: T007 to T010 · 2b: T011 to T020 · 2c: T025, T042 to T045 · 2d: T047, T048, T051, T054, contributor text of T055 | T021 to T024, T046, T049, T050, T052, T053, T056 |
 | 3 Backups | T026, T027 | T028 |
 | 4 Existing world | T029, T030, T031 | T032 |
 | 5 Modpack | T033, T034 | T035 |
