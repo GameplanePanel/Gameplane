@@ -309,7 +309,7 @@ func main() {
 	// The URL named here wins; without one the audit syslog bridge add-on
 	// receives the events for as long as it is installed.
 	bridge := &bridgeTarget{
-		namespace: cfg.namespace, auth: cfg.auditWebhookAuth, tokenFile: bridgeTokenFile, logger: logger,
+		namespace: cfg.namespace, auth: cfg.auditWebhookAuth, tokenFile: bridgeAuthFile, logger: logger,
 		status: func() addon.Status { return addons.Get(addon.AuditSyslogBridge) },
 	}
 	if cfg.auditWebhookURL != "" {
