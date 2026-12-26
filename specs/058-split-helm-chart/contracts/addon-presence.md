@@ -21,7 +21,8 @@ One ConfigMap per installed add-on, in the control-plane namespace, rendered by 
 
 ## Readers
 
-- The API reads all seven; the operator reads `dns` and `node-diagnostics`.
+- The API reads all seven; the operator reads `dns`, `sftp` and `node-diagnostics`.
+- The API also mounts one key of one Secret as an optional volume: `token` of `gameplane-audit-syslog-bridge-token`, at `/etc/gameplane/addon-secrets/audit-syslog-bridge/`. It is the token the bridge add-on generated, which a record must never hold. `api.audit.webhook.authSecretRef` wins over it.
 - The main chart mounts each record into those Pods as an optional ConfigMap volume, at `/etc/gameplane/addons/<name>/` with one file per key. A reader therefore needs no access to Kubernetes and no permission on ConfigMaps. This is what lets a standalone panel see add-ons: its API has no Kubernetes access on purpose (settled by the maintainer on 2026-12-25; the first plan read the records by name through the Kubernetes API and missed that case).
 - A reader looks at the mounted files every 30 seconds and applies a change without a restart. The kubelet syncs the volume about once a minute, so a record that appears, changes or disappears takes effect within 2 minutes (FR-008). Measured on Kubernetes 1.34: 92 s to appear, 67 s to change, 77 s to go.
 - An empty or missing folder means the add-on is not installed.
@@ -42,8 +43,10 @@ One ConfigMap, `gameplane-install`, in the control-plane namespace, rendered by 
 |---|---|---|
 | `version` | Main chart version | `main.version` |
 | `gamesNamespaces` | Comma-separated game namespaces | `main.gamesNamespaces` |
+| `protectedNamespaces` | Comma-separated: every namespace the operator may keep something in. `gameplane-node-diagnostics` refuses each of them | `main.protectedNamespaces` |
 | `networkPolicies` | `true` or `false` | `main.networkPolicies` |
 | `apiEnabled`, `operatorEnabled`, `standalone` | The shape of the install | `main.apiEnabled`, `main.operatorEnabled`, `main.standalone` |
+| `captureEnabled` | `capture.enabled` of the main install; `gameplane-node-diagnostics` needs it | `main.captureEnabled` |
 | `imageRegistry`, `imageTag` | Defaults for add-on images | `image.registry`, `image.tag` |
 | `podSecurityVersion` | Pinned admission version | `main.podSecurityVersion` |
 | `controlPlaneNamespace` | Namespace of the shared cluster credentials; the DNS Secret namespaces are named after it | `main.controlPlaneNamespace` |

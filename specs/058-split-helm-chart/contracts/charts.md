@@ -24,7 +24,7 @@ Every chart lives in `charts/` of the Gameplane repository, carries the Gameplan
 5. **Same behaviour.** Object names, labels, ports, permissions and defaults of the feature are the ones the main chart renders today, so that hand-over finds them and docs, alerts and dashboards keep matching.
 6. **Network rules.** When the install record says network rules are on, the chart renders the rules for its own Pods and the rules that let its traffic into or out of main parts (for example SFTP endpoint to API). When they are off it renders none.
 7. **Images.** Default image is `<registry>/<component>:<chart appVersion>`; `image.registry`, a full `image` override and `image.digests` work as in the main chart and default to what the install record says.
-8. **Own monitoring.** `serviceMonitor.enabled` and `prometheusRule.enabled` (default off) cover the add-on's own parts.
+8. **Own monitoring.** `serviceMonitor.enabled` and `prometheusRule.enabled` (default off) cover the add-on's own parts. The bridge, the MCP server and node diagnostics serve no metrics, so their charts have neither setting.
 9. **Kept on uninstall.** The chart's own templates carry `helm.sh/resource-policy: keep` on these objects: on uninstall Helm reads that annotation from the release, not from the cluster, so the mark the hand-over step sets on the live object is not enough (measured, research R12). What survives turning the feature off today survives `helm uninstall`: SFTP host key and service token, bridge token, DNS namespaces, identity and credentials, and from now on the telemetry receiver's volume.
 10. **Size.** Under 196,608 bytes packaged.
 

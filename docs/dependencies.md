@@ -302,7 +302,7 @@ a small, schema-agnostic HTTP-JSON → syslog (RFC 5424) relay: it accepts
 one JSON POST body, frames it as an RFC 5424/6587 message, and forwards it
 over a lazily-dialed TCP/TCP+TLS/UDP connection (`main.go`'s `forwarder`
 type). Sits behind the API's audit webhook sink
-(`api.audit.webhook.syslogBridge.enabled`). No third-party library needed
+(add-on chart `gameplane-audit-syslog-bridge`). No third-party library needed
 because the entire job is HTTP-in, hand-formatted-string-out.
 
 ### telemetry-receiver
