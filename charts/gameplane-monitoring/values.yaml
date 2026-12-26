@@ -11,13 +11,15 @@
 
 # ServiceMonitors for the operator and the API, and PodMonitors for the agent
 # sidecars, the tunnel relays and the bundled database. Agents are scraped on
-# their separate plain metrics port 9090; the control port 8090 stays mTLS-only.
+# their separate metrics port 9090, never on the control port 8090. Every metrics
+# port of Gameplane is mTLS and takes the certificate in the Secret
+# gameplane-pki-monitoring only, which the monitors name.
 serviceMonitors:
   enabled: true
   # Added to every monitor, for the selector of your Prometheus.
   labels: {}
   # The namespace your Prometheus runs in, as a Kubernetes namespaceSelector.
-  # Opens agent port 9090, relay port 8091 and database port 9187 to it.
+  # Opens agent port 9090, relay port 9092 and database port 9187 to it.
   # Required when the main install has the operator and its network policies on
   # (the default), unless externallyManagedPolicy is true. Example:
   # `{matchLabels: {kubernetes.io/metadata.name: monitoring}}`.

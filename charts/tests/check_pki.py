@@ -178,6 +178,11 @@ def check_addons():
             values = yaml.safe_load((chart / "ci" / "lint-values.yaml").read_text(encoding="utf-8"))
             objects = render_addon(chart, values, release=f"gameplane-{addon}")
             assert parts(objects, f"gameplane-pki-parts-{addon}") == want, addon
+            if addon in ("sftp", "telemetry-receiver", "dns"):
+                # An add-on with a scrape target needs the certificate
+                # Prometheus presents, also without the monitoring add-on.
+                scraped = render_addon(chart, {**values, "serviceMonitor": {"enabled": True}}, release=f"gameplane-{addon}")
+                assert parts(scraped, f"gameplane-pki-parts-{addon}") == {**want, "monitoring": (False, True, [])}, addon
 
 
 def main():

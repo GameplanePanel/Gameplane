@@ -29,7 +29,10 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-operator }
   endpoints:
-    - { port: metrics, interval: 30s, relabelings: [{ targetLabel: gameplane_component, replacement: operator }] }
+    - port: metrics
+      interval: 30s
+      {{- include "gameplane-lib.scrapeTLS" (dict "serverName" (printf "gameplane-operator.%s.svc" .Release.Namespace)) | nindent 6 }}
+      relabelings: [{ targetLabel: gameplane_component, replacement: operator }]
 ---
 {{- end }}
 {{- if $install.apiEnabled }}
@@ -47,21 +50,26 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-api }
   endpoints:
-    - { port: metrics, interval: 30s, path: /metrics, relabelings: [{ targetLabel: gameplane_component, replacement: api }] }
+    - port: metrics
+      interval: 30s
+      path: /metrics
+      {{- include "gameplane-lib.scrapeTLS" (dict "serverName" (printf "gameplane-api.%s.svc" .Release.Namespace)) | nindent 6 }}
+      relabelings: [{ targetLabel: gameplane_component, replacement: api }]
 ---
 {{- end }}
 {{- /*
-  F-216: scrapes the agent's separate plain-HTTP metrics listener
-  (--metrics-addr, default :9090), never the mTLS control port 8090; full
-  rationale (rejected client-cert approach, containerPort naming) lives in
-  agent/specs.md's /metrics section — this is a pointer, not a copy.
+  F-216: scrapes the agent's separate metrics listener (--metrics-addr, default
+  :9090), never the control port 8090; see the /metrics section of
+  agent/specs.md. Both monitors live here and not beside the servers, because
+  the Prometheus operator reads their certificate from their own namespace.
+  Every server's certificate carries the same name for its role.
 */}}
 {{- if $install.operatorEnabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: gameplane-agent
-  namespace: {{ first $namespaces }}
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with .Values.serviceMonitors.labels }}
@@ -73,9 +81,10 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-game }
   podMetricsEndpoints:
-    - port: metrics
+    - port: metrics-tls
       interval: 30s
       path: /metrics
+      {{- include "gameplane-lib.scrapeTLS" (dict "serverName" "agent.metrics.gameplane.internal") | nindent 6 }}
       relabelings:
         - targetLabel: gameplane_component
           replacement: agent
@@ -86,7 +95,7 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: gameplane-tunnel
-  namespace: {{ first $namespaces }}
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with .Values.serviceMonitors.labels }}
@@ -98,9 +107,10 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-tunnel }
   podMetricsEndpoints:
-    - port: relay-metrics
+    - port: metrics-tls
       interval: 15s
       path: /metrics
+      {{- include "gameplane-lib.scrapeTLS" (dict "serverName" "tunnel.metrics.gameplane.internal") | nindent 6 }}
       relabelings:
         - targetLabel: gameplane_component
           replacement: tunnel

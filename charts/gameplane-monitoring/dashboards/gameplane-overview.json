@@ -403,6 +403,18 @@
       "fieldConfig": {"defaults": {"noValue": "No data", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}}, "overrides": []},
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
       "targets": [{"refId": "A", "expr": "sum(max by (role) (gameplane_pki_legacy_dependents))"}]
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "Certificate time left",
+      "description": "Until each certificate between Gameplane's own parts ends, the shortest first. The issuer renews them long before; a value under 14 days means that renewal fails.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 16, "x": 8, "y": 39},
+      "fieldConfig": {"defaults": {"noValue": "No data", "custom": {"align": "auto"}, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1209600}]}}, "overrides": [{"matcher": {"id": "byName", "options": "Time left"}, "properties": [{"id": "unit", "value": "s"}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}]},
+      "options": {"showHeader": true, "cellHeight": "sm", "sortBy": [{"displayName": "Time left", "desc": false}]},
+      "targets": [{"refId": "A", "expr": "max by (role, secret) (gameplane_pki_certificate_not_after_seconds) - time()", "format": "table", "instant": true}],
+      "transformations": [{"id": "organize", "options": {"excludeByName": {"Time": true}, "indexByName": {"role": 0, "secret": 1, "Value": 2}, "renameByName": {"role": "Part", "secret": "Secret", "Value": "Time left"}}}]
     }
   ]
 }

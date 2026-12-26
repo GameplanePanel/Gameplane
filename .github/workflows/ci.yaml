@@ -1433,53 +1433,39 @@ jobs:
           awk '/name: allow-backup-restore-egress/,/^---$/' /tmp/netpol.yaml \
             | grep -q 'app.kubernetes.io/name: gameplane-backup-restore'
       - name: observability scrape TLS/reachability render correctly (F-216, F-217)
-        # F-216 rationale: agent/specs.md's /metrics section. F-217: the
-        # telemetry-receiver needs its own ServiceMonitor, and both it and
-        # the agent PodMonitor need a NetworkPolicy exception for the
-        # configured Prometheus namespace once one is set via
-        # serviceMonitors.scrapeNamespaceSelector. Spec 022: the receiver
-        # serves /metrics only on its dashboard port 8081 behind a Bearer
-        # token, so its ServiceMonitor and NetworkPolicy rule need
-        # dashboard.tokenSecretRef.name. Spec 058: the receiver is the add-on
-        # chart gameplane-telemetry-receiver, rendered here beside the main one.
+        # Every metrics port asks for the monitoring certificate (spec 057), so
+        # every monitor presents it, and it and the ports need a NetworkPolicy
+        # exception for the configured Prometheus namespace once one is set via
+        # serviceMonitors.scrapeNamespaceSelector. Spec 058: the monitors are
+        # the add-on chart gameplane-monitoring and the receiver is the add-on
+        # chart gameplane-telemetry-receiver, rendered beside the main one.
         run: |
           scrape_ns='serviceMonitors.scrapeNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}'
           receiver=(helm template gameplane-telemetry-receiver charts/gameplane-telemetry-receiver --namespace gameplane-system --values charts/gameplane-telemetry-receiver/ci/lint-values.yaml --set-string image.tag=dev)
-          # The monitors are the add-on chart gameplane-monitoring; the empty
-          # selector undoes the one of its lint values.
+          # The empty selector undoes the one of the add-on's lint values.
           monitoring=(helm template gameplane-monitoring charts/gameplane-monitoring --namespace gameplane-system --values charts/gameplane-monitoring/ci/lint-values.yaml --set-json 'serviceMonitors.scrapeNamespaceSelector=null')
           receiver_scrape_ns='serviceMonitor.scrapeNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}'
           "${monitoring[@]}" \
             --set-json "$scrape_ns" \
             --show-only templates/servicemonitors.yaml > /tmp/servicemonitors.yaml
-          awk '/kind: PodMonitor/,0' /tmp/servicemonitors.yaml | grep -q 'port: metrics'
-          if awk '/kind: PodMonitor/,0' /tmp/servicemonitors.yaml | grep -q 'scheme: https'; then
-            echo "::error::agent PodMonitor must not scrape over https"
-            exit 1
-          fi
-          if awk '/kind: PodMonitor/,0' /tmp/servicemonitors.yaml | grep -q 'tlsConfig'; then
-            echo "::error::agent PodMonitor must not carry a client-cert tlsConfig"
-            exit 1
-          fi
+          awk '/kind: PodMonitor/,0' /tmp/servicemonitors.yaml > /tmp/podmonitors.yaml
+          for want in 'port: metrics-tls' 'scheme: https' 'cert: { secret: { name: gameplane-pki-monitoring, key: tls.crt } }'; do
+            if [ "$(grep -cF "$want" /tmp/podmonitors.yaml)" -ne 2 ]; then
+              echo "::error::the agent and tunnel PodMonitors must both have '$want'"
+              exit 1
+            fi
+          done
           "${receiver[@]}" \
             --set serviceMonitor.enabled=true \
-            --set dashboard.tokenSecretRef.name=receiver-dashboard \
             --set-json "$receiver_scrape_ns" > /tmp/telemetry-receiver-scrape.yaml
           awk '/kind: ServiceMonitor/,/^---$/' /tmp/telemetry-receiver-scrape.yaml > /tmp/receiver-servicemonitor.yaml
           grep -q 'name: gameplane-telemetry-receiver' /tmp/receiver-servicemonitor.yaml
-          # The receiver serves /metrics only on its dashboard listener (8081)
-          # behind the dashboard token, so the ServiceMonitor scrapes that
-          # port with the token Secret as bearerTokenSecret.
-          grep -q 'port: dashboard' /tmp/receiver-servicemonitor.yaml
-          grep -q 'bearerTokenSecret:' /tmp/receiver-servicemonitor.yaml
-          grep -q 'name: receiver-dashboard' /tmp/receiver-servicemonitor.yaml
-          # No dashboard token: no receiver ServiceMonitor (it could only scrape
-          # a permanently-down target); NOTES.txt carries the warning.
-          "${receiver[@]}" \
-            --set serviceMonitor.enabled=true \
-            --set-json "$receiver_scrape_ns" > /tmp/servicemonitors-notoken.yaml
-          if grep -q 'kind: ServiceMonitor' /tmp/servicemonitors-notoken.yaml; then
-            echo "::error::receiver ServiceMonitor rendered without dashboard.tokenSecretRef.name"
+          # The receiver has a port of its own for /metrics, with the
+          # certificate instead of the dashboard token.
+          grep -q 'port: metrics' /tmp/receiver-servicemonitor.yaml
+          grep -q 'name: gameplane-pki-monitoring' /tmp/receiver-servicemonitor.yaml
+          if grep -q 'bearerTokenSecret:' /tmp/receiver-servicemonitor.yaml; then
+            echo "::error::the receiver ServiceMonitor must not need the dashboard token"
             exit 1
           fi
           "${monitoring[@]}" \
@@ -1488,14 +1474,14 @@ jobs:
           awk '/name: allow-prometheus-to-agent/,/^---$/' /tmp/netpol-scrape.yaml \
             | grep -q 'port: 9090'
           awk '/kind: NetworkPolicy/,/^---$/' /tmp/telemetry-receiver-scrape.yaml > /tmp/telemetry-receiver-netpol.yaml
-          # The Prometheus namespace is admitted on the dashboard port 8081,
-          # not on the public ingest port 8080 (which admits only the API).
+          # The Prometheus namespace is admitted on the metrics port 9090, not
+          # on the ingest port 8443 (which admits only the API).
           awk '/namespaceSelector:/,0' /tmp/telemetry-receiver-netpol.yaml \
             | grep -q 'kubernetes.io/metadata.name: monitoring'
           awk '/namespaceSelector:/,0' /tmp/telemetry-receiver-netpol.yaml \
-            | grep -q 'port: 8081'
-          if awk '/namespaceSelector:/,0' /tmp/telemetry-receiver-netpol.yaml | grep -q 'port: 8080'; then
-            echo "::error::the Prometheus namespace must not be admitted on the receiver ingest port 8080"
+            | grep -q 'port: 9090'
+          if awk '/namespaceSelector:/,0' /tmp/telemetry-receiver-netpol.yaml | grep -q 'port: 8443'; then
+            echo "::error::the Prometheus namespace must not be admitted on the receiver ingest port 8443"
             exit 1
           fi
           awk '/kind: Service/,/^---$/' /tmp/telemetry-receiver-scrape.yaml \

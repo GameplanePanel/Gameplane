@@ -102,12 +102,13 @@ spec:
           image: {{ include "gameplane-lib.image" (list . "telemetry-receiver") }}
           imagePullPolicy: {{ include "gameplane-lib.imagePullPolicy" . }}
           env:
-            # mTLS for the API only, HTTPS for the dashboard, and the kubelet's
-            # own port.
+            # mTLS for the API only, HTTPS for the dashboard, mTLS for the
+            # monitoring certificate only, and the kubelet's own port.
             - { name: PKI_DIR, value: /etc/gameplane/pki }
             - { name: LISTEN_ADDR, value: ":8443" }
             - { name: DASHBOARD_LISTEN_ADDR, value: ":8444" }
             - { name: HEALTH_ADDR, value: ":8081" }
+            - { name: METRICS_ADDR, value: ":9090" }
             - { name: DATA_DIR, value: "/data" }
             - name: PUBLIC_SUMMARY
               value: {{ ($publicSummary.enabled | default false) | quote }}
@@ -161,6 +162,7 @@ spec:
           ports:
             - { name: mtls, containerPort: 8443 }
             - { name: health, containerPort: 8081 }
+            - { name: metrics, containerPort: 9090 }
             {{- if $browser }}
             - { name: dashboard, containerPort: 8444 }
             {{- end }}
@@ -205,6 +207,7 @@ spec:
     {{- if $browser }}
     - { name: dashboard, port: 8444, targetPort: dashboard }
     {{- end }}
+    - { name: metrics, port: 9090, targetPort: metrics }
     # For Pods from before spec 057 while an upgrade replaces them.
     - { name: http, port: 8080, targetPort: http }
 {{- /* Network rules follow the main install (contracts/charts.md rule 6). */}}
@@ -236,11 +239,9 @@ spec:
         - protocol: TCP
           port: 8081
     {{- /*
-      Port 8443 (/ingest) admits only the API pod. /metrics lives on the
-      dashboard listener (8444) behind Bearer auth, so the dashboard port is
-      opened only when a dashboard token is named: first to the operator's
-      dashboard.ingressFrom peers, then (F-217) to the Prometheus namespace
-      named via serviceMonitor.scrapeNamespaceSelector. With no peers
+      Port 8443 (/ingest) admits only the API pod. The dashboard port is opened
+      to the dashboard.ingressFrom peers, and the metrics port to the Prometheus
+      namespace named via serviceMonitor.scrapeNamespaceSelector. With no peers
       configured, port-forward still works.
     */}}
     {{- if $browser }}
@@ -251,23 +252,15 @@ spec:
           port: 8444
     {{- end }}
     {{- end }}
-    {{- if $dashboardToken.name }}
     {{- $monitor := $r.serviceMonitor | default dict }}
     {{- with $monitor.scrapeNamespaceSelector }}
     {{- if $monitor.enabled }}
-    {{- include "gameplane-lib.scrapeIngress" (dict "selector" . "port" 8444) | nindent 4 }}
-    {{- end }}
+    {{- include "gameplane-lib.scrapeIngress" (dict "selector" . "port" 9090) | nindent 4 }}
     {{- end }}
     {{- end }}
 {{- end }}
 {{- $monitor := $r.serviceMonitor | default dict }}
-{{- /*
-  F-217: the receiver serves /metrics only on its dashboard listener (port
-  8444, Bearer auth with the dashboard token), so the ServiceMonitor needs
-  dashboard.tokenSecretRef.name: without a token Prometheus would hold a
-  permanently-down target (NOTES.txt warns).
-*/}}
-{{- if and $monitor.enabled $dashboardToken.name }}
+{{- if $monitor.enabled }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -283,16 +276,10 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-telemetry-receiver }
   endpoints:
-    - port: dashboard
+    - port: metrics
       interval: 30s
       path: /metrics
-      scheme: https
-      tlsConfig:
-        ca: { configMap: { name: gameplane-ca-bundle, key: ca.crt } }
-        serverName: gameplane-telemetry-receiver.{{ .Release.Namespace }}.svc
-      bearerTokenSecret:
-        name: {{ $dashboardToken.name }}
-        key: {{ $dashboardToken.key | default "token" }}
+      {{- include "gameplane-lib.scrapeTLS" (dict "serverName" (printf "gameplane-telemetry-receiver.%s.svc" .Release.Namespace)) | nindent 6 }}
       relabelings:
         - { targetLabel: gameplane_component, replacement: telemetry-receiver }
 {{- $rule := $r.prometheusRule | default dict }}
@@ -319,7 +306,7 @@ spec:
           labels: { severity: warning, namespace: {{ .Release.Namespace | quote }} }
           annotations:
             summary: Gameplane telemetry receiver has no healthy metrics target
-            description: Check the gameplane-telemetry-receiver pod and logs, its dashboard token Secret, then Prometheus targets and NetworkPolicy.
+            description: Check the gameplane-telemetry-receiver pod and logs, then Prometheus targets and NetworkPolicy.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanetelemetryreceiverdown
 {{- end }}
 {{- end }}

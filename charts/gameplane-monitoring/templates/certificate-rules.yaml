@@ -1,0 +1,73 @@
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- $docs := "https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md" }}
+{{- if and .Values.rules.enabled .Values.serviceMonitors.enabled $install.operatorEnabled }}
+# Alerts on the certificates between Gameplane's own parts (spec 057). The issuer
+# renews a certificate with a third of its life left, and the operator reports
+# what it finds. max() collapses the replicas of the operator.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gameplane-certificates
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
+    {{- with .Values.rules.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: gameplane.certificates
+      rules:
+        - alert: GameplaneCertificateExpiring
+          # Renewal has failed for weeks when this fires with the default
+          # lifetimes. pki.renewBefore below 14 days makes it fire early.
+          expr: max by (role, secret) (gameplane_pki_certificate_not_after_seconds) - time() < 14 * 86400
+          for: 1h
+          labels: { severity: critical }
+          annotations:
+            summary: Gameplane certificate {{`{{ $labels.secret }}`}} is not being renewed
+            description: >-
+              The certificate of {{`{{ $labels.role }}`}} ends in
+              {{`{{ $value | humanizeDuration }}`}}. The part cannot be reached
+              after that. Check the logs of the gameplane-pki Pod and the
+              ConfigMap gameplane-pki-status.
+            runbook_url: {{ $docs }}#gameplanecertificateexpiring
+        - alert: GameplaneCAExpiring
+          expr: max(gameplane_pki_ca_not_after_seconds) - time() < 180 * 86400
+          for: 1h
+          labels: { severity: warning }
+          annotations:
+            summary: The certificate authority of Gameplane ends within 180 days
+            description: >-
+              It ends in {{`{{ $value | humanizeDuration }}`}}, and every
+              certificate of this install with it. Replace it before then, see
+              docs/security.md.
+            runbook_url: {{ $docs }}#gameplanecaexpiring
+        - alert: GameplaneCallersRefused
+          # One refused scrape or a wrong click is not worth a page; a part
+          # with the wrong certificate tries again and again.
+          expr: sum by (gameplane_component, namespace, pod, reason) (increase(gameplane_tls_refused_callers_total[15m])) > 10
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: Gameplane part {{`{{ $labels.gameplane_component }}`}} keeps refusing a caller
+            description: >-
+              {{`{{ $labels.pod }}`}} in {{`{{ $labels.namespace }}`}} turned away
+              {{`{{ $value | printf "%.0f" }}`}} connections in 15 minutes because of
+              their certificate ({{`{{ $labels.reason }}`}}). Its log names the
+              caller. It is a part with the wrong certificate, or somebody who
+              tries the port.
+            runbook_url: {{ $docs }}#gameplanecallersrefused
+        - alert: GameplaneOldCertificateAuthority
+          expr: sum(max by (role) (gameplane_pki_legacy_dependents)) > 0
+          for: 7d
+          labels: { severity: warning }
+          annotations:
+            summary: Gameplane parts still use a certificate from before the upgrade
+            description: >-
+              {{`{{ $value }}`}} parts have been on the old certificate
+              authority for over 7 days. The ConfigMap gameplane-pki-legacy
+              names them. Restart those game servers before you upgrade again:
+              a later release no longer accepts these certificates.
+            runbook_url: {{ $docs }}#gameplaneoldcertificateauthority
+{{- end }}

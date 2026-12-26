@@ -96,13 +96,12 @@ ingestPow:
   maxBits: 22
   claimBits: 20
 
-# Scrape the receiver with the Prometheus operator. The receiver serves
-# /metrics only on its dashboard listener, behind the dashboard token, so
-# this needs dashboard.tokenSecretRef.name.
+# Scrape the receiver with the Prometheus operator, on a port of its own that
+# takes the monitoring certificate of this install only.
 serviceMonitor:
   enabled: false
   labels: {}
-  # Namespace of the Prometheus that scrapes; opens the dashboard port to it
+  # Namespace of the Prometheus that scrapes; opens the metrics port to it
   # when the main install has network rules on.
   scrapeNamespaceSelector: {}
 

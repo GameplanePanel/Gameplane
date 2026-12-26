@@ -1,0 +1,47 @@
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+# promtool starts its clock at 0, so a time is the seconds a certificate has left.
+tests:
+  # 13 and 15 days, and 179 days for the authority; two operator replicas report the same.
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_pki_certificate_not_after_seconds{role="api",secret="gameplane-pki-api",pod="operator-0"}', values: 1123200x90}
+    - {series: 'gameplane_pki_certificate_not_after_seconds{role="api",secret="gameplane-pki-api",pod="operator-1"}', values: 1123200x90}
+    - {series: 'gameplane_pki_certificate_not_after_seconds{role="web",secret="gameplane-pki-web",pod="operator-0"}', values: 1296000x90}
+    - {series: 'gameplane_pki_ca_not_after_seconds{authority="install",pod="operator-0"}', values: 15465600x90}
+    alert_rule_test:
+    - {eval_time: 30m, alertname: GameplaneCertificateExpiring, exp_alerts: []}
+    - eval_time: 80m
+      alertname: GameplaneCertificateExpiring
+      exp_alerts:
+      - exp_labels: {role: api, secret: gameplane-pki-api, severity: critical}
+        exp_annotations: {summary: Gameplane certificate gameplane-pki-api is not being renewed, description: 'The certificate of api ends in 12d 22h 40m 0s. The part cannot be reached after that. Check the logs of the gameplane-pki Pod and the ConfigMap gameplane-pki-status.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanecertificateexpiring'}
+    - eval_time: 80m
+      alertname: GameplaneCAExpiring
+      exp_alerts:
+      - exp_labels: {severity: warning}
+        exp_annotations: {summary: The certificate authority of Gameplane ends within 180 days, description: 'It ends in 178d 22h 40m 0s, and every certificate of this install with it. Replace it before then, see docs/security.md.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanecaexpiring'}
+  # A caller that keeps trying, and one wrong click.
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_tls_refused_callers_total{gameplane_component="api",namespace="gameplane-system",pod="api-0",reason="expired"}', values: 0+2x60}
+    - {series: 'gameplane_tls_refused_callers_total{gameplane_component="agent",namespace="gameplane-games",pod="arena-0",reason="no_certificate"}', values: '0x10 3x50'}
+    alert_rule_test:
+    - eval_time: 45m
+      alertname: GameplaneCallersRefused
+      exp_alerts:
+      - exp_labels: {gameplane_component: api, namespace: gameplane-system, pod: api-0, reason: expired, severity: warning}
+        exp_annotations: {summary: Gameplane part api keeps refusing a caller, description: 'api-0 in gameplane-system turned away 30 connections in 15 minutes because of their certificate (expired). Its log names the caller. It is a part with the wrong certificate, or somebody who tries the port.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanecallersrefused'}
+  # Two servers left behind for a week.
+  - interval: 1h
+    input_series:
+    - {series: 'gameplane_pki_legacy_dependents{role="agent",pod="operator-0"}', values: 2x200}
+    - {series: 'gameplane_pki_legacy_dependents{role="agent",pod="operator-1"}', values: 2x200}
+    - {series: 'gameplane_pki_legacy_dependents{role="capture",pod="operator-0"}', values: 0x200}
+    alert_rule_test:
+    - {eval_time: 6d, alertname: GameplaneOldCertificateAuthority, exp_alerts: []}
+    - eval_time: 8d
+      alertname: GameplaneOldCertificateAuthority
+      exp_alerts:
+      - exp_labels: {severity: warning}
+        exp_annotations: {summary: Gameplane parts still use a certificate from before the upgrade, description: '2 parts have been on the old certificate authority for over 7 days. The ConfigMap gameplane-pki-legacy names them. Restart those game servers before you upgrade again: a later release no longer accepts these certificates.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneoldcertificateauthority'}
