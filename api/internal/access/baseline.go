@@ -145,15 +145,32 @@ func baselineKey(r Request) string {
 	return historical[routeAction{r.Operation, r.Action}]
 }
 
-// Projection returns the per-resource access path for a prerequisite. The
-// credential callback checks the prerequisite permission at this target,
-// not whether this virtual view dispatched another HTTP request.
-func Projection(action string) sa.Operation {
-	a, ok := sa.Lookup(action)
-	if !ok || len(a.Operations) == 0 {
-		return sa.Operation{}
+// Store only the immutable catalog fields needed to construct a prerequisite.
+// Each request still resolves its own credentials, target, grants and Blocks.
+type actionProjection struct {
+	operation sa.Operation
+	selected  bool
+}
+
+var projections = func() map[string]actionProjection {
+	catalog := sa.Catalog()
+	out := make(map[string]actionProjection, len(catalog))
+	for _, a := range catalog {
+		if len(a.Operations) > 0 {
+			out[a.ID] = actionProjection{projectionOperation(a), a.SelectorKind != sa.NoSelector}
+		}
 	}
-	switch action {
+	return out
+}()
+
+// Projection returns the per-resource operation for a prerequisite. The
+// credential callback must authorize that operation at the current target.
+func Projection(action string) sa.Operation {
+	return projections[action].operation
+}
+
+func projectionOperation(a sa.Action) sa.Operation {
+	switch a.ID {
 	case "server.view":
 		return sa.Operation{Transport: "HTTP", Name: "GET /servers/{name}"}
 	case "backups.view":

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AdminLogsPage, capBuffer } from "./AdminLogs";
+import { bindBrowserSession } from "@/lib/browserSession";
 
 // Stream behavior tests use the combined-installation capability; standalone
 // capability loading and absence of log requests are covered in Standalone.test.
@@ -116,6 +117,27 @@ describe("AdminLogsPage", () => {
     });
     expect(screen.queryByText(/obsolete/)).toBeNull();
     expect(screen.getByText("operator-pod")).toBeInTheDocument();
+  });
+
+  it("drops a log chunk and scrubs earlier output when a new login rebinds the tab", async () => {
+    const prior = pushableRes("old-pod");
+    fetchMock.mockResolvedValueOnce(prior.res);
+    bindBrowserSession();
+    try {
+      render(<AdminLogsPage />);
+      await screen.findByText("old-pod");
+      await act(async () => prior.push("before login\n"));
+      await screen.findByText("before login");
+      document.cookie = "gameplane_csrf=next; Path=/";
+      bindBrowserSession();
+      await act(async () => prior.push("private old output\n"));
+      await waitFor(() => expect(screen.queryByText("old-pod")).toBeNull());
+      expect(screen.queryByText(/before login|private old output/)).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("renders non-object JSON log lines as text", async () => {

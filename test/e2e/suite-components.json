@@ -49,6 +49,7 @@
     { "tests": "^(TestBackup|TestRestore_|TestE2E_ResticRepoReady$)",
       "components": ["operator", "api", "agent"] },
     { "tests": "^TestAddressPool_", "components": ["operator", "api", "agent"] },
+    { "tests": "^TestAPIClient_MutationRetry$", "components": ["api"] },
     { "tests": "^TestAPI_", "components": ["operator", "api"] },
     { "tests": "^TestAPI_(Agent|ConsolePTYRoundTrip|LogsTailWS|Lifecycle|ModManifestInstallUpgrade|ModUpload|ModArchiveConfinement_|OwnerCollaboratorAccess|OwnerOnlyServerOperations_|EventStreamAndRoleEdits_)",
       "components": ["agent", "gameaction"] },

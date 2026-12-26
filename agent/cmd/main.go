@@ -238,7 +238,7 @@ func main() {
 	// and isn't meant to be trusted with the console/files/RCON routes that
 	// cert would also unlock.
 
-	statusSource := status.New(rconClient, statusSpec)
+	statusSource := status.NewForGame(rconClient, statusSpec, gameName, rconProtocol)
 	routes := protectedRoutes{
 		dataRoot:       dataRoot,
 		gameLogPath:    gameLogPath,
@@ -263,6 +263,9 @@ func main() {
 	r.Route("/v1/targets/{uid}", func(protected chi.Router) {
 		protected.Use(authCheck.Middleware, target.Guard(serverUID))
 		routes.mount(protected)
+		if !filesOnly {
+			statusSource.MountScoped(protected.With(middleware.Timeout(30 * time.Second)))
+		}
 	})
 	// A file-only pod serves no game routes, so the pod-bound backup routes
 	// (quiesce, identity) are not mounted there either.

@@ -56,6 +56,9 @@ export function Sidebar({
 }: SidebarProps) {
   const intl = useOptionalIntl();
   const { pathname } = useLocation();
+  const navigationLabel = variant === "drawer"
+    ? intl.formatMessage({ id: "web.components.ui.sidebar.mobile_navigation", defaultMessage: "Mobile navigation", description: "Sidebar: accessible name of the navigation landmark in the mobile drawer" })
+    : intl.formatMessage({ id: "web.components.ui.sidebar.primary", defaultMessage: "Primary", description: "Sidebar: accessible name of the main navigation landmark" });
   const displayName = instanceName?.trim() || intl.formatMessage({ id: "web.components.ui.sidebar.gameplane", defaultMessage: "gameplane", description: "Sidebar: product name shown at the top of the side navigation, with the cluster name beneath it; keep the name as written" });
 
   // Compute which nav item is active (exact vs prefix matching per contract).
@@ -111,7 +114,7 @@ export function Sidebar({
           indistinguishable "Primary" navigation landmarks. */}
       <nav
         className="flex-1 overflow-auto px-3 py-2 scrollbar-thin"
-        aria-label={variant === "drawer" ? intl.formatMessage({ id: "web.components.ui.sidebar.mobile_navigation", defaultMessage: "Mobile navigation", description: "Sidebar: accessible name of the navigation landmark in the mobile drawer" }) : intl.formatMessage({ id: "web.components.ui.sidebar.primary", defaultMessage: "Primary", description: "Sidebar: accessible name of the main navigation landmark" })}
+        aria-label={navigationLabel}
       >
         {navItems.map((group) => (
           group.items.length > 0 && (
@@ -200,20 +203,19 @@ export function Sidebar({
     </aside>
   );
 
-  // Render as drawer if variant is "drawer"
+  // TopBar provides the opener. Control the overlay directly so HeroUI
+  // can restore focus there without registering a second trigger.
   if (variant === "drawer") {
     return (
-      <Drawer.Root isOpen={isOpen ?? false} onOpenChange={(open) => { if (!open) onClose?.(); }}>
-        <Drawer.Backdrop>
-          <Drawer.Content placement="left">
-            <Drawer.Dialog className="w-[280px] max-w-[85vw] p-0">
-              <Drawer.Body className="p-0">
-                {sidebarContent}
-              </Drawer.Body>
-            </Drawer.Dialog>
-          </Drawer.Content>
-        </Drawer.Backdrop>
-      </Drawer.Root>
+      <Drawer.Backdrop isOpen={isOpen ?? false} onOpenChange={(open) => { if (!open) onClose?.(); }}>
+        <Drawer.Content placement="left">
+          <Drawer.Dialog aria-label={navigationLabel} className="w-[280px] max-w-[85vw] p-0">
+            <Drawer.Body className="p-0">
+              {sidebarContent}
+            </Drawer.Body>
+          </Drawer.Dialog>
+        </Drawer.Content>
+      </Drawer.Backdrop>
     );
   }
 

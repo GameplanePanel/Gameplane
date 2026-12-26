@@ -12,6 +12,11 @@ import (
 // during a rollout must not disable unrelated, previously reviewed controls.
 func EffectiveAccess(identity string, spec map[string]any, image, root string) (sa.Candidate, bool) {
 	result := sa.Candidate{Identity: identity}
+	// Avoid encoding the whole runtime spec when there is nothing to review.
+	// An explicit null is a declaration and must still pass validation.
+	if _, present := spec["serverAccess"]; !present {
+		return result, true
+	}
 	findings, err := ValidateAccessSpec(spec)
 	if err != nil {
 		return result, false

@@ -1170,6 +1170,13 @@ function AddSinkForm({
   const intl = useOptionalIntl();
   const languages = listedLanguages();
   const [creds, setCreds] = useState<Record<string, string>>({ tls: "starttls" });
+  const changeKind = (next: SinkKind) => {
+    if (kind === next) return;
+    // URLs can themselves be credentials. Discard the previous recipient's
+    // entire credential draft, even when both kinds render a URL input.
+    setCreds({ tls: "starttls" });
+    setKind(next);
+  };
   const cred = (key: string) => creds[key] ?? "";
   const setCred = (key: string) => (e: ChangeEvent<HTMLInputElement>) => {
     setCreds((c) => ({ ...c, [key]: e.target.value }));
@@ -1201,7 +1208,7 @@ function AddSinkForm({
           }
         : kind === "ntfy"
           ? { kind, url: cred("url"), token: cred("token") }
-          : { kind, url: cred("url"), authorization: cred("authorization") };
+          : { kind, url: cred("url"), authorization: kind === "webhook" ? cred("authorization") : "" };
     const sink: NotifSink = { name, kind, enabled: true, configRef: sinkSecretPrefix + name, events };
     // Only a chosen language is sent; Instance default omits the key.
     if (language !== instanceDefaultKey) sink.language = language;
@@ -1223,7 +1230,7 @@ function AddSinkForm({
           </span>
         </Field>
         <Field label={intl.formatMessage({ id: "web.routes.admin_settings.kind", defaultMessage: "Kind", description: "Admin settings: label of the dropdown that chooses the provider kind, such as generic OIDC, Google or GitHub" })}>
-          <Select aria-label={intl.formatMessage({ id: "web.routes.admin_settings.sink_kind", defaultMessage: "Sink kind", description: "Admin settings: accessible name of the dropdown that picks the notification sink type, such as Discord, Slack, ntfy, email or webhook" })} selectedKey={kind} onSelectionChange={(key) => setKind(key as SinkKind)}>
+          <Select aria-label={intl.formatMessage({ id: "web.routes.admin_settings.sink_kind", defaultMessage: "Sink kind", description: "Admin settings: accessible name of the dropdown that picks the notification sink type, such as Discord, Slack, ntfy, email or webhook" })} selectedKey={kind} onSelectionChange={(key) => { if (key != null) changeKind(key as SinkKind); }}>
             <Select.Trigger className="w-full rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80">
               <Select.Value />
               <Select.Indicator className="ml-auto h-4 w-4" />

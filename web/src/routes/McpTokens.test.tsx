@@ -39,6 +39,7 @@ import { McpTokensPage } from "./McpTokens";
 const FUTURE = "2099-01-01T00:00:00Z";
 const PAST = "2000-01-01T00:00:00Z";
 const SECRET = "gpmcp_Zm9vYmFyYmF6cXV4SECRETTAILtoken9";
+const tokenList = { queryKey: ["mcp-tokens", 1, "root"], exact: true };
 
 const activeToken = {
   id: 1,
@@ -54,6 +55,13 @@ const revokedToken = { ...activeToken, id: 3, name: "test", prefix: "gpmcp_c4b2"
 
 function issuedRow(name: string) {
   return { ...activeToken, lastUsedAt: null, id: 9, name, prefix: SECRET.slice(0, 10) };
+}
+
+function pendingTokenList() {
+  type Result = { items: ReturnType<typeof issuedRow>[] };
+  let complete!: (result: Result) => void;
+  const promise = new Promise<Result>(resolve => { complete = resolve; });
+  return { promise, complete };
 }
 
 beforeEach(() => {
@@ -125,25 +133,61 @@ describe("McpTokensPage create flow", () => {
       if (event.mutation) snapshots.push(JSON.stringify(event.mutation.state));
     });
     const metadata = issuedRow("fresh");
-    let complete!: (result: { items: typeof metadata[] }) => void;
-    const listing = new Promise<{ items: typeof metadata[] }>(resolve => { complete = resolve; });
+    const earlier = pendingTokenList();
+    const listing = pendingTokenList();
     try {
       await screen.findByText(activeToken.name);
-      listMcpTokens.mockReturnValueOnce(listing);
+      listMcpTokens.mockReturnValueOnce(earlier.promise).mockReturnValueOnce(listing.promise);
+      await act(async () => { void client.refetchQueries(tokenList); });
+      expect(listMcpTokens).toHaveBeenCalledTimes(2);
       await user.click(screen.getByRole("button", { name: "Create token" }));
       await user.type(screen.getByLabelText("Name"), "fresh");
       await user.click(screen.getByRole("button", { name: "Create" }));
-      await waitFor(() => expect(listMcpTokens).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(listMcpTokens).toHaveBeenCalledTimes(3));
+      // A matching response from the pre-creation GET cannot confirm the issue.
+      await act(async () => { earlier.complete({ items: [metadata] }); });
       expect(document.body.textContent).not.toContain(SECRET);
-      complete({ items: [metadata] });
+      expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+      listing.complete({ items: [metadata] });
       expect(await screen.findByRole("dialog", { name: "Token created" })).toBeVisible();
       expect(document.body.textContent).toContain(SECRET);
       expect(snapshots.length).toBeGreaterThan(0);
       expect(snapshots.join("")).not.toContain(SECRET);
       expect(JSON.stringify(client.getQueryCache().getAll().map(q => q.state))).not.toContain(SECRET);
     } finally {
-      complete({ items: [] });
+      earlier.complete({ items: [] });
+      listing.complete({ items: [] });
       stop();
+    }
+  });
+
+  it("cannot confirm issuance from a replacement list with the same account key", async () => {
+    const user = userEvent.setup();
+    const { client, rerender } = renderWithQuery(<McpTokensPage />);
+    await screen.findByText(activeToken.name);
+    const listing = pendingTokenList();
+    listMcpTokens.mockReturnValueOnce(listing.promise);
+    try {
+      await user.click(screen.getByRole("button", { name: "Create token" }));
+      await user.type(screen.getByLabelText("Name"), "fresh");
+      await user.click(screen.getByRole("button", { name: "Create" }));
+      await waitFor(() => expect(client.isFetching(tokenList)).toBe(1));
+      const restored = { items: [issuedRow("fresh")] };
+      await act(async () => {
+        client.removeQueries(tokenList);
+        // Give the replacement a higher update count than the original.
+        client.setQueryData(tokenList.queryKey, { items: [] });
+        client.setQueryData(tokenList.queryKey, restored);
+        listing.complete(restored);
+      });
+      // Reattach the page's observer to the replacement cache entry.
+      rerender(<QueryClientProvider client={client}><McpTokensPage /></QueryClientProvider>);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm the new token");
+      expect(await screen.findByRole("button", { name: "Revoke token fresh" })).toBeVisible();
+      expect(document.body.textContent).not.toContain(SECRET);
+      expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+    } finally {
+      listing.complete({ items: [] });
     }
   });
 
@@ -170,19 +214,70 @@ describe("McpTokensPage create flow", () => {
   it("drops the configuration and token after revocation, even if a later list restores the row", async () => {
     const user = userEvent.setup();
     const { client } = renderWithQuery(<McpTokensPage />);
-    await user.click(await screen.findByRole("button", { name: "Create token" }));
+    await screen.findByText(activeToken.name);
+    await user.click(screen.getByRole("button", { name: "Create token" }));
     await user.type(screen.getByLabelText("Name"), "fresh");
     await user.click(screen.getByRole("button", { name: "Create" }));
-    await screen.findByRole("heading", { name: "Token created" });
-    const refresh = () => act(() => client.refetchQueries({ queryKey: ["mcp-tokens"] }));
+    expect(await screen.findByRole("dialog", { name: "Token created" })).toHaveTextContent(SECRET);
+    await waitFor(() => expect(client.isFetching(tokenList)).toBe(0));
+    const refresh = () => act(async () => { await client.refetchQueries(tokenList); });
     listMcpTokens.mockResolvedValue({ items: [{ ...issuedRow("fresh"), revokedAt: PAST }] });
     await refresh();
     await waitFor(() => expect(document.body.textContent).not.toContain(SECRET));
+    await waitFor(() => expect(screen.queryByText(activeToken.name)).toBeNull());
+    expect(screen.getByText("fresh")).toBeVisible();
+    expect(screen.getByText("Revoked")).toBeVisible();
     listMcpTokens.mockResolvedValue({ items: [issuedRow("fresh")] });
     await refresh();
-    await screen.findByRole("button", { name: "Revoke" });
+    expect(await screen.findByRole("button", { name: "Revoke token fresh" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
     expect(document.body.textContent).not.toContain(SECRET);
   });
+
+  it.each(["revoked", "missing", "removed", "denied"])(
+    "forgets a %s token even when the same row returns before React renders",
+    async reason => {
+      const user = userEvent.setup();
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const { client, rerender } = renderWithQuery(<McpTokensPage />);
+      await screen.findByText(activeToken.name);
+      await user.click(screen.getByRole("button", { name: "Create token" }));
+      await user.type(screen.getByLabelText("Name"), "fresh");
+      await user.click(screen.getByRole("button", { name: "Create" }));
+      const dialog = await screen.findByRole("dialog", { name: "Token created" });
+      expect(dialog).toHaveTextContent(SECRET);
+      const copies = within(dialog).getAllByRole("button", { name: "Copy" });
+      expect(copies).toHaveLength(2);
+      await waitFor(() => expect(client.isFetching(tokenList)).toBe(0));
+      const row = issuedRow("fresh");
+      await act(async () => {
+        if (reason === "denied") {
+          listMcpTokens.mockRejectedValueOnce(new APIError(403, "forbidden"));
+          await client.refetchQueries(tokenList);
+          expect(client.getQueryState(tokenList.queryKey)?.status).toBe("error");
+        } else if (reason === "removed") {
+          client.removeQueries(tokenList);
+        } else {
+          client.setQueryData(tokenList.queryKey, { items: reason === "missing" ? [] : [{ ...row, revokedAt: PAST }] });
+        }
+        client.setQueryData(tokenList.queryKey, { items: [row] });
+        // Exercise both still-mounted handlers after removal. The others
+        // must withdraw the dialog without any interaction.
+        if (reason === "removed") {
+          for (const button of copies) button.click();
+        }
+      });
+      expect(writeText).not.toHaveBeenCalled();
+      if (reason === "removed") {
+        rerender(<QueryClientProvider client={client}><McpTokensPage /></QueryClientProvider>);
+      }
+      expect(await screen.findByRole("button", { name: "Revoke token fresh" })).toBeVisible();
+      expect(screen.queryByRole("dialog", { name: "Token created" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+      expect(document.body.textContent).not.toContain(SECRET);
+    },
+  );
 
   it("refuses a clipboard action after a browser session change", async () => {
     const user = userEvent.setup();

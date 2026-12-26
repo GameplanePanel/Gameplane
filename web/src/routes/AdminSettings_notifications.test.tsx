@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -25,6 +25,11 @@ function seedSinks(notifications: NotificationsCfg) {
 async function gotoNotifications() {
   await screen.findByRole("heading", { name: /Admin settings/i });
   await userEvent.click(await screen.findByRole("button", { name: /Notifications/i }));
+}
+
+async function selectSinkKind(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("button", { name: /Sink kind/i }));
+  await user.click(await screen.findByRole("option", { name }));
 }
 
 describe("AdminSettings notifications", () => {
@@ -168,6 +173,64 @@ describe("AdminSettings notifications", () => {
         events: ["server.unhealthy", "backup.failed", "restore.failed"],
       },
     ]);
+  });
+
+  it.each([
+    { kind: "Slack", placeholder: /hooks\.slack\.com/i },
+    { kind: "Discord", placeholder: /discord\.com/i },
+  ])("never sends a hidden webhook header to a replacement $kind URL", async ({ kind, placeholder }) => {
+    const user = userEvent.setup();
+    const write = vi.fn();
+    server.use(http.put("/admin/notifications/sinks/:name/secret", async ({ params, request }) => {
+      write(params.name, await request.json());
+      return HttpResponse.json({ name: "gameplane-notify-oncall", keys: ["url", "authorization"] });
+    }));
+    renderWithQuery(<AdminSettingsPage />);
+    await gotoNotifications();
+    await user.click(await screen.findByRole("button", { name: /Add sink/i }));
+    await user.type(screen.getByPlaceholderText("team-alerts"), "oncall");
+    await selectSinkKind(user, "Webhook");
+    fireEvent.change(screen.getByPlaceholderText("https://example.com/hook"), { target: { value: "https://old.test/private" } });
+    fireEvent.change(screen.getByPlaceholderText("Bearer …"), { target: { value: "Bearer original" } });
+    await selectSinkKind(user, kind);
+    expect(screen.queryByPlaceholderText("Bearer …")).toBeNull();
+    expect(screen.getByPlaceholderText(placeholder)).toHaveValue("");
+    expect(screen.getByRole("button", { name: /^Add sink$/i })).toBeDisabled();
+    const url = "https://replacement.test/alerts";
+    fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: url } });
+    await user.click(screen.getByRole("button", { name: /^Add sink$/i }));
+    await user.click(screen.getByRole("button", { name: /Save changes/i }));
+    await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith("oncall", {
+      kind: kind.toLowerCase(), url, authorization: "",
+    }));
+  });
+
+  it("clears credentials on switching back but preserves visible edits for the same sink kind", async () => {
+    const user = userEvent.setup();
+    renderWithQuery(<AdminSettingsPage />);
+    await gotoNotifications();
+    await user.click(await screen.findByRole("button", { name: /Add sink/i }));
+    await user.type(screen.getByPlaceholderText("team-alerts"), "oncall");
+    await user.click(screen.getByRole("checkbox", { name: /server\.recovered/i }));
+    await selectSinkKind(user, "Webhook");
+    await user.type(screen.getByPlaceholderText("Bearer …"), "Bearer draft");
+    const url = screen.getByPlaceholderText("https://example.com/hook");
+    fireEvent.change(url, { target: { value: "https://example.test/hook" } });
+    await user.type(url, "/events");
+    expect(screen.getByPlaceholderText("Bearer …")).toHaveValue("Bearer draft");
+    await selectSinkKind(user, "ntfy");
+    await user.type(screen.getByPlaceholderText("tk_…"), "tk_draft");
+    await selectSinkKind(user, "SMTP");
+    await user.type(screen.getByLabelText("Password (optional)"), "smtp-draft");
+    await selectSinkKind(user, "Webhook");
+    expect(screen.getByPlaceholderText("https://example.com/hook")).toHaveValue("");
+    expect(screen.getByPlaceholderText("Bearer …")).toHaveValue("");
+    await selectSinkKind(user, "ntfy");
+    expect(screen.getByPlaceholderText("tk_…")).toHaveValue("");
+    await selectSinkKind(user, "SMTP");
+    expect(screen.getByLabelText("Password (optional)")).toHaveValue("");
+    expect(screen.getByPlaceholderText("team-alerts")).toHaveValue("oncall");
+    expect(screen.getByRole("checkbox", { name: /server\.recovered/i })).not.toBeChecked();
   });
 
   it("adds an ntfy sink with a topic URL and token", async () => {

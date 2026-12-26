@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -73,7 +74,7 @@ func Allowed(method, path string) (int64, bool) {
 	if path == ScopedMods {
 		return 0, method == http.MethodGet || method == http.MethodDelete
 	}
-	if path == ScopedFilesReady || path == "/scoped/files/review" || path == "/scoped/players" {
+	if path == ScopedFilesReady || path == "/scoped/files/review" || path == "/scoped/players" || path == sa.ScopedStatus {
 		return 0, method == http.MethodGet
 	}
 	path = scopedOperation(path)

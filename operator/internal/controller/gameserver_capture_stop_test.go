@@ -42,6 +42,30 @@ func settledCaptureServer() *gp.GameServer {
 	return gs
 }
 
+func TestCaptureStopOwnerRejectsMalformedIndexInputs(t *testing.T) {
+	valid := stopTestCapture("active", gp.CapturePhaseRunning, false)
+	missingUID := valid.DeepCopy()
+	missingUID.OwnerReferences[0].UID = ""
+	for _, tc := range []struct {
+		name string
+		obj  client.Object
+	}{
+		{"nil", nil},
+		{"typed nil", (*gp.NetworkCapture)(nil)},
+		{"wrong kind", &gp.GameServer{ObjectMeta: valid.ObjectMeta}},
+		{"missing owner UID", missingUID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if keys := captureStopOwner(tc.obj); len(keys) != 0 {
+				t.Fatalf("unexpected owner index keys: %v", keys)
+			}
+		})
+	}
+	if keys := captureStopOwner(valid); len(keys) != 1 || keys[0] != string(valid.OwnerReferences[0].UID) {
+		t.Fatalf("expected only the live capture's owner UID, got %v", keys)
+	}
+}
+
 func TestDisabledCaptureHeartbeatsAvoidLiveInventory(t *testing.T) {
 	gs := settledCaptureServer()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(gs).WithStatusSubresource(gs).Build()

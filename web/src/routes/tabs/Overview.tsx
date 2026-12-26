@@ -106,7 +106,7 @@ export function OverviewTab({
   );
 
   return (
-    <div className="space-y-5 p-8">
+    <div className="min-w-0 space-y-5 p-4 wrap-anywhere sm:p-8">
       {/* Provisioning failure alert */}
       {provisioningFailure && (
         <Alert
@@ -116,16 +116,16 @@ export function OverviewTab({
           <Alert.Indicator className="mt-0.5">
             <AlertCircle className="h-5 w-5 shrink-0 text-warning" />
           </Alert.Indicator>
-          <Alert.Content className="flex flex-1 flex-col gap-1">
+          <Alert.Content className="flex min-w-0 flex-1 flex-col gap-1">
             <Alert.Title className="font-semibold text-sm">{intl.formatMessage({ id: "web.routes.tabs.overview.waiting_on_storage_the_server_can_t", defaultMessage: "Waiting on storage — the server can't provision yet", description: "Overview tab: title of the alert shown while the server waits for storage before it can be created; the line below gives the ready condition" })}</Alert.Title>
             <Alert.Description className="text-sm">{intl.formatMessage({ id: "web.routes.tabs.overview.ready_condition_reason_message", defaultMessage: "Ready condition: {reason} — {message}", description: "Overview: alert text for the Ready condition; {reason} is the condition reason and {message} the condition message" }, { reason: provisioningFailure.reason, message: conditionMessageText(intl, provisioningFailure, status.conditionArgs) })}</Alert.Description>
           </Alert.Content>
         </Alert>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
-        <div className="space-y-6">
-          <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-6">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <ResourceCard
               label={intl.formatMessage({ id: "web.routes.tabs.overview.cpu", defaultMessage: "CPU", description: "Overview tab: label of the CPU usage card; technical term, usually left untranslated" })}
               icon={<Cpu className="h-4 w-4" />}
@@ -170,7 +170,7 @@ export function OverviewTab({
           {maySeeEvents && <ServerEvents name={name} ns={ns} gs={gs} reveal={revealEvents} />}
         </div>
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <ServerSleepCard gs={gs} />
 
           <Card className="border border-border bg-card p-0">
@@ -184,9 +184,9 @@ export function OverviewTab({
                 <EndpointRow label={intl.formatMessage({ id: "web.routes.tabs.overview.tunnel", defaultMessage: "Tunnel", description: "Overview tab: label of the tunnel address row, shown only when a tunnel endpoint exists" })}>
                   {tunnelAddress ? (
                     <>
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:flex-wrap">
                         <span
-                          className="truncate font-mono text-foreground"
+                          className="min-w-0 font-mono text-foreground sm:truncate"
                           title={tunnelAddress}
                         >
                           {tunnelAddress}
@@ -215,7 +215,7 @@ export function OverviewTab({
                 {externalAddress ? (
                   <>
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-mono text-foreground" title={externalAddress}>{externalAddress}</span>
+                      <span className="min-w-0 font-mono text-foreground sm:truncate" title={externalAddress}>{externalAddress}</span>
                       {primary?.pool && (
                         <span className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.pool_pool", defaultMessage: "pool: {pool}", description: "Overview: load balancer address pool line; {pool} is the pool name" }, { pool: primary.pool })}</span>
                       )}
@@ -249,7 +249,7 @@ export function OverviewTab({
                 <div className="space-y-2">
                   <div className="px-1 text-xs font-medium text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.cluster_address", defaultMessage: "Cluster Address", description: "Overview tab: small heading above the cluster-internal address group, shown when it differs from the external address" })}</div>
                   <EndpointRow label={intl.formatMessage({ id: "web.routes.tabs.overview.host", defaultMessage: "Host", description: "Overview tab: label of the host name row in an address group" })}>
-                    <span className="truncate font-mono text-foreground" title={clusterEndpoint.host}>{clusterEndpoint.host}</span>
+                    <span className="min-w-0 font-mono text-foreground sm:truncate" title={clusterEndpoint.host}>{clusterEndpoint.host}</span>
                     <button
                       className="rounded p-1 text-muted hover:bg-border hover:text-foreground"
                       onClick={() => ignoreRejection(navigator.clipboard?.writeText(clusterEndpoint.host))}
@@ -333,7 +333,7 @@ function ResourceCard({
   }[accent ?? "primary"];
   const history = useMetricHistory(trend);
   return (
-    <Card className="flex flex-col gap-2 border border-border bg-card p-4">
+    <Card className="flex min-w-0 flex-col gap-2 border border-border bg-card p-4">
       <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.5px] text-muted">
         <span>{label}</span>
         <span className="text-muted">{icon}</span>
@@ -357,9 +357,9 @@ function ResourceCard({
 // bordered rows for each connection value, most with a copy affordance.
 function EndpointRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5">
-      <span className="shrink-0 text-[13px] text-muted">{label}</span>
-      <div className="flex min-w-0 items-center justify-end gap-2">{children}</div>
+    <div className="flex flex-col gap-1 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+      <span className="text-[13px] text-muted sm:shrink-0">{label}</span>
+      <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-end">{children}</div>
     </div>
   );
 }
@@ -410,7 +410,7 @@ function PlayersCard({
                 <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface font-mono text-[10px] text-muted">
                   {r.label.slice(0, 2).toUpperCase()}
                 </div>
-                <span className="truncate font-mono text-foreground">{r.label}</span>
+                <span className="min-w-0 font-mono text-foreground sm:truncate">{r.label}</span>
               </li>
             ))}
             {rows.length > 5 && (

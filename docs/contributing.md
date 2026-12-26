@@ -282,13 +282,19 @@ S3 audit sink at an in-cluster MinIO (`test/e2e/fixtures/s3-store.yaml`) and
 checks that audit events arrive, also after a store outage, an API restart and
 a lost bucket.
 
-The `e2e postgres / amd64 (kind)` job runs the API against PostgreSQL. It
-boots the cluster with `./deploy/kind/e2e.sh up "$CLUSTER" e2e postgres`,
-which applies `deploy/kind/postgres.yaml` and installs the chart with
-`api.db.driver=postgres`. It then runs the `api-auth`, `api-roles` and
-`api-rbac` buckets, restarting the API between them to reset the in-memory
-login rate limiter. The frozen 001–012 upgrade path is covered separately by
-`TestPostgres_MigrateFromFrozenBaseline` in the `api (postgres)` job.
+The two `api (postgres)` jobs run every API package with the `postgres,envtest`
+build tags. Each runner starts its own PostgreSQL service. Tests using
+`internal/db/dbtest` migrate a fresh schema for each store. To keep the handler
+suite within its timeout, one runner selects `-run=^Test[A-P]` and the other
+uses `-skip=^Test[A-P]`. Each top-level test runs with all its subtests.
+`TestPostgres_MigrateFromFrozenBaseline` covers the frozen 001–012 upgrade path.
+
+The `e2e postgres / amd64 (kind)` job boots the cluster with
+`./deploy/kind/e2e.sh up "$CLUSTER" e2e postgres`, which applies
+`deploy/kind/postgres.yaml` and installs the chart with `api.db.driver=postgres`.
+It runs the `api-auth`, `api-roles` and `api-rbac` buckets. Between buckets
+it restarts the API and waits for the shared login budget to refill.
+PostgreSQL keeps this budget across restarts.
 
 ## Where design docs go
 

@@ -440,10 +440,11 @@ Keep the API stopped until step 5.
 and keep every API replica stopped. Follow
 [PostgreSQL physical recovery](panel-recovery.md#postgresql-physical-recovery).
 
-**The bundled database.** Install CloudNativePG first, then the release, and
-follow [Restore](panel-recovery.md#restore) with `BACKUP=s3:latest`. The
-backups on the volume `gameplane-db-backups` went with the cluster, so this
-needs the S3 copy and its `RESTIC_PASSWORD`.
+**The bundled database.** Install CloudNativePG first. Follow
+[Restore](panel-recovery.md#restore) to install the release in maintenance
+and choose the exact S3 snapshot matching the retained checkpoint.
+The volume `gameplane-db-backups` went with the cluster. You need the S3
+copy, the full snapshot ID and its `RESTIC_PASSWORD`.
 
 If you have no database backup, skip this step and create a new administrator
 with `bootstrap-admin` as in [first-time setup](install.md#first-time-setup).
