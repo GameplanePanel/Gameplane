@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
 import type { ContentControl } from "@/lib/contentConfig";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
 import { httpAction, type ActionRequest } from "@/lib/useServerActionDecisions";
 import type { GameTemplate } from "@/types";
+import { useSettingsRead } from "./useSettingsRead";
 
 interface Control {
   kind: string;
@@ -52,15 +51,8 @@ export function useTypedSettings(target: ResourceTarget, section: string, enable
   const path =
     "/servers/" + encodeURIComponent(target.name) + "/settings/" + encodeURIComponent(section) + "?" + params;
   const queryKey = resourceKey(target, "typed-settings", section);
-  const query = useQuery({
-    queryKey,
-    enabled: enabled && !!target.uid && !!target.namespace,
-    retry: false,
-    refetchInterval: 10000,
-    queryFn: ({ signal }) => api<Section>(path, { cluster: target.cluster, signal }),
-  });
-  const data = !enabled || query.isError || query.data?.uid !== target.uid ? undefined : query.data;
-  return { queryKey, query, data, path };
+  const { data, loading, refetch } = useSettingsRead<Section>(target, queryKey, path, enabled);
+  return { queryKey, data: data?.uid === target.uid ? data : undefined, path, loading, refetch };
 }
 
 export function fieldPreview(section: string, key: string, value: unknown, password: boolean): ActionRequest {

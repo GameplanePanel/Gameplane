@@ -172,7 +172,7 @@ export function FieldEditor({
 }) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
-  const { queryKey, query, data, path } = useTypedSettings(target, section);
+  const { queryKey, data, path, loading, refetch } = useTypedSettings(target, section);
   const networking = section === "networking";
   const tunnel = useTunnelPresence(target, networking && data?.controls?.["tunnel.credentials"]?.kind === "credentials" &&
     Object.hasOwn(data.fields, "tunnel.credentials"));
@@ -252,7 +252,7 @@ export function FieldEditor({
       ]);
     },
   });
-  if (query.isPending) return <p role="status">{intl.formatMessage(messages.loading)}</p>;
+  if (loading) return <p role="status">{intl.formatMessage(messages.loading)}</p>;
   if (!data || !baseline) return <p role="alert">{intl.formatMessage(messages.denied)}</p>;
   const change = (key: string, text: string, useDefault = false) => {
     const control = data.controls?.[key];
@@ -435,7 +435,7 @@ export function FieldEditor({
             onPress={() => {
               changeDraft();
               save.reset();
-              void query.refetch();
+              void refetch();
             }}
           >
             {intl.formatMessage(messages.discard)}

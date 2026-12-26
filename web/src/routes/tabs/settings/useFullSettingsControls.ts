@@ -141,9 +141,9 @@ export function useFullSettingsControls(
   const permitted = useServerActionDecisions(target, requests, true);
   return {
     locked, removalOnly, securityFields, envLocked, aliases, restrictedEnv, reserved, credentials, tunnel, canEditVersion,
-    catalogControl, rolloutControl, loadingVersion: version.query.isLoading,
+    catalogControl, rolloutControl, loadingVersion: version.loading,
     valid: valid && Object.keys(requests).every(key => permitted(key)),
-    checking: permitted.checking || security.query.isLoading || game.query.isLoading || version.query.isLoading ||
+    checking: permitted.checking || security.loading || game.loading || version.loading ||
       tunnel.loading || tunnel.saving,
   };
 }
