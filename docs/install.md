@@ -379,8 +379,8 @@ For an existing native installation:
    RoleBinding and Role from the release namespace if present. This revokes
    the old API's access to release Secrets and upload ConfigMaps during cutover.
    Helm recreates the narrower grants. Check for additional grants with
-   `kubectl auth can-i get secret/gameplane-agent-ca -n gameplane-system --as=system:serviceaccount:gameplane-system:gameplane-api`;
-   the answer must be `no`. Substitute your release namespace and signer name.
+   `kubectl auth can-i get secret/gameplane-ca -n gameplane-system --as=system:serviceaccount:gameplane-system:gameplane-api`;
+   the answer must be `no`, also for `secret/gameplane-agent-ca` on an upgraded install. Substitute your release namespace and signer name.
 2. Inventory long-lived tokens with
    `kubectl get secrets -A --field-selector type=kubernetes.io/service-account-token -o custom-columns=NAMESPACE:.metadata.namespace,SECRET:.metadata.name`.
    Replace consumers with projected or TokenRequest credentials, then delete each

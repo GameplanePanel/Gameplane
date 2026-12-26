@@ -27,7 +27,7 @@ stateDiagram-v2
 | Legacy | old agent CA | old agent CA | any certificate of the old agent CA, as before the upgrade |
 | Install | install CA | install CA | roles of [allowed-callers.md](allowed-callers.md) |
 
-The move replaces certificate, key and authorities in one Secret update. The agent reads them from one generation, so no handshake sees a mix. No restart is involved. A capture sidecar, tunnel or archive worker of the same server moves with its agent.
+The move replaces certificate, key and authorities in one Secret update. The agent reads them from one generation, so no handshake sees a mix. No restart is involved. A capture sidecar has a Secret of its own from the install CA (`<server>-capture-tls`) as soon as its Pod has that volume, and an archive worker always gets a certificate of the install CA. The agent of a release before this one is asked through `GET /v2/pods/{uid}/identity`; it checks callers when it answers the header `Gameplane-Caller-Check: true`.
 
 A server that is stopped or asleep stays in Legacy and moves after its next start.
 
@@ -47,10 +47,10 @@ ConfigMap `gameplane-pki-status`, written by the issuer:
 
 | Key | Content |
 |---|---|
-| `phase` | `install-only`, `transition`, or `rotating` |
+| `phase` | `install-only`, `transition`, or `rotating`; `unknown` when the state could not be read, which nothing may take for finished |
 | `installCAFingerprint` | SHA-256 of the install CA |
-| `legacyAuthorities` | fingerprints of the old authorities, empty when none |
-| `legacyDependents` | list of `namespace/server/role` or `part/role` still on an old authority, capped at 200 entries, with the total |
+| `legacyAuthorities` | fingerprint of the old agent CA, empty when none. The old DNS CA is not listed: no part uses it after the add-on is upgraded |
+| `legacyDependents`, `legacyDependentsTotal` | `namespace/server/role` still on an old authority, one per line, capped at 200 entries, and the total |
 | `observedAt` | time of the last full pass |
 
 The same count is the metric `gameplane_pki_legacy_dependents` and a panel in the shipped dashboard.

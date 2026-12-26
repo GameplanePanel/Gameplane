@@ -38,13 +38,15 @@ A receiver compares the role, and for per-server parts a caller compares the nam
 | `gateway` | Gateway | `gameplane-pki-gateway` | client to agents. Its server certificate for the central API stays the user's Secret |
 | `monitoring` | Prometheus | `gameplane-pki-monitoring` | client |
 | `agent` | Agent of one server | `<server>-agent-tls` | server, metrics server |
-| `capture` | Capture sidecar of one server, diagnostic capture Pod | as today | server |
+| `capture` | Capture sidecar of one server, diagnostic capture Pod | `<server>-capture-tls`; the diagnostic Pod as today | server |
 | `archive-worker` | Archive worker, file Pod of a stopped server | as today | server |
 | `tunnel` | Tunnel of one server | `<server>-tunnel-tls` | metrics server |
 
 The Secret of a control-plane part is always `gameplane-pki-<role>`, or `gameplane-pki-<role>-<provider>` for a DNS manager. The issuer derives it from the role, so a part list can never point it at another Secret. The first plan used `<part>-tls`; `gameplane-dns-hub-tls` was already taken by a Secret that the chart renders.
 
 Server certificates also carry the DNS names their callers use, as today. Per-server certificates that serve metrics carry one fixed extra DNS name per role (`agent.metrics.gameplane.internal`, `tunnel.metrics.gameplane.internal`), so that one scrape setting can verify all of them.
+
+The "server" in the name of an archive worker or a diagnostic capture Pod is the name of its Service, since that is what its caller dials. Every certificate also carries the common name `gameplane-<role>` for people who read it; no Gameplane part goes by it.
 
 ## Secret layout
 
@@ -54,7 +56,7 @@ Every Secret a part mounts has the keys `tls.crt`, `tls.key` and `ca.crt`, type 
 |---|---|
 | `gameplane.local/managed-by: pki` | The issuer owns this Secret and will restore it |
 | `gameplane.local/ca-fingerprint` | SHA-256 of the CA that signed `tls.crt` |
-| `gameplane.local/authority` | `install`, or `legacy` while a per-server Secret is still on an old authority |
+| `gameplane.local/authority` | `install` on a per-server Secret of the install CA. Absent while the Secret is still on an old authority |
 
 ## Lifetimes
 

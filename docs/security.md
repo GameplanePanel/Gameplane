@@ -40,7 +40,7 @@ flowchart LR
   API -->|"ServiceAccount, Kubernetes RBAC"| K8s
   Operator -->|"reconciles CRDs"| K8s
   API -->|"mTLS client cert"| Agent
-  Operator -->|"mTLS, agent CA"| Agent
+  Operator -->|"mTLS, install CA"| Agent
   Agent -->|"IsPublic guard"| Hosts
   API -->|"IsPublic guard"| Steam
   API -->|"IsAllowed guard"| Sinks
@@ -336,13 +336,34 @@ Share links (`api/internal/db/shares.go`, schema in `api/internal/db/migrations/
 
 ## API → Agent
 
-mTLS. The Helm chart generates a self-signed CA at install time
-(or takes an existing `gameplane-agent-ca` Secret). The operator
-uses the CA to sign per-pod server certs; the API uses a single client
-cert. Agent refuses plain-HTTP traffic when TLS material is present.
+mTLS with TLS 1.3. The operator creates one CA per cluster, the Secret
+`gameplane-ca` (or uses yours, `pki.caSecretRef.name`), and issues one
+certificate per part from it: one for the API, one for the operator, one for the
+gateway, and one for each server's agent, capture sidecar and archive worker. A
+certificate names its part, and for a server's parts also the namespace and the
+server. Both sides check that name in the handshake. The API can therefore not
+be fooled into talking to another server's agent, and a certificate of some
+other part does not open an agent.
 
-Fallback: a shared-secret bearer token via `--api-token-file`. Only
-intended for local `kind` development where mTLS is overkill.
+The agent also limits what each caller may do:
+
+| Caller | Routes of the agent |
+|---|---|
+| Operator | `/quiesce`, `/unquiesce`, `/lifecycle/…`, `/v1/pods/…`, `/v2/pods/…` |
+| API, gateway | `/v1/targets/…` |
+| API | everything else: console, logs, files, players, mods, actions, status |
+
+A caller outside its routes gets `403`. The agent does not start without a
+certificate.
+
+**Upgraded installs.** An install from before the single CA keeps its Secrets
+`gameplane-agent-ca` and `gameplane-agent-client`. A running server keeps its old
+certificate until its agent runs an image that checks callers, then the operator
+moves it to the new CA without a restart. Until then its agent lets in any
+certificate of the old CA, as before the upgrade. The ConfigMap
+`gameplane-pki-status` in the release namespace lists the servers that have not
+moved (`legacyDependents`), and the metric `gameplane_pki_legacy_dependents`
+counts them. A stopped server moves after its next start.
 
 **Console-injection guard.** Free text folded into an RCON/stdin command (module action string params and player kick/ban reasons) passes through `gameaction.CheckText`, which rejects ASCII control characters and the metacharacters ; & | $ ` \ " '. The agent applies it independently of the API.
 
@@ -1008,12 +1029,12 @@ decides does not.
   `/128` and give each its own key. To rotate a key, replace the Secret (the
   zone manager reloads keys every 30 seconds) and update the secondary.
 - **mTLS between the hub and the managers.** The hub calls each manager over
-  HTTPS on port 8443 with TLS 1.3 and a client certificate. The chart generates
-  a CA (`gameplane-dns-ca`) at install time and reuses it on upgrade. A manager
-  accepts only a client certificate whose common name is `gameplane-dns-hub`,
-  and the hub verifies each manager's certificate against its Service name. DNS
-  pods mount only their own certificate, key and the CA certificate. The CA key
-  stays in a Secret no DNS pod mounts.
+  HTTPS on port 8443 with TLS 1.3 and a client certificate. The operator issues
+  the certificates of the hub and of each manager from the install CA. A manager
+  accepts only the certificate that names the hub, and the hub accepts only a
+  certificate that names a manager and carries its Service name. DNS pods mount
+  only their own certificate, key and the CA certificate. The CA key stays in a
+  Secret no DNS pod mounts.
 - **HTTPS everywhere, no plain HTTP.** The hub's metrics are served over HTTPS
   with its own certificate, and the hub's health endpoint is off. The API never
   calls a manager. It only reads and writes Kubernetes objects. The kubelet
@@ -1708,13 +1729,15 @@ deployments.
 Secrets Gameplane reads or creates, by convention:
 
 - `<gameserver>-rcon` — per-game RCON password, created by operator
-- `gameplane-agent-ca` — CA bundle the API trusts
-- `gameplane-agent-client` — API's client cert/key
+- `gameplane-agent-ca`, `gameplane-agent-client` — CA and client certificate
+  from before the single install CA. Upgraded installs only
 - `gameplane-ca` — CA certificate and key for the certificates of Gameplane's
   own parts (spec 057), created by the operator, or by `gameplane-pki` on an
   install without one. Anyone who can read it can pose as any part
 - `gameplane-pki-<part>` — certificate and key of one part, renewed by the same
-  issuer. No connection uses them yet
+  issuer
+- `<gameserver>-agent-tls`, `<gameserver>-capture-tls` — certificate and key of
+  one server's agent and capture sidecar, issued by the operator
 - `gameplane-oidc` — OIDC client secret (user-supplied)
 - `gameplane-backup-repo` — restic repo URL + password (user-supplied), plus
   S3/B2/Azure credentials under restic's variable names (`AWS_ACCESS_KEY_ID`,
