@@ -1,0 +1,74 @@
+// Command addon-installer runs Helm for the add-ons the main admin installs or
+// upgrades from the panel (spec 058, User Story 6). It listens on no port: it
+// reads requests from a ConfigMap and writes the results to another.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
+	"k8s.io/client-go/rest"
+
+	"github.com/GameplanePanel/gameplane/operator/internal/addoninstall"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := run(logger); err != nil {
+		logger.Error("addon-installer stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	chartsDir := flag.String("charts-dir", "/charts", "folder with the packaged add-on charts and their VERSION file")
+	helm := flag.String("helm", "/helm", "path of the helm binary")
+	flag.Parse()
+
+	namespace := os.Getenv("GAMEPLANE_NAMESPACE")
+	if namespace == "" {
+		return errors.New("GAMEPLANE_NAMESPACE is not set")
+	}
+	version, err := os.ReadFile(*chartsDir + "/VERSION")
+	if err != nil {
+		return fmt.Errorf("read the version of the charts: %w", err)
+	}
+	if err := addoninstall.CheckCharts(*chartsDir); err != nil {
+		return err
+	}
+	config, err := rest.InClusterConfig()
+	if err != nil {
+		return fmt.Errorf("find the cluster: %w", err)
+	}
+	client, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return fmt.Errorf("connect to the cluster: %w", err)
+	}
+	meta, err := metadata.NewForConfig(config)
+	if err != nil {
+		return fmt.Errorf("connect to the cluster: %w", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	installer := &addoninstall.Installer{
+		Client:    client,
+		Metadata:  meta,
+		Helm:      addoninstall.CLI{Binary: *helm, ChartsDir: *chartsDir, Namespace: namespace},
+		Namespace: namespace,
+		Version:   strings.TrimSpace(string(version)),
+		Logger:    logger,
+	}
+	logger.Info("addon-installer started", "version", installer.Version, "namespace", namespace)
+	installer.Run(ctx)
+	return nil
+}
