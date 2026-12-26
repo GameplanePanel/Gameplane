@@ -109,7 +109,7 @@ audited_files=(
 )
 
 # Spec 039 also checks the guides that describe access to individual
-# servers, credentials, capture and recovery. Keep the version audit separate.
+# servers, fleet sizing, credentials, capture and recovery. Keep the version audit separate.
 audited_files+=(
     "api/specs.md"
     "docs/custom-game-versions.md"
@@ -118,9 +118,11 @@ audited_files+=(
     "docs/modpacks.md"
     "docs/network-capture.md"
     "docs/panel-recovery.md"
+    "docs/scalability.md"
     "docs/server-shutdown.md"
     "docs/server-tasks.md"
     "docs/sftp.md"
+    "docs/sizing.md"
     "docs/standalone-panel.md"
     "docs/unified-dashboard.md"
     "docs/upgrades/per-server-access.md"

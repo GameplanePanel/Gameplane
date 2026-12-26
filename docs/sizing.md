@@ -20,13 +20,14 @@ Chart defaults for a combined install, one replica each:
 | Web | 10m | 16Mi | 200m | 128Mi |
 
 The API also needs a volume for its SQLite database unless you use PostgreSQL.
-These requests were chosen as safe floors. In a benchmark with simulated game
-pods the defaults kept up with 500 running servers. At 1000 the API exceeded
-its memory limit, and limits of 2 CPU and 1Gi for the operator and the API
-kept up. See [Scalability](scalability.md) for the
-figures. Watch the operator and API with `kubectl top` as your server count
-grows and raise `operator.resources` and `api.resources` when they come close
-to their limits.
+The 500 and 1000 server tests predate per-server access. The chart
+defaults kept up with 500 simulated servers. At 1000 the API exceeded its
+memory limit. The panel kept up when both the operator and the API had
+limits of 2 CPU and 1Gi. Check [fleet list completeness](scalability.md#per-server-access)
+at your intended size, especially if many servers use pinned templates in
+one namespace. Watch the operator and API with `kubectl top` as your server
+count grows and raise `operator.resources` and `api.resources` when they
+come close to their limits.
 
 ## What each server adds
 
