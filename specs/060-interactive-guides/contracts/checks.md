@@ -10,11 +10,11 @@ Reads the guide files and needs no code per guide. Settings: `GUIDES_HOST`, and 
 | Show me | presses **Show me** on each action step | FR-011 |
 | Keyboard | the same without mouse, using F6 | SC-007 |
 | Phone | 390 × 844, touch | control and card both visible, the card not over the control |
-| Back | with a server name of its own, from the last step back to the middle, then to the end | replay keeps the reader's choices |
+| Back | with the `other` entries instead of the sample ones, from the last step back to the middle, then to the end | replay keeps the reader's choices |
 
 Steps that only explain are passed with **Continue** in every run.
 
-At every step of each run: the target exists exactly once, and each bold name in the text matches one of the step's controls ([rule 4](guide-definition.md#rules)). At every action step: it was **not** already done when it appeared. During a whole run: no request to another origin, no browser error, nothing in the real storage.
+At every step of each run: the target exists exactly once, and each bold name in the text matches one of the step's controls ([rule 4](guide-definition.md#rules)). At every action step: it was **not** already done when it appeared. The player accepts a result that already holds, because a reader may be ahead (R4). This suite follows the steps in order, so there it means that the reader would never see the step, which is a mistake in the guide. During a whole run: no request to another origin, no browser error, nothing in the real storage.
 
 A failure reads `create-server › name: not recognised as done after its actions`.
 

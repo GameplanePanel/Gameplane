@@ -23,7 +23,7 @@ Outlines, written against the spec 039 branch of 2026-12-26. The first task of e
 ## 4. `install-modpack`, "Install a modpack"
 
 - **Page**: `mods-modpacks`. **Starts at**: the Modpacks tab of a sample server with a mod loader.
-- **Steps**: search; open a pack; pick a version that fits; keep **Back up first**; install and restart; watch the states; see the active pack; where to change or remove it (explain).
+- **Steps**: search; open a pack; pick a version that fits; why **Back up first** is on (explain); install and restart; watch the states; see the active pack; where to change or remove it (explain).
 - **New in the mock**: sample packs with versions, install states, the active pack, the restart.
 
 ## 5. `tunnel`, "Reach a server through a tunnel"

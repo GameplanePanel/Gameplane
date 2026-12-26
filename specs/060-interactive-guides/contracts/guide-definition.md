@@ -41,8 +41,8 @@ type Result =
 
 type Action =
   | { press: Anchor }
-  | { type: Anchor; text: string }
-  | { choose: Anchor; option: string }
+  | { type: Anchor; text: string; other?: string }
+  | { choose: Anchor; option: string; other?: string }
   | { file: Anchor; sample: SampleFile }
   | { wait: Result };
 ```
@@ -53,9 +53,10 @@ type Action =
 2. An anchor marks one control on the screen. In a list, the row carries the anchor with its name: `servers.row:lobby`.
 3. After `show`, `done` must hold. The checks prove it for every step.
 4. `text` names buttons exactly as the English dashboard does. Each name in **bold** must be the accessible name of the step's `target`, of a control used in `show`, or of one in `mentions`. The checks compare them.
-5. An explaining step points at the part of the screen it explains, for example a whole section.
-6. No real host names, addresses or people: use `example.com`, `192.0.2.0/24` and the sample users.
-7. A guide does not repeat facts that are missing in its docs page (FR-017). Reviewers check this.
+5. `other` is a second valid entry, used by the checks to act as a reader with their own ideas. Every guide has at least one, and can be finished with it.
+6. An explaining step points at the part of the screen it explains, for example a whole section. A default the reader should only keep, such as **Back up first**, is an explaining step too: there is nothing to do.
+7. No real host names, addresses or people: use `example.com`, `192.0.2.0/24` and the sample users.
+8. A guide does not repeat facts that are missing in its docs page (FR-017). Reviewers check this.
 
 ## Example
 
@@ -66,6 +67,6 @@ type Action =
   target: "create-server.name",
   text: "Give the server a name, for example `lobby`, then press **Continue**. The name becomes part of its address inside the cluster and cannot be changed later.",
   done: { visible: "create-server.network" },
-  show: [{ type: "create-server.name", text: "lobby" }, { press: "create-server.continue" }],
+  show: [{ type: "create-server.name", text: "lobby", other: "castle" }, { press: "create-server.continue" }],
 }
 ```
