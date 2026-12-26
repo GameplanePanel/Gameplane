@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -104,7 +103,7 @@ func TestSelectedCollectionsIsolateInaccessibleScopes(t *testing.T) {
 				var list struct {
 					APIVersion string                      `json:"apiVersion"`
 					Kind       string                      `json:"kind"`
-					Metadata   *metav1.ListMeta            `json:"metadata"`
+					Metadata   map[string]json.RawMessage  `json:"metadata"`
 					Items      []unstructured.Unstructured `json:"items"`
 				}
 				if err := json.Unmarshal([]byte(body), &list); err != nil {
@@ -117,11 +116,13 @@ func TestSelectedCollectionsIsolateInaccessibleScopes(t *testing.T) {
 					if list.Metadata != nil {
 						t.Fatalf("projected list includes Kubernetes metadata: %s", body)
 					}
-				} else if actor == admin && (list.Metadata == nil || list.Metadata.ResourceVersion != "12345") {
+				} else if actor == admin && string(list.Metadata["resourceVersion"]) != `"12345"` {
 					t.Fatalf("authorized collection lost its resource version: %s", body)
 				}
-				if m := list.Metadata; m != nil && (m.SelfLink != "" || m.Continue != "" || m.RemainingItemCount != nil) {
-					t.Fatalf("pagination reveals the broader collection: %s", body)
+				for key := range list.Metadata {
+					if key != "resourceVersion" {
+						t.Fatalf("metadata key %q reveals the broader collection: %s", key, body)
+					}
 				}
 				if uid == "" {
 					if len(list.Items) != 0 {
