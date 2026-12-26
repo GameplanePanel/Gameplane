@@ -532,7 +532,8 @@ func main() {
 
 	// Internal reads use the same selected cluster and credentials as
 	// browser-facing agent routes, including remote-only management installs.
-	agentLister := ws.NewClusterAgentClient(reg, credentialsNS, cfg.agentCABundle, cfg.agentClientCert, cfg.agentClientKey)
+	caller := serverCaller(cfg.pkiDir, cfg.agentClientCert, cfg.agentClientKey, cfg.agentCABundle)
+	agentLister := ws.NewClusterAgentClient(reg, credentialsNS, cfg.agentCABundle, cfg.agentClientCert, cfg.agentClientKey).WithCaller(caller)
 	// Protected API
 	r.Group(func(p chi.Router) {
 		p.Use(sessions.Authenticate)
@@ -625,6 +626,7 @@ func main() {
 		captureConfig := handlers.CaptureConfig{
 			FeatureEnabled:          cfg.captureFeatureEnabled,
 			GatewayNamespace:        credentialsNS,
+			Caller:                  caller,
 			DefaultRetentionSeconds: cfg.captureDefaultRetentionSecs,
 			MaxRetentionSeconds:     cfg.captureMaxRetentionSecs,
 			DefaultMaxDurationSecs:  cfg.captureDefaultMaxDurationS,
@@ -638,11 +640,13 @@ func main() {
 			AgentCABundle:        cfg.agentCABundle,
 			AgentClientCert:      cfg.agentClientCert,
 			AgentClientKey:       cfg.agentClientKey,
+			Caller:               caller,
 			MaxUploadBytes:       cfg.backupsMaxUploadBytes,
 		})
 		ws.MountWithPlayerNames(p, reg, cfg.agentCABundle, cfg.agentClientCert, cfg.agentClientKey, playerNames, ws.AgentGatewayOptions{
 			ResolveContent: handlers.ContentResolver(regSet),
 			Namespace:      credentialsNS,
+			Caller:         caller,
 			Files:          fileAccess,
 			MaxUploadBytes: cfg.filesMaxUploadBytes,
 		})
@@ -818,6 +822,7 @@ type config struct {
 	agentCABundle   string
 	agentClientCert string
 	agentClientKey  string
+	pkiDir          string
 
 	captureFeatureEnabled       bool
 	captureDefaultRetentionSecs int64
@@ -944,6 +949,7 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	// S3 credentials come from environment only (mounted Secret), never flags.
 	c.auditS3AccessKey = envOr("GAMEPLANE_AUDIT_S3_ACCESS_KEY", "")
 	c.auditS3SecretKey = envOr("GAMEPLANE_AUDIT_S3_SECRET_KEY", "")
+	fs.StringVar(&c.pkiDir, "pki-dir", envOr("GAMEPLANE_PKI_DIR", ""), "folder with the API's own certificate; the agent-* files are then the certificate from before the install CA and may be missing")
 	fs.StringVar(&c.agentCABundle, "agent-ca-bundle", envOr("GAMEPLANE_AGENT_CA", ""), "CA bundle validating agent server certs")
 	fs.StringVar(&c.agentClientCert, "agent-client-cert", envOr("GAMEPLANE_AGENT_CLIENT_CERT", ""), "client cert presented to agents")
 	fs.StringVar(&c.agentClientKey, "agent-client-key", envOr("GAMEPLANE_AGENT_CLIENT_KEY", ""), "client key presented to agents")

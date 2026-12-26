@@ -88,10 +88,14 @@ type directAgentTransport struct {
 }
 
 func newDirectAgentTransport(tlsCfg *tls.Config, timeout time.Duration) *directAgentTransport {
+	return directTransport(&http.Transport{TLSClientConfig: tlsCfg}, timeout)
+}
+
+func directTransport(transport *http.Transport, timeout time.Duration) *directAgentTransport {
 	return &directAgentTransport{
 		http: &http.Client{
 			Timeout:   timeout,
-			Transport: &http.Transport{TLSClientConfig: tlsCfg},
+			Transport: transport,
 			// Agent operations must stay on the selected server. A redirect
 			// must not send credentials or a mutation to another destination.
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {

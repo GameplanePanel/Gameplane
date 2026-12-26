@@ -24,6 +24,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 const gatewayCredentialsLabel = "gameplane.local/agent-gateway-credentials"
@@ -41,6 +42,9 @@ type AgentGatewayOptions struct {
 	// AgentHost overrides the in-cluster agent host:port of the direct transport. Tests
 	// use it to reach a local TLS server; nil keeps the service DNS name.
 	AgentHost func(name, namespace string) string
+	// Caller holds the API's own certificate for its calls to agents. With it
+	// the certificate paths passed to Mount are not used.
+	Caller *pki.ServerCaller
 }
 
 type agentGatewayResolver struct {

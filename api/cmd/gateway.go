@@ -18,7 +18,7 @@ import (
 
 func runGateway(ctx context.Context, args []string) error {
 	var cfg gateway.Config
-	var address, namespaces string
+	var address, namespaces, pkiDir string
 	flags := flag.NewFlagSet("gateway", flag.ContinueOnError)
 	flags.StringVar(&address, "addr", "127.0.0.1:8443", "private gateway listen address")
 	flags.StringVar(&cfg.Cluster, "cluster", "", "registered cluster identity")
@@ -30,6 +30,7 @@ func runGateway(ctx context.Context, args []string) error {
 	flags.StringVar(&cfg.AgentTLS.Certificate, "agent-client-cert", "", "local agent client certificate")
 	flags.StringVar(&cfg.AgentTLS.Key, "agent-client-key", "", "local agent client key")
 	flags.StringVar(&cfg.AgentTLS.CA, "agent-ca", "", "local agent CA bundle")
+	flags.StringVar(&pkiDir, "pki-dir", "", "folder with the gateway's own certificate for agents; the agent-* files are then the certificate from before the install CA and may be missing")
 	flags.DurationVar(&cfg.MaxRequestDuration, "max-request-duration", 0, "optional maximum operation or stream lifetime (0 disables the cap; peer certificate expiry still applies)")
 	flags.BoolVar(&cfg.CaptureEnabled, "capture-enabled", false, "whether this site's operator enables capture")
 	flags.Int64Var(&cfg.CaptureDefaultRetentionSeconds, "capture-default-retention", 86400, "this site's default capture retention in seconds")
@@ -47,6 +48,7 @@ func runGateway(ctx context.Context, args []string) error {
 			cfg.Namespaces = append(cfg.Namespaces, ns)
 		}
 	}
+	cfg.AgentCaller = serverCaller(pkiDir, cfg.AgentTLS.Certificate, cfg.AgentTLS.Key, cfg.AgentTLS.CA)
 	tlsConfig, err := gateway.ServerTLS(cfg.TLS, cfg.PeerURI)
 	if err != nil {
 		return fmt.Errorf("gateway TLS: %w", err)

@@ -119,3 +119,17 @@ func writePKIFiles(ctx context.Context, args []string) error {
 	}
 	return loop.Run(ctx)
 }
+
+// serverCaller returns how the API or the gateway calls the parts of a game
+// server with its own certificate, or nil without one. cert, key and ca are
+// the shared client certificate from before the install CA.
+func serverCaller(dir, cert, key, ca string) *pki.ServerCaller {
+	if dir == "" {
+		return nil
+	}
+	caller := &pki.ServerCaller{Source: pki.DirSource(dir)}
+	if cert != "" && key != "" && ca != "" {
+		caller.Legacy = pki.FileSource{Cert: cert, Key: key, CA: ca}
+	}
+	return caller
+}

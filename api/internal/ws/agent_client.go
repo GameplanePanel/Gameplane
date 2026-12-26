@@ -19,6 +19,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 // AgentClient makes one-shot JSON GETs against agent sidecars over the same
@@ -51,6 +52,15 @@ func NewClusterAgentClient(reg *kube.Registry, namespace, caBundle, clientCert, 
 		client.transport = newDirectAgentTransport(tlsCfg, 15*time.Second)
 	}
 	return client
+}
+
+// WithCaller makes the client show the API's own certificate to local agents.
+// A nil caller changes nothing.
+func (c *AgentClient) WithCaller(caller *pki.ServerCaller) *AgentClient {
+	if caller != nil {
+		c.transport = directTransport(caller.Transport(), 15*time.Second)
+	}
+	return c
 }
 
 // ConfiguredForCluster preserves the local missing-mTLS response while allowing

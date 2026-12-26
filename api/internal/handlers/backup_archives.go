@@ -29,6 +29,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 // Backup archive downloads (spec 041). A download creates a BackupExport,
@@ -63,6 +64,8 @@ type BackupArchiveConfig struct {
 	AgentCABundle   string
 	AgentClientCert string
 	AgentClientKey  string
+	// Caller holds the API's own certificate and replaces the three paths.
+	Caller *pki.ServerCaller
 	// MaxUploadBytes caps one archive upload (Helm backups.maxUploadSize).
 	// Values below 1 select the default.
 	MaxUploadBytes int64
@@ -138,7 +141,9 @@ func newBackupArchiveHandler(reg *kube.Registry, auditor *audit.Auditor, cfg Bac
 		pollInterval: backupArchivePollInterval,
 		startTimeout: backupArchiveStartTimeout,
 	}
-	if cfg.AgentCABundle != "" && cfg.AgentClientCert != "" && cfg.AgentClientKey != "" {
+	if cfg.Caller != nil {
+		h.tlsClient = callerHTTPClient(cfg.Caller)
+	} else if cfg.AgentCABundle != "" && cfg.AgentClientCert != "" && cfg.AgentClientKey != "" {
 		h.tlsClient = buildAgentHTTPClient(cfg.AgentCABundle, cfg.AgentClientCert, cfg.AgentClientKey)
 	}
 	if cfg.GatewayNamespace != "" {
