@@ -1,11 +1,14 @@
 package handlers
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"net/netip"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -43,12 +46,106 @@ func validLifecycleSetting(field string, value any) bool {
 		return value == nil || ok
 	case "stopGracePeriodSeconds":
 		return value == nil || settingInteger(value, 0, 600)
+	case "terminationGracePeriodSeconds":
+		return value == nil || settingInteger(value, 1, 600)
 	case "idle.afterMinutes":
 		return value == nil || settingInteger(value, 5, 1440)
 	case "idle.wakeWindows":
 		return value == nil || settingStrings(value, 8, func(expr string) bool { return len(expr) <= 64 && validBackupSchedule(expr) })
 	}
 	return false
+}
+
+var templateRevisionDigest = regexp.MustCompile("^[a-f0-9]{64}$")
+
+func validTemplateRollout(value any) bool {
+	if value == nil {
+		return true
+	}
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	for name, raw := range fields {
+		text, ok := raw.(string)
+		if !ok {
+			return false
+		}
+		switch name {
+		case "policy":
+			if text != "Automatic" && text != "OnRequest" {
+				return false
+			}
+		case "requestedRevision":
+			if !templateRevisionDigest.MatchString(text) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func tunnelRecipientField(field string) bool {
+	switch field {
+	case "tunnel.provider", "tunnel.frp.serverAddr", "tunnel.frp.serverPort", "tunnel.frp.caCertificate":
+		return true
+	}
+	return false
+}
+
+func validSavedRelayTrust(gs *unstructured.Unstructured) bool {
+	value, _, err := unstructured.NestedFieldNoCopy(gs.Object, fieldPath("networking", "tunnel.frp.caCertificate")...)
+	return err == nil && validNetworkingSetting(nil, "tunnel.frp.caCertificate", value)
+}
+
+// Creations, clones and new CSI targets do not pass through a settings
+// diff. Reject malformed overrides there as well as in the field editors.
+func validInitialOverrides(gs *unstructured.Unstructured) bool {
+	seconds, _, err := unstructured.NestedFieldNoCopy(gs.Object, "spec", "terminationGracePeriodSeconds")
+	if err != nil || !validLifecycleSetting("terminationGracePeriodSeconds", seconds) {
+		return false
+	}
+	rollout, _, err := unstructured.NestedFieldNoCopy(gs.Object, "spec", "templateRollout")
+	if err != nil || !validTemplateRollout(rollout) {
+		return false
+	}
+	class, _, err := unstructured.NestedFieldNoCopy(gs.Object, "spec", "networking", "loadBalancerClass")
+	return err == nil && validNetworkingSetting(nil, "loadBalancerClass", class) && validSavedRelayTrust(gs)
+}
+
+func tunnelRecipientEditable(gs *unstructured.Unstructured) bool {
+	_, bound, err := unstructured.NestedFieldNoCopy(gs.Object, "spec", "networking", "tunnel", "credentialsSecretRef")
+	return err == nil && !bound
+}
+
+// Only public certificate blocks may cross the settings boundary. pem.Decode
+// skips leading garbage, so check each block and all trailing data explicitly.
+func validRelayCertificates(value string) bool {
+	if len(value) > 16384 || strings.Contains(value, "PRIVATE KEY") {
+		return false
+	}
+	const begin = "-----BEGIN CERTIFICATE-----"
+	const end = "-----END CERTIFICATE-----"
+	text := strings.TrimSpace(value)
+	for {
+		chunk, tail, found := strings.Cut(text, end)
+		if !found || !strings.HasPrefix(chunk, begin) || strings.Count(chunk, "-----BEGIN ") != 1 {
+			return false
+		}
+		block, rest := pem.Decode([]byte(chunk + end))
+		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) > 0 || len(rest) != 0 {
+			return false
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+			return false
+		}
+		text = strings.TrimSpace(tail)
+		if text == "" {
+			return true
+		}
+	}
 }
 
 func placementMatchesTemplate(tmpl *unstructured.Unstructured, field string, value any) bool {
@@ -110,6 +207,8 @@ func validNetworkingSetting(tmpl *unstructured.Unstructured, field string, value
 		return value == nil || settingStrings(value, 20, func(cidr string) bool { _, err := netip.ParsePrefix(cidr); return err == nil })
 	case "addressPool":
 		return value == nil || text && len(s) <= 63 && dnsName(s)
+	case "loadBalancerClass":
+		return value == nil || text && len(s) <= 317 && len(content.IsLabelKey(s)) == 0
 	case "address":
 		_, err := netip.ParseAddr(s)
 		return value == nil || text && (s == "" || err == nil && utf8.RuneCountInString(s) <= 45)
@@ -122,6 +221,8 @@ func validNetworkingSetting(tmpl *unstructured.Unstructured, field string, value
 		return value == nil || s == "frp" || s == "tailscale" || s == "playit"
 	case "tunnel.frp.serverAddr":
 		return value == nil || text && networkDestination(s, true)
+	case "tunnel.frp.caCertificate":
+		return value == nil || text && validRelayCertificates(s)
 	case "tunnel.frp.serverPort":
 		return value == nil || settingInteger(value, 1, 65535)
 	case "tunnel.tailscale.hostname":

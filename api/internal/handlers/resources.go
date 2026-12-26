@@ -915,6 +915,9 @@ func validateGameServer(ctx context.Context, k *kube.Client, cl, ns, name string
 			return errTemplateRefImmutable
 		}
 	}
+	if live == nil && !validInitialOverrides(desired) {
+		return errors.New("invalid server shutdown, template rollout or networking override")
+	}
 	if err := validateSnapshotDataSource(ctx, k, cl, ns, desired, live); err != nil {
 		return err
 	}
