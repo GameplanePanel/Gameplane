@@ -1,6 +1,6 @@
 # Open decisions: Split the Helm chart (spec 058)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-5 are settled; OD-6 is open.
 
 Already settled by the maintainer on 2026-12-24, and not asked again: every feature that is optional today moves from an on/off setting in the main chart to a separate `helm install`, to reduce the chart's size, and the work is built after 0.7.0 merges.
 
@@ -60,3 +60,17 @@ Raised by the plan ([research R11](research.md#r11-order-with-specs-039-055-and-
 **Settled (maintainer picked "058 first, then 057" on the decision card, 2026-12-24):** this feature is built first. Spec 057's tasks are then updated to name the add-on chart paths, in spec 057's own folder.
 
 Affects the hand-over list, FR-016, FR-029, and spec 057's tasks.
+
+## Settled in the project chat: install and upgrade from the panel (maintainer 2026-12-26)
+
+The maintainer asked whether add-ons can be installed and upgraded directly from the panel, with Helm run in the background. Offered a separate spec, the maintainer chose to add it to this one, with these limits: off by default and turned on with a Helm setting; main admin only and written to the audit log; only the seven official add-ons, at the version that matches the panel; copying the command stays for everyone else and for Argo CD and Flux. This is User Story 6 and FR-030 to FR-039.
+
+## OD-6: How does the main admin give an add-on its settings when installing from the panel? (OPEN)
+
+Three of the seven add-ons do not install without a setting: DNS needs at least one provider, the syslog bridge needs its collector address, and monitoring needs the namespace of Prometheus when network rules are on. All seven have many more optional settings.
+
+- A. A short form. The panel asks only for what an add-on cannot install without, plus the few settings most people change, such as the SFTP address type. Everything else keeps its default, and `helm upgrade` by command changes it later; an upgrade from the panel keeps it. (Recommended: every add-on can be installed, and the panel can check each field.)
+- B. A form and a free text box for any Helm value. Everything can be set from the panel. A free value can also point an add-on at another image, so anyone who takes over the main admin's session could run their own program with the add-on's rights, which breaks the limit to official add-ons.
+- C. No settings. The panel installs with the defaults only. DNS and the syslog bridge, and monitoring with network rules on, keep the command only.
+
+Affects User Story 6, FR-034, SC-009.
