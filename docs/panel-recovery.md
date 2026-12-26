@@ -117,33 +117,40 @@ kubectl -n gameplane-system wait --for=condition=complete job/gameplane-db-backu
 kubectl -n gameplane-system logs job/gameplane-db-backup-now --all-containers
 ```
 
-The log ends with the list of the files on the volume.
+The log ends with the list of the files on the volume. For a verified recovery
+point, fence all writers and take a manual backup with a matching
+[access checkpoint](upgrades/per-server-access.md#refresh-the-recovery-checkpoint).
+Retain the dump name or S3 snapshot ID, its digest, the checkpoint, the audit
+head and the workload inventory independently. Nightly dumps capture SQL
+only. They cannot prove that a later access revocation survived a restore.
 
 ### Restore
 
 The procedure is the same after a mistake, after the database was lost and
 after the whole cluster was lost. Game servers keep running throughout.
+Block external access, isolate old writers and pause automated rollouts first.
+Keep that fence until the restored policy and all later changes are verified.
+Run the shell blocks with `set -eu` and stop at any error.
 
 1. Only when the database or the cluster is gone: install CloudNativePG and
    run your usual `helm upgrade --install` with the same values. This creates
    a new, empty database. A standalone panel needs its
    [encryption key](#missing-or-wrong-management-key) back first.
-2. Only to restore from S3, or from a file other than the newest on the
-   volume, say which backup. `s3:latest` is the newest S3 snapshot,
-   `s3:<snapshot id>` another one, and a file name such as
-   `gameplane-20270105T031700Z.dump` a file on the volume:
+2. Select the backup that matches the retained evidence. For S3, use
+   `restic snapshots --host gameplane-db --tag gameplane-db` to match the
+   recorded dump path and set `SNAPSHOT` to its snapshot ID.
 
    <!-- e2e:bundled-db-restore-from-s3 -->
    ```sh
-   kubectl -n gameplane-system set env cronjob/gameplane-db-restore --containers='*' BACKUP=s3:latest
+   kubectl -n gameplane-system set env cronjob/gameplane-db-restore --containers='*' "BACKUP=s3:${SNAPSHOT:?set SNAPSHOT}"
    ```
 
-   The next `helm upgrade` sets it back to the newest file on the volume.
-   If an account was created in the new, empty panel and a night passed, the
-   newest file on the volume is a backup of that empty panel: name the file
-   from before the loss. The same holds for `s3:latest` after the cluster was
-   lost: list the snapshots with `restic snapshots --tag gameplane-db` and
-   name the one from before the loss as `s3:<snapshot id>`.
+   For the backup volume, use the same command with
+   `BACKUP=gameplane-20270105T031700Z.dump`, substituting the recorded
+   filename. An empty `BACKUP` selects the newest file on the volume and
+   `s3:latest` selects the newest S3 snapshot. Either could be a backup
+   of a replacement database. The next `helm upgrade` resets the choice
+   to the newest file on the volume.
 3. Stop the panel and restore. The panel stays stopped afterwards:
 
    <!-- e2e:bundled-db-restore -->
@@ -171,6 +178,17 @@ after the whole cluster was lost. Game servers keep running throughout.
    the database as it was and the panel stopped: fix the cause and run this
    step again. Do not run `helm upgrade` before step 6: it would start the
    panel.
+
+   **Before modifying the restored database**, use the
+   [bundled PostgreSQL maintenance environment](upgrades/per-server-access.md#bundled-postgresql)
+   and [verify the restored checkpoint](upgrades/per-server-access.md#restore-under-a-fence)
+   against the independently stored file for that backup. Compare the
+   registered cluster, namespace and server UIDs and the audit head.
+   A pre-reset backup needs the fenced activation procedure first. For a
+   mismatch or missing evidence, keep the API stopped and follow the recovery
+   procedure to reconcile the missing history. Credential cleanup changes the
+   fingerprint, so a checkpoint taken afterwards cannot verify the restore.
+
 4. End every sign-in that the backup brought back. A backup holds the
    sign-ins, personal MCP tokens, SFTP sessions and share links as they were
    when it was made, also those that were ended since. With the panel
@@ -178,13 +196,18 @@ after the whole cluster was lost. Game servers keep running throughout.
 
    <!-- e2e:bundled-db-restore-cleanup -->
    ```sh
-   kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- psql -d gameplane -v ON_ERROR_STOP=1 <<'SQL'
+   kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- psql -X -d gameplane -v ON_ERROR_STOP=1 <<'SQL'
    DO $cleanup$
    DECLARE
      ended text := to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
    BEGIN
+     UPDATE access_reset_state SET revision = revision + 1 WHERE id = 1 AND active = 1;
+     IF NOT FOUND THEN RAISE EXCEPTION 'access reset is not active'; END IF;
      DELETE FROM sessions;
      DELETE FROM api_tokens;
+     DELETE FROM workload_preview_receipts;
+     UPDATE member_account_invitations SET token_hash = NULL, token_issuer_id = NULL,
+       expires_at = 0, attempted_at = 0, delivered = 0;
      UPDATE share_links SET revoked_at = ended WHERE revoked_at IS NULL;
      IF to_regclass('mcp_tokens') IS NOT NULL THEN
        UPDATE mcp_tokens SET revoked_at = ended WHERE revoked_at IS NULL;
@@ -198,40 +221,68 @@ after the whole cluster was lost. Game servers keep running throughout.
    ```
 
    It is one statement: when it fails, nothing is changed and the panel
-   stays stopped. A backup made before personal MCP tokens or SFTP existed
-   has no table for them, which the command allows for. Everybody signs in
-   again afterwards, and creates share links and personal MCP tokens again.
+   stays stopped. These commands require the current activated schema.
+   Everybody signs in again afterwards and creates new shares and personal
+   MCP tokens. Review pending accounts before issuing fresh setup links.
+   Keep their invitation rows so the accounts stay disabled.
+
 5. Review the accounts and what they may do. The backup also brought back
    accounts and grants that were removed since:
 
    <!-- e2e:bundled-db-restore-review -->
    ```sh
-   kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
-     psql -d gameplane -c "SELECT u.username, u.role, b.role_name, b.cluster, b.namespace FROM users u LEFT JOIN user_role_bindings b ON b.user_id = u.id ORDER BY 1, 3, 4, 5;"
+   kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+     psql -X -d gameplane -v ON_ERROR_STOP=1 <<'SQL'
+   SELECT u.id, u.username, u.role, u.suspended, b.binding_kind, b.role_name,
+          b.cluster, b.namespace, b.registration_uid, b.namespace_uid
+     FROM users u LEFT JOIN user_role_bindings b ON b.user_id = u.id ORDER BY 1, 5, 6, 7, 8;
+   SELECT m.user_id, m.cluster, m.namespace, m.server_name, m.registration_uid,
+          m.namespace_uid, m.server_uid, m.grants, r.role_id
+     FROM server_access_memberships m LEFT JOIN server_access_member_roles r
+       USING (user_id, registration_uid, namespace_uid, server_uid) ORDER BY 1, 2, 3, 4;
+   SELECT subject_user, subject_role, registration_uid, namespace_uid, server_uid, action, selectors FROM access_blocks;
+   SELECT role_name, server_role_id FROM workload_role_inheritance;
+   SELECT user_id, issuer_id, primary_role, targets FROM member_account_invitations;
+   SQL
    ```
 
-   Compare the list with what you intend today, as step 3 of
-   [the recovery order](#database-loss-and-recovery-order) describes. Remove
-   an account that must not be back, with its name in `ACCOUNT`:
+   Compare these records with the independent inventory as described in step 3
+   of [the recovery order](#database-loss-and-recovery-order). Check role
+   definitions, inherited access, direct grants, Blocks, ownership, pending
+   reviews and template decisions. Record every correction in the incident log.
+   Set `ACCOUNT_ID` and `ACCOUNT` to the verified ID and username for each
+   operation. Check ownership before deleting an account. For administrator
+   changes, preserve a usable primary administrator and use the protected panel
+   controls behind the fence. To remove a non-admin account, run the following.
 
    <!-- e2e:bundled-db-restore-remove-account -->
    ```sh
    kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
-     psql -d gameplane -q -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT to the name of the account}" <<'SQL'
-   SELECT set_config('recovery.account', :'account', false) AS removing;
+     psql -X -d gameplane -q -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT}" -v account_id="${ACCOUNT_ID:?set ACCOUNT_ID}" <<'SQL'
+   SELECT set_config('recovery.account', :'account', false), set_config('recovery.account_id', :'account_id', false);
    DO $remove$
    DECLARE
-     account bigint := (SELECT id FROM users WHERE username = current_setting('recovery.account'));
+     account bigint := current_setting('recovery.account_id')::bigint;
      owned text;
    BEGIN
-     IF account IS NULL THEN
-       RAISE EXCEPTION 'no account has this name';
+     IF NOT EXISTS (SELECT 1 FROM users WHERE id = account AND username = current_setting('recovery.account') AND role <> 'admin') THEN
+       RAISE EXCEPTION 'expected a matching non-admin account';
      END IF;
+     UPDATE access_reset_state SET revision = revision + 1 WHERE id = 1 AND active = 1;
+     IF NOT FOUND THEN RAISE EXCEPTION 'access reset is not active'; END IF;
+     UPDATE access_reset_review SET disposition = 'account-deleted', decided_by = NULL,
+       decided_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+       WHERE subject_id = account AND disposition = 'pending';
+     UPDATE member_account_invitations SET issuer_id = NULLIF(issuer_id, account),
+       token_issuer_id = NULL, token_hash = NULL, expires_at = 0, attempted_at = 0, delivered = 0
+       WHERE issuer_id = account OR token_issuer_id = account;
+     DELETE FROM access_blocks WHERE subject_user = account;
+     DELETE FROM workload_preview_receipts WHERE actor_id = account;
      UPDATE share_links SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
        WHERE created_by = account AND revoked_at IS NULL;
      FOREACH owned IN ARRAY ARRAY['oidc_links', 'user_preferences', 'sessions', 'api_tokens', 'mcp_tokens',
        'sftp_ssh_keys', 'sftp_passwords', 'sftp_sessions', 'user_installed_themes', 'user_role_bindings',
-       'telemetry_notice_acks']
+       'telemetry_notice_acks', 'member_account_invitations', 'server_access_member_roles', 'server_access_memberships']
      LOOP
        IF to_regclass(owned) IS NOT NULL THEN
          EXECUTE format('DELETE FROM %I WHERE user_id = $1', owned) USING account;
@@ -243,50 +294,75 @@ after the whole cluster was lost. Game servers keep running throughout.
    SQL
    ```
 
-   This removes what the panel removes with an account: its sign-ins,
-   tokens, SFTP passwords and keys, grants and settings. Its share links are
-   ended.
+   The account loses its sign-ins, credentials, shares, memberships, Blocks,
+   role bindings and preferences. Pending review items close as
+   `account-deleted`. Prior decisions remain. An invitation issued by the
+   deleted account still holds its recipient inactive until a primary admin
+   reviews and renews it.
 
-   Each line of the list is one grant: a role for one account, on one
-   cluster, in one namespace (`*` is every namespace of that cluster). The
-   same role can be granted to one account several times, so remove a grant
-   that must not be back by all four values, as its line shows them:
+   To remove one `workload` binding, set `ROLE`, `CLUSTER`, `NAMESPACE`,
+   `REGISTRATION_UID` and `NAMESPACE_UID` from that binding. For a whole-cluster
+   binding set `NAMESPACE='*'` and `NAMESPACE_UID=''`. A `primary` binding
+   represents the account's panel role. Both removal commands leave it intact.
 
    <!-- e2e:bundled-db-restore-remove-grant -->
    ```sh
    kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
-     psql -d gameplane -q -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT to the name of the account}" -v role="${ROLE:?set ROLE to the name of the role}" \
+     psql -X -d gameplane -q -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT}" -v account_id="${ACCOUNT_ID:?set ACCOUNT_ID}" -v role="${ROLE:?set ROLE}" \
+     -v registration_uid="${REGISTRATION_UID:?set REGISTRATION_UID}" -v namespace_uid="${NAMESPACE_UID?set NAMESPACE_UID}" \
      -v cluster="${CLUSTER:?set CLUSTER to the cluster of the grant}" -v namespace="${NAMESPACE:?set NAMESPACE to the namespace of the grant}" <<'SQL'
    SELECT set_config('recovery.account', :'account', false) AS account, set_config('recovery.role', :'role', false) AS role,
+     set_config('recovery.account_id', :'account_id', false), set_config('recovery.registration_uid', :'registration_uid', false),
+     set_config('recovery.namespace_uid', :'namespace_uid', false),
      set_config('recovery.cluster', :'cluster', false) AS cluster, set_config('recovery.namespace', :'namespace', false) AS namespace;
    DO $remove$
    DECLARE
      removed int;
    BEGIN
      DELETE FROM user_role_bindings
-       WHERE role_name = current_setting('recovery.role') AND cluster = current_setting('recovery.cluster')
+       WHERE binding_kind = 'workload' AND role_name = current_setting('recovery.role') AND cluster = current_setting('recovery.cluster')
          AND namespace = current_setting('recovery.namespace')
+         AND registration_uid = current_setting('recovery.registration_uid') AND namespace_uid = current_setting('recovery.namespace_uid')
+         AND user_id = current_setting('recovery.account_id')::bigint
          AND user_id IN (SELECT id FROM users WHERE username = current_setting('recovery.account'));
      GET DIAGNOSTICS removed = ROW_COUNT;
      IF removed <> 1 THEN
-       RAISE EXCEPTION 'no grant has these four values';
+       RAISE EXCEPTION 'expected exactly one matching workload binding';
      END IF;
+     UPDATE access_reset_state SET revision = revision + 1 WHERE id = 1 AND active = 1;
+     IF NOT FOUND THEN RAISE EXCEPTION 'access reset is not active'; END IF;
    END
    $remove$;
    SQL
    ```
 
-   It removes that one grant and fails when no grant has these values. The
-   other grants of the same role stay, on other clusters and in other
-   namespaces. Only when the account must lose a role everywhere, remove
-   every grant of that role at once:
+   This removes exactly one matching binding. Other clusters and namespaces
+   retain their grants. Only if the account must lose **every workload binding**
+   of `ROLE` across all clusters and namespaces, run the following.
 
    <!-- e2e:bundled-db-restore-remove-role -->
    ```sh
    kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
-     psql -d gameplane -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT to the name of the account}" -v role="${ROLE:?set ROLE to the name of the role}" <<'SQL'
-   DELETE FROM user_role_bindings WHERE role_name = :'role' AND user_id IN (SELECT id FROM users WHERE username = :'account')
-     RETURNING cluster, namespace;
+     psql -X -d gameplane -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT}" -v account_id="${ACCOUNT_ID:?set ACCOUNT_ID}" -v role="${ROLE:?set ROLE}" <<'SQL'
+   SELECT set_config('recovery.account', :'account', false), set_config('recovery.account_id', :'account_id', false),
+     set_config('recovery.role', :'role', false);
+   DO $remove$
+   DECLARE
+     removed record;
+   BEGIN
+     FOR removed IN DELETE FROM user_role_bindings
+       WHERE binding_kind = 'workload' AND role_name = current_setting('recovery.role')
+         AND user_id = current_setting('recovery.account_id')::bigint
+         AND user_id IN (SELECT id FROM users WHERE username = current_setting('recovery.account'))
+       RETURNING cluster, namespace
+     LOOP
+       RAISE NOTICE 'removed binding on %/%', removed.cluster, removed.namespace;
+     END LOOP;
+     IF NOT FOUND THEN RAISE EXCEPTION 'no matching workload bindings'; END IF;
+     UPDATE access_reset_state SET revision = revision + 1 WHERE id = 1 AND active = 1;
+     IF NOT FOUND THEN RAISE EXCEPTION 'access reset is not active'; END IF;
+   END
+   $remove$;
    SQL
    ```
 
@@ -294,9 +370,12 @@ after the whole cluster was lost. Game servers keep running throughout.
 
    SFTP passwords, SSH keys and service tokens that were removed or revoked
    since the backup are back as well (`sftp_passwords`, `sftp_ssh_keys`,
-   `sftp_service_tokens`): remove them again in the same way. Review single
-   sign-on access at your provider too.
-6. Start the panel again, with as many Pods as before:
+   `sftp_service_tokens`). Reconcile them against the independent revocation
+   list. Retain service-token revocation records and rotate stale seed Secrets.
+   Review single sign-on access at your provider too.
+
+6. Keep ingress and ordinary sign-ins blocked. Start the panel with as many
+   Pods as before for the remaining administrator checks.
 
    <!-- e2e:bundled-db-restore-start -->
    ```sh
@@ -306,14 +385,17 @@ after the whole cluster was lost. Game servers keep running throughout.
    kubectl -n gameplane-system annotate deployment gameplane-api gameplane.local/replicas-before-restore-
    ```
 
-   Check users, roles and grants once more in the dashboard, as steps 6 and
-   7 of the recovery order describe.
+   Use the access editors to reconcile direct assignments, role definitions,
+   Blocks and outstanding decisions. Check users, roles and grants once more
+   as steps 6 and 7 of the recovery order describe. Retain a new verified
+   backup and checkpoint for the reconciled state before reopening.
 
 The restore job first saves what the database held to
 `before-restore-<time>.dump` on the backup volume, so a restore of the wrong
-backup can be undone by restoring that file. A backup made by an older
-Gameplane is accepted: the panel brings it up to date when it starts. A backup
-made by a newer Gameplane is not supported.
+backup can be undone by restoring that file. The restore job can load a dump
+from an older release. Use the matching recovery tools to verify its schema
+and complete any required [fenced upgrade](upgrades/per-server-access.md#fence-and-activate)
+before cleanup. A backup made by a newer Gameplane is unsupported.
 
 A backup, its S3 step, the cleanup of old files and a restore never run at the
 same time: each waits up to ten minutes for the other and then fails. The
@@ -373,13 +455,16 @@ flowchart TD
    PostgreSQL recovery point, its software/schema version, and the matching
    standalone key version. Copy the backup into a new working location; keep
    the original immutable. Restore database file ownership/permissions and
-   verify integrity before starting the API.
+   verify integrity before starting the API. For an activated backup,
+   [verify the access checkpoint](upgrades/per-server-access.md#restore-under-a-fence)
+   against the independent record **before** changing grants or credentials.
+   A pre-reset backup requires fenced activation.
 3. With every API stopped, reconcile authorization on the **working copy**.
    An old backup can resurrect users, grants and credentials revoked later.
    Compare the external authorization/revocation inventory, disable/remove stale
    accounts and grants, and replace compromised credentials. Review SSO/provider
    access too. Preserve original audit rows and record recovery actions in a
-   separate incident log rather than rewriting the audit chain.
+   separate incident log. Preserve the original audit chain.
 4. Invalidate restored bearer access according to the recovery policy. The drill
    deletes all restored `sessions`, clears the reserved `api_tokens` table, and
    sets `share_links.revoked_at` for every active link. Personal MCP tokens
@@ -391,6 +476,9 @@ flowchart TD
    BEGIN;
    DELETE FROM sessions;
    DELETE FROM api_tokens;
+   DELETE FROM workload_preview_receipts;
+   UPDATE member_account_invitations SET token_hash = NULL, token_issuer_id = NULL,
+     expires_at = 0, attempted_at = 0, delivered = 0;
    UPDATE share_links SET revoked_at = '<actual recovery time in RFC3339 UTC>'
      WHERE revoked_at IS NULL;
    UPDATE mcp_tokens SET revoked_at = '<actual recovery time in RFC3339 UTC>'
@@ -404,9 +492,9 @@ flowchart TD
    evidence, protect access to it, and tell users that they must log in again and
    recreate shares and personal MCP tokens. SFTP passwords and SSH keys come
    back as they were too: remove those that were removed since
-   (`sftp_passwords`, `sftp_ssh_keys`). A backup from a release without
-   personal MCP tokens or SFTP has no `mcp_tokens` or `sftp_sessions` table:
-   leave that line out, or the whole transaction is undone.
+   (`sftp_passwords`, `sftp_ssh_keys`). Use these statements only on the
+   current activated schema. Keep invitation rows in place and review their
+   intended targets before sending fresh setup links.
    API-token issuance is not implemented; `api_tokens` is reserved.
    Do not run cleanup against the evidence archive.
 5. Mount the original standalone management key read-only from separate custody.
@@ -423,7 +511,7 @@ flowchart TD
    Compare GameServer, PVC and Pod UIDs with the recorded inventory. Verify
    each owner and direct membership against the intended account. Follow the
    [access recovery procedure](upgrades/per-server-access.md#restore-under-a-fence)
-   to verify the boundary and later decisions before reopening. Names alone do not
+   to reconcile later decisions before reopening. Names alone do not
    establish identity or ownership. Resolve deleted/recreated resources, dangling
    references and reused numeric user IDs before granting access. Do not recreate
    live workloads merely to make stale panel records appear consistent.

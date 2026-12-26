@@ -338,6 +338,42 @@ func bundledDBBootstrapImage(pod corev1.Pod) string {
 	return ""
 }
 
+// A Ready Pod can still report the result of a probe made before a
+// switchover. A sign-in writes a session, so wait for a current API ping
+// and a writable primary with a standby that can acknowledge the commit.
+func waitBundledDBSessionWrites(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	port, stop := envInstance.PortForward(t, bundledDBNamespace, "svc/gameplane-api", 80)
+	defer stop()
+	probe := &APIClient{BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port), HTTP: &http.Client{Timeout: 5 * time.Second}}
+	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
+		api, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		if api.Status.ReadyReplicas == 0 || api.Status.ReadyReplicas != api.Status.Replicas {
+			return false, fmt.Sprintf("API: %d of %d Pods ready", api.Status.ReadyReplicas, api.Status.Replicas)
+		}
+		cluster, err := bundledDBGet(ctx, bundledDBNamespace)
+		if err != nil {
+			return false, err.Error()
+		}
+		primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+		target, _, _ := unstructured.NestedString(cluster.Object, "status", "targetPrimary")
+		if primary == "" || primary != target {
+			return false, "the database is switching primary"
+		}
+		ready, err := bundledDBQuery(ctx, bundledDBNamespace, primary, `SELECT NOT pg_is_in_recovery()
+			AND current_setting('transaction_read_only') = 'off'
+			AND EXISTS (SELECT 1 FROM pg_stat_replication WHERE state='streaming' AND sync_state IN ('sync', 'quorum'))`)
+		if err != nil || ready != "t" {
+			return false, fmt.Sprintf("waiting for synchronous writes on %s: %s (%v)", primary, ready, err)
+		}
+		return haStatus(ctx, probe, "/readyz/postgres-ha", http.StatusOK)
+	})
+}
+
 // TestBundledDB_RenewedCA replaces the database's certificate authority while
 // the panel runs, as CloudNativePG does on its own about every 90 days, and
 // then closes every connection the panel holds. The panel must open new,
@@ -353,15 +389,7 @@ func TestBundledDB_RenewedCA(t *testing.T) {
 	requireBundledDB(t)
 	ctx := t.Context()
 	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
-	// The test before this one replaced every copy. The panel's readiness
-	// check asks the database, so the test starts when the panel reaches it.
-	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
-		api, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
-		if err != nil {
-			return false, err.Error()
-		}
-		return api.Status.ReadyReplicas > 0 && api.Status.ReadyReplicas == api.Status.Replicas, fmt.Sprintf("API: %d of %d Pods ready", api.Status.ReadyReplicas, api.Status.Replicas)
-	})
+	waitBundledDBSessionWrites(t)
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.APIClient(t, adminUsername, adminPassword)
 	defer admin.Close()
@@ -450,6 +478,7 @@ func TestBundledDB_RenewedCA(t *testing.T) {
 	if nowName != podName || nowUID != podUID || nowRestarts != restarts {
 		t.Fatalf("the API Pod was replaced or restarted: %s/%s/%d, was %s/%s/%d", nowName, nowUID, nowRestarts, podName, podUID, restarts)
 	}
+	waitBundledDBSessionWrites(t)
 	_, _, id := envInstance.CreateUser(t, stable, "viewer", "bdb-renewed-ca")
 	if id == "" {
 		t.Fatal("no write after the CA was replaced")
