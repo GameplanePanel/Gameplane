@@ -169,6 +169,12 @@ func (s *Snapshot) readRoles(ctx context.Context, q db.Reader, source Source, pa
 func (s *Snapshot) applyRoles(source Source, roles []serverRoleRow) error {
 	for _, r := range roles {
 		if r.template != "" && (r.template != s.Target.Template || !s.Target.TemplateRoles[r.id]) {
+			if s.Target.Template == "" && s.Target.verified() {
+				if s.unverifiedRoles == nil {
+					s.unverifiedRoles = map[string]bool{}
+				}
+				s.unverifiedRoles[r.id] = true
+			}
 			continue
 		}
 		// Retired roles remain live on existing references. Published template
@@ -244,7 +250,7 @@ func (s *Snapshot) readBlocks(ctx context.Context, q db.Reader, page *policyBatc
 		} else {
 			r, named = named[0], named[1:]
 		}
-		if r.role != "" && !s.roles[r.role] {
+		if r.role != "" && !s.blockRole(r.role) {
 			continue
 		}
 		b := block{id: r.id, role: r.role, action: r.action}
