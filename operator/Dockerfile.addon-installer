@@ -1,0 +1,56 @@
+# The add-on installer (spec 058, User Story 6): helm, the seven add-on charts
+# and the program that runs one on the other. Build context: the repo root.
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+WORKDIR /src
+
+# In-repo modules the operator module depends on through local replaces; see
+# operator/Dockerfile.
+COPY netguard/ ./netguard/
+COPY i18n/ ./i18n/
+COPY bundlefetch/ ./bundlefetch/
+COPY gameversion/ ./gameversion/
+COPY addon/ ./addon/
+COPY pki/ ./pki/
+COPY gp-module/ ./gp-module/
+COPY themepkg/ ./themepkg/
+COPY operator/go.mod operator/go.sum* ./operator/
+WORKDIR /src/operator
+RUN go mod download
+
+WORKDIR /src
+COPY operator/ ./operator/
+WORKDIR /src/operator
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath \
+    -ldflags="-s -w" -o /out/addon-installer ./cmd/addon-installer
+
+# Helm is built from source instead of using the upstream binary, so it has
+# the standard library of the Go image above and not of Helm's release day
+# (the image scan rejects fixed HIGH findings). The Go checksum database
+# verifies the download. Keep the version in step with
+# .devcontainer/versions.toml.
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS helm
+ENV HELM_VERSION=v4.3.1 CGO_ENABLED=0 GOFLAGS=-trimpath
+RUN go install -ldflags="-s -w -X helm.sh/helm/v4/internal/version.version=${HELM_VERSION}" "helm.sh/helm/v4/cmd/helm@${HELM_VERSION}"
+ARG TARGETARCH
+# The binary for the image; the first one runs on the build host below. `go
+# install` puts a foreign one in a folder of its own.
+RUN GOOS=linux GOARCH=${TARGETARCH} go install -ldflags="-s -w -X helm.sh/helm/v4/internal/version.version=${HELM_VERSION}" "helm.sh/helm/v4/cmd/helm@${HELM_VERSION}" \
+    && mkdir -p /out \
+    && if [ -f "/go/bin/linux_${TARGETARCH}/helm" ]; then cp "/go/bin/linux_${TARGETARCH}/helm" /out/helm; else cp /go/bin/helm /out/helm; fi
+
+WORKDIR /src
+COPY charts/ ./charts/
+COPY hack/list-charts.sh hack/package-addons.sh ./hack/
+ARG VERSION=dev
+RUN hack/package-addons.sh /out/charts "${VERSION}"
+
+FROM gcr.io/distroless/static:nonroot
+WORKDIR /
+COPY --from=build /out/addon-installer /addon-installer
+COPY --from=helm /out/helm /helm
+COPY --from=helm /out/charts /charts
+# Helm keeps its caches below HOME; the chart mounts a volume at /tmp.
+ENV HOME=/tmp
+USER 65532:65532
+ENTRYPOINT ["/addon-installer"]

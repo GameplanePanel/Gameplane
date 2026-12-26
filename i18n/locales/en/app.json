@@ -4823,6 +4823,142 @@
     "defaultMessage": "The panel cannot read what this add-on reports about itself. Upgrade the panel and the add-on to the same version.",
     "description": "Add-ons: line under an add-on whose record the panel cannot read"
   },
+  "web.components.addons.form.cloudflare": {
+    "defaultMessage": "Cloudflare",
+    "description": "DNS install form: provider, a company name"
+  },
+  "web.components.addons.form.cluster_only": {
+    "defaultMessage": "Cluster only",
+    "description": "SFTP install form: choice, reachable only inside the cluster"
+  },
+  "web.components.addons.form.collector": {
+    "defaultMessage": "Collector address",
+    "description": "Syslog bridge install form: label of the address of the collector"
+  },
+  "web.components.addons.form.collector_hint": {
+    "defaultMessage": "Host and port of your syslog or SIEM collector.",
+    "description": "Syslog bridge install form: text under the collector address (SIEM is a technical term)"
+  },
+  "web.components.addons.form.hetzner": {
+    "defaultMessage": "Hetzner",
+    "description": "DNS install form: provider, a company name"
+  },
+  "web.components.addons.form.load_balancer": {
+    "defaultMessage": "LoadBalancer",
+    "description": "Install forms: a Kubernetes Service type, keep it as is"
+  },
+  "web.components.addons.form.node_port": {
+    "defaultMessage": "NodePort",
+    "description": "Install forms: a Kubernetes Service type, keep it as is"
+  },
+  "web.components.addons.form.ovh": {
+    "defaultMessage": "OVH",
+    "description": "DNS install form: provider, a company name"
+  },
+  "web.components.addons.form.prometheus_namespace": {
+    "defaultMessage": "Namespace of Prometheus",
+    "description": "Monitoring install form: label of the Kubernetes namespace of Prometheus"
+  },
+  "web.components.addons.form.prometheus_namespace_hint": {
+    "defaultMessage": "Its Pods get access to the metrics ports.",
+    "description": "Monitoring install form: text under the namespace of Prometheus (Pods is a Kubernetes term)"
+  },
+  "web.components.addons.form.protocol": {
+    "defaultMessage": "Protocol",
+    "description": "Syslog bridge install form: label of the choice of the network protocol"
+  },
+  "web.components.addons.form.protocol_hint": {
+    "defaultMessage": "UDP does not confirm delivery: a collector that is down looks as if it received the events.",
+    "description": "Syslog bridge install form: text under the choice of the protocol"
+  },
+  "web.components.addons.form.providers": {
+    "defaultMessage": "DNS providers",
+    "description": "DNS install form: label of the list of providers"
+  },
+  "web.components.addons.form.providers_hint": {
+    "defaultMessage": "Choose at least one. You enter the credentials afterwards, under DNS zones.",
+    "description": "DNS install form: text under the list of providers (DNS zones is a section of Admin settings)"
+  },
+  "web.components.addons.form.public_address": {
+    "defaultMessage": "Public address (optional)",
+    "description": "SFTP install form: label of the address shown to users"
+  },
+  "web.components.addons.form.public_address_hint": {
+    "defaultMessage": "Shown to users in their profile, as host or host:port.",
+    "description": "SFTP install form: text under the public address"
+  },
+  "web.components.addons.form.reachable": {
+    "defaultMessage": "Reachable from",
+    "description": "SFTP install form: label of the choice how the SFTP address is reachable"
+  },
+  "web.components.addons.form.reachable_hint": {
+    "defaultMessage": "LoadBalancer or NodePort lets people connect from outside the cluster.",
+    "description": "SFTP install form: text under that choice (LoadBalancer and NodePort are Kubernetes terms)"
+  },
+  "web.components.addons.form.release_label": {
+    "defaultMessage": "Release label (optional)",
+    "description": "Monitoring install form: label of the value of the Kubernetes label named release"
+  },
+  "web.components.addons.form.release_label_hint": {
+    "defaultMessage": "Added as the label release to monitors and alert rules, if your Prometheus selects on it.",
+    "description": "Monitoring install form: text under the release label (release is the name of a Kubernetes label, keep it as is)"
+  },
+  "web.components.addons.form.rfc2136": {
+    "defaultMessage": "RFC 2136 (dynamic updates)",
+    "description": "DNS install form: provider that uses the RFC 2136 protocol"
+  },
+  "web.components.addons.form.storage_class": {
+    "defaultMessage": "Storage class (optional)",
+    "description": "Node diagnostics install form: label of the Kubernetes storage class"
+  },
+  "web.components.addons.form.storage_class_hint": {
+    "defaultMessage": "For the capture files. Empty uses the default of the cluster.",
+    "description": "Node diagnostics install form: text under the storage class"
+  },
+  "web.components.addons.form.storage_size": {
+    "defaultMessage": "Storage size",
+    "description": "Telemetry receiver install form: label of the size of the volume"
+  },
+  "web.components.addons.form.storage_size_hint": {
+    "defaultMessage": "Volume for the totals. It is kept if you uninstall the add-on.",
+    "description": "Telemetry receiver install form: text under the storage size"
+  },
+  "web.components.addons.form.tcp": {
+    "defaultMessage": "TCP",
+    "description": "Syslog bridge install form: a protocol name"
+  },
+  "web.components.addons.form.tls": {
+    "defaultMessage": "TCP with TLS",
+    "description": "Syslog bridge install form: a protocol name"
+  },
+  "web.components.addons.form.udp": {
+    "defaultMessage": "UDP",
+    "description": "Syslog bridge install form: a protocol name"
+  },
+  "web.components.addons.form.zone": {
+    "defaultMessage": "Hosted by Gameplane",
+    "description": "DNS install form: Gameplane serves the zone itself"
+  },
+  "web.components.addons.form.zone_service": {
+    "defaultMessage": "Address of the hosted name server",
+    "description": "DNS install form: label of the choice how the name server is reachable"
+  },
+  "web.components.addons.form.zone_service_hint": {
+    "defaultMessage": "Your secondary name servers reach it from outside the cluster. Only for zones hosted by Gameplane.",
+    "description": "DNS install form: text under the choice how the name server is reachable"
+  },
+  "web.components.addons.managed.argocd": {
+    "defaultMessage": "Argo CD manages this add-on. Change its version there.",
+    "description": "Add-ons: line under an add-on installed by Argo CD (a product), which the panel does not change"
+  },
+  "web.components.addons.managed.flux": {
+    "defaultMessage": "Flux manages this add-on. Change its version there.",
+    "description": "Add-ons: line under an add-on installed by Flux (a product), which the panel does not change"
+  },
+  "web.components.addons.managed.other": {
+    "defaultMessage": "Another tool manages this add-on. Change its version there.",
+    "description": "Add-ons: line under an add-on that was not installed with Helm, which the panel does not change"
+  },
   "web.components.addons.name.audit_syslog_bridge": {
     "defaultMessage": "Syslog bridge",
     "description": "Add-ons: name of the add-on that forwards audit events to syslog"
@@ -4850,6 +4986,106 @@
   "web.components.addons.name.telemetry_receiver": {
     "defaultMessage": "Telemetry receiver",
     "description": "Add-ons: name of the self-hosted telemetry receiver add-on"
+  },
+  "web.components.addons.run.behind_here": {
+    "defaultMessage": "This add-on is older than the panel ({version}). Upgrade it here or with this command. Your settings are kept.",
+    "description": "Add-ons: line above the upgrade command of an add-on that also has an Upgrade button; version is the version of the panel"
+  },
+  "web.components.addons.run.behind_managed": {
+    "defaultMessage": "This add-on is older than the panel ({version}).",
+    "description": "Add-ons: line under an add-on that is behind but managed by another tool; version is the version of the panel"
+  },
+  "web.components.addons.run.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Add-ons dialogs: button that closes the dialog without a change; keep it short"
+  },
+  "web.components.addons.run.diagnostics_note": {
+    "defaultMessage": "The workers run with host privileges.",
+    "description": "Add-ons: extra line in the install dialog of Node diagnostics"
+  },
+  "web.components.addons.run.failed": {
+    "defaultMessage": "Helm could not finish: {error}",
+    "description": "Add-ons: line under an add-on whose installation or upgrade failed; error is the technical reason, in English"
+  },
+  "web.components.addons.run.footer": {
+    "defaultMessage": "Install and Upgrade run Helm in the cluster and are written to the audit log. The commands do the same from your own machine. This list updates by itself.",
+    "description": "Add-ons: note under the list when add-ons can be installed from the panel"
+  },
+  "web.components.addons.run.install": {
+    "defaultMessage": "Install",
+    "description": "Add-ons: button that installs an add-on; keep it short"
+  },
+  "web.components.addons.run.install_failed": {
+    "defaultMessage": "Install failed",
+    "description": "Add-on badge: the last installation failed"
+  },
+  "web.components.addons.run.install_for": {
+    "defaultMessage": "Install {name}",
+    "description": "Add-ons: title of the install dialog and screen-reader name of the Install button; name is the add-on, such as DNS"
+  },
+  "web.components.addons.run.install_note": {
+    "defaultMessage": "Runs Helm in the cluster with version {version}, in the namespace {namespace}. Any other setting can be changed later with helm upgrade.",
+    "description": "Add-ons: note in the install dialog (helm upgrade is a command, keep it as is)"
+  },
+  "web.components.addons.run.install_running": {
+    "defaultMessage": "Started by {user} {ago}. You can leave this page, the installation goes on.",
+    "description": "Add-ons: line under an add-on that is being installed; ago is a relative time such as 20 seconds ago"
+  },
+  "web.components.addons.run.installing": {
+    "defaultMessage": "Installing",
+    "description": "Add-on badge: the installation is going on"
+  },
+  "web.components.addons.run.monitoring_note": {
+    "defaultMessage": "Needs the Prometheus Operator in the cluster.",
+    "description": "Add-ons: extra line in the install dialog of Monitoring (Prometheus Operator is a product)"
+  },
+  "web.components.addons.run.required": {
+    "defaultMessage": "Fill in every field that is not marked optional.",
+    "description": "Add-ons: error in the install dialog when a required answer is missing"
+  },
+  "web.components.addons.run.retry": {
+    "defaultMessage": "Try again",
+    "description": "Add-ons: button after an install or upgrade that failed; keep it short"
+  },
+  "web.components.addons.run.retry_for": {
+    "defaultMessage": "Try again: {name}",
+    "description": "Add-ons: screen-reader name of the Try again button; name is the add-on, such as DNS"
+  },
+  "web.components.addons.run.unavailable": {
+    "defaultMessage": "Installing from the panel is not possible right now: the installer in the cluster does not answer. The commands still work.",
+    "description": "Add-ons: note under the list when the installer in the cluster is down"
+  },
+  "web.components.addons.run.upgrade": {
+    "defaultMessage": "Upgrade",
+    "description": "Add-ons: button that upgrades an add-on; keep it short"
+  },
+  "web.components.addons.run.upgrade_failed": {
+    "defaultMessage": "Upgrade failed",
+    "description": "Add-on badge: the last upgrade failed"
+  },
+  "web.components.addons.run.upgrade_for": {
+    "defaultMessage": "Upgrade {name}",
+    "description": "Add-ons: title of the upgrade dialog and screen-reader name of the Upgrade button; name is the add-on, such as DNS"
+  },
+  "web.components.addons.run.upgrade_note": {
+    "defaultMessage": "Runs helm upgrade in the cluster. Your settings are kept, and settings that are new in {version} get their default. The add-on may restart.",
+    "description": "Add-ons: note in the upgrade dialog (helm upgrade is a command, keep it as is)"
+  },
+  "web.components.addons.run.upgrade_running": {
+    "defaultMessage": "Started by {user} {ago}. You can leave this page, the upgrade goes on.",
+    "description": "Add-ons: line under an add-on that is being upgraded; ago is a relative time such as 20 seconds ago"
+  },
+  "web.components.addons.run.upgrade_to": {
+    "defaultMessage": "To {to}, the version of this panel.",
+    "description": "Add-ons: first line of the upgrade dialog when the installed version is unknown"
+  },
+  "web.components.addons.run.upgrade_versions": {
+    "defaultMessage": "From {from} to {to}, the version of this panel.",
+    "description": "Add-ons: first line of the upgrade dialog; both are versions such as 0.8.0"
+  },
+  "web.components.addons.run.upgrading": {
+    "defaultMessage": "Upgrading",
+    "description": "Add-on badge: the upgrade is going on"
   },
   "web.components.app_layout.access_reset_notice": {
     "defaultMessage": "Your access changed during the upgrade. Contact a panel administrator if you need access restored.",

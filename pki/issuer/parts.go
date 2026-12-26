@@ -24,6 +24,9 @@ const (
 	CABundle = "gameplane-ca-bundle"
 	// Status is the ConfigMap that says what the issuer last did.
 	Status = "gameplane-pki-status"
+	// LegacyStatus is the ConfigMap in which the operator says what still
+	// depends on a CA from before the install CA.
+	LegacyStatus = "gameplane-pki-legacy"
 	// PartsKey is the data key of a part list.
 	PartsKey = "parts.json"
 

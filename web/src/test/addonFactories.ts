@@ -1,6 +1,6 @@
 // Factory of the add-ons tests (spec 058): the answer of GET /admin/addons,
 // also used by the screenshot and demo data.
-import type { AddonEntry, AddonList, AddonName } from "@/types";
+import type { AddonEntry, AddonInstall, AddonList, AddonName } from "@/types";
 
 const PANEL_VERSION = "0.8.0";
 
@@ -24,6 +24,19 @@ export function makeAddonList(over: Partial<Record<AddonName, Partial<AddonEntry
         ? { name, chart, installed: true, version: PANEL_VERSION, state: "ok", ...changes }
         : { name, chart, installed: false, version: "", state: "", installCommand: helmCommand("install", name) };
     }),
+  };
+}
+
+/** The same list for the main admin while installing from the panel is on: every row that Helm can change has an action. */
+export function withInstaller(list: AddonList, over: Partial<AddonInstall> = {}): AddonList {
+  return {
+    ...list,
+    addons: list.addons.map((entry): AddonEntry => {
+      if (entry.manager || entry.run?.state === "running" || entry.action) return entry;
+      if (!entry.installed) return { ...entry, action: "install" };
+      return entry.state === "behind" ? { ...entry, action: "upgrade" } : entry;
+    }),
+    install: { available: true, allowed: true, version: PANEL_VERSION, namespace: "gameplane-system", ...over },
   };
 }
 

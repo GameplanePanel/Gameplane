@@ -695,6 +695,10 @@ flowchart LR
   Opt-in per GameServer via `spec.capture.enabled` and admin-only (`captures:manage`
   permission). Disabled by default; enabled cluster-wide via `capture.enabled`
   Helm value. See the [`GameplanePanel/capture-sidecar`](https://github.com/GameplanePanel/capture-sidecar) repo (the `capture-sidecar/` submodule).
+- **addon-installer [optional]**: a program of the operator module with its own
+  image, which holds Helm and the add-on charts. With `addonInstaller.enabled`
+  it installs and upgrades add-ons the main admin asks for in the dashboard
+  ([addons.md](addons.md)).
 - **sftp [optional]**: an SFTP endpoint for game server files (submodule
   `GameplanePanel/sftp`, the `sftp/` folder; spec 040), installed with the add-on chart
   `gameplane-sftp`.

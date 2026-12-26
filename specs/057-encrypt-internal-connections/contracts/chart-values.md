@@ -9,7 +9,7 @@ No value is needed for a default install or upgrade (SC-004).
 | `pki.caSecretRef.name` | `""` | A Secret with `ca.crt` and `ca.key` to use as the install CA. Empty: the issuer creates `gameplane-ca` |
 | `pki.certificateLifetime` | `2160h` | Lifetime of part and per-server certificates. Minimum `1h`, used by the renewal tests |
 | `pki.renewBefore` | `720h` | Time left at which a certificate is renewed. Must be at most half the lifetime |
-| `pki.resources` | small | Resources of `gameplane-pki`, which exists only in a chart without an operator |
+| `pki.resources`, `pki.nodeSelector`, `pki.tolerations`, `pki.affinity`, `pki.topologySpreadConstraints`, `pki.priorityClassName` | small, empty | Resources and placement of the Pod `gameplane-pki` |
 | `serviceMonitors.tlsSecret`, in `gameplane-monitoring` (spec 058) | `gameplane-pki-monitoring` | The Secret the chart's `ServiceMonitor` objects present. Read-only name, documented for people who write their own |
 
 There is no value that turns mTLS off, keeps a plain port, or skips a caller check (FR-003).
@@ -37,7 +37,7 @@ A Secret the user created themselves (supplied CA, supplied client certificate) 
 |---|---|
 | ConfigMaps with the label `gameplane.local/pki-parts: "true"` | `gameplane-pki-parts` from the main chart and `gameplane-pki-parts-<add-on>` from each add-on chart with a part (spec 058). Key `parts.json`: one entry per part with role, provider of a DNS manager, DNS names, and whether it serves, calls, or both. While a list is missing or broken, no certificate is removed |
 | Role and RoleBinding `gameplane-pki` | For the issuer: read `gameplane-ca`; create Secrets; read, update and delete only the fixed Secret names the issuer can derive; list ConfigMaps; write `gameplane-pki-status` and `gameplane-ca-bundle` |
-| Deployment `gameplane-pki` | Only when the chart installs no operator |
+| Deployment `gameplane-pki` | The issuer, in every install |
 | Job `gameplane-pki-preflight` | Closing release only; `pre-upgrade` hook and Argo CD `PreSync` |
 
 ## Render rules

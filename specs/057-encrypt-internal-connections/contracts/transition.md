@@ -43,15 +43,15 @@ Web, SFTP endpoint, bridge, telemetry receiver and Prometheus use the install CA
 
 ## Transition release: status (FR-022b)
 
-ConfigMap `gameplane-pki-status`, written by the issuer:
+ConfigMap `gameplane-pki-status`, written by the issuer, has `installCAFingerprint` (SHA-256 of the install CA), `installCANotAfter`, `certificates` (Secret name, role and end of each), `problem` and `observedAt`.
+
+ConfigMap `gameplane-pki-legacy`, written by the operator, which knows the game servers:
 
 | Key | Content |
 |---|---|
-| `phase` | `install-only`, `transition`, or `rotating`; `unknown` when the state could not be read, which nothing may take for finished |
-| `installCAFingerprint` | SHA-256 of the install CA |
+| `phase` | `install-only` or `transition`; `unknown` when the state could not be read, which nothing may take for finished |
 | `legacyAuthorities` | fingerprint of the old agent CA, empty when none. The old DNS CA is not listed: no part uses it after the add-on is upgraded |
 | `legacyDependents`, `legacyDependentsTotal` | `namespace/server/role` still on an old authority, one per line, capped at 200 entries, and the total |
-| `observedAt` | time of the last full pass |
 
 The same count is the metric `gameplane_pki_legacy_dependents` and a panel in the shipped dashboard.
 
@@ -67,9 +67,9 @@ Preflight Job `gameplane-pki-preflight`, before anything changes:
 
 | Finding | Result |
 |---|---|
-| `gameplane-pki-status` missing, an old authority Secret present | Fail: "upgrade to <transition release> first" |
+| `gameplane-pki-legacy` missing, or `phase` is `unknown`, and an old authority Secret present | Fail: "upgrade to <transition release> first" |
 | `legacyDependents` not empty | Fail, listing them and the step: restart the server, or remove the pinned agent image |
-| `phase` is `rotating` | Fail: finish the CA replacement first |
+| `phase` of `gameplane-pki-status` is `rotating` | Fail: finish the CA replacement first |
 | none of the above | Pass |
 
 Then the chart removes the old Secrets, the old Service port entries and the old values. The operator issues from the install CA for every server, including those that were stopped during the whole transition (FR-023), and receivers no longer contain the code path for an old authority.
@@ -84,6 +84,6 @@ The admin starts it with one documented command that annotates `gameplane-ca`. W
 | 2. Reissue | Issues every certificate from the new CA | same |
 | 3. Drop | Removes the old CA from every `ca.crt`, and its key from `gameplane-ca` | none |
 
-`phase` is `rotating` throughout. No Pod restarts. Stopping in any phase leaves a working install, and the command can be run again.
+`phase` of `gameplane-pki-status` is `rotating` throughout. No Pod restarts. Stopping in any phase leaves a working install, and the command can be run again.
 
 Replacing one part's certificate (FR-030, FR-031): delete its Secret. The issuer restores it with a new key within seconds. The old certificate stays valid until it expires, at most 90 days; an admin who needs it refused at once replaces the CA.

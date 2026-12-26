@@ -339,10 +339,11 @@ Share links (`api/internal/db/shares.go`, schema in `api/internal/db/migrations/
 
 ## API → Agent
 
-mTLS with TLS 1.3. The operator creates one CA per cluster, the Secret
+mTLS with TLS 1.3. The Pod `gameplane-pki` creates one CA per cluster, the Secret
 `gameplane-ca` (or uses yours, `pki.caSecretRef.name`), and issues one
-certificate per part from it: one for the API, one for the operator, one for the
-gateway, and one for each server's agent, capture sidecar and archive worker. A
+certificate from it to each part of the panel: one for the API, one for the
+operator, one for the gateway. The operator reads the same CA and issues one for
+each server's agent, capture sidecar and archive worker. A
 certificate names its part, and for a server's parts also the namespace and the
 server. Both sides check that name in the handshake. The API can therefore not
 be fooled into talking to another server's agent, and a certificate of some
@@ -364,7 +365,7 @@ certificate.
 certificate until its agent runs an image that checks callers, then the operator
 moves it to the new CA without a restart. Until then its agent lets in any
 certificate of the old CA, as before the upgrade. The ConfigMap
-`gameplane-pki-status` in the release namespace lists the servers that have not
+`gameplane-pki-legacy` in the release namespace lists the servers that have not
 moved (`legacyDependents`), and the metric `gameplane_pki_legacy_dependents`
 counts them. A stopped server moves after its next start.
 
@@ -1679,6 +1680,33 @@ install (the add-on chart plus whatever gates `kubectl exec` access to the
 can read pods, events and logs in those namespaces. If that is wider than
 acceptable for a cluster, don't install the add-on there.
 
+## Installing add-ons from the panel (optional)
+
+With `addonInstaller.enabled` (off by default) the main admin can install and
+upgrade the official add-ons in the dashboard ([addons.md](addons.md)).
+
+- **The rights sit in a separate Pod.** `gameplane-addon-installer` can create
+  every object the add-on charts hold, cluster roles and Secrets in any
+  namespace included. Treat it as cluster admin. It listens on nothing, and
+  its NetworkPolicy, which stays when `networkPolicies.enabled` is false,
+  lets it reach only the Kubernetes API. With the setting off, neither the Pod
+  nor its account and roles exist.
+- **The API cannot use those rights.** It may write one ConfigMap with
+  requests and read one with results. A request names an add-on, an action
+  and answers to a fixed form. The installer checks it again, and takes the
+  chart from its own image, so a request cannot name another chart, version,
+  namespace or Helm value.
+- **What a stolen main admin session gains:** installing or upgrading an
+  official add-on at the panel's version, with a setting such as the
+  address audit events are sent to. Each request is written to the audit log
+  before it is handed over.
+- **Whoever can write ConfigMaps in the control-plane namespace** can ask the
+  installer too, within the same limits and without an audit row for the
+  request.
+
+Leave the setting off when nobody needs it, or when Argo CD or Flux manages the
+install.
+
 ## Secrets
 
 The operator's Secret authority is namespace-local. Its manager cache, including
@@ -1735,8 +1763,9 @@ Secrets Gameplane reads or creates, by convention:
 - `gameplane-agent-ca`, `gameplane-agent-client` — CA and client certificate
   from before the single install CA. Upgraded installs only
 - `gameplane-ca` — CA certificate and key for the certificates of Gameplane's
-  own parts (spec 057), created by the operator, or by `gameplane-pki` on an
-  install without one. Anyone who can read it can pose as any part
+  own parts (spec 057), created by the Pod `gameplane-pki`. Only that Pod may
+  write these Secrets; the operator has no such right here. Anyone who can read
+  the CA can pose as any part
 - `gameplane-pki-<part>` — certificate and key of one part, renewed by the same
   issuer
 - `<gameserver>-agent-tls`, `<gameserver>-capture-tls` — certificate and key of

@@ -29,9 +29,8 @@ Create these Secrets in the chart release namespace before enabling the gateway:
 
 The gateway additionally requires an exact `gateway.peerURI` URI SAN in the central
 client certificate. Use a separate management trust root from the local install CA.
-The gateway's own certificate for the agents is issued by the operator of this
-cluster (`gameplane-pki-gateway`), or by the Deployment `gameplane-pki` when the
-chart installs no operator. The chart mounts only `ca.crt` from an old agent CA
+The gateway's own certificate for the agents (`gameplane-pki-gateway`) is issued
+by the Pod `gameplane-pki` of this cluster. The chart mounts only `ca.crt` from an old agent CA
 Secret, never its signing key. The gateway reloads mounted server/trust material on
 new TLS handshakes, rechecks central-peer trust on requests, and reloads agent
 credentials for new upstream requests. Allow time for Kubernetes Secret volume

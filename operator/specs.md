@@ -366,6 +366,12 @@ operator/
 │   Entry point; parses CLI flags (metrics/probe addresses, image refs, certificate paths,
 │   CIDR allowlists), constructs manager and controller-runtime objects, starts reconcilers.
 │
+├── cmd/addon-installer/main.go, internal/addoninstall/
+│   The add-on installer (spec 058), a program and image of its own
+│   (`Dockerfile.addon-installer`): runs Helm on the packaged add-on charts for
+│   requests the API writes to a ConfigMap. The manager imports none of it.
+│   Contract: specs/058-split-helm-chart/contracts/panel-install.md.
+│
 ├── api/v1alpha1/
 │   CRD type definitions (gameserver_types.go, gametemplate_types.go, backup_types.go,
 │   backupschedule_types.go, restore_types.go, module_types.go, modulesource_types.go,
@@ -907,7 +913,8 @@ until cancellation or replacement because it may have partially cleared data.
 
 - **agent_certs.go:** Per-GameServer server cert from the agent CA of a release before spec 057, for servers that have not moved to the install CA (see install_certs.go). The `<gs>-agent-tls` Secret is reused only when the GameServer controls it, its cert is fresh, covers the expected SANs, carries the current CA fingerprint annotation, is signed by the current agent CA, holds a `tls.key` that is the cert's own private key (the pair the agent loads), and holds a `ca.crt` equal to the current CA. A Secret this GameServer does not control is never reused or overwritten: the reconcile fails, a Warning event `AgentTLSSecretNotOwned` is emitted (no Secret contents), and the Secret is left untouched until it is deleted or renamed. Any other owned Secret that fails these checks is reissued.
 - **install_certs.go:** certificates of a server's own parts from the install CA (`InstallCertificates`, spec 057): `<gs>-agent-tls` and `<gs>-capture-tls`, ECDSA, 90 days, one identity each (part, namespace, server), and the certificates of archive workers and diagnostic capture Pods. A new server starts on the install CA. A server whose agent certificate comes from the old agent CA stays on it (agent_certs.go) until the running agent answers `Gameplane-Caller-Check: true` on `/v2/pods/{uid}/identity`; then one update replaces certificate, key and `ca.crt`. Without the old CA Secret it moves at once. The ownership rule of agent_certs.go applies.
-- **partcerts.go:** `LegacyCertificates` reports the old agent CA and the servers still on it, for `gameplane-pki-status` and `gameplane_pki_legacy_dependents{role}`. Collector for `gameplane_pki_certificate_not_after_seconds{role,secret}` and `gameplane_pki_ca_not_after_seconds`, from the last pass of the certificate issuer (`pki/issuer`), which `cmd/partcerts.go` runs on the leader. It reads and writes the Secrets `gameplane-ca` and `gameplane-pki-*` by name with its own client, outside the Secret cache. Absent on a replica that does not lead.
+- **partcerts.go:** collector for `gameplane_pki_certificate_not_after_seconds{role,secret}` and `gameplane_pki_ca_not_after_seconds`, read on each scrape from the ConfigMap `gameplane-pki-status` of the certificate issuer. The issuer (`pki/issuer`) runs in the Pod `gameplane-pki`, because it may create Secrets in the release namespace and the operator must not. Absent until its first pass.
+- **legacy_certs.go:** `LegacyReporter` runs on the leader and writes every 15 seconds, when something changed, what still depends on the agent CA of an older release into the ConfigMap `gameplane-pki-legacy`, and counts it in `gameplane_pki_legacy_dependents{role}`.
 - **agent_rbac.go:** Create per-GameServer ServiceAccount + Role for the agent sidecar (used to verify token).
 - **api/internal/kube/capture.go:** Kubernetes client helper methods on `*Client` for NetworkCapture CRD operations (API-tier use):
   - `(*Client) CreateNetworkCapture(ctx, ns, captureID, serverName string, serverUID types.UID, filter *string, maxDuration *metav1.Duration, maxSize *resource.Quantity, ttlSecondsAfterFinished *int32) (*NetworkCapture, error)` — creates NetworkCapture CR with Pending phase; sets ownerRef for cascade delete
@@ -965,9 +972,9 @@ The root hold is decided in `security_settings.go`. The operator reads the Confi
 | `--agent-client-key` | string | `` | PEM-encoded private key for agent client cert. |
 | `--agent-ca-secret-name` | string | `gameplane-agent-ca` | Name of the Secret with the old agent CA cert+key. Missing on an install made after spec 057. |
 | `--agent-ca-secret-namespace` | string | `gameplane-system` | Namespace of agent CA Secret. |
-| `--pki-namespace` | string | `` | Release namespace in which the leader issues the certificates of Gameplane's own parts (spec 057). Empty issues none. The chart always sets it. |
-| `--pki-ca-secret-name`, `--pki-ca-secret-namespace` | string | `` | Secret with a CA of your own (`ca.crt`, `ca.key`), only read. Empty name: the operator creates `gameplane-ca`. Empty namespace: `--pki-namespace`. |
-| `--pki-certificate-lifetime` | duration | `2160h` (at least 1h) | Lifetime of those certificates. |
+| `--pki-namespace` | string | `` | Release namespace of the certificate issuer `gameplane-pki` (spec 057). The operator reads its own certificate, the install CA and the issuer's status there, and signs the certificates of game servers with that CA. Empty keeps the agent CA from before. The chart always sets it. |
+| `--pki-ca-secret-name`, `--pki-ca-secret-namespace` | string | `` | Secret with a CA of your own (`ca.crt`, `ca.key`), only read. Empty name: `gameplane-ca`. Empty namespace: `--pki-namespace`. |
+| `--pki-certificate-lifetime` | duration | `2160h` (at least 1h) | Lifetime of the certificates of game servers. |
 | `--pki-renew-before` | duration | `720h` (at most half the lifetime) | Time left at which one is renewed. |
 | `--control-plane-namespace` | string | `gameplane-system` or `POD_NAMESPACE` env | Namespace containing remote cluster kubeconfig Secrets. The native chart passes the API credentials namespace. |
 | `--game-data-storage-class` | string | `` (cluster default), or `GAMEPLANE_GAME_DATA_STORAGE_CLASS` env | StorageClass name for game server data volumes (PVC.spec.storageClassName). Empty value is a no-op, preserving pre-feature behavior. Overridable per-GameServer or per-template; precedence chain: GameServer.spec > template.spec > this flag > cluster default. Applied on PVC creation only, never mutated on existing PVCs. |

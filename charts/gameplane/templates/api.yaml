@@ -463,6 +463,10 @@ spec:
             - name: GAMEPLANE_CLUSTER_OPS
               value: "true"
             {{- end }}
+            {{- if (.Values.addonInstaller | default dict).enabled }}
+            - name: GAMEPLANE_ADDON_INSTALLER
+              value: "true"
+            {{- end }}
             {{- /* Theme marketplace (spec 043): the official source is seeded and reconciled on every start unless themes.officialSource.enabled is false. */}}
             {{- $themes := .Values.themes | default dict }}
             {{- $official := $themes.officialSource | default dict }}

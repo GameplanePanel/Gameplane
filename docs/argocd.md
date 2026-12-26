@@ -1,6 +1,6 @@
 # Argo CD delivery of a native Gameplane installation
 
-Use the chart’s Argo CD values for a combined API and operator installation. The render holds no certificate or key: the operator issues them in the cluster. The profile requires discovery of the GA admission policy and binding APIs. It also gives the games Namespace and chart-managed SQLite claim explicit Argo CD retention annotations.
+Use the chart’s Argo CD values for a combined API and operator installation. The render holds no certificate or key: the Pod `gameplane-pki` and the operator issue them in the cluster. The profile requires discovery of the GA admission policy and binding APIs. It also gives the games Namespace and chart-managed SQLite claim explicit Argo CD retention annotations.
 
 ## One owner for each resource
 
@@ -45,7 +45,7 @@ flowchart TD
   wlapp --> live["Release gameplane in gameplane-system"]
 ```
 
-Provision the release namespace before syncing, and keep its ownership outside the workload Application. The operator creates the CA `gameplane-ca` and one certificate per part after the first sync. Argo CD does not track these Secrets, so it neither compares nor prunes them. Back up `gameplane-ca`: a lost CA means new certificates for every part.
+Provision the release namespace before syncing, and keep its ownership outside the workload Application. The Pod `gameplane-pki` creates the CA `gameplane-ca` and one certificate per part after the first sync. Argo CD does not track these Secrets, so it neither compares nor prunes them. Back up `gameplane-ca`: a lost CA means new certificates for every part.
 
 To use a CA of your own, create a Secret with `ca.crt` and `ca.key` in the release namespace and set `pki.caSecretRef.name`. An install that already names one in `api.agentMTLS.caSecretRef.name` keeps using it as the CA for all certificates. Its client Secret (`api.agentMTLS.clientCertRef.name`) is only needed until `legacyDependents` in the ConfigMap `gameplane-pki-status` is empty.
 
@@ -83,7 +83,7 @@ The chart fails the profile render if either kind is missing. Supplying a capabi
 
 ## Rotating a CA of your own
 
-The operator renews every certificate by itself, 30 days before it ends. Only a CA that you supply is yours to rotate: schedule a maintenance window, create the new CA as a new Secret, then change `pki.caSecretRef.name` in Git. The operator issues every certificate again from the new CA. Calls between parts can fail for up to two minutes, until every Pod has received its new files.
+Gameplane renews every certificate by itself, 30 days before it ends. Only a CA that you supply is yours to rotate: schedule a maintenance window, create the new CA as a new Secret, then change `pki.caSecretRef.name` in Git. Every certificate is then issued again from the new CA. Calls between parts can fail for up to two minutes, until every Pod has received its new files.
 
 Finish by checking that `installCAFingerprint` in the ConfigMap `gameplane-pki-status` is the new one and that `problem` is empty, and open the console of a running game. A stopped game gets its new certificate too. Keep the previous Secret until these checks pass.
 
