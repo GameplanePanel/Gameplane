@@ -996,7 +996,13 @@ jobs:
         working-directory: ${{ matrix.module }}
         run: |
           [ -x "$HOME/go/bin/setup-envtest" ] || go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
-          KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
+          # Its index is on GitHub, which sometimes answers 503.
+          for attempt in 1 2 3 4; do
+            KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path) && break
+            if [ "$attempt" -eq 4 ]; then exit 1; fi
+            echo "::warning::setup-envtest failed (attempt $attempt/4), trying again"
+            sleep $((attempt * 10))
+          done
           export KUBEBUILDER_ASSETS
           read -r -a packages <<<"$GO_PACKAGES"
           go test -tags=envtest -timeout 10m \
@@ -1923,7 +1929,13 @@ jobs:
           GAMEPLANE_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/gameplane_test?sslmode=disable
         run: |
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
-          KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
+          # Its index is on GitHub, which sometimes answers 503.
+          for attempt in 1 2 3 4; do
+            KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path) && break
+            if [ "$attempt" -eq 4 ]; then exit 1; fi
+            echo "::warning::setup-envtest failed (attempt $attempt/4), trying again"
+            sleep $((attempt * 10))
+          done
           export KUBEBUILDER_ASSETS
           go test -tags postgres,envtest -count=1 -timeout 15m ./...
 
