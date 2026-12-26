@@ -205,7 +205,7 @@ After the stack merges: T113 to T116.
 - [ ] T109 Run quickstart sections 1 to 7 on kubelab by hand, including Flux (R12 item 6), and write the results and the measured times (R12 item 7, SC-004, SC-006) into `specs/058-split-helm-chart/research.md`.
 - [x] T110 Update `specs/057-encrypt-internal-connections/tasks.md` and `contracts/chart-values.md` there: the chart paths of the DNS, SFTP, bridge, telemetry and monitoring parts become the add-on charts' paths, and its issuer's part list covers parts installed by add-ons (OD-5). Mark changed tasks with a citation of spec 058; delete none.
 - [x] T111 Mark every finished task in `specs/058-split-helm-chart/tasks.md`, and note in `specs/055-ha-postgres-default/OPEN-DECISIONS.md` OD-8 that the split settled the size question, with the measured numbers.
-- [ ] T112 Open PR 8 on the stack, labels `type: docs`, `area: chart`, `breaking`. Tell the maintainer the stack is complete and must merge together before the next release tag.
+- [x] T112 Open PR 8 on the stack, labels `type: docs`, `area: chart`, `breaking`. Tell the maintainer the stack is complete and must merge together before the next release tag.
 
 ## Phase 10: After the stack merges
 

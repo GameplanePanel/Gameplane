@@ -44,7 +44,7 @@ func TestMultiCluster_UpgradeSplit(t *testing.T) {
 		*splitPanel
 		where string
 		moved []addonCase
-		all   []addonCase // with the receiver, which is there throughout
+		now   []addonCase // what it runs, with the receiver, which is there throughout
 		kept  map[string]map[string]keptObject
 	}
 	receiver := addonCase{name: "telemetry-receiver", workload: true}
@@ -74,11 +74,11 @@ func TestMultiCluster_UpgradeSplit(t *testing.T) {
 	})
 
 	for _, c := range clusters {
-		c.all = append(slices.Clone(c.moved), receiver)
+		c.now = append(inMainChart(c.moved), receiver)
 		if out, err := c.helm("upgrade", c.release, c.chartWith(t, c.moved), "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
 			t.Fatalf("give %s the features before the split: %v\n%s", c.where, err, out)
 		}
-		c.requireAddons(t, "on "+c.where+" before the split", c.all)
+		c.requireAddons(t, "on "+c.where+" before the split", c.now)
 		c.kept = c.handedOver(t)
 		if _, ok := c.kept["gameplane-sftp"]["secret/gameplane-sftp-host-key"]; !ok {
 			t.Fatalf("%s has no SFTP host key to move", c.where)
@@ -95,11 +95,12 @@ func TestMultiCluster_UpgradeSplit(t *testing.T) {
 		c.requireHandedOver(t, "on "+c.where+" after its upgrade", c.kept)
 		// The other cluster has moved already, or still runs the old chart.
 		other := clusters[1-i]
-		other.requireAddons(t, "on "+other.where+" while "+c.where+" moves", other.all)
+		other.requireAddons(t, "on "+other.where+" while "+c.where+" moves", other.now)
 		for _, a := range c.moved {
 			c.installAddon(t, a)
 		}
-		c.requireAddons(t, "on "+c.where+" with its add-ons", c.all)
+		c.now = append(slices.Clone(c.moved), receiver)
+		c.requireAddons(t, "on "+c.where+" with its add-ons", c.now)
 		c.requireHandedOver(t, "on "+c.where+" with its add-ons", c.kept)
 	}
 }

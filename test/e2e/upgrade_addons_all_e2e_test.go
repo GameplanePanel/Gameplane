@@ -408,7 +408,7 @@ func TestAddon_UpgradeSplit_Everything(t *testing.T) {
 	if out, err := p.helm("upgrade", p.release, legacy, "--reuse-values", "--wait", "--timeout", "8m"); err != nil {
 		t.Fatalf("go back to the chart before the split: %v\n%s", err, out)
 	}
-	p.requireAddons(t, "back on the chart before the split", addons)
+	p.requireAddons(t, "back on the chart before the split", inMainChart(addons))
 	p.requireHandedOver(t, "back on the chart before the split", kept)
 	if out, err := p.helm("upgrade", p.release, p.chart, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
 		t.Fatalf("upgrade across the split again: %v\n%s", err, out)
