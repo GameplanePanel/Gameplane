@@ -30,6 +30,7 @@ on:
       - "gameproto/**"
       - "gameversion/**"
       - "addon/**"
+      - "pki/**"
       - "telemetryschema/**"
       - "themepkg/**"
       - "bundlefetch/**"
