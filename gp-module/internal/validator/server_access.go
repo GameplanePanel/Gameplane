@@ -270,13 +270,13 @@ func validateLocalPermission(root *yaml.Node, p localPermission) error {
 		if n == nil {
 			return fmt.Errorf("named action %q is missing or ambiguous", s.ActionID)
 		}
-		return checkCanonicalCommand(n)
+		return checkCanonicalCommand(n, true)
 	case p.Action == "metrics.view":
 		n := templateEntry(root, "spec.capabilities.status.metrics", "id", s.Field)
 		if n == nil {
 			return fmt.Errorf("metric %q is missing or ambiguous", s.Field)
 		}
-		return checkCanonicalCommand(n)
+		return checkCanonicalCommand(n, false)
 	case strings.HasPrefix(p.Action, "settings.game.") || strings.HasPrefix(p.Action, "settings.environment."):
 		field := templateEntry(root, "spec.configSchema", "name", s.Field)
 		if field == nil {
@@ -319,12 +319,13 @@ func templateEntry(root *yaml.Node, collection, key, value string) *yaml.Node {
 
 // Reject known canonical effects in a named-only proposal. Passing this
 // authoring check never classifies or approves an unfamiliar command.
-func checkCanonicalCommand(n *yaml.Node) error {
+func checkCanonicalCommand(n *yaml.Node, named bool) error {
 	var commands []string
 	if one := common.FindNode(n, "command"); one != nil {
 		commands = append(commands, one.Value)
 	}
 	if many := common.FindNode(n, "commands"); many != nil {
+		named = false
 		for _, entry := range many.Content {
 			commands = append(commands, entry.Value)
 		}
@@ -333,23 +334,8 @@ func checkCanonicalCommand(n *yaml.Node) error {
 		return fmt.Errorf("selected action has no backing command")
 	}
 	for _, cmd := range commands {
-		parts := strings.Fields(cmd)
-		if len(parts) == 0 {
-			return fmt.Errorf("selected action has an empty backing command")
-		}
-		var effect string
-		switch strings.ToLower(parts[0]) {
-		case "kick", "kickid":
-			effect = "players.kick"
-		case "ban", "banid", "ban-ip":
-			effect = "players.ban"
-		case "unban", "pardon", "pardon-ip":
-			effect = "players.unban"
-		case "shutdown":
-			effect = "power.restart or power.stop"
-		}
-		if effect != "" {
-			return fmt.Errorf("named action requires independently classified canonical effect %s", effect)
+		if err := serveraccess.ValidateCommandReference(cmd, named); err != nil {
+			return err
 		}
 	}
 	return nil

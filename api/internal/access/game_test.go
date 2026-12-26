@@ -85,6 +85,47 @@ func TestNamedActionChecksExactReviewedEffectAndPostBlockViews(t *testing.T) {
 	}
 }
 
+func TestReviewedVintageStoryStatsRequiresAnonymousCount(t *testing.T) {
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
+	action := map[string]any{"id": "server-stats", "command": "stats"}
+	server := Server{Object: &unstructured.Unstructured{}, Target: target("game"), image: "image", dataRoot: "/data", templateSpec: map[string]any{
+		"game": "vintage-story", "rcon": map[string]any{"protocol": "source"},
+		"capabilities": map[string]any{"actions": []any{action}},
+	}}
+	server.Target.Template = "origin"
+	request := server.Request("actions.run", sa.Selector{ActionID: "server-stats"}, Projection("actions.run"))
+	command := sa.Grant{Action: request.Action, Selectors: []sa.Selector{request.Selector}}
+	s := Snapshot{enabled: true, UserID: 1, Target: server.Target, PrimaryAdmin: true}
+	check := func(want string) {
+		t.Helper()
+		gates := server.Gates(ctx)
+		preview := Preview(s, s, []Request{request}, gates)[0].After
+		decision := s.Decide(request, gates)
+		rows, _, err := unstructured.NestedSlice(server.DisplayTemplate(ctx, s), "spec", "capabilities", "actions")
+		if decision.Status != want || preview.Status != want || err != nil || (len(rows) == 1) != (want == Permitted) {
+			t.Fatalf("want %s, decision %+v preview %+v display %v %v", want, decision, preview, rows, err)
+		}
+	}
+	check(Unavailable)
+	s.approved = map[string]approved{"stats": {grant: command}}
+	check(Permitted)
+	s.PrimaryAdmin = false
+	s.allows = []assignment{{grants: []sa.Grant{{Action: "server.view"}, command}}}
+	check(Denied)
+	s.allows[0].grants = append(s.allows[0].grants, sa.Grant{Action: "players.count"})
+	check(Permitted)
+	for _, id := range []string{"players.count", "server.view", "actions.run"} {
+		s.blocks = []block{{action: id}}
+		check(Denied)
+	}
+	s.blocks = []block{{action: "players.roster"}, {action: "console.send"}}
+	check(Permitted)
+	action["id"] = "other"
+	if _, ok := server.NamedCommand("other"); ok {
+		t.Fatal("stats approved under an unclassified action ID")
+	}
+}
+
 func TestDisplayModerationComesOnlyFromApprovedCommand(t *testing.T) {
 	ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
 	for _, tc := range []struct{ command, want string }{

@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -43,7 +45,7 @@ func recordCaptureDenial(w http.ResponseWriter, r *http.Request, auditor *audit.
 		target += ":" + id
 	}
 	if auditor == nil || auditor.WriteSync(r.Context(), r.Method, r.URL.Path, target, reason, status) != nil {
-		http.Error(w, "audit write failed", http.StatusInternalServerError)
+		httperr.WriteCode(w, r, http.StatusInternalServerError, errors.New("audit write failed"))
 		return false
 	}
 	audit.MarkRecorded(r.Context())

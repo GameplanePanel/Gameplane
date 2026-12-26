@@ -1,8 +1,8 @@
-import { useIsMutating, useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { useIsMutating } from "@tanstack/react-query";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
 import type { ActionRequest } from "@/lib/useServerActionDecisions";
 import type { GameServerNetworking, GameServerTunnel } from "@/types";
+import { useSettingsRead } from "./useSettingsRead";
 
 interface TunnelPresence {
   configured: boolean;
@@ -15,25 +15,17 @@ export function useTunnelPresence(target: ResourceTarget, enabled: boolean) {
   const path = "/servers/" + encodeURIComponent(target.name) + ":tunnel-credentials?" + params;
   const queryKey = resourceKey(target, "tunnel-credential-presence");
   const saving = useIsMutating({mutationKey: queryKey}) > 0;
-  const read = enabled && !!target.uid && !!target.namespace;
-  const query = useQuery({
-    queryKey,
-    enabled: read,
-    queryFn: ({ signal }) => api<TunnelPresence>(path, { cluster: target.cluster, signal }),
-    retry: false,
-    refetchInterval: 10000,
-    gcTime: 0,
-  });
-  // A cached successful read is no longer proof of authority after a denial.
-  const status = read && query.isSuccess && typeof query.data?.configured === "boolean" ? query.data : undefined;
+  const { active: read, data, loading } = useSettingsRead<TunnelPresence>(target, queryKey, path, enabled);
+  const status = typeof data?.configured === "boolean" ? data : undefined;
   const bound = status?.configured === true || status?.canRemove === true;
-  return { path, queryKey, status, saving, read, bound, loading: read && query.isPending };
+  return { path, queryKey, status, saving, read, bound, loading };
 }
 
 export type TunnelControls = ReturnType<typeof useTunnelPresence>;
 
 export function tunnelRecipient(field: string) {
-  return field === "tunnel.provider" || field === "tunnel.frp.serverAddr" || field === "tunnel.frp.serverPort";
+  return field === "tunnel.provider" || field === "tunnel.frp.serverAddr" ||
+    field === "tunnel.frp.serverPort" || field === "tunnel.frp.caCertificate";
 }
 
 function tunnelFields(value?: GameServerTunnel) {
@@ -43,6 +35,7 @@ function tunnelFields(value?: GameServerTunnel) {
     "tunnel.provider": value?.provider,
     "tunnel.frp.serverAddr": value?.frp?.serverAddr,
     "tunnel.frp.serverPort": value?.frp?.serverPort,
+    "tunnel.frp.caCertificate": value?.frp?.caCertificate,
     "tunnel.frp.remotePorts": value?.frp?.remotePorts,
     "tunnel.tailscale.hostname": value?.tailscale?.hostname,
     "tunnel.tailscale.tags": value?.tailscale?.tags,
@@ -59,6 +52,7 @@ function networkingFields(value?: GameServerNetworking): Record<string, unknown>
     ...tunnelFields(value?.tunnel),
     expose: value?.expose, hostname: value?.hostname, sourceRanges: value?.sourceRanges,
     address: value?.address, addressPool: value?.addressPool, portOverrides: value?.portOverrides,
+    loadBalancerClass: value?.loadBalancerClass,
     "dns.publish": value?.dns?.publish, "dns.publicMappings": value?.dns?.publicMappings,
   };
 }
