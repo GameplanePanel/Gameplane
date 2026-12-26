@@ -89,6 +89,12 @@ type config struct {
 	listen    string
 	authToken string
 
+	// pkiDir holds the certificate of a receiver that runs beside a panel
+	// (listeners.go). Empty on a provider's receiver.
+	pkiDir string
+	// healthListen is the kubelet's port; used with pkiDir only.
+	healthListen string
+
 	// dashboardListen is the dashboard listener address; the listener only
 	// starts when dashboardToken is set.
 	dashboardListen string
@@ -128,10 +134,17 @@ type config struct {
 // loadConfig reads the environment. It never fails: unparsable values are
 // recorded in loadErrs and reported by validate.
 func loadConfig() config {
+	pkiDir := envOr("PKI_DIR", "")
+	listen, dashboardListen := ":8080", defaultDashboardListen
+	if pkiDir != "" {
+		listen, dashboardListen = defaultPartListen, defaultPartDashboardListen
+	}
 	cfg := config{
-		listen:          envOr("LISTEN_ADDR", ":8080"),
+		pkiDir:          pkiDir,
+		healthListen:    envOr("HEALTH_ADDR", defaultHealthListen),
+		listen:          envOr("LISTEN_ADDR", listen),
 		authToken:       envOr("AUTH_TOKEN", ""),
-		dashboardListen: envOr("DASHBOARD_LISTEN_ADDR", defaultDashboardListen),
+		dashboardListen: envOr("DASHBOARD_LISTEN_ADDR", dashboardListen),
 		dashboardToken:  envOr("DASHBOARD_TOKEN", ""),
 		dataDir:         envOr("DATA_DIR", ""),
 		publicSummary:   strings.EqualFold(strings.TrimSpace(envOr("PUBLIC_SUMMARY", "")), "true"),
@@ -291,6 +304,8 @@ type server struct {
 	// refused counts reports refused by the signature, window, claim or
 	// replay checks, by reason (T083).
 	refused *prometheus.CounterVec
+	// refusedCallers counts callers turned away in the TLS handshake.
+	refusedCallers *prometheus.CounterVec
 
 	// pow, powLimiter and powChallenges are the proof-of-work state (T102).
 	// pow and powLimiter are nil unless INGEST_POW is on (initPoW).
@@ -360,11 +375,12 @@ func newServerWithStore(cfg config, st *store) *server {
 			Name: "gameplane_telemetry_refused_total",
 			Help: "Extended reports refused by the signature, window, claim or replay checks, by reason.",
 		}, []string{"reason"}),
+		refusedCallers: newRefusedCallers(),
 	}
 	if cfg.ingestSourcePerMinute > 0 {
 		s.ingestLimiter = newBucketLimiter(cfg.ingestSourcePerMinute, cfg.ingestSourcePerMinute)
 	}
-	reg.MustRegister(s.reports, s.servers, s.templates, s.rateLimited, s.duplicates, s.extReports, s.refused)
+	reg.MustRegister(s.reports, s.servers, s.templates, s.rateLimited, s.duplicates, s.extReports, s.refused, s.refusedCallers)
 	s.initPoW()
 	for _, reason := range []string{refuseBadSignature, refuseStale, refuseIDClaimed, refuseReplay} {
 		s.refused.WithLabelValues(reason)
@@ -400,7 +416,7 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 }
 
 func run(cfg config) error {
-	if err := errors.Join(cfg.validate(), cfg.validateDashboardToken()); err != nil {
+	if err := errors.Join(cfg.validate(), cfg.validateDashboardToken(), cfg.validateListeners()); err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -433,22 +449,14 @@ func serve(ctx context.Context, cfg config) error {
 		<-lifeDone
 	}()
 
-	srv := newHTTPServer(cfg.listen, s.routes())
-	servers := []*http.Server{srv}
-	errCh := make(chan error, 2)
-	go func() {
-		slog.Info("telemetry-receiver listening", "addr", cfg.listen, "version", Version, "auth", cfg.authToken != "")
-		errCh <- fmt.Errorf("listen on %s: %w", cfg.listen, srv.ListenAndServe())
-	}()
-	// The dashboard listener only exists when a token is configured, so an
-	// unconfigured receiver never exposes it.
-	if cfg.dashboardToken != "" {
-		dsrv := newHTTPServer(cfg.dashboardListen, s.dashboardRoutes())
-		servers = append(servers, dsrv)
-		go func() {
-			slog.Info("telemetry-receiver dashboard listening", "addr", cfg.dashboardListen)
-			errCh <- fmt.Errorf("dashboard listen on %s: %w", cfg.dashboardListen, dsrv.ListenAndServe())
-		}()
+	servers, err := s.listeners()
+	if err != nil {
+		return err
+	}
+	slog.Info("telemetry-receiver starting", "auth", cfg.authToken != "", "dashboard", cfg.dashboardToken != "")
+	errCh := make(chan error, len(servers))
+	for _, l := range servers {
+		go func() { errCh <- l.serve(ctx) }()
 	}
 	select {
 	case err := <-errCh:
@@ -457,7 +465,7 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		defer cancel()
 		var errs []error
 		for _, h := range servers {

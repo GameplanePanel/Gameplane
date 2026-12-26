@@ -126,16 +126,18 @@ world_sums() {
 
 login_works() {
     local pid port code
-    kubectl -n "${SYS}" port-forward svc/gameplane-api :80 >"${WORK}/forward.log" 2>&1 &
+    kubectl -n "${SYS}" port-forward svc/gameplane-api :443 >"${WORK}/forward.log" 2>&1 &
     pid=$!
     for _ in $(seq 20); do
         port="$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\).*/\1/p' "${WORK}/forward.log")"
         [ -z "${port}" ] || break
         sleep 1
     done
+    # Read again each time: the drill replaces the install.
+    kubectl -n "${SYS}" get configmap gameplane-ca-bundle -o jsonpath='{.data.ca\.crt}' >"${WORK}/panel-ca.crt"
     code="$(jq -n --arg p "${PASSWORD}" '{username: "drill", password: $p}' |
-        curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
-            --data-binary @- "http://127.0.0.1:${port}/auth/login" || true)"
+        curl -s --cacert "${WORK}/panel-ca.crt" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            --data-binary @- "https://localhost:${port}/auth/login" || true)"
     kill "${pid}"
     [ "${code}" = 200 ] || { echo "login answered ${code}, want 200" >&2; return 1; }
 }

@@ -58,7 +58,7 @@ export default async function globalSetup(): Promise<void> {
       "-n",
       "gameplane-system",
       "svc/gameplane-api",
-      `${PORT}:80`,
+      `${PORT}:443`,
     ],
     { stdio: "ignore", detached: true },
   );
@@ -68,12 +68,13 @@ export default async function globalSetup(): Promise<void> {
   }
   writeFileSync(pidFile, String(child.pid), { mode: 0o600 });
 
+  // hack/with-panel.sh hands Node the authority of the panel's certificate.
   // Poll /healthz. fetch() throws ECONNREFUSED until the listener is up.
   const deadline = Date.now() + 30_000;
   let healthyOK = false;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(`http://localhost:${PORT}/healthz`);
+      const res = await fetch(`https://localhost:${PORT}/healthz`);
       if (res.ok) {
         healthyOK = true;
         break;
@@ -92,7 +93,7 @@ export default async function globalSetup(): Promise<void> {
   // started. Cookies stored under host "localhost" so they're sent
   // when Playwright navigates to localhost:5173/auth/login (vite
   // proxies but the cookie host is the same).
-  const loginRes = await fetch(`http://localhost:${PORT}/auth/login`, {
+  const loginRes = await fetch(`https://localhost:${PORT}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, password: pw }),

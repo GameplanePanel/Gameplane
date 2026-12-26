@@ -1,4 +1,7 @@
 {{- if and (eq (include "gameplane.apiEnabled" .) "true") .Values.ingress.enabled }}
+{{- /* The controller talks HTTPS to the Service behind it (spec 057). This key
+       is ingress-nginx's; others: docs/install.md. A value of yours wins. */}}
+{{- $annotations := merge (dict) (.Values.ingress.annotations | default dict) (dict "nginx.ingress.kubernetes.io/backend-protocol" "HTTPS") }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -6,7 +9,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
   annotations:
-    {{- toYaml .Values.ingress.annotations | nindent 4 }}
+    {{- toYaml $annotations | nindent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   rules:
@@ -22,7 +25,7 @@ spec:
             backend:
               service:
                 name: {{ if .Values.web.enabled }}gameplane-web{{ else }}gameplane-api{{ end }}
-                port: { name: http }
+                port: { name: https }
   {{- if .Values.ingress.tls }}
   tls:
     - hosts: [{{ .Values.ingress.host }}]
@@ -43,7 +46,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
   annotations:
-    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/proxy-body-size" (include "gameplane.quantityBytes" ((.Values.files | default dict).maxUploadSize | default "20Gi")) "nginx.ingress.kubernetes.io/proxy-request-buffering" "off" "nginx.ingress.kubernetes.io/use-regex" "true") (omit .Values.ingress.annotations "nginx.ingress.kubernetes.io/proxy-body-size")) | nindent 4 }}
+    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/proxy-body-size" (include "gameplane.quantityBytes" ((.Values.files | default dict).maxUploadSize | default "20Gi")) "nginx.ingress.kubernetes.io/proxy-request-buffering" "off" "nginx.ingress.kubernetes.io/use-regex" "true") (omit $annotations "nginx.ingress.kubernetes.io/proxy-body-size")) | nindent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   rules:
@@ -55,7 +58,7 @@ spec:
             backend:
               service:
                 name: {{ if .Values.web.enabled }}gameplane-web{{ else }}gameplane-api{{ end }}
-                port: { name: http }
+                port: { name: https }
   {{- if .Values.ingress.tls }}
   tls:
     - hosts: [{{ .Values.ingress.host }}]
@@ -76,7 +79,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
   annotations:
-    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/proxy-body-size" (include "gameplane.backupsQuantityBytes" ((.Values.backups | default dict).maxUploadSize | default "20Gi")) "nginx.ingress.kubernetes.io/proxy-request-buffering" "off" "nginx.ingress.kubernetes.io/use-regex" "true") (omit .Values.ingress.annotations "nginx.ingress.kubernetes.io/proxy-body-size")) | nindent 4 }}
+    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/proxy-body-size" (include "gameplane.backupsQuantityBytes" ((.Values.backups | default dict).maxUploadSize | default "20Gi")) "nginx.ingress.kubernetes.io/proxy-request-buffering" "off" "nginx.ingress.kubernetes.io/use-regex" "true") (omit $annotations "nginx.ingress.kubernetes.io/proxy-body-size")) | nindent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   rules:
@@ -88,7 +91,7 @@ spec:
             backend:
               service:
                 name: {{ if .Values.web.enabled }}gameplane-web{{ else }}gameplane-api{{ end }}
-                port: { name: http }
+                port: { name: https }
   {{- if .Values.ingress.tls }}
   tls:
     - hosts: [{{ .Values.ingress.host }}]
@@ -110,7 +113,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
   annotations:
-    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/enable-access-log" "false") (dig "shareLinks" "annotations" (dict) .Values.ingress) (omit .Values.ingress.annotations "nginx.ingress.kubernetes.io/enable-access-log")) | nindent 4 }}
+    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/enable-access-log" "false") (dig "shareLinks" "annotations" (dict) .Values.ingress) (omit $annotations "nginx.ingress.kubernetes.io/enable-access-log")) | nindent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   rules:
@@ -123,7 +126,7 @@ spec:
             backend:
               service:
                 name: {{ if $.Values.web.enabled }}gameplane-web{{ else }}gameplane-api{{ end }}
-                port: { name: http }
+                port: { name: https }
           {{- end }}
   {{- if .Values.ingress.tls }}
   tls:

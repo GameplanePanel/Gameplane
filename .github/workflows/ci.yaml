@@ -1382,6 +1382,8 @@ jobs:
         run: python3 charts/tests/check_install_record.py
       - name: certificate part lists and issuer renders
         run: python3 charts/tests/check_pki.py
+      - name: internal links are encrypted in every render
+        run: python3 charts/tests/check_internal_tls.py
       - name: hand-over step and old setting refusal renders
         run: python3 charts/tests/check_handover.py
       - name: telemetry receiver add-on chart renders
@@ -1436,7 +1438,7 @@ jobs:
         # the agent PodMonitor need a NetworkPolicy exception for the
         # configured Prometheus namespace once one is set via
         # serviceMonitors.scrapeNamespaceSelector. Spec 022: the receiver
-        # serves /metrics only on its dashboard port 8081 behind a Bearer
+        # serves /metrics only on its dashboard port 8444 behind a Bearer
         # token, so its ServiceMonitor and NetworkPolicy rule need
         # dashboard.tokenSecretRef.name. Spec 058: the receiver is the add-on
         # chart gameplane-telemetry-receiver, rendered here beside the main one.
@@ -1465,7 +1467,7 @@ jobs:
             --set-json "$receiver_scrape_ns" > /tmp/telemetry-receiver-scrape.yaml
           awk '/kind: ServiceMonitor/,/^---$/' /tmp/telemetry-receiver-scrape.yaml > /tmp/receiver-servicemonitor.yaml
           grep -q 'name: gameplane-telemetry-receiver' /tmp/receiver-servicemonitor.yaml
-          # The receiver serves /metrics only on its dashboard listener (8081)
+          # The receiver serves /metrics only on its dashboard listener (8444)
           # behind the dashboard token, so the ServiceMonitor scrapes that
           # port with the token Secret as bearerTokenSecret.
           grep -q 'port: dashboard' /tmp/receiver-servicemonitor.yaml
@@ -1486,14 +1488,14 @@ jobs:
           awk '/name: allow-prometheus-to-agent/,/^---$/' /tmp/netpol-scrape.yaml \
             | grep -q 'port: 9090'
           awk '/kind: NetworkPolicy/,/^---$/' /tmp/telemetry-receiver-scrape.yaml > /tmp/telemetry-receiver-netpol.yaml
-          # The Prometheus namespace is admitted on the dashboard port 8081,
-          # not on the public ingest port 8080 (which admits only the API).
+          # The Prometheus namespace is admitted on the dashboard port 8444,
+          # not on the public ingest port 8443 (which admits only the API).
           awk '/namespaceSelector:/,0' /tmp/telemetry-receiver-netpol.yaml \
             | grep -q 'kubernetes.io/metadata.name: monitoring'
           awk '/namespaceSelector:/,0' /tmp/telemetry-receiver-netpol.yaml \
-            | grep -q 'port: 8081'
-          if awk '/namespaceSelector:/,0' /tmp/telemetry-receiver-netpol.yaml | grep -q 'port: 8080'; then
-            echo "::error::the Prometheus namespace must not be admitted on the receiver ingest port 8080"
+            | grep -q 'port: 8444'
+          if awk '/namespaceSelector:/,0' /tmp/telemetry-receiver-netpol.yaml | grep -q 'port: 8443'; then
+            echo "::error::the Prometheus namespace must not be admitted on the receiver ingest port 8443"
             exit 1
           fi
           awk '/kind: Service/,/^---$/' /tmp/telemetry-receiver-scrape.yaml \
@@ -1580,7 +1582,7 @@ jobs:
           # address of its own Service, which the API uses while no endpoint is set.
           helm template gameplane-telemetry-receiver charts/gameplane-telemetry-receiver --namespace gameplane-system --values charts/gameplane-telemetry-receiver/ci/lint-values.yaml --set-string image.tag=dev > /tmp/telemetry-receiver-addon.yaml
           awk '/name: gameplane-addon-telemetry-receiver/,/^---$/' /tmp/telemetry-receiver-addon.yaml \
-            | grep -q 'ingestURL: "http://gameplane-telemetry-receiver.gameplane-system.svc:8080/ingest"'
+            | grep -q 'ingestURL: "https://gameplane-telemetry-receiver.gameplane-system.svc:8443/ingest"'
           # A custom endpoint is used as-is and is never marked bundled.
           helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.endpoint=https://telemetry.example.com/ingest \
@@ -2635,7 +2637,7 @@ jobs:
           GAMEPLANE_E2E_CLUSTER: ${{ env.CLUSTER }}
           VITE_I18N_FIXTURES: "1"
         run: |
-          cd web && npm run test:e2e:live
+          hack/with-panel.sh --context "kind-$GAMEPLANE_E2E_CLUSTER" npm --prefix web run test:e2e:live
       - name: dump cluster state on failure (e2e-web-live)
         if: failure()
         uses: ./.github/actions/dump-cluster-state

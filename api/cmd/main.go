@@ -39,6 +39,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/themes"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 var Version = "dev"
@@ -139,6 +140,12 @@ func main() {
 	if err := cfg.validatePostgresHA(); err != nil {
 		logger.Error("invalid active-active deployment", "err", err)
 		os.Exit(2)
+	}
+
+	// Before the database is opened: without a certificate nobody could call.
+	if err := checkCertificate(cfg.pkiDir); err != nil {
+		logger.Error("the API cannot start without its certificate", "err", err)
+		os.Exit(1)
 	}
 
 	// Validate OIDC configuration flags.
@@ -332,7 +339,9 @@ func main() {
 			logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
 		}
 	} else {
-		startWebhook(audit.NewFollowingWebhookSink(bridge.current, store))
+		webhook := audit.NewFollowingWebhookSink(bridge.current, store)
+		webhook.UseTransport(partTransport(cfg.pkiDir, pki.RoleAuditBridge))
+		startWebhook(webhook)
 	}
 	if cfg.auditS3Endpoint != "" && cfg.auditS3Bucket != "" {
 		s3Sink, err := audit.NewDurableS3Sink(audit.S3Config{
@@ -458,9 +467,10 @@ func main() {
 	}
 	// Client IP middleware runs before rate limiting and audit so the determined
 	// IP is used for rate-limit buckets and audit records. X-Forwarded-For is
-	// read only when the TCP peer is inside the trusted proxy networks, which
-	// come from explicit operator configuration (default: private ranges).
-	r.Use(auth.ClientIPFromTrustedProxies(trustedPrefixes))
+	// read only when the web front end passes the request on (or on the Ingress
+	// port) and the TCP peer is inside the trusted proxy networks, which come
+	// from explicit operator configuration (default: private ranges).
+	r.Use(clientIP(trustedPrefixes))
 	r.Use(secureHeaders)
 	r.Use(canonicalRoutePath)
 	r.Use(requestTimeout(60 * time.Second))
@@ -471,9 +481,9 @@ func main() {
 	r.NotFound(audit.NotFound)
 	r.MethodNotAllowed(audit.MethodNotAllowed)
 
-	mountHealthRoutes(r, store)
-	// Prometheus metrics are served by the separate metrics listener below,
-	// never on this public router.
+	// Readiness is on the health listener and metrics are on the metrics
+	// listener, both below, never on this public router.
+	r.Get("/healthz", liveness)
 
 	serverRuntime := &access.Runtime{Registry: reg, Store: store, OperatorNamespace: moduleConfigMapNS, LocalOnly: !cfg.remoteClusters}
 	// Public auth routes
@@ -669,6 +679,7 @@ func main() {
 		Interval: cfg.telemetryInterval,
 		Auth:     cfg.telemetryAuth,
 		Deps:     telemetryDeps,
+		Bundled:  partTransport(cfg.pkiDir, pki.RoleTelemetryReceiver),
 	})
 
 	// Opt-in audit-event retention. Off by default (0 days = keep forever);
@@ -695,23 +706,39 @@ func main() {
 		})
 	}()
 
-	srv := &http.Server{
-		Addr:              cfg.addr,
-		Handler:           r,
-		ReadHeaderTimeout: 10 * time.Second,
-		// No ReadTimeout: it would cut large uploads and, once it expired, cancel
-		// long downloads and streams. bodyReadDeadline bounds request bodies instead.
-		// IdleTimeout closes keep-alive connections that send no further request.
-		IdleTimeout: 2 * time.Minute,
-		// 64 KiB header ceiling blocks request-smuggling probes and
-		// cheap header-flood DoS. Legitimate clients never need more.
-		MaxHeaderBytes: 64 << 10,
+	if err := checkPorts(map[string]string{
+		"addr": cfg.addr, "health-addr": cfg.healthAddr, "ingress-addr": cfg.ingressAddr, "metrics-addr": cfg.metricsAddr,
+	}); err != nil {
+		logger.Error("invalid listen addresses", "err", err)
+		os.Exit(1)
 	}
-
+	srv, err := newMainServer(cfg.addr, cfg.pkiDir, r)
+	if err != nil {
+		logger.Error("start the API listener", "err", err)
+		os.Exit(1)
+	}
+	listeners := []*http.Server{srv}
+	if cfg.ingressAddr != "" {
+		ingress, err := newIngressServer(cfg.ingressAddr, cfg.pkiDir, r)
+		if err != nil {
+			logger.Error("start the Ingress listener", "err", err)
+			os.Exit(1)
+		}
+		listeners = append(listeners, ingress)
+	}
+	for _, server := range listeners {
+		go func() {
+			logger.Info("api listening", "addr", server.Addr, "version", Version)
+			if err := pki.ListenAndServeTLS(ctx, server); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Error("listen", "addr", server.Addr, "err", err)
+				os.Exit(1)
+			}
+		}()
+	}
+	health := newHealthServer(cfg.healthAddr, store)
 	go func() {
-		logger.Info("api listening", "addr", cfg.addr, "version", Version)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("listen", "err", err)
+		if err := health.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("health listen", "err", err)
 			os.Exit(1)
 		}
 	}()
@@ -721,10 +748,6 @@ func main() {
 	// them. The chart's ServiceMonitor scrapes this port in-cluster.
 	var metricsSrv *http.Server
 	if cfg.metricsAddr != "" {
-		if cfg.metricsAddr == cfg.addr {
-			logger.Error("--metrics-addr must differ from --addr", "addr", cfg.addr)
-			os.Exit(1)
-		}
 		metricsSrv = newMetricsServer(cfg.metricsAddr)
 		go func() {
 			logger.Info("metrics listening", "addr", cfg.metricsAddr)
@@ -738,7 +761,10 @@ func main() {
 	<-ctx.Done()
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutCancel()
-	_ = srv.Shutdown(shutCtx)
+	for _, server := range listeners {
+		_ = server.Shutdown(shutCtx)
+	}
+	_ = health.Shutdown(shutCtx)
 	if !auditor.WaitLateWrites(shutCtx) {
 		logger.Warn("audit events were still waiting to be written at the shutdown deadline")
 	}
@@ -778,6 +804,8 @@ type config struct {
 	panelKeyProvisioned bool
 	remoteAllowedCIDRs  string
 	addr                string
+	healthAddr          string
+	ingressAddr         string
 	metricsAddr         string
 	dbDriver            string
 	postgresHA          bool
@@ -871,7 +899,9 @@ func (c config) managementNamespaces() (credentials, moduleConfigMaps string) {
 }
 
 func (c *config) bindFlags(fs *flag.FlagSet) {
-	fs.StringVar(&c.addr, "addr", ":8000", "HTTP listen address")
+	fs.StringVar(&c.addr, "addr", ":8443", "listen address of the main port, mTLS for the web front end and the SFTP endpoint")
+	fs.StringVar(&c.healthAddr, "health-addr", ":8081", "listen address of the health port, which answers a status only")
+	fs.StringVar(&c.ingressAddr, "ingress-addr", envOr("GAMEPLANE_INGRESS_ADDR", ""), "listen address of the HTTPS port for an Ingress controller that calls the API directly, without the web front end (empty = no such port)")
 	fs.StringVar(&c.metricsAddr, "metrics-addr", envOr("GAMEPLANE_METRICS_ADDR", ":9090"),
 		"listen address for the Prometheus metrics endpoint, separate from --addr (empty = metrics not served)")
 	fs.StringVar(&c.logLevel, "log-level", envOr("GAMEPLANE_LOG_LEVEL", "info"),
@@ -999,12 +1029,12 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 // resolveTrustedProxies derives trustedProxies from the parsed --trusted-proxies value. serve calls it right after fs.Parse.
 func (c *config) resolveTrustedProxies() { c.trustedProxies = strings.Split(c.trustedProxiesRaw, ",") }
 
-// bundledServiceURL reports whether raw is a plain-http URL to an add-on's
-// in-cluster Service svc in namespace ns (svc.ns.svc), the only kind of URL
-// that is exempt from the https rule.
+// bundledServiceURL reports whether raw is the https URL of an add-on's
+// in-cluster Service svc in namespace ns (svc.ns.svc). The API calls such a
+// URL with its own certificate and checks that the add-on answers.
 func bundledServiceURL(raw, svc, ns string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	return err == nil && u.Scheme == "http" && u.User == nil && ns != "" &&
+	return err == nil && u.Scheme == "https" && u.User == nil && ns != "" &&
 		u.Hostname() == svc+"."+ns+".svc"
 }
 

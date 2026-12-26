@@ -43,7 +43,8 @@ COPY --from=i18n /out/languages.json ./src/generated/i18n/languages.json
 RUN npm run build && gzip -9 -n -k dist/assets/tsc-*.wasm dist/assets/monaco-ts-worker-*.js
 
 # ---- serve with a non-root nginx ----
-# nginx-unprivileged listens on 8080 and runs as uid 101 (nginx), so it needs
+# nginx-unprivileged runs as uid 101 (nginx) and our config listens above port
+# 1024 (8443 over HTTPS, 8081 for the kubelet), so it needs
 # no root and satisfies runAsNonRoot/readOnlyRootFilesystem in the chart.
 FROM nginxinc/nginx-unprivileged:1.31
 
@@ -52,11 +53,14 @@ FROM nginxinc/nginx-unprivileged:1.31
 ARG VERSION=dev
 LABEL org.opencontainers.image.version="${VERSION}"
 
-# API_UPSTREAM is substituted into the config at container start by the base
-# image's envsubst step (it templates /etc/nginx/templates/*.template into
-# /etc/nginx/conf.d/). The chart sets it to the in-cluster API service; this
-# default keeps a bare `docker run` from failing to start.
-ENV API_UPSTREAM=http://gameplane-api.gameplane-system.svc.cluster.local
+# API_UPSTREAM lands in the config at container start through the base image's
+# envsubst step (it templates /etc/nginx/templates/*.template into
+# /etc/nginx/conf.d/). The chart sets it to the in-cluster API service. It must
+# be an https address.
+ENV API_UPSTREAM=https://gameplane-api.gameplane-system.svc.cluster.local:8443
+# The folder with the web front end's certificate: tls.crt, tls.key and ca.crt.
+# The container does not start without it.
+ENV PKI_DIR=/etc/nginx/pki
 # Body-size limit for dashboard file uploads (bytes), rendered into
 # conf.d/files-upload-limit.inc. The chart sets it from files.maxUploadSize.
 ENV FILES_MAX_UPLOAD_BYTES=21474836480
@@ -92,6 +96,8 @@ COPY web/backups-upload-limit.inc.template /etc/nginx/templates/backups-upload-l
 # here: the base image runs as the non-root nginx user, which can't chmod a
 # root-owned COPY — that broke the first build.)
 COPY web/docker-entrypoint.d/15-resolver.envsh /docker-entrypoint.d/15-resolver.envsh
+# Waits for the certificate and reloads nginx when it is renewed.
+COPY web/docker-entrypoint.d/30-cert-reload.sh /docker-entrypoint.d/30-cert-reload.sh
 
 # Static assets.
 COPY --from=build /src/web/dist /usr/share/nginx/html
@@ -99,4 +105,4 @@ COPY --from=build /src/web/dist /usr/share/nginx/html
 # hashes of index.html's inline boot scripts (see vite.config.ts cspHeader).
 COPY --from=build /src/web/build/csp.conf /etc/nginx/gameplane/csp.conf
 
-EXPOSE 8080
+EXPOSE 8443 8081

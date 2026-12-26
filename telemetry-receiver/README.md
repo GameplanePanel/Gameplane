@@ -117,8 +117,10 @@ and all counters; the durable figures live in the SQLite store.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LISTEN_ADDR` | `:8080` | Public listener. |
-| `DASHBOARD_LISTEN_ADDR` | `:8081` | Dashboard listener. |
+| `PKI_DIR` | *(empty)* | Set by the add-on chart, never on a public receiver: the folder with the certificate of a receiver that runs beside a panel. Reports then arrive over mTLS from the panel only ([specs](specs.md)). |
+| `HEALTH_ADDR` | `:8081` | Health listener, with `PKI_DIR` only. |
+| `LISTEN_ADDR` | `:8080`, with `PKI_DIR` `:8443` | Public listener. |
+| `DASHBOARD_LISTEN_ADDR` | `:8081`, with `PKI_DIR` `:8444` | Dashboard listener. |
 | `DASHBOARD_TOKEN` | *(empty)* | Dashboard credential, from a Secret. Empty means no dashboard listener. When set it must be at least 32 characters, or the receiver exits at startup; generate one from 32 random bytes. |
 | `AUTH_TOKEN` | *(empty)* | When set, `/ingest` requires an exactly-matching `Authorization` header (compared constant-time). Use the same Secret on the API side (`GAMEPLANE_TELEMETRY_AUTH`). Leave empty on a public provider. |
 | `DATA_DIR` | *(empty)* | SQLite directory (`telemetry.db`). Empty means in-memory, with a startup warning; everything is lost on restart. |

@@ -310,6 +310,14 @@ spec:
             - --panel-key-provisioned
             {{- end }}
             {{- end }}
+            # mTLS for the web front end and the SFTP endpoint, the kubelet's own
+            # port, and HTTPS for the Ingress when no web front end runs.
+            - --addr=:8443
+            - --health-addr=:8081
+            {{- if not .Values.web.enabled }}
+            - --ingress-addr=:8444
+            {{- end }}
+            - --pki-dir=/etc/gameplane/pki
             - --db-driver={{ $db.driver }}
             {{- if not $db.secret }}
             - --db-dsn={{ $db.dsn }}
@@ -348,7 +356,6 @@ spec:
             {{- if and .Values.operator.gameDataStorage .Values.operator.gameDataStorage.storageClassName }}
             - --game-data-storage-class={{ .Values.operator.gameDataStorage.storageClassName }}
             {{- end }}
-            - --pki-dir=/etc/gameplane/pki
             - --agent-ca-bundle=/etc/gameplane/agent-ca/ca.crt
             - --agent-client-cert=/etc/gameplane/agent-client/tls.crt
             - --agent-client-key=/etc/gameplane/agent-client/tls.key
@@ -590,9 +597,13 @@ spec:
             - name: GAMEPLANE_LOG_LEVEL
               value: {{ .Values.api.logLevel | quote }}
           ports:
-            - { name: http,    containerPort: 8000 }
+            - { name: mtls,    containerPort: 8443 }
+            - { name: health,  containerPort: 8081 }
+            {{- if not .Values.web.enabled }}
+            - { name: ingress, containerPort: 8444 }
+            {{- end }}
             - { name: metrics, containerPort: {{ .Values.api.metricsPort | default 9090 }} }
-          livenessProbe:  { httpGet: { path: /healthz, port: http }, initialDelaySeconds: 15 }
+          livenessProbe:  { httpGet: { path: /healthz, port: health }, initialDelaySeconds: 15 }
           {{- if $ha }}
           # Leave time for the terminating endpoint to leave kube-proxy's
           # backend set before SIGTERM starts the HTTP server's shutdown.
@@ -601,7 +612,7 @@ spec:
           {{- end }}
           # The DB ping has a 2s deadline. Tolerate brief contention on SQLite's
           # single connection before removing the only API endpoint.
-          readinessProbe: { httpGet: { path: {{ ternary "/readyz/postgres-ha" "/readyz" (and (not .Values.api.standalone) (eq $db.driver "postgres")) }}, port: http }, initialDelaySeconds: 5, timeoutSeconds: 3, periodSeconds: 5, failureThreshold: 3 }
+          readinessProbe: { httpGet: { path: {{ ternary "/readyz/postgres-ha" "/readyz" (and (not .Values.api.standalone) (eq $db.driver "postgres")) }}, port: health }, initialDelaySeconds: 5, timeoutSeconds: 3, periodSeconds: 5, failureThreshold: 3 }
           resources: {{ toYaml .Values.api.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -621,8 +632,8 @@ spec:
               readOnly: true
               {{- end }}
             {{- end }}
-            {{- if not .Values.api.standalone }}
             - { name: pki, mountPath: /etc/gameplane/pki, readOnly: true }
+            {{- if not .Values.api.standalone }}
             - { name: agent-ca, mountPath: /etc/gameplane/agent-ca, readOnly: true }
             - { name: agent-client, mountPath: /etc/gameplane/agent-client, readOnly: true }
             {{- end }}
@@ -662,9 +673,6 @@ spec:
             claimName: {{ ($panelKey.storage | default dict).existingClaim | default "gameplane-api-key" | quote }}
           {{- end }}
         {{- else }}
-        # The API's own certificate. The Pod waits until the issuer has made it.
-        - name: pki
-          secret: { secretName: gameplane-pki-api }
         # From before spec 057, for servers that still use the old agent CA.
         - name: agent-ca
           secret:
@@ -676,6 +684,9 @@ spec:
         - name: agent-client
           secret: { secretName: {{ .Values.api.agentMTLS.clientCertRef.name }}, optional: true }
         {{- end }}
+        # The API's own certificate. The Pod waits until the issuer has made it.
+        - name: pki
+          secret: { secretName: gameplane-pki-api }
         {{- with (.Values.api.trustedCA | default dict).configMapName }}
         - name: trusted-ca
           configMap: { name: {{ . | quote }} }
@@ -698,12 +709,23 @@ metadata:
   labels:
     app.kubernetes.io/name: gameplane-api
     {{- include "gameplane.labels" . | nindent 4 }}
+  {{- if not .Values.web.enabled }}
+  {{- with .Values.ingress.serviceAnnotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- end }}
 spec:
   selector: { app.kubernetes.io/name: gameplane-api }
   ports:
+    - { name: mtls, port: 8443, targetPort: mtls }
+    {{- if not .Values.web.enabled }}
+    - { name: https, port: 443, targetPort: ingress }
+    {{- end }}
+    # For Pods from before spec 057 while an upgrade replaces them. New Pods
+    # have no port of this name, so they never get plain traffic.
     - { name: http, port: 80, targetPort: http }
     # In-cluster scrape port for the ServiceMonitor. The Ingress and the web
-    # front end route only to the http port.
+    # front end never route to it.
     - { name: metrics, port: {{ .Values.api.metricsPort | default 9090 }}, targetPort: metrics }
 
 {{- end }}

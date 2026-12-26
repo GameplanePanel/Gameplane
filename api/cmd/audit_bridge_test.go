@@ -10,7 +10,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 )
 
-const testBridgeURL = "http://gameplane-audit-syslog-bridge.panel.svc:8514/"
+const testBridgeURL = "https://gameplane-audit-syslog-bridge.panel.svc:8515/"
 
 func bridgeStatus(url string) addon.Status {
 	return addon.Status{
@@ -35,8 +35,10 @@ func TestBridgeTarget_Current(t *testing.T) {
 		"configured token": {status: bridgeStatus(testBridgeURL), auth: "Bearer own", token: generated, want: audit.WebhookTarget{URL: testBridgeURL, Auth: "Bearer own"}},
 		"no token yet":     {status: bridgeStatus(testBridgeURL)},
 		// The record may name nothing but the bridge's own Service here.
-		"another host":      {status: bridgeStatus("http://collector.example/"), token: generated},
-		"another namespace": {status: bridgeStatus("http://gameplane-audit-syslog-bridge.other.svc:8514/"), token: generated},
+		"another host":      {status: bridgeStatus("https://collector.example/"), token: generated},
+		"another namespace": {status: bridgeStatus("https://gameplane-audit-syslog-bridge.other.svc:8515/"), token: generated},
+		// An add-on from before the move to mTLS.
+		"plain address": {status: bridgeStatus("http://gameplane-audit-syslog-bridge.panel.svc:8514/"), token: generated},
 	} {
 		t.Run(name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "token")

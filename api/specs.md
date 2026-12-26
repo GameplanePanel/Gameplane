@@ -122,7 +122,11 @@ Subcommands (`gateway` is covered under "Optional private agent gateway" and `ro
 
 ### REST surface (domain-level)
 
-The HTTP server listens on `:8000` (configurable) with these route groups. Prometheus metrics are not on this listener: a separate metrics listener (`--metrics-addr`, env `GAMEPLANE_METRICS_ADDR`, default `:9090`, empty disables it; `cmd/metrics.go`) routes only `GET /metrics`, and the chart's ServiceMonitor scrapes it. `--metrics-addr` equal to `--addr` is rejected at startup.
+The main listener (`--addr`, default `:8443`) serves these route groups over mTLS, to the roles `web` and `sftp` only (spec 057, `cmd/listener.go`). It has no plain fallback: without `tls.crt`, `tls.key` and `ca.crt` in `--pki-dir` (env `GAMEPLANE_PKI_DIR`) the API does not start and names the missing file. A forwarded client address counts only from the web front end, and then only from `api.trustedProxies`. Refused callers are logged by the name in their certificate and counted in `gameplane_tls_refused_callers_total{reason}`.
+
+`--ingress-addr` (empty by default; the chart sets `:8444` with `web.enabled=false`) serves the same routes over HTTPS without a client certificate, for an Ingress controller that calls the API directly. `--health-addr` (default `:8081`, `cmd/health.go`) is the only plain listener: `GET /healthz`, `/readyz` and `/readyz/postgres-ha` answer a status with `ok` or `not ok`, everything else an empty 404 or 405. All listener addresses must differ.
+
+Prometheus metrics are not on these listeners: a separate metrics listener (`--metrics-addr`, env `GAMEPLANE_METRICS_ADDR`, default `:9090`, empty disables it; `cmd/metrics.go`) routes only `GET /metrics`, and the chart's ServiceMonitor scrapes it.
 
 HTTP metrics (`internal/httpmetrics`, mounted before every other middleware): `gameplane_api_http_requests_total{method,route,code}` and `gameplane_api_http_request_duration_seconds{method,route}`, where `route` is the chi route pattern (`unmatched` when none answered) and unknown methods are `other`; streams (WebSocket, SSE, large transfers, followed system logs) are counted when they end, left out of the histogram, and gauged by `gameplane_api_open_streams` instead of `gameplane_api_http_requests_in_flight`. The listener also serves the database pool's `go_sql_*{db_name="gameplane"}` and `gameplane_api_build_info{version}`.
 
@@ -136,8 +140,8 @@ HTTP metrics (`internal/httpmetrics`, mounted before every other middleware): `g
 - `/auth/oidc/{provider}/callback` — GET: IdP token exchange (rate-limited)
 - `/auth/oidc/start` (legacy) — GET: single helm-provider start
 - `/auth/oidc/callback` (legacy) — GET: single helm-provider callback
-- `/healthz` — GET: liveness probe
-- `/readyz` — GET: database readiness, a `PingContext` with a two-second deadline. At most one ping runs at once; concurrent probes return a generic 503 without queueing more database work. Success returns `ok`; unavailable or busy returns only `not ready`. Requests carrying an `X-Forwarded-For` or `Forwarded` header (anything that came through a proxy or ingress) get 404, so public traffic cannot take the slot; kubelet probes send neither. The chart probes every five seconds with a three-second timeout; three consecutive failed probes remove readiness, tolerating brief SQLite connection contention. `/healthz` remains independent of the database, so outages do not trigger liveness restarts.
+- `/healthz` — GET: liveness, also on the health port, where the kubelet asks
+- `/readyz` — GET, on the health port only: database readiness, a `PingContext` with a two-second deadline. At most one ping runs at once; concurrent probes return a generic 503 without queueing more database work. Success returns `ok`; unavailable or busy returns only `not ok`, and the API logs once per outage that the database does not answer. Requests carrying an `X-Forwarded-For` or `Forwarded` header (anything that came through a proxy or ingress) get 404, so public traffic cannot take the slot; kubelet probes send neither. The chart probes every five seconds with a three-second timeout; three consecutive failed probes remove readiness, tolerating brief SQLite connection contention. `/healthz` remains independent of the database, so outages do not trigger liveness restarts.
 
 **Protected (authenticated + RBAC):**
 - All six `/fleet/*` reads share a per-authenticated-user token bucket: 60 requests/minute sustained, burst 10. Exhausted requests receive 429 with `Retry-After: 1` before cluster discovery or resource listing. Sessions and routes share the account's budget; users behind the same IP do not. The SQLite API keeps the budget in memory. PostgreSQL replicas share the same account budget.

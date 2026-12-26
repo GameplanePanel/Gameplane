@@ -1,12 +1,48 @@
 name: gameplane-panel
 
+x-pki: &pki
+  # The same image as gameplane-api, by the name Compose gives that one.
+  image: gameplane-panel-gameplane-api
+  build:
+    context: ../..
+    dockerfile: api/Dockerfile
+  # Root, to give each folder to the user of the container that reads it and
+  # to nobody else.
+  user: "0:0"
+  read_only: true
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE]
+  security_opt: [no-new-privileges:true]
+  network_mode: none
+  volumes:
+    - panel-pki:/pki
+
 services:
+  # Creates the panel's own authority and the certificates of the two services
+  # below, before they start.
+  pki-init:
+    <<: *pki
+    command: [pki, files, --dir, /pki, --once]
+
+  # Renews them. The other two take a new certificate over without a restart.
+  pki:
+    <<: *pki
+    command: [pki, files, --dir, /pki]
+    restart: unless-stopped
+    depends_on:
+      pki-init:
+        condition: service_completed_successfully
+
   gameplane-api:
     build:
       context: ../..
       dockerfile: api/Dockerfile
     restart: unless-stopped
+    depends_on:
+      pki-init:
+        condition: service_completed_successfully
     environment:
+      GAMEPLANE_PKI_DIR: /pki/gameplane-pki-api
       GAMEPLANE_STANDALONE: "true"
       GAMEPLANE_PANEL_KEY_FILE: ${GAMEPLANE_PANEL_KEY_FILE:-/keys/panel.key}
       GAMEPLANE_REMOTE_ALLOWED_CIDRS: ${GAMEPLANE_REMOTE_ALLOWED_CIDRS:-}
@@ -15,6 +51,7 @@ services:
     volumes:
       - panel-data:/data
       - panel-keys:/keys
+      - panel-pki:/pki:ro
     read_only: true
     tmpfs:
       - /tmp:uid=65532,gid=65532,mode=1777
@@ -27,11 +64,19 @@ services:
       dockerfile: web/Dockerfile
     restart: unless-stopped
     depends_on:
-      - gameplane-api
+      pki-init:
+        condition: service_completed_successfully
+      gameplane-api:
+        condition: service_started
     environment:
-      API_UPSTREAM: http://gameplane-api:8000
+      API_UPSTREAM: https://gameplane-api:8443
+      PKI_DIR: /pki/gameplane-pki-web
+    # HTTPS with a certificate of the panel's own authority. The reverse proxy
+    # in front of it must use https too (docs/standalone-panel.md).
     ports:
-      - "127.0.0.1:${GAMEPLANE_PORT:-8080}:8080"
+      - "127.0.0.1:${GAMEPLANE_PORT:-8443}:8443"
+    volumes:
+      - panel-pki:/pki:ro
     read_only: true
     tmpfs:
       - /etc/nginx/conf.d:uid=101,gid=101,mode=0755
@@ -41,7 +86,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     healthcheck:
-      test: [CMD, curl, -fsS, --max-time, "4", -o, /dev/null, "http://127.0.0.1:8080/nginx-health"]
+      test: [CMD, curl, -fsS, --max-time, "4", -o, /dev/null, "http://127.0.0.1:8081/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -49,3 +94,5 @@ services:
 volumes:
   panel-data:
   panel-keys:
+  # The authority and the certificates. A lost volume is made again.
+  panel-pki:

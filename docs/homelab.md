@@ -42,9 +42,10 @@ ingress-nginx provider instead, as in the
 [production install](production.md#ingress-controller).
 
 Keeping Traefik with its normal settings also works for the dashboard
-(`--set ingress.className=traefik`),
-but the chart's nginx annotations for upload size, long-lived connections and
-rate limits then do nothing, and that setup is not tested.
+(`--set ingress.className=traefik`) once Traefik knows the dashboard's
+certificate; see [Traefik](networking.md#traefik). The chart's nginx annotations
+for upload size, long-lived connections and rate limits then do nothing, and
+that setup is not tested.
 
 ## 2. Install Gameplane
 
@@ -93,10 +94,11 @@ printf '%s' "$ADMIN_PASSWORD" | kubectl -n gameplane-system exec -i deploy/gamep
 Open `https://gameplane.home.example` and sign in.
 
 To look at the dashboard without DNS or a certificate, forward a port and open
-`http://localhost:8080`. Browsers accept the `Secure` cookie on `localhost`:
+`https://localhost:8443`. Your browser warns once, because the certificate comes
+from the install's own authority:
 
 ```sh
-kubectl -n gameplane-system port-forward svc/gameplane-web 8080:80
+kubectl -n gameplane-system port-forward svc/gameplane-web 8443:443
 ```
 
 ## 3. Create a server

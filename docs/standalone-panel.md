@@ -14,12 +14,14 @@ The Compose profile stores its database and encryption key in separate volumes.
 
 ```mermaid
 flowchart LR
-    browser["Browser over HTTPS reverse proxy"] --> web["web (nginx, 127.0.0.1:8080)"]
-    web -- "API_UPSTREAM :8000" --> api["gameplane-api (one replica)"]
+    browser["Browser over HTTPS reverse proxy"] --> web["web (nginx, HTTPS on 127.0.0.1:8443)"]
+    web -- "mTLS :8443" --> api["gameplane-api (one replica)"]
     api --> db[("panel-data: /data/gameplane.db")]
     api --> key[("panel-keys: /keys/panel.key")]
     api -- "Direct Kubernetes API" --> k8s["Registered cluster Kubernetes API"]
     api -- "mTLS gateway" --> gw["Registered cluster gateway"]
+    pki["pki"] -- "certificates in panel-pki" --> web
+    pki --> api
 ```
 
 ## Docker Compose
@@ -47,14 +49,83 @@ docker compose -f deploy/standalone/compose.yaml up -d --build
 docker compose -f deploy/standalone/compose.yaml logs gameplane-api
 ```
 
-Only two services run: `gameplane-api` and `web`. They need no host Kubernetes
-installation or Docker socket mount. The API is reachable only through
-the Compose network; nginx forwards requests to `http://gameplane-api:8000`.
-The dashboard is bound to `127.0.0.1:8080` on the host. Set `GAMEPLANE_PORT` to
-change that port. Use `http://localhost:8080` locally; for remote access, put an
-HTTPS reverse proxy in front of the loopback port and forward WebSocket upgrades
-and streaming responses. Login cookies require a secure browser context; serving
-the dashboard on an ordinary remote HTTP origin will not work.
+Three services run: `gameplane-api`, `web`, and `pki`, which creates the panel's
+own certificate authority and renews the certificates of the other two. A fourth,
+`pki-init`, runs once at the start and stops. None needs a host Kubernetes
+installation or Docker socket mount, and `pki` has no network at all. The API is
+reachable only through the Compose network, over mTLS from the web service.
+
+The dashboard serves HTTPS on `127.0.0.1:8443` of the host. Set `GAMEPLANE_PORT`
+to change that port. Locally, open `https://localhost:8443`; your browser warns
+once, because the certificate comes from the panel's own authority. For remote
+access, put a [reverse proxy](#reverse-proxy) in front.
+
+### Reverse proxy
+
+The proxy holds your public certificate and must forward WebSocket upgrades and
+streaming responses. It reaches the panel over HTTPS. Give it the panel's
+authority, so that it can verify the certificate:
+
+```sh
+docker compose -f deploy/standalone/compose.yaml exec -T web \
+  cat /pki/gameplane-pki-web/ca.crt > gameplane-ca.crt
+```
+
+The authority stays the same until you delete the volume `panel-pki`. For Caddy
+2.8 or newer:
+
+```caddyfile
+panel.example.org {
+	reverse_proxy https://localhost:8443 {
+		transport http {
+			tls_trust_pool file /etc/caddy/gameplane-ca.crt
+		}
+	}
+}
+```
+
+For nginx, inside the `server` block of your host name:
+
+```nginx
+location / {
+    proxy_pass https://localhost:8443;
+    proxy_ssl_trusted_certificate /etc/nginx/gameplane-ca.crt;
+    proxy_ssl_verify on;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+    client_max_body_size 0;
+}
+```
+
+For Traefik, in a dynamic configuration file:
+
+```yaml
+http:
+  serversTransports:
+    gameplane:
+      serverName: localhost
+      rootCAs: [/etc/traefik/gameplane-ca.crt]
+  services:
+    gameplane:
+      loadBalancer:
+        serversTransport: gameplane
+        servers:
+          - url: https://127.0.0.1:8443
+```
+
+A proxy that runs in a container of its own cannot reach `127.0.0.1` of the
+host. Run it with host networking, or attach it to the Compose network and use
+the address `https://web:8443`.
+
+**Upgrading from a version that served `http://127.0.0.1:8080`:** the port and the
+scheme changed. Change the address in your proxy to `https://localhost:8443` as
+above. If you set `GAMEPLANE_PORT`, that number stays, but it now speaks HTTPS.
 
 Run exactly one `gameplane-api` container. Do not scale it through Compose or
 start another API process against the same database, including PostgreSQL.
@@ -380,7 +451,7 @@ Use images built from the matching version (set `image.registry` and `image.tag`
 for your build). The example enables `api.standalone`, disables `operator.enabled`
 and the CRD upgrade hook, and disables ingress until you configure your hostname
 and TLS. Expose the web Service through your HTTPS ingress or use a local port
-forward. Bootstrap the admin with `/api bootstrap-admin` in the API pod as in the
+forward (`svc/gameplane-web 8443:443`). Bootstrap the admin with `/api bootstrap-admin` in the API pod as in the
 [combined installation guide](install.md#first-time-setup).
 
 `api.standalone=true` skips the CRD apply hook and its RBAC automatically, so

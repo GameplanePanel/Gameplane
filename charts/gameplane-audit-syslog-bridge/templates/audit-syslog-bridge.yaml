@@ -62,7 +62,10 @@ spec:
           image: {{ include "gameplane-lib.image" (list . "audit-syslog-bridge") }}
           imagePullPolicy: {{ include "gameplane-lib.imagePullPolicy" . }}
           env:
-            - { name: LISTEN_ADDR,    value: ":8514" }
+            # mTLS for the API only, and the kubelet's own port.
+            - { name: LISTEN_ADDR,    value: ":8515" }
+            - { name: HEALTH_ADDR,    value: ":8081" }
+            - { name: PKI_DIR,        value: /etc/gameplane/pki }
             - { name: SYSLOG_ADDR,    value: {{ $b.syslog.addr | quote }} }
             - { name: SYSLOG_NETWORK, value: {{ $b.syslog.network | quote }} }
             - { name: SYSLOG_TLS,     value: {{ $b.syslog.tls | quote }} }
@@ -79,14 +82,21 @@ spec:
                   name: {{ $auth.name | default $token }}
                   key:  {{ ternary ($auth.key | default "token") "token" (not (empty $auth.name)) }}
           ports:
-            - { name: http, containerPort: 8514 }
-          livenessProbe:  { httpGet: { path: /healthz, port: http }, initialDelaySeconds: 5 }
-          readinessProbe: { httpGet: { path: /healthz, port: http }, initialDelaySeconds: 2 }
+            - { name: mtls, containerPort: 8515 }
+            - { name: health, containerPort: 8081 }
+          livenessProbe:  { httpGet: { path: /healthz, port: health }, initialDelaySeconds: 5 }
+          readinessProbe: { httpGet: { path: /healthz, port: health }, initialDelaySeconds: 2 }
           resources: {{ toYaml $b.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: pki, mountPath: /etc/gameplane/pki, readOnly: true }
+      volumes:
+        # The Pod waits until the main release's issuer has made it.
+        - name: pki
+          secret: { secretName: gameplane-pki-audit-bridge }
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -100,6 +110,8 @@ metadata:
 spec:
   selector: { app.kubernetes.io/name: gameplane-audit-syslog-bridge }
   ports:
+    - { name: mtls, port: 8515, targetPort: mtls }
+    # For Pods from before spec 057 while an upgrade replaces them.
     - { name: http, port: 8514, targetPort: http }
 {{- /* Network rules follow the main install (contracts/charts.md rule 6). */}}
 {{- if $install.networkPolicies }}
@@ -122,9 +134,15 @@ spec:
               app.kubernetes.io/name: gameplane-api
       ports:
         - protocol: TCP
-          port: 8514
+          port: 8515
+    # Health checks of the node.
+    - from:
+        {{- include "gameplane-lib.kubeletPeers" . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8081
 {{- end }}
 {{- include "gameplane-lib.podDisruptionBudget" . }}
 ---
 {{ include "gameplane-lib.presence" (dict "root" . "name" "audit-syslog-bridge" "data" (dict
-     "webhookURL" (printf "http://gameplane-audit-syslog-bridge.%s.svc:8514/" .Release.Namespace))) }}
+     "webhookURL" (printf "https://gameplane-audit-syslog-bridge.%s.svc:8515/" .Release.Namespace))) }}
