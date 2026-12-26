@@ -272,23 +272,29 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				// on every stream tick. ReloadForCaller is for browsers and MCP.
 				load = access.Load
 			}
-			reload := func(check context.Context) (access.Binding, bool) {
-				if !sameCaller(check) || !pin.Current(reg, cl) {
+			admission := r.Context()
+			reload := func(check context.Context, localDetail bool) (access.Binding, bool) {
+				// A detached context cannot extend the original local scope check.
+				admitted := func() bool { return !localDetail || admission.Err() == nil }
+				if !sameCaller(check) || !pin.Current(reg, cl) || !admitted() {
 					return access.Binding{}, false
 				}
 				var live access.Server
 				var err error
 				if auth.StreamTick(check) {
 					live, err = rt.RefreshStream(check, pin, server)
+				} else if localDetail {
+					live, err = rt.RefreshLocalRead(check, pin, server.Target)
 				} else {
 					live, err = rt.Resolve(check, cl, ns, name)
 				}
-				if err != nil || live.Target.UID != server.Target.UID || live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
+				if err != nil || !admitted() || live.Target.UID != server.Target.UID ||
+					live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
 					return access.Binding{}, false
 				}
 				current, err := load(check, rt.Store, snap.UserID, live.Target)
 				if err != nil || !permitted(current, live, check) || !pin.Current(rt.Registry, cl) ||
-					install != nil && !install.permits(check, server, live, current) || check.Err() != nil {
+					install != nil && !install.permits(check, server, live, current) || check.Err() != nil || !admitted() {
 					return access.Binding{}, false
 				}
 				return access.Binding{Server: live, Snapshot: current}, true
@@ -297,13 +303,17 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				if id != snap.UserID {
 					return false
 				}
-				_, ok := reload(check)
+				_, ok := reload(check, false)
 				return ok
 			}}
 			if fileRoute || captureFile || dispatch == "owner" || dispatch == "personal-share" || r.URL.Path == "/servers/"+name ||
 				r.URL.Path == "/servers/"+name+":tunnel-credentials" ||
 				r.Method == http.MethodGet && (r.URL.Path == "/servers/"+name+"/template" || r.URL.Path == "/servers/"+name+"/access") {
-				binding.ReadCurrent = reload
+				localDetail := r.Method == http.MethodGet && r.URL.Path == "/servers/"+name &&
+					cl == scope.DefaultCluster && cl == reg.DefaultID()
+				binding.ReadCurrent = func(check context.Context) (access.Binding, bool) {
+					return reload(check, localDetail)
+				}
 			}
 			ctx = access.WithBinding(auth.WithStreamPolicy(ctx, ""), binding)
 			r = r.WithContext(ctx)

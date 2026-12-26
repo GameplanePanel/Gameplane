@@ -745,6 +745,106 @@ describe("EditUserModal", () => {
 });
 
 describe("ResetPasswordModal", () => {
+  it.each(["earlier error", "late error", "late success"])(
+    "isolates a withdrawn target's %s and password from the next account", async (outcome) => {
+      const user = userEvent.setup();
+      const bob = { ...ALICE, id: 3, username: "bob", displayName: "Bob" };
+      list.mockResolvedValue([ALICE, bob]);
+      let finish!: () => void;
+      resetPassword.mockReturnValueOnce(new Promise<void>((resolve, reject) => {
+        finish = () => outcome === "late success" ? resolve() : reject(new Error("Alice-specific failure"));
+      }));
+      const { client } = renderPage();
+      const open = async (username: string) => {
+        await user.click(await screen.findByLabelText("Actions for " + username));
+        await user.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+        return screen.findByLabelText("New password");
+      };
+      const cachedVariables = () => client.getMutationCache().getAll().map(m => m.state.variables);
+      await user.type(await open("alice"), "alice-secret-123");
+      await user.click(screen.getByRole("button", { name: "Set new password" }));
+      expect(resetPassword).toHaveBeenCalledExactlyOnceWith(ALICE.id, "alice-secret-123");
+      expect(JSON.stringify(cachedVariables())).not.toContain("alice-secret-123");
+      if (outcome === "earlier error") {
+        await act(async () => { finish(); });
+        expect(await screen.findByText("Alice-specific failure")).toBeVisible();
+      }
+      list.mockResolvedValue([{ ...ALICE, editable: false }, bob]);
+      await act(async () => { await client.invalidateQueries({ queryKey: ["users"] }); });
+      await waitFor(() => expect(screen.queryByLabelText("New password")).toBeNull());
+      const next = await open("bob");
+      expect(next).toHaveValue("");
+      expect(next).toBeEnabled();
+      await user.type(next, "bob-secret-456");
+      if (outcome !== "earlier error") await act(async () => { finish(); });
+      expect(screen.getByLabelText("New password")).toHaveValue("bob-secret-456");
+      expect(screen.queryByText("Alice-specific failure")).toBeNull();
+      expect(JSON.stringify(cachedVariables())).not.toContain("alice-secret-123");
+      await user.click(screen.getByRole("button", { name: "Set new password" }));
+      expect(resetPassword).toHaveBeenNthCalledWith(2, bob.id, "bob-secret-456");
+      await waitFor(() => expect(screen.queryByLabelText("New password")).toBeNull());
+    },
+  );
+
+  it.each(["directory", "profile"])(
+    "pauses a draft on a transient %s failure but discards it on withdrawal", async (source) => {
+      const user = userEvent.setup();
+      let status = 200;
+      let username = ALICE.username;
+      if (source === "profile") {
+        useMeMock.mockReturnValue({ data: { ...ME, role: "help-desk", permissions: {
+          "*": ["users:profile:read", "users:resetPassword"],
+        } } });
+        server.use(http.get("/users/2/profile", () => status === 200
+          ? HttpResponse.json({ ...ALICE, username, localCredential: true, suspended: false })
+          : new HttpResponse(null, { status })));
+      } else {
+        list.mockImplementation(async () => {
+          if (status !== 200) throw new APIError(status, "");
+          return [{ ...ALICE, username }];
+        });
+      }
+      const { client } = renderPage();
+      const refresh = async (code: number) => {
+        status = code;
+        await act(async () => { await client.refetchQueries({ queryKey: ["users"] }); });
+      };
+      if (source === "profile") {
+        await user.type(await screen.findByRole("spinbutton", { name: "Account ID" }), "2");
+        await user.click(screen.getByRole("button", { name: "Find account" }));
+      }
+      const open = async () => {
+        if (source === "directory") await user.click(await screen.findByLabelText("Actions for alice"));
+        await user.click(await screen.findByText("Reset password"));
+        return screen.findByLabelText("New password");
+      };
+      await user.type(await open(), "in-progress-password");
+      const submit = screen.getByRole("button", { name: "Set new password" });
+      expect(submit).toBeEnabled();
+      await refresh(503);
+      expect(await screen.findByText("Access details are unavailable.")).toBeVisible();
+      expect(screen.getByLabelText("New password")).toHaveValue("in-progress-password");
+      expect(submit).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+      await user.click(submit);
+      expect(resetPassword).not.toHaveBeenCalled();
+      await refresh(200);
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(screen.getByLabelText("New password")).toHaveValue("in-progress-password");
+      await refresh(403);
+      await waitFor(() => expect(screen.queryByLabelText("New password")).toBeNull());
+      await refresh(200);
+      const reopened = await open();
+      expect(reopened).toHaveValue("");
+      await user.type(reopened, "reopened-draft");
+      username = "different-account";
+      await refresh(200);
+      await waitFor(() => expect(screen.queryByLabelText("New password")).toBeNull());
+      expect(resetPassword).not.toHaveBeenCalled();
+      if (source === "profile") expect(list).not.toHaveBeenCalled();
+    },
+  );
+
   it("disables button when password is too short", async () => {
     const user = userEvent.setup();
     renderPage();

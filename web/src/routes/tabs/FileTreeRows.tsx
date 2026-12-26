@@ -14,6 +14,7 @@ interface TreeProps {
   checked: FileEntry[];
   active?: string;
   canControl: boolean;
+  formatError?: (error: unknown) => string;
   reviewedDelete?: (path: string) => boolean | undefined;
   onOpen: (entry: FileEntry) => void;
   onToggle: (entry: FileEntry) => void;
@@ -72,7 +73,7 @@ function FolderChildren({ entry, ...tree }: TreeProps & {entry: FileEntry}) {
     queryFn: ({ signal }) => createResourceClient(target, signal).Files.list(target.name, entry.path, target.namespace),
   });
   return <ul className="ml-3 border-l border-divider">
-    {children.error && <li><ErrorBanner err={children.error} /></li>}
+    {children.error && <li><ErrorBanner err={tree.formatError?.(children.error) ?? children.error} /></li>}
     <FileTreeRows entries={children.error ? [] : children.data ?? []} {...tree} />
   </ul>;
 }

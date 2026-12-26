@@ -16,6 +16,8 @@ Update game agents, capture sidecars and remote gateways before reopening the pa
 
 - Live-only log and console readers need the dedicated `/logs/live` stream. A reader without history starts at the end and cannot replay old output after rotation.
 - Named RCON actions require `POST /scoped/actions/run` through the agent and any remote gateway. Check that the game pod has loaded the reviewed command and parameter definitions. The API does not retry a mismatch on the legacy route.
+- Verify a [game status readout](../../api/specs.md#game-status-and-player-lists-spec-039) on each cluster. The agent and gateway need `GET /scoped/status/v1` on the UID-bound route. A missing route or a different metric definition makes the readout unavailable. Check the effective template and roll out the matching game pod before retrying. The dashboard and MCP keep using `GET /servers/{name}/status`. The panel never falls back to the agent’s unfiltered `/status` route.
+- Review [status commands](../module-authoring.md#status) before enabling monitoring. Move writes to named actions and remove raw roster and settings queries. For a count readout, check both the specific metric and `players.count` in the effective access preview. Review any changed permission meaning before approving it again.
 - Kick and Ban, including named game actions, require an uncached roster from `/scoped/players`. A cached player list alone cannot authorize moderation.
 - Content listing, installation, upload and removal require the agent's `/scoped/content/v1/mods` routes. The API and gateway do not retry against legacy paths.
 - Open an authorized file on a stopped server. Its file-only agent and any remote gateway must support `GET /scoped/files/ready` on the UID-bound route. If the file service keeps starting, [check the deployed agent and gateway versions](../sftp.md#troubleshooting).
@@ -108,38 +110,67 @@ dump and checkpoint after activation.
 
 
 1. Notify users when dashboard, REST, MCP, Files and SFTP access will stop. Running games can stay online. Notify automation owners that manual invites require an explicit primary role. Choose **Assigned servers only** for an account whose workload access comes entirely from assignments. Send its API role ID `@assigned-servers-only`.
-2. Run the **new** API binary in an operator job with the same database and registration settings as the panel. For standalone deployments, mount the original panel encryption key read-only. Authenticate with a current browser session for a built-in primary administrator or the local recovery credential described below. The session examples use a temporary mode-0600 file mounted at `/run/secrets/panel-session`. Keep credentials out of command arguments, logs and shell history.
-3. Use the release namespace for `--namespace` and the API's `GAMEPLANE_CREDENTIALS_NAMESPACE` and `GAMEPLANE_EXTRA_NAMESPACES` values. For `nativeRBAC.remoteClusters=false`, pass `--remote-clusters=false` on **every** reset command to inventory local namespaces without listing registrations.
+2. Run the **new** API binary in a private maintenance job. Authenticate with a current browser session for a built-in primary administrator or the local recovery credential described below. The session examples use a temporary mode-0600 file mounted at `/run/secrets/panel-session`. Keep credentials out of command arguments, logs and shell history.
+3. Reproduce the deployed API's settings for **every** reset command. A separate Pod does not inherit the Deployment's environment or arguments. The examples assume these settings are already in place.
+
+   - Set `GAMEPLANE_NAMESPACE` to the release namespace, or pass `--namespace`. Copy the `GAMEPLANE_DB_DRIVER` and `GAMEPLANE_DB_DSN` sources, including TLS settings for PostgreSQL. On SQLite, mount the original database volume at the same path. If it cannot be mounted safely while the old API is running, wait for the drain.
+   - For a combined installation, use the API's `GAMEPLANE_CREDENTIALS_NAMESPACE` and `GAMEPLANE_EXTRA_NAMESPACES` values. With `nativeRBAC.remoteClusters=false`, append `--remote-clusters=false` to each command to inventory local namespaces without listing registrations.
+   - For a standalone panel, mount the original management key read-only. Set `GAMEPLANE_STANDALONE=true`, `GAMEPLANE_PANEL_KEY_FILE` to the mounted file and `GAMEPLANE_REMOTE_ALLOWED_CIDRS` to the API's configured comma-separated list. Leave remote registration inventory enabled.
+
 4. Mount a private, writable `TMPDIR` with space for a full copy of the backup. For PostgreSQL, run the new API binary in a maintenance environment with a compatible [pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html) on `PATH`. The distroless API image does not include PostgreSQL client tools. Verify that the database contains a hashed audit event and retain its ID and hash independently.
 
    A dry run can inspect an empty audit table. Activation on either database requires a positive event ID and its 64-character SHA-256 hash. For an installation created before audit chaining, check the newest event and the `audit.head` entry in `config`. If only older unhashed events remain, or the log is new or fully pruned, first verify the existing audit chain on the trusted installation. Before fencing, sign in through the chain-aware panel with a local account or perform another audited action. Confirm that the latest event matches `lastID` and `hash` in `audit.head`. If evidence disagrees, investigate before proceeding. Never edit audit rows to supply missing evidence.
 
-5. Collect the report. It identifies accounts, logical primary bindings, registered scopes, owners, revoked direct and supplemental access, missing views and incomplete inventory. The digest covers the inputs used by activation. Keep the report private.
+5. An early inventory is optional and advisory. The `gameplane-api` service account shipped in v0.6.2 and v0.6.4 lacks named `get` on Namespaces. The new CLI needs it on `kube-system` for the local cluster identity and on each managed game namespace for its UID. Missing reads can produce `unknown: true` with no listed servers even on a healthy cluster. Check the live permissions and treat those scopes as unverified. The maintenance chart supplies the local reads before the authoritative inventory. Keep reports private.
 
 ```sh
+umask 077
 /api access-reset dry-run < /run/secrets/panel-session > preflight.json
 ```
 
 **Verify recovery after session expiry before taking the cutover backup.** The backup must contain an enabled local login provider, a working password for a built-in primary administrator, and that account's `local/*` primary binding. For an OIDC-only installation, use the **currently deployed release** to prepare a local recovery account before the fence. Its `bootstrap-admin` command supports `--enable-local-login`, `--username` and `--password-stdin`. Record the credential in the operator's protected recovery store. On an existing pre-reset database, the upgraded bootstrap command is fenced until activation. [Local administrator recovery](../security.md#lockout-guard-and-break-glass)
 
-Prove the credential with the **new** binary. This dry run reads the same database without creating a browser session.
+For a Helm installation, this example runs the **deployed** command on the trusted installation. Set `ns` to the release namespace and choose an unused recovery name. Back up the sign-in settings first. In v0.6.2 and v0.6.4, enabling local login commits separately from creating the administrator. If creation fails, inspect the provider state before retrying.
 
 ```sh
+kubectl -n "${ns:?set the release namespace}" exec -i deploy/gameplane-api -- \
+  /api bootstrap-admin --enable-local-login --username recovery-admin --password-stdin \
+  < /run/secrets/recovery-admin-password
+```
+
+Prove the credential with the **new** binary before taking the cutover backup. This dry run reads the same database without creating a browser session. If the database volume requires exclusive access, run it once the old API has stopped. A successful credential check alone does not verify the inventory.
+
+```sh
+umask 077
 /api access-reset dry-run --local-admin recovery-admin \
   < /run/secrets/recovery-admin-password > recovery-preflight.json
 ```
 
 Check every `primaryAdminExpansion` entry. If `hasPrimaryBinding` is false on an admin, activation will grant a previously unbound account administration across all workloads. Leave that ID out of `confirmPrimary` and keep the fence closed until the intended role is verified. Resolve accounts whose reported `hasPrimaryBinding` is false against the authoritative primary assignment and administrative records. An OIDC account with a manual override keeps the stored override. OIDC sign-ins using group-controlled assignments continue to synchronize the primary role. If group changes demote the last primary administrator, recover a dedicated local account with `/api bootstrap-admin --enable-local-login --username recovery-admin --force --password-stdin` using a protected password on stdin. Run the deployed version before migration or the upgraded version after activation. Correct the group mapping before relying on SSO again.
 
-Choose a recovery username that has no pending invitation. Even with `--force`, the upgraded command refuses pending names. A failed recovery rolls back the local sign-in change and the administrator update together.
+Choose a recovery username that has no pending invitation. Even with `--force`, the upgraded command refuses pending names. The upgraded command rolls back the local sign-in change and the administrator update together on failure.
 
 Read each supplemental assignment's `priorPermissions` alongside the primary role's `retainedPrimaryPermissions` and `missingViews`. The collaborator entries list `priorRouteKeys` for the old single-server fallback. Those keys covered reads, console access and supported subresource writes on that server. They never conferred a namespace role, full-object updates or owner-only operations. A missing namespace UID on an offline registration means its identity still needs verification.
 
 ## Fence and activate
 
-1. Close ingress to all panel replicas and gateways. Drain live WebSockets, MCP, Files and SFTP transfers. Stop old API replicas, bootstrap jobs, sign-ins, GitOps jobs and out-of-band writers that could change authorization or ownership. Isolate old database credentials and routes so an old binary cannot return after activation. Retain this fence until verification is complete. Before activation clears collaborator access, export the GameServer objects with their annotations and UIDs, registration and namespace identities, immutable template and permission-history ConfigMaps, and module provenance records. Store this workload backup securely alongside the matching SQL recovery point. Record any offline inventories and keep them fenced until their metadata can be verified.
-2. Take a consistent SQL backup. Use SQLite's online backup facility or `VACUUM INTO` on a quiescent installation. For PostgreSQL, use `pg_dump -Fc` with its default text COPY data for the panel schema. A PITR recovery point also needs a matching verification dump. Record the SHA-256 and independent audit head. Test restoration in an isolated destination and close other client connections to the panel database, including connection pools, before activation.
-3. Rerun `access-reset dry-run` under the fence and save `fenced.json`. Compare registration and namespace UIDs, known-empty scopes, unavailable scopes, owners, both retired sources and the expected independent access. Verify the last audit event ID and hash against the independent record. Create a private `fence.json` for the window. Each input must be one UTF-8 JSON object of at most 1 MiB. Use each field once, including in the recovery checkpoint.
+1. Close ingress to all panel replicas and gateways. Drain live WebSockets, MCP, Files and SFTP transfers. Pause GitOps, self-healing, bootstrap jobs, sign-ins and out-of-band writers that could change authorization or ownership. For Helm, scale the published `gameplane-api` Deployment to zero. Stop every other API replica and wait for all API Pods and bootstrap jobs to exit. Isolate old database credentials and routes so an old binary cannot return after activation. Retain this fence until verification is complete.
+2. **Before changing CRDs or upgrading the release**, retain a verified SQL rollback backup, the release settings and any original standalone management key. Protect the key separately. Export GameServers with their annotations and UIDs, registration and namespace identities, immutable template and permission-history ConfigMaps, and module provenance records. Keep the matching workload backup and record offline inventories. Keep those scopes fenced until their metadata can be verified.
+3. For a Kubernetes installation, install the maintenance revision with the new images, preserving the existing database, storage, namespaces and usual `api.replicas` setting. Keep any [bundled PostgreSQL](#bundled-postgresql) database on its running major version. Defer database moves and key rotation to a separate verified window.
+
+   - For Helm, include the release's values and `--set api.accessMaintenance=true --set-string api.accessResetCheckpoint=`. The [CRD hook](../install.md#helm-crd-caveat) applies the matching definitions before the native operator upgrade. If you disabled the hook, apply those CRDs first and wait for them to be Established. A standalone panel skips the local CRD hook. Upgrade each workload cluster's CRDs before its operator.
+   - For [Argo CD](../argocd.md#upgrades-and-rollback), manually sync the matching CRDs first, then the workload with `api.accessMaintenance` set to `true` and `api.accessResetCheckpoint` set to `""`. Keep automated sync and self-healing paused.
+
+4. On Kubernetes, check the live `gameplane-api` Deployment for `gameplane.local/access-reset-protocol: pending`, desired replicas zero and an observed generation matching the new revision. Wait for all reported replicas, including terminating ones, to reach zero. Confirm no Pods matching `app.kubernetes.io/name=gameplane-api` and no active bootstrap jobs remain. Check that the maintenance identity can read the required Namespaces. A standalone panel uses its stored remote registrations. On Compose or a host, verify directly that every API container or process has stopped.
+5. Take the cutover SQL backup under this fence and retain the matching workload snapshot. Use SQLite's online backup facility or `VACUUM INTO` on a quiescent installation. For PostgreSQL, use `pg_dump -Fc` with its default text COPY data for the panel schema. A PITR recovery point also needs a matching verification dump. Record the SHA-256 and independent audit head. Test restoration in an isolated destination and close other client connections to the panel database, including backup jobs and connection pools, before activation.
+6. Run the **authoritative** inventory with the maintenance settings. Review `primaryAdminExpansion`, registration and namespace UIDs, known-empty scopes, unavailable scopes, owners, both retired sources and the expected independent access. Investigate any unexpected unknown scopes. Verify the last audit event ID and hash against the independent record.
+
+```sh
+umask 077
+/api access-reset dry-run < /run/secrets/panel-session > fenced.json
+```
+
+Create a private `fence.json` using the digest from `fenced.json`. Discard any earlier preflight digest. Each input must be one UTF-8 JSON object of at most 1 MiB. Use each field once, including in the recovery checkpoint.
 
 ```json
 {
@@ -156,9 +187,11 @@ Read each supplemental assignment's `priorPermissions` alongside the primary rol
 
 The drain and isolation fields cover external processes and writers. Verify them against your process inventory and database access controls. Activation also checks that the native API Deployment has reached zero replicas and no API pods remain. It requires an exclusive SQLite lock or a drained PostgreSQL database and locks the legacy access tables through commit. Keep the external fence in place to prevent reconnects. Add an account ID to `confirmPrimary` only after checking which primary role belongs to it. Activation recreates only that logical binding from the current authoritative primary role. Every supplemental row goes through the reset.
 
-For Helm, scale the published API Deployment to zero while ingress and external writers are fenced. Upgrade with your existing release values and `--set api.accessMaintenance=true`. Clear any previous `api.accessResetCheckpoint` value. For Argo CD, pause automated sync and self-healing, then sync the maintenance revision manually using the [Argo CD upgrade procedure](../argocd.md#upgrades-and-rollback). This installs the new service account permissions and holds the API Deployment at zero on SQLite and PostgreSQL. Keep your usual `api.replicas` setting. Confirm the Deployment shows `gameplane.local/access-reset-protocol: pending` and check that every previous API pod has exited before opening the database from the maintenance job.
+Keep the API at zero and every writer fenced while activating and collecting the checkpoint.
 
 ```sh
+set -eu
+umask 077
 /api access-reset activate --fence-file fence.json --backup-file panel.backup \
   < /run/secrets/panel-session
 /api access-reset checkpoint < /run/secrets/panel-session > activated.json
@@ -174,7 +207,16 @@ Some earlier beta builds could leave an inactive schema after an interruption. A
 
 ## Verify and reopen
 
-After activation and a successful checkpoint, reopen the Deployment with `--set api.accessMaintenance=false --set-string api.accessResetCheckpoint="$(jq -er .policy activated.json)"` or the equivalent values in Argo CD. Only the 64-character policy digest belongs in the chart. Keep the full checkpoint private. This value records operator acknowledgment. The chart checks its format and the API independently checks the active database boundary at startup. Keep the digest in offline render settings for later syncs. Subsequent live Helm upgrades can use the running Deployment's protocol marker.
+Store `activated.json` independently and take a new, matching SQL and workload backup while the API is still stopped. Keep the pre-cutover backup separate. Verify the activated installation against the retained checkpoint before reopening.
+
+```sh
+set -eu
+/api access-reset verify-recovery --checkpoint-file activated.json \
+  < /run/secrets/panel-session > /dev/null
+policy=$(jq -er '.policy | select(test("^[0-9a-f]{64}$"))' activated.json)
+```
+
+Reopen the Deployment using the same release values with `--set api.accessMaintenance=false --set-string "api.accessResetCheckpoint=${policy:?verify the checkpoint first}"` or the equivalent values in Argo CD. Only the 64-character policy digest belongs in the chart. Keep the full checkpoint private. This value records operator acknowledgment. The chart checks its format and the API independently checks the active database boundary at startup. Keep the digest in offline render settings for later syncs. Subsequent live Helm upgrades can use the running Deployment's protocol marker.
 
 Start reset-aware replicas behind the fence. Check the primary administrator, an owner, a collaborator-only account and a supplemental-only provisioner against the fenced report. Check the original and a same-named replacement server by UID. An authorized call to `PUT /servers/{name}:collaborators` returns HTTP 410 with a successor link. Hidden targets retain their hidden response. Move clients to `/servers/{name}/access/members` and obtain a current preview before writing.
 

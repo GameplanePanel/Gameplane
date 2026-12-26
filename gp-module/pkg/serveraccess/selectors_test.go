@@ -58,6 +58,43 @@ func TestSelectorValidationAndCoverage(t *testing.T) {
 	}
 }
 
+func TestCoverageRequiresAValidGrant(t *testing.T) {
+	want := Selector{Path: "data", Mode: "exact"}
+	g := Grant{Action: "files.read", Selectors: []Selector{want}}
+	action, ok := Lookup(g.Action)
+	if !ok || len(action.Required) == 0 || len(action.Operations) == 0 {
+		t.Fatal("missing file read policy")
+	}
+	action.SelectorKind = NoSelector
+	action.Required[0] = "changed"
+	action.Operations[0].Name = "changed"
+	current, ok := Lookup(g.Action)
+	if !ok || current.SelectorKind == action.SelectorKind || current.Required[0] == "changed" || current.Operations[0].Name == "changed" ||
+		!g.Covers(want) || g.Covers(Selector{}) {
+		t.Fatal("mutating a lookup result changed file read policy or coverage")
+	}
+
+	badRef := &PermissionReference{Template: "game", ID: "BAD", Definition: "v1"}
+	for _, tc := range []struct {
+		grant Grant
+		err   string
+	}{
+		{Grant{Action: g.Action, Selectors: []Selector{{Path: "data", Mode: "exact", Field: "extra"}}}, "invalid or duplicate selector for files.read"},
+		{Grant{Action: g.Action, Selectors: []Selector{want, {}}}, "invalid or duplicate selector for files.read"},
+		{Grant{Action: g.Action, Selectors: []Selector{want, want}}, "invalid or duplicate selector for files.read"},
+		{Grant{Action: g.Action, Selectors: g.Selectors, TemplatePermission: badRef}, "invalid template permission reference for files.read"},
+		{Grant{Action: "files.future", Selectors: g.Selectors}, "unknown server action \"files.future\""},
+		{Grant{Action: "files.future", Selectors: g.Selectors, TemplatePermission: badRef}, "invalid template permission reference for files.future"},
+	} {
+		if err := ValidateGrant(tc.grant); err == nil || err.Error() != tc.err {
+			t.Errorf("ValidateGrant(%+v) = %v, want %q", tc.grant, err, tc.err)
+		}
+		if tc.grant.Covers(want) {
+			t.Errorf("invalid grant covered %v: %+v", want, tc.grant)
+		}
+	}
+}
+
 func TestValidateLocalSelector(t *testing.T) {
 	for _, tc := range []struct {
 		id string

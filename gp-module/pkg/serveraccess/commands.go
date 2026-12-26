@@ -32,9 +32,25 @@ func ConsoleMode(spec map[string]any) string {
 	}
 }
 
+// The same optional booleans control how a command is presented and
+// confirmed. Arbitrary template values must never enter an approval.
+func validActionFlags(action map[string]any) bool {
+	for _, key := range []string{"confirm", "danger"} {
+		if raw, present := action[key]; present {
+			if _, ok := raw.(bool); !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // ClassifyNamedCommand is shared by approval previews and dispatch. The
 // caller must resolve a unique action ID on the effective template first.
 func ClassifyNamedCommand(spec, action map[string]any) CommandMapping {
+	if !validActionFlags(action) {
+		return CommandMapping{}
+	}
 	// Additional mappings must be handled here, outside the frozen set
 	// used by bindCommand to recognize previously approved semantics.
 	return originalCommandMapping(spec, action)
@@ -101,9 +117,7 @@ func ValidateCommandReference(command string, singleAction bool) error {
 	}
 	// Inspect every statement. Allowing a conventional prefix here never
 	// makes that alias an executable command in the exact classifier.
-	for _, statement := range strings.FieldsFunc(command, func(r rune) bool {
-		return r == ';' || r == '\n' || r == '\r' || r == '&' || r == '|'
-	}) {
+	for _, statement := range commandStatements(command) {
 		parts := strings.Fields(statement)
 		if len(parts) == 0 {
 			continue
@@ -120,6 +134,12 @@ func ValidateCommandReference(command string, singleAction bool) error {
 		}
 	}
 	return nil
+}
+
+func commandStatements(command string) []string {
+	return strings.FieldsFunc(command, func(r rune) bool {
+		return r == ';' || r == '\n' || r == '\r' || r == '&' || r == '|'
+	})
 }
 
 func canonicalCommandEffect(verb string) string {

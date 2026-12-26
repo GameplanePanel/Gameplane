@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import { ResourceTargetProvider, useResourceTarget } from "@/lib/resourceTarget";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -85,6 +86,33 @@ describe("LogsTab", () => {
     </ResourceTargetProvider>);
     expect(screen.queryByRole("button")).toBeNull();
     expect(sockets).toHaveLength(0);
+  });
+
+  it.each([false, true])("starts UID-bound downloads only in the original session (rebound=%s)", async rebound => {
+    const user = userEvent.setup();
+    const urls: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      urls.push(this.href);
+    });
+    bindBrowserSession();
+    try {
+      render(<GrantedLogs name="alpha" ns="games" hasGameLog actions={["logs.download"]} />);
+      const download = screen.getByRole("button", { name: "Download" });
+      await user.click(download);
+      expect(urls).toHaveLength(1);
+      const url = new URL(urls[0]);
+      expect(url.pathname).toBe("/servers/alpha/logs/download");
+      expect(url.searchParams.get("namespace")).toBe("games");
+      expect(url.searchParams.get("expectedUID")).toBe("alpha-uid");
+      document.cookie = "gameplane_csrf=other-session; Path=/";
+      if (rebound) bindBrowserSession();
+      await user.click(download);
+      expect(urls).toHaveLength(1);
+    } finally {
+      click.mockRestore();
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("gates live output, history, and game log download independently", async () => {

@@ -190,9 +190,9 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 		}
 	}
 	for _, id := range a.Required {
-		prereq, _ := sa.Lookup(id)
-		dep := Request{Action: id, Operation: Projection(id)}
-		if prereq.SelectorKind != sa.NoSelector {
+		prereq := projections[id]
+		dep := Request{Action: id, Operation: prereq.operation}
+		if prereq.selected {
 			dep.Selector = req.Selector
 			if a.ViewField != "" {
 				dep.Selector = sa.Selector{Field: a.ViewField}
