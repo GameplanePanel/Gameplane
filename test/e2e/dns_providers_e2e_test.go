@@ -38,18 +38,13 @@ type dnsProviderCase struct {
 	creds    map[string]string // credential key -> environment variable
 }
 
-func TestDNS_ProviderCloudflare(t *testing.T) {
-	t.Parallel()
-	runDNSProviderCase(t, dnsProviderCase{
+var (
+	dnsCloudflareCase = dnsProviderCase{
 		provider: "cloudflare",
 		zoneEnv:  "DNS_E2E_CLOUDFLARE_ZONE",
 		creds:    map[string]string{"apiToken": "DNS_E2E_CLOUDFLARE_API_TOKEN"},
-	})
-}
-
-func TestDNS_ProviderOVH(t *testing.T) {
-	t.Parallel()
-	runDNSProviderCase(t, dnsProviderCase{
+	}
+	dnsOVHCase = dnsProviderCase{
 		provider: "ovh",
 		zoneEnv:  "DNS_E2E_OVH_ZONE",
 		creds: map[string]string{
@@ -58,16 +53,43 @@ func TestDNS_ProviderOVH(t *testing.T) {
 			"applicationSecret": "DNS_E2E_OVH_APPLICATION_SECRET",
 			"consumerKey":       "DNS_E2E_OVH_CONSUMER_KEY",
 		},
-	})
+	}
+	dnsHetznerCase = dnsProviderCase{
+		provider: "hetzner",
+		zoneEnv:  "DNS_E2E_HETZNER_ZONE",
+		creds:    map[string]string{"apiToken": "DNS_E2E_HETZNER_API_TOKEN"},
+	}
+)
+
+// configuredDNSProviders lists the providers whose test will run: the ones
+// with every variable set.
+func configuredDNSProviders() []string {
+	var out []string
+	for _, c := range []dnsProviderCase{dnsCloudflareCase, dnsOVHCase, dnsHetznerCase} {
+		ready := strings.TrimSpace(os.Getenv(c.zoneEnv)) != ""
+		for _, env := range c.creds {
+			ready = ready && strings.TrimSpace(os.Getenv(env)) != ""
+		}
+		if ready {
+			out = append(out, c.provider)
+		}
+	}
+	return out
+}
+
+func TestDNS_ProviderCloudflare(t *testing.T) {
+	t.Parallel()
+	runDNSProviderCase(t, dnsCloudflareCase)
+}
+
+func TestDNS_ProviderOVH(t *testing.T) {
+	t.Parallel()
+	runDNSProviderCase(t, dnsOVHCase)
 }
 
 func TestDNS_ProviderHetzner(t *testing.T) {
 	t.Parallel()
-	runDNSProviderCase(t, dnsProviderCase{
-		provider: "hetzner",
-		zoneEnv:  "DNS_E2E_HETZNER_ZONE",
-		creds:    map[string]string{"apiToken": "DNS_E2E_HETZNER_API_TOKEN"},
-	})
+	runDNSProviderCase(t, dnsHetznerCase)
 }
 
 // runDNSProviderCase connects the zone, publishes, updates and withdraws one
@@ -104,7 +126,9 @@ func runDNSProviderCase(t *testing.T, c dnsProviderCase) {
 	const addr = "203.0.113.10"
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
+	// Not t.Context(): it ends before the cleanups run, and the zone is
+	// disconnected in one.
+	admin := envInstance.apiClientContext(context.Background(), t, adminUsername, adminPassword)
 	t.Cleanup(admin.Close)
 
 	dnsCreateZone(t, admin, map[string]any{"zone": zone, "kind": "Provider", "provider": c.provider, "credentials": creds})
@@ -201,16 +225,11 @@ func runDNSProviderCase(t *testing.T, c dnsProviderCase) {
 	})
 }
 
-// enableDNSManager turns one provider manager on with helm upgrade
-// --reuse-values, after the DNS layer itself. Upgrades are serialised.
+// enableDNSManager waits for the manager of one provider, which ensureDNSLayer
+// turned on together with the DNS layer.
 func enableDNSManager(t *testing.T, provider string) dnsLayer {
 	t.Helper()
 	layer := ensureDNSLayer(t)
-	dnsHelmMu.Lock()
-	defer dnsHelmMu.Unlock()
-	helmUpgradeReuse(t.Context(), t, "dns.managers."+provider+".enabled=true")
-	// The hub restarts with the new --manager-url; the manager is new.
-	dnsRollout(t, dnsHubDeploy)
 	dnsRollout(t, "gameplane-dns-"+provider)
 	return layer
 }
