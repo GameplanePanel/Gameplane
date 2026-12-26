@@ -96,6 +96,69 @@ type rotationCheckpoint struct {
 	originalKeyDigest           []byte
 }
 
+// Exercise the actual publisher in the maintenance pod with harmless data.
+// Dropping just the final newline still delivers syntactically valid JSON.
+func checkMaintenanceJSONTransfer(t *testing.T, run upgradeRun) {
+	t.Helper()
+	const dest = "/work/transfer-fixture.json"
+	const original = "{\"state\":\"old\"}\n\n"
+	const next = "{\"state\":\"new\"}\r\n\n"
+	calls := 0
+	unconfirmed := func(string, ...string) []byte {
+		calls++
+		return nil
+	}
+	if err := publishMaintenanceJSON(unconfirmed, dest, []byte("{")); err == nil || calls != 0 {
+		t.Fatal("malformed JSON must be refused before transfer")
+	}
+	for _, invalid := range []string{"/work/../item.json", "/work/nested/item.json", "/work/api"} {
+		if err := publishMaintenanceJSON(unconfirmed, invalid, []byte(next)); err == nil || calls != 0 {
+			t.Fatal("maintenance input must stay in a JSON file directly under /work")
+		}
+	}
+	if err := publishMaintenanceJSON(unconfirmed, dest, []byte(next)); err == nil || calls != 1 {
+		t.Fatal("missing publication confirmation must fail without a retry")
+	}
+	check := func(want string) {
+		t.Helper()
+		got := run("", "python3", "-c", `import pathlib, stat, sys
+fixture = pathlib.Path(sys.argv[1])
+if stat.S_IMODE(fixture.stat().st_mode) != 0o600:
+    raise SystemExit("unexpected maintenance input permissions")
+sys.stdout.buffer.write(fixture.read_bytes())`, dest)
+		if string(got) != want {
+			t.Fatal("maintenance transfer changed the verified bytes")
+		}
+	}
+	if err := publishMaintenanceJSON(run, dest, []byte(original)); err != nil {
+		t.Fatal(err)
+	}
+	check(original)
+	attempts, failures := 0, 3
+	transfer := func(input string, cmd ...string) []byte {
+		attempts++
+		if attempts > 3 || input != next || strings.Contains(strings.Join(cmd, " "), `"state"`) {
+			t.Fatal("expected bounded retries with the original input only on stdin")
+		}
+		if attempts > failures {
+			return run(input, cmd...)
+		}
+		if attempts == 2 {
+			return run(strings.Replace(input, "new", "bad", 1), cmd...)
+		}
+		return run(strings.TrimSuffix(input, "\n"), cmd...)
+	}
+	if err := publishMaintenanceJSON(transfer, dest, []byte(next)); err == nil || attempts != 3 {
+		t.Fatalf("damaged maintenance input was not rejected after three attempts, got %d", attempts)
+	}
+	check(original)
+	attempts, failures = 0, 1
+	if err := publishMaintenanceJSON(transfer, dest, []byte(next)); err != nil || attempts < 2 {
+		t.Fatalf("maintenance transfer did not recover from a short write in %d attempts: %v", attempts, err)
+	}
+	check(next)
+}
+
 func (p *standalonePanel) checkpointKey(template corev1.PodSpec, fileName string, previous *rotationCheckpoint) rotationCheckpoint {
 	t := p.t
 	t.Helper()
@@ -127,14 +190,13 @@ func (p *standalonePanel) checkpointKey(template corev1.PodSpec, fileName string
 	}
 
 	verify := command("verify-recovery", "--checkpoint-file=/work/checkpoint.json")
-	write := func(raw []byte) {
-		job.run(string(raw), "sh", "-ec", "umask 077; cat > /work/checkpoint.json")
-	}
-	if previous != nil {
+	if previous == nil {
+		checkMaintenanceJSONTransfer(t, job.run)
+	} else {
 		if previous.scope != current.scope || !bytes.Equal(previous.originalKeyDigest, current.originalKeyDigest) {
 			t.Fatal("rotation changed the registered scope identity or the key needed by the old backup")
 		}
-		write(previous.raw)
+		job.publishJSON(t, "/work/checkpoint.json", previous.raw)
 		out, diagnostic, err := job.execute(password, verify...)
 		if err == nil || len(out) != 0 || !strings.Contains(diagnostic, "recovered access or audit position differs") {
 			t.Fatal("the rotated database must reject the pre-rotation checkpoint as stale")
@@ -150,7 +212,7 @@ func (p *standalonePanel) checkpointKey(template corev1.PodSpec, fileName string
 		t.Fatal("rotation must change the credential fingerprint and preserve the access boundary and audit head")
 	}
 	current.dump = bundledDBBackupNow(t, standaloneNamespace)
-	write(current.raw)
+	job.publishJSON(t, "/work/checkpoint.json", current.raw)
 	if !bytes.Equal(job.run(password, verify...), current.raw) {
 		t.Fatal("standalone access checkpoint changed during the backup")
 	}

@@ -4,10 +4,13 @@ package e2e
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -59,6 +62,49 @@ type accessMaintenance struct {
 	execute  func(string, ...string) ([]byte, string, error)
 	close    func()
 	postgres bool
+}
+
+func (m *accessMaintenance) publishJSON(t *testing.T, dest string, raw []byte) {
+	t.Helper()
+	if err := publishMaintenanceJSON(m.run, dest, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A successful kubectl exec can still deliver a short stdin. Read back the
+// staged bytes in the pod before replacing the last verified input. Only a
+// content mismatch retries the transfer, never the command consuming it.
+func publishMaintenanceJSON(run upgradeRun, dest string, raw []byte) error {
+	if path.Dir(dest) != "/work" || path.Clean(dest) != dest || path.Ext(dest) != ".json" || !json.Valid(raw) {
+		return errors.New("invalid maintenance JSON input or destination")
+	}
+	// The external PostgreSQL drill uses its database image instead of Python.
+	const stage = `umask 077
+test ! -d "$1"
+staged=$(mktemp /work/.input.XXXXXXXX)
+trap 'rm -f "$staged"' EXIT
+cat > "$staged"
+sum=$(sha256sum "$staged")
+if [ "${sum%% *}" != "$2" ]; then
+    echo mismatch
+else
+    mv -f "$staged" "$1"
+    echo published
+fi`
+	input := string(raw)
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	for range 3 {
+		switch string(run(input, "sh", "-ec", stage, "sh", dest, digest)) {
+		case "published\n":
+			return nil
+		case "mismatch\n":
+			continue
+		default:
+			return errors.New("maintenance JSON publication was not confirmed")
+		}
+	}
+	return errors.New("maintenance JSON transfer failed verification after three attempts")
 }
 
 // Run the new CLI with the fenced API's service account, database and
@@ -260,13 +306,13 @@ with sqlite3.connect("file:/work/recovery.db?mode=ro",uri=True) as db:
 	if err := json.Unmarshal(head, &audit); err != nil || audit.AuditID <= 0 || len(audit.AuditHash) != 64 || audit.AuditID != report.AuditID || audit.AuditHash != report.AuditHash {
 		t.Fatalf("independent backup audit head differs: %v", err)
 	}
-	writeJSON := func(path string, v any) {
+	writeJSON := func(dest string, v any) {
 		t.Helper()
 		raw, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
 		}
-		run(string(raw), "sh", "-ec", `umask 077; cat > "$1"`, "sh", path)
+		job.publishJSON(t, dest, raw)
 	}
 	fence := map[string]any{
 		"window": "ci-published-upgrade", "writersIsolated": true, "oldReadersDrained": true,
@@ -325,11 +371,12 @@ with sqlite3.connect("file:/data/gameplane.db?mode=ro",uri=True) as db:
 	if checkpoint.AuditID <= audit.AuditID {
 		t.Fatal("activation did not advance the audit head")
 	}
+	job.publishJSON(t, "/work/checkpoint.json", raw)
 	if postgres {
 		verifyPostgresUpgradeActivation(t, run, audit.AuditID, checkpoint.AuditID, checkpoint.AuditHash)
 	} else {
-		run(string(raw), "python3", "-c", `import json,pathlib,sqlite3,sys
-checkpoint=json.load(sys.stdin)
+		run("", "python3", "-c", `import json,pathlib,sqlite3
+checkpoint=json.loads(pathlib.Path("/work/checkpoint.json").read_bytes())
 fence=json.loads(pathlib.Path("/work/fence.json").read_text())
 with sqlite3.connect("file:/data/gameplane.db?mode=ro",uri=True) as db:
     row=db.execute("SELECT id,hash,method,path,status FROM audit_events ORDER BY id DESC LIMIT 1").fetchone()
@@ -337,7 +384,6 @@ with sqlite3.connect("file:/data/gameplane.db?mode=ro",uri=True) as db:
     assert row[0] > fence["auditId"] and len(bytes.fromhex(row[1])) == 32
     assert db.execute("SELECT COUNT(*) FROM audit_events WHERE method='ACTIVATE' AND id>?",(fence["auditId"],)).fetchone() == (1,)`)
 	}
-	writeJSON("/work/checkpoint.json", fields)
 	delete(fields, "version")
 	writeJSON("/work/legacy.json", fields)
 	out, diagnostic, err := execute(password+"\n", command("verify-recovery", "--checkpoint-file=/work/legacy.json")...)

@@ -179,6 +179,12 @@ backup volume, and each time gets the panel back by running the command
 blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there (stop and
 restore, end the restored sign-ins, review, remove a grant and an account,
 start), the second time from the S3 server of `fixtures/s3-store.yaml`.
+It requires a bound backup claim in both cases. Only the second restore
+needs a Job to mount the new volume. Neither restore may run an initial
+backup of the empty replacement database. The maintenance drills verify
+the received JSON bytes before replacing any input. The standalone drill
+exercises truncated and corrupt writes and checks that a failed transfer
+keeps the last verified file private and intact.
 The drill pins both the local dump name and S3 snapshot to a checkpoint taken
 with API writers stopped. It verifies that checkpoint before invalidating
 restored credentials, checks that pending accounts stay disabled and earlier
