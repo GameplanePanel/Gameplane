@@ -47,7 +47,7 @@ func TestMetricsNeedTheMonitoringCertificate(t *testing.T) {
 	scrape := func(role pki.Role) (int, string, error) {
 		client := &http.Client{Transport: pki.Client{
 			Source: agentTestMaterial(t, ca, pki.Identity{Role: role, Namespace: "gameplane-system"}),
-			Expect: pki.Expect{Role: self.Role, Namespace: self.Namespace, Server: self.Server},
+			Expect: pki.Expect(self),
 		}.Transport()}
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://localhost:"+port+"/metrics", nil)
 		if err != nil {
