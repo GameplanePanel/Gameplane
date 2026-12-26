@@ -29,12 +29,12 @@ func (e *Env) monitoringCertificate(ctx context.Context, ns string) (pki.Materia
 	if err != nil {
 		return pki.Material{}, fmt.Errorf("read the install CA: %w", err)
 	}
-	ca, err := pki.ParseCA(secret.Data["tls.crt"], secret.Data["tls.key"])
+	ca, err := pki.ParseCA(secret.Data[pki.CAFile], secret.Data[issuer.CAKeyFile])
 	if err != nil {
 		return pki.Material{}, fmt.Errorf("parse the install CA: %w", err)
 	}
 	material, err := ca.Issue(pki.Request{
-		Identity: pki.Identity{Role: pki.RoleMonitoring}, Calls: true, Lifetime: 24 * time.Hour,
+		Identity: pki.Identity{Role: pki.RoleMonitoring, Namespace: ns}, Calls: true, Lifetime: 24 * time.Hour,
 	}, time.Now())
 	if err != nil {
 		return pki.Material{}, fmt.Errorf("issue a monitoring certificate: %w", err)
