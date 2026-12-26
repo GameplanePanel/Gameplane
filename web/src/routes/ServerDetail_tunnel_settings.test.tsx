@@ -228,7 +228,10 @@ describe("NetworkingSection tunnel configuration", () => {
     });
     expect(screen.getByText("Server address is required for frp")).toBeVisible();
     expect(save).toBeDisabled();
-    await user.click(save);
+    // HeroUI blocks pointer events on disabled buttons. jsdom lacks that CSS,
+    // so a synthetic pointerdown can consume the next enabled press.
+    fireEvent.click(save);
+    expect(client.getMutationCache().getAll()).toHaveLength(0);
     expect(settings).toEqual([]);
 
     fireEvent.change(screen.getByPlaceholderText("relay.example.com"), { target: { value: "frp.example.org" } });
@@ -236,7 +239,11 @@ describe("NetworkingSection tunnel configuration", () => {
     expect(requests).toContainEqual({ ...edit, selector: { field: "tunnel.frp.serverAddr" }, value: "frp.example.org" });
     expect(screen.queryByText("Server address is required for frp")).toBeNull();
     await user.click(save);
-    await waitFor(() => expect(settings).toHaveLength(1));
+    await waitFor(() => {
+      expect(settings).toHaveLength(1);
+      expect(client.isMutating()).toBe(0);
+      expect(screen.getByText("Saved.")).toBeVisible();
+    });
     expect(settings[0].spec.networking?.tunnel).toEqual({
       provider: "frp",
       enabled: false,
@@ -246,7 +253,7 @@ describe("NetworkingSection tunnel configuration", () => {
         remotePorts: [{ name: "game", remotePort: 25565 }],
       },
     });
-  }, 15_000);
+  });
 
   it("requires a permitted removal of all FRP mappings before saving a different provider", async () => {
     const {choose,save,denied,requests} = await openNetworking({provider:"frp",enabled:false,
