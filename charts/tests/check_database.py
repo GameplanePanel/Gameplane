@@ -279,6 +279,8 @@ def check_backups(base):
         assert env(container, "JOB")["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.labels['batch.kubernetes.io/controller-uid']"
     assert restic["image"] == "restic/restic:0.19.1", restic["image"]
     assert restic["envFrom"] == [{"secretRef": {"name": "db-s3"}}]
+    # k3s refuses a new Pod for a moment before its network policy applies: the job must wait, not fail.
+    assert env(pod["initContainers"][0], "WAIT")["value"] == "300"
     # Only the first backup of a release, which an offline render has not, may succeed next to earlier backups on S3.
     assert not [e for c in pod["initContainers"] + pod["containers"] for e in c["env"] if e["name"] == "FIRST"]
     # The S3 step never sees the database's password, and the dump never sees the S3 keys.

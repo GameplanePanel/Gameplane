@@ -65,7 +65,7 @@ template:
           - { name: DSN, valueFrom: { secretKeyRef: { name: gameplane-db-app, key: uri } } }
           - { name: PGSSLMODE, value: verify-full }
           - { name: PGSSLROOTCERT, value: /ca/ca.crt }
-          - { name: WAIT, value: {{ ternary "300" "0" (eq $.job "first-backup") | quote }} }
+          - { name: WAIT, value: "300" }
           {{- end }}
         {{- if $restic }}
         envFrom:
