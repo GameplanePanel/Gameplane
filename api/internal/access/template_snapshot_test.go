@@ -20,6 +20,14 @@ func TestSharedTemplateAccessorsReturnIndependentValues(t *testing.T) {
 	tmpl := runtimeObject("GameTemplate", "game", "template-uid")
 	tmpl.SetNamespace("")
 	tmpl.Object["spec"] = map[string]any{
+		"game": "test-game", "rcon": map[string]any{"protocol": "source"},
+		"capabilities": map[string]any{"status": map[string]any{"metrics": []any{
+			map[string]any{
+				"id": "tps", "command": "tps", "regex": "TPS: (?P<value>[0-9]+)",
+				"performance": map[string]any{"signal": "tick_rate", "unit": "per_second", "degradedThreshold": "18"},
+			},
+			map[string]any{"id": "seed", "command": "seed", "regex": "Seed: (?P<value>[0-9]+)"},
+		}}},
 		"versions": []any{map[string]any{
 			"id": "stable", "displayName": "Stable",
 			"env": []any{map[string]any{"name": "MODE", "value": "easy"}},
@@ -76,6 +84,24 @@ func TestSharedTemplateAccessorsReturnIndependentValues(t *testing.T) {
 		t.Fatal("missing enum choices")
 	}
 	modes[0] = "changed"
+	if rows[0].metrics == nil {
+		t.Fatal("missing metric cache")
+	}
+	metric, proof := rows[0].MetricImplementation("tps")
+	if proof == "" || proof != metric.Definition("test-game", "source") || metric.Performance == nil || metric.Performance.DegradedThreshold == nil {
+		t.Fatal("missing performance declaration or invalid metric proof")
+	}
+	metric.Performance.Signal = "changed"
+	*metric.Performance.DegradedThreshold = "99"
+	fresh, freshProof := rows[0].MetricImplementation("tps")
+	if freshProof != proof || fresh.Definition("test-game", "source") != proof || fresh.Performance == nil ||
+		fresh.Performance.Signal != "tick_rate" || fresh.Performance.DegradedThreshold == nil || *fresh.Performance.DegradedThreshold != "18" {
+		t.Fatal("returned performance settings mutated the cached metric or its proof")
+	}
+	plain, plainProof := rows[0].MetricImplementation("seed")
+	if plainProof == "" || plainProof != plain.Definition("test-game", "source") || plain.Performance != nil {
+		t.Fatal("metric without performance settings changed")
+	}
 	detail := rt.resolveObject(ctx, k, id, a)
 	full, err := detail.ResolvedTemplate()
 	if err != nil {

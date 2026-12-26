@@ -143,6 +143,15 @@ func (s Server) MetricImplementation(id string) (sa.StatusMetric, string) {
 	var binding metricBinding
 	if s.metrics != nil {
 		binding = s.metrics()[id]
+		// Keep the cached declaration immutable alongside its proof.
+		if binding.metric.Performance != nil {
+			performance := *binding.metric.Performance
+			if performance.DegradedThreshold != nil {
+				threshold := *performance.DegradedThreshold
+				performance.DegradedThreshold = &threshold
+			}
+			binding.metric.Performance = &performance
+		}
 	} else {
 		binding = metricBindings(s.templateSpec)[id]
 	}
