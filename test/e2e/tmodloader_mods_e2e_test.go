@@ -131,7 +131,7 @@ func TestGameServer_TModLoader_Mods(t *testing.T) {
 
 	// Install a test mod file into the configured Mods directory
 	modName := "testmod.tmod"
-	resp, body, err := cli.Post("/servers/"+gsName+"/mods/install", map[string]any{
+	resp, body, err := installMod(t, cli, gsName, map[string]any{
 		"url":  modDownloadURL,
 		"name": modName,
 		"meta": map[string]any{
