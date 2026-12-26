@@ -38,19 +38,24 @@ it was set before spec 057, still counts.
 {{- dict "lifetime" $lifetime "renewBefore" $renew | toJson -}}
 {{- end -}}
 
-{{- /* gameplane.pkiServiceNames lists the DNS names of a Service. Takes (dict "service" "namespace"). */ -}}
+{{- /* gameplane.pkiServiceNames lists the DNS names of a Service. Takes
+(dict "service" "namespace" "forwarded"). "forwarded" adds localhost, for the
+part people reach through kubectl port-forward: its certificate then verifies
+there too. */ -}}
 {{- define "gameplane.pkiServiceNames" -}}
 {{- $name := printf "%s.%s" .service .namespace -}}
-{{- list .service $name (printf "%s.svc" $name) (printf "%s.svc.cluster.local" $name) | toJson -}}
+{{- $names := list .service $name (printf "%s.svc" $name) (printf "%s.svc.cluster.local" $name) -}}
+{{- if .forwarded -}}{{- $names = append $names "localhost" -}}{{- end -}}
+{{- $names | toJson -}}
 {{- end -}}
 
 {{- /* gameplane.pkiParts lists the parts of this release that get a certificate. */ -}}
 {{- define "gameplane.pkiParts" -}}
 {{- $parts := list -}}
 {{- if eq (include "gameplane.apiEnabled" .) "true" -}}
-{{- $parts = append $parts (dict "role" "api" "serves" true "calls" true "dnsNames" (include "gameplane.pkiServiceNames" (dict "service" "gameplane-api" "namespace" .Release.Namespace) | fromJsonArray)) -}}
+{{- $parts = append $parts (dict "role" "api" "serves" true "calls" true "dnsNames" (include "gameplane.pkiServiceNames" (dict "service" "gameplane-api" "namespace" .Release.Namespace "forwarded" (not .Values.web.enabled)) | fromJsonArray)) -}}
 {{- if .Values.web.enabled -}}
-{{- $parts = append $parts (dict "role" "web" "serves" true "calls" true "dnsNames" (include "gameplane.pkiServiceNames" (dict "service" "gameplane-web" "namespace" .Release.Namespace) | fromJsonArray)) -}}
+{{- $parts = append $parts (dict "role" "web" "serves" true "calls" true "dnsNames" (include "gameplane.pkiServiceNames" (dict "service" "gameplane-web" "namespace" .Release.Namespace "forwarded" true) | fromJsonArray)) -}}
 {{- end -}}
 {{- end -}}
 {{- if eq (include "gameplane.operatorEnabled" .) "true" -}}

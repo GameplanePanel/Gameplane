@@ -55,7 +55,7 @@ func progress(format string, args ...any) {
 func parseFlags(args []string) (config, error) {
 	var c config
 	fs := flag.NewFlagSet("db-soak", flag.ContinueOnError)
-	fs.StringVar(&c.api, "api", "", "base URL of the panel's API inside the cluster, for example http://gameplane-api.gameplane-soak.svc")
+	fs.StringVar(&c.api, "api", "", "base URL of the panel's API inside the cluster, for example https://gameplane-api.gameplane-soak.svc")
 	fs.IntVar(&c.metricsPort, "metrics-port", 9090, "metrics port of the API Pods")
 	fs.StringVar(&c.namespace, "namespace", "", "namespace of the panel and its database")
 	fs.StringVar(&c.cluster, "db-cluster", "gameplane-db", "name of the CloudNativePG Cluster")

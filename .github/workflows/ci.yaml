@@ -1578,7 +1578,7 @@ jobs:
           # address of its own Service, which the API uses while no endpoint is set.
           helm template gameplane-telemetry-receiver charts/gameplane-telemetry-receiver --namespace gameplane-system --values charts/gameplane-telemetry-receiver/ci/lint-values.yaml --set-string image.tag=dev > /tmp/telemetry-receiver-addon.yaml
           awk '/name: gameplane-addon-telemetry-receiver/,/^---$/' /tmp/telemetry-receiver-addon.yaml \
-            | grep -q 'ingestURL: "http://gameplane-telemetry-receiver.gameplane-system.svc:8080/ingest"'
+            | grep -q 'ingestURL: "https://gameplane-telemetry-receiver.gameplane-system.svc:8443/ingest"'
           # A custom endpoint is used as-is and is never marked bundled.
           helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.endpoint=https://telemetry.example.com/ingest \
@@ -2633,7 +2633,7 @@ jobs:
           GAMEPLANE_E2E_CLUSTER: ${{ env.CLUSTER }}
           VITE_I18N_FIXTURES: "1"
         run: |
-          cd web && npm run test:e2e:live
+          hack/with-panel.sh --context "kind-$GAMEPLANE_E2E_CLUSTER" npm --prefix web run test:e2e:live
       - name: dump cluster state on failure (e2e-web-live)
         if: failure()
         uses: ./.github/actions/dump-cluster-state

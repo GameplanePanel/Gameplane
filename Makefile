@@ -243,7 +243,8 @@ test-web-e2e-mock: ## Playwright tests against vite + MSW mocks (no cluster)
 
 .PHONY: test-web-e2e-live
 test-web-e2e-live: ## Playwright tests against the live e2e cluster (requires e2e-up + Go e2e)
-	cd web && npm ci && npx playwright install --with-deps chromium && npm run test:e2e:live
+	cd web && npm ci && npx playwright install --with-deps chromium
+	hack/with-panel.sh --context "kind-$${GAMEPLANE_E2E_CLUSTER:-gameplane-e2e}" npm --prefix web run test:e2e:live
 
 .PHONY: screenshots
 screenshots: ## Capture dashboard screenshots via Playwright mock mode (CI or maintainers; agents do not run it locally, OD-15)
@@ -543,8 +544,8 @@ modules-push: ## Push every modules/<name> as an OCI bundle to MODULE_REGISTRY
 # -------- web dev --------
 .PHONY: web-dev
 web-dev: ## Run web dashboard against in-cluster API
-	@hack/need.sh npm
-	cd web && npm run dev
+	@hack/need.sh npm kubectl
+	hack/with-panel.sh --forward 8443 npm --prefix web run dev
 
 # -------- tidy --------
 .PHONY: tidy

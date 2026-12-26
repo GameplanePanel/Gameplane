@@ -23,13 +23,15 @@ def check_objects(chart):
     ]
     # The API sends events only to this address, and only while the record is there.
     assert one(objects, "ConfigMap", "gameplane-addon-audit-syslog-bridge")["data"] == {
-        "version": "0.6.4", "schema": "1", "webhookURL": f"http://{NAME}.gameplane-system.svc:8514/"}
+        "version": "0.6.4", "schema": "1", "webhookURL": f"https://{NAME}.gameplane-system.svc:8515/"}
     env = {item["name"]: item for item in bridge(objects)["env"]}
     assert env["SYSLOG_ADDR"]["value"] == "logs.example:514"
     assert env["AUTH_HEADER"]["valueFrom"]["secretKeyRef"] == {"name": "audit-token", "key": "header"}
     policy = one(objects, "NetworkPolicy", NAME)["spec"]
-    assert policy["ingress"] == [{"from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "gameplane-api"}}}],
-                                  "ports": [{"protocol": "TCP", "port": 8514}]}]
+    assert policy["ingress"][0] == {"from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "gameplane-api"}}}],
+                                    "ports": [{"protocol": "TCP", "port": 8515}]}
+    # Besides the API only the node gets in, and only to the health check.
+    assert [rule["ports"] for rule in policy["ingress"][1:]] == [[{"protocol": "TCP", "port": 8081}]], policy["ingress"]
     assert not [obj for obj in render(chart, networkPolicies=False) if obj["kind"] == "NetworkPolicy"]
     # A standalone panel forwards its audit events too.
     render(chart, standalone=True, operatorEnabled=False)

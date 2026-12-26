@@ -108,8 +108,10 @@ spec:
               [ "$(git rev-parse HEAD)" = "$GAMEPLANE_REF" ] || { echo "the checkout is not commit $GAMEPLANE_REF" >&2; exit 2; }
               cd test/e2e
               go build -o /tmp/db-soak ./cmd/db-soak
+              # The panel's certificate comes from the install's own authority.
+              export SSL_CERT_FILE=/ca/ca.crt
               # The panel must run the image CI published for this commit.
-              exec /tmp/db-soak --api=http://gameplane-api.gameplane-soak.svc --namespace=gameplane-soak \
+              exec /tmp/db-soak --api=https://gameplane-api.gameplane-soak.svc --namespace=gameplane-soak \
                 --tool-commit="$GAMEPLANE_REF" \
                 --panel-image="ghcr.io/gameplanepanel/gameplane/api:sha-$(git rev-parse --short=7 HEAD)"
           resources:
@@ -118,3 +120,8 @@ spec:
               memory: 256Mi
             limits:
               memory: 3Gi
+          volumeMounts:
+            - { name: ca, mountPath: /ca, readOnly: true }
+      volumes:
+        - name: ca
+          configMap: { name: gameplane-ca-bundle }
