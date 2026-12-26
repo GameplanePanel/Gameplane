@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -122,20 +124,13 @@ type gameResources struct {
 // the server is running. Empty/unset means no Path A test (server is unchecked for
 // control channel availability).
 type pathAControl struct {
-	Mode   string // "rcon" | "stdin" | "" (no control channel)
-	Action string // action id to run
+	Mode           string // "rcon" | "stdin" | "console" | "" (no control channel)
+	Action         string // named action to run, or to verify is denied for a console-only probe
+	ConsoleCommand string // fixed, read-only RCON command for an administrator console probe
 
-	// ExpectRaw is required when Mode == "rcon": the substring the
-	// action's RCON reply (the `raw` field on POST /actions/run's
-	// response — see agent/internal/actions/actions.go's runResp, which
-	// api/internal/ws/actions.go's actionRunResp mirrors) must contain to
-	// prove the command actually ran on the game server. Most chat/
-	// broadcast RCON commands (e.g. Minecraft's "say") return an EMPTY
-	// RCON reply — the message only shows up in game chat/logs, never in
-	// the reply itself — so asserting a broadcast action's reply would be
-	// vacuous. Pick a declared action whose reply carries real text
-	// instead (verified against the game's actual output at the call
-	// site, not assumed).
+	// Require a known marker from the filtered action response in rcon
+	// mode or the privileged WebSocket reply in console mode. An empty
+	// response cannot prove the command reached the game.
 	ExpectRaw string
 	// RCONDeadline bounds the wait for RCON to answer; zero means 30 seconds.
 	RCONDeadline time.Duration
@@ -213,7 +208,7 @@ func runGameBotTest(t *testing.T, s gameBotSpec) (string, string) {
 		t.Fatalf("test name suffix mismatch: %s ends with %q but asserts depth %s (expected suffix _%s)", testName, suffix, s.ExpectDepth.String(), expectedSuffix)
 	}
 
-	gsName, ns := createGameBotServer(t, envInstance, s)
+	gsName, ns, uid := createGameBotTarget(t, envInstance, s)
 
 	// Run the in-cluster probe (positive control).
 	result := envInstance.RunGameProbe(t, GameProbe{
@@ -276,7 +271,7 @@ func runGameBotTest(t *testing.T, s gameBotSpec) (string, string) {
 	// Path A: drive the server THROUGH Gameplane if a control channel is declared.
 	// This proves the API, agent, and control protocol integration work end-to-end.
 	if s.Control.Mode != "" {
-		runGameBotPathA(t, gsName, ns, s.Template, s.Control)
+		runGameBotPathA(t, gsName, ns, uid, s.Template, s.Control)
 	}
 	return gsName, ns
 }
@@ -285,6 +280,13 @@ func runGameBotTest(t *testing.T, s gameBotSpec) (string, string) {
 // in the games namespace, then waits for status.phase == Running. Both objects are
 // deleted when the test ends. It returns the GameServer name and its namespace.
 func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespace string) {
+	t.Helper()
+	gsName, namespace, _ = createGameBotTarget(t, env, s)
+	return gsName, namespace
+}
+
+// Capture the UID at creation, before the potentially long game protocol probe.
+func createGameBotTarget(t *testing.T, env *Env, s gameBotSpec) (gsName, namespace, uid string) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -363,7 +365,7 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 	if s.Actions != nil {
 		capabilities["actions"] = s.Actions
 	}
-	if s.Control.Action != "" {
+	if s.Control.Action != "" && s.Control.Mode != "console" {
 		spec["serverAccess"] = fixtureCommandDeclaration(s.Control.Action)
 	}
 	if s.Quiesce != nil {
@@ -385,14 +387,22 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 		"metadata":   map[string]any{"name": s.Template},
 		"spec":       spec,
 	}}
-	if _, err := env.Dyn.Resource(gameTemplateGVR).
-		Create(ctx, tmpl, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	createdTemplate, err := env.Dyn.Resource(gameTemplateGVR).Create(ctx, tmpl, metav1.CreateOptions{})
+	if err != nil && (s.Control.Mode == "console" || !apierrors.IsAlreadyExists(err)) {
 		t.Fatalf("create template: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = env.Dyn.Resource(gameTemplateGVR).
-			Delete(context.Background(), s.Template, metav1.DeleteOptions{})
-	})
+	// Existing fixtures belong to their original creator. Cleanup must
+	// never delete a replacement that reuses a fixture's name.
+	if err == nil {
+		original := createdTemplate.GetUID()
+		if original == "" {
+			t.Fatal("created template has no UID")
+		}
+		t.Cleanup(func() {
+			_ = env.Dyn.Resource(gameTemplateGVR).Delete(context.Background(), s.Template,
+				metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &original}})
+		})
+	}
 
 	// Create the GameServer, deriving its name from the template name.
 	gsName = s.Template + "-bot"
@@ -419,14 +429,21 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 		"metadata":   map[string]any{"name": gsName, "namespace": ns},
 		"spec":       serverSpec,
 	}}
-	if _, err := env.Dyn.Resource(gameServerGVR).Namespace(ns).
-		Create(ctx, gs, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	created, err := env.Dyn.Resource(gameServerGVR).Namespace(ns).Create(ctx, gs, metav1.CreateOptions{})
+	if err != nil && (s.Control.Mode == "console" || !apierrors.IsAlreadyExists(err)) {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = env.Dyn.Resource(gameServerGVR).Namespace(ns).
-			Delete(context.Background(), gsName, metav1.DeleteOptions{})
-	})
+	if err == nil {
+		original := created.GetUID()
+		if original == "" {
+			t.Fatal("created gameserver has no UID")
+		}
+		uid = string(original)
+		t.Cleanup(func() {
+			_ = env.Dyn.Resource(gameServerGVR).Namespace(ns).Delete(context.Background(), gsName,
+				metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &original}})
+		})
+	}
 	t.Cleanup(func() { logGameContainerOnFailure(t, gsName) })
 
 	// Wait for the server to reach Running phase.
@@ -435,13 +452,16 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 		if err != nil {
 			return false, fmt.Sprintf("get gs: %v", err)
 		}
+		if uid != "" && uid != string(obj.GetUID()) {
+			t.Fatalf("gameserver %s was replaced during startup", gsName)
+		}
 		phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
 		if phase == "Running" {
 			return true, ""
 		}
 		return false, "phase=" + phase
 	})
-	return gsName, ns
+	return gsName, ns, uid
 }
 
 // runGameBotPathA drives the SAME already-running server through Gameplane
@@ -451,8 +471,10 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 // immediately before this, already proved the game's own protocol port is
 // live.
 //
-// The two Mode values assert through a DIFFERENT surface each, because
-// the two shipped games declare different control planes:
+// The mode selects the command and the evidence available from its transport.
+//
+//   - "console" (ARK and Conan): verify the named action is unavailable,
+//     then check the raw roster reply on an authenticated admin WebSocket.
 //
 //   - "rcon" (Minecraft): the action runs over RCON, proxied through the
 //     agent sidecar (api/internal/ws/dialer.go's httpProxy). The RCON
@@ -493,7 +515,7 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 // comment) — so declaring logPath was never going to fix it. Asserting
 // through each game's own declared control surface instead removes the
 // log-tail dependency entirely, for both games.
-func runGameBotPathA(t *testing.T, gsName, ns, templateName string, ctrl pathAControl) {
+func runGameBotPathA(t *testing.T, gsName, ns, uid, templateName string, ctrl pathAControl) {
 	t.Helper()
 
 	// Log in once; reuse the same client for all Path A calls to stay
@@ -502,6 +524,10 @@ func runGameBotPathA(t *testing.T, gsName, ns, templateName string, ctrl pathACo
 	cli := envInstance.APIClient(t, adminUsername, adminPassword)
 	defer cli.Close()
 
+	if ctrl.Mode == "console" {
+		runAdminRosterProbe(t, cli, gsName, ns, uid, ctrl)
+		return
+	}
 	approveFixtureCommand(t, cli, "local", ns, gsName, templateName)
 	switch ctrl.Mode {
 	case "rcon":
@@ -511,6 +537,57 @@ func runGameBotPathA(t *testing.T, gsName, ns, templateName string, ctrl pathACo
 	default:
 		t.Fatalf("pathAControl for %s: unknown Mode %q", gsName, ctrl.Mode)
 	}
+}
+
+// The raw roster can contain identifiers. Only the authenticated console may
+// receive it, and no reply body should reach diagnostics.
+func runAdminRosterProbe(t *testing.T, cli *APIClient, gsName, ns, uid string, ctrl pathAControl) {
+	t.Helper()
+	if uid == "" || ns == "" || ctrl.Action == "" || ctrl.ConsoleCommand == "" || ctrl.ExpectRaw == "" {
+		t.Fatal("missing console target or roster probe")
+	}
+	requireAgentReady(t, ns, gsName)
+	selected := *cli
+	selected.serverUID = uid
+	path := "/servers/" + url.PathEscape(gsName)
+	query := url.Values{"cluster": {"local"}, "namespace": {ns}}
+	resp, body, err := selected.DoContext(t.Context(), http.MethodPost, path+"/actions/run?"+query.Encode(), map[string]string{"id": ctrl.Action})
+	if err != nil {
+		t.Fatalf("check unapproved roster action: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || string(body) != "command unavailable\n" {
+		t.Fatalf("expected a masked denial of the unapproved roster action, got HTTP %d", resp.StatusCode)
+	}
+
+	query.Set("expectedUID", uid)
+	endpoint := "ws" + strings.TrimPrefix(cli.BaseURL, "http") + "/ws" + path + "/console?" + query.Encode()
+	// The pod may become Ready before the agent Service is routable.
+	// Retry only the upstream connection failure, never a command result.
+	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		conn, response, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: cli.HTTP})
+		if response != nil && response.Body != nil {
+			defer response.Body.Close()
+		}
+		if err != nil {
+			t.Fatalf("administrator console upgrade: %v", err)
+		}
+		defer conn.CloseNow()
+		var reply struct{ Kind, Body string }
+		err = wsjson.Write(ctx, conn, map[string]string{"kind": "cmd", "body": ctrl.ConsoleCommand})
+		if err == nil {
+			err = wsjson.Read(ctx, conn, &reply)
+		}
+		if websocket.CloseStatus(err) == websocket.StatusBadGateway {
+			return false, "agent Service is unavailable"
+		}
+		if err != nil || reply.Kind != "out" || !strings.Contains(reply.Body, ctrl.ExpectRaw) {
+			t.Fatalf("%s: administrator console did not return the expected roster marker", gsName)
+		}
+		return true, ""
+	})
 }
 
 func fixtureCommandDeclaration(action string) map[string]any {
