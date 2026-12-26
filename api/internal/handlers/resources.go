@@ -678,6 +678,7 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 				return
 			}
 			options := metav1.DeleteOptions{}
+			var prior access.Binding
 			if gvr == kube.GVRs["schedules"] || gvr == kube.GVRs["backups"] {
 				selected, version, ok := recoverySelection(req, gvr == kube.GVRs["backups"])
 				if !ok {
@@ -690,7 +691,7 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 				}
 			}
 			if gvr == kube.GVRs["servers"] {
-				prior, ok := resourceServer(req, reg, k, ns, name)
+				prior, ok = resourceServer(req, reg, k, ns, name)
 				rt := access.RuntimeFrom(req.Context())
 				if !ok || !prior.Snapshot.OwnerAuthority(prior.Server.Gates(req.Context())) ||
 					store != nil && store != rt.Store {
@@ -718,7 +719,17 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 				}
 				options.Preconditions = objectDeletePreconditions(child)
 			}
-			err = k.Dynamic.Resource(gvr).Namespace(ns).Delete(req.Context(), name, options)
+			objects := k.Dynamic.Resource(gvr).Namespace(ns)
+			err = objects.Delete(req.Context(), name, options)
+			// Retry a proven heartbeat conflict once, with fresh UID and
+			// resourceVersion preconditions. Cleanup still runs only on success.
+			if deleted != nil && apierrors.IsConflict(err) {
+				if fresh, retry := serverAfterDeleteConflict(req, reg, k, prior, deleted); retry {
+					deleted = fresh
+					options.Preconditions = objectDeletePreconditions(fresh)
+					err = objects.Delete(req.Context(), name, options)
+				}
+			}
 		}
 		if err != nil {
 			httperr.Write(w, req, err)
