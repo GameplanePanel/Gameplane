@@ -99,6 +99,7 @@ kubectl -n gameplane-system create secret generic gameplane-db-s3 \
   --from-literal=AWS_ACCESS_KEY_ID='the access key' \
   --from-literal=AWS_SECRET_ACCESS_KEY='the secret key'
 helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane -n gameplane-system \
+  --version "${VERSION:?set the installed chart version}" \
   --reuse-values --set api.db.bundled.backup.s3.existingSecret=gameplane-db-s3
 ```
 

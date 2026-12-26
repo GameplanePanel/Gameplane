@@ -21,7 +21,7 @@ Every Gameplane-shipped game module is listed here with its join-protocol covera
 | `enshrouded` | Enshrouded | blocked-doc | QUERY | TestGameServer_EnshroudedBot_Query | bot-heavy | — | Undocumented proprietary protocol; wire format and handshake feasibility unknown | documentation |
 | `v-rising` | V Rising | blocked-doc | QUERY | TestGameServer_VRisingBot_Query | bot-heavy | — | Undocumented proprietary UDP protocol; transport layer unidentified | documentation |
 | `nuclear-option` | Nuclear Option | blocked-doc | QUERY | TestGameServer_NuclearOptionBot_Query | bot-heavy | — | UDP 7777 not bound; joins route through Steam game-server networking and the join handshake requires a real-client packet capture | documentation |
-| `fivem` | FiveM | blocked-doc | QUERY | TestGameServer_FiveMBot_Query | bot-heavy | — | CitizenFX join protocol undocumented; dynamic.json query reachable but ENet connection format requires packet capture | documentation |
+| `fivem` | FiveM | blocked-doc | QUERY | TestGameServer_FiveMBot_Query | bot-heavy | — | Join test cannot run: the server refuses to start without a Cfx.re licence key. CitizenFX join protocol is also undocumented (packet capture needed) | documentation |
 | `team-fortress-2` | Team Fortress 2 | covered-deferred | JOINED | TestGameServer_TeamFortress2Bot_Joined | bot-heavy | 2026-12-25 | — | — |
 | `farming-simulator-25` | Farming Simulator 25 | blocked-doc | QUERY | TestGameServer_FarmingSimulator25Bot_Query | bot-heavy | — | Undocumented proprietary UDP protocol; GIANTS web API health reachable but game join handshake unknown | documentation |
 | `euro-truck-simulator-2` | Euro Truck Simulator 2 | blocked-doc | QUERY | TestGameServer_EuroTruckSimulator2Bot_Query | bot-heavy | — | Undocumented Prism3D multiplayer protocol; Steam A2S query verified but convoy join handshake requires packet capture | documentation |
@@ -75,7 +75,7 @@ These modules lack a join-protocol client. The reason is documented as temporary
 - **dont-starve-together**: Klei reliable-UDP frame format and handshake are not documented. Server credentials are required at join but the authentication flow is undocumented.
 - **enshrouded**: Undocumented proprietary protocol. Wire format and handshake feasibility are completely unknown; no public reverse-engineering exists.
 - **v-rising**: Undocumented proprietary UDP protocol. Transport layer is unidentified despite community modding ecosystem. Packet capture and reverse-engineering required.
-- **fivem**: CitizenFX join protocol undocumented. dynamic.json query is reachable but ENet connection format requires packet capture and analysis.
+- **fivem**: The join test cannot run, because the server refuses to start without a Cfx.re licence key. The CitizenFX join protocol is also undocumented; the ENet connection format requires packet capture and analysis.
 - **farming-simulator-25**: Undocumented proprietary UDP protocol. GIANTS web API health is reachable but game join handshake requires packet capture.
 - **euro-truck-simulator-2**: Undocumented Prism3D multiplayer protocol. Steam A2S query verified but convoy join handshake requires packet capture.
 - **mount-and-blade-2-bannerlord**: Undocumented TaleWorlds UDP protocol. Steam A2S query verified but custom server authentication token format is undocumented.

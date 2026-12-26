@@ -13,8 +13,8 @@ only to you and the maintainers.
 This repository takes reports for every part of the project, including the
 components that live in their own repositories under
 [GameplanePanel](https://github.com/GameplanePanel): the game modules, the
-website, `mcp`, `tunnel`, `audit-syslog-bridge`, `capture-sidecar`, `sftp` and
-the themes.
+website, `mcp`, `tunnel`, `audit-syslog-bridge`, `capture-sidecar`, `sftp`, `dns`
+and the themes.
 
 A useful report includes:
 

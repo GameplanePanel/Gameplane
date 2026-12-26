@@ -1,8 +1,8 @@
 # Source Engine Connectionless Protocol
 
-**Status:** pre-v1 (implemented, not yet CI-verified)  
-**Module / package:** `test/e2e/internal/protocol/source`  
-**Dependencies:** stdlib only (Go 1.25+)
+**Status:** pre-v1 (`Join` checked against real servers; `Connect` unverified)  
+**Module / package:** `test/e2e/internal/protocol/sourceproto`  
+**Dependencies:** stdlib only (Go 1.27+)
 
 ## Joining a Source 1 server
 
@@ -12,7 +12,7 @@ test binaries. The server must run with `sv_lan 1`, which skips the Steam ticket
 differences between the games: the login layout, one extra header byte and the message numbers. The layout was learned
 from the MIT-licensed [leysourceengineclient](https://github.com/Leystryku/leysourceengineclient).
 
-The rest of this file describes the older `Challenge` and `Connect` functions, which the `cs2` and `squad` probes use.
+The rest of this file describes the older `Challenge` and `Connect` functions, which the `cs2` probe uses (`squad` uses only `Challenge`).
 
 ## Purpose
 
@@ -28,8 +28,8 @@ This package's `Connect` path exists to **elicit and log a real server's respons
 ## Responsibilities
 
 1. Perform `A2S_GETCHALLENGE` to obtain a server challenge number.
-2. Send `C2S_CONNECT` with the challenge, protocol version (17 for Source 1, 18+ for Source 2), player name, and LAN-mode auth settings.
-3. Interpret the server's response as acceptance (0x03), rejection with a message (0x63 + reason string), or inconclusive (other packet types).
+2. Send `C2S_CONNECT` with the challenge, protocol version (18 in both constants), player name, and LAN-mode auth settings.
+3. Interpret the server's response as acceptance (0x03), rejection with a message (0x63 or 0x39 + reason string), or inconclusive (other packet types).
 4. Measure join depth: JOINED if the server accepts the connect, PARTIAL if the server rejects with a specific message (e.g., Steam ticket gate), or QUERY if only the challenge query works.
 5. Return raw response bytes on every outcome — accepted, rejected, or error — for diagnosis.
 
@@ -43,9 +43,13 @@ This package's `Connect` path exists to **elicit and log a real server's respons
 ## Directory & package layout
 
 ```
-test/e2e/internal/protocol/source/
+test/e2e/internal/protocol/sourceproto/
 ├── source.go          # Challenge() and Connect() functions
-├── source_test.go     # Unit tests
+├── join.go            # Join(), the client of Source 1 games
+├── bits.go            # bit-level reader and writer for Join
+├── probe.go           # JoinProbe wrapper for the probe binaries
+├── source_test.go     # Unit tests of Challenge and Connect
+├── join_test.go       # Unit tests of Join
 └── spec.md            # (this file)
 ```
 
@@ -113,8 +117,8 @@ The `Raw` field is always populated on success or on read error (including timeo
 
 ### Constants
 
-- **`ProtocolSource1`** = 17 (protocol version for Garry's Mod, Half-Life 2, GoldSrc)
-- **`ProtocolSource2`** = 18 (protocol version for CS2, modern Source 2)
+- **`ProtocolSource1`** = 18 (protocol version for Garry's Mod, Half-Life 2, GoldSrc; a hypothesis, not measured)
+- **`ProtocolSource2`** = 18 (protocol version for CS2, modern Source 2; unconfirmed)
 
 ## Measured evidence
 
@@ -160,16 +164,7 @@ ff ff ff ff                       connectionless header (0xFFFFFFFF)
   - Valve Developer Community: Server Queries protocol documentation lists protocol versions by engine generation.
   - Empirical evidence: ceifa/garrysmod:debian (current image, auto-updated) rejects protocol 17 explicitly.
 
-**Next expectation:** The next CI run will attempt protocol 18. Possible outcomes:
-1. **Server accepts (JOINED):** protocol 18 is correct; we have successfully joined.
-2. **Server rejects with different reason (PARTIAL):** protocol 18 is accepted, but another gate (e.g., Steam auth, server full) blocks join.
-3. **Server rejects with "version mismatch" again (PARTIAL):** protocol 18 is also too old/new; the server will tell us which number to try next.
-
-**Confidence:** Medium. Protocol 18 is the documented standard for Source 2013; the server's explicit rejection of 17 strongly suggests 18 is correct, but without definitive documentation for this specific image version, we accept the risk of needing a third iteration.
-
-**What remains unverified:**
-
-The request packet layout (challenge, protocol version, auth protocol, player name, cvars) is still unverified. The server rejected before validating those fields in Round 1; we know the header and the request type ('k') were parsed correctly, but the exact field offsets and encoding remain untested against a real server. This will be verified once the version gate is passed.
+**Later result:** two version values were both rejected in the same way, so the field offset or structure of the `connect` packet is wrong (see `source.go`). A packet capture is needed. Source 1 games are joined with `Join` instead.
 
 ## Key invariants
 
@@ -177,11 +172,11 @@ The request packet layout (challenge, protocol version, auth protocol, player na
 
 2. **C2S_CONNECT server parsing is CONFIRMED.** A real Garry's Mod server parsed our connect request and replied with a structured rejection (PR #197, 2026-07-24). The request packet layout is still unverified (server rejected before validating fields beyond the header and type byte).
 
-3. **Protocol version mismatch is the measured blocker.** The server's rejection ("GameUI_ServerRejectOldVersion") identified the protocol version as incorrect. The next step is to correct ProtocolSource1 and re-measure.
+3. **Protocol version mismatch is the measured blocker.** The server's rejection ("GameUI_ServerRejectOldVersion") identified the protocol version as incorrect. Changing the constant alone did not fix it (see Measured evidence).
 
 4. **UDP is connectionless and lossy.** A single lost request or response causes a timeout. There is no automatic retry; the caller supplies the deadline context.
 
-5. **Source 1 and Source 2 diverge.** GoldSrc, Half-Life 2 (Source 1), and CS2 (Source 2) use different engines with different historical formats. Protocol version 17 (Source 1) and 18+ (Source 2) are exchanged in C2S_CONNECT; a mismatch causes immediate rejection. Packet layout may differ between versions; this implementation provides generic functions and delegates game-specific details to callers.
+5. **Source 1 and Source 2 diverge.** GoldSrc, Half-Life 2 (Source 1), and CS2 (Source 2) use different engines with different historical formats. A protocol version is exchanged in C2S_CONNECT; a mismatch causes immediate rejection. Packet layout may differ between versions; this implementation provides generic functions and delegates game-specific details to callers.
 
 6. **Wire format is little-endian (LE).** All multi-byte integers in the Source protocol are encoded little-endian (`0xFFFFFFFF` header, challenge uint32, protocol version uint32).
 
@@ -192,7 +187,7 @@ The request packet layout (challenge, protocol version, auth protocol, player na
 ## Dependencies
 
 **Internal:** None.  
-**External:** stdlib only (`context`, `encoding/binary`, `errors`, `fmt`, `io`, `net`, `time`). Go 1.25+.
+**External:** stdlib only (`context`, `encoding/binary`, `errors`, `fmt`, `io`, `net`, `time`). Go 1.27+.
 
 ## Security considerations
 
@@ -213,6 +208,7 @@ The request packet layout (challenge, protocol version, auth protocol, player na
 - **Connect error handling** (`TestConnect_TruncatedResponse`, `TestConnect_GarbageResponse`) — truncated/garbage responses, no panic.
 - **Payload integrity** (`TestConnect_PayloadIntegrity`) — verify challenge, protocol version, and player name are correctly encoded in outgoing packet.
 - **Protocol version handling** (`TestConnect_ProtocolVersions`) — both protocol 17 and 18 supported.
+- **Measured rejection** (`TestConnect_MeasuredVersionRejection_0x39`): the 0x39 reply from a real server.
 - **Non-loopback peers** (`TestChallenge_NonLoopbackServer`, `TestConnect_NonLoopbackServer`) — verify client works against non-loopback peers on the same host. **Do NOT catch a loopback-only bind regression** (all local addresses are reachable from a loopback-bound socket; the real bug required an off-host, routed destination like a Kubernetes ClusterIP).
 
 All tests use a fake UDP server and run in parallel with 2-second deadlines.
@@ -220,18 +216,6 @@ All tests use a fake UDP server and run in parallel with 2-second deadlines.
 **Self-confirming tests:** Tests that use this package's own wire encoder to produce server responses and then verify with its own decoder (e.g., `TestConnect_Accepted`, `TestConnect_RejectedWithMessage`, `TestConnect_PayloadIntegrity`) prove internal consistency, not correctness against real servers. These were converted to use explicit literal byte slices annotated field-by-field to verify the actual wire format being sent and received.
 
 **Regression guard (loopback-bind class of defects):** This package's unit tests cannot catch a loopback-only bind bug because all addresses on the same host are locally reachable; the bug requires an off-host routed destination (Kubernetes Service ClusterIP). This defect class is guarded by the e2e tier: the e2e game bot CI job dials a real Service ClusterIP and did catch this bug once in production before the fix.
-
-## Next steps (CI verification)
-
-1. **Run Garry's Mod probe against a LAN-mode server:**
-   - If `sv_lan 1` server accepts the probe's C2S_CONNECT without a Steam ticket, depth is JOINED.
-   - If the server rejects with a Steam-auth-related message, depth is PARTIAL and the LAN-mode assumption must be reconsidered (or the server is misconfigured).
-
-2. **Run CS2 probe against a LAN-mode server:**
-   - Same as Garry's Mod; protocol version 18 is used instead of 17.
-   - If CS2's response format differs from Source 1, add a CS2-specific wrapper or update the packet layout documentation.
-
-3. **Record the measured depth** in the game-specific probe specs (`internal/garrys-mod/spec.md` and `internal/cs2/spec.md`).
 
 ## References
 

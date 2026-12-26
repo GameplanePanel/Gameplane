@@ -26,7 +26,8 @@ All popovers stage selections until Apply. Clear resets the draft, Apply commits
 
 The interface uses the existing Gameplane/HeroUI components and theme tokens.
 `design.fig` is the canonical design source; the
-[design manifest](../assets/design-export/MANIFEST.md) records node IDs and export scope.
+[design manifest](../assets/design-export/MANIFEST.md) describes the export; its
+`screens.json` records node IDs.
 
 ## Data and authorization contract
 

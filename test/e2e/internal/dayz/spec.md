@@ -64,7 +64,7 @@ Request:  0xFFFFFFFF 0x54 (type T for info) [optional: 4-byte challenge]
 Response: 0xFFFFFFFF 0x49 (type I) followed by server metadata
 ```
 
-**Implementation:** `test/e2e/internal/protocol/a2sproto.QueryInfo()` — proven correct against real servers (used by garrys-mod and cs2).
+**Implementation:** `test/e2e/internal/protocol/a2sproto.QueryInfo()` (also used by cs2 and other games).
 
 **Measured outcome on DayZ:** Server responds with server name, map, player count, max players. Example log line:
 
@@ -108,19 +108,19 @@ game-port-diagnostic: server responded with N bytes, hex=...
 ## Dependencies
 
 **Internal:**
-- `test/e2e/internal/probe` — retry harness, Depth type, ParseFlags()
+- `test/e2e/internal/protocol/joindepth` — depth and verdict types
 - `test/e2e/internal/protocol/a2sproto` — A2S query client (stdlib only)
 
 **External:**
-- Stdlib: `context`, `encoding/hex`, `fmt`, `log`, `net`, `time`
-- Go 1.25+
+- Stdlib: `context`, `encoding/hex`, `flag`, `fmt`, `log`, `net`, `os`, `time`
+- Go 1.27+
 
 **No external modules.** The probe binary links against stdlib and test/e2e/internal packages only.
 
 ## Security considerations
 
 1. **The probe runs unprivileged** with read-only filesystem, drop all caps, and nonroot uid.
-2. **No credentials in argv.** The probe accepts `-addr`, `-deadline`, `-expect-depth` only; no passwords or tokens.
+2. **No credentials in argv.** The probe accepts `-addr`, `-deadline`, `-expect-depth`, `-expect-fail` only; no passwords or tokens.
 3. **Query protocol is read-only.** A2S queries are connectionless and non-stateful; the server state is never modified.
 4. **Runs from outside the games namespace.** The probe runs in `default` (unrestricted egress), matching how real players reach the game.
 
@@ -145,7 +145,7 @@ GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all m
 ```
 
 **Test behavior:**
-- Boots a real DayZ server from the shipped module template.
+- Boots a real DayZ server from a GameTemplate written in the test.
 - Waits up to 30 minutes for the server to reach Running (world generation is slow).
 - Runs `test/e2e/internal/dayz/app.go` as a Job inside the cluster.
 - Expects QUERY depth (A2S succeeds).
@@ -161,7 +161,7 @@ GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all m
 **Evidence:**
 - The module template exports port 27015 (STEAM_QUERY_PORT).
 - ServerZ (the backing image) listens on this port and responds to A2S queries.
-- This is the same A2S implementation proven on garrys-mod and cs2.
+- This is the same A2S implementation cs2 uses.
 
 **Log evidence (expected):**
 

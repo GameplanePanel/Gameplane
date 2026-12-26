@@ -63,7 +63,7 @@ yourself, as described in [Argo CD and offline renders](#argo-cd-and-offline-ren
 Check that the pod is running:
 
 ```sh
-kubectl -n gameplane get deploy gameplane-sftp
+kubectl -n gameplane-system get deploy gameplane-sftp
 ```
 
 With `sftp.enabled` false (the default), the chart creates none of the SFTP
@@ -416,7 +416,7 @@ check that the server's file-only pod (`<server>-files`, label
 confirm the session with the API for 2 minutes, or the server pod could not be
 reached. The SFTP pod's logs show which.
 
-Logs: `kubectl -n gameplane logs deploy/gameplane-sftp`. Audit entries for SFTP
+Logs: `kubectl -n gameplane-system logs deploy/gameplane-sftp`. Audit entries for SFTP
 file changes show `source: sftp` in the audit log.
 
 ## Related

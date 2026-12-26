@@ -46,6 +46,8 @@ Provision the release namespace, CA and client Secret before syncing. Keep owner
 
 If you turn on `sftp.enabled`, also create the SFTP host key and service token Secrets yourself and set `sftp.hostKeySecret` and `sftp.serviceTokenSecret`. Otherwise every render generates new ones, and SFTP logins stop working after a sync. [SFTP with Argo CD and offline renders](sftp.md#argo-cd-and-offline-renders) has the commands.
 
+The [DNS record managers](dns.md) cannot run under this profile: the chart refuses `dns.enabled` with `argoCD.enabled`, because every offline render would generate new DNS certificates.
+
 Carry the installation's `nativeRBAC` settings, additional game namespaces, and credentials namespace into the workload Application. For a single-cluster panel where GitOps owns catalogs, configure the reduced Kubernetes permissions described in the [native RBAC guide](native-rbac.md).
 
 Argo CD ordinarily passes the destination cluster’s API capabilities to Helm. Verify that both `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` and `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding` are served and that admission is enabled. For an offline comparison, set `registry` and `tag` to the values from the workload Application and pass the discovered capabilities and destination Kubernetes version. This example assumes both kinds on Kubernetes 1.34.

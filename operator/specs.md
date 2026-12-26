@@ -348,14 +348,14 @@ operator/
 ├── api/v1alpha1/
 │   CRD type definitions (gameserver_types.go, gametemplate_types.go, backup_types.go,
 │   backupschedule_types.go, restore_types.go, module_types.go, modulesource_types.go,
-│   cluster_types.go, networkcapture_types.go, backupexport_types.go) and generated deepcopy helpers (zz_generated.deepcopy.go).
+│   cluster_types.go, networkcapture_types.go, backupexport_types.go, dnszone_types.go, dnsrecordset_types.go) and generated deepcopy helpers (zz_generated.deepcopy.go).
 │   Edited manually; regenerate deepcopy + YAML after any type edit.
 │
 ├── config/
 │   ├── crd/              Generated CRD YAML (12 kinds). Do not hand-edit.
-│   ├── rbac/             Generated ServiceAccount, Role, RoleBinding, ClusterRole,
-│   │                     ClusterRoleBinding. Do not hand-edit.
-│   ├── manager/          Manager deployment, StatefulSet, and RBAC references.
+│   ├── rbac/             role.yaml is generated (do not hand-edit). The other files (ServiceAccount, bindings,
+│   │                     role_namespace.yaml, role_secrets.yaml) are hand-maintained.
+│   ├── manager/          Manager Deployment (kustomize).
 │   └── samples/          Sample GameServer, GameTemplate, Backup, etc. CRs for testing.
 │
 ├── internal/
@@ -384,6 +384,9 @@ operator/
 │   │   ├── semver.go                       Semantic versioning helpers
 │   │   ├── gameserver_condition_args.go    conditionArgs derivation and localized-reason arguments (GameServer status)
 │   │   ├── helpers.go                      Utility functions shared across reconcilers
+│   │   ├── backupexport_controller.go      BackupExport download workers
+│   │   ├── restore_recovery_point_cleanup.go Forgets expired pre-restore recovery points
+│   │   ├── lifecycle_operation.go          Shared lifecycle owner for backup, restore and wipe
 │   │   └── *_envtest_test.go               Co-located integration tests (envtest tier)
 │   │
 │   ├── agent/
@@ -400,10 +403,19 @@ operator/
 │   │   Secret-based registry credentials (`CredentialFromSecret`, auth.go) for `bundlefetch/oci`,
 │   │   which holds the OCI client.
 │   │
-│   └── verify/
-│       ModuleSource adapter over `bundlefetch/verify` (`Build`: reads spec.verify, the key Secret
-│       and the pull Secret); returns the Verifier interface; operator refuses unsigned bundles
-│       if spec.verify declared.
+│   ├── verify/
+│   │   ModuleSource adapter over `bundlefetch/verify` (`Build`: reads spec.verify, the key Secret
+│   │   and the pull Secret); returns the Verifier interface; operator refuses unsigned bundles
+│   │   if spec.verify declared.
+│   │
+│   └── secretscope/
+│       The namespaces whose Secrets the manager caches.
+│
+├── kubeconfig/
+│   Loads and checks remote-cluster kubeconfigs.
+│
+└── hack/condition-ids/
+    Generates the condition.* translation ids.
 ```
 
 ## Custom Resource Definitions
@@ -416,15 +428,15 @@ Twelve CRD kinds under `gameplane.local/v1alpha1` (`BackupExport` added by spec 
 |------|------|---------|
 | **GameTemplate** | `gametemplate_types.go` | Reusable blueprint for a game server (image, ports, probes, RCON protocol, mod loaders, etc.). Cluster-wide catalog; instances are created via GameServer references. Status tracks in-use count and the `LocalesValid` condition (module translations). |
 | **Module** | `module_types.go` | User request to pull and install a module (OCI bundle) from a ModuleSource. Creates a child GameTemplate on success; delete cascades to the template via owner reference. |
-| **ModuleSource** | `modulesource_types.go` | Registry of module bundles (OCI, git, HTTP, or local). Declares source location, refresh interval, optional credentials Secret, and optional cosign verification policy. Status lists available modules. |
-| **Cluster** | `cluster_types.go` | Metadata for a remote Kubernetes cluster (displayName, kubeconfig Secret ref). Cluster-scoped so multiple control planes can discover each other. Status tracks health (Unknown/Healthy/Unhealthy), lastCheckTime, conditions. |
+| **ModuleSource** | `modulesource_types.go` | Registry of module bundles (OCI, git, HTTP, local, or upload). Declares source location, refresh interval, optional credentials Secret, and optional cosign verification policy. Status lists available modules. |
+| **Cluster** | `cluster_types.go` | Metadata for a remote Kubernetes cluster (displayName, kubeconfig Secret ref, optional agent gateway). Cluster-scoped so multiple control planes can discover each other. Status tracks health (Unknown/Healthy/Unhealthy), lastCheckTime, conditions. |
 | **DNSZone** | `dnszone_types.go` | Cluster-scoped zone Gameplane may publish DNS records into. The DNS hub (`GameplanePanel/dns`) reconciles it; the API creates it for an administrator (spec 046). |
 
 ### Namespaced (7)
 
 | Kind | File | Purpose |
 |------|------|---------|
-| **GameServer** | `gameserver_types.go` | Instance of a game server (always a single StatefulSet replica; there is no replica-count field). References a GameTemplate for defaults via `spec.templateRef`, **immutable after creation** (a repointed template would leave the StatefulSet wedged instead of switching cleanly — delete and recreate the GameServer instead); Spec declares suspend flag, stop grace period, module customizations, backup trigger, **optional capture configuration**. Status tracks phase (Pending/Starting/Running/Stopping/Suspended/Failed — `derivePhase` never assigns `Stopped`, see the "Status phases" note under GameServerReconciler), pod readiness, agent heartbeat, **capture sidecar readiness and active capture**. |
+| **GameServer** | `gameserver_types.go` | Instance of a game server (always a single StatefulSet replica; there is no replica-count field). References a GameTemplate for defaults via `spec.templateRef`, **immutable after creation** (a repointed template would leave the StatefulSet wedged instead of switching cleanly — delete and recreate the GameServer instead); Spec declares suspend flag, stop grace period, module customizations, inline backup policy, **optional capture configuration**. Status tracks phase (Pending/Starting/Running/Stopping/Suspended/Failed — `derivePhase` never assigns `Stopped`, see the "Status phases" note under GameServerReconciler), pod readiness, agent heartbeat, **capture sidecar readiness and active capture**. |
 | **Backup** | `backup_types.go` | One-shot backup of a GameServer's data. Spec declares gameServer ref, optional quiesce preferences, strategy (restic or volume snapshot). Status tracks phase (Pending/Running/Succeeded/Failed), snapshot ID, restic output summary. |
 | **BackupSchedule** | `backupschedule_types.go` | Recurring backup schedule for a GameServer. Spec declares cron expression, retention rules (keep-daily, keep-weekly, keep-monthly, keep-yearly), optional suspend. Status reports next firing time, last fire time, retention condition. |
 | **Restore** | `restore_types.go` | One-shot restore of a Backup into a GameServer (typically a fresh copy). Spec refs the source Backup and target GameServer. `RestorePhase` declares Pending/Suspending/Running/Resuming/Succeeded/Failed, but the controller only ever assigns Pending/Suspending/Running/Succeeded/Failed — it clears the GameServer's suspend flag and sets Succeeded in the same pass, with no intermediate Resuming (`RestorePhaseResuming` is declared but never written; see F-260). Coordinates suspend → restic restore Job → resume. Spec 041 adds an upload source: `spec.upload` replaces `spec.backupRef` (exactly one of the two, CEL-enforced; the source cannot change after creation). Upload restores also use the phases `Receiving` and `AwaitingConfirmation`; backupRef restores never enter them. See "Restore from an uploaded archive" under RestoreReconciler. |
@@ -522,23 +534,24 @@ Primary reconcilers register with the manager in `cmd/main.go` and handle CRD li
   - **Load-balancer class (`spec.networking.loadBalancerClass`):** honored only when `expose` is `LoadBalancer`. Kubernetes accepts a Service's `spec.loadBalancerClass` only as the Service becomes a LoadBalancer and rejects any later change, including adding one to a LoadBalancer Service that has none, so `reconcileService` sets the class only on that transition (a new Service, or one changing type to LoadBalancer). Before that, `replaceServiceForClassChange` deletes a GameServer-controlled LoadBalancer Service whose class differs from the requested one, or which has none, with the checked UID as a delete precondition, and returns `errServiceReplaced`; while the old Service is terminating (its load-balancer finalizer can hold it) it returns the same without deleting again. `Reconcile` treats `errServiceReplaced` as a pending networking change, not a failure: the rest of the pass (replicas and the StatefulSet, so Stop works; status) still runs, and the pass requeues after `serviceReplaceRetry` until the next reconcile creates the Service with the new class. The replacement gets a new cluster IP and usually a new external address. An unset class never replaces a Service, so a class set by something else (an admission policy, an older operator) is kept, and a Service the GameServer doesn't control is never deleted. Validation matches Kubernetes' qualified-name rule (a prefix of at most 253 characters and a name part of at most 63, so at most 317 in all), so a rejected class can't delete a working Service and then fail to create its replacement. The dashboard's Networking settings don't edit the class but keep it through a save. Tests: `TestReplaceServiceForClassChange*` (`gameserver_lbclass_test.go`), `TestGameServer_LoadBalancerClass*` and `TestGameServer_StopWhileTheServiceIsReplaced` (envtest), `TestGameServer_LoadBalancerClassReplacesTheService` and `TestCRD_Validation_LoadBalancerClassNameLength` (E2E).
   - **Port pools (`gameserver_portpool.go`, spec 036):** `--port-pool=<pool>=<first>-<last>` defines a range of Service ports on one shared endpoint and `--port-pool-template=<template>=<pool>` makes a template's servers draw from it (Helm `operator.portPools`). Each server has an active record `gameplane.local/pool-ports` (`<pool>:<name>=<port>/<protocol>,...`, every advertised port of the effective revision, overrides included), which its main Service and relays publish, and a pending record `gameplane.local/pool-ports-pending` reserved for a rollout. Both are reservations, per (protocol, port), read from every other server, terminating ones included, never from their templates; so are the ports of every other server's main Service, which is labeled `gameplane.local/port-pool=<pool>` (`publishedPoolPorts`), so a record that moves frees its old ports only once the Service moves off them. Records match the demand by port name, not position. `reconcilePoolPorts` runs before the tunnel and the Service, under a reconciler mutex with an uncached list (`planPoolPorts`): it keeps an active record that publishes exactly the demand and no older server's record contests (the range isn't checked, so a shrunk pool keeps existing ports and reports `AllocatedOutsideRange`); refuses an override `servicePort` another server's record holds, whatever the ages; otherwise allocates one contiguous in-range block avoiding every other record and the server's own fixed ports, at the old first pooled port when it fits, else the lowest. Without a plan, an uncontested active record that still names the effective ports stays in effect and published (`ChangePending` or `ServicePortConflict`); otherwise it is removed, the main Service deleted before the tunnel steps and the status endpoints cleared, relay endpoints included (`PoolExhausted` or `ServicePortConflictUnpublished`). Two of a server's own fixed ports on one (protocol, port) are a conflict too; a template that advertises no ports is treated as outside its pool; a record repeating a name or a (protocol, port) is malformed and reads as none. The Service, with its selectors, is reconciled whenever a record is in effect, so sleep and wake keep working. These reasons and `RolloutPending`/`RolloutPortConflict` requeue in 30 seconds. `reconcileTemplateRevision` calls `reservePoolPortsForRollout` before admitting a rollout and again before switching the revision: a target the active record doesn't fit gets its plan written as the pending record first; without one the rollout isn't admitted and the server keeps its revision (the reason is held in `poolRolloutWaits` for the pass's status). After the switch the pending record becomes the active one; a pending record without a held rollout is dropped. No pool: both records and the condition removed. `svcPortsFromTemplate` publishes record > override > container port; the game-direct Service publishes container ports (the sentinel dials them); relays dial the main Service's ports (`relayBackingPorts`), and the Tailscale endpoint reports the same port. Tests: `gameserver_portpool_test.go`, E2E `TestGameServer_PortPoolAllocation` (kind pool `e2e-pool`, 31000-31005) and `TestGameServer_PortPoolServingAllocation` (`e2e-pool-serving`, 31010-31012).
   - Load-balancer address management: translate spec.networking.addressPool / .address preferences onto the Service based on the cluster's address-manager flavor (MetalLB, Cilium, or none), report assignment status via the AddressAssignment condition.
-  - **Network capture foundation** (**Phase 2 Foundational**): Pre-provision a `captures` emptyDir (1 GiB) unconditionally on every game pod's StatefulSet template (required because pod.spec.volumes is immutable on running pods; a rolling restart of all existing game pods is incurred once on upgrade). Extend the `<gs>-agent` Service with a second numeric ServicePort 9091 for the capture sidecar's control endpoint. RBAC markers grant `pods/ephemeralcontainers` access (get, list, watch, patch, update) and full CRUD on `networkcaptures` resources. The capture sidecar injection as an ephemeral container is implemented: `buildCaptureEphemeralContainer` (`gameserver_controller.go`) is the single source of truth for the container spec, injected eagerly by `GameServerReconciler.reconcileCapture` when `spec.capture.enabled` is set, with `NetworkCaptureReconciler.injectCaptureContainer` as an idempotent fallback for the case where its own cache is ahead of the GameServer reconciler's write.
+  - **Network capture foundation** (**Phase 2 Foundational**): Pre-provision a `captures` emptyDir (1 GiB) unconditionally on every game pod's StatefulSet template (required because pod.spec.volumes is immutable on running pods; a rolling restart of all existing game pods is incurred once on upgrade). Extend the `<gs>-agent` Service with a second numeric ServicePort 9091 for the capture sidecar's control endpoint. RBAC grants `pods/ephemeralcontainers` (get, patch, update) and full CRUD on `networkcaptures` in the managed namespaces, and get, list, watch cluster-wide. The capture sidecar injection as an ephemeral container is implemented: `buildCaptureEphemeralContainer` (`gameserver_controller.go`) is the single source of truth for the container spec, injected eagerly by `GameServerReconciler.reconcileCapture` when `spec.capture.enabled` is set, with `NetworkCaptureReconciler.injectCaptureContainer` as an idempotent fallback for the case where its own cache is ahead of the GameServer reconciler's write.
 - **Split concerns:**
   - `gameserver_config.go`: render config files, template variable substitution. The `config-init` container copies rendered config files onto the data volume on every pod start; when the template sets `security.fsGroup`, config-init makes each file and directory it copied group-writable so a non-root game sharing that fsGroup can update them.
   - `gameserver_modcreds.go`: mount mod credentials Secrets.
-  - `gameserver_rcon.go`: RCON port exposure, lifecycle sequences.
+  - `gameserver_rcon.go`: RCON Secrets, volume mounts and game env.
   - `gameserver_restart.go`: restart action, pod deletion.
   - `gameserver_wipe.go` / `gameserver_wipe_guard.go`: data wipe sequence. Request idempotency is token-based: the current request is acknowledged only after its Job succeeds and all live/terminating workers drain. A durable `gameplane.local/wipe-owner` guard is acquired with a resourceVersion-checked GameServer update that also sets suspend=true for pending wipes; workload creates and updates honor the live guard even after a direct start request. Before launching, the operator fences the owned StatefulSet, requires both desired and observed replica counts to be zero with observedGeneration current, and waits for game/target-mounting pods and writer Jobs to drain. Cancellation or token replacement foreground-deletes owned Jobs with UID preconditions and retains exclusion until Jobs and independently inventoried orphan/terminating worker pods disappear; a replacement then acquires the guard for its own token. That worker inventory is uncached on every pass. Workers from before Pods carried the server UID label can only be found by listing every Pod in the namespace: each operator process does that once per namespace, together with a list of its Jobs, and remembers which Jobs had such a Pod or have a Pod template without the label. A server whose wipe Job is among them lists every Pod on each pass until a list finds none; every other server lists only Pods labeled with its UID. A wipe Job whose Pod template lacks that label brings the full list back for its server at any time. A server whose UID changed while the operator still held its earlier result also gets one full list; one recreated after the operator saw the deletion uses the namespace result. Restore admission and lifecycle claims always use the full list. Success is recorded under the guard in `gameplane.local/wipe-succeeded` before foreground cleanup, so restart during drain cannot recreate the worker. Matching success clears the guard/proof, acknowledges the token, and resumes automatically in one checked update after Job and pod cleanup. Recovery of an already-acknowledged success keeps the current power intent while fencing remaining cleanup. Failure retains suspension, the guard, the DataWipe failure condition, and the Job/logs until canceled or replaced. Restore cannot acquire the volume while a wipe guard, pending request, or attributable live worker remains, even if the request annotation was removed. Active wipe and worker-drain waits poll at most every five seconds. A retained failed Job for the current guarded request drops this extra poll only after attributable workers drain; its guard, failure status and logs remain. Owned Job and GameServer watches, the ordinary status refresh and any graceful-stop deadline still apply. The Job runs as the game's user with the filesystem group the volume was last set up with (`appliedBackupRunAs`, `appliedBackupFSGroup`), so it can empty folders only the game may write on storage without fsGroup support; a game with no known user, or root, keeps 65532. It empties and verifies the existing PVC (never deleted/recreated), carries BackoffLimit 2 and no ActiveDeadlineSeconds, and labels both Job and worker pods with the server UID and request token.
   - `gameserver_version.go`: track/propagate game version. `resolveVersion` returns the catalog entry named by `spec.version` (or the default), or, when `spec.customVersion` is set, an entry resolved through the template's `spec.customVersion` rule by the shared `gameversion` module (spec 050): pattern, loader and image range checked, image from the covering range, env = the loader's env then `<versionEnv>=<version>` (applied where a catalog entry's env is), ID `<version>+<loader>`, `Custom` set. A rejected selection or a template without the rule fails the server like an unknown catalog id. A custom entry's mod volume is `cmods-<key>` and its PVC `<server>-cmods-<key>` (`key = gameversion.VolumeKey`), never sharing a name with a catalog `mods-<id>` volume; switching between catalog and custom entries keeps every mod PVC. Backup and recovery manifests record the resolved entry ID as `gameVersion`.
-  - `gameserver_node.go`: node affinity, pod anti-affinity.
+  - `gameserver_node.go`: the `gameplane.local/node` annotation and NodePort external IPs.
   - `gameserver_status.go`: phase computation from StatefulSet/Pod state + agent heartbeat, AddressAssignment condition.
-  - `gameserver_stop_attach.go`: pod exec attachment for graceful stop commands.
+  - `gameserver_stop_attach.go`: pod attach to the game's stdin for graceful stop commands.
   - `gameserver_extravolumes.go`: user-supplied additional volume mounts.
   - `gameserver_tunnel.go`: provision tunnel relay Deployment (frp, Tailscale, Playit providers), pass `frp.caCertificate` to the frp relay as `FRP_CA_CERTIFICATE` (absent when unset, so the relay does not check the server), mount only the active provider's credential key (items projection with Optional:true) to prevent exposure of stale keys during a direct spec provider switch.
 - **Capture configuration:**
   - **Spec fields (spec.capture):**
     - `Enabled bool`: Optional flag to enable/disable the capture sidecar injection on this GameServer. When false or omitted, no sidecar is injected and the server is unchanged. When true, the operator injects the capture sidecar as an ephemeral container into the running game pod, live and without restarting the game container.
-    - `RetentionSeconds *int32`: Optional per-GameServer retention override, in seconds. Clamped to the cluster maximum (via `--capture-max-retention-seconds` flag) at API tier; defaults to cluster default (via `--capture-default-retention-seconds` flag) when omitted. Applied to all captures on this server unless overridden at capture-creation time.
+    - `NodeDiagnostic bool`: Permits the separate node capture worker for this server. Required for capture on Restricted workloads; see "Restricted workloads and node capture".
+    - `RetentionSeconds *int32`: Optional per-GameServer retention override, in seconds. Used by the API as this server's default TTL when a capture request names none; when omitted, the cluster default applies. The API rejects a value above the cluster maximum.
   - **Status fields (status.capture):**
     - `Ready bool`: Whether the capture sidecar is currently running and listening on its :9091 port, able to accept new capture requests. True only when the ephemeral container has reached Running state and the sidecar has bound its listener; False before injection, during startup, if the container crashed, or if spec.capture.enabled is false.
     - `ActiveCapture *string`: Name of the NetworkCapture currently in Pending or Running phase for this GameServer, if any. Set by NetworkCaptureReconciler when transitioning a capture to Running; cleared when that capture transitions to a terminal phase (Completed, Failed, or Expired). Allows finding the in-progress capture without listing all NetworkCaptures in the namespace.
@@ -547,13 +560,12 @@ Primary reconcilers register with the manager in `cmd/main.go` and handle CRD li
   - **Implementation status — Built:**
     - `captures` emptyDir (1 GiB) pre-provisioned unconditionally on every game pod's StatefulSet template (persistent across pod restarts, immutable per house rule). Volume is mounted only on the capture ephemeral container when capture is enabled; never on the agent or game container.
     - `<gs>-agent` Service extended with second numeric port "capture" on 9091.
-    - RBAC markers on GameServerReconciler grant `pods/ephemeralcontainers` (get, list, watch, patch, update) and `networkcaptures` (full CRUD).
+    - The namespace Roles (chart, `config/rbac/role_namespace.yaml`) grant `pods/ephemeralcontainers` (get, patch, update) and `networkcaptures` (full CRUD) in the managed namespaces.
     - Sidecar injection as ephemeral container (conditional on spec.capture.enabled + cluster-wide `--capture-enabled` flag). Injection is live and restart-free.
     - Sidecar lifecycle reconciliation (NetworkCaptureReconciler manages Pending → Running → Completed/Failed → Expired state machine).
     - TTL-based auto-deletion (NetworkCapture transitions to Expired and is deleted once `status.completionTime + effective TTL` elapses, requeued at the exact remaining TTL rather than a blind poll; US4) — see "Retention / TTL-based expiry" under NetworkCaptureReconciler for the full mechanism, including the bounded best-effort cleanup budget that keeps a persistently unreachable sidecar from blocking the CR delete.
     - Edge cases and advanced scenarios: concurrency lock, pod-restart/eviction detection, sidecar-crash detection (US5) — see "Edge cases (Phase 7 / US5)" under NetworkCaptureReconciler.
-  - **Implementation status — Planned:**
-    - Dashboard UI for starting/stopping captures and browsing history (Phase 8).
+  - **Dashboard:** starting, stopping and browsing captures is in the web app (`web/src/components/CaptureWidget.tsx`, `web/src/routes/tabs/settings/NetworkCapture.tsx`).
 - **Status phases:** `GameServerPhase` declares Pending, Starting, Running, Suspended, Stopping, Stopped, Failed, but `derivePhase` (`gameserver_status.go`) only ever assigns Pending, Starting, Running, Suspended, Stopping, or Failed — `GameServerPhaseStopped` is declared on the type but never written (mirrors `RestorePhaseResuming` above; see F-260). A stopped/suspended server reads as phase Suspended, told apart from an idle sleep by the IdleAsleep condition and status.idle, not by phase.
 - **Address pool & assignment:**
   - **Inputs:** spec.networking.addressPool (pool name) and spec.networking.address (explicit IP).
@@ -765,7 +777,7 @@ until cancellation or replacement because it may have partially cleared data.
 - **Responsibility:** Index module sources and surface available modules into status.
 - **Key functions:**
   - Refresh on interval (spec.refreshInterval, default 1 hour, minimum 1 minute).
-  - Fetch module metadata (module.yaml) from source (OCI, git, HTTP, local dir).
+  - Fetch module metadata (module.yaml) from source (OCI, git, HTTP, local dir, upload).
   - A git source with no `spec.git.ref` (or an empty one) indexes `master` (CRD default and `newGit` fallback).
   - Report status.modules[] with name, version, digest, description.
   - Resolve `spec.oci.pullSecretRef` (dockerconfigjson), `spec.git.secretRef` or `spec.http.secretRef` in the module credential namespace. A Git or HTTP Secret must carry `gameplane.local/git-source-url` or `gameplane.local/http-source-url` respectively, matching the exact source URL. HTTP archive redirects proceed without credentials. Authenticated Git requires the final repository URL.
@@ -798,7 +810,7 @@ until cancellation or replacement because it may have partially cleared data.
   - Requeue on interval (2 minutes). Status-only updates never trigger another probe; spec changes and annotation nudges still reconcile immediately, including after a slow or failed health check.
 
 ### NetworkCaptureReconciler
-- **Status:** Implemented (Phase 2 Foundational + Phase 2 Implementation + Phase 7 US5 concurrency/failure detection + Phase 6 US4 retention/expiry); dashboard UI planned (Phase 8). Retention's file-cleanup call to the sidecar has both a real caller and a real callee end to end (sidecar `DELETE /captures/{id}` route + `CaptureClient.DeleteCaptureFile`) — see "Retention / TTL-based expiry" below, including the bounded best-effort cleanup budget that keeps a persistently unreachable sidecar from blocking the CR delete.
+- **Status:** Implemented (Phase 2 Foundational + Phase 2 Implementation + Phase 7 US5 concurrency/failure detection + Phase 6 US4 retention/expiry); the dashboard UI is built. Retention's file-cleanup call to the sidecar has both a real caller and a real callee end to end (sidecar `DELETE /captures/{id}` route + `CaptureClient.DeleteCaptureFile`) — see "Retention / TTL-based expiry" below, including the bounded best-effort cleanup budget that keeps a persistently unreachable sidecar from blocking the CR delete.
 - **Responsibility:** Manage NetworkCapture CRD lifecycle — transition Pending → Running → Completed/Failed → Expired, inject capture sidecar, call sidecar control endpoint, monitor progress, enforce retention.
 - **Key dependencies:**
   - `SidecarCaptureClient interface` — abstracted mTLS client to sidecar's `:9091` HTTP endpoints; injected for testability; production impl in `operator/internal/agent/sidecar_capture.go`. Four methods: `StartCapture`, `StopCapture`, `GetCaptureStatus`, `DeleteCaptureFile` (the last added for retention; see below).
@@ -825,11 +837,13 @@ until cancellation or replacement because it may have partially cleared data.
     - `captures` (emptyDir pre-provisioned by gameserver_controller.go) mounted at `/tmp/captures` (read-write)
     - `agent-tls` (Secret holding agent mTLS cert+key+CA) mounted at `/etc/tls` (read-only); certs passed via env vars below
   - **Environment:**
-    - `TLS_CERT_FILE=/etc/tls/tls.crt` — client cert for mTLS to agent
-    - `TLS_KEY_FILE=/etc/tls/tls.key` — private key for mTLS  
-    - `TLS_CA_FILE=/etc/tls/ca.crt` — CA bundle for verifying agent server cert
+    - `TLS_CERT_FILE=/etc/tls/tls.crt`: the sidecar's serving certificate
+    - `TLS_KEY_FILE=/etc/tls/tls.key`: its private key
+    - `TLS_CA_FILE=/etc/tls/ca.crt`: CA bundle for verifying the caller's client certificate
+    - `CAPTURE_VOLUME_BUDGET_BYTES`: 90% of the 1 GiB `captures` volume
+    - `GAMEPLANE_SERVER_UID`: the owning GameServer UID
   - **SecurityContext:**
-    - `RunAsNonRoot: true` — container runs as unprivileged user (no root)
+    - `RunAsNonRoot: true`, with `RunAsUser: 65532`; also `SeccompProfile: RuntimeDefault`
     - `AllowPrivilegeEscalation: true` — **CRITICAL:** Must be true for file capabilities (CAP_NET_RAW/CAP_NET_ADMIN via setcap on the capture binary) to work. Kernel only honors setcap'd capabilities on exec when no_new_privs is off; combined with Capabilities.Drop: ["ALL"]/Add: ["NET_RAW"] below, the container starts with zero effective capabilities but the setcap'd binary gains CAP_NET_RAW at exec time
     - `ReadOnlyRootFilesystem: true` — mounts /tmp/captures and /etc/tls as the only writable paths
     - `Capabilities: Drop: ["ALL"], Add: ["NET_RAW"]` — Drop ALL empties the process's effective capability set (no ambient capabilities are set either). Drop ALL alone would also empty the *bounding* set, which makes the kernel refuse to grant the setcap'd binary's file capability at execve (EPERM) — so NET_RAW is re-added to keep it in the bounding set. The grant itself still comes from the binary's file capability (setcap cap_net_raw+ep) at exec, never from this Add alone.
@@ -838,7 +852,6 @@ until cancellation or replacement because it may have partially cleared data.
 - **mTLS client reuse:** `operator/internal/agent/sidecar_capture.go`'s `CaptureClient` reuses the agent's existing mTLS http.Client (same CA cert/client cert/private key material) and addresses the sidecar via Service DNS: `https://<gs>-agent.<ns>.svc.cluster.local:9091`
 - **Not implemented (planned for later phases):**
   - Network-partition recovery (a capture that outlives a transient loss of connectivity to the sidecar, rather than being failed outright) — no US claims this; today any sidecar-unreachable error fails the capture
-  - Dashboard UI for starting/stopping captures and browsing history — Phase 8
 
 #### Retention / TTL-based expiry (Phase 6 / US4)
 
@@ -860,7 +873,7 @@ until cancellation or replacement because it may have partially cleared data.
   - `StartCapture(ctx, namespace, serverName, captureID, serverUID, captureUID string, filter *string, maxDurationSeconds, maxSizeBytes int64) error` — POST `/captures/{id}/start` on sidecar
   - `StopCapture(ctx, namespace, serverName, captureID, serverUID, captureUID string) error` — POST `/captures/{id}/stop` on sidecar
   - `GetCaptureStatus(ctx, namespace, serverName, captureID, serverUID, captureUID string) (phase string, packetsWritten, bytesWritten int64, message string, err error)` — GET `/captures/{id}/status` on sidecar; polls current state during Running phase
-  - `DeleteCaptureFile(ctx, namespace, serverName, captureID, serverUID, captureUID string) error` — added for retention (Phase 6 / US4); removes a capture's backing PCAPNG file once its TTL elapses. Implemented end to end: `DELETE /captures/{id}` on the sidecar (`capture-sidecar/internal/httpserver/handlers.go`), calling `CaptureClient.DeleteCaptureFile` (`operator/internal/agent/sidecar_capture.go`) — success on 204, treated as idempotent on 404 (already gone), a distinguishable error on 409 (still running).
+  - `DeleteCaptureFile(ctx, namespace, serverName, captureID, serverUID, captureUID string) error` — added for retention (Phase 6 / US4); removes a capture's backing PCAPNG file once its TTL elapses. Implemented end to end: `DELETE /captures/{id}` on the sidecar (`capture-sidecar/internal/httpserver/files.go`), calling `CaptureClient.DeleteCaptureFile` (`operator/internal/agent/sidecar_capture.go`) — success on 204, treated as idempotent on 404 (already gone), a distinguishable error on 409 (still running).
 - **`CaptureClient struct`** — production implementation of SidecarCaptureClient
   - `NewCaptureClient(agent *Client) *CaptureClient` — factory; reuses agent's existing mTLS http.Client (same CA cert/client cert/private key material)
   - `Disabled bool` flag — set to true if no mTLS material provided (graceful degradation). `StartCapture`, `StopCapture`, and `DeleteCaptureFile` return `nil` on Disabled=true; `GetCaptureStatus` instead returns `ErrCaptureClientDisabled` so a Pending-phase reconcile can tell "no mTLS configured" apart from a real sidecar answer.
@@ -876,12 +889,13 @@ until cancellation or replacement because it may have partially cleared data.
   - `GetNetworkCapture(ctx, ns, name string) (*NetworkCapture, error)` — fetches by namespace/name; returns nil if not found
   - `ListNetworkCaptures(ctx, ns, serverName string) ([]NetworkCapture, error)` — lists all captures in namespace; filters by spec.serverRef.name on client side
   - `DeleteNetworkCapture(ctx, ns, name string) error` — deletes NetworkCapture by namespace/name
-- **metrics.go:** Prometheus collectors — GameServerCollector (count by phase), BackupCollector (count by phase).
+  - `StopNetworkCapture(ctx, ns, name string) (*NetworkCapture, error)`: sets the stop-requested annotation (see "Network capture stop flow")
+- **metrics.go:** Prometheus collectors — GameServerCollector (count by phase), GameServerIdleCollector (idle servers by state), BackupCollector (count by phase).
 - **metrics_fleet.go:** collectors reading the same cache: `gameplane_gameserver_phase{server_namespace,server,template,phase}` (1, current phase only), `gameplane_restores{phase}`, `gameplane_restore_last_failure_timestamp_seconds{server_namespace,server}`, `gameplane_clusters{phase}` (registered only with `--remote-clusters`), `gameplane_backup_schedule_{last_run,last_success,next_run}_timestamp_seconds` `gameplane_backup_schedule_last_run_succeeded` (whether the newest Backup succeeded) and `gameplane_backup_schedule_suspended`, labelled `{server_namespace,schedule,server}` (unset times are absent, as is the next run of a suspended schedule), and `gameplane_operator_build_info{version}`.
 - **retention.go:** Backup retention logic — parse keep-* rules, identify excess backups for deletion.
-- **restic_summary.go:** Parse restic container logs, extract final JSON summary (snapshot ID, duration, size).
-- **semver.go:** Semantic versioning utilities (compare version strings against gameplaneMinVersion).
-- **helpers.go:** Shared utilities (updateCondition, upsertCondition, phase transition helpers).
+- **restic_summary.go:** Parse restic container logs, extract final JSON summary (snapshot ID, bytes processed, bytes added).
+- **semver.go:** Descending semantic-version ordering helper.
+- **helpers.go:** Shared utilities (upsertCondition, condition comparison, template watch and RCON helpers).
 - **gameserver_condition_args.go:** `deriveConditionArgs` rebuilds `status.conditionArgs` from the final GameServer conditions on every `reconcileStatus` pass (the values each reason's English message interpolates); `setConditionArgs` maintains the entries written out of band; `provisioningArgs` reads the pod's container states for CrashLoopBackOff and ContainerExited.
 - **hack/condition-ids (generator):** `go run ./hack/condition-ids -app ../i18n/locales/en/app.json` writes every `condition.<type>.<reason>` id from its table into the English reference (`make i18n-sync`); `-check` (run by `make check-i18n`) reports drift and exits 1. Its coverage guard parses the non-test controller sources with `go/parser` and fails when a reason literal they set has no table entry, or when a non-dynamic table reason is set nowhere; it reports the mismatch rather than editing the table. Rows marked dynamic (Backup `Pending`/`Running`, which come from the phase string) are exempt from the second check.
 
@@ -946,9 +960,27 @@ The root hold is decided in `security_settings.go`. The operator reads the Confi
 | `--capture-default-max-duration-seconds` | int64 | `300` | Default maximum duration (seconds) for a single capture when the request does not provide an explicit `maxDuration`. 5-minute default. |
 | `--capture-default-max-size-bytes` | int64 | `5368709120` | Default maximum file size (bytes) for a single capture when the request does not provide an explicit `maxSize`. 5 GiB default. |
 | `--capture-sidecar-image` | string | `ghcr.io/gameplanepanel/gameplane/capture-sidecar:dev` | Container image for the network capture sidecar injected when capture is enabled. |
+| `--restricted-workloads` | bool | `false` | Require compatible nonroot templates and render Restricted game workloads. |
+| `--agent-token-expiration-seconds` | int64 | `3600` (600 to 3600) | Lifetime of the projected agent token. |
+| `--diagnostics-namespace` | string | `` | Opt in to node diagnostics in this dedicated privileged namespace. |
+| `--diagnostics-storage-class` | string | `` | StorageClass for node capture artifact PVCs. |
+| `--dns-enabled` | bool | `false` | Build DNSRecordSets for game servers (spec 046); needs the DNS hub. |
+| `--remote-clusters` | bool | `true` | Watch registered clusters and their kubeconfig credentials. |
+| `--wake-start-limit` | int | `0` (0 to 128) | Concurrent idle cold starts across the fleet; 0 disables admission. |
+| `--files-idle-timeout` | duration | `10m` | Remove a stopped server's file-only pod after this long without a file operation. |
+| `--agent-max-upload-bytes` | int64 | `0` | Upload size limit passed to every agent; 0 keeps the agent default (20 GiB). |
+| `--allowed-image-registry` | string, repeatable | none | Registry hosts or prefixes game and agent images may use. |
+| `--port-pool`, `--port-pool-template` | string, repeatable | none | Port pools (`<pool>=<first>-<last>`) and the templates that draw from them (`<template>=<pool>`). |
+| `--template-hostname` | string, repeatable | none | Default player-facing hostname per template (`<template>=<hostname>`). |
+| `--game-workload-policy` | JSON | `` | Game worker pool and per-game resource bounds. |
+| `--auxiliary-worker-pool` | string | `` (game worker pool) | `key=value` node label and taint for service wakers and relays. |
+| `--agent-resources`, `--sentinel-resources`, `--tunnel-resources`, `--backup-resources` | JSON | `` | ResourceRequirements overrides; see "Auxiliary resource reservations". |
+| `--restrict-tunnel-egress` | bool | `false` | Limit tunnel egress to the server's advertised backend ports. |
+| `--tunnel-egress-except-cidr`, `--tunnel-egress-allow-cidr` | string, repeatable | private and link-local ranges excepted; none allowed | Provider-port egress exceptions without `--restrict-tunnel-egress`. |
+| `--tailscale-max-sessions`, `--tailscale-udp-queue` | int | `128` (1 to 256), `4` (1 to 16) | Tailscale relay flow limits; sessions × (queue + 1) at most 640. |
 
 **Manager configuration:**
-- Secret informers use `Cache.ByObject` with the deduplicated union of `--game-namespaces`, `--control-plane-namespace`, `--agent-ca-secret-namespace` and `--module-namespace`. Each entry must be an explicit nonempty DNS-label namespace; wildcard/all-namespace fallbacks are rejected. This includes `Owns(Secret)` and lazy reads. All other resources keep their existing cluster-wide caches. Namespace registration requires configuration, namespace Roles and an operator restart; remote-cluster discovery does not register local namespaces or remote Secret informers.
+- Secret informers use `Cache.ByObject` with the deduplicated union of `--game-namespaces`, `--control-plane-namespace` (only with `--remote-clusters`), `--agent-ca-secret-namespace` and `--module-namespace`. Each entry must be an explicit nonempty DNS-label namespace; wildcard/all-namespace fallbacks are rejected. This includes `Owns(Secret)` and lazy reads. All other resources keep their existing cluster-wide caches. Namespace registration requires configuration, namespace Roles and an operator restart; remote-cluster discovery does not register local namespaces or remote Secret informers.
 - CacheSyncTimeout: 5 minutes (extended from default 2m to tolerate slow apiservers on resource-constrained nodes).
 - Scheme: includes Kubernetes types, gameplane.local/v1alpha1 types, and CSI VolumeSnapshot types.
 
@@ -963,7 +995,7 @@ make generate && make manifests
 Regenerates and commits atomically:
 - `operator/api/v1alpha1/zz_generated.deepcopy.go` — struct deepcopy methods (includes CaptureConfiguration, CaptureStatus, NetworkCapture, NetworkCaptureList, NetworkCaptureSpec, NetworkCaptureStatus deepcopy functions).
 - `operator/config/crd/gameplane.local_*.yaml` — 12 CRD manifests (includes gameplane.local_backupexports.yaml, gameplane.local_dnsrecordsets.yaml, gameplane.local_dnszones.yaml and gameplane.local_networkcaptures.yaml; gameplane.local_gameservers.yaml extended with capture spec/status schemas).
-- `operator/config/rbac/*.yaml` — ServiceAccount, Roles, RoleBindings, ClusterRoles, ClusterRoleBindings (includes pods/ephemeralcontainers and networkcaptures CRUD permissions).
+- `operator/config/rbac/role.yaml`: the generated ClusterRole `manager-role`. The other files in `config/rbac/` are hand-maintained.
 - `charts/gameplane/charts/gameplane-crds/crds/*.yaml` — the separately published `gameplane-crds` chart (not bundled in the parent chart).
 - `charts/gameplane/crd-manifests/*.yaml` — CRD copies the pre-install/pre-upgrade hook applies with `kubectl apply --server-side`.
 
@@ -979,7 +1011,7 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 
 4. **CRDs come from the chart's hook, not Helm's `crds/` phase.** When `crds.autoApply.enabled=true` and `api.standalone=false`, a pre-install/pre-upgrade hook Job applies `charts/gameplane/crd-manifests/` with `kubectl apply --server-side --force-conflicts --field-manager=helm`, then a second hook Job waits for the CRDs to be Established and server-side applies the chart's ModuleSources with `helm.sh/resource-policy: keep` (Helm cannot create a release object whose kind does not exist yet). With the hook off, the CRDs are installed separately (the `gameplane-crds` chart) and the ModuleSources are ordinary release objects. Every CRD carries the `gameplane.local/crd-bundle-sha256` stamp written by `make manifests` (`hack/sync-chart-crds.sh`). CRDs remain outside Helm's release-owned resources and survive uninstall.
 
-5. **Agent mTLS is optional but recommended.** Operator boots without `--agent-ca-bundle`/`--agent-client-cert`/`--agent-client-key` (client.Disabled=true); Agent methods silently no-op. Production installs should supply all three.
+5. **Agent mTLS is optional but recommended.** Operator boots without `--agent-ca-bundle`/`--agent-client-cert`/`--agent-client-key` (client.Disabled=true); unbound agent calls (stop, legacy quiesce) silently no-op, while pod-bound calls return an error. Production installs should supply all three.
 
 6. **Module sources are immutable once pulled.** Digest pinning (spec.digest) defeats tag moves; version pinning (spec.version) tracks a specific semver. Floating (unset version/digest) tracks latest and re-pulls on ModuleSource refresh.
 
@@ -1005,6 +1037,11 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 | sigs.k8s.io/controller-runtime | v0.25.3 | Reconciler framework (Manager, Builder, Reconciler interface). |
 | github.com/GameplanePanel/gameplane/netguard | local | SSRF dial guard (permissive policy for module fetches from private registries), used via bundlefetch. |
 | github.com/GameplanePanel/gameplane/bundlefetch | local | OCI client, cosign verify core, git/HTTP/local fetch (spec 043). |
+| github.com/GameplanePanel/gameplane/gameversion | local | Custom game version resolver (spec 050). |
+| github.com/GameplanePanel/gameplane/i18n | local | Condition ids and module translation checks. |
+| github.com/go-logr/logr | v1.4.4 | Structured logging interface. |
+| golang.org/x/sys | v0.51.0 | Linux system calls (tests only). |
+| k8s.io/utils | v0.0.0-20260707023825-cf1189d6abe3 | Kubernetes utility helpers. |
 | github.com/go-git/go-git/v5 | v5.19.5 | Git operations (clone, fetch) for ModuleSources. |
 | github.com/go-git/go-billy/v5 (indirect) | v5.9.2 | VCS filesystem abstraction for go-git. |
 | github.com/google/go-containerregistry | v0.22.1 | OCI image operations (push, pull, digest). |
@@ -1013,8 +1050,8 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 | github.com/opencontainers/image-spec (indirect) | v1.1.1 | OCI image spec types. |
 | github.com/prometheus/client_golang | v1.25.0 | Prometheus metrics registration & exposition. |
 | github.com/robfig/cron/v3 | v3.0.1 | Cron expression parsing (BackupSchedule). |
-| github.com/sigstore/cosign/v3 | v3.1.7 | cosign signature verification (module bundles). |
-| github.com/sigstore/sigstore-go | v1.4.2 | Sigstore trusted-root (TUF) loading for keyless verification (Fulcio roots, certificate chains). |
+| github.com/sigstore/cosign/v3 (indirect) | v3.1.7 | cosign signature verification (module bundles). |
+| github.com/sigstore/sigstore-go (indirect) | v1.4.2 | Sigstore trusted-root (TUF) loading for keyless verification (Fulcio roots, certificate chains). |
 | golang.org/x/crypto | v0.62.0 | Cryptographic primitives (TLS, X.509). |
 | golang.org/x/mod | v0.44.0 | Semantic versioning (semver package). |
 | oras.land/oras-go/v2 | v2.7.1 | OCI artifact pull (module bundles). |
@@ -1037,17 +1074,17 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
   - VolumeSnapshot (CSI backups)
   - ServiceAccount, Role, RoleBinding (agent RBAC)
 
-**Backup data:** Stored outside the cluster (S3, B2, restic rest-server, local filesystem). Operator creates the restic Job; destination and credentials are supplied by GameTemplate.backup.* spec.
+**Backup data:** Stored outside the cluster (S3, B2, restic rest-server, local filesystem). Operator creates the restic Job; destination and credentials come from the repository Secret named by the Backup's or schedule's `repoRef`.
 
 ## Security considerations
 
-1. **cosign signature verification:** ModuleSource.spec.verify declares keyed (public key Secret) or keyless (Rekor + transparency log) verification. Operator refuses to install bundles with invalid/missing signatures if verify is declared. The OCI client (`bundlefetch/oci`) checks the pulled manifest and every layer against their digests before use, so the verified digest covers the installed content. Signature fetching selects the pull Secret entry matching the source registry hostname (including its port); Docker Hub's docker.io, index.docker.io and registry-1.docker.io aliases may share credentials, with an exact entry taking precedence. An unmatched registry uses anonymous access, never another registry's credentials. Signature fetches dial through the same netguard `IsAllowed` guard as the bundle pull, so a registry cannot redirect them (token realm, DNS rebinding) to metadata or link-local addresses.
+1. **cosign signature verification:** ModuleSource.spec.verify declares keyed (public key Secret, with an optional Rekor check through `requireTransparencyLog`) or keyless (Fulcio issuer and identity, Rekor always checked) verification. Operator refuses to install bundles with invalid/missing signatures if verify is declared. The OCI client (`bundlefetch/oci`) checks the pulled manifest and every layer against their digests before use, so the verified digest covers the installed content. Signature fetching selects the pull Secret entry matching the source registry hostname (including its port); Docker Hub's docker.io, index.docker.io and registry-1.docker.io aliases may share credentials, with an exact entry taking precedence. An unmatched registry uses anonymous access, never another registry's credentials. Signature fetches dial through the same netguard `IsAllowed` guard as the bundle pull, so a registry cannot redirect them (token realm, DNS rebinding) to metadata or link-local addresses.
 
 2. **SSRF dial guard (netguard):** ModuleSource fetch (git clone, HTTP download) uses netguard's permissive IsAllowed policy — allows self-hosted registries on private addresses (10.0.0.0/8, etc.), but blocks obvious metadata-service endpoints (169.254.169.254). Agent module install (`capabilities.mods.install`) uses strict IsPublic policy, rejecting private IPs.
 
 3. **Agent mTLS:** Operator → agent calls are over HTTPS with client+server certs. Server certs are per-GameServer, signed by an operator-held CA. Operator's CA cert, client cert, and private key injected via CLI flags (never in YAML).
 
-4. **Agent RBAC:** Each GameServer gets a unique ServiceAccount + Role (verb:exec on that Pod only). Agent token is bound to that SA and verified by the operator before accepting quiesce/unquiesce calls.
+4. **Agent RBAC:** Each GameServer gets a unique ServiceAccount + Role (`get`/`patch` on its own `gameservers/status` only). The agent uses the SA token for its status heartbeat; operator calls to the agent are authenticated by mTLS.
 
 5. **Operator Secret boundary:** The generated ClusterRole (`manager-role`) and the chart's operator watch ClusterRole grant no Secret access. Namespace-local Roles grant Secret reads in the same explicit namespace union as the manager cache. Managed game namespace Roles also retain Secret writes for RCON passwords, rendered configuration, restore copies and agent certificates. Non-Secret resource permissions retain their existing scope. The one exception is the chart's `<release>-operator-modreg-key` Role, which grants `get` on the single Secret `gameplane-modreg-curseforge` in the credentials namespace outside the cache union, and the operator reads it uncached through the API reader. `operator/config/rbac/role_namespace.yaml` and `role_secrets.yaml` are hand-maintained development Roles; removing Secret RBAC generation markers prevents regeneration from restoring broad access. **Agent authentication direction:** The operator creates per-GameServer ServiceAccounts, Roles and RoleBindings in managed game namespaces. Agents use their ServiceAccounts to patch their own GameServer status; the operator calls agents over mTLS.
 
@@ -1081,7 +1118,7 @@ CI run: `make cover` generates merged profile (unit + envtest), `make cover-ratc
 - **`.editorconfig`** — indentation: tabs in Go, 2 spaces in YAML; LF line endings.
 - **`go.mod` / `go.sum`** — dependency lock files.
 - **CRD YAML:** `operator/config/crd/gameplane.local_*.yaml` (generated from types).
-- **RBAC YAML:** `operator/config/rbac/*.yaml` (generated, defines operator ServiceAccount + permissions).
+- **RBAC YAML:** `operator/config/rbac/*.yaml` (`role.yaml` generated; the rest hand-maintained).
 - **Helm integration:** `charts/gameplane/crd-manifests/` and `charts/gameplane/templates/crd-apply-hook.yaml` (pre-install/pre-upgrade CRD apply, then the chart's ModuleSources); `charts/gameplane/charts/gameplane-crds/crds/` is the separately published CRD chart.
 
 ## Stopped multi-volume recovery

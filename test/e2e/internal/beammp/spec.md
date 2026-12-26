@@ -2,26 +2,26 @@
 
 ## Coverage Status
 
-- **Status**: active
+- **Status**: blocked-doc
 - **Depth**: QUERY
 - **Test**: TestGameServer_BeamMPBot_Query
-- **Bucket**: bot-fast
+- **Bucket**: bot-heavy
 - **Last Verified**: —
-- **Blocker**: None
-- **Blocker Class**: none
+- **Blocker**: Undocumented custom TCP/UDP bridge protocol; auth handshake verified but client vehicle synchronization protocol format unknown
+- **Blocker Class**: documentation
 
 ## On-Demand Invocation
 
-This test is part of the `bot-fast` bucket and can run in CI against a test cluster:
+This test is part of the `bot-heavy` bucket and does not run by default in CI. To run it against an operator-provided cluster:
 
 ```bash
 GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=beammp make test-e2e-keep
 ```
 
-**Status:** pre-v1; probe depth measured: **QUERY** (BeamMP TCP handshake success)  
+**Status:** pre-v1; probe depth targeted: **QUERY** (BeamMP TCP handshake success)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/beammp`  
-**Dependencies:** stdlib only  
-**Heavy game:** No (<5Gi storage, fast container startup)
+**Dependencies:** `test/e2e/internal/protocol/joindepth`  
+**Heavy game:** Yes (5Gi storage; kept out of CI for runner disk)
 
 ## Purpose
 

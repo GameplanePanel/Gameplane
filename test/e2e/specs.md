@@ -107,7 +107,7 @@ complete pinned render inputs and source-template preservation for CSI restore.
 - Boot and tear down (or reuse) a kind cluster, install the working-tree Helm chart, and wait for every component to come up healthy.
 - Exercise the full CRD lifecycle for all 12 CRD kinds (GameServer, GameTemplate, Backup, BackupExport, BackupSchedule, Restore, Module, ModuleSource, Cluster, NetworkCapture, DNSZone, DNSRecordSet) against a real API server and operator (DNSZone deletion is not yet asserted; DNSRecordSet removal is).
 - Drive the REST + WebSocket API as a real HTTP client would: login, session/CSRF handling, RBAC matrix checks, console/PTY/log streaming, file upload/download.
-- Launch real game server containers and either speak their wire protocol directly (the CI `bot-fast` bucket: Minecraft, Terraria, Garry's Mod — narrower than `fastGameSet`'s manual/local default scope; see `test/e2e/internal/specs.md`) or query them, proving a Gameplane-managed server is genuinely playable, not merely "Running" in Kubernetes. The per-game protocol clients and the shared probe harness that does this live one level down, in `test/e2e/internal/` — see `test/e2e/internal/specs.md` for that layer's Path A / Path B contract, protocol clients, and JoinDepth model. This file does not duplicate that; it covers the outer suite that hosts and buckets those probes.
+- Launch real game server containers and either speak their wire protocol directly (the CI `bot-fast` bucket, for example Minecraft Java and Bedrock, Terraria, Factorio, tModLoader and Garry's Mod — narrower than `fastGameSet`'s manual/local default scope; see `test/e2e/internal/specs.md`) or query them, proving a Gameplane-managed server is genuinely playable, not merely "Running" in Kubernetes. The per-game protocol clients and the shared probe harness that does this live one level down, in `test/e2e/internal/` — see `test/e2e/internal/specs.md` for that layer's Path A / Path B contract, protocol clients, and JoinDepth model. This file does not duplicate that; it covers the outer suite that hosts and buckets those probes.
 - Validate multi-cluster dispatch, upgrade-from-previous-release, wake-on-connect, module signing/SSRF rejection, and backup/restore round trips end to end.
 - Verify the installed operator identity can read Secrets only in its configured namespaces, can mutate game-namespace Secrets, and cannot read or write unrelated namespace Secrets (`TestHelmInstall_OperatorSecretNamespaceBoundary`, operator bucket).
 - Enforce, via `buckets.sh`, that every test in the suite is assigned to exactly one CI bucket so nothing silently drops out of coverage.
@@ -336,13 +336,13 @@ value after each flip, and the audit rows for the flip and the refusal.
 - Does **not** run by default on a developer machine or in ordinary `go build`/`go vet`/`go test` invocations — see the build-tag section below.
 - Does **not** implement game-protocol parsing itself for anything beyond the CI `bot-fast` bucket's join proof; the deep per-game clients and heavy-game set live under `test/e2e/internal/` and are documented there.
 - Does **not** own CRD business logic, RBAC rules, or protocol codecs — it only calls the real components' real surfaces and asserts on the outcome. Any behavior change belongs in `operator`, `api`, `agent`, `gameproto`, or the module the test is exercising.
-- Heavy-resource games (`bot-heavy` bucket: Ark, CS2, DayZ, Don't Starve Together, Enshrouded, Palworld, Project Zomboid, Rust, Satisfactory, 7 Days to Die, Valheim, V Rising) are **deliberately never run in CI** — not on PRs, nightly, `schedule:`, or `workflow_dispatch:` — because of runner disk (~14GB) and download-size constraints. They are still bucketed (for discovery/audit), but "bucketed" is not evidence of "executed in CI"; see the comment above `bucket_bot_heavy` in `buckets.sh`.
+- Heavy-resource games (the `bot-heavy` bucket; `buckets.sh` lists each test and why) are **deliberately never run in CI** — not on PRs, nightly, `schedule:`, or `workflow_dispatch:` — because of runner disk (~14GB) and download-size constraints. They are still bucketed (for discovery/audit), but "bucketed" is not evidence of "executed in CI"; see the comment above `bucket_bot_heavy` in `buckets.sh`.
 
 ## The `//go:build e2e` boundary — why this module is invisible to ordinary tooling
 
-All 155 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence documented project-wide in `MEMORY.md`: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
+All 175 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
 
-The golangci-lint job mirrors this: it must be invoked with `--build-tags=e2e` or it lints an effectively-empty package (the top-level package has no untagged files; the 45 untagged `.go` files under `internal/` and `cmd/` are separate packages).
+The golangci-lint job mirrors this: it must be invoked with `--build-tags=e2e` or it lints an effectively-empty package (the top-level package has no untagged files; the 97 untagged `.go` files under `internal/` and `cmd/` are separate packages).
 
 ## The bucket contract — the module's most important invariant
 
@@ -353,18 +353,19 @@ rows. Each matrix leg skips cluster setup only when its selected test pattern
 is empty; full-scope and affected-component runs must include the affected
 buckets.
 
-The CI report counts `wake-hostport`, `recovery` and `standalone` only when their exact
+The CI report counts `wake-hostport`, `recovery`, `standalone`, `themes`, `bundled-db` and
+`bundled-db-single` only when their exact
 `run go e2e (<bucket>)` test step completes with success or failure. Skipped,
 cancelled or absent test steps do not count as executed drills.
 
-`buckets.sh` is the single source of truth for how CI's e2e suite is sharded into parallel jobs (`operator`, `api-auth`, `api-roles`, `api-rbac`, `api-agent`, `api-mods`, `ratelimit`, `bot-fast`, `bot-heavy`, `multicluster`, `upgrade`). Each bucket is a flat list of **exact Go function names** (e.g. `TestGameServer_MinecraftJavaBot_Joined`), and `buckets.sh regex <name>` turns that list into an **anchored** `^(A|B|...)$` regex passed to `go test -run`.
+`buckets.sh` is the single source of truth for how CI's e2e suite is sharded into parallel jobs (`buckets.sh buckets` prints their names). Each bucket is a flat list of **exact Go function names** (e.g. `TestGameServer_MinecraftJavaBot_Joined`), and `buckets.sh regex <name>` turns that list into an **anchored** `^(A|B|...)$` regex passed to `go test -run`.
 
 This is a name-matching contract, not a structural one:
 
 - **Anchoring matters.** `^(...)$` is deliberate — an unanchored regex would let `TestGameServer` also match `TestGameServer_Cascading`, silently running one bucket's test inside another's job.
 - **Renaming a `func Test...` breaks CI silently everywhere except the one place that catches it.** If a test is renamed without updating `buckets.sh`, the old name still matches nothing (dropping the test from every bucket) or the new name matches nothing in any bucket (same result) — either way, the compiler, `go vet`, and lint all stay green. The **only** thing that fails is `buckets.sh verify`, run as the dedicated "e2e bucket coverage" CI job: it greps `^func Test[A-Za-z0-9_]+` out of every `*_test.go` file (a flat directory, so a file grep is an exact inventory — see the comment on `suite_tests` in `buckets.sh`), diffs that set against the union of every bucket's list, and fails on any test that's in the suite but in no bucket, in more than one bucket, or bucketed but no longer present (deleted/renamed).
 - **New tests must be added to a bucket in the same change.** There is no "unbucketed but intentional" escape hatch beyond the explicit, reviewed `unbucketed()` list in `buckets.sh` (currently the two hand-run tests `TestGameServer_Modpack_BlockedModManualDownload` and `TestGameServer_Modpack_FTBInstall`) — every addition there needs a stated reason.
-- **Buckets are cut by login pressure, not feature area.** The API's login rate limiter is per-IP (burst 10, 5/min) and per-username (burst 6, 3/min), and every test in one job shares a single client IP through the shared `kubectl port-forward` — so a bucket's budget is bounded by admin logins, not CPU. `operator` does zero logins and runs wide; each `api-*` bucket stays within roughly 7 admin logins so retries absorb overflow without exhausting the per-user burst. `ratelimit` deliberately drains the shared limiter and is intentionally its own last, non-parallel `go test` invocation so it doesn't starve every other test's logins.
+- **Buckets are cut by login pressure, not feature area.** The API's login rate limiter is per-IP (burst 10, 5/min) and per-username (burst 6, 3/min), and every test in one job shares a single client IP through the shared `kubectl port-forward` — so a bucket's budget is bounded by admin logins, not CPU. `operator` does almost no logins and runs wide; each `api-*` bucket stays within roughly 7 admin logins so retries absorb overflow without exhausting the per-user burst. `ratelimit` deliberately drains the shared limiter and is intentionally its own last, non-parallel `go test` invocation so it doesn't starve every other test's logins.
 
 ## The `Env` helpers and context threading (`env.go`)
 
@@ -386,7 +387,7 @@ This is a name-matching contract, not a structural one:
 
 ```
 test/e2e/
-├── *_test.go                 # 40+ e2e test files, flat in the package, all //go:build e2e;
+├── *_test.go                 # e2e test files, flat in the package, all //go:build e2e;
 │                              # named by area (api_*, gameserver_*, backup*, module*, *_bot_e2e_test.go, ...)
 ├── buckets.sh                 # CI bucket source of truth (see above); also `verify`'s the mapping
 ├── env.go                     # Env: typed/dynamic k8s clients, Kubectl/KubectlWithStdin/PortForward,
@@ -399,6 +400,7 @@ test/e2e/
 ├── Dockerfile.fakeoidc         # Builds the e2e fake-OIDC issuer fixture image
 ├── fixtures/                   # YAML manifests applied via Env.ApplyYAML (oras-push Jobs, sample CRs, etc.)
 ├── testdata/                   # Static test fixtures (non-YAML)
+├── cmd/                        # Standalone tools: db-soak, scale-bench, join-once
 ├── internal/                   # Per-game protocol clients + shared probe harness — see internal/specs.md
 │   ├── fakeoidc/               # Fake OIDC issuer implementation (not part of the probe harness)
 │   ├── probe/, protocol/, <game>/
@@ -416,6 +418,12 @@ This module has no runtime HTTP/RPC surface of its own — its "interface" is th
 | `GAMEPLANE_E2E_REQUIRE_GATEWAY` | `1` requires the real two-cluster gateway acceptance scenario; missing remote infrastructure is a failure |
 | `GAMEPLANE_E2E_TAG` | image tag the chart is installed with (default `e2e`) |
 | `GAMEPLANE_E2E_CONTEXT` | kubeconfig context to act in; overrides the derived `kind-<cluster>` default — set this (with `GAMEPLANE_E2E_REUSE_CLUSTER=1`-style bring-up) to run the suite against an existing cluster instead of kind |
+| `GAMEPLANE_E2E_REUSE_CLUSTER` | `1` skips cluster create and destroy and uses the running cluster |
+| `GAMEPLANE_E2E_KEEP_ON_FAILURE` | `1` keeps the cluster the run created when a test fails |
+| `GAMEPLANE_E2E_CLUSTER_B` | name of the second kind cluster for the multicluster tests (default `gameplane-e2e-b`) |
+| `GAMEPLANE_E2E_GAME_BOT` | set to run the game bot tests; they skip when unset |
+| `GAMEPLANE_E2E_GAMES` | game scope: unset for `fastGameSet`, `all`, or a comma-separated list |
+| `GAMEPLANE_E2E_BUNDLED_DB` | `1` lets the `TestBundledDB_*` drills run on their dedicated cluster |
 | `KUBECONFIG` | standard kubeconfig path override, honored by `newEnvForContext`'s loader |
 
 ### Key exported helpers on `Env` (env.go)
@@ -442,13 +450,22 @@ This module has no runtime HTTP/RPC surface of its own — its "interface" is th
 
 ## Dependencies
 
-**Internal (via go.work):** none directly imported by the outer suite; the per-game probe binaries under `internal/` are built standalone with `GOWORK=off` (see `internal/specs.md`) and share no code with the agent or operator by design (Path B ground truth).
+**Internal (via go.work):** the outer suite imports `gameproto`, `gp-module`, `telemetryschema` and its own `internal/` protocol packages; the per-game probe binaries under `internal/` are built standalone with `GOWORK=off` (see `internal/specs.md`) and share no code with the agent or operator by design (Path B ground truth).
 
 **External (from `go.mod`):**
 
 | Module | Version | Purpose |
 |---|---|---|
 | `github.com/coder/websocket` | v1.8.16 | WebSocket client (console, log-tail, PTY tests) |
+| `github.com/gopacket/gopacket` | v1.8.1 | PCAP/PCAPNG decoding (capture tests) |
+| `github.com/klauspost/compress` | v1.21.0 | zstd and snappy codecs |
+| `github.com/minio/minio-go/v7` | v7.4.1 | S3 client (object storage tests) |
+| `github.com/pkg/sftp` | v1.13.13 | SFTP client |
+| `github.com/sandertv/gophertunnel` | v1.64.1 | Minecraft Bedrock protocol |
+| `golang.org/x/crypto` | v0.62.0 | SSH client and keys |
+| `google.golang.org/protobuf` | v1.36.12 | protobuf encoding for game protocols |
+| `k8s.io/apiextensions-apiserver` | v0.37.4 | CRD types |
+| `k8s.io/utils` | v0.0.0-20260707023825-cf1189d6abe3 | Kubernetes helpers |
 | `k8s.io/api` | v0.37.4 | Kubernetes core types |
 | `k8s.io/apimachinery` | v0.37.4 | K8s API machinery (metav1, schema, dynamic) |
 | `k8s.io/client-go` | v0.37.4 | Typed + dynamic Kubernetes clients |
@@ -468,7 +485,7 @@ Verify from `test/e2e/go.mod`.
 This module *is* a test tier; it carries no unit tests of its own and no `.testcoverage.yml` gate. Its own correctness is enforced by:
 
 - **`buckets.sh verify`** — the "e2e bucket coverage" CI job, structural proof every test is in exactly one bucket.
-- **CI's per-bucket jobs** — `operator`, `api-auth`, `api-roles`, `api-rbac`, `api-agent`, `api-mods`, `ratelimit`, `bot-fast`, `multicluster`, `upgrade` all run against a real kind cluster per job; `bot-heavy` is bucketed but never scheduled (see Non-goals).
+- **CI's per-bucket jobs** — every bucket except `bot-heavy` runs against a real kind cluster (see the `e2e-*` jobs in `.github/workflows/ci.yaml`); `bot-heavy` is bucketed but never scheduled (see Non-goals).
 - **`postgres-availability`** runs alone at the end of the `e2e postgres` job. `TestUpgrade_PostgresAvailability` creates a user/session before migrating a live combined PostgreSQL Deployment from RollingUpdate to Recreate, watches API containers for overlapping writers, verifies the populated audit chain, then scales the database fixture down/up. A direct API Pod connection verifies failing readiness, healthy liveness, generic session 503s, no API restart, and recovery with the original session. It must not run in parallel with other tests because it upgrades the shared release and interrupts storage.
 - **`joincoverage.sh`/`joincoverage_test.sh`** — reports which games/protocols the bot suite actually reaches JoinDepth on, cross-referenced with `internal/specs.md`'s JoinDepth model.
 

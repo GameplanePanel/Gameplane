@@ -30,7 +30,7 @@ The api module is the REST + WebSocket gateway for Gameplane, serving the web da
 - **Authentication:** local argon2id + OIDC via `coreos/go-oidc/v3`; session-based with CSRF; per-IP + per-user rate limiting on login endpoints
 - **Authorization:** three built-in roles (admin/operator/viewer) plus custom roles; granular per-GameServer owner/collaborator fallback; cluster and namespace dimensions on permissions
 - **Audit:** structured audit log (database + external sinks: webhook, S3, syslog bridge, stdout) with hash-chain integrity; per-user and per-IP tracking
-- **Notifications:** watch CRD status transitions (server health, backup outcomes) and dispatch to admin-configured sinks (Discord, Slack, SMTP, webhook)
+- **Notifications:** watch CRD status transitions (server health, backup outcomes) and dispatch to admin-configured sinks (Discord, Slack, SMTP, webhook, ntfy)
 - **Module registries:** pluggable providers (CurseForge, Modrinth, Spigot, Hangar, Nexus, Steam, Thunderstore, Factorio, GitHub, UMod, FTB); live lookup + caching
 - **Multi-cluster dispatch:** `?cluster=` selector routes requests to remote clusters via registered kubeconfigs; home cluster is `local`
 - **Unified reads:** `/fleet/*` aggregates only the caller's authorized resources across registered clusters, with explicit target identities, target permissions, partial failures and bounded work; it does not schedule or mutate resources.
@@ -59,7 +59,7 @@ api/
 │   ├── kube/             # Kubernetes client wrapper, registry (multi-cluster), server/template helpers
 │   ├── audit/            # audit logger (database, webhook sink, S3 sink)
 │   ├── httpmetrics/      # HTTP request, stream, database pool and build metrics
-│   ├── notify/           # notification delivery (Discord/Slack/SMTP/webhook watch -> dispatch)
+│   ├── notify/           # notification delivery (Discord/Slack/SMTP/webhook/ntfy watch -> dispatch)
 │   ├── ws/               # WebSocket (console RCON/PTY, pod logs, agent client)
 │   ├── registry/         # mod registry providers (CurseForge, Modrinth, Spigot, Hangar, Nexus, Steam, Thunderstore, Factorio, GitHub, UMod, FTB)
 │   ├── steam/            # Steam Workshop ID resolver: cache + singleflight-deduped upstream lookups
@@ -68,6 +68,11 @@ api/
 │   ├── themes/           # theme marketplace (spec 043): theme sources, indexer, install/update/remove
 │   ├── messages/         # localizable error registry (ids, English ICU, status)
 │   ├── httperr/          # error -> HTTP status classification (safe message for client, full error logged)
+│   ├── kubeconfig/       # loads remote-cluster kubeconfigs
+│   ├── controlplane/     # standalone panel credentials and cluster registrations
+│   ├── gateway/          # private mTLS agent gateway
+│   ├── gatewayprotocol/  # versioned gateway routes
+│   ├── workerconn/       # first connection to a new archive worker (spec 041)
 │   └── [test files]
 └── go.mod, go.sum
 ```
@@ -82,8 +87,8 @@ api/
 - **audit:** Auditor (insert to DB + distribute to sinks), webhook sink (POST JSON to URL), S3 sink (object storage), hash-chain (detect tampering)
 - **notify:** Notifier (watch GameServer/Backup/Restore status, format + deliver to sinks), sinks (Discord, Slack, SMTP, webhook, ntfy); per-sink `language` (BCP 47, optional), rendered from the `notify.*` entries of the language packs; webhook payloads add `language`, `title`, `text`
 - **ws:** Mount (WebSocket router), agent-client (JSON agent reads), transport (shared HTTP/WebSocket agent connection), actions (RCON/PTY execution), attach (SPDY proxy), podlogs (live pod logs)
-- **registry:** provider types (each implements Search, Details, Manifest, Download), Set (versioned provider pool with key fallback)
-- **scope:** ResolveNamespace (extract from path or default), ResolveCluster (validate `?cluster=` against registry)
+- **registry:** provider types (each implements Search, Versions, ModpackDeps), Set (provider pool with key fallback)
+- **scope:** Resolve (the `?namespace=` query or the default; must be an allowed namespace), ResolveCluster (validate `?cluster=` against registry)
 - **httperr:** classify error type to safe HTTP status + message; preserve full error server-side
 - **themes:** `Service` for theme sources (create/update/delete/refresh, official source seed), the catalog indexer and its scheduler, and per-user install/update/remove (spec 043; see "Theme marketplace" below)
 - **telemetry:** destination resolution (`ResolveDestination`), consent, report collection and preview (`BuildReport`), the scheduled reporter (Ed25519 signing, proof-of-work solving, install-ID rotation on `409 id_claimed`)
@@ -96,7 +101,7 @@ Subcommands (`gateway` is covered under "Optional private agent gateway" and `ro
 
 1. **`serve` (default)** — starts the HTTP server
    - **Core flags:** `--addr`, `--metrics-addr`, `--db-driver`, `--db-dsn`, `--log-level`
-   - **OIDC flags** (install-time, Helm-seeded): `--oidc-issuer` (https only: an `http://` issuer is refused and OIDC stays disabled, logged at error level), `--oidc-client-id`, `--oidc-client-secret`, `--oidc-redirect-url`, `--oidc-display-name` (login button label, no hostname — pre-auth surface), `--oidc-groups-claim` (configurable claim name, defaults to "groups"), `--oidc-default-role` (default for unmapped users: "", "viewer", "operator", "admin", or "deny"; with no mappings or rules, "" refuses new users), `--oidc-role-mapping-admin` (comma-separated group names for admin role), `--oidc-role-mapping-operator`, `--oidc-role-mapping-viewer`. All have `GAMEPLANE_OIDC_*` env fallbacks (preferred over flags for credentials).
+   - **OIDC flags** (install-time, Helm-seeded): `--oidc-issuer` (https only: an `http://` issuer is refused and OIDC stays disabled, logged at error level), `--oidc-client-id`, `--oidc-client-secret`, `--oidc-redirect-url`, `--oidc-display-name` (login button label, no hostname — pre-auth surface), `--oidc-groups-claim` (configurable claim name, defaults to "groups"), `--oidc-default-role` (default for unmapped users: "", "viewer", "operator", "admin", or "deny"; with no mappings or rules, "" refuses new users), `--oidc-role-mapping-admin` (comma-separated group names for admin role), `--oidc-role-mapping-operator`, `--oidc-role-mapping-viewer`, `--oidc-role-rules` (JSON array of `{group, role}`, not together with the mapping flags). All have `GAMEPLANE_OIDC_*` env fallbacks (preferred over flags for credentials).
    - **Storage class (report-only):** `--game-data-storage-class` — echoed in `GET /admin/config`'s `installTimeSettings.gameDataStorageClass`, read-only, unaffected by overrides.
    - **Other flags:** `--audit-*`, `--agent-*`, `--namespace`, `--cluster-ops`, `--cluster-external-address` (node-routable API server address used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; empty = in-cluster address), `--update-channel`, `--curseforge-api-key`, `--telemetry-endpoint` (empty = the project's default receiver; https only unless `GAMEPLANE_TELEMETRY_BUNDLED=true`), `--audit-webhook-url` (https only unless `GAMEPLANE_AUDIT_WEBHOOK_BUNDLED=true`, set by the chart for the bundled syslog bridge), `--telemetry-disabled` (hard off, whatever the admin toggles say), `--telemetry-interval` (default 24h, minimum 1m), `--official-module-source` (name of the official ModuleSource, so telemetry can tell official modules from custom ones; empty = every module counts as custom), `--capture-enabled`, `--capture-default-max-duration` (only these two are CLI flags; default/max retention and default max size are `GAMEPLANE_CAPTURE_*`-env-only, no flag)
    - Env overrides via GAMEPLANE_* vars (credentials come from env only, never flags); telemetry also reads env-only `GAMEPLANE_TELEMETRY_AUTH` (ingest token sent verbatim as the Authorization header) and `GAMEPLANE_TELEMETRY_BUNDLED` (set only by the chart when it wires the bundled receiver)
@@ -125,7 +130,7 @@ HTTP metrics (`internal/httpmetrics`, mounted before every other middleware): `g
 - `/auth/oidc/start` (legacy) — GET: single helm-provider start
 - `/auth/oidc/callback` (legacy) — GET: single helm-provider callback
 - `/healthz` — GET: liveness probe
-- `/readyz` — GET: database readiness, a `PingContext` with a two-second deadline. At most one ping runs at once; concurrent probes return a generic 503 without queueing more database work. Success returns `ok`; unavailable or busy returns only `not ready`. Requests carrying an `X-Forwarded-For` or `Forwarded` header (anything that came through a proxy or ingress) get 404, so public traffic cannot take the slot; kubelet probes send neither. The chart probes every five seconds with a three-second timeout; three consecutive failed probes remove readiness, tolerating brief SQLite connection contention. `/healthz` remains independent of the database, so outages do not trigger liveness restarts.
+- `/readyz` — GET: database readiness, a `PingContext` with a two-second deadline. At most one ping runs at once; concurrent probes return a generic 503 without queueing more database work. Success returns `ok`; unavailable or busy returns only `not ready`. Requests carrying an `X-Forwarded-For` or `Forwarded` header (anything that came through a proxy or ingress) get 404, so public traffic cannot take the slot; kubelet probes send neither. With PostgreSQL, `/readyz/postgres-ha` answers the same way; the staged HA rollout uses it as a capability check. The chart probes every five seconds with a three-second timeout; three consecutive failed probes remove readiness, tolerating brief SQLite connection contention. `/healthz` remains independent of the database, so outages do not trigger liveness restarts.
 
 **Protected (authenticated + RBAC):**
 - All six `/fleet/*` reads share a per-authenticated-user token bucket: 60 requests/minute sustained, burst 10. Exhausted requests receive 429 with `Retry-After: 1` before cluster discovery or resource listing. Sessions and routes share the account's budget; users behind the same IP do not. The SQLite API keeps the budget in memory. PostgreSQL replicas share the same account budget and still enforce owner/collaborator checks.
@@ -197,6 +202,9 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 - `/clusters` — multi-cluster: list remote Cluster CRDs; create/delete cluster registrations. POST labels the kubeconfig Secret `gameplane.local/cluster-kubeconfig=true` and `gameplane.local/managed-by=gameplane-api`. DELETE removes the cluster's client from the registry at once, and deletes the referenced Secret only when it is the one POST generates for that cluster (cluster-<name>-kubeconfig) and carries `gameplane.local/cluster-kubeconfig=true` (Secrets created before managed-by labelling included); any other Secret, including one named for a different cluster, is left in place
 - `/events` — SSE: real-time K8s events (multiplexed per namespace + cluster). The route needs `servers:read`; the stream then carries only the kinds the caller may read in the resolved cluster and namespace, each gated by the permission its GET route needs (`rbac.ReadPermission`): servers → `servers:read`, templates → `templates:read`, backups and restores → `backups:read`, schedules → `schedules:read`. Tests: `TestEvents_StreamsOnlyReadableKinds` (`handlers/events_scope_test.go`); e2e `TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions` (bucket `operator`). Each watched kind is first listed with `limit=1` and then watched from the returned resourceVersion, so a new connection only sees changes made after it opened; it no longer receives a synthetic ADDED event for every existing object. If that list fails, the watch falls back to an empty resourceVersion. Test: `TestEvents_WatchesFromListResourceVersion` (`handlers/events_scope_test.go`).
 - `/servers/{name}/events` — SSE: pod-level events
+- `POST /servers/{name}:wake` wakes a server the idle policy put to sleep. `POST /servers/{name}:clone` (body `{"newName"}`) copies a server. `POST /servers/{name}:wipe-data` (body `{"confirm": "<server name>"}`) suspends the server and empties its data volume.
+- Other agent routes: `GET /servers/{name}/status`, `POST /servers/{name}/actions/run`, `GET /servers/{name}/logs/download`, `/servers/{name}/players` (list, banned, whitelist, kick, ban, unban) and `/servers/{name}/mods` (list, install, upload, remove).
+- `GET /pods`, `/pods/{name}`, `/kube-events`, `/servers/{name}/pods` and `/servers/{name}/logs/pod/tail` — read-only pod, event and log-tail reads. The control-plane namespace is for cluster administrators on the local cluster.
 - `/users/me` — GET: own profile (embeds `preferences`, see below)
 - `/users/me/servers` — GET: own GameServers (owner/collaborator)
 - `/users/me/preferences` — GET/PUT: own theme/styling preferences (feature 016)
@@ -204,6 +212,8 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 - `/users/me/themes`, `/users/me/themes/{id}`, `/users/me/themes/{id}/update` — own installed themes (spec 043, see "Theme marketplace")
 - `/themes/catalog`, `/themes/catalog/{id}`, `/themes/catalog/{id}/preview/{light|dark}` — GET: theme catalog, any signed-in user (spec 043)
 - `/themes/sources`, `/themes/sources/{name}`, `/themes/sources/{name}/refresh` — theme source admin, `themes:manage` (spec 043)
+- `/users/me/mcp-tokens` (GET, POST, `DELETE /{id}`) — own MCP tokens. `GET /users/{id}/mcp-tokens` (`users:read`) and `DELETE /users/{id}/mcp-tokens/{tokenId}` (`users:manage`) act on another account.
+- `POST /users/{id}/reset-password` — set a new password for an account and end its sessions
 - `/users/me/language` — PUT: set or clear own language choice (spec 019; see below)
 - `/users` — GET, POST: list and create users
 - `/users/{id}` — PATCH, DELETE: manage users (admin only). DELETE runs `db.Store.DeleteUser`: one transaction deletes the user's `oidc_links`, `user_preferences`, `sessions`, `api_tokens` and role bindings, revokes the share links the user created (sets `revoked_at`), then deletes the `users` row. It does not rely on FK cascades (off on SQLite). An SSO subject whose user was deleted is provisioned as a new user on its next login
@@ -213,6 +223,7 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 - `/roles` — GET catalog and custom roles; POST/PATCH/DELETE custom roles. A PATCH whose permission list drops `users:manage` from a role that grants it is refused (400) when that role is the caller's own primary role, or when every user who can manage users holds that role — the same lockout guards `PATCH /users/{id}` applies to a role change. Tests: `TestRoles_UpdateKeepsCallersOwnUserManagement`, `TestRoles_UpdateKeepsAtLeastOneUserManager`, `TestRoles_UpdateRemovesUserManagementWhenAnotherManagerRemains` (`handlers/roles_guard_test.go`); e2e `TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions` (bucket `operator`)
   - A role used by any remote-wide binding cannot gain global/control-plane permissions until those bindings are removed; safe permission removal still takes effect on the next request. Safe remote binding validation/insertion, role permission edits, and the role deletion in-use check share the existing user-management lock. This prevents a concurrent edit or delete/recreate from widening a supplemental remote grant. Existing externally provisioned global remote-wide bindings retain their prior removal protection. Tests: `TestRemoteBindings_*` (`handlers/remote_bindings_test.go`).
 - `/admin/audit` — GET: audit log (searchable, hash-chain verifiable)
+- `/admin/audit/verify` — GET: checks the hash chain of the stored audit events
 - `/admin/audit/export` — GET: streams the full matching audit trail as a download, `?format=csv` (default) or `?format=json`; optional filters `since`/`until` (RFC3339 timestamps, inclusive), `actor` (case-insensitive substring), `method` (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`), and `status` (class `2xx`/`4xx`/`5xx`); an unrecognised `format`, `method`, or `status` value returns 400. CSV header, in column order: `id, ts, actor, method, path, target, status, ip, reason`. JSON is a top-level array of the same `audit.Event` objects `/admin/audit` returns.
 - `/admin/config` — GET; `/admin/config/{section}` — PUT: global settings (OIDC, notifications, telemetry, module upload limits, etc.)
 - **instanceName field:** The `instanceName` field on `/admin/config` is optional; when omitted or empty, notifications fall back to "Gameplane" as the instance identifier.
@@ -241,7 +252,8 @@ All cluster-dispatch routes accept `?cluster={name}` (validates against register
 - All authenticate via session and cluster/namespace RBAC. Pod logs and PTY use
   the selected registry client's Kubernetes credentials and verify the
   GameServer → StatefulSet → Pod owner UID chain before opening streams.
-- Agent routes use local mTLS and reject non-local selectors. Pod logs and PTY
+- Agent routes use local mTLS for the home cluster and the registered agent
+  gateway for a remote one (503 without a gateway). Pod logs and PTY
   accept registered `?cluster=` targets without requiring agent mTLS.
 - A browser cluster switch closes old streams and cancels retries/queued input.
   Pod log polling stops if a Pod is replaced; reconnects validate ownership again.
@@ -288,7 +300,7 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
 **Mounting & configuration:**
 - `MountCapture(r chi.Router, reg *kube.Registry, auditor *audit.Auditor, cfg CaptureConfig, agentCABundle, agentClientCert, agentClientKey string)` — wires capture endpoints on a chi.Router with cluster dispatch and authenticated local sidecar or remote gateway transport
 - `type CaptureConfig struct { FeatureEnabled bool; GatewayNamespace string; DefaultRetentionSeconds, MaxRetentionSeconds int64; DefaultMaxDurationSecs int; DefaultMaxSizeBytes int64 }` — local capture settings plus the central namespace for remote gateway credential lookup; passed from `cmd/main.go`
-- Registered in api/cmd/main.go's `run()` with CaptureConfig fields bound from: `--capture-enabled` and `--capture-default-max-duration` (CLI flags), plus `GAMEPLANE_CAPTURE_DEFAULT_RETENTION`, `GAMEPLANE_CAPTURE_MAX_RETENTION`, and `GAMEPLANE_CAPTURE_DEFAULT_MAX_SIZE` (env-only, no corresponding flag)
+- Registered in api/cmd/main.go's `main()` with CaptureConfig fields bound from: `--capture-enabled` and `--capture-default-max-duration` (CLI flags), plus `GAMEPLANE_CAPTURE_DEFAULT_RETENTION`, `GAMEPLANE_CAPTURE_MAX_RETENTION`, and `GAMEPLANE_CAPTURE_DEFAULT_MAX_SIZE` (env-only, no corresponding flag)
 
 **Implemented endpoints (cluster-dispatch via `?cluster=`, all require `captures:manage` RBAC permission, all authenticate via session, audit all writes synchronously before response):**
 
@@ -298,9 +310,9 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
   - Validates pcap-filter expression before CRD creation (FR-003; character whitelist + length check, no full BPF compile); returns 400 on invalid filter (e.g., control chars, >1024 chars)
   - Enforces maximum one Pending/Running capture per server (rejects with 409 Conflict if one exists); checks both `status.capture.activeCapture` and scans all NetworkCaptures as a guard against eventual consistency lag
   - Validates duration (1..3600s) and size (1..cluster-max bytes); returns 400 if out of range
-  - Clamps TTL to cluster maximum at request time; returns 400 if exceeds max (cluster maximum is 604800s / 7 days by default, storage-limitation-informed, not a legal requirement)
+  - Validates TTL (60s to the cluster maximum); returns 400 outside that range (cluster maximum is 604800s / 7 days by default, storage-limitation-informed, not a legal requirement)
   - Creates NetworkCapture CR with ownerReference to GameServer (cascade delete on server deletion)
-  - Audit: `WriteSync()` before response body is sent (FR-006); reason field records "server_not_found", "capture_not_enabled", "invalid_filter", "invalid_duration", "invalid_size", "capture_in_progress", "ttl_exceeded", "create_failed", or "" on success
+  - Audit: `WriteSync()` before response body is sent (FR-006); reason field records "invalid_body", "server_not_found", "capture_not_enabled", "invalid_filter", "invalid_duration", "invalid_size", "capture_in_progress", "ttl_too_small", "ttl_exceeded", "create_failed", or "" on success
 
 - **POST `/servers/{name}:capture-stop`** — Request that a Pending/Running NetworkCapture be stopped; request body: `{captureId: string}`; response: `{captureId, phase, serverName, filter, createdAt, startedAt?, completedAt?, stoppingReason, bytesWritten, packetsWritten}` (HTTP 200 OK)
   - Returns 400 if `captureId` is missing or empty in request body
@@ -323,7 +335,7 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
   - Returns 400 if `id` is missing or empty
   - Returns 404 if capture not found, doesn't belong to this server, or phase == Expired
   - Response includes phase, timestamps (createdAt/startedAt/completedAt), filter, limits, byte/packet counts, and computed `expiresAt`
-  - Audit: `WriteSync()` before response; reason "not_found", "expired", or ""
+  - Audit: none (see "Capture operation auditing")
 
 - **GET `/servers/{name}:capture-file`** — Download completed PCAPNG file from sidecar; query param `id={captureId}` (HTTP 200 on success)
   - Returns 400 if `id` is missing or empty
@@ -404,13 +416,13 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
 
 **Group-claim extraction & role assignment:**
 - **Claim name:** Defaults to "groups" when `--oidc-groups-claim` is empty or unset. Otherwise uses the configured name. Extraction honors the configured (or default) name on every login (not cached).
-- **First-match precedence:** Roles are assigned in strict precedence order: admin → operator → viewer. A user whose IdP groups match any group in the admin mapping gets the admin role, even if they also match operator/viewer groups. If no tier matches, the policy's DefaultRole applies ("", "viewer", "operator", "admin", or "deny" to refuse login).
+- **First-match precedence (old `roleMappings` form):** Roles are assigned in strict precedence order: admin → operator → viewer. A user whose IdP groups match any group in the admin mapping gets the admin role, even if they also match operator/viewer groups. If nothing matches, the policy's DefaultRole applies: `""` means viewer, `deny` refuses the login, and any existing role can be named.
 - **Per-login re-evaluation:** Role assignment is computed fresh on every successful OIDC login, so a user's role changes immediately if their IdP groups change (or if the group-claim name in config changes).
 - **Two safety guards:**
   1. Role assignment only applies when mappings are explicitly configured (when overrides exist or when Helm seeded them). No automatic role assignment from bare group names without explicit mapping.
-  2. Demotion guard: A user who is the **only user able to manage users** (sole admin, or sole admin-equivalent) cannot be demoted or removed from the admin role by the login-time role assignment flow. This prevents accidental lockout: if a user is currently the only admin and a role remapping would remove their admin status, the remapping is skipped (logged as warn), leaving them as admin. The guard applies only on login re-evaluation; the override API (PATCH /admin/config/auth) does not enforce it (an explicit admin action).
+  2. Demotion guard: A user who is the **only user able to manage users** (sole admin, or sole admin-equivalent) cannot be demoted or removed from the admin role by the login-time role assignment flow. This prevents accidental lockout: if a user is currently the only admin and a role remapping would remove their admin status, the remapping is skipped (logged as warn), leaving them as admin. The guard applies only on login re-evaluation; the override API (`PUT /admin/config/auth`) does not enforce it (an explicit admin action).
 - **Re-evaluation trigger:** re-evaluation runs whenever the effective policy the role was computed from has role mappings — for the Helm provider that is the Helm seed merged with `helmOverride`, so an override alone (no Helm-seeded mappings) is enough.
-- **Audit (FR-014):** every applied role assignment (first login, or a re-evaluation that changes the role) is audited with reason `oidc role assigned: provider=<name> matched=<group> from=<old> to=<new>`, for the Helm provider (`provider=helm`) and for every dashboard-managed provider (`provider=<provider name>`). A demotion skipped by the guard is logged, not audited.
+- **Audit (FR-014):** role decisions are audited as described under "SSO role rules and role source"; a demotion skipped by the guard is recorded with `result=guard_last_manager`.
 
 **The helmOverride overlay:**
 - **Storage:** Lives in the "auth" config row as `helmOverride.roleMappings.{admin, operator, viewer}`. No separate table, no migration beyond the existing config table. The entire overlay is optional.
@@ -427,7 +439,7 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
 - **Returned by:** `GET /admin/config` (requires `config:read` permission)
 - **Content:** Read-only snapshot of Helm-seeded values captured at startup:
   - `gameDataStorageClass` (string, the value of `--game-data-storage-class` flag)
-  - `oidcHelmProvider` (object with `groupsClaim`, `defaultRole`, `roleMappings.{admin, operator, viewer}` — the original Helm seed, never merged with overrides)
+  - `oidcHelmProvider` (object with `groupsClaim`, `defaultRole`, `roleMappings.{admin, operator, viewer}`, `roleRules` — the original Helm seed, never merged with overrides)
 - **Immutability:** Never changes after startup, unaffected by any override (helmOverride.roleMappings changes do not appear here). Allows clients to always see what was Helm-configured vs. what was overridden.
 - **Presence:** Absent entirely when no install-time values are reportable (empty storage class, no Helm OIDC).
 
@@ -439,7 +451,7 @@ Per-user dashboard styling (theme preset, appearance mode, custom colors, custom
 
 - `user_preferences` — 1:1 with `users`:
   - `user_id` INTEGER PRIMARY KEY, REFERENCES `users(id)` ON DELETE CASCADE (FK enforced only on Postgres; modernc-sqlite runs with FK OFF, matching the convention noted in 003_roles.sql)
-  - `theme_type` TEXT NOT NULL DEFAULT 'preset' — base mode: `"preset"` | `"custom_colors"` (custom CSS is an independent overlay flag, not a base mode)
+  - `theme_type` TEXT NOT NULL DEFAULT 'preset' — base mode: `"preset"` | `"custom_colors"` (and `"installed"` since spec 043, see "Theme marketplace") (custom CSS is an independent overlay flag, not a base mode)
   - `preset_id` TEXT NOT NULL DEFAULT 'pink' — `"pink"` | `"legacy"`
   - `appearance_mode` TEXT NOT NULL DEFAULT 'system' — `"light"` | `"dark"` | `"system"`
   - `custom_accent`, `custom_surface` TEXT NULL — `#RRGGBB` hex colors
@@ -508,7 +520,7 @@ Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Hand
   - POST `:capture-start` (start) — recorded before response
   - POST `:capture-stop` (stop) — recorded before response
   - GET `:capture-file` (download) — recorded before response (despite being a GET, because FR-006 explicitly names "download" as a required audit event)
-  - DELETE `:capture` (delete, future Phase 2 task) — recorded before response
+  - DELETE `:capture` (delete) — recorded before response
   
 - **RECOMMENDED (product decision, not FR-006-mandated):** GET `:captures` (list) audit is recommended but not required by FR-006
 
@@ -517,7 +529,7 @@ Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Hand
 **Audit implementation pattern** (api/internal/audit/audit.go and api/internal/handlers/capture.go):
 
 - **Synchronous writes:** All capture handlers call `Auditor.WriteSync(ctx, method, path, target, reason, status)` directly before writing the HTTP response body to the client
-- **Signature:** `WriteSync(ctx context.Context, method, path, target, reason string, status int) error` (api/internal/audit/audit.go:884)
+- **Signature:** `WriteSync(ctx context.Context, method, path, target, reason string, status int) error` (api/internal/audit/audit.go)
 - **Timing:** The audit row is inserted into the database **before WriteHeader is called**, so if the audit write fails, the handler returns HTTP 500 (internal error) without sending the response body — **a failed audit write fails the entire capture operation (FR-006)**
 - **Error handling:** WriteSync returns an error if the database write fails; the handler must check the return value and bail if it's non-nil. This is enforced by a helper method `auditWriteOrFail` in capture.go, which returns false on write failure (the handler then returns 500 without proceeding)
 - **One row per request:** after a successful WriteSync, `auditWriteOrFail` calls `audit.MarkRecorded(ctx)`, which makes the global `audit.Middleware` skip its generic row for that request, so each capture mutation is audited once (the explicit row also carries `reason` and the composite `target`). If WriteSync fails the flag stays unset and the middleware row is written as a fallback
@@ -525,17 +537,17 @@ Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Hand
 **Audit reason field** (migration 007_audit_reason.sql and audit.go):
 
 - **Column:** `audit_events.reason` (nullable TEXT, added by migration 007_audit_reason.sql, api/internal/db/migrations/)
-- **Purpose:** Structured, machine-readable reason codes for operations that need fault reporting beyond HTTP status — e.g., capture start may fail with reasons "server_not_found", "capture_not_enabled", "invalid_filter", "invalid_duration", "invalid_size", "capture_in_progress", "ttl_exceeded", "create_failed", or "" on success
-- **Hash chain compatibility** (api/internal/audit/audit.go:330-356):
-  - The `reason` field **participates in the hash chain ONLY when non-empty** (api/internal/audit/audit.go computeHash function, starting at line 403)
+- **Purpose:** Structured, machine-readable reason codes for operations that need fault reporting beyond HTTP status — the capture start reasons are listed under `:capture-start` above
+- **Hash chain compatibility** (api/internal/audit/audit.go):
+  - The `reason` field **participates in the hash chain ONLY when non-empty** (api/internal/audit/audit.go computeHash function)
   - Pre-migration rows (written before 007_audit_reason.sql shipped) have NULL/empty reason and were hashed without a reason field; their stored hash remains valid and is verified bit-for-bit
   - Post-migration rows with non-empty reason include it in their content hash; two rows differing only in reason hash differently
-  - The Verify function (api/internal/audit/audit.go:552) correctly reconstructs this at each row: pre-migration rows are hashed without reason (as originally computed), post-migration rows with non-empty reason include it
+  - The Verify function (api/internal/audit/audit.go) correctly reconstructs this at each row: pre-migration rows are hashed without reason (as originally computed), post-migration rows with non-empty reason include it
   - This preserves backward compatibility: the hash chain is never invalidated by the migration, and pre-existing audit rows remain verifiable
 
 **Fan-out to external sinks:**
 
-- WriteSync passes the reason field to all configured external sinks (webhook, S3, stdout) via the Event struct (the Event type, api/internal/audit/audit.go:1018, and the webhook payload at line 186), enabling external audit systems to capture structured failure reasons alongside the HTTP status code
+- WriteSync passes the reason field to all configured external sinks (webhook, S3, stdout) via the Event struct (the Event type in api/internal/audit/audit.go), enabling external audit systems to capture structured failure reasons alongside the HTTP status code
 
 **Captures:manage permission model** (api/internal/rbac/ and api/internal/db/migrations/):
 
@@ -563,7 +575,6 @@ Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Hand
 **Security & invariants:**
 
 - **Asymmetry clarity:** Enable is live and restart-free. Disable is similarly live but not truly "off"  — the container remains in the pod until recreation. Spec.md documents this precisely; dashboa will surface it to users (e.g., "Capture disabled but sidecar remains until pod restart").
-- **RBAC ordering (critical):** All 10 capture permission rows in `api/internal/rbac/rbac.go` (lines 340-349) MUST precede the `servers:read` rule and the `servers:write` catch-all. Path matching is done on segment "servers" (via chi's `{name}` segment stripping), so a /servers/{name}:verb verb routes as "servers" segment. An unordered insertion after servers:write would silently grant capture access to the operator role (which holds servers:write), breaking the security requirement that only admin has capture permissions (FR-005/SC-005). CI does not currently detect this regression; future edits must preserve order or add a structural test.
 - **Concurrent capture limit (API + operator):** API enforces at creation time (rejects 409); operator enforces again at reconciliation time. Two independent gates prevent race conditions and eventual-consistency lag.
 - **Sidecar authentication:** mTLS only; both client cert+key and server CA are passed from cmd/main.go to MountCapture and built into an http.Client. No sidecar auth tokens in URLs (SSRF risk), no secrets echoed in logs.
 
@@ -636,7 +647,7 @@ audit:read, config:read, config:manage (cluster-scoped)
 5. **Append-only migrations:** database schema mutations are irreversible (migrations 001-028); no down-migrations
 6. **Login rate limiting:** `/auth/login` is per-IP (burst 10, 5/min, `LoginLimiter`) plus a per-username throttle layered on top (burst 6, 3/min, `LoginUserLimiter` in `auth/ratelimit.go`, applied from `auth/local.go`), which a browser carrying a valid `gameplane_login_device` cookie for that username (set on a successful login, HMAC using a process-local SQLite key or a shared PostgreSQL key with a signed expiry) skips; the OIDC callback routes (`/auth/oidc/{provider}/callback`, legacy `/auth/oidc/callback`) are per-IP only (burst 10, 10/min via `OIDCCallbackLimiter`), no per-user dimension. Keys passed to `TokenBucket.check` (the request-budget path used by login, SFTP login and the other `requestBudget` callers) are hashed to a SHA-256 hex digest on both drivers, so the per-username bucket stays a fixed size whatever the username length. Each in-memory budget holds at most 100,000 buckets (`defaultMaxBuckets`); a new key at the cap evicts the least recently used bucket, which starts full if its key returns. `/metrics` exposes `gameplane_api_ratelimit_buckets{budget}` (buckets held) and `gameplane_api_ratelimit_bucket_evictions_total{budget}`. The per-IP limiter buckets (login, OIDC callback, share, MCP/SFTP token-fail, SFTP login) key on the IPv6 /64 prefix via `auth.LimiterSourceKey`; IPv4 (and IPv4-mapped) addresses stay per address, and audit records keep the full address.
 7. **Audit hash-chain:** each audit_events row includes hash of previous row (prev_hash) + its own content hash (hash); detects DB-level UPDATE/DELETE tampering
-8. **Audit pagination is bounded:** The `Auditor.Page(req, limit, before)` method clamps the untrusted `limit` parameter to a maximum of 500 entries (`MaxAuditPageSize`). Clamping occurs at both the API handler layer (api/internal/handlers/audit.go line 26) and the store layer (api/internal/audit/audit.go line 1037) so untrusted input is bounded at the earliest opportunity and again at use time. The allocated slice is always created with capacity within the bound (`make([]Event, 0, limit)` after clamping), guaranteeing that no untrusted client input can cause unbounded memory allocation regardless of how the limit value flows through the system.
+8. **Audit pagination is bounded:** The `Auditor.Page(req, limit, before)` method clamps the untrusted `limit` parameter to a maximum of 500 entries (`MaxAuditPageSize`). Clamping occurs at both the API handler layer (api/internal/handlers/audit.go) and the store layer (api/internal/audit/audit.go) so untrusted input is bounded at the earliest opportunity and again at use time. The allocated slice is always created with capacity within the bound (`make([]Event, 0, limit)` after clamping), guaranteeing that no untrusted client input can cause unbounded memory allocation regardless of how the limit value flows through the system.
 9. **Session CSRF protection:** CSRF token paired with session token; validated on state-changing requests. The CSRF cookie is deliberately **not** `HttpOnly` — the SPA reads it via JS and echoes it back as the `X-Gameplane-CSRF` header (double-submit pattern); making it `HttpOnly` would break the protection it's providing. The session cookie itself stays `HttpOnly`. Cookie *clearing* (logout) always sends `HttpOnly` regardless of the original cookie, since a delete carries no value for a script to read and the browser matches the clear on Name/Domain/Path alone. This is why the `.golangci.yml` gosec G124 exclusion is scoped narrowly to `api/internal/auth/sessions.go`.
 10. **Cluster-watch logging is privacy-preserving:** The `kube.Watch` goroutine logs cluster synchronization events using only the cluster name and error details, never secret material. While cluster credentials are held in memory and used to construct clients, logging never includes kubeconfig bytes, API tokens, or other sensitive data. The taint-source variable naming (`kubeconfigField` for field names like "kubeconfig") is distinct from the actual credential bytes flowing through the client, preserving clarity for future readers and static analysis.
 11. **Secure error handling:** internal errors (DB failures, K8s API errors) logged in full; safe generic messages sent to clients
@@ -652,6 +663,11 @@ audit:read, config:read, config:manage (cluster-scoped)
 **Internal (same workspace via go.work):**
 - `github.com/GameplanePanel/gameplane/netguard` — dial-time address guard for outbound HTTP: mod-registry browse/search and the Steam name resolver use `IsPublic`; notification sinks use `IsAllowed`
 - `github.com/GameplanePanel/gameplane/gameaction` — console-injection guard + command-template renderer
+- `github.com/GameplanePanel/gameplane/gameversion` — custom game version resolver (spec 050)
+- `github.com/GameplanePanel/gameplane/gp-module` — module builder behind `/modules/builder/*`
+- `github.com/GameplanePanel/gameplane/themepkg` and `bundlefetch` — theme package validation and source fetching (spec 043)
+- `github.com/GameplanePanel/gameplane/i18n` — language packs and ICU formatting
+- `github.com/GameplanePanel/gameplane/telemetryschema` — usage report contract
 
 **External (go.mod):**
 - `github.com/go-chi/chi/v5` v5.5.0 — HTTP router, middleware
@@ -720,18 +736,17 @@ Valid public share responses include `instanceName` from the panel’s general s
 - Creates `share_links` table: signed, revocable tokens for unauthenticated access to a single GameServer's status and connection address, optionally with start capability
 - Token never stored; only SHA-256 hash persisted and indexed for O(1) lookup
 - Revocation (`DELETE /servers/{name}/shares/{id}`, `db.Store.RevokeShareLink`) matches the link's cluster, namespace, server name and id; no match returns `db.ErrShareLinkNotFound`, which the handler answers with 404
-- Pre-existing; not part of the Phase 2 Foundational feature scope
 - `created_by` has no foreign key on Postgres (the SQLite file's `ON DELETE CASCADE` never fires there), so a deleted user's links stay behind, revoked, on both drivers
 - **revokedAt** field: The response to `POST /servers/{name}:shares` (create) and `GET /servers/{name}:shares` (list) includes a nullable `revokedAt` field: an RFC3339 string when the link was revoked, or JSON `null` while the link remains active.
 
-**007_audit_reason.sql:** (Phase 2 Foundational: capture operation auditing)
+**007_audit_reason.sql:** (capture operation auditing)
 - Adds nullable `reason TEXT` column to `audit_events`
 - Used by synchronous audit writes (`Auditor.WriteSync`) to record machine-readable failure reasons for operations like network captures
 - Existing rows retain NULL `reason`; the audit hash-chain boundary preserves backward compatibility (see below)
 
-**008_captures_rbac.sql:** (Phase 2 Foundational: capture permissions)
+**008_captures_rbac.sql:** (capture permissions)
 - Does not insert `captures:manage` into `role_permissions`; the file only documents the decision (the `captures:manage` catalog entry lives in `api/internal/rbac/catalog.go`). Admin holds the permission through the `*` wildcard seeded in `003_roles.sql`; an explicit grant would break the `['*']` admin-set test
-- Only admin role grants capture access in Phase 2 Foundational; future phases determine operator role grantability
+- The catalog marks `captures:manage` namespaced, so a custom role can grant it
 
 **009_share_links_cluster.sql:** (multi-cluster share links)
 - Adds `cluster TEXT NOT NULL DEFAULT 'local'` to `share_links`; binds a link to the cluster it was created on
@@ -820,7 +835,7 @@ Foreign keys are enforced only on Postgres (modernc-sqlite runs with FK OFF); th
 - **S3 delivery (durable).** The API runs the S3 sink from `NewDurableS3Sink`: the audit table is the outbox. The sink keeps a delivery position under config key `audit.s3.cursor` and uploads rows past it in id order as one NDJSON object, when 100 events wait, at 1 MiB, or every 5 s. A failed upload is retried with backoff from 1 s to 30 s until it succeeds; later rows wait behind it, nothing is skipped, and each failed attempt adds the batch size to `gameplane_audit_s3_events_total{result="failed"}`. The position is created in the transaction of the first insert after the sink is enabled, so enabling it for the first time does not upload stored history; a position left by an earlier run is kept, so a sink turned on again also uploads the rows stored while it was off. With several API replicas one holds a 90 s lease on the position and the others do not upload. The object key is `<prefix>/<YYYY>/<MM>/<DD>/<HHMMSS>-<firstID>-<lastID>-<count>.ndjson` (date and time of the first event, UTC; the count tells a batch from a smaller one with the same first and last row). Delivery is at-least-once: the same batch overwrites its object, but after a crash between an upload and the position update the same events can be in two objects, so each line carries the row `id` and chain `hash`. Rows a retention sweep deletes before delivery are added to `result="dropped"`. An event whose database insert failed has no row: it is sent from memory, best effort (3 tries), and counts as `result="dropped"` when S3 refuses it. On shutdown the API makes one last upload attempt (about 2 s); the rest goes out after the next start.
 - **Webhook sink context threading:** `WebhookSink.Start` runs the delivery worker until its context is cancelled; on cancellation it calls `drain`, which best-effort-ships whatever's still buffered within a short (2s) deadline so a wedged endpoint can't stall process exit. Both `drain` and the normal per-event `post` path detach from the worker's context via `context.WithoutCancel` before making the HTTP call — the `Start` select loop can still pick a buffered event right after cancellation, and a cancelled context would fail that delivery even though the event could still be shipped. Because `WithoutCancel` strips the deadline along with the cancellation, `post` re-applies the caller's own deadline (if any) onto the detached context, so `drain`'s 2s budget survives the trip through `post` instead of being silently discarded.
 
-### Audit Reason field (Phase 2 Foundational)
+### Audit Reason field
 
 - **Column:** `audit_events.reason` (nullable TEXT, added by migration `007_audit_reason.sql`)
 - **Purpose:** Machine-readable failure reason for operations that need structured fault reporting beyond HTTP status codes (e.g., network capture start/stop operations)
@@ -830,7 +845,7 @@ Foreign keys are enforced only on Postgres (modernc-sqlite runs with FK OFF); th
   - Extracts actor from context (set by auth middleware)
   - Extracts client IP from context (set by the `auth.ClientIPFromTrustedProxies` middleware)
   - Generates RFC3339 timestamp
-  - Returns error if DB write fails. Most synchronous callers treat this as **non-fatal** (log it, don't fail the request — e.g. `config.go`'s role-mapping override/reset audit). The network capture handlers are the deliberate exception (FR-006): they check the return value via `auditWriteOrFail` and bail with 500 without proceeding, so a failed audit write does fail those operations (see "Network capture endpoints" above and `WriteSync` at capture.go)
+  - Returns error if DB write fails. Most synchronous callers treat this as **non-fatal** (log it, don't fail the request — e.g. `config.go`'s role-mapping override/reset audit). The network capture handlers are the deliberate exception (FR-006): they check the return value via `auditWriteOrFail` and bail with 500 without proceeding, so a failed audit write does fail those operations (see "Capture operation auditing" above)
   - Fan-outs to external sinks (webhook, S3, stdout) with reason included
 - **Hash-chain boundary (backward compatibility):** The `reason` field is included in the canonical hash **only when non-empty**. This preserves the hash computation of pre-migration rows (which have NULL/empty reason) bit-for-bit identical. A post-migration row with a non-empty reason hashes differently, providing integrity protection. Rows differing only in reason will hash differently; Verify still walks the chain correctly across both pre- and post-migration rows.
 
@@ -909,10 +924,10 @@ The API is a gateway for these routes (core rule 10): it creates a `BackupExport
    - ~2 min
 
 3. **E2E (kind + Helm)**
-   - Real kind cluster (1.31)
+   - Real kind cluster
    - Real Helm chart installation
    - Real agents + console/file operations
-   - Bucket sharding (api-auth, api-rbac, api-agent, ratelimit, bot-fast, bot-heavy, multicluster)
+   - Bucket sharding, defined in `test/e2e/buckets.sh`
    - ~10-20 min total (parallel buckets on CI)
 
 ### Coverage gate
@@ -921,7 +936,7 @@ The API is a gateway for these routes (core rule 10): it creates a `BackupExport
 
 Excluded:
 - `cmd/` (main.go + flag/signal wiring)
-- `internal/db/db_postgres.go` (Postgres driver, build-tag gated; excluded from the coverage gate because coverage runs without `-tags postgres`. The `api (postgres)` CI job builds it and runs `internal/db`'s tests, including `db_postgres_test.go`, against a PostgreSQL service container)
+- `internal/db/db_postgres.go` (Postgres driver, build-tag gated; excluded from the coverage gate because coverage runs without `-tags postgres`. The `api (postgres)` CI job builds it and runs the whole API suite, envtest included, against a PostgreSQL service container)
 
 Final 20% gap concentrated in:
 - `ws/attach.go` handle() (SPDY exec proxy, exercised by e2e)
@@ -939,87 +954,6 @@ Final 20% gap concentrated in:
 - **`api/go.mod`** — dependency versions (source of truth for go.mod)
 - **Makefile** — `make test-go`, `make cover`, `make lint-go`, `make images`; CI runs via GitHub Actions
 
-
-## Drift Fixes
-### Removed Endpoints
-<!-- REMOVED: DELETE /module-sources — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: DELETE /roles — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /admin/cluster/{op} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /admin/system-logs — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /cluster/actions — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /login — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /mod-updates/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /module-sources — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /modules/{name}:uninstall — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /pod-events — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /registry/{provider}/search — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /servers/{name}/console — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /servers/{name}/files — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /servers/{name}:collaborators — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /servers/{name}:start — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /users/{id} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /{id} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /admin/auth — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /admin/config — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /admin/notifications — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /admin/registries/{provider}/secret — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /mod-ids/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /roles — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /users/{id}/role-bindings — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /backup-destinations/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /backups/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /cluster — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /module-sources — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /modules/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /restores/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /schedules/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /servers/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /templates/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /users/{id} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PUT /backup-destinations/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PUT /module-sources — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PUT /modules/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PUT /users/{id} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-
-
-### Auto-Discovered Endpoints (Drift Detected)
-### Removed Endpoints
-<!-- REMOVED: /modules/sources — DELETE removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /roles — DELETE removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/system-logs — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /auth/oidc/callback — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /auth/oidc/{provider}/callback — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /mod-updates/{name} — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /users/{id} — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/auth — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/config — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/notifications — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/registries/{provider}/secret — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backup-destinations/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backups/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /mod-ids/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /modules/sources — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /restores/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /roles — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /schedules/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /servers/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /templates/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /users/{id}/role-bindings — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/notifications/sinks/{name}/test — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /auth/login — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backup-destinations/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backups/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /modules/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /restores/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /schedules/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /servers/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /shares/{token} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /templates/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /users/{id} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backup-destinations/{name} — PUT removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /modules/sources — PUT removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /modules/{name} — PUT removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /users/{id} — PUT removed in commit <sha> 2026-09-28 -->
 
 ## Optional private agent gateway
 

@@ -14,7 +14,7 @@
 
 ## Which frames are screens
 
-Every top-level frame or instance on the `Dashboard` page, except notes (`Note — …`), the canvas row labels (`Row NN · …`), and the component boards (`HeroUI: Design System Components`, `Gameplane: App Components`, `Shared Components Band`, `Reference frame`).
+Every top-level frame or instance on the `Dashboard` page, except notes (`Note — …`), the canvas row labels (`Row NN · …`), and the component boards (`HeroUI: Design System Components`, `Gameplane: App Components`, `Shared Components Band`, `Reference frame`, `dashboard-utility`).
 
 ## File names
 

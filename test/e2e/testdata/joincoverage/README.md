@@ -21,8 +21,8 @@ Each fixture directory is a **miniature repository root** containing:
 
 - **`README.md`**: Documents the check number, expected error message, and why this fixture triggers that specific check.
 - **`docs/game-coverage.md`**: A malformed or inconsistent coverage table (usually broken in only one way).
-- **`modules/`**: A minimal directory structure with empty module directories (one per line in the coverage table, with special exceptions noted below).
-- **`buckets.sh`** (optional): A minimal buckets.sh implementation for fixtures that need it (e.g., check 15).
+- **`modules/`**: A minimal directory structure with module directories that hold only a `module.yaml` (one per line in the coverage table, with special exceptions noted below).
+- **`buckets.sh`** (optional, check 15 only): A minimal bucket list for reference. The verifier does not read it; it always uses the `buckets.sh` next to the script.
 
 The verifier is pointed at each fixture directory root using the `--root <dir>` override and reads `docs/game-coverage.md` relative to that root.
 
@@ -59,7 +59,7 @@ This ensures the verifier itself is correct and catches regressions when checks 
 
 ## Using Fixtures for Manual Testing
 
-To manually test the verifier against a fixture (after another agent adds the `--root` override):
+To manually test the verifier against a fixture:
 
 ```bash
 # From repo root, test against a fixture:
@@ -86,5 +86,5 @@ echo $?  # Should be 0
 - **`case-uninitialized-submodule/`**: Has NO `modules/` directory at all, to trigger the "modules not initialized" check.
 - **`case-missing-module/`**: Has `modules/factorio/` in the filesystem but `factorio` is NOT listed in coverage.md (only minecraft-java is). This violates the rule that every module in modules/ must be listed.
 - **`case-stray-module/`**: Lists `factorio` in coverage.md but only has `modules/minecraft-java/` (not `modules/factorio/`). This violates the rule that every listed module must exist in modules/.
-- **`case-test-bucket-mismatch/`**: Includes a minimal `buckets.sh` that defines `bot-fast` but does NOT list the test that coverage.md claims is in that bucket.
+- **`case-test-bucket-mismatch/`**: The coverage table puts a test in a bucket that does not list it. The fixture's own `buckets.sh` shows the case; the verifier reads the real one.
 

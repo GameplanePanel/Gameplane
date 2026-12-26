@@ -2,13 +2,13 @@
 
 ## Coverage Status
 
-- **Status**: active
+- **Status**: blocked-doc
 - **Depth**: QUERY
 - **Test**: TestGameServer_NuclearOptionBot_Query
 - **Bucket**: bot-heavy
 - **Last Verified**: —
-- **Blocker**: None
-- **Blocker Class**: none
+- **Blocker**: UDP 7777 not bound; joins route through Steam game-server networking and the join handshake requires a real-client packet capture
+- **Blocker Class**: documentation
 
 ## On-Demand Invocation
 

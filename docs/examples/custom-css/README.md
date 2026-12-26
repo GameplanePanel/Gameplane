@@ -24,8 +24,8 @@ examples, copy the sections you want into a single stylesheet.
 ## Revert / safe mode
 
 - Turn the overlay off in Settings → Theme and Save again, or
-- Append `?safe-mode=1` to any app URL — this suspends the overlay
-  only; your saved stylesheet text is not deleted, or
+- Append `?safe-mode=1` to any app URL — this suspends the overlay and any
+  installed theme; your saved stylesheet text is not deleted, or
 - Press `Ctrl+Shift+Alt+T` while the app is open.
 
 ## Notes

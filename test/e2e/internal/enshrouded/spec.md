@@ -22,7 +22,7 @@ A successful run is the only event that licenses updating `Last Verified` to the
 
 **Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/enshrouded`  
-**Dependencies:** stdlib only (Go 1.25+); tested against mornedhels/enshrouded-server:1.7.2
+**Dependencies:** stdlib + shared `protocol/a2sproto` and `protocol/joindepth`; the test pins mornedhels/enshrouded-server:1.7.2
 
 ## Purpose
 
@@ -30,7 +30,7 @@ End-to-end test harness for Enshrouded, proving that a Gameplane-managed Enshrou
 
 1. Implements a probe application (`app.go`) that runs as a Kubernetes Job inside the test cluster.
 2. Connects to the game server via cluster network (Service DNS) rather than `kubectl port-forward`, exercising the real network path a player uses.
-3. Sends an A2S_INFO request to the query port (UDP 15637) via the shared `protocol/a2s` package and requires a well-formed A2S_INFO response.
+3. Sends an A2S_INFO request to the query port (UDP 15637) via the shared `protocol/a2sproto` package and requires a well-formed A2S_INFO response.
 4. Logs the parsed server info (name/map/players) on success, or a bounded, non-gating raw-byte diagnostic on failure, for visibility into what the server actually sent.
 
 This is part of the game-bot test suite (`test/e2e/enshrouded_bot_e2e_test.go`).
@@ -39,7 +39,7 @@ This is part of the game-bot test suite (`test/e2e/enshrouded_bot_e2e_test.go`).
 
 ## Responsibilities
 
-1. **A2S_INFO query:** Send a real A2S_INFO request (via the shared `protocol/a2s` package) to the query port (UDP 15637) and parse the response.
+1. **A2S_INFO query:** Send a real A2S_INFO request (via the shared `protocol/a2sproto` package) to the query port (UDP 15637) and parse the response.
 2. **Diagnostic logging:** On A2S success, log the parsed server name/map/player count. On failure, send one bounded, non-gating raw-byte diagnostic probe and log the response (or explicitly log that nothing came back).
 3. **Depth measurement:** Return QUERY if the query port answers A2S_INFO. Return a fatal error if it never does before the deadline, as there is no other path available.
 4. **Retrying:** The probe retries because the server may be bootstrapping — it may answer queries before being fully ready for game join attempts.
@@ -60,7 +60,7 @@ test/e2e/internal/enshrouded/
 └── spec.md                     # This file
 ```
 
-The probe imports the shared `protocol/a2s` package (used by several other games in this bucket — v-rising, project-zomboid, 7-days-to-die). No enshrouded-specific protocol subpackage exists or is needed.
+The probe imports the shared `protocol/a2sproto` package (used by several other games, for example v-rising and project-zomboid). No enshrouded-specific protocol subpackage exists or is needed.
 
 ## External interface / contracts
 
@@ -88,32 +88,21 @@ func QueryInfo(ctx context.Context, addr string) (*Info, error)
 
 Reference: https://developer.valvesoftware.com/wiki/Server_queries
 
-### Shared Probe Package
+### Verdict contract
 
-(Defined by `probe` package; app.go is coded against this contract.)
-
-```go
-var ErrFatal error
-type Depth string
-const (Joined Depth = "JOINED"; Partial Depth = "PARTIAL"; Query Depth = "QUERY")
-type Flags struct { Addr string; Deadline time.Duration; Expect Depth }
-func ParseFlags() Flags
-func Retry(ctx context.Context, what string, attempt time.Duration, fn func(context.Context) error) error
-func Main(f Flags, run func(context.Context) (Depth, error))
-```
+The probe does not use `probe.Main` from `test/e2e/internal/probe`. It uses `test/e2e/internal/protocol/joindepth`: it parses `-addr`, `-deadline`, `-expect-depth` and `-expect-fail` itself, prints a `VERDICT` line and exits with `joindepth.ExitCodeFromVerdict`.
 
 ### App (`app.go`)
 
 **`func main()`**
-- Calls `probe.ParseFlags()` to register and parse shared flags (`-addr`, `-deadline`, `-expect-depth`).
-- Calls `probe.Main()` with a closure that runs `probeEnshrouded`.
-- Exits 0 only if `probeEnshrouded` returns the expected depth.
+- Parses the flags `-addr`, `-deadline`, `-expect-depth` and `-expect-fail`.
+- Calls `probeEnshrouded`, prints the `VERDICT` line and exits with the `joindepth` exit code.
 
-**`func probeEnshrouded(ctx context.Context, addr string) (probe.Depth, error)`**
+**`func probeEnshrouded(ctx context.Context, addr string) (joindepth.JoinDepth, string, error)`**
 - Parses the game server address and derives the query port address (host:15637).
 - Retries `a2s.QueryInfo` on the query port until it succeeds or the deadline expires.
-- On success, logs the parsed server name/map/player count and returns `probe.Query`.
-- On failure, sends one bounded, non-gating raw-byte diagnostic probe (own short timeout, independent of the — by then expired — probe deadline), logs whatever came back (or explicitly logs silence), and returns a fatal error.
+- On success, logs the parsed server name/map/player count and returns `joindepth.QUERY`.
+- On failure, sends one bounded, non-gating raw-byte diagnostic probe (own short timeout, independent of the — by then expired — probe deadline), logs whatever came back (or explicitly logs silence), and returns an error.
 
 **`func logRawDiagnostic(ctx context.Context, addr string)`**
 - Sends a single non-protocol byte and logs the raw response (hex, bounded) or explicitly logs that nothing came back within the diagnostic window.
@@ -159,11 +148,11 @@ Built with `GOWORK=off go build -o /tmp/p-enshrouded ./internal/enshrouded`:
 ## Dependencies
 
 **Internal to `test/e2e/internal/`:**
-- `probe` — shared harness and Depth type
-- `protocol/a2s` — A2S query protocol family
+- `protocol/joindepth`: depth and verdict types
+- `protocol/a2sproto` — A2S query protocol family
 
 **External:**
-- Stdlib only: `context`, `encoding/hex`, `fmt`, `log`, `net`, `time`.
+- Stdlib only: `context`, `encoding/hex`, `flag`, `fmt`, `log`, `net`, `os`, `time`.
 
 No external modules.
 
@@ -173,11 +162,11 @@ No external modules.
 
 2. **No state modification.** The probe is read-only; it does not send commands or modify server state.
 
-3. **Protocol is a real, documented query.** A2S_INFO is Valve's standard Server Queries protocol (https://developer.valvesoftware.com/wiki/Server_queries), parsed via the shared `protocol/a2s` package.
+3. **Protocol is a real, documented query.** A2S_INFO is Valve's standard Server Queries protocol (https://developer.valvesoftware.com/wiki/Server_queries), parsed via the shared `protocol/a2sproto` package.
 
 ## Testing & coverage
 
-**No unit tests for the probe itself.** Enshrouded probe testing relies entirely on the e2e test (`test/e2e/enshrouded_bot_e2e_test.go`) running against a real cluster and server. The shared `a2s` protocol family has its own unit test coverage in `test/e2e/internal/protocol/a2sproto/a2s_test.go`.
+**No unit tests for the probe itself.** Enshrouded probe testing relies entirely on the e2e test (`test/e2e/enshrouded_bot_e2e_test.go`) running against a real cluster and server. The shared `a2sproto` protocol family has its own unit test coverage in `test/e2e/internal/protocol/a2sproto/a2s_test.go`.
 
 **Manual local verification** (not a substitute for CI/real-server coverage): see "Local verification" under "Measured connectivity" above.
 
@@ -196,7 +185,7 @@ No external modules.
 - **Probe deadline:** 4 minutes (configured in `enshrouded_bot_e2e_test.go`; how long the in-cluster probe retries query port probes before timing out).
 - **CPU/memory requests:** 2 CPU, 8Gi memory; limits 4 CPU, 16Gi memory.
 
-**Measured in CI:** (pending first run)
+**Measurements:** none yet (this test never runs in CI).
 
 ### Readiness Probe
 
@@ -208,7 +197,7 @@ The shipped template declares `rcon: protocol: none` and `consoleMode: none`. En
 
 ### Heavy Set
 
-Enshrouded is included in the **heavy set** of bot tests (runs only with `GAMEPLANE_E2E_GAMES=all`). The heavy set is opt-in only (never runs in CI) due to large disk and boot-time requirements. Enshrouded requires 25Gi of storage and significant boot time to initialize world generation.
+Enshrouded is included in the **heavy set** of bot tests (runs only with `GAMEPLANE_E2E_GAME_BOT=1` and `GAMEPLANE_E2E_GAMES` set to `all` or a list that names it). The heavy set is opt-in only (never runs in CI) due to large disk and boot-time requirements. Enshrouded requires 25Gi of storage and significant boot time to initialize world generation.
 
 The command to run heavy games against an existing cluster:
 

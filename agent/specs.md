@@ -244,6 +244,7 @@ Resource usage env vars (set by the operator):
 | `/v2/pods/{uid}/identity`, `/v1/pods/{uid}/identity` | GET | Operator preflight: 204 only when `{uid}` matches `GAMEPLANE_POD_UID`; never mutates game state |
 | `/v1/pods/{uid}/quiesce`, `/v1/pods/{uid}/unquiesce` | POST | Pod-bound backup RPCs with the same response contract as the legacy routes; reject missing/mismatched Pod UID with 404 before RCON |
 | `/v2/pods/{uid}/quiesce`, `/v2/pods/{uid}/unquiesce` | POST | Verified backup RPCs. HTTP 200 requires `outcome: paused` with `quiesced: true`, or `outcome: resumed` with `quiesced: false`. The shipped Minecraft Java sequence checks each vanilla English RCON reply, including already-on/off retries. Unsupported sequences return `outcome: unsupported`, `quiesced: false` and a reason without issuing commands. The whole sequence, including rollback, excludes other agent RCON calls. |
+| `/v2/pods/{uid}/flush` | POST | Minecraft Java checkpoint without pausing saves; mounted only when the template declares `backupFlush: minecraft-save-all` and no quiesce sequence |
 | `/lifecycle/stop` | POST | Run stop sequence before scale-to-zero; RCON connection drop is the expected outcome |
 | `/actions/run` | POST | Execute module-declared operator action; request: `{ id, params }`; response: `{ ok, raw? }` |
 | `/status` | GET | Live game metrics (module-declared); response: bare JSON array `[ { id, displayName?, value, unit? } ]` |
@@ -336,11 +337,12 @@ For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspec
 | Module | Version | Purpose |
 |--------|---------|---------|
 | `github.com/go-chi/chi/v5` | v5.5.0 | HTTP router |
-| `github.com/coder/websocket` | v1.8.16 | WebSocket library for console, logs, player queries |
+| `github.com/coder/websocket` | v1.8.16 | WebSocket library for the console, log tail and Rust WebRcon |
 | `k8s.io/apimachinery` | v0.37.4 | Kubernetes types for status patches |
 | `k8s.io/client-go` | v0.37.4 | Kubernetes client for heartbeat (GameServer status patches) |
 | `github.com/prometheus/client_golang` | v1.25.0 | Prometheus metrics (`/metrics` endpoint) |
-| `golang.org/x/sys` | v0.51.0 | System-level utilities (used by client-go) |
+| `golang.org/x/sys` | v0.51.0 | Linux system calls (`openat2`, `renameat2`, `linkat`) |
+| `golang.org/x/crypto` | v0.62.0 | SSH client and `known_hosts` check for the sftp: repository helper |
 
 The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client-go` v0.37.4; each module resolves its own version, so patch versions can drift between them as Dependabot bumps one module at a time.
 
@@ -357,7 +359,7 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
   - `palworld`: HTTP Basic REST admin API.
   - `nuclearoption`: Dedicated TCP stream for Nuclear Option remote command protocol. One 30-second deadline bounds dialing, request writes, and response reads; responses are capped at 10 MiB. A timed-out partial exchange closes the connection before the next command.
   - `rest`: Generic HTTP/JSON REST console client with lazy auth (`PassFn`), 1 MiB bounded body read, configurable timeouts, auth failure cooldown, and loopback TLS protection. Provides adapters for FiveM (txAdmin: `POST /fxserver/commands`, bearer/X-TxAdmin-Token, `{"action":"console","parameter":"<cmd>"}`), Farming Simulator 25 (`POST /api/console`, Basic auth, `{"command":"<cmd>"}`), and generic REST (`POST /api/command`).
-  - `cli`: Container stdin/PTY / local execution client (Option A in OPEN-DECISIONS.md). Drives commands via named FIFO pipe (`GAMEPLANE_CLI_PIPE`) or local process shell execution without requiring remote TCP networking or password secrets, while web console continues to attach via pod-attach PTY.
+  - `cli`: Container stdin/PTY / local execution client (Option A in [OPEN-DECISIONS.md](../specs/done_015-top-steam-game-modules/OPEN-DECISIONS.md)). Drives commands via named FIFO pipe (`GAMEPLANE_CLI_PIPE`) without requiring remote TCP networking or password secrets, while web console continues to attach via pod-attach PTY.
 
 ## Security considerations
 
@@ -365,8 +367,8 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 - **SSRF guard on mod downloads**: `netguard.IsPublic()` gates every mod download dial; private or loopback registries are rejected regardless of `allowedHosts`, which only narrows the host allowlist.
 - **Console-injection guard on RCON actions**: `gameaction.Resolve()` validates action inputs independently on the agent side; control characters, oversized inputs, and required-parameter validation prevent blind command injection. Kick/ban reasons go through the same guard (gameaction.CheckText) before being rendered into the module's .Reason template variable.
 - **Path-traversal protection**: The `files` package rejects `..` and reserved names, resolves symlinks inside `--data-root` only (chroot-style, never out of it); all I/O goes through descriptors rooted at the data directory, so it is also safe against a path being swapped for a symlink after validation (race-oriented tests cover this).
-- **No half-written uploads, and no lost files on a failed write**: `files.write` and `files.savePart` write to a temp file in the destination directory first and rename it over the target only once the copy succeeds. A failure partway through (truncated body, read error, over-limit part, out of space) removes only the temp file — a pre-existing file at that path is never truncated or deleted by a failed write or upload. The temp file is created, chmodded, fsynced and renamed through the same parent directory descriptor.
-- **Extracted mod files are 0o644, not 0o600**: `mods.moduleFileMode` grants group+world read so the game container — which runs under whatever uid its own image needs (not the agent's uid) — can read its shared mods volume; `FSGroup` alone doesn't help here since it only changes group ownership, not mode bits. The tradeoff is scoped: the `.golangci.yml` gosec G302 exclusion applies to `agent/internal/mods/mods.go` only.
+- **No half-written uploads, and no lost files on a failed write**: see *Partial uploads never linger* under [Key invariants](#key-invariants). The temp file is created, chmodded, fsynced and renamed through the same parent directory descriptor.
+- **Extracted mod files are 0o644, not 0o600**: see *Extracted mod files stay world-readable* under [Key invariants](#key-invariants).
 - **Low privilege within pod**: The agent is a sidecar container (not privileged, not root unless the game container is). It reads `/proc` only for the game process and the pause process; it cannot access other pods' data.
 - **No unauthenticated game-data exposure**: `/metrics` (its own separate, unauthenticated listener) is public, and `/healthz` is outside the auth middleware on the control mux (in mTLS mode the TLS handshake still requires a verified client certificate for it; in bearer-token fallback mode it answers without a token); all game data (`/files`, `/logs`, `/console`, `/players`) requires authentication. `/metrics` is deliberately never reachable through the mTLS control mux, so a Prometheus scraper is never handed the client cert that would also unlock those authenticated routes.
 - **Network context**: The agent runs inside the game pod and is reached via service DNS (e.g., `gameserver-pod-0.gameplane-games.svc.cluster.local:8090`). The pod's NetworkPolicy may restrict egress (e.g., games namespace has default-deny-egress); the agent's mod downloads and heartbeat calls must be compatible with that policy.
@@ -374,7 +376,7 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 ## Testing & coverage
 
 - **Unit tests**: All packages have `*_test.go` files covering happy paths, error cases, and protocol edge cases (e.g., RCON packet framing, BattlEye CRC32, Satisfactory HTTP auth).
-- **e2e tests**: The `api-agent` bucket in `test/e2e/` runs real agent instances on a kind cluster, testing console duplex, file I/O, moderation, quiesce/lifecycle, and heartbeat against live game servers (Minecraft, Satisfactory, Palworld).
+- **e2e tests**: The `api-agent` bucket in `test/e2e/` runs real agent sidecars on a kind cluster, testing the console round trip, file I/O, players, log tail, and server stop, start and restart.
 - **Coverage gate**: `agent/.testcoverage.yml` enforces **90% total line coverage** (re-baselined down from 91% after the SSRF dial guard moved to `netguard`). Excluded: `cmd/` (flag/signal wiring) and `proto/` (if present). The remaining ~10% gap is in `heartbeat.Run()`'s in-cluster `rest.InClusterConfig` path (only meaningful in a real pod with ServiceAccount) and a few bookkeeping branches in `logs.streamFile` (sleep/return logic), both exercised by the e2e tier.
 
 ## References

@@ -22,19 +22,19 @@ A successful run is the only event that licenses updating `Last Verified` to the
 
 **Status:** pre-v1 (v0.6.4); probe depth measured: **QUERY** (A2S query success)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/cs2`  
-**Dependencies:** stdlib only (Go 1.25+); tested against CS2 Image 4.0.1 (joedwards32/cs2); image pin required (floating tag drifts)  
+**Dependencies:** stdlib only (Go 1.27+); tested against CS2 Image 4.0.1 (joedwards32/cs2); image pin required (floating tag drifts)  
 **Heavy game (never runs in CI):** See "Why CS2 is heavy and never in CI" section below
 
 ## Purpose
 
 End-to-end test harness for Counter-Strike 2, proving that a Gameplane-managed CS2 server is not merely "Running" in Kubernetes but genuinely reachable and speaking its real game protocol. The harness:
 
-1. Implements the Source engine query protocol client (A2S — `protocol/a2s`) for CS2 server discovery and status.
-2. Implements the Source engine connection protocol (`protocol/source`) for challenge/connect handshake.
+1. Uses the Source engine query protocol client (A2S — `protocol/a2sproto`) for CS2 server discovery and status.
+2. Uses the Source engine connection protocol (`protocol/sourceproto`) for challenge/connect handshake.
 3. Provides a probe application (`app.go`) that runs as a Kubernetes Job inside the test cluster.
 4. Connects to the game server via the cluster network (Service DNS) rather than `kubectl port-forward`, exercising the real network path.
 5. Performs an A2S query to verify the server answers protocol requests and reports status.
-6. Attempts a Source protocol Challenge and Connect to confirm the server accepts real client connections.
+6. Attempts a Source protocol Challenge and Connect as a diagnostic only.
 
 This is part of the heavy-game test suite — deliberately never run in CI — and measures the exact protocol depth CS2 reaches.
 
@@ -44,9 +44,9 @@ This is part of the heavy-game test suite — deliberately never run in CI — a
 2. **Source protocol client:** Perform Challenge and Connect handshake to test login-phase accessibility.
 3. **Connection lifecycle:** Dial the server, exchange Challenge packets, parse Connect response.
 4. **Status probing:** Extract version, server name, map, and player counts from A2S response.
-5. **Credential gating detection:** Identify where a GSLT (Game Server Login Token) gate occurs if present; report PARTIAL depth if Connect is rejected.
+5. **Connect diagnostics:** Log any rejection of the Connect attempt; it never changes the reported depth.
 6. **Retrying:** The probe retries both A2S query and Source handshake because the server may be bootstrapping — it answers queries while loading maps but may not accept clients immediately.
-7. **Exit signaling:** Report the join depth reached (JOINED if server accepts the connection, PARTIAL if it rejects it, QUERY if even A2S fails).
+7. **Exit signaling:** Report QUERY when A2S succeeds, or an unknown depth with an error when it does not.
 
 ## Non-goals / boundaries
 
@@ -64,22 +64,22 @@ test/e2e/internal/cs2/
 └── spec.md                     # This file
 
 test/e2e/internal/protocol/
-├── a2s/
-│   ├── a2s.go                  # A2S QueryInfo implementation (concurrent agent)
+├── a2sproto/
+│   ├── a2s.go                  # A2S QueryInfo implementation
 │   └── a2s_test.go             # Unit tests
-├── source/
-│   ├── source.go               # Source Challenge and Connect implementation (concurrent agent)
+├── sourceproto/
+│   ├── source.go               # Source Challenge and Connect implementation
 │   └── source_test.go          # Unit tests
 └── [more families...]
 ```
 
-- **`protocol/a2s`** — shared package implementing the A2S query protocol (used by CS2, garrys-mod, and other Source-family games).
-- **`protocol/source`** — shared package implementing the Source connection protocol (Challenge + Connect).
-- **`app.go`** — the main function that runs as a Kubernetes Job. Imports the protocol packages and uses the shared `probe` package for retry logic and test framework integration.
+- **`protocol/a2sproto`** — shared package implementing the A2S query protocol (used by CS2 and many other games).
+- **`protocol/sourceproto`** — shared package implementing the Source connection protocol (Challenge + Connect, and the `Join` client of Source 1 games).
+- **`app.go`** — the main function that runs as a Kubernetes Job. Imports the protocol packages and `protocol/joindepth` for the verdict; the retry loop is in the file itself.
 
 ## External interface / contracts
 
-### Protocol Packages (created by concurrent agents; contract assumed)
+### Protocol Packages
 
 **`a2s.QueryInfo(ctx context.Context, addr string) (*a2s.Info, error)`**
 - Sends an A2S query to the server and retrieves server info.
@@ -109,15 +109,13 @@ type ConnectResult struct {
 ### App (`app.go`)
 
 **`func main()`**
-- Calls `probe.ParseFlags()` to register and parse shared flags (`-addr`, `-deadline`, `-expect-depth`).
-- Calls `probe.Main()` with a closure that runs `probeCS2`.
-- Exits 0 only if `probeCS2` returns the expected depth.
+- Parses the flags `-addr`, `-deadline`, `-expect-depth` and `-expect-fail`.
+- Calls `probeCS2`, prints the `VERDICT` line and exits with the `joindepth` exit code.
 
-**`func probeCS2(ctx context.Context, addr string) (probe.Depth, error)`**
+**`func probeCS2(ctx context.Context, addr string) (joindepth.JoinDepth, error)`**
 - Retries A2S QueryInfo until successful or deadline expires (reports error on persistent failure).
 - Logs the server's name, map, and player counts.
-- Returns `probe.Query` (depth is determined by A2S success alone).
-- Runs `connectProbe()` diagnostically (after returning): attempts Source Challenge and Connect, logs all outcomes richly with hex-encoded response bytes (bounded), but never changes the returned depth.
+- Runs `connectProbe()` as a diagnostic, then returns `joindepth.QUERY`.
 
 **`func connectProbe(ctx context.Context, addr string)`**
 - Attempts Source Challenge; logs success or error with greppable prefix `connect-probe:`.
@@ -127,26 +125,26 @@ type ConnectResult struct {
 
 ## Key invariants
 
-1. **Depth is QUERY.** A2S query success is the only criterion; A2S is verified against Valve's spec. The Source protocol handshake (Challenge + Connect) is attempted diagnostically *after* returning QUERY but is **unverified** — the exact packet format may diverge on CS2 (Source 2 engine) from earlier implementations — so it determines no depth and never fails the probe. If Source Connect were to be asserted as a depth gate, that would require a verified-correct implementation; today, we retain the attempt only for evidence: does the server speak Source protocol? Where does it fail?
+1. **Depth is QUERY.** A2S query success is the only criterion; A2S is verified against Valve's spec. The Source protocol handshake (Challenge + Connect) is attempted diagnostically after A2S succeeds but is **unverified** — the exact packet format may diverge on CS2 (Source 2 engine) from earlier implementations — so it determines no depth and never fails the probe. If Source Connect were to be asserted as a depth gate, that would require a verified-correct implementation; today, we retain the attempt only for evidence: does the server speak Source protocol? Where does it fail?
 
-2. **Heavy game — never in CI.** CS2 declares 60Gi storage on the shipped module and pulls multi-GB SteamCMD content on first boot. This test is run only by maintainer hand-run with `GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAMES=all make test-e2e-keep` against a pre-existing cluster (e.g., `kubelab`). No CI job ever runs this test. The test is runnable only on a cluster with at least 60Gb of free disk.
+2. **Heavy game — never in CI.** CS2 declares 60Gi storage on the shipped module and pulls multi-GB SteamCMD content on first boot. This test is run only by maintainer hand-run with `GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep` against a pre-existing cluster (e.g., `kubelab`). No CI job ever runs this test. The test is runnable only on a cluster with at least 60Gb of free disk.
 
 3. **SRCDS_TOKEN placeholder:** The module's `configSchema` marks `SRCDS_TOKEN` as `required: true` (type: password, no default). The e2e GameServer spec supplies a placeholder token (e.g., `"test-gslt-placeholder"`) so the CR reconciles without error. Note: a placeholder token is **not** a valid Valve GSLT; real player connections would be rejected at the GSLT gate (PARTIAL depth), but that is not tested here.
 
 4. **Image pin required.** The template references `joedwards32/cs2:latest` as the floating tag and pins specific versions (4.0.1, 4.0.0, etc.). The e2e test MUST pin an explicit version tag (currently 4.0.1) because the default image behavior may change across releases, affecting protocol responses.
 
-5. **Readiness probe on UDP:** CS2 boots with SteamCMD downloads and map initialization. The module's template should include a readiness probe if not already present. Since the game port is UDP, the probe cannot use a simple tcpSocket check. The e2e test uses the probe Job itself as the readiness gate: the pod must be Running before the probe Job starts.
+5. **Readiness:** CS2 boots with SteamCMD downloads and map initialization. The module's template uses tcpSocket probes on the RCON port (27015/TCP). The e2e test sets no readiness probe: the pod must be Running before the probe Job starts.
 
 6. **Source protocol is unverified.** Counter-Strike 2 is built on Source 2 engine, which evolved from Source 1 (Garry's Mod). The exact Challenge/Connect packet format may differ between Source 1 and Source 2. The Source protocol implementation in `test/e2e/internal/protocol/sourceproto/` is best-effort; its correct behavior is not guaranteed. The diagnostic connect attempt allows observation of the divergence, but no depth decision is based on it.
 
 ## Dependencies
 
 **Internal:** 
-- `github.com/GameplanePanel/gameplane/test/e2e/internal/probe` (shared probe harness)
-- `github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/a2sproto` (concurrent agent)
-- `github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/sourceproto` (concurrent agent)
+- `github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/joindepth` (depth and verdict types)
+- `github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/a2sproto`
+- `github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/sourceproto`
 
-**External:** stdlib only (`context`, `encoding/hex`, `errors`, `fmt`, `log`, `time`).
+**External:** stdlib only (`context`, `encoding/hex`, `flag`, `fmt`, `log`, `os`, `time`).
 
 No third-party Go modules. The probe image builds with `GOWORK=off` against `test/e2e/go.mod` alone.
 
@@ -164,19 +162,19 @@ No third-party Go modules. The probe image builds with `GOWORK=off` against `tes
 
 ### Protocol packages
 
-**`internal/protocol/a2sproto/`** and **`internal/protocol/sourceproto/`** (concurrent agents)
+**`internal/protocol/a2sproto/`** and **`internal/protocol/sourceproto/`**
 
 Each carries untagged unit tests that run on every `make test-go`:
 
-- **`TestQueryInfo`** — exercises A2S query against pre-recorded server responses or a mock.
-- **`TestChallenge`** — validates challenge packet parsing.
-- **`TestConnect`** — validates connect response parsing, including accepted/rejected cases.
+- **`TestQueryInfo*`** — exercise A2S query against pre-recorded server responses or a mock.
+- **`TestChallenge_*`** — validate challenge packet parsing.
+- **`TestConnect_*`** — validate connect response parsing, including accepted/rejected cases.
 
 ### E2E test registration
 
 The CS2 bot test is registered in `test/e2e/buckets.sh` in the **heavy bucket** (`bot-heavy`):
 - Test name: `TestGameServer_CS2Bot_Query`
-- **NEVER runs in CI** — only on `GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=… GAMEPLANE_E2E_GAMES=all make test-e2e-keep`
+- **NEVER runs in CI** — only on `GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=… GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep`
 - **Requires:** cluster with ≥60Gb free disk (vendor minimum for SteamCMD install on first boot)
 
 ### Configured budgets (declared vendor/module requirements, not measured performance)
@@ -208,22 +206,22 @@ The CS2 bot test is registered in `test/e2e/buckets.sh` in the **heavy bucket** 
 
 3. **Duration:** Boot + SteamCMD + map load = 10–30 minutes. Adding one CS2 job would consume a third of the entire e2e job's timeout budget, blocking other tests and making CI unreliable.
 
-4. **Standing decision:** This is NOT temporary. CS2's A2S and Source protocol packages still ship in `test/e2e/internal/protocol/` and their unit tests run in `make test-go` on every PR. Only the real-image boot test is maintainer-initiated via hand-run:
+4. **Standing decision:** This is NOT temporary. CS2's A2S and Source protocol packages still ship in `test/e2e/internal/protocol/` and their unit tests run in CI (job `go-e2e-unit`). Only the real-image boot test is maintainer-initiated via hand-run:
 
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAMES=all make test-e2e-keep
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 ```
 
 No CI job ever sets `GAMEPLANE_E2E_GAMES=all` or runs the `bot-heavy` bucket.
 
 ## References
 
-- **Protocol implementations:** (concurrent agents create)
+- **Protocol implementations:**
   - `test/e2e/internal/protocol/a2sproto/a2s.go` — Source A2S query
   - `test/e2e/internal/protocol/sourceproto/source.go` — Source Challenge/Connect
 - **Probe application:** `test/e2e/internal/cs2/app.go`
 - **E2E test:** `test/e2e/cs2_bot_e2e_test.go`
-- **Shared probe harness:** `test/e2e/internal/probe/` (shared across all games)
+- **Depth and verdict types:** `test/e2e/internal/protocol/joindepth/`
 - **Shipped module:** `modules/cs2/template.yaml` — GameTemplate for CS2
 - **Buckets:** `test/e2e/buckets.sh` — e2e test bucketing, `bot-heavy` definition
 - **CI:** `.github/workflows/ci.yaml` — `e2e-game-bot` job (runs `bot-fast` only)

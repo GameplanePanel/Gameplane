@@ -141,11 +141,8 @@ submodules and build and load the checkout images with `make dev-up`.
 To use published release images,
 install the OCI chart at the matching release version as shown above.
 
-> **Note:** GHCR packages are private on first publish. The maintainer makes the
-> `gameplane/operator`, `gameplane/api`, `gameplane/agent`, `charts/gameplane` and
-> `charts/gameplane-crds` packages public once (GHCR → package → *Package settings* → *Change visibility*)
-> so anonymous `helm install` / `docker pull` works. For a private install,
-> create a `kubernetes.io/dockerconfigjson` pull secret and set
+> **Note:** The published images and charts are public. For a private mirror or
+> fork, create a `kubernetes.io/dockerconfigjson` pull secret and set
 > `image.pullSecrets`.
 
 ## First-time setup
@@ -201,10 +198,12 @@ CloudNativePG release supports a range of Kubernetes versions, listed in its
 On a Kubernetes version that no supported CloudNativePG release covers, such
 as 1.30, use SQLite or your own PostgreSQL server.
 
-Then install Gameplane with the bundled database:
+For a **new** installation, set `VERSION` to a chart version that includes
+`api.db.bundled`. The v0.6.2 and v0.6.4 charts require an external PostgreSQL connection. <!-- doc-versions: historical -->
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+  --version "${VERSION:?set a chart version with bundled PostgreSQL}" \
   --namespace gameplane-system --create-namespace \
   --set api.db.driver=postgres
 ```
@@ -498,11 +497,15 @@ Top-level knobs (see `values.yaml` for the full list):
     (Keycloak, Authentik, Google) live in [oidc.md](oidc.md). `issuer` must be
     an `https://` URL: an `http://` issuer fails the chart render (see
     [URLs that carry credentials](security.md#urls-that-carry-credentials))
+  - `roleRules`: ordered list of `{group, role}` rules (default `[]`). The first
+    rule whose group the user is in decides the role; `role` is any built-in or
+    custom role. Prefer it to the per-role `roleMappings` below; setting both
+    fails the chart render. See [SSO group role rules](oidc.md#sso-group-role-rules).
   - Role mapping (new, seeded at install time) (since v0.3.0): <!-- doc-versions: historical -->
     - `groupsClaim` — OIDC claim name containing group memberships (default `""`).
       Typically `"groups"` or `"roles"` depending on your IdP. Empty/omitted =
       read the `"groups"` claim. This only chooses which claim is read; it does
-      not turn group-based role mapping on or off (`roleMappings` below does).
+      not turn group-based role mapping on or off (`roleRules` or `roleMappings` do).
       Example: `--set api.oidc.groupsClaim=roles`
     - `roleMappings.admin`, `roleMappings.operator`, `roleMappings.viewer` — arrays
       of IdP group names mapping to each dashboard role (default `[]`). Example:
@@ -519,8 +522,8 @@ Top-level knobs (see `values.yaml` for the full list):
       name of any role, built-in or custom (checked at sign-in; a missing role
       refuses the login). With no role mappings or rules, `""` refuses new
       users, and a role name is given to every account of the provider. Example: `--set api.oidc.defaultRole=viewer`
-  **Backward compatibility**: Group-based mapping is active whenever at least
-  one `roleMappings` list is non-empty or an admin has set a mapping override
+  **Backward compatibility**: Group-based mapping is active whenever `roleRules`
+  or at least one `roleMappings` list is non-empty, or an admin has set a mapping override
   in the dashboard, whatever `groupsClaim` says. With neither, mapping is off:
   new OIDC users are refused unless `defaultRole` names a role, and existing
   users keep signing in with the role they have
@@ -622,7 +625,10 @@ Top-level knobs (see `values.yaml` for the full list):
   cluster, so the operator knows how to express a GameServer's
   `spec.networking.addressPool` / `spec.networking.address` preference. One of:
   - `metallb` — Service annotations `metallb.io/address-pool` and
-    `metallb.io/loadBalancerIPs`.
+    `metallb.io/loadBalancerIPs`. The operator looks up a requested
+    `IPAddressPool` in the namespace `operator.metalLBNamespace` (default
+    `metallb-system`). Set it when MetalLB runs in another namespace, or an
+    existing pool is reported as `PoolNotFound`.
   - `cilium` — Service label `gameplane.local/lb-pool` plus annotation
     `lbipam.cilium.io/ips`. The label is a Gameplane convention, not something
     Cilium recognises on its own: mirror it in your
@@ -659,6 +665,10 @@ Top-level knobs (see `values.yaml` for the full list):
     (default `943718400` = 900 MiB, kept under the 1 GiB `emptyDir` limit backing
     the capture volume); captures stop automatically when the size limit is reached.
   - `capture.image` — sidecar container image (defaults to `{image.registry}/capture-sidecar:{image.tag}`).
+
+  With Restricted game pods (the default), captures also need
+  `capture.nodeDiagnostics.enabled` and a per-server opt-in. See
+  [Network capture](network-capture.md).
 
 ## Observability
 
@@ -1190,6 +1200,7 @@ in its database.
    - `kubeconfigSecret.name` (required): Name of the Secret containing the kubeconfig
    - `kubeconfigSecret.key` (optional): Data key within the Secret; defaults to `"kubeconfig"`
    - `agentGateway` (optional): HTTPS gateway and labeled TLS Secret reference for [remote agent access](multicluster-agent-gateway.md)
+   - `controlPlaneNamespace` (optional): the namespace of that cluster's Gameplane install, where the API reads its security settings; defaults to `"gameplane"`, so set it for an install in `gameplane-system`
 
 3. Apply both to the control-plane cluster:
 
