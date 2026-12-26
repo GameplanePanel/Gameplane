@@ -44,8 +44,9 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		}
 		// Admission already verified this namespace. Recheck the exact
 		// registration, namespace, client and caller before any watch.
-		k, ok := reg.Get(clusterID)
-		if !ok || !workloadClientReady(k) {
+		pin := reg.PinWorkloadClient(clusterID)
+		k := pin.Client()
+		if !pin.Current(reg, clusterID) || !workloadClientReady(k) {
 			accountDenied(w, req)
 			return
 		}
@@ -164,7 +165,7 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 				tombstone.SetUID(u.GetUID())
 				u = tombstone
 			case projected && event.kind == "servers":
-				b, ok := evaluateServer(ctx, rt, caller.ID, clusterID, ns, u)
+				b, ok := serverEventView(ctx, rt, caller.ID, pin, watchScope, u)
 				if !ok || b.Server.Target.RegistrationUID != watchScope.RegistrationUID || b.Server.Target.NamespaceUID != watchScope.NamespaceUID ||
 					b.Snapshot.Decide(access.Request{Action: "server.view", Operation: op}, b.Server.Gates(ctx)).Status != access.Permitted {
 					continue
@@ -205,6 +206,25 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			flusher.Flush()
 		}
 	}
+}
+
+// The open watch already pins a client, registration and namespace. Read
+// the server and template again under that pin, then verify both scope UIDs
+// before loading policy. The writer rechecks the scope again before flush.
+// A remote client also needs its registration checked before use.
+func serverEventView(ctx context.Context, rt *access.Runtime, actor int64, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, event *unstructured.Unstructured) (access.Binding, bool) {
+	if id.Cluster != scope.DefaultCluster || id.Cluster != rt.Registry.DefaultID() {
+		return evaluateServer(ctx, rt, actor, id.Cluster, id.Namespace, event)
+	}
+	prior := access.Target{
+		Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID,
+		Name: event.GetName(), UID: string(event.GetUID()),
+	}
+	live, err := rt.RefreshLocalRead(ctx, pin, prior)
+	if err != nil {
+		return access.Binding{}, false
+	}
+	return rt.ServerView(ctx, actor, live)
 }
 
 func validWatchObject(obj *unstructured.Unstructured, path, ns string) bool {
