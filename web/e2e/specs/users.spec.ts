@@ -70,21 +70,8 @@ test.describe("users page", () => {
   });
 
   test("keeps personal SFTP dialogs and the one-time password controls within a phone viewport", async ({page}) => {
-    let username = "";
-    let password: { length: number; createdAt: string; lastUsedAt: null } | null = null;
-    await page.route("**/users/me", async route => {
-      const response = await route.fetch();
-      username = (await response.json()).username;
-      await route.fulfill({ response });
-    });
-    await page.route("**/users/me/sftp", route => route.fulfill({json:{
-      username, loginName:username, customLoginName:false, keys:[], password,
-      endpoint:{address:"sftp.example.invalid", port:2222, hostKeyFingerprint:"SHA256:"+"A".repeat(43)},
-    }}));
-    await page.route("**/users/me/sftp/password", route => {
-      password = {length:32, createdAt:new Date().toISOString(), lastUsedAt:null};
-      return route.fulfill({json:{...password, password:"example-only".padEnd(32, "x")}});
-    });
+    // The mock service worker handles requests before Playwright routing.
+    await page.addInitScript(() => localStorage.setItem("gameplane-e2e-dataset", "personal-sftp"));
     await page.setViewportSize({width:320, height:844});
     await page.goto("/settings/sftp");
     for (const button of ["Change", "Add key"]) {
