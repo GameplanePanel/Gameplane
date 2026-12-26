@@ -422,6 +422,14 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 		t.Errorf("viewer saw an unassigned remote collection: status=%d body=%s", resp.StatusCode, body)
 	}
 	resp.Body.Close()
+	checkHiddenCollections(t, clusterID, "e2e-mc-does-not-exist", func(path string) (int, []byte) {
+		resp, body, err := viewer.Get(path)
+		if err != nil {
+			t.Fatalf("viewer GET %s: %v", path, err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode, body
+	})
 
 	for _, route := range []string{"logs/pod", "console-pty"} {
 		resp, body, err := viewer.Get("/ws/servers/" + gsName + "/" + route + "?cluster=" + clusterID)
@@ -452,7 +460,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/files/list"+remoteQuery+"&path=/", nil, http.StatusNotFound)
 	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/files/read"+remoteQuery+"&path=/server.properties", nil, http.StatusNotFound)
 
-	// --- An unregistered cluster is a 400 for any caller, admin included ----
+	// An administrator can distinguish an unregistered cluster.
 	resp, body, err = admin.Get("/servers?cluster=e2e-mc-does-not-exist")
 	if err != nil {
 		t.Fatalf("admin GET /servers?cluster=<unknown>: %v", err)

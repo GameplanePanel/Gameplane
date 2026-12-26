@@ -277,6 +277,16 @@ See `docs/panel-recovery.md`.
 
 ### Remote gateway parity acceptance
 
+The paired dispatch and MCP tests compare the exact responses of the selected
+server, personal, backup, schedule and restore lists. A local-only browser
+and a remote-only MCP token each request a hidden registration and a missing
+one. The token holder’s browser session must also return the same bytes.
+Responses must contain an empty item array, the API version and
+the public list kind. Neither may include Kubernetes list metadata. A
+primary administrator must still get 400 for an unknown registration.
+The same browser gets `{"namespaces":[]}` from `/namespaces` in either
+hidden or missing scopes. The personal token receives the same refusal for both.
+
 The multicluster bucket runs `TestMultiCluster_GatewayParity` against two real
 clusters. It installs the checked-out gateway chart on the remote cluster with
 temporary, separate server/client trust, then calls it through the central API.

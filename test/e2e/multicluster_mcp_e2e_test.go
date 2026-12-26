@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -111,6 +112,30 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 			nsLocalStatus, nsLocalBody, nsUnknownStatus, nsUnknownBody)
 	}
 
+	browser := func(path string) (int, []byte) {
+		resp, body, err := user.Get(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode, body
+	}
+	localCode, localData := browser("/namespaces?cluster=local")
+	missingCode, missingData := browser("/namespaces?cluster=" + unknownCluster)
+	if localCode != http.StatusOK || missingCode != localCode || !bytes.Equal(localData, missingData) ||
+		string(bytes.TrimSpace(localData)) != `{"namespaces":[]}` {
+		t.Errorf("GET /namespaces with session: hidden status=%d, missing status=%d, want identical empty lists", localCode, missingCode)
+	}
+
+	checkHiddenCollections(t, "local", unknownCluster, func(path string) (int, []byte) {
+		code, body := browser(path)
+		status, data := mcpTokenReadsCall(t, user.BaseURL, token, http.MethodGet, path)
+		if code != status || !bytes.Equal(body, data) {
+			t.Errorf("GET %s: session status=%d, MCP status=%d, want identical responses", path, code, status)
+		}
+		return status, data
+	})
+
 	// --- Namespace-only grant: other namespaces on the remote cluster are refused ---
 	status, b = mcpTokenReadsCall(t, user.BaseURL, token, http.MethodGet,
 		"/pods?namespace=kube-system&cluster="+clusterID)
@@ -122,6 +147,31 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 	t.Run("sftp-remote-endpoint", func(t *testing.T) {
 		remoteSFTPEndpointChecks(t, admin, user, clusterID)
 	})
+}
+
+// FR-09: a selected collection reveals neither cluster registration nor
+// Kubernetes list metadata, through a session or a personal MCP token.
+func checkHiddenCollections(t *testing.T, hidden, missing string, get func(string) (int, []byte)) {
+	t.Helper()
+	for _, list := range []struct{ path, kind string }{
+		{"/servers", "GameServerList"},
+		{"/users/me/servers", "GameServerList"},
+		{"/backups", "BackupList"},
+		{"/schedules", "BackupScheduleList"},
+		{"/restores", "RestoreList"},
+	} {
+		hiddenStatus, hiddenBody := get(list.path + "?cluster=" + hidden)
+		missingStatus, missingBody := get(list.path + "?cluster=" + missing)
+		if hiddenStatus != http.StatusOK || missingStatus != http.StatusOK || !bytes.Equal(hiddenBody, missingBody) {
+			t.Errorf("GET %s: hidden status=%d, missing status=%d, want identical 200 responses", list.path, hiddenStatus, missingStatus)
+			continue
+		}
+		want := map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": list.kind, "items": []any{}}
+		var got map[string]any
+		if err := json.Unmarshal(hiddenBody, &got); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("GET %s: expected an empty %s with only apiVersion, kind and items", list.path, list.kind)
+		}
+	}
 }
 
 // createMulticlusterPanelRole creates a custom role and removes it at cleanup.
