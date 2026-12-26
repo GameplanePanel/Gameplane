@@ -467,6 +467,10 @@ cluster/kubelab via `GAMEPLANE_E2E_REUSE_CLUSTER`. Direct deps from
 | `k8s.io/client-go` | v0.37.4 | Used across most `*_e2e_test.go` files to build a real cluster client, apply/watch objects, and assert on cluster state after driving the API/dashboard | <!-- doc-versions: dependency -->
 | `k8s.io/apimachinery` | v0.37.4 | 97 files reference it — `metav1`, `types`, `runtime` types used throughout the assertions and helper builders (`env.go`, `test_helpers_e2e_test.go`) | <!-- doc-versions: dependency -->
 | `k8s.io/api` | v0.37.4 | Core/apps typed objects used to construct and inspect Pods/Deployments/etc. during the e2e flows | <!-- doc-versions: dependency -->
+| `github.com/sandertv/gophertunnel` | v1.64.1 | `internal/minecraft-bedrock/app.go` — a real Minecraft Bedrock client that joins the server in the Bedrock join test |
+| `github.com/klauspost/compress` | v1.21.0 | `internal/protocol/sourceproto/bits.go` (snappy, Source engine join clients) and `internal/vintage-story/vintageproto/vintage.go` (zstd, Vintage Story join client) |
+| `google.golang.org/protobuf` | v1.36.12 | `internal/vintage-story/vintageproto/vintage.go` — `protowire` encodes and decodes the Vintage Story client's packets |
+| `github.com/minio/minio-go/v7` | v7.4.1 | `s3_audit_delivery_e2e_test.go` — reads the audit objects the S3 audit sink wrote to the test's S3 server |
 
 The `k8s.io/*` trio here is on v0.37.4, like every other client-go consumer in the workspace; <!-- doc-versions: dependency -->
 each module in the workspace resolves its own <!-- doc-versions: dependency -->

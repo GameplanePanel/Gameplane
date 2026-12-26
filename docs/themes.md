@@ -12,6 +12,26 @@ Step-by-step guides are on the website:
 [Theme sources](https://gameplane.net/docs/theme-sources/) for admins and
 [Create a theme](https://gameplane.net/docs/create-a-theme/) for authors.
 
+## Using themes in the panel
+
+The rest of this page is for authors. In short, for users and admins:
+
+- **Users** open **Settings → Theme** and press **Browse themes** on the
+  **Installed themes** card. **Preview** switches the whole dashboard to a
+  theme until you press **Keep** (install and use it) or **Exit preview**.
+  Each user installs themes for their own account, up to 50
+  (`MaxInstalledThemes` in `api/internal/themes/install.go`), and no
+  permission is needed.
+- **Admins** with the `themes:manage` permission manage where themes come from
+  on **Settings → Theme sources** (`/settings/theme-sources`). A source is of
+  type `oci`, `git`, `http` or `local`. The built-in official source lists the
+  official themes with nothing to set up; the Helm value
+  `themes.officialSource` turns it off or points it at a mirror.
+- A private `git` or `http` source gets its credential only when the Secret
+  carries the annotation `gameplane.local/git-source-url` or
+  `gameplane.local/http-source-url` with the exact URL of the source, as for
+  module sources.
+
 The `gp-module theme` commands write, check, preview and package a theme. The
 rules they enforce live in the shared `themepkg` module, so a package the CLI
 accepts is one the panel accepts.
