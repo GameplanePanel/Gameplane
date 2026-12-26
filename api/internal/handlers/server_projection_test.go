@@ -62,8 +62,11 @@ func TestServerProjectionOwnsRedactedFields(t *testing.T) {
 					t.Errorf("%s visible=%v value=%v", key, found, v)
 				}
 			}
-			cfg, _, _ := unstructured.NestedStringMap(got.Object, "spec", "config")
-			if v, found := cfg["inherited"]; (baseline || found) && v != configRedactedMarker {
+			cfg, present, err := unstructured.NestedStringMap(got.Object, "spec", "config")
+			if err != nil || present != baseline {
+				t.Fatalf("undeclared config visible=%v, baseline=%v, err=%v", present, baseline, err)
+			}
+			if baseline && cfg["inherited"] != configRedactedMarker {
 				t.Error("missing redaction of inherited password")
 			}
 			conditions, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
@@ -123,8 +126,11 @@ func TestConfigRulesDistinguishAbsentAndMalformedSchema(t *testing.T) {
 		{"absent spec", map[string]any{}, false},
 		{"absent schema", map[string]any{"spec": map[string]any{}}, false},
 		{"null spec", map[string]any{"spec": nil}, true},
+		{"typed null spec", map[string]any{"spec": map[string]any(nil)}, true},
 		{"invalid spec", map[string]any{"spec": "wrong"}, true},
 		{"null schema", map[string]any{"spec": map[string]any{"configSchema": nil}}, true},
+		{"typed null schema", map[string]any{"spec": map[string]any{"configSchema": []any(nil)}}, true},
+		{"empty schema", map[string]any{"spec": map[string]any{"configSchema": []any{}}}, false},
 		{"invalid schema", map[string]any{"spec": map[string]any{"configSchema": map[string]any{}}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

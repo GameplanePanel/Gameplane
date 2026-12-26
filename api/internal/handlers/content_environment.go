@@ -29,7 +29,7 @@ func contentEnvironmentFor(tmpl *unstructured.Unstructured) (contentEnvironment,
 	// An absent spec has no aliases, but an explicit null is malformed.
 	raw, present := tmpl.Object["spec"]
 	spec, isMap := raw.(map[string]any)
-	if present && !isMap {
+	if present && (!isMap || spec == nil) {
 		return contentEnvironment{}, false
 	}
 	env, ok := sa.ModEnvironmentAliases(spec)

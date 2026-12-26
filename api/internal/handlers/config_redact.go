@@ -49,7 +49,7 @@ func rulesFromTemplate(tmpl *unstructured.Unstructured) configRules {
 	// Inspect the admitted schema in place. Only the derived rules are mutable.
 	raw, present, err := unstructured.NestedFieldNoCopy(tmpl.Object, "spec", "configSchema")
 	fields, isSlice := raw.([]any)
-	if err != nil || (present && !isSlice) {
+	if err != nil || (present && (!isSlice || fields == nil)) {
 		return configRules{failClosed: true}
 	}
 	for _, f := range fields {
