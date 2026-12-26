@@ -489,7 +489,7 @@ func resticWarmup() error {
 		if err != nil {
 			return fmt.Errorf("resolve %s: %w", fixture, err)
 		}
-		if out, err := e.Kubectl(ctx, "apply", "-f", abs); err != nil {
+		if out, err := e.applyFile(ctx, abs); err != nil {
 			return fmt.Errorf("apply %s: %w\n%s", fixture, err, out)
 		}
 	}
