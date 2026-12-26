@@ -5,6 +5,7 @@
 import { http, HttpResponse, ws, type PathParams } from "msw";
 import { sampleAddons } from "./addonFactories";
 import { fleetHandlers } from "./fleetHandlers";
+import { screenshotShares } from "./screenshotShares";
 import {
   makeAudit,
   makeBackup,
@@ -901,7 +902,6 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     {id:"power-user", name:"Power User", grants:[{action:"server.view"}, {action:"power.restart"}]},
     {id:"shift-lead", name:"Shift lead", grants:[{action:"server.view"}, {action:"logs.download"}]},
   ];
-  const shareWakePermissions = new Map<string, boolean>();
   const survivalTarget = survivalUID ? {name:"mc-survival",uid:survivalUID} : undefined;
   const nightlyBackup = makeBackup({
     accessTarget:survivalTarget,
@@ -1840,66 +1840,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
         },
       }),
     ),
-    // Share links: list, create, edit, revoke, resolve (public), start (public)
-    http.get(/\/servers\/[^/]+:shares$/, ({ request }) => {
-      // Extract server name from URL
-      const match = new URL(request.url).pathname.match(/\/servers\/([^/:]+):shares$/);
-      const serverName = match?.[1];
-
-      // Return empty list for test-server-no-shares (empty state)
-      if (serverName === "test-server-no-shares") {
-        return HttpResponse.json([]);
-      }
-
-      // Return mock share links for testing
-      return HttpResponse.json([
-        {
-          id: "share-1",
-          createdAt: "2026-07-28T00:00:00Z",
-          expiresAt: null,
-          canStart: shareWakePermissions.get(request.url) ?? true,
-        },
-        {
-          id: "share-2",
-          createdAt: "2026-06-01T00:00:00Z",
-          expiresAt: "2026-06-08T00:00:00Z",
-          canStart: false,
-        },
-      ]);
-    }),
-    http.post(/\/servers\/[^/]+:shares$/, async ({ request }) => {
-      const body = (await request.json().catch(() => null)) as {
-        expiresIn?: string;
-        expiresAt?: string;
-        neverExpires?: boolean;
-        canStart?: boolean;
-      } | null;
-      // neverExpires wins over any expiresAt/expiresIn also present, and
-      // returns expiresAt: null so component tests can assert on it.
-      // Otherwise an explicit absolute expiresAt is echoed back, and finally
-      // the deprecated expiresIn keeps its existing 7-day-default behavior
-      // so currently-passing tests on that path are unaffected.
-      const expiresAt: string | null = body?.neverExpires
-        ? null
-        : (body?.expiresAt ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString());
-      return HttpResponse.json({
-        id: `share-${Math.random().toString(36).slice(2)}`,
-        createdAt: new Date().toISOString(),
-        expiresAt,
-        canStart: body?.canStart ?? false,
-        token: `token_${Math.random().toString(36).slice(2)}`,
-      });
-    }),
-    http.patch("/servers/:name/shares/share-1", async ({ request }) => {
-      const { canStart } = await request.json() as { canStart: boolean };
-      const listURL = new URL(request.url);
-      listURL.pathname = listURL.pathname.replace(/\/shares\/share-1$/, ":shares");
-      shareWakePermissions.set(listURL.href, canStart);
-      return new HttpResponse(null, { status: 204 });
-    }),
-    http.delete("/servers/:name/shares/:id", () =>
-      new HttpResponse(null, { status: 204 }),
-    ),
+    ...screenshotShares(),
     // Public share endpoints (no auth required)
     http.get("/shares/:token", () => {
       // Return public share info

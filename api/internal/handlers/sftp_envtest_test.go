@@ -326,40 +326,37 @@ func TestSFTPEnvtest_PasswordShownOnceAndRegenerateInvalidatesOld(t *testing.T) 
 		t.Fatalf("username: %v", err)
 	}
 
-	code, resp := sftpEnvtestSend(t, srv, http.MethodPost, "/users/me/sftp/password", `{"length":28}`)
-	if code != http.StatusOK {
-		t.Fatalf("generate: status %d body %s", code, resp)
+	type issuance struct {
+		Password  string    `json:"password"`
+		Length    int       `json:"length"`
+		CreatedAt time.Time `json:"createdAt"`
 	}
-	var first struct {
-		Password string `json:"password"`
-		Length   int    `json:"length"`
+	generate := func() issuance {
+		t.Helper()
+		code, resp := sftpEnvtestSend(t, srv, http.MethodPost, "/users/me/sftp/password", `{"length":28}`)
+		var out issuance
+		if err := json.Unmarshal([]byte(resp), &out); err != nil || code != http.StatusOK || len(out.Password) != 28 || out.Length != 28 || out.CreatedAt.IsZero() {
+			t.Fatalf("generate: status %d, bad issuance metadata or length (err %v)", code, err)
+		}
+		code, profile := sftpEnvtestCall(t, srv, http.MethodGet, "/users/me/sftp")
+		var view struct {
+			Password auth.SFTPPasswordInfo `json:"password"`
+		}
+		if code != http.StatusOK || strings.Contains(profile, out.Password) || json.Unmarshal([]byte(profile), &view) != nil ||
+			view.Password.Length != out.Length || !view.Password.CreatedAt.Equal(out.CreatedAt) {
+			t.Fatal("profile must return matching issuance metadata without the password")
+		}
+		return out
 	}
-	if err := json.Unmarshal([]byte(resp), &first); err != nil || first.Password == "" || first.Length != 28 {
-		t.Fatalf("generate response = %+v, %v", first, err)
-	}
-
-	// The clear text is returned once: the profile read carries the password's metadata, never the secret.
-	code, profile := sftpEnvtestCall(t, srv, http.MethodGet, "/users/me/sftp")
-	if code != http.StatusOK || strings.Contains(profile, first.Password) {
-		t.Fatalf("profile read after generate: status %d, leaks password: %v", code, strings.Contains(profile, first.Password))
-	}
-	if !strings.Contains(profile, `"length":28`) {
-		t.Errorf("profile read lacks password metadata: %s", profile)
-	}
+	first := generate()
 	if _, _, ok, err := sessions.VerifySFTPPassword(t.Context(), username, first.Password); err != nil || !ok {
 		t.Fatalf("first password does not verify: ok=%v err=%v", ok, err)
 	}
 
-	// Regenerating replaces the password: the old one stops verifying and the new one does.
-	code, resp = sftpEnvtestSend(t, srv, http.MethodPost, "/users/me/sftp/password", `{"length":24}`)
-	if code != http.StatusOK {
-		t.Fatalf("regenerate: status %d body %s", code, resp)
-	}
-	var second struct {
-		Password string `json:"password"`
-	}
-	if err := json.Unmarshal([]byte(resp), &second); err != nil || second.Password == "" || second.Password == first.Password {
-		t.Fatalf("regenerate response = %+v, %v", second, err)
+	// Two passwords of the same length must still be distinguishable.
+	second := generate()
+	if second.CreatedAt.Equal(first.CreatedAt) || second.Password == first.Password {
+		t.Fatal("regeneration reused a password or its creation time")
 	}
 	if _, _, ok, _ := sessions.VerifySFTPPassword(t.Context(), username, first.Password); ok {
 		t.Error("old password still verifies after regenerate")

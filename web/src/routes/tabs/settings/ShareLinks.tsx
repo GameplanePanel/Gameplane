@@ -347,10 +347,11 @@ function CreateDialog({
 interface CreatedDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  canCopy: () => boolean;
   link: ShareLink | null;
 }
 
-function CreatedDialog({ open, onOpenChange, link }: CreatedDialogProps) {
+function CreatedDialog({ open, onOpenChange, canCopy, link }: CreatedDialogProps) {
   const intl = useOptionalIntl();
   const [copied, setCopied] = useState(false);
 
@@ -359,7 +360,7 @@ function CreatedDialog({ open, onOpenChange, link }: CreatedDialogProps) {
   const url = `${window.location.origin}/share/${link.token}`;
 
   const handleCopy = async () => {
-    if (sessionChanged()) return;
+    if (!canCopy()) return;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
@@ -686,7 +687,8 @@ function OwnerLinks({ name, ns, links, isLoading }: ShareLinksProps & { links?: 
       />
 
       {disclosure.visible && (
-        <CreatedDialog open onOpenChange={(open) => { if (!open) disclosure.dismiss(); }} link={disclosure.visible} />
+        <CreatedDialog open onOpenChange={open => { if (!open) disclosure.dismiss(); }}
+          link={disclosure.visible} canCopy={disclosure.canCopy} />
       )}
 
       <RevokeDialog

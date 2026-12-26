@@ -19,7 +19,8 @@ import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { errorTextIntl } from "@/lib/errors";
 import { formatRelative } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
-import { APIError, getSftpSelf, deleteSftpKey, revokeSftpPassword, type SftpKey, type SftpPasswordInfo, type SftpSelf } from "@/lib/api";
+import { useConfirmedDisclosure } from "@/lib/useConfirmedDisclosure";
+import { APIError, getSftpSelf, deleteSftpKey, revokeSftpPassword, type IssuedSftpPassword, type SftpKey, type SftpPasswordInfo, type SftpSelf } from "@/lib/api";
 
 const SFTP_QUERY_KEY = ["users", "me", "sftp"] as const;
 
@@ -56,9 +57,13 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
   const [generating, setGenerating] = useState(false);
   const [revoking, setRevoking] = useState<SftpPasswordInfo | null>(null);
   const [changingName, setChangingName] = useState(false);
-  const [shown, setShown] = useState<{ password: string; length: number } | null>(null);
-
-  const refresh = () => void qc.invalidateQueries({ queryKey: [...SFTP_QUERY_KEY, me.id, me.username] });
+  const queryKey = [...SFTP_QUERY_KEY, me.id, me.username];
+  const disclosure = useConfirmedDisclosure(queryKey, data, (profile, issued: IssuedSftpPassword) =>
+    !!issued.password && !!issued.createdAt && profile.username === me.username &&
+    profile.password?.createdAt === issued.createdAt && profile.password.length === issued.length,
+  );
+  const shown = disclosure.visible;
+  const refresh = () => void qc.invalidateQueries({ queryKey, exact: true });
   if (removingKey && !data?.keys.some(key => key.id === removingKey.id && key.fingerprint === removingKey.fingerprint)) {
     setRemovingKey(null);
   }
@@ -90,7 +95,7 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
         description={intl.formatMessage({ id: "web.routes.profile_sftp.description", defaultMessage: "Your personal SFTP credentials for game server files. Admins can see and revoke them.", description: "SFTP page: description under the page title" })}
       />
 
-      <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
         <SettingsNav
           active="sftp"
           {...adminSettingsNav(me)}
@@ -98,7 +103,7 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
           onSelect={(key) => void navigate({to:"/admin", search:{section:key}})}
         />
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
           {error || mismatch ? (
             <Card role="alert" className="p-6 text-sm text-danger">
               {errorTextIntl(intl, error, intl.formatMessage({ id: "web.routes.profile_sftp.load_failed", defaultMessage: "Could not load your SFTP access.", description: "SFTP page: error shown when the credentials cannot be loaded" }))}
@@ -115,6 +120,11 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
                 onAdd={() => setAddingKey(true)}
                 onRemove={setRemovingKey}
               />
+              {disclosure.unconfirmed && (
+                <p role="alert" className="text-sm text-danger">
+                  {intl.formatMessage({ id: "web.routes.profile_sftp.confirm_failed", defaultMessage: "Could not confirm the new SFTP password. Refresh and generate a new one.", description: "SFTP page: the newly issued password did not match the refreshed profile" })}
+                </p>
+              )}
               <PasswordCard
                 password={data.password}
                 onGenerate={() => setGenerating(true)}
@@ -159,17 +169,17 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
         open={generating}
         replacing={data?.password != null}
         onClose={() => setGenerating(false)}
-        onGenerated={(password, length) => {
+        onGenerated={async issued => {
+          await disclosure.confirm(issued);
           setGenerating(false);
-          setShown({ password, length });
-          refresh();
         }}
       />
 
       {shown && <PasswordShownOnceDialog
         password={shown.password}
         length={shown.length}
-        onDone={() => setShown(null)}
+        canCopy={disclosure.canCopy}
+        onDone={disclosure.dismiss}
       />}
 
       <ConfirmDialog
@@ -201,9 +211,9 @@ function AddressCard({ data, onChangeName }: { data: SftpSelf; onChangeName: () 
       </Card.Header>
       {ep && (
         <dl className="grid gap-3 text-sm">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <dt className={label}>{intl.formatMessage({ id: "web.routes.profile_sftp.host", defaultMessage: "Host", description: "SFTP page: label of the host name row" })}</dt>
-            <dd className="flex items-center gap-3"><span className={value}>{ep.address}</span>
+            <dd className="flex min-w-0 flex-wrap items-center gap-3"><span className={value}>{ep.address}</span>
               <Button variant="ghost" size="sm" aria-label={intl.formatMessage({ id: "web.routes.profile_sftp.copy_host", defaultMessage: "Copy host", description: "SFTP page: button that copies the host name" })} onPress={() => copyText(ep.address)}><Copy className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.profile_sftp.copy", defaultMessage: "Copy", description: "SFTP page: button that copies a value; keep it short" })}</Button>
             </dd>
           </div>
@@ -211,9 +221,9 @@ function AddressCard({ data, onChangeName }: { data: SftpSelf; onChangeName: () 
             <dt className={label}>{intl.formatMessage({ id: "web.routes.profile_sftp.port", defaultMessage: "Port", description: "SFTP page: label of the port row" })}</dt>
             <dd className={value}>{ep.port}</dd>
           </div>
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <dt className={label}>{intl.formatMessage({ id: "web.routes.profile_sftp.host_key_sha256", defaultMessage: "Host key (SHA256)", description: "SFTP page: label of the host key fingerprint row; SHA256 is a technical term" })}</dt>
-            <dd className="flex items-center gap-3"><span className={value}>{ep.hostKeyFingerprint}</span>
+            <dd className="flex min-w-0 flex-wrap items-center gap-3"><span className={value}>{ep.hostKeyFingerprint}</span>
               <Button variant="ghost" size="sm" aria-label={intl.formatMessage({ id: "web.routes.profile_sftp.copy_host_key", defaultMessage: "Copy host key", description: "SFTP page: button that copies the host key fingerprint" })} onPress={() => copyText(ep.hostKeyFingerprint)}><Copy className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.profile_sftp.copy", defaultMessage: "Copy", description: "SFTP page: button that copies a value; keep it short" })}</Button>
             </dd>
           </div>
@@ -222,9 +232,9 @@ function AddressCard({ data, onChangeName }: { data: SftpSelf; onChangeName: () 
       <div className="space-y-2 border-t border-default-200 pt-4">
         <h3 className="text-sm font-semibold">{intl.formatMessage({ id: "web.routes.profile_sftp.username", defaultMessage: "Username", description: "SFTP page: heading of the username forms" })}</h3>
         <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.profile_sftp.log_in_with_one_of", defaultMessage: "Log in with one of these usernames and your SSH key or SFTP password.", description: "SFTP page: instruction above the username forms" })}</p>
-        <div className="flex items-center justify-between gap-4 text-sm">
+        <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 text-sm">
           <span className={label}>{intl.formatMessage({ id: "web.routes.profile_sftp.sftp_username", defaultMessage: "SFTP username", description: "SFTP page: label of the row that shows the username to type in an SFTP client" })}</span>
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <span className={value}>{data.loginName}</span>
             <span className="rounded-full border border-default-200 px-2 py-0.5 text-xs text-muted">{data.customLoginName
               ? intl.formatMessage({ id: "web.routes.profile_sftp.username_custom", defaultMessage: "Custom", description: "SFTP page: small tag beside the SFTP username when the user chose it" })
@@ -247,7 +257,7 @@ function KeysCard({ keys, onAdd, onRemove }: { keys: SftpKey[]; onAdd: () => voi
   const intl = useOptionalIntl();
   return (
     <Card className="space-y-4 p-6">
-      <Card.Header className="flex items-start justify-between gap-4">
+      <Card.Header className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-4">
         <div className="space-y-1">
           <h2 className="text-base font-semibold">{intl.formatMessage({ id: "web.routes.profile_sftp.ssh_keys", defaultMessage: "SSH keys", description: "SFTP page: heading of the SSH keys card" })}</h2>
           <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.profile_sftp.public_keys_that_can_log_in", defaultMessage: "Public keys that can log in over SFTP. Gameplane stores only the public part.", description: "SFTP page: explains that only public keys are stored" })}</p>
@@ -259,7 +269,7 @@ function KeysCard({ keys, onAdd, onRemove }: { keys: SftpKey[]; onAdd: () => voi
       ) : (
         <ul className="divide-y divide-default-200">
           {keys.map((k) => (
-            <li key={k.id} className="flex items-start justify-between gap-4 py-3">
+            <li key={k.id} className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-4 py-3">
               <div className="min-w-0 space-y-1">
                 <p className="font-medium">{k.name}</p>
                 <p className="break-all font-mono text-xs">{intl.formatMessage({ id: "web.routes.profile_sftp.key_type_fingerprint", defaultMessage: "{type} · {fingerprint}", description: "SFTP page: an SSH key row, its key type then its fingerprint" }, { type: keyType(k.publicKey), fingerprint: k.fingerprint })}</p>
