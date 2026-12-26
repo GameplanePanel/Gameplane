@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 
@@ -60,17 +61,17 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 			// A correct guess of an invisible value must fail just like a
 			// wrong guess. Security overrides already went through their
 			// own admission, which restores omitted fields before this diff.
-			visible := func() bool {
+			visible := func(ctx context.Context) bool {
 				view := "settings." + section + ".view"
 				see := b.Server.Request(view, sel, access.Projection(view))
-				return b.Snapshot.Decide(see, b.Server.Gates(r.Context())).Status == access.Permitted
+				return b.Snapshot.Decide(see, b.Server.Gates(ctx)).Status == access.Permitted
 			}
-			if has && section != "security" && !b.Snapshot.FullBaselineRead() && !visible() {
+			if has && section != "security" && !b.Snapshot.FullBaselineRead() && !visible(r.Context()) {
 				return false
 			}
 			if had != has || !reflect.DeepEqual(old, value) {
 				redacted := field == "tunnel.frp.caCertificate" && !validSavedRelayTrust(live)
-				if had && !has && (redacted || !visible()) {
+				if had && !has && (redacted || !visible(r.Context())) {
 					if err := unstructured.SetNestedField(desired.Object, old, path...); err != nil {
 						return false
 					}

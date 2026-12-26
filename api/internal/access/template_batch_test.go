@@ -86,7 +86,9 @@ func TestInventoryPublishedPolicyBatchesMixedIdentitiesAcrossPages(t *testing.T)
 	// history, and contributions each require one query per additional page.
 	pages := (len(targets) + policyBatchSize - 1) / policyBatchSize
 	_, single := inventoryReads(t, f, targets[:1])
-	if onePage > single || queries > onePage+6*(pages-1) {
+	// Both paths read three actor inputs. A point query joins approval
+	// history directly, while the page reads it once for all its UIDs.
+	if single != 8 || onePage != 9 || queries > onePage+6*(pages-1) {
 		t.Fatalf("published policy reads grew per UID or origin: single=%d page=%d all=%d", single, onePage, queries)
 	}
 	for _, i := range []int{0, 1, 11, 198, 199, 200, 201, 202, 203, 204, 205, 206, 399, 400, 1999} {

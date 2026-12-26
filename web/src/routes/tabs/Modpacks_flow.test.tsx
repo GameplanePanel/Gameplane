@@ -253,13 +253,21 @@ describe("Modpacks install flow (env-mode)", () => {
     expect(await screen.findByText("Set modpack All The Mods 9. The server is restarting to install it.")).toBeInTheDocument();
   });
 
-  it("does not let the picker continue without a version", async () => {
-    route({ versions: [] });
+  it("keeps Continue disabled without disclosing the server version when no pack version matches", async () => {
+    const posts: unknown[] = [];
+    route({ versions: [], posts });
     renderTab();
 
     fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
-    expect(await screen.findByText(/No versions of this pack match/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    // This role can browse packs but has no settings.version.view grant.
+    expect(await screen.findByText("No compatible versions of this pack are available.")).toBeVisible();
+    expect(screen.queryByText(/No versions of this pack match/)).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("/servers/s1/settings"))).toBe(false);
+    const next = screen.getByRole("button", { name: "Continue" });
+    expect(next).toBeDisabled();
+    fireEvent.click(next);
+    expect(screen.queryByRole("button", { name: "Install and restart" })).toBeNull();
+    expect(posts).toEqual([]);
   });
 
   it("shows a 409 change_in_progress error inside the confirm dialog and keeps it open", async () => {

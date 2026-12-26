@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -128,13 +129,16 @@ func TemplateCandidate(identity string, spec map[string]any, image, dataRoot str
 			caps, _ := spec["capabilities"].(map[string]any)
 			switch {
 			case p.Action == "actions.run":
-				meaning["implementation"] = definitionEntry(caps["actions"], "id", p.Selector.ActionID)
+				meaning["implementation"] = actionEntry(caps["actions"], p.Selector.ActionID)
 				cmd, _ := meaning["implementation"].(map[string]any)
 				command = ClassifyNamedCommand(spec, cmd)
 				command.bindCommand(meaning, spec, cmd, a.Required)
 			case p.Action == "metrics.view":
 				status, _ := caps["status"].(map[string]any)
 				meaning["implementation"] = definitionEntry(status["metrics"], "id", p.Selector.Field)
+				if metricRequiresPlayerCount(spec, meaning["implementation"]) {
+					meaning["requires"] = append(slices.Clone(a.Required), "players.count")
+				}
 			case strings.HasPrefix(p.Action, "settings.game.") || strings.HasPrefix(p.Action, "settings.environment."):
 				field, _ := definitionEntry(spec["configSchema"], "name", p.Selector.Field).(map[string]any)
 				if field == nil {
@@ -176,7 +180,7 @@ func TemplateCandidate(identity string, spec map[string]any, image, dataRoot str
 		// Only expose the reviewed projection. In particular, environment
 		// values, rendered config files, and backing credentials participate
 		// in the hash but are never returned to a preview.
-		p.Meaning = map[string]any{"action": a.ID, "selector": p.Selector, "requires": a.Required, "check": a.Check, "viewField": a.ViewField}
+		p.Meaning = map[string]any{"action": a.ID, "selector": p.Selector, "requires": meaning["requires"], "check": a.Check, "viewField": a.ViewField}
 		if p.Action == "actions.run" {
 			cmd, _ := meaning["implementation"].(map[string]any)
 			p.Meaning["transport"] = command.Transport

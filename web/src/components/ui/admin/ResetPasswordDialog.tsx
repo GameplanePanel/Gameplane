@@ -21,6 +21,8 @@ export interface ResetPasswordDialogProps {
   username?: string;
   onReset?: (password: string) => void;
   isLoading?: boolean;
+  /** Keep the draft and Cancel available while the account cannot be verified. */
+  isSubmitDisabled?: boolean;
   /**
    * When true, the submit button is preemptively disabled while the
    * password is shorter than the minimum length, instead of relying on a
@@ -39,6 +41,7 @@ export function ResetPasswordDialog({
   username = "",
   onReset,
   isLoading = false,
+  isSubmitDisabled = false,
   disableSubmitUntilValid = false,
   apiError,
   submitLabel,
@@ -49,11 +52,12 @@ export function ResetPasswordDialog({
 
   const bytes = passwordBytes(password);
   const submitDisabled =
-    isLoading || (disableSubmitUntilValid && bytes < MIN_PASSWORD_BYTES);
+    isLoading || isSubmitDisabled || (disableSubmitUntilValid && bytes < MIN_PASSWORD_BYTES);
 
   const liveError = disableSubmitUntilValid && bytes > 0 && bytes < MIN_PASSWORD_BYTES ? intl.formatMessage({ id: "web.components.ui.admin.reset_password_dialog.at_least_characters", defaultMessage: "At least {min} bytes in UTF-8.", description: "Reset password dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES }) : "";
 
   const handleReset = () => {
+    if (submitDisabled) return;
     setValidationError("");
     if (!password.trim()) {
       setValidationError(intl.formatMessage({ id: "web.components.ui.admin.reset_password_dialog.password_is_required", defaultMessage: "Password is required", description: "Reset password dialog: validation error when the password is empty" }));

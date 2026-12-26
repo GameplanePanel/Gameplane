@@ -69,6 +69,8 @@ import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
 import { ResetPasswordDialog } from "@/components/ui/admin/ResetPasswordDialog";
 import { SftpAccessDrawer } from "@/components/ui/admin/SftpAccessDrawer";
 import { APIError, listUserMcpTokens, revokeUserMcpToken, type McpToken } from "@/lib/api";
+import { watchSession } from "@/lib/browserSession";
+import { transientReadFailure } from "@/lib/queryClient";
 import { identityDenied, useMe, can, accountAuthority, canManageAccounts, canOpenUsers, canTransferPanelRole, readableAccessScopes } from "@/lib/auth";
 import {
   Users as UsersAPI,
@@ -141,10 +143,10 @@ export function UsersPage(props: UsersPageProps = {}) {
   const {data: me, error} = useMe();
   if (!me || identityDenied(error)) return null;
   // Drop open drafts and private receipts if the operator or their grants change.
-  return <UsersContent {...props} key={accountAuthority(me)} me={me} />;
+  return <UsersContent {...props} key={accountAuthority(me)} me={me} identityUnavailable={!!error} />;
 }
 
-function UsersContent({location, onNavigate, me}: UsersPageProps & {me: ExtendedUser}) {
+function UsersContent({location, onNavigate, me, identityUnavailable}: UsersPageProps & {me: ExtendedUser; identityUnavailable: boolean}) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const canAudit = can(me, "audit:read");
@@ -197,7 +199,7 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
   const hasBindings = Object.keys(me.permissionsByCluster ?? {local:{}}).some(cluster =>
     readableAccessScopes(me, cluster).some(ns => can(me, "bindings:read", ns, cluster)));
   const selected = resetting ?? deleting;
-  const {data: profile} = useAccountProfile(!fullDirectory ? selected?.id : undefined);
+  const {data: profile, error: profileError} = useAccountProfile(!fullDirectory ? selected?.id : undefined);
   const currentUser = (person: AccountIdentity) => users.find(u => u.id === person.id && u.username === person.username);
   const liveSetup = renewing && renewalTarget(me, currentUser(renewing));
   if (renewing && liveSetup?.mode !== renewing.mode) setRenewing(undefined);
@@ -205,9 +207,13 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
   if (editing && (!editedRow?.editable || editedRow.role !== editing.role || editedRow.provider !== editing.provider)) setEditing(null);
   const ssoRow = returning && currentUser(returning);
   if (returning && (!ssoRow?.editable || !canReturnToSso(ssoRow) || ssoRow.role !== returning.role || !assignable.includes(returning.role))) setReturning(null);
-  if (resetting && (fullDirectory
-    ? !currentUser(resetting)?.editable || currentUser(resetting)?.provider !== "local"
-    : !profile?.editable || !profile.localCredential)) setResetting(null);
+  const resetUnavailable = transientReadFailure(fullDirectory ? error : profileError);
+  if (resetting && !resetUnavailable) {
+    const row = fullDirectory ? currentUser(resetting) : undefined;
+    const eligible = fullDirectory ? row?.editable && row.provider === "local"
+      : profile?.editable && profile.username === resetting.username && profile.localCredential;
+    if (!eligible) setResetting(null);
+  }
   if (deleting && !(fullDirectory ? currentUser(deleting) : profile)?.editable) setDeleting(null);
 
   const counts = {
@@ -237,12 +243,6 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
       invalidate();
       setEditing(null);
     },
-  });
-  const reset = useMutation({
-    gcTime: 0,
-    mutationFn: ({ id, password }: { id: number; password: string }) =>
-      UsersAPI.resetPassword(id, password),
-    onSuccess: () => { setResetting(null); reset.reset(); },
   });
   // OD-6: the role stays as it is until the user's next sign-in; the source
   // becomes sso_pending, so an open edit dialog shows the pending badge.
@@ -548,20 +548,11 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
         />
       )}
       {resetting && (
-        <ResetPasswordDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) {
-              setResetting(null);
-              reset.reset();
-            }
-          }}
-          username={resetting.username}
-          disableSubmitUntilValid
-          isLoading={reset.isPending}
-          apiError={apiErrorText(reset.error, intl)}
-          submitLabel={intl.formatMessage({ id: "web.routes.users.set_new_password", defaultMessage: "Set new password", description: "Users: submit button label in the reset-password dialog" })}
-          onReset={(password) => reset.mutate({ id: resetting.id, password })}
+        <AccountPasswordReset
+          key={JSON.stringify([resetting.id, resetting.username])}
+          target={resetting}
+          unavailable={identityUnavailable || resetUnavailable}
+          onClose={() => setResetting(null)}
         />
       )}
       {tokensOf && (
@@ -605,6 +596,47 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
       )}
     </div>
   );
+}
+
+// Keep the password out of the mutation cache. A late result can only update
+// this mounted dialog, even if the operator has reopened the same account.
+function AccountPasswordReset({ target, unavailable, onClose }: {
+  target: AccountIdentity;
+  unavailable: boolean;
+  onClose: () => void;
+}) {
+  const intl = useOptionalIntl();
+  const [sessionChanged] = useState(watchSession);
+  const [phase, setPhase] = useState<"idle" | "pending" | "done">("idle");
+  const [error, setError] = useState<unknown>();
+  useEffect(() => {
+    if (phase === "done") onClose();
+  }, [phase, onClose]);
+
+  async function submit(password: string) {
+    if (unavailable || phase !== "idle" || sessionChanged()) return;
+    setPhase("pending");
+    setError(undefined);
+    try {
+      await UsersAPI.resetPassword(target.id, password);
+      setPhase("done");
+    } catch (err) {
+      if (!sessionChanged()) setError(err);
+      setPhase("idle");
+    }
+  }
+
+  return <ResetPasswordDialog
+    open
+    onOpenChange={open => { if (!open) onClose(); }}
+    username={target.username}
+    disableSubmitUntilValid
+    isSubmitDisabled={unavailable}
+    isLoading={phase !== "idle"}
+    apiError={unavailable ? intl.formatMessage(accessMessages.denied) : apiErrorText(error, intl)}
+    submitLabel={intl.formatMessage({ id: "web.routes.users.set_new_password", defaultMessage: "Set new password", description: "Users: submit button label in the reset-password dialog" })}
+    onReset={submit}
+  />;
 }
 
 const MCP_DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };

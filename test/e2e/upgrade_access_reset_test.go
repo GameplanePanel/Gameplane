@@ -29,8 +29,10 @@ func fenceUpgradeAPI(t *testing.T, upgradeArgs []string) corev1.PodSpec {
 	args = append(args, "--set", "api.accessMaintenance=true")
 	if out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput(); err != nil {
 		t.Fatalf("fence the API for cutover: %v %s", err, out)
-	} else if !bytes.Contains(out, []byte("The API is held at zero replicas")) {
-		t.Fatal("maintenance release did not print instructions for reopening the API")
+	} else if !bytes.Contains(out, []byte("The API is held at zero replicas")) ||
+		!bytes.Contains(out, []byte("For an already activated database, skip activation")) ||
+		!bytes.Contains(out, []byte("api.accessResetCheckpoint")) {
+		t.Fatal("maintenance notes must distinguish first cutover from reopening an active database")
 	}
 	dep, err := envInstance.K8s.AppsV1().Deployments(ns).Get(ctx, "gameplane-api", metav1.GetOptions{})
 	if err != nil || dep.Spec.Replicas == nil || *dep.Spec.Replicas != 0 {
@@ -213,13 +215,39 @@ with sqlite3.connect("file:/work/recovery.db?mode=ro",uri=True) as db:
 	if err := json.Unmarshal(cli("dry-run"), &report); err != nil {
 		t.Fatal(err)
 	}
+	// Compare with the live cluster independently of the maintenance
+	// service account. A server name alone cannot establish this scope.
+	const games = "gameplane-games"
+	namespaceUID := func(name string) string {
+		t.Helper()
+		obj, err := envInstance.K8s.CoreV1().Namespaces().Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil || obj.UID == "" {
+			t.Fatalf("read live namespace identity for %s: %v", name, err)
+		}
+		return string(obj.UID)
+	}
+	registration, namespace := namespaceUID(metav1.NamespaceSystem), namespaceUID(games)
+	var serverUID string
+	if server != "" {
+		uid, err := envInstance.Kubectl(t.Context(), "-n", games, "get", "gameserver", server, "-o", "jsonpath={.metadata.uid}")
+		if err != nil || strings.TrimSpace(uid) == "" {
+			t.Fatalf("read live server identity for %s: %v", server, err)
+		}
+		serverUID = strings.TrimSpace(uid)
+	}
 	known := false
 	for _, s := range report.Scopes {
-		if postgres && !s.Unknown && s.Cluster == "local" && s.Namespace == "gameplane-games" && s.RegistrationUID != "" && s.NamespaceUID != "" {
+		if s.Unknown || s.Cluster != "local" || s.Namespace != games || s.RegistrationUID != registration || s.NamespaceUID != namespace {
+			continue
+		}
+		// The published PostgreSQL fixture has no pre-existing server.
+		if postgres && server == "" {
 			known = true
 		}
 		for _, item := range s.Servers {
-			known = known || item.Name == server && item.UID != ""
+			if serverUID != "" && item.Name == server && item.UID == serverUID {
+				known = true
+			}
 		}
 	}
 	if !known || len(sha) != 64 || len(report.Digest) != 64 {

@@ -23,7 +23,7 @@ import type {
   DNSZoneView,
 } from "@/types";
 
-import { csrfHeaders, sessionChanged, sessionFetch } from "./browserSession";
+import { csrfHeaders, sessionChanged, sessionFetch, sessionBody, watchSession } from "./browserSession";
 export { csrfHeaders };
 
 // withNS appends the namespace query param when provided. Local to this
@@ -160,7 +160,7 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
+    const text = await sessionBody(res, res.text().catch(() => ""));
     throw new APIError(res.status, text, res.statusText, res.headers.get("content-type") ?? undefined, res.headers.get("retry-after"));
   }
   if (res.status === 204) return undefined as T;
@@ -168,7 +168,7 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
   // no body at all — res.json() throws on an empty string, which would look
   // like a request failure to callers. Treat an empty body as success with
   // no payload instead of attempting to parse it.
-  const text = await res.text();
+  const text = await sessionBody(res, res.text());
   if (text === "") return undefined as T;
   return JSON.parse(text) as T;
 }
@@ -255,10 +255,10 @@ function makeCaptures(request: typeof api, scopedURL: (path: string) => string, 
     );
     const res = await raw(path, { method: "GET", credentials: "include", headers: captureHeaders(uid) });
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await sessionBody(res, res.text().catch(() => ""));
       throw new APIError(res.status, text);
     }
-    return res.blob();
+    return sessionBody(res, res.blob());
   },
 };
 }
@@ -807,10 +807,10 @@ export async function importDNSZone(
     signal,
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
+    const text = await sessionBody(res, res.text().catch(() => ""));
     throw new APIError(res.status, text, res.statusText, res.headers.get("content-type") ?? undefined, res.headers.get("retry-after"));
   }
-  return (await res.json()) as DNSImportResult;
+  return (await sessionBody(res, res.json())) as DNSImportResult;
 }
 
 // ---------------------------------------------------------------------
@@ -861,6 +861,7 @@ export function uploadRestore(
     const query = new URLSearchParams({ server, format: opts.format, fileName: file.name });
     if (opts.template) query.set("template", opts.template);
     const url = withClusterParam(withNS(`/restores:upload?${query.toString()}`, ns), cluster);
+    const changed = watchSession();
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url, true);
     xhr.withCredentials = true;
@@ -869,12 +870,16 @@ export function uploadRestore(
     if (opts.serverUid) xhr.setRequestHeader("X-Gameplane-Server-UID", opts.serverUid);
     for (const [key, value] of Object.entries(csrfHeaders())) xhr.setRequestHeader(key, value);
     xhr.upload.onprogress = (e: ProgressEvent) => {
-      if (e.lengthComputable) onProgress?.(e.loaded, e.total);
+      if (e.lengthComputable && !changed()) onProgress?.(e.loaded, e.total);
     };
     const onAbort = () => xhr.abort();
     const settle = () => opts.signal?.removeEventListener("abort", onAbort);
     xhr.onload = () => {
       settle();
+      if (changed()) {
+        reject(new DOMException("Session changed", "AbortError"));
+        return;
+      }
       const contentType = xhr.getResponseHeader("Content-Type") ?? undefined;
       if (xhr.status < 200 || xhr.status >= 300) {
         reject(new APIError(xhr.status, xhr.responseText, xhr.statusText, contentType, xhr.getResponseHeader("Retry-After")));

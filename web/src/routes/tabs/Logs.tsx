@@ -6,6 +6,7 @@ import { Button, Input, Tabs, Tab as TabComponent } from "@heroui/react";
 
 
 
+import { createSessionDownload } from "@/lib/browserSession";
 import { openWS } from "@/lib/ws";
 import { LogHistory } from "./LogHistory";
 import { capitalize, cn } from "@/lib/utils";
@@ -88,6 +89,7 @@ function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
+  const [startSessionDownload] = useState(createSessionDownload);
   const { Logs } = resourceClient;
 
   const [lines, setLines] = useState<string[]>([]);
@@ -209,7 +211,7 @@ function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history
               size="sm"
               variant="outline"
               onPress={() => {
-                window.location.href = Logs.downloadURL(name, ns);
+                startSessionDownload(Logs.downloadURL(name, ns));
               }}
             >
               <Download className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.tabs.logs.download", defaultMessage: "Download", description: "Logs tab: button that downloads the log as a file; keep it short" })}</Button>

@@ -165,21 +165,25 @@ Run the shell blocks with `set -eu` and stop at any error. They use Helm,
    recorded dump path and set `SNAPSHOT` to its full snapshot ID (use
    `--json` to see all 64 characters).
 
-   <!-- e2e:bundled-db-restore-from-s3 -->
-   ```sh
-   kubectl -n gameplane-system set env cronjob/gameplane-db-restore --containers='*' "BACKUP=s3:${SNAPSHOT:?set SNAPSHOT}"
-   ```
+   Set `BACKUP` in the shell that runs step 3. Use the full snapshot ID
+   prefixed with `s3:`, for example `BACKUP="s3:$SNAPSHOT"`. For the volume,
+   set `BACKUP` to the recorded filename, for example
+   `BACKUP=gameplane-20270105T031700Z.dump`. An empty value or `s3:latest`
+   could select a backup of a replacement database. The command rejects both.
 
-   For the backup volume, use the same command with
-   `BACKUP=gameplane-20270105T031700Z.dump`, substituting the recorded
-   filename. An empty `BACKUP` selects the newest file on the volume and
-   `s3:latest` selects the newest S3 snapshot. Either could be a backup
-   of a replacement database. The next `helm upgrade` resets the choice
-   to the newest file on the volume.
+   Keep the suspended CronJob under Helm's control. Editing its environment
+   with `kubectl set env` can prevent the next Helm upgrade. The command
+   builds a one-off Job from that template and sets the same selection on
+   each step before submitting it. A retry creates a new Job. Check the
+   previous Job has finished before retrying.
+
 3. Verify the fence and restore. The panel stays stopped afterwards.
 
    <!-- e2e:bundled-db-restore -->
    ```sh
+   jq -ne --arg backup "$BACKUP" '
+     if ($backup | test("\\A((gameplane|before-restore)-[0-9]{8}T[0-9]{6}Z[.]dump|s3:[0-9a-f]{64})\\z"))
+     then true else error("Expected an exact backup filename or full S3 snapshot ID") end'
    kubectl -n gameplane-system wait --for=condition=Ready clusters.postgresql.cnpg.io/gameplane-db --timeout=10m
    deployment=$(kubectl -n gameplane-system get deployment gameplane-api -o json)
    printf '%s\n' "$deployment" | jq -e '.spec.replicas == 0 and .metadata.annotations["gameplane.local/access-reset-protocol"] == "pending"'
@@ -193,22 +197,28 @@ Run the shell blocks with `set -eu` and stop at any error. They use Helm,
    else
      kubectl -n gameplane-system annotate deployment gameplane-api gameplane.local/replicas-before-restore="$replicas"
    fi
-   restore=$(kubectl -n gameplane-system get cronjob gameplane-db-restore -o json)
-   printf '%s\n' "$restore" |
-     jq -e '.spec.jobTemplate.spec.template.spec |
-       [(.initContainers[]?, .containers[]?) | .env[]? | select(.name == "BACKUP") | .value] |
-       unique | length == 1 and (.[0] | test("^((gameplane|before-restore)-[0-9]{8}T[0-9]{6}Z[.]dump|s3:[0-9a-f]{64})$"))'
-   kubectl -n gameplane-system delete job gameplane-db-restore-now --ignore-not-found
-   kubectl -n gameplane-system create job --from=cronjob/gameplane-db-restore gameplane-db-restore-now
+   template=$(kubectl -n gameplane-system create job gameplane-db-restore-now \
+     --from=cronjob/gameplane-db-restore --dry-run=client -o json)
+   restore=$(printf '%s\n' "$template" | jq -e --arg backup "$BACKUP" '
+     (.spec.template.spec | [.initContainers[]?, .containers[]?]) as $steps |
+     if ([$steps[].name] != ["restore"] and [$steps[].name] != ["fetch","restore"]) or
+        (($backup | startswith("s3:")) and ($steps | length) != 2) or
+        any($steps[]; ([.env[]? | select(.name == "BACKUP")] | length) != 1)
+     then error("Unexpected restore template") else . end |
+     (.spec.template.spec | (.initContainers[]?, .containers[]?) |
+       .env[] | select(.name == "BACKUP") | .value) = $backup |
+     del(.metadata.name) | .metadata.generateName = "gameplane-db-restore-"')
+   job=$(printf '%s\n' "$restore" | kubectl -n gameplane-system create -f - -o name)
+   printf 'Restore started as %s\n' "$job"
    remaining=720
    while [ "$remaining" -gt 0 ]; do
-     state=$(kubectl -n gameplane-system get job gameplane-db-restore-now -o jsonpath='{.status.conditions[*].type}')
+     state=$(kubectl -n gameplane-system get "${job}" -o jsonpath='{.status.conditions[*].type}')
      case "$state" in *Complete*|*Failed*) break ;; esac
      remaining=$((remaining - 1))
      sleep 5
    done
-   kubectl -n gameplane-system logs job/gameplane-db-restore-now --all-containers
-   kubectl -n gameplane-system wait --for=condition=complete job/gameplane-db-restore-now --timeout=10s
+   kubectl -n gameplane-system logs "${job}" --all-containers
+   kubectl -n gameplane-system wait --for=condition=complete "${job}" --timeout=10s
    ```
 
    The Deployment annotation records the normal replica count from Helm

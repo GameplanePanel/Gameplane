@@ -16,6 +16,7 @@ import {
 import { AlertTriangle, Download } from "lucide-react";
 
 import { backupDownloadURL } from "@/lib/api";
+import { createSessionDownload } from "@/lib/browserSession";
 import { useResourceTarget, type ResourceTarget } from "@/lib/resourceTarget";
 import { formatBytes, parseQuantityToBytes } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -35,6 +36,7 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: backup?.metadata.name ?? "", namespace: ns ?? backup?.metadata.namespace }, explicitTarget);
   const open = !!backup?.metadata.uid && !!resourceTarget.namespace;
+  const [startSessionDownload] = useState(createSessionDownload);
   const [format, setFormat] = useState<ArchiveFormat>("tar.gz");
   // Reset the choice for each newly opened backup (adjusted during render,
   // the same pattern RestoreDialog uses).
@@ -46,13 +48,8 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
 
   const startDownload = () => {
     if (!backup?.metadata.uid || !resourceTarget.namespace) return;
-    const link = document.createElement("a");
-    link.href = backupDownloadURL(resourceTarget.cluster, resourceTarget.namespace, backup.metadata.name, format, backup.metadata.uid);
-    link.download = "";
-    link.rel = "noopener";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const url = backupDownloadURL(resourceTarget.cluster, resourceTarget.namespace, backup.metadata.name, format, backup.metadata.uid);
+    if (!startSessionDownload(url)) return;
     onStarted?.();
     onClose();
   };

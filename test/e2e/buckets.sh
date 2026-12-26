@@ -426,6 +426,7 @@ EOF
 bucket_multicluster() { cat <<'EOF'
 TestAPI_AccountRemoval_RevokesSharesAndAllowsSSOReprovision
 TestAPI_ModuleUpload_ExtractionStaysWithinBudget
+TestAPIClient_MutationRetry
 TestAPI_I18n_ProblemJSON
 TestAPI_I18n_ModuleLocales
 TestAPI_SSORoleRules

@@ -51,14 +51,17 @@ func (s *Snapshot) readTemplate(ctx context.Context, q db.Reader) error {
 		return err
 	}
 	var links []contribution
-	err = readTemplateLinks(ctx, q, []any{s.Target.Template}, func(_ string, link contribution) {
-		if s.roles[link.role] {
-			links = append(links, link)
+	if len(permissions) != 0 && len(s.roles) != 0 {
+		err = readTemplateLinks(ctx, q, []any{s.Target.Template}, func(_ string, link contribution) {
+			if s.roles[link.role] {
+				links = append(links, link)
+			}
+		})
+		if err != nil {
+			return err
 		}
-	})
-	if err != nil {
-		return err
 	}
+	// Direct grants still need qualification even without a role contribution.
 	s.applyTemplate(permissions, links)
 	return nil
 }
@@ -93,27 +96,36 @@ type approvalRow struct {
 
 func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[string]approved, error) {
 	t := s.Target
-	review, err := ReadPublication(ctx, q, t.Template)
-	if err != nil {
-		return nil, fmt.Errorf("load approved permission history: %w", err)
-	}
-	rows, err := q.QueryContext(ctx, `SELECT p.permission_id,p.definition,p.grant_json,p.approval_epoch,COALESCE(o.departure,'')
+	// Validate the review once, before any grants, even if none remain.
+	// Older installations can also have permissions without a stored review.
+	rows, err := q.QueryContext(ctx, `SELECT TRUE AS is_review,policy,'' AS permission_id,'','',0,''
+		FROM access_template_reviews WHERE template_identity=?
+		UNION ALL SELECT FALSE,'',p.permission_id,p.definition,p.grant_json,p.approval_epoch,COALESCE(o.departure,'')
 		FROM access_template_permissions p LEFT JOIN access_template_observations o ON
 		o.registration_uid=? AND o.namespace_uid=? AND o.server_uid=? AND o.template_identity=p.template_identity
 		AND o.permission_id=p.permission_id AND o.approval_epoch=p.approval_epoch WHERE p.template_identity=?
 		AND NOT EXISTS (SELECT 1 FROM access_template_suspensions x WHERE x.registration_uid=? AND x.namespace_uid=?
 			AND x.server_uid=? AND x.template_identity=p.template_identity AND x.permission_id=p.permission_id AND x.approval_epoch=p.approval_epoch)
-		ORDER BY p.permission_id`, t.RegistrationUID, t.NamespaceUID, t.UID, t.Template, t.RegistrationUID, t.NamespaceUID, t.UID)
+		ORDER BY is_review DESC,permission_id`, t.Template, t.RegistrationUID, t.NamespaceUID, t.UID, t.Template, t.RegistrationUID, t.NamespaceUID, t.UID)
 	if err != nil {
 		return nil, fmt.Errorf("read approved permissions: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	var review Publication
 	current := map[string]approved{}
 	for rows.Next() {
 		var row approvalRow
-		var reviewed string
-		if err := rows.Scan(&row.id, &row.definition, &row.raw, &row.epoch, &reviewed); err != nil {
+		var isReview bool
+		var policy, reviewed string
+		if err := rows.Scan(&isReview, &policy, &row.id, &row.definition, &row.raw, &row.epoch, &reviewed); err != nil {
 			return nil, fmt.Errorf("scan permission approval: %w", err)
+		}
+		if isReview {
+			review, err = decodePublication(t.Template, policy)
+			if err != nil {
+				return nil, fmt.Errorf("load approved permission history: %w", err)
+			}
+			continue
 		}
 		if err := s.checkApproval(current, row, reviewed, review); err != nil {
 			return nil, err

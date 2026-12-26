@@ -28,12 +28,14 @@ export function ActionDialog({
   action,
   readings,
   pending,
+  runDisabled,
   onCancel,
   onRun,
 }: {
   action: ServerActionDecl;
   readings?: StatusReading[];
   pending: boolean;
+  runDisabled?: boolean;
   onCancel: () => void;
   onRun: (params: Record<string, string>) => void;
 }) {
@@ -53,7 +55,7 @@ export function ActionDialog({
   const errors = params
     .map((p) => validate(p, values[p.name] ?? "", intl))
     .filter((e): e is string => e !== null);
-  const valid = errors.length === 0;
+  const canRun = errors.length === 0 && !pending && !runDisabled;
 
   return (
     <ModalBackdrop
@@ -87,8 +89,8 @@ export function ActionDialog({
             <Button variant="ghost" onPress={onCancel} isDisabled={pending}>{intl.formatMessage({ id: "web.components.server.server_actions_card.cancel", defaultMessage: "Cancel", description: "Server actions card: button that closes the action confirmation dialog without running the action; keep it short" })}</Button>
             <Button
               variant={action.danger ? "danger" : "primary"}
-              isDisabled={!valid || pending}
-              onPress={() => onRun(collect(params, values))}
+              isDisabled={!canRun}
+              onPress={() => { if (canRun) onRun(collect(params, values)); }}
             >
               {pending ? intl.formatMessage({ id: "web.components.server.server_actions_card.running", defaultMessage: "Running…", description: "Server actions card: run button label while an action runs" }) : intl.formatMessage({ id: "web.components.server.server_actions_card.run", defaultMessage: "Run", description: "Server actions card: button label to run an action" })}
             </Button>
