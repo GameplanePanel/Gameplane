@@ -1,14 +1,12 @@
 # Gameplane agent guide
 
-## Full CI before completion
+## CI before completion
 
-**Every change, including docs, needs a passing full CI run on the latest commit before you call it done, verified, green or ready to merge.** Human approval is separate.
+**Never force a full CI run.** Push the feature branch and let [CI select tests](docs/contributing.md#how-ci-picks-tests). A `partial` selection is valid. Jobs excluded by design do not block completion.
 
-- **Start a full run.** Push the feature branch and run `gh workflow run ci.yaml --ref <branch>` with `published_release` empty. Alternatively, add `ci: full-run` to the PR before the next push. The label alone starts no run.
-- **Check the scope.** Match the run to the latest head SHA. Confirm `Test selection: full` in `ci report` and inspect `detect changes`. Verify builds, lint, Go and web unit tests, coverage, operator/API envtest and all expected Kind and browser E2E jobs. A partial run can pass `ci gate`.
-- **Report the evidence.** Give the SHA, run link and results. Require full CI and both PR checks (`ci gate`, `code health`) to pass. If evidence is stale or partial, or any expected job is missing, skipped, pending, cancelled or failed, report **unverified** with the blocker and next step. Fix failures and repeat full CI on each new commit.
+**Zero failures.** Before calling work done, verified, green or ready to merge, wait for every selected test and check on the latest PR commit to pass, including `ci gate` and `code health`. A single failure blocks sign-off even if the gate passes. Human approval is separate.
 
-See [How CI picks tests](docs/contributing.md#how-ci-picks-tests) and [ci.yaml](.github/workflows/ci.yaml).
+Report the commit SHA, run link and results. Report **failed** for any failure or **unverified** if a selected check is pending, missing, skipped, cancelled or stale. Include the blocker and next step. Recheck after every push.
 
 ## Before editing
 
@@ -31,7 +29,7 @@ Gameplane manages game servers on k3s and multi-node Kubernetes. Read the [archi
 5. **TypeScript.** Keep strict mode. Justify unavoidable `any` in a comment. Use `await` or `void` for every promise.
 6. **Go.** Wrap errors with `%w`. Keep `telemetryschema` and `gameversion` stdlib-only and `bundlefetch` free of Kubernetes imports.
 7. **CRDs.** After editing `operator/api/v1alpha1/*_types.go` run `make generate && make manifests`. Commit `zz_generated.deepcopy.go` and generated YAML in `operator/config/{crd,rbac}/`, `charts/gameplane/charts/gameplane-crds/crds/` and `charts/gameplane/crd-manifests/` together with the source.
-8. **Verification.** [Full CI](#full-ci-before-completion) alone verifies work. Limit local checks to compilation (`go build ./...`, `npx tsc --noEmit`). Never run tests, lint or coverage locally, including `go test`, `npm test`, envtest or E2E.
+8. **Verification.** [CI](#ci-before-completion) alone verifies work. Limit local checks to compilation (`go build ./...`, `npx tsc --noEmit`). Never run tests, lint or coverage locally, including `go test`, `npm test`, envtest or E2E.
 9. **Kubernetes.** Prefer StatefulSets, Services, PVCs, Jobs, ConfigMaps, Secrets and CRDs before custom abstractions.
 10. **Authority.** Business logic belongs in `operator/internal/controller/` reconcilers. The API is a UX gateway. Never bypass reconciliation.
 
