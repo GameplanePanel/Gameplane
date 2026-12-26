@@ -238,6 +238,19 @@ that an unasked change is refused, and goes back by restoring a backup.
 whose CI leg installs CloudNativePG, and `TestBundledDB_MissingCloudNativePG`
 in the `standalone` bucket, whose cluster has none.
 
+The amd64 `internal-tls` bucket (spec 057) runs `TestInternalTLS_InUse` with the
+SFTP endpoint, the syslog bridge and the telemetry receiver installed. A probe
+Pod tries a certificate of every role, none, and one of a second install on every
+port, and compares the result with
+`specs/057-encrypt-internal-connections/contracts/allowed-callers.md`
+(`fixtures/tls-callers.py`). A Pod on the node's network records what the Pods
+send each other during a panel sign-in, an SFTP sign-in and an audit delivery,
+and finds no password, token, cookie or plain HTTP outside the health ports
+(`fixtures/wire-tap.py`); a request that is readable on purpose proves that the
+recording works. The test then deletes one certificate, and replaces the CA with
+the command of `docs/certificates.md` while a log stream and an SFTP session stay
+open and a new request arrives every second.
+
 The amd64 `standalone` bucket runs `TestStandalone_HelmPanelLifecycle` (spec 025,
 OD-6 and OD-7). It installs the chart's panel-only profile (`api.standalone=true`,
 `operator.enabled=false`, `web.enabled=false`) as a second Helm release in the

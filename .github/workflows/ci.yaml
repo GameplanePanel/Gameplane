@@ -2069,8 +2069,8 @@ jobs:
         # wide; the api buckets stay within the login limiter's budget).
         # The arm64 job below uses the same steps/settings except for the
         # wake-hostport, network-isolation, management-placement,
-        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns, addons and bundled-db buckets, which run once on amd64.
-        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, addons, bundled-db, bundled-db-single]
+        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns, addons, bundled-db and internal-tls buckets, which run once on amd64.
+        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, addons, bundled-db, bundled-db-single, internal-tls]
         arch: [amd64]
         include:
           - bucket: monitoring
@@ -2166,6 +2166,10 @@ jobs:
             parallel: 1
             test_timeout: 30m # one copy, a drain and three copies of the bundled database on the cluster's only node (spec 055)
             job_timeout: 60 # Boots a kind cluster, installs the chart and CloudNativePG, runs the bucket's suite.
+          - bucket: internal-tls
+            parallel: 1
+            test_timeout: 35m # every certificate on every port, a recording of the traffic, and an 11-minute replacement of the install CA (spec 057)
+            job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
     env:
       CLUSTER: gameplane-e2e
       CTX: kind-gameplane-e2e
@@ -3323,7 +3327,7 @@ jobs:
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
               'api-postgres': (n) => n.startsWith('api (postgres) / '),
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
-              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single) \//.test(n) && n.includes('/ amd64 '),
+              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|internal-tls) \//.test(n) && n.includes('/ amd64 '),
               'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|bundled-db-single) \//.test(n) && n.includes('/ arm64 '),
               'e2e-multicluster': (n) => n.startsWith('e2e multicluster /') && n.includes('/ amd64 '),
               'e2e-multicluster-arm64': (n) => n.startsWith('e2e multicluster /') && n.includes('/ arm64 '),
@@ -3476,7 +3480,7 @@ jobs:
             const bucketSet = new Set();
             for (const j of apiJobs) {
               const n = j.name || '';
-              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single) \//);
+              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|internal-tls) \//);
               const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes', 'bundled-db', 'bundled-db-single'].includes(m[1]);
               if (m && !executionGated) bucketSet.add(m[1]);
               // Partial selection can complete these legs without running

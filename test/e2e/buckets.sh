@@ -693,8 +693,17 @@ TestEmbeddedChart_Applies
 EOF
 }
 
+# internal-tls (spec 057) owns its cluster: it installs the SFTP and syslog
+# bridge add-ons, records the traffic between the Pods and replaces the
+# install's CA, which takes about 11 minutes. Four admin logins, two of them
+# over SFTP. amd64 only: nothing in it depends on the processor.
+bucket_internal_tls() { cat <<'EOF'
+TestInternalTLS_InUse
+EOF
+}
+
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single internal-tls
 }
 
 list_bucket() {
@@ -731,6 +740,7 @@ list_bucket() {
 	addons) bucket_addons ;;
 	bundled-db) bucket_bundled_db ;;
 	bundled-db-single) bucket_bundled_db_single ;;
+	internal-tls) bucket_internal_tls ;;
 	monitoring) bucket_monitoring ;;
 	*)
 		echo "unknown bucket: $1 (known: $(bucket_names | tr '\n' ' '))" >&2
