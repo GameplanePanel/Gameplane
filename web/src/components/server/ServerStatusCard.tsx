@@ -1,11 +1,10 @@
-import { hasServerAction, useResourceAccess, useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
-import { useQuery } from "@tanstack/react-query";
+import { hasServerAction, useResourceAccess, useResourceTarget } from "@/lib/resourceTarget";
 import { Activity } from "lucide-react";
 import { Card } from "@heroui/react";
 
 import type { GameServer, GameTemplate } from "@/types";
 
-import { rconAvailable } from "@/lib/capabilities";
+import { useStatusMetrics } from "./useStatusMetrics";
 import { formatUptime } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
@@ -37,21 +36,10 @@ export function ServerStatusCard({
 }) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
-  const resourceClient = useResourceClient(resourceTarget);
   const access = useResourceAccess();
-  const metrics = tmpl?.spec.capabilities?.status?.metrics ?? [];
-  const show = hasServerAction(access,"metrics.view") && metrics.length > 0 && rconAvailable(tmpl);
+  const { metrics, readings } = useStatusMetrics(resourceTarget, tmpl, running);
 
-  const query = useQuery({
-    queryKey: resourceKey(resourceTarget, "server-status", name, ns,access?.availableActions),
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.status(name, ns),
-    enabled: show && running,
-    refetchInterval: 10_000,
-    gcTime: 0,
-    retry: false,
-  });
-
-  if (!show) {
+  if (!metrics.length) {
     if (!gs) return null;
     const status = gs.status ?? {};
     const count = playerCount ?? status.agent?.playersOnline;
@@ -78,7 +66,6 @@ export function ServerStatusCard({
     );
   }
 
-  const readings = running && query.isSuccess && Array.isArray(query.data) ? query.data : [];
   const byId = new Map(readings.map(r => [r.id, r]));
 
   return (

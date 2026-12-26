@@ -2,7 +2,7 @@ import { useResourceClient, useResourceTarget, resourceKey, hasServerAction, use
 import { useModerationCapabilities } from "@/lib/useModerationCapabilities";
 import { httpAction, useServerActionDecisions } from "@/lib/useServerActionDecisions";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Backpack,
   Ban,
@@ -44,6 +44,7 @@ import {
 } from "@heroui/react";
 
 import { ActionDialog } from "./ServerActionDialog";
+import { useStatusMetrics } from "./useStatusMetrics";
 import type { GameServer, GameTemplate, ServerActionDecl } from "@/types";
 import { type LifecycleVerb } from "@/lib/endpoints";
 import { rconAvailable, resolveConsoleMode } from "@/lib/capabilities";
@@ -140,8 +141,8 @@ export function ServerActionsCard({
   });
   // The named command can use any ID. The effect is resolved and
   // projected by the API, independently of its label or command text.
-  const needsModeration = candidates.some(a => a.moderation) && !!resourceTarget.uid &&
-    (!gs || gs.status?.phase === "Running");
+  const serverRunning = !gs || gs.status?.phase === "Running";
+  const needsModeration = candidates.some(a => a.moderation) && !!resourceTarget.uid && serverRunning;
   const { verified, current } = useModerationCapabilities(resourceTarget, needsModeration);
   const actionDecisions = useServerActionDecisions(resourceTarget, candidates.map(action => ({
     [action.id]: {...httpAction("actions.run", "POST /servers/{name}/actions/run"), selector:{actionId:action.id}},
@@ -157,17 +158,10 @@ export function ServerActionsCard({
     return transport === "rcon" ? hasAgent : transport === "stdin" && mode === "pty";
   };
 
-  // Live readings for params that pre-fill from a status metric. Same key as
-  // ServerStatusCard, so both share one cache entry and one poll.
-  const wantsStatus = actions.some((a) => a.params?.some((p) => p.currentFrom));
-  const metrics = useQuery({
-    queryKey: resourceKey(resourceTarget, "server-status", name, ns, access?.availableActions),
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.status(name, ns),
-    enabled: wantsStatus && hasRcon && hasServerAction(access, "metrics.view"),
-    staleTime: 10_000,
-    gcTime: 0,
-    retry: false,
-  });
+  // Batch metric and action previews together, then load values only for
+  // actions whose own checks succeeded.
+  const wantsStatus = candidates.some(a => a.params?.some(p => p.currentFrom));
+  const { readings } = useStatusMetrics(resourceTarget, wantsStatus ? tmpl : undefined, serverRunning, actions);
 
   const lifecycle = useMutation({
     mutationFn: (verb: LifecycleVerb) => Servers.lifecycle(name, verb, ns),
@@ -206,7 +200,15 @@ export function ServerActionsCard({
 
   const currentAction = (action:ServerActionDecl) => actions.find(a => a.id === action.id && JSON.stringify(a) === JSON.stringify(action));
   if (status && !currentAction(status.action)) setStatus(null);
-  const selected = active && currentAction(active);
+  // A metric Block removes both its declaration and the corresponding
+  // prefill hint on the next template refresh. Keep the user's other edits
+  // only if the action and every remaining parameter detail still match.
+  const selected = active && (currentAction(active) ?? currentAction({
+    ...active,
+    params: active.params?.map(param => param.currentFrom &&
+      !tmpl?.spec.capabilities?.status?.metrics?.some(metric => metric.id === param.currentFrom)
+      ? { ...param, currentFrom: undefined } : param),
+  }));
   if (active && (!selected || !mayRun(active.id) || !transportReady(active))) setActive(null);
 
   if (declared.length > 0 && actions.length === 0) return null;
@@ -290,14 +292,14 @@ export function ServerActionsCard({
   const renderActionButton = (a: ServerActionDecl) => {
     const Icon = actionIcon(a.icon);
     const needsDialog = (a.params?.length ?? 0) > 0 || a.confirm;
-    const disabled = !transportReady(a) || run.isPending;
+    const disabled = !serverRunning || !transportReady(a) || run.isPending;
     return (
       <button
         key={a.id}
         disabled={disabled}
         title={a.description}
         onClick={() => {
-          if (a.moderation && !current()) return;
+          if (disabled || (a.moderation && !current())) return;
           if (needsDialog) setActive(a);
           else run.mutate({ action: a });
         }}
@@ -387,11 +389,12 @@ export function ServerActionsCard({
       {selected && transportReady(selected) && mayRun(selected.id) && (
         <ActionDialog
           action={selected}
-          readings={metrics.isError ? undefined : metrics.data}
+          readings={readings}
           pending={run.isPending}
+          runDisabled={!serverRunning}
           onCancel={() => setActive(null)}
           onRun={params => {
-            if (selected.moderation && !current()) return;
+            if (!serverRunning || (selected.moderation && !current())) return;
             run.mutate({ action:selected, params });
           }}
         />
