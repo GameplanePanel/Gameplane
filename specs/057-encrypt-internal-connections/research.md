@@ -148,15 +148,30 @@ Measured on 2026-12-26 with the issuer of PR 1, on a one-node kind cluster (Kube
 | Memory of `gameplane-pki` | 54 MiB resident for the API binary running only the issuing loop, most of it the program itself |
 | Packaged main chart | 138,903 bytes of the 166,608 allowed (Helm 4) |
 
-Still open, each a task before the code that depends on it:
+Measured on 2026-12-26 with PRs 1 to 6 together, on throwaway one-node kind clusters. "Before" is the top of the spec 058 stack, without this feature. No game client was used.
 
-| Question | Why it matters |
+| Question | Before | With this feature |
+|---|---|---|
+| Server list through web, one kept connection (p50, p95; 3 runs of 281) | 16.7 to 17.5 ms, 19.2 to 20.5 ms | 15.5 to 15.9 ms, 16.8 to 17.1 ms |
+| File list through web, API and agent (p50, p95) | 30.4 to 32.0 ms, 34.5 to 37.5 ms | 28.6 to 29.3 ms, 31.1 to 31.8 ms |
+| Upload of 1 GB into a server, no network limit | 3.6 to 4.4 s | 6.1 to 7.0 s with web limited to 200m CPU, 3.2 to 3.6 s with 500m |
+| Upload of 1 GB held to 1 Gbit/s | not measured | 8.6 to 8.7 s with either limit: the network decides |
+| Panel memory (operator, API, web, issuer), idle | 41 MiB | 55 MiB |
+| The same after the load above | 55 MiB | 68 MiB |
+
+So the server list, the uploads and the memory stay within SC-007 once web may use 500m CPU, which is now the default. Opening a console was not measured. The memory is what the kubelet reports as resident; the issuer takes 13 MiB of it. The 54 MiB above also counts the pages of the program file, which the API Pod shares on the same node.
+
+| Question | Result |
 |---|---|
-| Time from `helm install` to all Pods ready when Pods wait for their Secret | Nothing mounts one before PR 2. A Pod whose Secret is missing retries the mount with a growing delay. |
-| Cost of mTLS between web and API with kept-alive connections | SC-007 (5%). |
-| Memory the issuing loop adds to the operator | SC-007 (30 MiB). |
-| Time for a changed Secret to reach a running Pod on k3s | The waits in the CA replacement, SC-008. |
-| Dashboard gap during the transition upgrade | SC-005. |
+| `helm upgrade` from before this feature | Requests failed for 14 s, while the API and web Pods were replaced. Not compared with v0.6.3 to v0.6.4 |
+| Server on the new agent image | On the install CA 60 s after the upgrade, restarted once |
+| Server pinned to the old agent image | Listed in `legacyDependents`, answered all through, moved seconds after the pin was gone |
+| `helm rollback`, then the upgrade again | Both servers went back to the old CA and answered; the second upgrade moved them again |
+| CA replacement with a request a second through web, API and agent | 11 min 42 s, 958 requests, 0 failed, 0 Pods restarted (SC-008) |
+| The chart's Ingress through ingress-nginx 1.15.1 | The dashboard and the API answer with no extra setting; with verification on, a certificate of another name gives 502 |
+| Packaged main chart | 140,299 bytes of the 166,608 allowed |
+
+Not measured: a changed Secret on k3s, opening a console, and the gap of an upgrade between two older releases. The waits of the CA replacement do not depend on the first: the issuer waits until every certificate followed and then five minutes, several times what a kubelet needs.
 
 ## R15: Smaller findings
 

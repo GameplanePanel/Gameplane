@@ -667,7 +667,8 @@ web:
   pdb: { enabled: false }
   resources:
     requests: { cpu: 10m, memory: 16Mi }
-    limits:   { cpu: 200m, memory: 128Mi }
+    # With 200m, encryption slows uploads down on networks faster than 1 Gbit/s.
+    limits:   { cpu: 500m, memory: 128Mi }
 
 ingress:
   enabled: true
