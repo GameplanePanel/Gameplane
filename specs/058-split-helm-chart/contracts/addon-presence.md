@@ -33,7 +33,7 @@ One ConfigMap per installed add-on, in the control-plane namespace, rendered by 
 
 ## API route
 
-`GET /api/v1/admin/addons`, admin only. Returns, for each of the seven names: `installed`, `version`, `state` (`ok`, `behind`, `ahead`, `unreadable`) and the install command for the ones not installed. A panel built without a release version (`dev`, `edge`) cannot compare versions and reports a readable record as `ok`. Nothing about add-ons is shown before sign-in (rule 3).
+`GET /api/v1/admin/addons`, admin only. Returns, for each of the seven names: `installed`, `version`, `state` (`ok`, `behind`, `ahead`, `unreadable`) the install command (`installCommand`) for the ones not installed and the upgrade command (`upgradeCommand`, with `--reuse-values`) for the ones that are `behind`. A panel built without a release version (`dev`, `edge`) cannot compare versions and reports a readable record as `ok`. Nothing about add-ons is shown before sign-in (rule 3).
 
 ## The install record
 

@@ -50,7 +50,8 @@ func TestAddons_ListsEveryAddon(t *testing.T) {
 	want := []addonEntry{
 		{Name: "dns", Chart: "gameplane-dns", InstallCommand: "helm install gameplane-dns oci://ghcr.io/gameplanepanel/charts/gameplane-dns --version 0.7.0 -n gameplane-system"},
 		{Name: "sftp", Chart: "gameplane-sftp", Installed: true, Version: "0.7.0", State: "ok"},
-		{Name: "mcp-server", Chart: "gameplane-mcp-server", Installed: true, Version: "0.6.9", State: "behind"},
+		{Name: "mcp-server", Chart: "gameplane-mcp-server", Installed: true, Version: "0.6.9", State: "behind",
+			UpgradeCommand: "helm upgrade gameplane-mcp-server oci://ghcr.io/gameplanepanel/charts/gameplane-mcp-server --version 0.7.0 -n gameplane-system --reuse-values"},
 		{Name: "audit-syslog-bridge", Chart: "gameplane-audit-syslog-bridge", Installed: true, Version: "0.8.0", State: "ahead"},
 		{Name: "telemetry-receiver", Chart: "gameplane-telemetry-receiver", Installed: true, State: "unreadable"},
 		{Name: "monitoring", Chart: "gameplane-monitoring", InstallCommand: "helm install gameplane-monitoring oci://ghcr.io/gameplanepanel/charts/gameplane-monitoring --version 0.7.0 -n gameplane-system"},

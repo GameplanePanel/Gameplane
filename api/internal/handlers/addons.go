@@ -29,6 +29,8 @@ type addonEntry struct {
 	State string `json:"state"`
 	// InstallCommand is given for an add-on that is not installed.
 	InstallCommand string `json:"installCommand,omitempty"`
+	// UpgradeCommand is given for an add-on that is behind the panel.
+	UpgradeCommand string `json:"upgradeCommand,omitempty"`
 }
 
 // releaseVersion matches a version a chart is published under. A development
@@ -38,8 +40,18 @@ var releaseVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-
 // addonInstallCommand is the one command that installs an add-on next to
 // this panel: the release name is the chart name, in the panel's namespace.
 func addonInstallCommand(n addon.Name, version, namespace string) string {
+	return addonHelmCommand("install", n, version, namespace)
+}
+
+// addonUpgradeCommand brings an installed add-on to the panel's version and
+// keeps the settings it was installed with.
+func addonUpgradeCommand(n addon.Name, version, namespace string) string {
+	return addonHelmCommand("upgrade", n, version, namespace) + " --reuse-values"
+}
+
+func addonHelmCommand(verb string, n addon.Name, version, namespace string) string {
 	chart := addon.ChartName(n)
-	command := fmt.Sprintf("helm install %s oci://ghcr.io/gameplanepanel/charts/%s", chart, chart)
+	command := fmt.Sprintf("helm %s %s oci://ghcr.io/gameplanepanel/charts/%s", verb, chart, chart)
 	if releaseVersion.MatchString(version) {
 		if version[0] == 'v' {
 			version = version[1:]
@@ -70,6 +82,9 @@ func MountAddons(r chi.Router, source AddonSource, version, namespace string) {
 			}
 			if !status.Installed {
 				entry.InstallCommand = addonInstallCommand(status.Name, version, namespace)
+			}
+			if status.State == addon.StateBehind {
+				entry.UpgradeCommand = addonUpgradeCommand(status.Name, version, namespace)
 			}
 			entries = append(entries, entry)
 		}
