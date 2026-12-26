@@ -517,7 +517,7 @@ export const screenshotServers: GameServer[] = [
     metadata: {
       name: "test-server-no-shares",
       namespace: "default",
-      annotations: { "gameplane.local/node": "node-01" },
+      annotations: { "gameplane.local/node": "node-01", "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" },
     },
     spec: { templateRef: { name: "minecraft-modded" } },
     status: {
