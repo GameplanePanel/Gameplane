@@ -29,9 +29,11 @@ type FileStore struct {
 }
 
 // NewFileStore returns a store in dir for a fixed part list. owners maps a
-// Secret name to a user id; it needs a process that may change owners.
+// Secret name to a user id; it needs a process that may change owners. A dir
+// that does not exist is created for the caller and its group only; other
+// readers need one that is there and that they may enter, such as a volume.
 func NewFileStore(dir string, parts []Part, owners map[string]int) (*FileStore, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
 	return &FileStore{dir: dir, parts: parts, owners: owners}, nil
@@ -65,7 +67,7 @@ func (f *FileStore) GetSecret(_ context.Context, namespace, name string) (*Secre
 	}
 	data := map[string][]byte{}
 	for _, entry := range entries {
-		content, err := os.ReadFile(filepath.Join(folder, entry.Name()))
+		content, err := fs.ReadFile(os.DirFS(folder), entry.Name())
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", name, err)
 		}

@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -77,7 +78,7 @@ func (f FileSource) Load() (Material, error) {
 			}
 			generations[dir] = generation
 		}
-		data, err := os.ReadFile(filepath.Join(generation, filepath.Base(path)))
+		data, err := fs.ReadFile(os.DirFS(generation), filepath.Base(path))
 		if err != nil {
 			return Material{}, fmt.Errorf("read %s: %w", path, err)
 		}
