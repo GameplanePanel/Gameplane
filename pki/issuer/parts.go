@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	// SecretPrefix starts the name of every certificate Secret the issuer
+	// NamePrefix starts the name of every certificate Secret the issuer
 	// owns in the release namespace.
-	SecretPrefix = "gameplane-pki-"
+	NamePrefix = "gameplane-pki-"
 	// CASecret holds the generated CA.
 	CASecret = "gameplane-ca"
 	// CABundle is the ConfigMap with the public CA.
@@ -59,7 +59,7 @@ type Part struct {
 // SecretName is where the part finds its certificate. It follows from the
 // role, so a part list can never point the issuer at another Secret.
 func (p Part) SecretName() string {
-	name := SecretPrefix + string(p.Role)
+	name := NamePrefix + string(p.Role)
 	if p.Instance != "" {
 		name += "-" + p.Instance
 	}

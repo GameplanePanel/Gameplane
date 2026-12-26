@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -54,7 +55,7 @@ func (d DirSource) Load() (Material, error) {
 		name string
 		into *[]byte
 	}{{CertFile, &m.Cert}, {KeyFile, &m.Key}, {CAFile, &m.CA}} {
-		data, err := os.ReadFile(filepath.Join(dir, file.name))
+		data, err := fs.ReadFile(os.DirFS(dir), file.name)
 		if err != nil {
 			return Material{}, fmt.Errorf("read %s: %w", filepath.Join(string(d), file.name), err)
 		}
