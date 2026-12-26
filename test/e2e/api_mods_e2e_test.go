@@ -162,6 +162,7 @@ func installMod(t *testing.T, cli *APIClient, gs, label string, request map[stri
 		if err != nil {
 			t.Fatal(err)
 		}
+		_ = res.Body.Close()
 		if res.StatusCode == want {
 			return
 		}
