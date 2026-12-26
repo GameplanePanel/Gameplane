@@ -29,10 +29,9 @@ type Helm interface {
 	Apply(ctx context.Context, n addon.Name, action addon.Action, values map[string]any) error
 }
 
-// CLI runs the helm binary on the charts of the installer's image, so the
+// CLI runs the helm command on the charts of the installer's image, so the
 // result is the release the documented command would have made.
 type CLI struct {
-	Binary    string
 	ChartsDir string
 	Namespace string
 }
@@ -61,7 +60,11 @@ func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, value
 		return fmt.Errorf("encode values: %w", err)
 	}
 
-	cmd := exec.CommandContext(ctx, c.Binary, args...)
+	// The program is fixed and no shell is involved. The arguments are the
+	// ones above: names from the list of add-ons and the installer's own
+	// namespace. The admin's answers go in as values on standard input.
+	cmd := exec.CommandContext(ctx, "helm")
+	cmd.Args = append(cmd.Args, args...)
 	cmd.Env = os.Environ()
 	cmd.Stdin = bytes.NewReader(encoded)
 	var stderr bytes.Buffer

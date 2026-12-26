@@ -47,7 +47,7 @@ RUN hack/package-addons.sh /out/charts "${VERSION}"
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /
 COPY --from=build /out/addon-installer /addon-installer
-COPY --from=helm /out/helm /helm
+COPY --from=helm /out/helm /usr/local/bin/helm
 COPY --from=helm /out/charts /charts
 # Helm keeps its caches below HOME; the chart mounts a volume at /tmp.
 ENV HOME=/tmp

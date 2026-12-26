@@ -320,14 +320,15 @@ func TestCheckCharts(t *testing.T) {
 	}
 }
 
-// cliWith returns a CLI whose helm is a shell script.
+// cliWith returns a CLI that finds a shell script as its helm.
 func cliWith(t *testing.T, script string) CLI {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "helm")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "helm"), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return CLI{Binary: binary, ChartsDir: "/charts", Namespace: testNamespace}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return CLI{ChartsDir: "/charts", Namespace: testNamespace}
 }
 
 func TestCLI(t *testing.T) {
