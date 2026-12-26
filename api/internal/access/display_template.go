@@ -218,7 +218,8 @@ func displayFields(row map[string]any, keys ...string) map[string]any {
 		case string, bool, int64, float64:
 			out[key] = value
 		case []any:
-			var values []string
+			// Unstructured deep copies require []any, even for string lists.
+			var values []any
 			for _, item := range value {
 				if text, ok := item.(string); ok {
 					values = append(values, text)

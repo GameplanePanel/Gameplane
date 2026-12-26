@@ -148,3 +148,15 @@ func installedGameServer(t *testing.T, path, game string) Server {
 	}
 	return srv
 }
+
+func TestDisplayListsRemainUnstructured(t *testing.T) {
+	for _, key := range []string{"enum", "extensions"} {
+		source := []any{"first", map[string]any{"secret": "hidden"}, "last"}
+		fields := displayFields(map[string]any{key: source}, key)
+		source[0] = "changed"
+		items, found, err := unstructured.NestedStringSlice(fields, key)
+		if err != nil || !found || len(items) != 2 || items[0] != "first" || items[1] != "last" {
+			t.Fatalf("projected %s = %v, found=%v, error=%v", key, items, found, err)
+		}
+	}
+}
