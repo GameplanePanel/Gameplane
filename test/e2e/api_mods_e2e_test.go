@@ -193,7 +193,7 @@ func retryFixtureDownload(attempt, want, status int, cause string) bool {
 	return false
 }
 
-func TestModDownloadRetryConditions(t *testing.T) {
+func TestAPI_ModManifestInstallUpgrade_RetryConditions(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	const logs = `{"time":"2026-01-02T03:04:04Z","msg":"mod install failed","cause":"upstream-503"}
