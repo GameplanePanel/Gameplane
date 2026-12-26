@@ -4,6 +4,7 @@ import { Button, Card, CardContent, ListBox, ListBoxItem, Select } from "@heroui
 import { Plus } from "lucide-react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { APIError } from "@/lib/api";
+import { sessionChanged } from "@/lib/browserSession";
 import { accountAuthority, useMe } from "@/lib/auth";
 import { registrationUIDFor, useClusterOperations } from "@/lib/registration";
 import { Cluster, Clusters } from "@/lib/endpoints";
@@ -85,15 +86,21 @@ function EnrollmentTarget({ clusterId, choosing, uid, authority, reason }: {
   const [result, setResult] = useState<{command:string; expiresAt:string; uid:string; authority:string}>();
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, [uid, authority]);
-  if (result && (result.uid !== uid || result.authority !== authority)) setResult(undefined);
+  useEffect(() => {
+    if (!result) return;
+    const timer = window.setTimeout(() => setResult(undefined), Date.parse(result.expiresAt) - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [result]);
+  if (result && (sessionChanged() || result.uid !== uid || result.authority !== authority)) setResult(undefined);
   const add = useMutation({
     gcTime: 0,
     mutationFn: async (registration: string) => {
       const current = generation.current;
       const {command, expiresAt} = await Cluster.addNode(clusterId, registration);
+      if (!command || !(Date.parse(expiresAt) > Date.now())) throw new Error("Invalid or expired join command");
       // Keep only the displayed command in the open view. Neither the token
       // nor command may survive in the client mutation cache.
-      if (current === generation.current) setResult({command, expiresAt, uid:registration, authority});
+      if (current === generation.current && !sessionChanged()) setResult({command, expiresAt, uid:registration, authority});
     },
     onError: (cause) => {
       if (cause instanceof APIError && [401,403,404,409].includes(cause.status)) {
@@ -103,9 +110,13 @@ function EnrollmentTarget({ clusterId, choosing, uid, authority, reason }: {
   });
   const error = add.error instanceof APIError && add.error.status === 501 ? messages.notEnabled : add.error instanceof APIError && add.error.status === 403 ? messages.denied : messages.failed;
   async function copy() {
+    if (!result || !uid) return;
+    if (sessionChanged() || Date.parse(result.expiresAt) <= Date.now()) {
+      setResult(undefined);
+      return;
+    }
     try {
       if (!navigator.clipboard) throw new Error("Clipboard unavailable");
-      if (!result || !uid) return;
       await navigator.clipboard.writeText(result.command);
       setCopyFailed(false);
     } catch { setCopyFailed(true); }

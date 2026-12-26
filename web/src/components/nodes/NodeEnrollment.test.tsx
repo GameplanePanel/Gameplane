@@ -4,12 +4,15 @@ import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { renderWithQuery } from "@/test/render";
 import { makeClusterInfo, makeUser } from "@/test/factories";
 import { NodeEnrollment } from "./NodeEnrollment";
 
 const local = {name:"local", registrationActions:["cluster:joinNode"], registrationUID:"local-uid", canViewHealth:false, clusterOps:true};
 describe("NodeEnrollment", () => {
+  const expiresLater = () => new Date(Date.now() + 600_000).toISOString();
+
   it.each([{keys:[]},{keys:["cluster:registrations:read"]},{keys:["cluster:joinNode"]}])("does not trust a stale selected join action after identity withdrawal (%j)", async ({keys}) => {
     const issue=vi.fn(()=>HttpResponse.json({command:"unreachable"}));
     server.use(http.get("/users/me",()=>HttpResponse.json(makeUser({role:"viewer",permissions:{"*":keys}}))),
@@ -41,7 +44,7 @@ describe("NodeEnrollment", () => {
         }]})),
       http.post("/cluster/nodes:join",({request}) => {
         expect(request.headers.get("X-Gameplane-Registration-UID")).toBe("local-uid");
-        return HttpResponse.json({command:"one-time-command",token:"private-token",expiresAt:"later"});
+        return HttpResponse.json({command:"one-time-command",token:"private-token",expiresAt:expiresLater()});
       }),
     );
     const {client} = renderWithQuery(<NodeEnrollment clusterId="local"/>);
@@ -61,7 +64,7 @@ describe("NodeEnrollment", () => {
 
   it("enrolls on a selected registration without requesting cluster health", async () => {
     const info = vi.fn(() => HttpResponse.json(makeClusterInfo()));
-    const join = vi.fn(() => HttpResponse.json({ command: "selected-join" }));
+    const join = vi.fn(() => HttpResponse.json({ command: "selected-join", expiresAt: expiresLater() }));
     server.use(
       http.get("/users/me", () => HttpResponse.json(makeUser({ role:"issuer",permissions:{"*":["cluster:registrations:read","cluster:joinNode"]} }))),
       http.get("/clusters", () => HttpResponse.json({ items: [local] })),
@@ -75,7 +78,7 @@ describe("NodeEnrollment", () => {
     expect(info).not.toHaveBeenCalled();
   });
   it("requires explicit cluster selection before creating a join command from All clusters", async () => {
-    const join = vi.fn(() => HttpResponse.json({ command: "local-command", expiresAt: "later" }));
+    const join = vi.fn(() => HttpResponse.json({ command: "local-command", expiresAt: expiresLater() }));
     server.use(http.post("/cluster/nodes:join", join));
     renderWithQuery(<NodeEnrollment />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Add node" })).toBeEnabled());
@@ -99,7 +102,7 @@ describe("NodeEnrollment", () => {
     let calls = 0;
     const clipboard = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText: clipboard } });
-    server.use(http.post("/cluster/nodes:join", () => ++calls === 1 ? new HttpResponse("failed", { status: 500 }) : HttpResponse.json({ command: "local-command", expiresAt: "later" })));
+    server.use(http.post("/cluster/nodes:join", () => ++calls === 1 ? new HttpResponse("failed", { status: 500 }) : HttpResponse.json({ command: "local-command", expiresAt: expiresLater() })));
     renderWithQuery(<NodeEnrollment clusterId="local" />);
     const add = screen.getByRole("button", { name: "Add node" });
     await waitFor(() => expect(add).toBeEnabled());
@@ -113,10 +116,42 @@ describe("NodeEnrollment", () => {
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("local-command")).not.toBeInTheDocument();
   });
+  it.each(["expired", "invalid"])("refuses an %s command from the server", async reason => {
+    const expiresAt = reason === "expired" ? new Date(Date.now() - 1).toISOString() : "invalid";
+    server.use(http.post("/cluster/nodes:join", () => HttpResponse.json({ command: "stale-command", expiresAt })));
+    renderWithQuery(<NodeEnrollment clusterId="local" />);
+    const add = screen.getByRole("button", { name: "Add node" });
+    await waitFor(() => expect(add).toBeEnabled());
+    await userEvent.click(add);
+    await screen.findByText(/operation failed/);
+    expect(screen.queryByText("stale-command")).toBeNull();
+  });
+
+  it("drops the command instead of copying it after another tab changes session", async () => {
+    const user = userEvent.setup();
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    server.use(http.post("/cluster/nodes:join", () => HttpResponse.json({ command: "foreign-command", expiresAt: expiresLater() })));
+    renderWithQuery(<NodeEnrollment clusterId="local" />);
+    const add = screen.getByRole("button", { name: "Add node" });
+    await waitFor(() => expect(add).toBeEnabled());
+    await user.click(add);
+    await screen.findByText("foreign-command");
+    bindBrowserSession();
+    try {
+      document.cookie = "gameplane_csrf=other-session; path=/";
+      await user.click(screen.getByRole("button", {name: "Copy"}));
+      expect(copy).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByText("foreign-command")).toBeNull());
+    } finally {
+      document.cookie = "gameplane_csrf=; max-age=0; path=/";
+      bindBrowserSession();
+    }
+  });
+
   it("does not show a late local command after changing the explicit target", async () => {
     let release: () => void = () => {};
     const pending = new Promise<void>((resolve) => { release = resolve; });
-    server.use(http.post("/cluster/nodes:join", async () => { await pending; return HttpResponse.json({ command: "secret-local-command", expiresAt: "later" }); }));
+    server.use(http.post("/cluster/nodes:join", async () => { await pending; return HttpResponse.json({ command: "secret-local-command", expiresAt: expiresLater() }); }));
     const { rerender, client } = renderWithQuery(<NodeEnrollment clusterId="local" />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Add node" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Add node" }));

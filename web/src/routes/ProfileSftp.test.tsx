@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { makeUser } from "@/test/factories";
+import { bindBrowserSession } from "@/lib/browserSession";
 
 const navigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
@@ -50,6 +51,12 @@ function useSelf(body: ReturnType<typeof selfBody>) {
   server.use(http.get("/users/me/sftp", () => HttpResponse.json(body)));
 }
 
+const issuedAt = "2026-10-03T10:00:01.123456789Z";
+function issuePassword(password: string, length = 32, createdAt = issuedAt) {
+  useSelf(selfBody({password: {length, createdAt, lastUsedAt:null}}));
+  return HttpResponse.json({length, createdAt, password});
+}
+
 beforeEach(() => {
   navigate.mockReset();
   server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ role: "viewer", username:"alice" }))));
@@ -71,7 +78,7 @@ describe("ProfileSftpPage", () => {
   it.each(["account","denied"])("drops a one-time password and prior keys on %s change", async (reason) => {
     const user = userEvent.setup();
     useSelf(selfBody());
-    server.use(http.post("/users/me/sftp/password", () => HttpResponse.json({length:32,password:"alice-secret"})));
+    server.use(http.post("/users/me/sftp/password", () => issuePassword("alice-secret")));
     const {client} = renderWithQuery(<ProfileSftpPage />);
     await user.click(await screen.findByRole("button", {name:"Regenerate"}));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button",{name:"Generate"}));
@@ -95,6 +102,48 @@ describe("ProfileSftpPage", () => {
     });
     await screen.findByText("laptop");
     expect(screen.queryByText("alice-secret")).toBeNull();
+  });
+
+  it.each(["revoked", "replaced", "session"])("closes an issued password when %s", async reason => {
+    const user = userEvent.setup();
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    useSelf(selfBody());
+    server.use(http.post("/users/me/sftp/password", () => issuePassword("visible-once")));
+    const {client} = renderWithQuery(<ProfileSftpPage />);
+    await user.click(await screen.findByRole("button", {name: "Regenerate"}));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", {name: "Generate"}));
+    await screen.findByText("visible-once");
+    expect(JSON.stringify(client.getQueryCache().getAll().map(q => q.state))).not.toContain("visible-once");
+    if (reason === "session") {
+      bindBrowserSession();
+      try {
+        document.cookie = "gameplane_csrf=other-session; path=/";
+        await user.click(screen.getByRole("button", {name: "Copy"}));
+        expect(copy).not.toHaveBeenCalled();
+      } finally {
+        document.cookie = "gameplane_csrf=; max-age=0; path=/";
+        bindBrowserSession();
+      }
+    } else {
+      const replacement = { ...passwordSet, createdAt: "2026-10-03T10:00:01.123456790Z" };
+      useSelf(selfBody({password: reason === "revoked" ? null : replacement}));
+      await act(async () => { await client.refetchQueries({queryKey:["users","me","sftp"]}); });
+    }
+    await waitFor(() => expect(screen.queryByText("visible-once")).toBeNull());
+    useSelf(selfBody({password: { ...passwordSet, createdAt: issuedAt }}));
+    await act(async () => { await client.refetchQueries({queryKey:["users","me","sftp"]}); });
+    expect(screen.queryByText("visible-once")).toBeNull();
+  });
+
+  it.each([undefined, issuedAt])("withholds a password when the current profile cannot confirm its issuance (%s)", async createdAt => {
+    useSelf(selfBody());
+    server.use(http.post("/users/me/sftp/password", () =>
+      HttpResponse.json({password:"unconfirmed-secret", length:32, createdAt})));
+    renderWithQuery(<ProfileSftpPage />);
+    await userEvent.click(await screen.findByRole("button", {name:"Regenerate"}));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", {name:"Generate"}));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm the new SFTP password");
+    expect(screen.queryByText("unconfirmed-secret")).toBeNull();
   });
 
   it("discards a pending revocation if another password replaces the reviewed one", async () => {
@@ -154,7 +203,7 @@ describe("ProfileSftpPage", () => {
             { detail: "Temporarily unavailable" },
             { status: 503, headers: { "Content-Type": "application/problem+json" } },
           );
-        return HttpResponse.json({ length: 40, password: "example-generated-once" });
+        return issuePassword("example-generated-once", 40);
       }),
     );
     renderWithQuery(<ProfileSftpPage />);
@@ -175,7 +224,7 @@ describe("ProfileSftpPage", () => {
     await user.click(dialog.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("example-generated-once")).toBeNull());
     // A new reveal must not imply that its password was already copied.
-    server.use(http.post("/users/me/sftp/password", () => HttpResponse.json({length:32,password:"next-generated-value"})));
+    server.use(http.post("/users/me/sftp/password", () => issuePassword("next-generated-value", 32, "2026-10-03T10:00:02Z")));
     await user.click(screen.getByRole("button",{name:"Regenerate"}));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button",{name:"Generate"}));
     await screen.findByText("next-generated-value");
@@ -251,7 +300,7 @@ describe("ProfileSftpPage", () => {
       http.post("/users/me/sftp/password", async ({ request }) => {
         const body = (await request.json()) as { length: number };
         requestedLength = body.length;
-        return HttpResponse.json({ password: "k7#Qp2vR9xW4mT8nL1zF5dH0bY3sC6g", length: body.length });
+        return issuePassword("k7#Qp2vR9xW4mT8nL1zF5dH0bY3sC6g", body.length);
       }),
     );
     renderWithQuery(<ProfileSftpPage />);

@@ -258,7 +258,7 @@ func (h *sftpSelfHandler) generatePassword(w http.ResponseWriter, req *http.Requ
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
-	pw, err := h.sessions.GenerateAndStoreSFTPPassword(req.Context(), uid, body.Length)
+	pw, createdAt, err := h.sessions.IssueSFTPPassword(req.Context(), uid, body.Length)
 	if err != nil {
 		if auth.WriteIfPasswordBusy(w, req, err) {
 			return
@@ -267,7 +267,7 @@ func (h *sftpSelfHandler) generatePassword(w http.ResponseWriter, req *http.Requ
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, map[string]any{"password": pw, "length": body.Length})
+	writeJSON(w, map[string]any{"password": pw, "length": body.Length, "createdAt": createdAt})
 }
 
 // revokePassword deletes the caller's SFTP password and revokes its sessions.

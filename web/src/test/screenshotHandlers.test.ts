@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Fleet } from "@/lib/fleet";
+import { createRequestClient } from "@/lib/api";
 import { server } from "./server";
 import { buildScreenshotHandlers } from "./handlers";
 import { getScreenshotData } from "./screenshotData";
@@ -9,6 +10,26 @@ describe("screenshot dataset fleet adapters", () => {
     // Browser screenshot mode uses this handler set exclusively. Keep defaults
     // out of this test so a missing adapter cannot silently use ordinary data.
     server.resetHandlers(...buildScreenshotHandlers());
+  });
+
+  it("confirms screenshot shares only on their server and never lists the token", async () => {
+    const name = "mc-survival";
+    const target = {cluster:"local", namespace:"gameplane-games", name, uid:"original"};
+    const shares = createRequestClient(target).Shares;
+    const {token, ...row} = await shares.create(name, {canStart:false, neverExpires:true});
+    expect(token).toHaveLength(37);
+    expect(row).toMatchObject({canStart:false, expiresAt:null});
+    const list = await shares.list(name);
+    expect(list).toContainEqual(row);
+    expect(list.every(link => !("token" in link))).toBe(true);
+    for (const change of [{cluster:"other"}, {namespace:"staging"}, {uid:"replacement"}]) {
+      const other = createRequestClient({...target, ...change}).Shares;
+      expect((await other.list(name)).some(link => link.id === row.id)).toBe(false);
+    }
+    await shares.setCanStart(name, row.id, true);
+    expect(await shares.list(name)).toContainEqual({...row, canStart:true});
+    await shares.revoke(name, row.id);
+    expect((await shares.list(name)).some(link => link.id === row.id)).toBe(false);
   });
 
   it("returns the enriched screenshot resources through every fleet list", async () => {

@@ -15,7 +15,6 @@ import {
 } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -803,58 +802,60 @@ function NamePromptDialog({
   const grant = useServerActionDecisions(target, open && valid ? {destination:fileRequest(operation,joinPath(destination,trimmed),"new")} : {});
   const mayCreate = canSubmit && valid && grant("destination",legacyWrite);
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy}>
-        <ModalContainer>
-          <ModalDialog>
-            <ModalHeader><ModalHeading>{title}</ModalHeading></ModalHeader>
-            <ModalBody>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (mayCreate && !busy) onSubmit(trimmed);
-                }}
-                className="space-y-4"
-              >
-                <div>
-                  <label htmlFor={inputId} className="block pb-2 text-xs text-default-500">{label}</label>
-                  <Input
-                    id={inputId}
-                    autoFocus
-                    value={value}
-                    placeholder={placeholder}
-                    onChange={(e) => setValue(e.target.value)}
-                    spellCheck={false}
-                    aria-invalid={showError || undefined}
-                    aria-describedby={showError ? "name-prompt-error" : undefined}
-                    className={cn(showError && "border-danger")}
-                  />
-                  {showError && (
-                    <p id="name-prompt-error" className="pt-1 text-xs text-danger">{intl.formatMessage({ id: "web.routes.tabs.files.names_can_t_contain_or_be_or", defaultMessage: "Names can't contain \"/\" or be \".\" or \"..\".", description: "Files tab: validation error under a file or folder name field when the name contains a slash or is a single or double dot" })}</p>
-                  )}
-                </div>
-              </form>
-            </ModalBody>
-            <ModalFooter>
-              <Button
-                variant="ghost"
-                onPress={() => onOpenChange(false)}
-                isDisabled={busy}
-              >{intl.formatMessage({ id: "web.routes.tabs.files.cancel", defaultMessage: "Cancel", description: "Files tab: button in the name prompt dialog that closes it without creating anything; keep it short" })}</Button>
-              <Button
-                variant="primary"
-                isDisabled={!mayCreate || busy}
-                onPress={() => {
-                  if (mayCreate && !busy) onSubmit(trimmed);
-                }}
-              >
-                {busy ? intl.formatMessage({ id: "web.routes.tabs.files.working", defaultMessage: "Working…", description: "Files: label of the dialog submit button while the request is running" }) : confirmLabel}
-              </Button>
-            </ModalFooter>
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={next => { if (!busy) onOpenChange(next); }}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
+      <ModalContainer>
+        <ModalDialog>
+          <ModalHeader><ModalHeading>{title}</ModalHeading></ModalHeader>
+          <ModalBody>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (mayCreate && !busy) onSubmit(trimmed);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label htmlFor={inputId} className="block pb-2 text-xs text-default-500">{label}</label>
+                <Input
+                  id={inputId}
+                  autoFocus
+                  disabled={busy}
+                  value={value}
+                  placeholder={placeholder}
+                  onChange={(e) => setValue(e.target.value)}
+                  spellCheck={false}
+                  aria-invalid={showError || undefined}
+                  aria-describedby={showError ? "name-prompt-error" : undefined}
+                  className={cn(showError && "border-danger")}
+                />
+                {showError && (
+                  <p id="name-prompt-error" className="pt-1 text-xs text-danger">{intl.formatMessage({ id: "web.routes.tabs.files.names_can_t_contain_or_be_or", defaultMessage: "Names can't contain \"/\" or be \".\" or \"..\".", description: "Files tab: validation error under a file or folder name field when the name contains a slash or is a single or double dot" })}</p>
+                )}
+              </div>
+            </form>
+          </ModalBody>
+          <ModalFooter>
+            <Button
+              variant="ghost"
+              onPress={() => onOpenChange(false)}
+              isDisabled={busy}
+            >{intl.formatMessage({ id: "web.routes.tabs.files.cancel", defaultMessage: "Cancel", description: "Files tab: button in the name prompt dialog that closes it without creating anything; keep it short" })}</Button>
+            <Button
+              variant="primary"
+              isDisabled={!mayCreate || busy}
+              onPress={() => {
+                if (mayCreate && !busy) onSubmit(trimmed);
+              }}
+            >
+              {busy ? intl.formatMessage({ id: "web.routes.tabs.files.working", defaultMessage: "Working…", description: "Files: label of the dialog submit button while the request is running" }) : confirmLabel}
+            </Button>
+          </ModalFooter>
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }
 
