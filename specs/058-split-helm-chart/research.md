@@ -138,9 +138,17 @@ What the measurements added:
 - **A standalone panel's API has no Kubernetes access** (`automountServiceAccountToken: false`, no client). The first plan had the API read presence records by name; the records are mounted as optional volumes instead ([addon-presence.md](contracts/addon-presence.md)).
 - The hook is safe to repeat: a second main upgrade after the add-on install changed nothing.
 
+Measured on 2026-12-26 (T003):
+
+5. Argo CD: **measured, and the first plan was wrong** (2026-12-26, Argo CD 3.6.1 on the same cluster, sample charts, automated sync with pruning and self-heal). Argo CD renders with `helm template`: `lookup` finds nothing and the render is never an upgrade, so the pre-upgrade hook does not exist there. Without a guard, the sync that removed the feature **deleted** the Secret, the volume claim, the Service and the namespace.
+   - With `argocd.argoproj.io/sync-options: Prune=false` on the live objects, they stayed, and the add-on's Application took them over with the same UIDs.
+   - A PreSync hook that sets the mark works within the same sync: the objects were kept in 7 of 7 runs.
+   - With the sync option `FailOnSharedResource=true` the add-on's Application refuses an object that still carries the main Application's `argocd.argoproj.io/tracking-id` ("Shared resource found"). Without that mark the main Application no longer lists the object at all.
+   - A generated value is written anew by the add-on's Application, because `lookup` finds nothing: the Secret changed from the old to the new value. Secrets must be named by the administrator there, as `docs/argocd.md` already asks for SFTP.
+   - So the main chart has a second form of the step, `templates/handover-argocd.yaml`, for `argoCD.enabled`.
+6. Flux (helm-controller 1.7.1): **works as planned**. The hook ran, one HelmRelease per add-on adopted the objects with the same UIDs, and `lookup` kept the Secret's value.
+
 Still to measure:
 
-5. Argo CD: that the old application does not prune handed-over objects (the step also sets `argocd.argoproj.io/sync-options: Prune=false` and removes the old tracking mark) and that the new application adopts them without a shared-resource warning.
-6. Flux: that a HelmRelease per add-on adopts the objects the same way as `helm install`.
 7. The time between the main upgrade and a working add-on for each feature (SC-004, SC-006).
 8. `helm rollback` of the main release after hand-over: expected to fail on handed-over objects until ownership is given back, which the way-back section of the upgrade guide must do with one command.
