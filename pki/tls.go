@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -212,6 +213,8 @@ type Client struct {
 	// callers of parts that may still be served by the old authority. It is
 	// nil on every other link. See legacy.go.
 	Legacy Source
+	// DialTimeout bounds connecting and the handshake. Zero is 10 seconds.
+	DialTimeout time.Duration
 }
 
 // TLSConfig returns the configuration for one new connection to serverName.
@@ -240,10 +243,14 @@ func (c Client) TLSConfig(serverName string) (*tls.Config, error) {
 // Transport returns an HTTP transport that uses the current certificate for
 // every new connection. The caller may change its limits before the first use.
 func (c Client) Transport() *http.Transport {
+	return dialingTransport(func(ctx context.Context, network, address string) (net.Conn, error) {
+		return c.dial(ctx, network, address, "h2", "http/1.1")
+	})
+}
+
+func dialingTransport(dial func(ctx context.Context, network, address string) (net.Conn, error)) *http.Transport {
 	return &http.Transport{
-		DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return c.dial(ctx, network, address, "h2", "http/1.1")
-		},
+		DialTLSContext: dial,
 		// A transport with its own dialer speaks HTTP/2 only when told to.
 		ForceAttemptHTTP2:     true,
 		IdleConnTimeout:       90 * time.Second,
@@ -267,7 +274,7 @@ func (c Client) dial(ctx context.Context, network, address string, protocols ...
 		return nil, err
 	}
 	config.NextProtos = protocols
-	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}, Config: config}
+	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: cmp.Or(c.DialTimeout, 10*time.Second), KeepAlive: 30 * time.Second}, Config: config}
 	conn, err := dialer.DialContext(ctx, network, address)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", address, err)
