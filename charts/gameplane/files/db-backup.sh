@@ -9,7 +9,9 @@ lock
 # A failure removes only its own unfinished file, and only its own lock.
 trap '[ -z "$name" ] || rm -f "$name.part"; unlock' EXIT
 if [ "$STEP" = all ]; then
-  # The first backup of a new install can start before the database does.
+  # The first backup of a new install can start before the database does. And
+  # for the first second or so of every new Pod, some clusters (k3s) refuse
+  # what the database's network policy allows.
   end=$(($(date +%s) + ${WAIT:-0}))
   until psql "$DSN" -Atc 'select 1' >/dev/null 2>&1; do
     [ "$(date +%s)" -lt "$end" ] || { echo "the database does not answer"; exit 1; }
