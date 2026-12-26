@@ -42,7 +42,7 @@ func NewAccessTemplatePage(client *Client, namespace, registrationUID string) *A
 
 func (p *AccessTemplatePage) proof(ctx context.Context, name string) (*corev1.ConfigMap, error) {
 	read := func() (*corev1.ConfigMap, error) {
-		return p.client.Typed.CoreV1().ConfigMaps(p.namespace).Get(ctx, name, metav1.GetOptions{})
+		return p.client.getAccessRecord(ctx, p.namespace, name)
 	}
 	p.mu.Lock()
 	if p.proofs == nil {
