@@ -33,5 +33,6 @@ export function commandOf(entry: AddonEntry): string | undefined {
 /** "20 seconds ago"; a clock that is behind the cluster reads as now. */
 export function startedAgo(startedAt: string, now: number): [number, "second" | "minute"] {
   const seconds = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000)) || 0;
-  return seconds < 60 ? [-seconds, "second"] : [-Math.floor(seconds / 60), "minute"];
+  // "0 - x" and not "-x": a run that has just started is 0, never -0.
+  return seconds < 60 ? [0 - seconds, "second"] : [0 - Math.floor(seconds / 60), "minute"];
 }
