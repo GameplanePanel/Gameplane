@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import { bindBrowserSession } from "@/lib/browserSession";
 import { useState, type ReactElement } from "react";
+import { IntlProvider } from "react-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -82,26 +83,34 @@ interface FileIntent {
 function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: string[],
   review?: (url: URL, init?: FetchInit) => Response,
   availableActions = ["files.list"],
-  remove?: (url: URL) => Response | Promise<Response>) {
+  mutate?: (url: URL) => Response | Promise<Response>,
+  options: {
+    list?: (url: URL) => Response;
+    preview?: (requests: FileIntent[]) => Response | undefined;
+    messages?: Record<string, string>;
+  } = {}) {
   fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
     if (url.includes("/access/preview")) {
       const { requests } = JSON.parse(String(init?.body)) as { requests: FileIntent[] };
-      return jsonRes(requests.map((request) => ({ status: allowed(request) ? "permitted" : "denied" })));
+      return options.preview?.(requests) ?? jsonRes(requests.map((request) => ({ status: allowed(request) ? "permitted" : "denied" })));
     }
     if (url.includes("/files/review") && review) return review(new URL(url, "http://localhost"), init);
-    if (url.includes("/files/list")) return jsonRes(TWO_FILES);
+    if (url.includes("/files/list")) return options.list?.(new URL(url, "http://localhost")) ?? jsonRes(TWO_FILES);
     if (url.includes("/files/read")) return textRes("content");
     writes.push(new URL(url, "http://localhost").pathname);
-    if (url.includes("/files/delete") && remove) return remove(new URL(url, "http://localhost"));
+    if (mutate) return mutate(new URL(url, "http://localhost"));
     return new Response(null, { status: 204 });
   });
-  return baseRenderWithQuery(
+  const files = (
     <ResourceTargetProvider target={{ name: "alpha", uid: "alpha-uid", namespace: "games", cluster: "remote" }}
       access={{ availableActions, canControl: false, canWrite: false, canConsole: false,
         canDelete: false, isOwner: false, isCollaborator: false }}>
       <FilesTab name="alpha" />
-    </ResourceTargetProvider>,
+    </ResourceTargetProvider>
   );
+  return baseRenderWithQuery(options.messages
+    ? <IntlProvider locale="en" messages={options.messages}>{files}</IntlProvider>
+    : files);
 }
 
 describe("FilesTab", () => {
@@ -314,6 +323,125 @@ describe("FilesTab", () => {
     }
     unmount();
     await waitFor(() => expect(writes).toEqual(save ? ["/servers/alpha/files/write"] : []));
+  });
+
+  it.each([
+    ["New folder", "mkdir", "saves"],
+    ["New file", "create", "world.ini"],
+    ["Create ZIP", "archive", "world.zip"],
+  ])("withholds a delayed %s refusal and disables submission when the target is revoked", async (button, endpoint, filename) => {
+    const pending = deferredResponse();
+    const writes: string[] = [];
+    let revoked = false;
+    const {client} = renderProjectedFiles(({selector}) => !revoked || selector.path !== filename,
+      writes, undefined, ["files.list", "files.create", "files.mkdir", "files.archiveCreate"], () => pending.promise);
+    if (endpoint === "archive") {
+      fireEvent.click(await screen.findByRole("checkbox", {name: "Select /server.properties"}));
+    }
+    const open = await screen.findByRole("button", {name: button});
+    await waitFor(() => expect(open).toBeEnabled());
+    fireEvent.click(open);
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByRole("textbox"), {target: {value: filename}});
+    const submit = dialog.getByRole("button", {name: "Create"});
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(writes).toEqual(["/servers/alpha/files/" + endpoint]));
+    revoked = true;
+    await act(async () => pending.resolve(textRes("private diagnostic for /old/" + filename, 403)));
+    await waitFor(() => expect(document.body).toHaveTextContent("forbidden"));
+    expect(document.body).not.toHaveTextContent("private diagnostic");
+    await act(async () => { await client.invalidateQueries({predicate: q => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(submit).toBeDisabled());
+  });
+
+  it("ignores a late archive refusal after leaving and returning to the same directory", async () => {
+    const pending = deferredResponse();
+    const writes: string[] = [];
+    const {client} = renderProjectedFiles(() => true, writes, undefined,
+      ["files.list", "files.read", "files.archiveDownload"], () => pending.promise);
+    fireEvent.click(await screen.findByRole("checkbox", {name: "Select /server.properties"}));
+    const download = screen.getByRole("button", {name: "Download ZIP"});
+    await waitFor(() => expect(download).toBeEnabled());
+    fireEvent.click(download);
+    await waitFor(() => expect(writes).toEqual(["/servers/alpha/files/archive"]));
+    fireEvent.click(screen.getByRole("button", {name: "config"}));
+    fireEvent.click(await screen.findByText(".."));
+    await screen.findByRole("checkbox", {name: "Select /server.properties"});
+    await act(async () => pending.resolve(textRes("private diagnostic for /server.properties", 403)));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(document.body).not.toHaveTextContent(/private diagnostic|forbidden|request failed/i);
+  });
+
+  it("does not echo a refused child listing into the expanded tree", async () => {
+    renderProjectedFiles(() => true, [], undefined, ["files.list"], undefined, {
+      list: url => url.searchParams.get("path") === "/config"
+        ? textRes("private diagnostic for /config/hidden", 403) : jsonRes(ROOT_ENTRIES),
+    });
+    fireEvent.click(await screen.findByRole("button", {name: "Expand /config"}));
+    expect(await screen.findByText("forbidden")).toBeVisible();
+    expect(document.body).not.toHaveTextContent("private diagnostic");
+  });
+
+  it("withdraws the file startup retry after losing list access", async () => {
+    let canList = true;
+    const list = vi.fn(() => textRes("files are starting, try again in a moment", 503));
+    const {client} = renderProjectedFiles(({action}) => action === "files.list" && canList,
+      [], undefined, ["files.list"], undefined, {list});
+    expect(await screen.findByRole("button", {name: "Retry"})).toBeEnabled();
+    canList = false;
+    await act(async () => { await client.invalidateQueries({predicate: q => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(screen.queryByRole("button", {name: "Retry"})).not.toBeInTheDocument());
+    expect(screen.getByRole("button", {name: "Refresh"})).toBeDisabled();
+    expect(list).toHaveBeenCalledOnce();
+  });
+
+  it.each(["pick", "retry"])("withholds a refused upload preview on %s without starting the transfer", async (step) => {
+    FakeXHR.instances = [];
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    let refuse = step === "pick";
+    renderProjectedFiles(() => true, [], undefined, ["files.list", "files.upload", "files.create"], undefined, {
+      preview: requests => refuse && requests.some(item => item.action === "files.upload" && item.value === "new")
+        ? textRes("private diagnostic for /old/local.txt", 403) : undefined,
+    });
+    const upload = screen.getByRole("button", {name: "Upload"});
+    await waitFor(() => expect(upload).toBeEnabled());
+    fireEvent.change(screen.getByTestId("files-upload-input"), {target: {files: [new File(["x"], "local.txt")]}});
+    if (step === "retry") {
+      await waitFor(() => expect(FakeXHR.instances).toHaveLength(1));
+      await act(async () => FakeXHR.instances[0].finish(503, "offline"));
+      const retry = await screen.findByRole("button", {name: "Retry"});
+      await waitFor(() => expect(retry).toBeEnabled());
+      refuse = true;
+      fireEvent.click(retry);
+    }
+    expect(await screen.findByText("forbidden")).toBeVisible();
+    expect(document.body).not.toHaveTextContent("private diagnostic");
+    expect(FakeXHR.instances).toHaveLength(step === "pick" ? 0 : 1);
+  });
+
+  it("keeps local upload names and capacity guidance without repeating a generic server detail", async () => {
+    FakeXHR.instances = [];
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    renderProjectedFiles(() => true, [], undefined, ["files.list", "files.upload", "files.create"], undefined,
+      {messages: {"server.generic.403": "Forbidden"}});
+    const upload = screen.getByRole("button", {name: "Upload"});
+    await waitFor(() => expect(upload).toBeEnabled());
+    fireEvent.change(screen.getByTestId("files-upload-input"), {target: {files: [
+      new File(["x"], "local.txt"), new File(["y"], "second.txt"),
+    ]}});
+    await waitFor(() => expect(FakeXHR.instances).toHaveLength(1));
+    const xhr = FakeXHR.instances[0];
+    xhr.responseHeaders["Content-Type"] = "application/problem+json";
+    await act(async () => xhr.finish(403, JSON.stringify({
+      status: 403, messageId: "server.generic.403", detail: "private diagnostic for /old/local.txt",
+    })));
+    await waitFor(() => expect(FakeXHR.instances).toHaveLength(2));
+    await act(async () => FakeXHR.instances[1].finish(507, "private diagnostic for /old/second.txt"));
+    expect(await screen.findByText("Not enough free space on the server")).toBeVisible();
+    expect(screen.getByText("local.txt")).toBeVisible();
+    expect(screen.getByText("Upload failed.")).toBeVisible();
+    expect(document.body).not.toHaveTextContent("private diagnostic");
   });
 
   it("rechecks a failed upload at its original path before offering a retry", async () => {
