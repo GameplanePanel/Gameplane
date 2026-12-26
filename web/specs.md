@@ -298,7 +298,7 @@ The Files tab uploads through `routes/tabs/UploadTray.tsx` (the tray) and `uploa
 
 - Files upload one at a time into the folder that was open when they were picked. The Upload button is disabled while an upload runs, without control access, and while the files pod is starting.
 - The tray sits at the bottom right. Each row shows Waiting, bytes sent with a percentage, Done, Cancelled, or "Failed at N%" with the reason: connection lost, larger than the upload limit (413, with the limit when the API names it), not enough free space (507), or the API's own message.
-- **Cancel** stops one file and **Cancel all** stops the batch. The server removes the part written so far and the old file stays. **Retry** sends a failed file again from the start.
+- **Cancel** stops one file and **Cancel all** stops the batch. The server removes the part written so far and the old file stays, unless the upload had already finished on the server; the row then still shows Cancelled although the file was replaced. **Retry** sends a failed file again from the start.
 - When the batch ends, finished and cancelled rows go and failed rows stay. Leaving the tab cancels a running upload.
 
 ## Mods, Modpacks, Backups and Settings tabs

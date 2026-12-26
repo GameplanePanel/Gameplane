@@ -54,7 +54,8 @@ edit, rename and delete, and pack files into a ZIP.
 
 The **Players** tab shows who is online and lets you kick, ban and unban
 players, and edit the whitelist. What you see depends on what the game supports.
-A reason for a kick or ban can have up to 256 characters.
+A reason for a kick or ban can have up to 256 characters. The game gets at most
+256 bytes of it, so a long reason with accents or emoji is cut shorter.
 
 ## Install and update mods
 

@@ -18,6 +18,8 @@ This test is part of the `bot-heavy` bucket and does not run by default in CI. T
 GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=ark-survival-ascended make test-e2e-keep
 ```
 
+The probe needs RCON, which this image leaves off and the test does not turn on. The test cannot pass as it is: RCON must first be enabled in `GameUserSettings.ini` on the server that the test creates, while the test runs (see [Console and RCON](#console-and-rcon)).
+
 A successful run is the only event that licenses updating `Last Verified` to the current date.
 
 **Status:** pre-v1 (v0.6.4)  

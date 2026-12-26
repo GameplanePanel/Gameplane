@@ -7,7 +7,7 @@
 - **Test**: TestGameServer_BeamMPBot_Query
 - **Bucket**: bot-heavy
 - **Last Verified**: —
-- **Blocker**: Undocumented custom TCP/UDP bridge protocol; auth handshake verified but client vehicle synchronization protocol format unknown
+- **Blocker**: Undocumented custom TCP/UDP bridge protocol; the probe confirms only that the TCP port accepts connections, authentication and client vehicle synchronization formats unknown
 - **Blocker Class**: documentation
 
 ## On-Demand Invocation

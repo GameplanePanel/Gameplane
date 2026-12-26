@@ -69,7 +69,7 @@ test/e2e/internal/rust/
 **Input:** `-addr <host:port>`, `-deadline <duration>`, `-expect-depth QUERY`, `-expect-fail`
 - Example: `-addr rust.gameplane-games.svc.cluster.local:28015 -deadline 4m -expect-depth QUERY`
 
-**Output:** Process exits 0 only if A2S query succeeds AND depth == QUERY.
+**Output:** A `VERDICT` line and an exit code. Without `-expect-fail` the process exits 0 only when the A2S query succeeds and the expected depth is QUERY. With `-expect-fail` it exits 0 when the expected depth is not reached, and 2 when it is.
 
 **Protocol:** A2S_INFO query (Valve Source query protocol)
 - Reference: https://developer.valvesoftware.com/wiki/Server_queries

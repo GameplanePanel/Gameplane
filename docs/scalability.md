@@ -11,6 +11,11 @@ games a node can run. That is the subject of
 
 ## Summary
 
+These results are for the next release. In v0.6.4 the operator handles one
+server at a time: it kept up with 100 servers, fell behind at 250, and at 500
+a new server was not `Running` within 5 minutes, even with 2 CPU and 1Gi. See
+[v0.6.4](#v064).
+
 With chart defaults, on the test machine described below:
 
 - **Up to 500 running servers** the panel kept up. At 500 the operator used
@@ -91,6 +96,9 @@ every pod on each pass.
 
 ## What to do today
 
+This advice is for the next release. On v0.6.4, higher limits do not help:
+stay near 100 running servers per panel.
+
 - Up to about 500 running servers, chart defaults are enough for the panel.
 - From there, raise `api.resources.limits` and `operator.resources.limits`.
   2 CPU and 1Gi each kept up with 1000 servers on the test machine.
@@ -100,6 +108,21 @@ every pod on each pass.
   [monitoring](monitoring.md).
 
 Sleeping servers send no heartbeats. The benchmark does not measure them.
+
+## v0.6.4
+
+Until [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) the
+GameServer controller handled one server at a time, and each pass listed
+every pod in the namespace. Measured on 2026-12-22 on the same machine, at
+`af4bfb7f`:
+
+| Servers | Limits | Operator busy | One new server, median |
+| --- | --- | --- | --- |
+| 100 | defaults | 39% | 21 s |
+| 250 | defaults | 100% | 119 s |
+| 500 | defaults | 100% | not within 5 min |
+| 250 | 2 CPU, 1Gi | 100% | 104 s |
+| 500 | 2 CPU, 1Gi | 100% | not within 5 min |
 
 ## Monthly run
 

@@ -310,7 +310,7 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
   - Validates pcap-filter expression before CRD creation (FR-003; character whitelist + length check, no full BPF compile); returns 400 on invalid filter (e.g., control chars, >1024 chars)
   - Enforces maximum one Pending/Running capture per server (rejects with 409 Conflict if one exists); checks both `status.capture.activeCapture` and scans all NetworkCaptures as a guard against eventual consistency lag
   - Validates duration (1..3600s) and size (1..cluster-max bytes); returns 400 if out of range
-  - Validates TTL (60s to the cluster maximum); returns 400 outside that range (cluster maximum is 604800s / 7 days by default, storage-limitation-informed, not a legal requirement)
+  - Resolves TTL: a missing, zero or negative `ttlSecondsAfterFinished` uses the server's `spec.capture.retentionSeconds`, or the cluster default. Validates the result (60s to the cluster maximum); returns 400 outside that range (cluster maximum is 604800s / 7 days by default, storage-limitation-informed, not a legal requirement)
   - Creates NetworkCapture CR with ownerReference to GameServer (cascade delete on server deletion)
   - Audit: `WriteSync()` before response body is sent (FR-006); reason field records "invalid_body", "server_not_found", "capture_not_enabled", "invalid_filter", "invalid_duration", "invalid_size", "capture_in_progress", "ttl_too_small", "ttl_exceeded", "create_failed", or "" on success
 
@@ -520,7 +520,7 @@ Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Hand
   - POST `:capture-start` (start) — recorded before response
   - POST `:capture-stop` (stop) — recorded before response
   - GET `:capture-file` (download) — recorded before response (despite being a GET, because FR-006 explicitly names "download" as a required audit event)
-  - DELETE `:capture` (delete) — recorded before response
+  - DELETE `:capture` (delete) — recorded before response, but after the deletion: if the audit write fails the client gets a 500 although the capture is gone, so check the capture before retrying
   
 - **RECOMMENDED (product decision, not FR-006-mandated):** GET `:captures` (list) audit is recommended but not required by FR-006
 

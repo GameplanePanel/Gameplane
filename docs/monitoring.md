@@ -340,7 +340,7 @@ notice a backup file that is damaged or removed after a good run.
 | `gameplane_api_http_requests_in_flight`, `gameplane_api_open_streams` | Current requests and streams |
 | `go_sql_*{db_name="gameplane"}` | Database connection pool |
 | `gameplane_api_ratelimit_buckets{budget}` | Callers each rate limit currently holds in memory |
-| `gameplane_api_ratelimit_bucket_evictions_total{budget}` | Callers dropped because a rate limit held its maximum (100,000) |
+| `gameplane_api_ratelimit_bucket_evictions_total{budget}` | Least recently used callers forgotten because a rate limit held its maximum (100,000). Not refused requests: a forgotten caller starts again with a full allowance |
 | `gameplane_api_build_info{version}`, `gameplane_operator_build_info{version}` | Running versions |
 | `gameplane_gameserver_phase{server_namespace,server,template,phase}` | Current phase of each server |
 | `gameplane_restores{phase}`, `gameplane_clusters{phase}` | Restore and cluster counts |

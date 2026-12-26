@@ -90,7 +90,7 @@ Reference: https://developer.valvesoftware.com/wiki/Server_queries
 
 ### Verdict contract
 
-The probe does not use `probe.Main` from `test/e2e/internal/probe`. It uses `test/e2e/internal/protocol/joindepth`: it parses `-addr`, `-deadline`, `-expect-depth` and `-expect-fail` itself, prints a `VERDICT` line and exits with `joindepth.ExitCodeFromVerdict`.
+The probe does not use `probe.Main` from `test/e2e/internal/probe`. It uses `test/e2e/internal/protocol/joindepth`: it parses `-addr`, `-deadline`, `-expect-depth` and `-expect-fail` itself, prints a `VERDICT` line and exits with `joindepth.ExitCodeFromVerdict`. With `-expect-fail` it does not use that function: it exits 1 when the expected depth is reached and 0 otherwise.
 
 ### App (`app.go`)
 

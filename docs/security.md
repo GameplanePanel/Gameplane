@@ -1722,6 +1722,11 @@ Overriding a lower role does **not** revoke a higher one: a user who still match
 Helm-seeded `admin` group resolves to `admin` even after the `viewer` list was
 overridden. To take access away, change the list or rule that grants it.
 
+This differs when Helm seeds `roleRules` and an admin sets an old-form override in the
+dashboard. The first matching rule then decides, and the override's groups go ahead of
+the remaining seeded rules: a user in both the overridden `viewer` list and a seeded
+`admin` rule resolves to `viewer`.
+
 ### Re-evaluation on Every Login
 
 On each OIDC login, Gameplane reads the user's groups from the token and evaluates the

@@ -110,7 +110,7 @@ type ConnectResult struct {
 
 **`func main()`**
 - Parses the flags `-addr`, `-deadline`, `-expect-depth` and `-expect-fail`.
-- Calls `probeCS2`, prints the `VERDICT` line and exits with the `joindepth` exit code.
+- Calls `probeCS2`, prints the `VERDICT` line and exits with the `joindepth` exit code. With `-expect-fail` it does not use that function: it exits 1 when the expected depth is reached and 0 otherwise.
 
 **`func probeCS2(ctx context.Context, addr string) (joindepth.JoinDepth, error)`**
 - Retries A2S QueryInfo until successful or deadline expires (reports error on persistent failure).

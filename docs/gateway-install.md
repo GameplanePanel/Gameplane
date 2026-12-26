@@ -200,8 +200,9 @@ To let the central panel change the [root override setting](security.md#server-s
 of this cluster, set `operator.securitySettingsSubjects` in the remote install
 to the registered identity. The chart grants it `get`, `update` and `patch` on
 the `gameplane-security-settings` ConfigMap only. Register the cluster with
-`controlPlaneNamespace` set to the remote release namespace, for example
-`gameplane-system`; it defaults to `gameplane`.
+`controlPlaneNamespace` set to the remote install's
+`operator.controlPlaneNamespace` if you set one, otherwise to its release
+namespace, for example `gameplane-system`. It defaults to `gameplane`.
 
 ### Optional OpenEBS thin-pool capacity
 

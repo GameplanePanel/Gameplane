@@ -531,9 +531,10 @@ If you want to avoid reconnects on wake, consider:
    
    If the tunnel pod cannot reach the relay:
    The tunnel image has no shell tools, so test from a debug container that
-   shares the pod's network:
+   shares the pod's network. The `restricted` profile is needed because the
+   games namespace refuses other containers by default:
    ```bash
-   kubectl -n gameplane-games debug -it <tunnel-pod-name> --image=busybox -- \
+   kubectl -n gameplane-games debug -it <tunnel-pod-name> --profile=restricted --image=busybox -- \
      nc -zv <relay-address> <relay-port>
    ```
    If this fails, the NetworkPolicy may be overly restrictive. Check the

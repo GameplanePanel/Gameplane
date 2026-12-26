@@ -524,9 +524,9 @@ Top-level knobs (see `values.yaml` for the full list):
       users, and a role name is given to every account of the provider. Example: `--set api.oidc.defaultRole=viewer`
   **Backward compatibility**: Group-based mapping is active whenever `roleRules`
   or at least one `roleMappings` list is non-empty, or an admin has set a mapping override
-  in the dashboard, whatever `groupsClaim` says. With neither, mapping is off:
-  new OIDC users are refused unless `defaultRole` names a role, and existing
-  users keep signing in with the role they have
+  in the dashboard, whatever `groupsClaim` says. Otherwise, and with a
+  dashboard override whose rule list is empty, mapping is off: new OIDC users
+  are refused unless `defaultRole` names a role, and existing users keep signing in with the role they have
 - `ingress.host` — dashboard hostname
 - `ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size` —
   defaults to `512m`, matching the dashboard nginx and API mod-upload
