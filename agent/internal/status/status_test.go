@@ -170,7 +170,7 @@ func TestCompile_DropsInvalid(t *testing.T) {
 		{ID: "", Command: "c", Regex: `(?P<value>\d+)`},  // missing id
 		{ID: "d", Command: "", Regex: `(?P<value>\d+)`},  // missing command
 		{ID: "e", Command: "c", Regex: `(?P<value>\d+)`}, // valid
-	})
+	}, "test-game", "source")
 	if len(got) != 1 || got[0].id != "e" {
 		t.Fatalf("compiled = %+v, want only e", got)
 	}

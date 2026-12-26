@@ -12,6 +12,32 @@ describe("screenshot dataset fleet adapters", () => {
     server.resetHandlers(...buildScreenshotHandlers());
   });
 
+  it("accepts only the declared broadcast input on the selected running server", async () => {
+    const target = {
+      cluster: "local", namespace: "gameplane-games", name: "mc-survival", uid: "c61f171c-6304-4e0c-a2aa-20983fb2bfe2",
+    };
+    const call = (body: unknown, change: Partial<typeof target> = {}) => {
+      const selected = { ...target, ...change };
+      return createRequestClient(selected).api("/servers/" + selected.name + "/actions/run", { method: "POST", body });
+    };
+    const broadcast = { id: "broadcast", params: { message: "Welcome to the server" } };
+    await expect(call(broadcast)).resolves.toEqual({ ok: true });
+    for (const change of [{ cluster: "remote" }, { namespace: "other" }, { uid: "replacement" }, { uid: "" }]) {
+      await expect(call(broadcast, change)).rejects.toMatchObject({ status: 409 });
+    }
+    await expect(call(broadcast, { name: "another-server" })).rejects.toMatchObject({ status: 404 });
+    await expect(call({ ...broadcast, id: "save-world" })).rejects.toMatchObject({ status: 403 });
+    for (const params of [undefined, {}, { message: "  " }, { message: 1 }, { message: "one\ntwo" },
+      { message: "one;two" }, { message: "x".repeat(513) }, { message: "welcome", extra: "unexpected" }]) {
+      await expect(call({ id: "broadcast", params })).rejects.toMatchObject({ status: 400 });
+    }
+    const data = getScreenshotData();
+    const stopped = data.servers.find(row => row.metadata.name === target.name)!;
+    stopped.status = { ...stopped.status, phase: "Stopped" };
+    server.resetHandlers(...buildScreenshotHandlers(data));
+    await expect(call(broadcast)).rejects.toMatchObject({ status: 409 });
+  });
+
   it("confirms screenshot shares only on their server and never lists the token", async () => {
     const name = "mc-survival";
     const target = {cluster:"local", namespace:"gameplane-games", name, uid:"original"};

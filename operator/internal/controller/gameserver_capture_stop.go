@@ -15,8 +15,8 @@ const captureStopOwnerIndex = "gameplane.local/capture-stop-owner-uid"
 // Index both controller and non-controller owners. The API creates captures
 // with a single owner and the operator also adopts direct submissions.
 func captureStopOwner(obj client.Object) []string {
-	nc := obj.(*gp.NetworkCapture)
-	if len(nc.OwnerReferences) != 1 || isTerminalCapturePhase(nc.Status.Phase) {
+	nc, ok := obj.(*gp.NetworkCapture)
+	if !ok || nc == nil || len(nc.OwnerReferences) != 1 || isTerminalCapturePhase(nc.Status.Phase) {
 		return nil
 	}
 	if _, requested := nc.Annotations[stopRequestedAnnotation]; requested {

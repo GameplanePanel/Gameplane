@@ -52,6 +52,8 @@ func projectServerRows(ctx context.Context, list *unstructured.UnstructuredList,
 }
 
 func projectCurrentServer(ctx context.Context, b access.Binding) *unstructured.Unstructured {
+	// All redaction runs on one owned copy. The authorization gates still
+	// read the original server, including its unmodified nested fields.
 	current := b.Server.Object.DeepCopy()
 	gateStaleAgent(current)
 	// Re-reading an unpinned template here could classify a password as
@@ -59,49 +61,47 @@ func projectCurrentServer(ctx context.Context, b access.Binding) *unstructured.U
 	redactServerConfig(current, func() configRules {
 		return effectiveConfigRules(current, b.Server.ContentTemplate())
 	})
-	return projectServer(ctx, b, current)
-}
 
-func projectServer(ctx context.Context, b access.Binding, original *unstructured.Unstructured) *unstructured.Unstructured {
+	gates := b.Server.Gates(ctx)
 	count := access.Request{Action: "players.count", Operation: access.Projection("players.count")}
-	showCount := b.Snapshot.Decide(count, b.Server.Gates(ctx)).Status == access.Permitted
+	showCount := b.Snapshot.Decide(count, gates).Status == access.Permitted
 	if b.Snapshot.FullBaselineRead() {
-		obj := original.DeepCopy()
-		restrictAddressStatus(obj)
-		annotations := obj.GetAnnotations()
+		restrictAddressStatus(current)
+		annotations := current.GetAnnotations()
 		delete(annotations, collaboratorsAnnotation)
 		delete(annotations, collaboratorNamesAnnotation)
 		delete(annotations, transferReceiptAnnotation)
-		obj.SetAnnotations(annotations)
+		current.SetAnnotations(annotations)
 		if !showCount {
-			unstructured.RemoveNestedField(obj.Object, "status", "agent", "playersOnline")
-			unstructured.RemoveNestedField(obj.Object, "status", "agent", "playersMax")
+			unstructured.RemoveNestedField(current.Object, "status", "agent", "playersOnline")
+			unstructured.RemoveNestedField(current.Object, "status", "agent", "playersMax")
 		}
-		return obj
+		return current
 	}
 	// Generic labels, annotations, status messages and nested kube references
 	// can contain secrets, player names, paths or siblings. Start with the
 	// three basic status fields and add only explicitly readable selectors.
 	obj := &unstructured.Unstructured{Object: map[string]any{}}
-	obj.SetAPIVersion(original.GetAPIVersion())
-	obj.SetKind(original.GetKind())
-	obj.SetName(original.GetName())
-	obj.SetNamespace(original.GetNamespace())
-	obj.SetUID(original.GetUID())
-	obj.SetResourceVersion(original.GetResourceVersion())
+	obj.SetAPIVersion(current.GetAPIVersion())
+	obj.SetKind(current.GetKind())
+	obj.SetName(current.GetName())
+	obj.SetNamespace(current.GetNamespace())
+	obj.SetUID(current.GetUID())
+	obj.SetResourceVersion(current.GetResourceVersion())
 	for _, p := range [][]string{{"status", "phase"}, {"spec", "templateRef", "name"}} {
-		copyProjection(obj, original, p)
+		copyProjection(obj, current, p)
 	}
 	if showCount {
 		for _, key := range []string{"playersOnline", "playersMax"} {
-			copyProjection(obj, original, []string{"status", "agent", key})
+			copyProjection(obj, current, []string{"status", "agent", key})
 		}
 	}
 	for _, section := range []string{"general", "version", "resources", "networking", "security", "lifecycle", "placement", "game", "environment"} {
 		action := "settings." + section + ".view"
+		op := access.Projection(action)
 		for _, id := range b.Server.SettingsFields(action) {
-			r := b.Server.Request(action, sa.Selector{Field: id}, access.Projection(action))
-			if b.Snapshot.Decide(r, b.Server.Gates(ctx)).Status != access.Permitted {
+			r := b.Server.Request(action, sa.Selector{Field: id}, op)
+			if b.Snapshot.Decide(r, gates).Status != access.Permitted {
 				continue
 			}
 			path := fieldPath(section, id)
@@ -113,7 +113,7 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 					continue
 				}
 				if b.Server.SecretSetting(id) {
-					v, found, _ := unstructured.NestedString(original.Object, path...)
+					v, found, _ := unstructured.NestedString(current.Object, path...)
 					if found && v != "" {
 						_ = unstructured.SetNestedField(obj.Object, configRedactedMarker, path...)
 					}
@@ -121,19 +121,20 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 				}
 			}
 			if section == "version" && id == "version" {
-				if id, valid := access.SelectedVersion(original); valid {
+				if id, valid := access.SelectedVersion(current); valid {
 					_ = setServerVersion(obj, id)
 				}
 				continue
 			}
-			copyProjection(obj, original, path)
+			copyProjection(obj, current, path)
 		}
 	}
 	return obj
 }
 
 func copyProjection(dst, src *unstructured.Unstructured, path []string) {
-	value, found, err := unstructured.NestedFieldCopy(src.Object, path...)
+	// SetNestedField deep-copies maps and slices into the destination.
+	value, found, err := unstructured.NestedFieldNoCopy(src.Object, path...)
 	if found && err == nil {
 		_ = unstructured.SetNestedField(dst.Object, value, path...)
 	}

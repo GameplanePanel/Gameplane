@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -178,39 +177,15 @@ func ssoRulesUserByID(t *testing.T, admin *APIClient, id int64) ssoRulesUser {
 // the stable message key rather than the English text.
 func ssoRulesProblem(t *testing.T, admin *APIClient, method, path string, body any) (status int, messageID string, args map[string]any) {
 	t.Helper()
-	var br io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal body: %v", err)
-		}
-		br = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), method, admin.BaseURL+path, br)
-	if err != nil {
-		t.Fatalf("build %s %s: %v", method, path, err)
-	}
-	req.Header.Set("Accept", "application/problem+json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if isMutation(method) {
-		req.Header.Set("X-Gameplane-CSRF", admin.CSRF)
-	}
-	resp, err := admin.HTTP.Do(req)
-	if err != nil {
-		t.Fatalf("do %s %s: %v", method, path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	status, _, raw := rawDo(t, admin, method, path, body, "application/problem+json")
 	var p struct {
 		MessageID string         `json:"messageId"`
 		Args      map[string]any `json:"args"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
-		t.Fatalf("%s %s: response is not a problem document (status %d)", method, path, resp.StatusCode)
+		t.Fatalf("%s %s: response is not a problem document (status %d)", method, path, status)
 	}
-	return resp.StatusCode, p.MessageID, p.Args
+	return status, p.MessageID, p.Args
 }
 
 // TestAPI_SSORoleRules covers spec 034 over the real API and the in-cluster
@@ -234,6 +209,7 @@ func TestAPI_SSORoleRules(t *testing.T) {
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
+	admin.retryMutationLimit = true
 	apiBase, idpBase := oidcHelmPorts(t)
 
 	stamp := time.Now().UnixNano()
