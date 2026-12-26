@@ -197,7 +197,7 @@ function AddressCard({ data, onChangeName }: { data: SftpSelf; onChangeName: () 
         <h2 className="text-base font-semibold">{intl.formatMessage({ id: "web.routes.profile_sftp.sftp_address", defaultMessage: "SFTP address", description: "SFTP page: heading of the address card" })}</h2>
         <p className="text-sm text-muted">{ep
           ? intl.formatMessage({ id: "web.routes.profile_sftp.use_these_settings", defaultMessage: "Use these settings in any SFTP client. Check the host key matches the fingerprint your client shows on first connect.", description: "SFTP page: instruction under the address heading" })
-          : intl.formatMessage({ id: "web.routes.profile_sftp.not_enabled", defaultMessage: "SFTP is not enabled on this cluster. An administrator can turn it on with the sftp.enabled Helm value. Your SSH keys and password are still managed here.", description: "SFTP page: shown when the cluster has no SFTP endpoint; sftp.enabled is a Helm value name, keep it as is" })}</p>
+          : intl.formatMessage({ id: "web.routes.profile_sftp.not_enabled", defaultMessage: "SFTP is not enabled on this cluster. An administrator can install the SFTP add-on, listed under Add-ons in the settings. Your SSH keys and password are still managed here.", description: "SFTP page: shown when the cluster has no SFTP endpoint; Add-ons is the admin settings section of that name" })}</p>
       </Card.Header>
       {ep && (
         <dl className="grid gap-3 text-sm">

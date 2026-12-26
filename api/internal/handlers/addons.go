@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -89,7 +90,8 @@ func MountAddons(r chi.Router, source AddonSource, version, namespace string) {
 			entries = append(entries, entry)
 		}
 		writeJSON(w, struct {
-			Addons []addonEntry `json:"addons"`
-		}{Addons: entries})
+			PanelVersion string       `json:"panelVersion"`
+			Addons       []addonEntry `json:"addons"`
+		}{PanelVersion: strings.TrimPrefix(version, "v"), Addons: entries})
 	})
 }

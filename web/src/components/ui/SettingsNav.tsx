@@ -8,6 +8,7 @@ import {
   Info,
   Key,
   Link as LinkIcon,
+  Package,
   Palette,
   Layers,
   RefreshCcw,
@@ -26,7 +27,8 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 // "Account" (Theme, MCP tokens, SFTP; every signed-in user) and "Server" (the admin
 // sections; only when showAdminSections). "DNS zones" sits after "Mod
 // registries", per Screen/Admin Settings — DNS zones (assets/design-export
-// 440032010-1877). Admin settings sections are
+// 440032010-1877), and "Add-ons" after "Telemetry", per Screen/Admin
+// Settings — Add-ons (757114568-523). Admin settings sections are
 // in-page state (not routes), so ordinary entries report their key through
 // onSelect; the Account entries are real routes and render as router Links.
 
@@ -42,6 +44,7 @@ export type SettingsNavKey =
   | "dnsZones"
   | "notifications"
   | "telemetry"
+  | "addons"
   | "updates"
   | "about";
 
@@ -74,6 +77,7 @@ const navMessages = defineMessages({
   dnsZones: { id: "web.components.ui.settings_nav.dns_zones", defaultMessage: "DNS zones", description: "Settings nav: label of the DNS zones settings section (administrators)" },
   notifications: { id: "web.components.ui.settings_nav.notifications", defaultMessage: "Notifications", description: "Settings nav: label of the Notifications settings section" },
   telemetry: { id: "web.components.ui.settings_nav.telemetry", defaultMessage: "Telemetry", description: "Settings nav: label of the Telemetry settings section" },
+  addons: { id: "web.components.ui.settings_nav.addons", defaultMessage: "Add-ons", description: "Settings nav: label of the Add-ons settings section (administrators), the optional parts of Gameplane" },
   updates: { id: "web.components.ui.settings_nav.updates", defaultMessage: "Updates", description: "Settings nav: label of the Updates settings section" },
   about: { id: "web.components.ui.settings_nav.about", defaultMessage: "About", description: "Settings nav: label of the About settings section" },
 });
@@ -95,6 +99,7 @@ const serverItems: NavItem[] = [
   { key: "dnsZones",      label: navMessages.dnsZones,      icon: Globe },
   { key: "notifications", label: navMessages.notifications, icon: Bell },
   { key: "telemetry",     label: navMessages.telemetry,     icon: Activity },
+  { key: "addons",        label: navMessages.addons,        icon: Package },
   { key: "updates",       label: navMessages.updates,       icon: RefreshCcw },
   { key: "about",         label: navMessages.about,         icon: Info },
 ];
@@ -113,6 +118,7 @@ export function SettingsNav({
   showModuleSources = false,
   showThemeSources = false,
   showDnsZones = true,
+  showAddons = false,
 }: {
   active?: SettingsNavKey;
   onSelect: (key: SettingsSectionKey) => void;
@@ -124,12 +130,15 @@ export function SettingsNav({
   showThemeSources?: boolean;
   /** false hides DNS zones, which needs the admin wildcard ("*") on a cluster, not config:manage alone. */
   showDnsZones?: boolean;
+  /** true lists Add-ons, which needs the admin wildcard ("*") like DNS zones. */
+  showAddons?: boolean;
 }) {
   const intl = useOptionalIntl();
   const visibleServerItems = serverItems.filter((item) => {
     if (item.key === "themeSources") return showThemeSources;
     if (item.key === "modules") return showAdminSections && showModuleSources;
     if (item.key === "dnsZones") return showAdminSections && showDnsZones;
+    if (item.key === "addons") return showAdminSections && showAddons;
     return showAdminSections;
   });
   const renderItem = ({ key, label, icon: Icon }: NavItem) =>

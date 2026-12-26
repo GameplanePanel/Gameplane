@@ -100,3 +100,21 @@ func TestAddonInstallCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestAddons_ReportsThePanelVersion(t *testing.T) {
+	for version, want := range map[string]string{"0.7.0": "0.7.0", "v0.7.0": "0.7.0", "dev": "dev"} {
+		r := chi.NewRouter()
+		MountAddons(r, fixedAddons{}, version, "gameplane-system")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/addons", nil))
+		var body struct {
+			PanelVersion string `json:"panelVersion"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode %s: %v", rec.Body.String(), err)
+		}
+		if body.PanelVersion != want {
+			t.Errorf("panelVersion for %q = %q, want %q", version, body.PanelVersion, want)
+		}
+	}
+}

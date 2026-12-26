@@ -98,7 +98,7 @@ describe("ZoneList", () => {
     server.use(http.get("/dns/zones", () => new HttpResponse("not found\n", { status: 404 })));
     renderWithQuery(<ZoneList />);
     expect(await screen.findByText("DNS publishing is not enabled")).toBeInTheDocument();
-    expect(screen.getByText(/dns.enabled=true/)).toBeInTheDocument();
+    expect(screen.getByText(/The DNS add-on is not installed/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add zone" })).toBeNull();
   });
 

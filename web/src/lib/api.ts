@@ -5,6 +5,7 @@
 //   - cluster query param threading for multi-cluster support
 
 import type {
+  AddonList,
   ArchiveFormat,
   CaptureStatus,
   NetworkCapture,
@@ -355,6 +356,11 @@ export interface TelemetryInfo {
   preview: TelemetryPreview | null;
   status: TelemetryStatus;
 }
+
+export const Addons = {
+  // GET /admin/addons (administrators only).
+  list: () => api<AddonList>("/admin/addons"),
+};
 
 export const Telemetry = {
   // GET /admin/telemetry (config:read).

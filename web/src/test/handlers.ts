@@ -3,6 +3,7 @@
 // every endpoint. Tests override individual routes via `server.use(...)`.
 
 import { http, HttpResponse, ws, type PathParams } from "msw";
+import { sampleAddons } from "./addonFactories";
 import { fleetHandlers } from "./fleetHandlers";
 import {
   makeAudit,
@@ -925,6 +926,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     ...fleetHandlers,
     ...securitySettingsHandlers(),
     readTelemetry,
+    http.get("/admin/addons", () => HttpResponse.json(sampleAddons())),
     http.get("/admin/telemetry/notice", () => HttpResponse.json({pending:false})),
     http.get("/users/me/themes", () => HttpResponse.json([])),
     http.get("/admin/registries/curseforge/share", () => HttpResponse.json({share:false, managedKey:false, keySource:""})),

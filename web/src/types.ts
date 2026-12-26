@@ -1949,3 +1949,28 @@ export interface ShareLinkPublic {
   address?: ShareAddr; // undefined if no public endpoint is exposed
   playersOnline?: number; // undefined if not exposed by the game
 }
+
+// Add-ons (spec 058): GET /admin/addons.
+export type AddonName =
+  | "dns" | "sftp" | "mcp-server" | "audit-syslog-bridge" | "telemetry-receiver" | "monitoring" | "node-diagnostics";
+
+/** Empty when the add-on is not installed. */
+export type AddonState = "" | "ok" | "behind" | "ahead" | "unreadable";
+
+export interface AddonEntry {
+  name: AddonName;
+  chart: string;
+  installed: boolean;
+  /** Empty when not installed or unreadable. */
+  version: string;
+  state: AddonState;
+  /** Only for an add-on that is not installed. */
+  installCommand?: string;
+  /** Only for an add-on that is behind the panel. */
+  upgradeCommand?: string;
+}
+
+export interface AddonList {
+  panelVersion: string;
+  addons: AddonEntry[];
+}
