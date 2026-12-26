@@ -116,7 +116,7 @@ func waitForMods(t *testing.T, cli *APIClient, gs string) {
 
 // Read only the last fixed diagnostic category. Never copy raw URLs,
 // tokens or untrusted agent log messages into the workflow output.
-func modInstallDiagnostic(t *testing.T, server string) string {
+func modInstallDiagnostic(t *testing.T, server string, started time.Time) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -129,40 +129,105 @@ func modInstallDiagnostic(t *testing.T, server string) string {
 		return "unavailable"
 	}
 	defer stream.Close()
-	lines := bufio.NewScanner(io.LimitReader(stream, limit))
+	return readModFailure(io.LimitReader(stream, limit), started)
+}
+
+func readModFailure(r io.Reader, started time.Time) string {
+	lines := bufio.NewScanner(r)
 	last := "unreported"
 	category := regexp.MustCompile(`^(upstream-[1-5][0-9]{2}|timeout|canceled|dns|tls|network|truncated|storage|unknown)$`)
 	for lines.Scan() {
-		var item struct{ Msg, Cause string }
-		if json.Unmarshal(lines.Bytes(), &item) == nil && item.Msg == "mod install failed" && category.MatchString(item.Cause) {
+		var item struct {
+			Time       time.Time
+			Msg, Cause string
+		}
+		if json.Unmarshal(lines.Bytes(), &item) == nil && !item.Time.Before(started) && item.Msg == "mod install failed" && category.MatchString(item.Cause) {
 			last = item.Cause
 		}
 	}
+	if lines.Err() != nil {
+		return "unavailable"
+	}
 	return last
+}
+
+// A test owns one server at a time. Only retry a positive case when its
+// agent logged a transient public download failure during this attempt.
+// The scoped API masks agent messages, so the 502 alone is never enough.
+func installMod(t *testing.T, cli *APIClient, gs, label string, request map[string]any, want int) {
+	t.Helper()
+	for attempt := 1; ; attempt++ {
+		started := time.Now()
+		res, body, err := cli.DoContext(t.Context(), http.MethodPost, "/servers/"+gs+"/mods/install", request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode == want {
+			return
+		}
+		var cause string
+		if res.StatusCode == http.StatusBadGateway {
+			cause = modInstallDiagnostic(t, gs, started)
+			t.Logf("agent install failure category: %s", cause)
+		}
+		if !retryFixtureDownload(attempt, want, res.StatusCode, cause) {
+			t.Fatalf("install %s: got %d, want %d: %s", label, res.StatusCode, want, body)
+		}
+		t.Logf("mod download failed (attempt %d/4), trying again", attempt)
+		select {
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		case <-time.After(time.Duration(attempt*5) * time.Second):
+		}
+	}
+}
+
+func retryFixtureDownload(attempt, want, status int, cause string) bool {
+	if attempt >= 4 || want != http.StatusOK || status != http.StatusBadGateway {
+		return false
+	}
+	switch cause {
+	case "dns", "network", "truncated", "timeout", "upstream-502", "upstream-503", "upstream-504":
+		return true
+	}
+	return false
+}
+
+func TestModDownloadRetryConditions(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	const logs = `{"time":"2026-01-02T03:04:04Z","msg":"mod install failed","cause":"upstream-503"}
+{"time":"2026-01-02T03:04:05Z","msg":"another event","cause":"network"}
+{"time":"2026-01-02T03:04:06Z","msg":"mod install failed","cause":"private address"}`
+	if got := readModFailure(strings.NewReader(logs), start); got != "unreported" {
+		t.Fatalf("accepted stale or unrelated failure %q", got)
+	}
+	fresh := logs + "\n" + `{"time":"2026-01-02T03:04:07Z","msg":"mod install failed","cause":"upstream-503"}`
+	cause := readModFailure(strings.NewReader(fresh), start)
+	if cause != "upstream-503" || !retryFixtureDownload(3, 200, 502, cause) {
+		t.Fatalf("missed the current upstream failure %q", cause)
+	}
+	if retryFixtureDownload(4, 200, 502, cause) || retryFixtureDownload(1, 409, 502, cause) || retryFixtureDownload(1, 200, 403, cause) {
+		t.Fatal("attempt cap, negative case or permission failure retried")
+	}
+	for _, other := range []string{"", "unknown", "unavailable", "unreported", "storage", "canceled", "tls", "upstream-404", "upstream-429"} {
+		if retryFixtureDownload(1, 200, 502, other) {
+			t.Errorf("retried %q", other)
+		}
+	}
 }
 
 // A direct URL has no catalog identity. The same download with forged
 // metadata must fail before any file or manifest entry is published.
 func checkDirectModInstall(t *testing.T, cli *APIClient, gs, dir, name string, reject int) {
 	t.Helper()
-	path := "/servers/" + gs + "/mods"
 	request := map[string]any{
 		"url": modDownloadURL, "name": name,
 		"meta": map[string]string{"provider": "custom", "projectId": "unverified", "versionId": "v1"},
 	}
 	post := func(want int) {
 		t.Helper()
-		res, body, err := cli.Post(path+"/install", request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = res.Body.Close()
-		if res.StatusCode != want {
-			if res.StatusCode == http.StatusBadGateway {
-				t.Logf("agent install failure category: %s", modInstallDiagnostic(t, gs))
-			}
-			t.Fatalf("install %s: got %d, want %d: %s", name, res.StatusCode, want, body)
-		}
+		installMod(t, cli, gs, name, request, want)
 	}
 	post(reject)
 	for _, m := range listServerMods(t, cli, gs) {
@@ -251,17 +316,10 @@ func TestAPI_ModManifestInstallUpgrade(t *testing.T) {
 	newer, older := selected[0], selected[1]
 	post := func(a artifact, replaces string, want int) {
 		t.Helper()
-		res, data, err := cli.Post(base+"/install", map[string]any{"url": a.url, "replaces": replaces, "meta": map[string]any{"provider": "modrinth", "projectId": project, "versionId": a.id}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = res.Body.Close()
-		if res.StatusCode != want {
-			if res.StatusCode == http.StatusBadGateway {
-				t.Logf("agent install failure category: %s", modInstallDiagnostic(t, gs))
-			}
-			t.Fatalf("catalog install %s: %d, %s", a.id, res.StatusCode, data)
-		}
+		installMod(t, cli, gs, a.id, map[string]any{
+			"url": a.url, "replaces": replaces,
+			"meta": map[string]any{"provider": "modrinth", "projectId": project, "versionId": a.id},
+		}, want)
 	}
 	post(artifact{older.id, older.name, modDownloadURL}, "", http.StatusBadRequest)
 	if mods := listServerMods(t, cli, gs); len(mods) != 0 {

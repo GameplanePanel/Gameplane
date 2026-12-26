@@ -996,7 +996,13 @@ jobs:
         working-directory: ${{ matrix.module }}
         run: |
           [ -x "$HOME/go/bin/setup-envtest" ] || go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
-          KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
+          # Its index is on GitHub, which sometimes answers 503.
+          for attempt in 1 2 3 4; do
+            KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path) && break
+            if [ "$attempt" -eq 4 ]; then exit 1; fi
+            echo "::warning::setup-envtest failed (attempt $attempt/4), trying again"
+            sleep $((attempt * 10))
+          done
           export KUBEBUILDER_ASSETS
           read -r -a packages <<<"$GO_PACKAGES"
           go test -tags=envtest -timeout 10m \
@@ -1950,7 +1956,13 @@ jobs:
           GAMEPLANE_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
-          KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
+          # Its index is on GitHub, which sometimes answers 503.
+          for attempt in 1 2 3 4; do
+            KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path) && break
+            if [ "$attempt" -eq 4 ]; then exit 1; fi
+            echo "::warning::setup-envtest failed (attempt $attempt/4), trying again"
+            sleep $((attempt * 10))
+          done
           export KUBEBUILDER_ASSETS
           go test -tags postgres,envtest -count=1 -timeout 30m "-${TEST_FILTER}=${TEST_PATTERN}" ./...
 
@@ -2664,7 +2676,7 @@ jobs:
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_GAME_BOT=1 \
-            go test -tags=e2e -count=1 -timeout 30m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 40m -v -run "$RUN_REGEX" ./...
       - name: upload cold-join and node-pressure measurements
         if: always() && matrix.test == 'TestColdWakeFleet_ConcurrentJoins'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

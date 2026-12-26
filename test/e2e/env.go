@@ -193,10 +193,21 @@ func (e *Env) applyFixture(ctx context.Context, fixturePath string) error {
 	if err != nil {
 		return fmt.Errorf("resolve fixture path %s: %w", fixturePath, err)
 	}
-	if out, err := e.Kubectl(ctx, "apply", "-f", abs); err != nil {
+	if out, err := e.applyFile(ctx, abs); err != nil {
 		return fmt.Errorf("kubectl apply -f %s: %w\n%s", fixturePath, err, out)
 	}
 	return nil
+}
+
+// applyFile runs kubectl apply on one file. Parallel tests apply the same
+// shared fixtures. When two create one at the same moment, the second gets
+// AlreadyExists; applying it again then finds the object.
+func (e *Env) applyFile(ctx context.Context, path string) (string, error) {
+	out, err := e.Kubectl(ctx, "apply", "-f", path)
+	if err != nil && strings.Contains(out, "(AlreadyExists)") {
+		return e.Kubectl(ctx, "apply", "-f", path)
+	}
+	return out, err
 }
 
 // PodIsReady reports whether the named pod has Ready=True.

@@ -64,7 +64,8 @@ func TestGameServer_GarrysModBot_Joined(t *testing.T) {
 			LimCPU: "2",
 			LimMem: "2Gi",
 		},
-		ReadyTimeout:  10 * time.Minute,
+		// The image is over 5 GB, and its download counts against this limit.
+		ReadyTimeout:  20 * time.Minute,
 		ProbePort:     27015,
 		ProbeDeadline: 4 * time.Minute,
 		ExpectDepth:   joindepth.JOINED,

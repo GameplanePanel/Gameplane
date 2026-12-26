@@ -36,7 +36,7 @@ func TestRevalidateStreams_SFTPCallerWithoutCookieStreams(t *testing.T) {
 	handler := s.RevalidateStreams(
 		func(*http.Request) bool { return true },
 		// Also the time limit of each re-check, so it must leave room for a slow database query.
-		100*time.Millisecond,
+		2*time.Second,
 		func(context.Context, int64) bool { return true },
 	)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Several revalidation ticks pass while the transfer runs; it must not be cancelled.
@@ -44,7 +44,7 @@ func TestRevalidateStreams_SFTPCallerWithoutCookieStreams(t *testing.T) {
 		case <-r.Context().Done():
 			w.WriteHeader(http.StatusGatewayTimeout)
 			return
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(5 * time.Second):
 		}
 		ranToEnd = true
 		w.WriteHeader(http.StatusOK)

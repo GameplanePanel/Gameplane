@@ -84,7 +84,17 @@ if [ "$STEP" = s3 ]; then
     # that S3 could not be asked, which is not a good run.
     restic init >/dev/null 2>&1 || true
     found=$(restic snapshots --host gameplane-db --tag gameplane-db --json) || { echo "S3 could not be asked for earlier backups"; exit 1; }
-    case "$found" in *'"id"'*) echo "the database is empty but S3 holds backups: restore one, see docs/panel-recovery.md"; exit 1 ;; esac
+    case "$found" in *'"id"'*)
+      # The one job that a release starts itself runs before anyone can
+      # restore. Its failure would fail `helm upgrade --wait` in the middle of
+      # a recovery, so it only says so. The daily backup still fails.
+      if [ "${FIRST:-}" = true ]; then
+        echo "the database is empty but S3 holds backups: restore one, see docs/panel-recovery.md. Until then every daily backup fails"
+        exit 0
+      fi
+      echo "the database is empty but S3 holds backups: restore one, see docs/panel-recovery.md"
+      exit 1 ;;
+    esac
     echo "this job wrote no backup: nothing to send"
     exit 0
   fi

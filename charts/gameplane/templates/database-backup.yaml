@@ -59,6 +59,9 @@ template:
           - { name: KEEP_DAYS, value: {{ $b.backup.keepDays | quote }} }
           # Names the job to its second try, which sends the dump of the first.
           - { name: JOB, valueFrom: { fieldRef: { fieldPath: "metadata.labels['batch.kubernetes.io/controller-uid']" } } }
+          {{- if eq $.job "first-backup" }}
+          - { name: FIRST, value: "true" }
+          {{- end }}
           {{- if eq $.job "restore" }}
           - { name: BACKUP, value: "" }
           {{- end }}

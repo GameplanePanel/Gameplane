@@ -250,6 +250,7 @@ EOF
 # brings api-mods to 7.
 bucket_api_mods() { cat <<'EOF'
 TestAPI_ModManifestInstallUpgrade
+TestModDownloadRetryConditions
 TestAPI_ModUpload
 TestAPI_ModArchiveConfinement_PathTraversalRejected
 TestAPI_ModArchiveConfinement_SymlinkEscapeRejected
