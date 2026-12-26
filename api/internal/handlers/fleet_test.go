@@ -598,3 +598,37 @@ func TestFleetScopeLimitAndTemplatePagination(t *testing.T) {
 		t.Fatalf("template pagination=%+v calls=%d", placements, calls)
 	}
 }
+
+func TestFleetWindowInheritsRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancel := context.WithTimeout(t.Context(), 800*time.Millisecond)
+		defer cancel()
+		scan, window, stop := newFleetWindow(parent)
+		defer stop()
+
+		phases := []struct {
+			name      string
+			ctx       context.Context
+			remaining time.Duration
+		}{
+			{"scan", scan, 600 * time.Millisecond},
+			{"verify", window.verify, 700 * time.Millisecond},
+			{"policy", window.policy, 800 * time.Millisecond},
+		}
+		for _, phase := range phases {
+			deadline, ok := phase.ctx.Deadline()
+			if !ok {
+				t.Fatalf("%s has no deadline", phase.name)
+			}
+			if got := time.Until(deadline); got != phase.remaining {
+				t.Errorf("%s has %v remaining, want %v", phase.name, got, phase.remaining)
+			}
+		}
+		cancel()
+		for _, phase := range phases {
+			if err := phase.ctx.Err(); !errors.Is(err, context.Canceled) {
+				t.Errorf("%s after request cancellation: got %v, want context.Canceled", phase.name, err)
+			}
+		}
+	})
+}
