@@ -1371,7 +1371,9 @@ justification comments:
   historical max for full image build and push across all components).
 - **design-export.yaml**: the `export` job runs at 90 minutes (no inline justification comment yet).
 - **qualify-release.yaml**: the `consumer` job runs at 50 minutes (no inline justification comment yet).
-- **race-weekly.yaml**: the `race` job runs at 45 minutes (no inline justification comment yet).
+- **race-weekly.yaml** allows 45 minutes for a cold build and the full Go suite with the race detector.
+  Both scheduled and manual runs check out `master` for the release report. The API and `gp-module` jobs
+  load the game templates pinned by that checkout before testing.
 - **stability.yaml**: the `soak` job runs at 355 minutes. It runs once a month and by hand, never on a
   pull request, and its load phase alone lasts as long as the `duration` input asks for, by default 4 hours.
 - **scalability.yaml**: the `bench` job runs at 75 minutes. It runs once a month and by hand, and measures three
