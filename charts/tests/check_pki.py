@@ -99,6 +99,15 @@ def check_no_keys():
             assert not {"ca.key", "tls.key"} & held.keys(), obj["metadata"]["name"]
 
 
+def check_dns():
+    """The hub and the managers mount what the issuer writes, also in a render without a cluster."""
+    with built("gameplane-dns") as chart:
+        objects = render_addon(chart, {"clusterID": "cluster-a", "managers": {"cloudflare": {"enabled": True}, "zone": {"enabled": True}}},
+                               release="gameplane-dns")
+    for name, secret in (("hub", "dns-hub"), ("cloudflare", "dns-manager-cloudflare"), ("zone", "dns-manager-zone")):
+        assert volumes(objects, f"gameplane-dns-{name}")["tls"]["secretName"] == f"gameplane-pki-{secret}"
+
+
 def check_without_operator():
     objects = render({"api": {"enabled": False}, "operator": {"enabled": False}, "web": {"enabled": False}, "gateway": settings()})
     assert parts(objects) == {"gateway": (False, True, [])}
@@ -161,6 +170,7 @@ def main():
     check_main()
     check_callers()
     check_no_keys()
+    check_dns()
     check_without_operator()
     check_own_ca()
     check_lifetimes()

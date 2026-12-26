@@ -16,9 +16,6 @@
 {{- end }}
 {{- end }}
 {{- $enabled := include "gameplane-dns.managers" . | fromJsonArray }}
-{{- if and $install.offline (not $dns.offlineCertificates) }}
-{{- fail "gameplane-dns generates its DNS CA and certificates when it is installed and reads them back from the cluster on every upgrade. A render without a cluster (helm template, Argo CD) would make new ones each time and restart every DNS pod. Install this chart with helm install, or set offlineCertificates=true to render it anyway" }}
-{{- end }}
 {{- if not $enabled }}
 {{- fail "gameplane-dns requires at least one manager: set managers.<cloudflare|ovh|hetzner|rfc2136|zone>.enabled=true" }}
 {{- end }}
