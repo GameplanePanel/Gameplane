@@ -1,0 +1,52 @@
+# pki — Specification
+
+**Status:** pre-v1 (v0.6.4)  
+**Module / package:** `github.com/GameplanePanel/gameplane/pki`  
+**Dependencies:** stdlib only (Go 1.27+) in the root package and `issuer/`; `kubestore/` uses client-go
+
+## Purpose
+
+Certificates of the connections between Gameplane's own parts (spec 057): who a part is, how it gets its certificate, and how the other side checks it. Used by:
+- **Operator** (`operator/cmd/partcerts.go`): the leader runs the issuer for the release namespace.
+- **API binary** (`api/cmd/pki.go`): `pki serve` runs the same loop where the chart installs no operator; `pki files` writes the certificates of the Docker Compose panel into a folder.
+
+No connection uses these certificates yet. The parts move to them in the next steps of spec 057.
+
+## Responsibilities
+
+1. Identities (`identity.go`): one URI per certificate, `spiffe://gameplane.internal/ns/<namespace>/part/<role>`, with `/server/<server>` before `/part` for the parts of one game server. `ParseIdentity` accepts exactly the text `URI` writes.
+2. Issue (`issue.go`): a CA (ECDSA P-256, 10 years, or a supplied RSA or ECDSA one), leaf certificates with an own key each, and `Current`, which says whether a certificate still fits its request and why not. A certificate never ends after its CA.
+3. Load (`source.go`): a `Source` is asked again for every new connection. `DirSource` reads a mounted Secret from one `..data` generation. Broken material refuses connections; nothing falls back to older trust.
+4. Check callers (`tls.go`): `Server` lets in the listed roles only and refuses the rest in the handshake, before a request exists; `Client` checks that it reached the role, and for per-server roles the server, it meant.
+5. Keep certificates current (`issuer/`): a pass every 15 seconds compares each listed part with its Secret and creates, renews, repairs or removes it.
+
+## Non-goals / boundaries
+
+- No setting turns a check off, and there is no `InsecureSkipVerify`.
+- The certificates of game servers are issued by the operator's GameServer controller, not by the loop.
+- The issuer never writes a supplied CA, never replaces a CA it cannot read, and never touches a Secret without its `gameplane.local/managed-by: pki` annotation.
+- Logging and counting refused callers is the receiver's job, through `Server.OnRefused`.
+
+## Directory & package layout
+
+```
+pki/
+├── identity.go     # Role, Identity, URI form
+├── issue.go        # CA, Request, Issue, Current
+├── source.go       # Material, Source, DirSource, Check
+├── tls.go          # Server, Client, Refusal, BrowserTLSConfig
+├── issuer/         # Issuer loop, part lists, Store interface, FileStore
+└── kubestore/      # Store on the Kubernetes API
+```
+
+## External interface / contracts
+
+- Names, Secret layout and lifetimes: `specs/057-encrypt-internal-connections/contracts/identities.md`.
+- Part lists: ConfigMaps labelled `gameplane.local/pki-parts: "true"`, key `parts.json`. The Secret name follows from the role (`gameplane-pki-<role>[-<provider>]`), so a list cannot point the issuer elsewhere. No list, or one that does not parse, removes nothing.
+- `gameplane-ca` holds the CA and its key; `gameplane-ca-bundle` its public part; `gameplane-pki-status` the last result (`installCAFingerprint`, `problem`, `observedAt`), written on a change and once an hour.
+- A new role or DNS provider needs its Secret name in the Role `gameplane-pki` (`charts/gameplane/templates/pki.yaml`); `charts/tests/check_pki.py` compares the two.
+- `FileStore` writes each Secret as a folder with kubelet-style generations and gives it to the container user that reads it, which needs a process running as root.
+
+## Testing
+
+Unit tests beside the code, a fuzz test for the URI parser, `operator/internal/controller/partcerts_envtest_test.go` against a real API server, and `charts/tests/check_pki.py`; coverage gate 90 (`.testcoverage.yml`). CI only (repository rule 8).

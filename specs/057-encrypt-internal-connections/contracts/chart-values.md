@@ -10,7 +10,7 @@ No value is needed for a default install or upgrade (SC-004).
 | `pki.certificateLifetime` | `2160h` | Lifetime of part and per-server certificates. Minimum `1h`, used by the renewal tests |
 | `pki.renewBefore` | `720h` | Time left at which a certificate is renewed. Must be at most half the lifetime |
 | `pki.resources` | small | Resources of `gameplane-pki`, which exists only in a chart without an operator |
-| `serviceMonitors.tlsSecret`, in `gameplane-monitoring` (spec 058) | `gameplane-monitoring-tls` | The Secret the chart's `ServiceMonitor` objects present. Read-only name, documented for people who write their own |
+| `serviceMonitors.tlsSecret`, in `gameplane-monitoring` (spec 058) | `gameplane-pki-monitoring` | The Secret the chart's `ServiceMonitor` objects present. Read-only name, documented for people who write their own |
 
 There is no value that turns mTLS off, keeps a plain port, or skips a caller check (FR-003).
 
@@ -35,8 +35,8 @@ A Secret the user created themselves (supplied CA, supplied client certificate) 
 
 | Object | Content |
 |---|---|
-| ConfigMap `gameplane-pki-parts` | One entry per enabled control-plane part: role, Secret name, DNS names, whether it serves, calls, or both |
-| Role and RoleBinding `gameplane-pki` | For the issuer: read `gameplane-ca`; create Secrets; update and delete only the Secret names in the part list; write `gameplane-pki-status` and `gameplane-ca-bundle` |
+| ConfigMaps with the label `gameplane.local/pki-parts: "true"` | `gameplane-pki-parts` from the main chart and `gameplane-pki-parts-<add-on>` from each add-on chart with a part (spec 058). Key `parts.json`: one entry per part with role, provider of a DNS manager, DNS names, and whether it serves, calls, or both. While a list is missing or broken, no certificate is removed |
+| Role and RoleBinding `gameplane-pki` | For the issuer: read `gameplane-ca`; create Secrets; read, update and delete only the fixed Secret names the issuer can derive; list ConfigMaps; write `gameplane-pki-status` and `gameplane-ca-bundle` |
 | Deployment `gameplane-pki` | Only when the chart installs no operator |
 | Job `gameplane-pki-preflight` | Closing release only; `pre-upgrade` hook and Argo CD `PreSync` |
 
@@ -46,4 +46,5 @@ A Secret the user created themselves (supplied CA, supplied client certificate) 
 |---|---|
 | Render without cluster access | Same output every time: no certificate or key is in any template |
 | `pki.caSecretRef.name` names a Secret that is missing or lacks a key | The issuer reports it in its status and logs and issues nothing; Pods wait. A render against a live cluster fails with the Secret's name |
+| A lifetime that is not a whole number of hours, minutes or seconds | Render fails |
 | `pki.renewBefore` larger than half of `pki.certificateLifetime` | Render fails |

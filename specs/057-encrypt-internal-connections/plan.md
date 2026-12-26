@@ -22,7 +22,7 @@ flowchart LR
     old[("old authorities<br/>agent CA, DNS CA")] -.->|transition release only,<br/>old connections only| servers
 ```
 
-The design comes from reading the code on master `1e142bf`. Nothing was run on a cluster yet; [research.md](research.md#r14-not-measured-yet) lists what must be measured first.
+The design comes from reading the code on master `1e142bf`. What was measured since is in [research.md](research.md#r14-measured-and-not-measured-yet).
 
 ## Technical Context
 
@@ -38,7 +38,7 @@ The design comes from reading the code on master `1e142bf`. Nothing was run on a
 
 **Project Type**: operator, API gateway, sidecars, Helm chart and documentation, across the main repository and five component repositories (sftp, audit-syslog-bridge, capture-sidecar, tunnel, dns), plus the website.
 
-**Performance Goals**: SC-005 to SC-008. None is measured yet ([R14](research.md#r14-not-measured-yet)).
+**Performance Goals**: SC-005 to SC-008. What is measured is in R14 ([R14](research.md#r14-measured-and-not-measured-yet)).
 
 **Constraints**: restricted Pod security; the packaged chart is close to Helm's size limit; no plain listener even for developers and tests (FR-003); the operator's server throughput must not drop (issuing gets cheaper, [R2](research.md#r2-what-a-certificate-says-about-its-holder)).
 
@@ -120,7 +120,7 @@ website/                                      # the "Component communication" pa
 
 Seven pull requests in the main repository, as one GitHub stack, with one pull request per component repository where a step needs it. Each step leaves master releasable.
 
-1. **Issuer.** `pki/`, the issuing loop in the operator, `gameplane-pki` for charts without an operator, the part list, status and expiry metrics. Nothing uses the new certificates yet. Measures the first three rows of [R14](research.md#r14-not-measured-yet).
+1. **Issuer.** `pki/`, the issuing loop in the operator, `gameplane-pki` for charts without an operator, the part list, status and expiry metrics. Nothing uses the new certificates yet. Measures the first three rows of [R14](research.md#r14-measured-and-not-measured-yet).
 2. **Existing mTLS links move.** Caller checks and the two-authority handling in agent, archive worker, gateway, capture-sidecar and dns; own certificates for API, operator, gateway and DNS hub; the operator moves servers. The first release that contains this step is the **transition release**.
 3. **New mTLS links.** API main port, web, SFTP endpoint, bridge, telemetry receiver, Docker Compose, health ports, the end-to-end helper. Component pull requests: sftp, audit-syslog-bridge.
 4. **Metrics.** mTLS on every metrics port, the monitoring certificate, `ServiceMonitor` and NetworkPolicy changes. Component pull request: tunnel.

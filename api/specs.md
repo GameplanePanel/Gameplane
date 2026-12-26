@@ -48,7 +48,8 @@ The API is a **UX layer only** — it reads and writes CRDs but does **not** con
 ```
 api/
 ├── cmd/
-│   ├── main.go           # entry point; subcommands: serve (default), bootstrap-admin, gateway, rotate-panel-key
+│   ├── main.go           # entry point; subcommands: serve (default), bootstrap-admin, gateway, pki, rotate-panel-key
+│   ├── pki.go            # pki serve / pki files: certificate issuer of an install without an operator (spec 057)
 │   ├── bootstrap.go      # bootstrap-admin implementation
 │   └── bootstrap_test.go
 ├── internal/
@@ -114,6 +115,10 @@ Subcommands (`gateway` is covered under "Optional private agent gateway" and `ro
 3. **`access-reset`** — move an existing SQLite or PostgreSQL installation to per-server access
    - Use `dry-run` to review the proposed changes. Fence writers and supply `--fence-file` and `--backup-file` to `activate`. Keep the independent audit record and the backup outside the installation.
    - Take a fresh `checkpoint` on the trusted, activated installation with writers fenced. Keep it with the matching backup. `verify-recovery --checkpoint-file` checks the restored policy, audit chain, durable credentials and revocations, including standalone management keys and registration credentials. Older incomplete checkpoints can carry the same version number. Follow the [upgrade and recovery procedure](../docs/upgrades/per-server-access.md) before relying on any backup.
+
+4. **`pki`** — issue the certificates of Gameplane's own parts where no operator does (spec 057, [`pki/specs.md`](../pki/specs.md))
+   - `pki serve --namespace` runs the issuer in Kubernetes, as the Deployment `gameplane-pki` of a chart without an operator. `--ca-secret` and `--ca-secret-namespace` name your own CA; `--certificate-lifetime` and `--renew-before` set the times; `--health-addr` answers `/healthz` only.
+   - `pki files --dir` writes the certificates of the Docker Compose panel into a folder and renews them; `--once` stops after one pass. It gives each folder to the container user that reads it (`--api-user`, `--web-user`), so it runs as root.
 
 ### REST surface (domain-level)
 

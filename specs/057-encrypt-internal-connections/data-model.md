@@ -9,9 +9,9 @@ No database table and no CRD changes. Everything is Kubernetes objects in the re
 | `gameplane-ca` | Secret | issuer (or the user, when supplied) | the install; kept on uninstall |
 | `gameplane-ca-bundle` | ConfigMap | issuer | the install |
 | `gameplane-<part>-tls` | Secret, one per control-plane part | issuer | while the part is enabled |
-| `gameplane-monitoring-tls` | Secret | issuer | while `serviceMonitors.enabled` |
+| `gameplane-pki-monitoring` | Secret | issuer | while `serviceMonitors.enabled` |
 | `<server>-agent-tls`, `<server>-tunnel-tls`, capture and worker Secrets | Secret | operator, owned by the GameServer or its Job | the server or the Job |
-| `gameplane-pki-parts` | ConfigMap | chart | the release |
+| `gameplane-pki-parts`, `gameplane-pki-parts-<add-on>` | ConfigMap | main chart, each add-on chart | the release that wrote it |
 | `gameplane-pki-status` | ConfigMap | issuer | the install |
 | `gameplane-agent-ca`, `gameplane-agent-client`, `gameplane-dns-ca`, old DNS Secrets | Secret | chart, unchanged | upgraded installs only, until the closing release |
 

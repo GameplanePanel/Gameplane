@@ -1710,6 +1710,11 @@ Secrets Gameplane reads or creates, by convention:
 - `<gameserver>-rcon` — per-game RCON password, created by operator
 - `gameplane-agent-ca` — CA bundle the API trusts
 - `gameplane-agent-client` — API's client cert/key
+- `gameplane-ca` — CA certificate and key for the certificates of Gameplane's
+  own parts (spec 057), created by the operator, or by `gameplane-pki` on an
+  install without one. Anyone who can read it can pose as any part
+- `gameplane-pki-<part>` — certificate and key of one part, renewed by the same
+  issuer. No connection uses them yet
 - `gameplane-oidc` — OIDC client secret (user-supplied)
 - `gameplane-backup-repo` — restic repo URL + password (user-supplied), plus
   S3/B2/Azure credentials under restic's variable names (`AWS_ACCESS_KEY_ID`,
