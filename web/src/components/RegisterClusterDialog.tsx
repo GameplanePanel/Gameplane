@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Label, Modal, ModalBackdrop, ModalContainer, ModalDialog, ModalHeader, ModalHeading, ModalBody, ModalFooter, TextArea } from "@heroui/react";
+import { Button, Input, Label, ModalBackdrop, ModalContainer, ModalDialog, ModalHeader, ModalHeading, ModalBody, ModalFooter, TextArea } from "@heroui/react";
 import { Clusters } from "@/lib/endpoints";
 import { APIError } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -23,8 +23,11 @@ export function RegisterClusterDialog({ open, onOpenChange }: { open: boolean; o
       await client.invalidateQueries({ queryKey: ["fleet"] });
     },
   });
-  return <Modal isOpen={open} onOpenChange={onOpenChange}>
-    <ModalBackdrop isDismissable={!register.isPending} isKeyboardDismissDisabled={register.isPending}>
+  return (
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!register.isPending} isKeyboardDismissDisabled={register.isPending}
+    >
       <ModalContainer><ModalDialog className="w-[480px] max-w-full">
         <ModalHeader><ModalHeading>{intl.formatMessage({ id: "web.components.register_cluster_dialog.register_cluster", defaultMessage: "Register cluster", description: "Register cluster dialog: title of the dialog for adding an existing workload cluster to the panel" })}</ModalHeading></ModalHeader>
         <ModalBody className="gap-4">
@@ -44,5 +47,5 @@ export function RegisterClusterDialog({ open, onOpenChange }: { open: boolean; o
         <ModalFooter><Button variant="outline" isDisabled={register.isPending} onPress={() => onOpenChange(false)}>{intl.formatMessage({ id: "web.components.register_cluster_dialog.cancel", defaultMessage: "Cancel", description: "Register cluster dialog: button that closes the dialog without registering the cluster; keep it short" })}</Button><Button isDisabled={register.isPending || !name.trim() || !kubeconfig.trim() || !namespaceValid} onPress={() => register.mutate()}>{intl.formatMessage({ id: "web.components.register_cluster_dialog.register", defaultMessage: "Register", description: "Register cluster dialog: button that submits the form and registers the cluster; keep it short" })}</Button></ModalFooter>
       </ModalDialog></ModalContainer>
     </ModalBackdrop>
-  </Modal>;
+  );
 }

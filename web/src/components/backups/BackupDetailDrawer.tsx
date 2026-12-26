@@ -90,13 +90,7 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, s
   const downloadable = !!backup && allowed("download") && isDownloadableBackup(backup);
   const deleteLabel = intl.formatMessage({ id: "web.components.backups.backup_detail_drawer.delete", defaultMessage: "Delete", description: "Backup detail drawer: delete button label" });
   return <>
-    <Drawer
-      isOpen={open}
-      onOpenChange={(o) => {
-        if (!o) onClose();
-      }}
-    >
-      <Drawer.Backdrop>
+    <Drawer.Backdrop isOpen={open} onOpenChange={(next) => { if (!next) onClose(); }}>
         <Drawer.Content placement="right" className="me-4">
           <Drawer.Dialog className="flex flex-col w-[440px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] p-0">
             <Drawer.Header className="shrink-0 border-b border-border p-5 flex flex-row items-center justify-between gap-3">
@@ -201,8 +195,7 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, s
             </Drawer.Footer>
           </Drawer.Dialog>
         </Drawer.Content>
-      </Drawer.Backdrop>
-    </Drawer>
+    </Drawer.Backdrop>
     {deleting && canRemove && <ConfirmDialog
       open
       destructive

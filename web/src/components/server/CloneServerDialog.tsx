@@ -4,7 +4,6 @@ import { suggestedCloneName, useClonePreview, sameCloneReview, type CloneReview 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -107,8 +106,10 @@ function CloneForm({
   const error = stale ? changed : clone.isError ? cloneErrorMessage(clone.error, newName, intl)
     : valid && (!bound || preview.isError || (preview.isFetchedAfterMount && !preview.data)) ? denied : undefined;
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!clone.isPending} isKeyboardDismissDisabled={clone.isPending}>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!clone.isPending} isKeyboardDismissDisabled={clone.isPending}
+    >
         <ModalContainer>
           <ModalDialog>
             <ModalHeader>
@@ -157,7 +158,6 @@ function CloneForm({
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

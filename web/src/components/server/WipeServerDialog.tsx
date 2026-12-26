@@ -2,7 +2,6 @@ import { useResourceClient, useResourceTarget, type ResourceTarget } from "@/lib
 import { useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertDialog,
   AlertDialogBackdrop,
   AlertDialogContainer,
   AlertDialogDialog,
@@ -69,11 +68,14 @@ export function WipeServerDialog({
   );
 
   return (
-    <AlertDialog isOpen={open} onOpenChange={(v) => {
-      if (!v) wipe.reset();
-      onOpenChange(v);
-    }}>
-      <AlertDialogBackdrop isDismissable={!wipe.isPending} isKeyboardDismissDisabled={wipe.isPending}>
+    <AlertDialogBackdrop
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (!next) wipe.reset();
+        onOpenChange(next);
+      }}
+      isDismissable={!wipe.isPending} isKeyboardDismissDisabled={wipe.isPending}
+    >
         <AlertDialogContainer>
           <AlertDialogDialog>
             <AlertDialogHeader>
@@ -120,7 +122,6 @@ export function WipeServerDialog({
             </AlertDialogFooter>
           </AlertDialogDialog>
         </AlertDialogContainer>
-      </AlertDialogBackdrop>
-    </AlertDialog>
+    </AlertDialogBackdrop>
   );
 }

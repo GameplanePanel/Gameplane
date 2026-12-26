@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -59,8 +58,7 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
   const subtitle = backup ? `${backup.metadata.name} · ${backup.spec?.serverRef?.name ?? ""}` : "";
 
   return (
-    <Modal isOpen={open} onOpenChange={(o) => !o && onClose()}>
-      <ModalBackdrop>
+    <ModalBackdrop isOpen={open} onOpenChange={(o) => !o && onClose()}>
         <ModalContainer>
           <ModalDialog className="w-[760px] max-w-[calc(100vw-2rem)]">
             <ModalHeader>
@@ -114,7 +112,6 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -80,8 +79,10 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy, disa
   }
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog>
           <ModalHeader>
@@ -207,7 +208,6 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy, disa
           </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

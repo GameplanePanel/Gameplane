@@ -6,7 +6,6 @@ import { useRef, useState } from "react";
 import {
   Button,
   Chip,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -81,8 +80,10 @@ function ImportForm({ onOpenChange, zone, busy, error, onSubmit }: Omit<ImportZo
   };
 
   return (
-    <Modal isOpen onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)]">
             <ModalHeader>
@@ -135,8 +136,7 @@ function ImportForm({ onOpenChange, zone, busy, error, onSubmit }: Omit<ImportZo
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }
 
@@ -149,8 +149,7 @@ function ImportResult({ zone, result, onOpenChange }: { zone: DNSZoneView; resul
     </div>
   );
   return (
-    <Modal isOpen onOpenChange={onOpenChange}>
-      <ModalBackdrop>
+    <ModalBackdrop isOpen onOpenChange={onOpenChange}>
         <ModalContainer>
           <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)]">
             <ModalHeader>
@@ -183,7 +182,6 @@ function ImportResult({ zone, result, onOpenChange }: { zone: DNSZoneView; resul
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }
