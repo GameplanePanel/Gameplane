@@ -343,12 +343,14 @@ When an upgrade adds this feature, users linked to an SSO account start as `sso`
 
 ### Return to SSO Control
 
-An admin with permission to change user roles can return a hand-set SSO user to SSO control:
+Anyone authorized to assign roles for an SSO-linked account can return it to SSO control. This includes their own account if they can manage its current role.
 
 1. Open **Users & RBAC** and find the user. Users linked to SSO show their role source.
 2. Choose **Return to SSO control**.
 3. The user keeps their current role and shows **From SSO (applies at next sign-in)**.
-4. At the user's next sign-in, the rule result sets their role.
+4. At the next successful SSO sign-in, Gameplane applies the mapped role.
+
+Returning control to SSO leaves the current role and active sessions in place. Once control returns to SSO, the next successful SSO sign-in can reverse a manual demotion. To lower the role permanently, first check the other matching rules and the fallback role. Then change the user's group membership at the identity provider or adjust the applicable role mapping.
 
 Setting a role by hand and returning a user to SSO control are both written to the audit log. Local (password) users do not show a role source and cannot be returned to SSO control.
 
