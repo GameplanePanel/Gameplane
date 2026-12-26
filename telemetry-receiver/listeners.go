@@ -30,7 +30,7 @@ func (l listener) serve() error {
 	if l.TLSConfig != nil {
 		run = func() error { return l.ListenAndServeTLS("", "") }
 	}
-	return fmt.Errorf("listen on %s (%s): %w", l.Addr, l.name, run())
+	return fmt.Errorf("%s listen on %s: %w", l.name, l.Addr, run())
 }
 
 // listeners returns what the receiver serves. A provider's receiver, without
