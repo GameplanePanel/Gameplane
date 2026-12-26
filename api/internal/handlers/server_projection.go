@@ -36,14 +36,14 @@ func currentServerDetail(ctx context.Context, prior access.Binding, cluster, nam
 	return live, ok && prior.Snapshot.SameAuthority(live.Snapshot)
 }
 
-// Call read.finish after the last namespace's rows are collected.
-func projectServerRows(ctx context.Context, list *unstructured.UnstructuredList, read *collectionRead) {
-	items := make([]unstructured.Unstructured, 0, len(list.Items))
+// Call currentCollections after the last namespace's rows are collected.
+func projectServerRows(ctx context.Context, list *unstructured.UnstructuredList, read *collectionRead, refs []access.InventoryRef) {
+	items := make([]unstructured.Unstructured, 0, len(refs))
 	if read != nil {
-		views := read.rt.InventoryViews(ctx, read.pin, read.id, list.Items, !incompleteInventory(list, len(list.Items), 0))
-		for i := range list.Items {
+		views := read.rt.InventoryViews(ctx, read.pin, read.id, refs, !incompleteInventory(list, len(refs), 0))
+		for i := range refs {
 			b, ok := views[i]
-			if ok && read.record(&list.Items[i], b.Snapshot) {
+			if ok && read.record(b.Server.Object, b.Snapshot) {
 				items = append(items, *projectCurrentServer(ctx, b))
 			}
 		}

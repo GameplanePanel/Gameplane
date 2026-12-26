@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -79,7 +80,7 @@ func TestInventoryRefreshUsesLatestMatchingUIDAndIsolatesPinnedTemplates(t *test
 	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, current, nil
 	})
-	views := rt.InventoryViews(ctx, read.pin, read.id, list.Items, true)
+	views := rt.InventoryViews(ctx, read.pin, read.id, access.ListedServers(list.Items), true)
 	if len(views) != 2 || views[0].Server.Object == nil || views[0].Server.Object.GetResourceVersion() != "38" ||
 		views[1].Server.Object == nil || views[1].Server.Target.UID != "uid-pinned" {
 		t.Fatalf("wrong identities or stale version in %d rows", len(views))
@@ -119,7 +120,7 @@ func TestInventoryPartialPageAndConcurrentAddition(t *testing.T) {
 	})
 	for _, complete := range []bool{true, false} {
 		dyn.ClearActions()
-		views := rt.InventoryViews(ctx, read.pin, read.id, listed, complete)
+		views := rt.InventoryViews(ctx, read.pin, read.id, access.ListedServers(listed), complete)
 		if len(views) != 1 || views[0].Server.Target.UID != string(gs.GetUID()) {
 			t.Fatalf("complete=%v returned %d views, expected only arena", complete, len(views))
 		}
@@ -190,7 +191,7 @@ func TestInventoryReadsSignedProofOncePerPage(t *testing.T) {
 			}
 		}
 		typed.ClearActions()
-		views := rt.InventoryViews(ctx, read.pin, read.id, items, true)
+		views := rt.InventoryViews(ctx, read.pin, read.id, access.ListedServers(items), true)
 		if len(views) != len(items) {
 			t.Fatalf("servers:read saw %d of %d servers", len(views), len(items))
 		}

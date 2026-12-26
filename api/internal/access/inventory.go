@@ -38,16 +38,22 @@ var (
 	ErrInventoryLimit = errors.New("inventory verification limit reached")
 )
 
-// InventoryViews supports the single-list API. A caller with only a slice of
-// the collection cannot assume that a fresh LIST starts at the same place.
-func (rt Runtime) InventoryViews(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, items []unstructured.Unstructured, complete bool) map[int]Binding {
+// ListedServers lets callers discard the raw objects while they enumerate
+// other namespaces. Keep the order so the verified rows match their inputs.
+func ListedServers(items []unstructured.Unstructured) []InventoryRef {
 	refs := make([]InventoryRef, len(items))
 	for i := range items {
 		refs[i] = ListedServer(&items[i])
 	}
+	return refs
+}
+
+// InventoryViews supports the single-list API. A caller with only a slice of
+// the collection cannot assume that a fresh LIST starts at the same place.
+func (rt Runtime) InventoryViews(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, refs []InventoryRef, complete bool) map[int]Binding {
 	var scan inventoryScan
 	if complete {
-		scan.pageSize = len(items)
+		scan.pageSize = len(refs)
 	}
 	views, _ := rt.inventory(ctx, pin, id, refs, scan)
 	return views

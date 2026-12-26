@@ -227,12 +227,29 @@ func TestNamespaces_UnknownClusterRejected(t *testing.T) {
 	k := fakeKubeClient()
 	r := mountNamespacesRouter(t, k)
 
-	u := &auth.User{ID: 6, Perms: map[string]map[string]map[string]struct{}{
-		scope.DefaultCluster: {"*": namespacesPermSet("*")},
-	}}
-	rr := doNamespaces(t, r, u, "cluster=does-not-exist")
-	if rr.Code == http.StatusOK {
-		t.Fatalf("got 200, want an error for an unregistered cluster")
+	// A local wildcard cannot stand in for a primary administrator.
+	rr := doNamespaces(t, r, &auth.User{ID: 6, Role: "admin"}, "cluster=does-not-exist")
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("admin got %d, want 400 for an unregistered cluster", rr.Code)
+	}
+}
+
+func TestNamespaceDiscoveryConcealsUnknownRegistrationFromBrowser(t *testing.T) {
+	withAllowedNamespaces(t, []string{scope.DefaultNamespace})
+	reg := bindingTestRegistry()
+	r := liveClusterTestRouter(t, reg, nil)
+	MountNamespaces(r, reg)
+	for _, permissions := range [][]string{{"*"}, {"servers:read"}, nil} {
+		u := &auth.User{ID: 6, Perms: map[string]map[string]map[string]struct{}{
+			scope.DefaultCluster: {"*": namespacesPermSet(permissions...)},
+		}}
+		hidden := doNamespaces(t, r, u, "cluster=remote")
+		missing := doNamespaces(t, r, u, "cluster=does-not-exist")
+		got := decodeNamespaces(t, hidden)
+		if hidden.Code != http.StatusOK || missing.Code != hidden.Code || hidden.Body.String() != missing.Body.String() ||
+			got == nil || len(got) != 0 {
+			t.Fatalf("permissions %v: hidden %d %s, missing %d %s", permissions, hidden.Code, hidden.Body, missing.Code, missing.Body)
+		}
 	}
 }
 

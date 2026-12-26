@@ -225,6 +225,38 @@ func TestFleetResources_ExactReadPermissions(t *testing.T) {
 	}
 }
 
+func TestFleetScopeDeadlinePreservesVerifiedRows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const ns = scope.DefaultNamespace
+		withAllowedNamespaces(t, []string{ns})
+		home := fleetTestClient(fleetObject("GameServer", ns, "healthy", "local-uid"))
+		remote := fleetTestClient()
+		reg := clusterTestRegistry(home)
+		reg.Set("remote", remote)
+		admin := &auth.User{ID: 42, Role: "admin"}
+		router := fleetRouter(t, reg, admin)
+		var listed, delayed atomic.Bool
+		remote.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
+			listed.Store(true)
+			return false, nil, nil
+		})
+		remote.Typed.(*kubefake.Clientset).PrependReactor("get", "namespaces", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			if listed.Load() && a.(clienttesting.GetAction).GetName() == ns && delayed.CompareAndSwap(false, true) {
+				// The fake client returns a valid UID after the verification
+				// deadline. It must not consume the SQL budget or admit itself.
+				time.Sleep(fleetTimeout - time.Second/2)
+			}
+			return false, nil, nil
+		})
+		got := decodeFleet[fleetResource](t, router, admin, "/fleet/servers")
+		if !delayed.Load() || !got.Partial || len(got.Items) != 1 || got.Items[0].Target.UID != "local-uid" ||
+			len(got.Scopes) != 1 || got.Scopes[0].Cluster != "local" || len(got.Issues) != 1 ||
+			got.Issues[0].Code != "unavailable" || got.Issues[0].Cluster != "" || got.Issues[0].Namespace != "" {
+			t.Fatalf("timeout lost healthy data or named an unverified scope: %+v", got)
+		}
+	})
+}
+
 func TestFleetPartialFailures_RetainHealthyDataWithoutLeakingErrors(t *testing.T) {
 	local := fleetObject("GameServer", scope.DefaultNamespace, "healthy", "local-uid")
 	home := fleetTestClient(local, newCluster("offline", nil, nil), newCluster("secret-cluster", nil, nil), newCluster("remote", nil, nil))

@@ -327,8 +327,9 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		ctx, cancel := context.WithTimeout(req.Context(), fleetTimeout)
+		window, cancel := newFleetWindow(req.Context())
 		defer cancel()
+		ctx := window.scan
 		clusters, discoveryIssues := h.candidates(ctx, f.cluster)
 		out := fleetResult[fleetResource]{Items: make([]fleetResource, 0), Issues: discoveryIssues, Partial: len(discoveryIssues) > 0}
 		namespaces := append([]string(nil), scope.AllowedNamespaces...)
@@ -359,7 +360,14 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		fleetParallel(len(scopes), func(i int) {
 			results[i] = h.readScope(ctx, u, kind, scopes[i], &scanBudget)
 		})
-		fleetParallel(len(scopes), func(i int) { results[i].refresh(ctx, kind) })
+		reads := make([]*collectionRead, len(results))
+		for i := range results {
+			reads[i] = results[i].read
+		}
+		actors := out.currentFleetCollections(window, reads)
+		for i := range results {
+			results[i].refresh(actors[results[i].read], kind)
+		}
 		for i, result := range results {
 			if result.verified {
 				out.Scopes = append(out.Scopes, fleetScopeView{Cluster: scopes[i].cluster.id, Namespace: scopes[i].namespace})
@@ -594,8 +602,9 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("inventory has no namespace filter"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), fleetTimeout)
+	window, cancel := newFleetWindow(req.Context())
 	defer cancel()
+	ctx := window.scan
 	clusters, issues := h.candidates(ctx, f.cluster)
 	rt := serverpolicy.RuntimeFrom(ctx)
 	allowed := make([]fleetCluster, 0)
@@ -647,11 +656,16 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		}
 		results[i].item = map[string]any{"cluster": c.id, "name": c.name, "view": projected.View, "stats": projected.Stats}
 	})
-	fleetParallel(len(results), func(i int) {
+	reads := make([]*collectionRead, len(results))
+	for i := range results {
+		reads[i] = results[i].read
+	}
+	actors := out.currentFleetCollections(window, reads)
+	for i := range results {
 		cl := allowed[i].id
-		live, ok := results[i].read.current(ctx)
-		results[i].verified = ok && live.InventoryOn(cl) == u.InventoryOn(cl)
-	})
+		live := actors[results[i].read]
+		results[i].verified = live != nil && live.InventoryOn(cl) == u.InventoryOn(cl)
+	}
 	for i, r := range results {
 		if !r.verified {
 			continue
@@ -820,8 +834,9 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	out := fleetResult[fleetPlacement]{Items: make([]fleetPlacement, 0), Issues: make([]fleetIssue, 0)}
-	ctx, cancel := context.WithTimeout(req.Context(), fleetTimeout)
+	window, cancel := newFleetWindow(req.Context())
 	defer cancel()
+	ctx := window.scan
 	clusters, issues := h.candidates(ctx, f.cluster)
 	out.Issues, out.Partial = issues, len(issues) > 0
 	type eligible struct {
@@ -829,6 +844,9 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 		namespaces []string
 	}
 	allowed := make([]eligible, 0)
+	// Each namespace needs its own identity and selection checks, even if
+	// multiple placements share the same cluster and template catalog.
+	remainingScopes := fleetMaxScopes
 	for _, c := range clusters {
 		namespaces := make([]string, 0)
 		for _, ns := range scope.AllowedNamespaces {
@@ -836,20 +854,26 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 				namespaces = append(namespaces, ns)
 			}
 		}
+		sort.Strings(namespaces)
+		namespaces = compactStrings(namespaces)
+		limited := len(namespaces) > remainingScopes
+		if limited {
+			namespaces = namespaces[:remainingScopes]
+		}
 		if len(namespaces) > 0 {
-			sort.Strings(namespaces)
-			allowed = append(allowed, eligible{c, compactStrings(namespaces)})
+			allowed = append(allowed, eligible{c, namespaces})
+			remainingScopes -= len(namespaces)
+		}
+		if limited {
+			out.Partial = true
+			out.Issues = append(out.Issues, *fleetSafeIssue("", "", "limit"))
+			break
 		}
 	}
-	if len(allowed) > fleetMaxScopes {
-		allowed = allowed[:fleetMaxScopes]
-		out.Partial = true
-		out.Issues = append(out.Issues, *fleetSafeIssue("", "", "limit"))
-	}
 	type templatesResult struct {
-		read      *collectionRead
-		templates []unstructured.Unstructured
-		code      string
+		selections []*placementSelection
+		templates  []unstructured.Unstructured
+		code       string
 	}
 	results := make([]templatesResult, len(allowed))
 	var budget atomic.Int64
@@ -860,15 +884,27 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 		if !c.matches(read) {
 			return
 		}
-		results[i].read = read
 		results[i].templates, results[i].code = h.readTemplates(ctx, read, &budget)
+		for _, ns := range allowed[i].namespaces {
+			if selection := beginPlacement(ctx, read, ns); selection != nil {
+				results[i].selections = append(results[i].selections, selection)
+			}
+		}
 	})
+	var reads []*collectionRead
+	for _, result := range results {
+		for _, selection := range result.selections {
+			reads = append(reads, selection.read)
+		}
+	}
+	actors := out.currentFleetCollections(window, reads)
 	remaining := fleetMaxItems
 	for i, placement := range allowed {
 		result := results[i]
-		for _, ns := range placement.namespaces {
-			item, err := allowedPlacement(ctx, result.read, ns, result.templates)
-			if err != nil || item.Cluster == "" {
+		for _, selection := range result.selections {
+			ns := selection.read.id.Namespace
+			item := selection.project(actors[selection.read], result.templates)
+			if item.Cluster == "" {
 				// An unverified scope cannot be named in an issue, either.
 				continue
 			}

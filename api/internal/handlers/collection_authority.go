@@ -12,6 +12,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -52,6 +53,8 @@ type collectionRead struct {
 	seen  map[string]access.Snapshot
 	stale map[string]bool
 	rows  map[string]string
+	// Optional selector or membership check. SQL only, in the final snapshot.
+	allow func(context.Context, scopeActor, db.Reader) bool
 }
 
 func beginCollection(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string) *collectionRead {
@@ -100,30 +103,105 @@ func (c *collectionRead) record(obj *unstructured.Unstructured, s access.Snapsho
 }
 
 func (c *collectionRead) current(ctx context.Context) (*auth.User, bool) {
+	actor := currentCollections(ctx, []*collectionRead{c})[c]
+	return actor, actor != nil
+}
+
+func (c *collectionRead) confirm(ctx context.Context) *collectionRead {
 	caller := auth.UserFromContext(ctx)
-	if c == nil || caller == nil || !c.pin.Current(c.rt.Registry, c.id.Cluster) {
-		return nil, false
-	}
-	actor, err := currentWorkloadRead(ctx, c.rt, c.k, c.id.Cluster, c.id.Namespace, workloadReadCheck{verify: func(target scope.WorkloadIdentity, q db.Reader) error {
-		if target != c.id {
-			return errScopeChanged
-		}
-		targets := make([]access.Target, 0, len(c.seen))
-		for _, prior := range c.seen {
-			targets = append(targets, prior.Target)
-		}
-		live, err := access.LoadInventoryIn(ctx, q, caller.ID, targets)
-		if err != nil {
-			return err
-		}
-		for _, s := range live {
-			if !c.seen[s.Target.UID].SameAuthority(s) {
-				c.stale[s.Target.UID] = true
-			}
-		}
+	if c == nil || caller == nil || caller.ID <= 0 || ctx.Err() != nil || !accessRuntimeReady(c.rt) ||
+		c.pin.Client() != c.k || !c.pin.Current(c.rt.Registry, c.id.Cluster) {
 		return nil
-	}})
-	return actor, err == nil && ctx.Err() == nil && c.pin.Current(c.rt.Registry, c.id.Cluster)
+	}
+	live, err := c.rt.Registry.ResolveWorkloadScope(ctx, c.id.Cluster, c.id.Namespace)
+	if err != nil || live != c.id || !c.id.Verified() {
+		return nil
+	}
+	return c
+}
+
+func currentCollections(ctx context.Context, reads []*collectionRead) map[*collectionRead]*auth.User {
+	confirmed := make([]*collectionRead, len(reads))
+	for i, read := range reads {
+		confirmed[i] = read.confirm(ctx)
+	}
+	return confirmedPolicies(ctx, confirmed)
+}
+
+// Finish all external lookups before opening one read-only snapshot. A slow
+// namespace lookup can outlive a credential or a grant in an earlier scope.
+// Keeping these lookups out of the transaction also lets the standalone
+// registry use the same SQLite connection.
+func confirmedPolicies(ctx context.Context, confirmed []*collectionRead) map[*collectionRead]*auth.User {
+	caller := auth.UserFromContext(ctx)
+	if caller == nil || caller.ID <= 0 || ctx.Err() != nil {
+		return nil
+	}
+	verified := map[scope.WorkloadIdentity]bool{}
+	var rt *access.Runtime
+	for _, c := range confirmed {
+		if c == nil {
+			continue
+		}
+		if rt != nil && c.rt != rt {
+			return nil
+		}
+		rt = c.rt
+		for id := range workloadIdentities(c.id) {
+			verified[id] = true
+		}
+	}
+	if rt == nil {
+		return nil
+	}
+	tx, err := beginWorkloadRead(ctx, rt.Store)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = tx.Rollback() }()
+	actor, err := currentScopeActor(ctx, tx, caller.ID, verified)
+	if err != nil {
+		return nil
+	}
+	users := make(map[*collectionRead]*auth.User, len(confirmed))
+	for _, c := range confirmed {
+		if c == nil {
+			continue
+		}
+		if c.allow != nil && !c.allow(ctx, actor, tx) {
+			continue
+		}
+		if err := c.recheckPolicy(ctx, tx, caller.ID); err != nil {
+			return nil
+		}
+		users[c] = actor.projectWorkload(ctx, c.id, false)
+	}
+	if tx.Commit() != nil || ctx.Err() != nil {
+		return nil
+	}
+	for c := range users {
+		if !c.pin.Current(rt.Registry, c.id.Cluster) {
+			delete(users, c)
+		}
+	}
+	return users
+}
+
+func (c *collectionRead) recheckPolicy(ctx context.Context, q db.Reader, callerID int64) error {
+	targets := make([]access.Target, 0, len(c.seen))
+	for _, prior := range c.seen {
+		targets = append(targets, prior.Target)
+	}
+	live, err := access.LoadInventoryIn(ctx, q, callerID, targets)
+	if err != nil {
+		return err
+	}
+	for _, s := range live {
+		if !c.seen[s.Target.UID].SameAuthority(s) {
+			c.stale[s.Target.UID] = true
+		}
+	}
+	return nil
 }
 
 func (c *collectionRead) visible(uid string) bool {
@@ -131,13 +209,111 @@ func (c *collectionRead) visible(uid string) bool {
 	return parent != "" && !c.stale[parent]
 }
 
-func (c *collectionRead) finish(ctx context.Context, list *unstructured.UnstructuredList) {
-	// Kubernetes pagination metadata counts entries from the broader collection.
-	list.SetRemainingItemCount(nil)
-	list.SetContinue("")
-	if _, ok := c.current(ctx); !ok {
-		list.Items = []unstructured.Unstructured{}
+// A selected list can contain only individually visible servers or children.
+// Unless the caller can discover the collection, missing and hidden scopes
+// must have the same response, including the absence of Kubernetes metadata.
+func selectedCollection(w http.ResponseWriter, req *http.Request, reg *kube.Registry, route string, personal bool) {
+	ctx := req.Context()
+	caller, rt := auth.UserFromContext(ctx), access.RuntimeFrom(ctx)
+	ns, ok := resolveNS(w, req)
+	if !ok {
 		return
 	}
-	list.Items = slices.DeleteFunc(list.Items, func(obj unstructured.Unstructured) bool { return !c.visible(string(obj.GetUID())) })
+	cl := scope.RequestedCluster(req)
+	if !dnsLabelRE.MatchString(cl) {
+		httperr.Write(w, req, scope.ErrForbiddenCluster)
+		return
+	}
+	kinds := map[string]string{"servers": "GameServerList", "backups": "BackupList", "schedules": "BackupScheduleList", "restores": "RestoreList"}
+	out := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{}}
+	out.SetAPIVersion(gameServerAPIVersion)
+	out.SetKind(kinds[route])
+	k, found := reg.Get(cl)
+	if !found || !workloadClientReady(k) {
+		if !caller.CanDiscoverCluster(cl) {
+			writeJSON(w, out)
+		} else if !found {
+			httperr.Write(w, req, scope.ErrForbiddenCluster)
+		} else {
+			accountDenied(w, req)
+		}
+		return
+	}
+	namespaces := []string{ns}
+	if personal && !req.URL.Query().Has("namespace") {
+		namespaces = scope.AllowedNamespaces
+	}
+	type pending struct {
+		read *collectionRead
+		list *unstructured.UnstructuredList
+		refs []access.InventoryRef
+	}
+	scopes := make([]pending, 0, len(namespaces))
+	seen := make(map[string]bool, len(namespaces))
+	for _, namespace := range namespaces {
+		if seen[namespace] {
+			continue
+		}
+		seen[namespace] = true
+		read := beginCollection(ctx, rt, k, cl, namespace)
+		if read == nil {
+			continue
+		}
+		list, err := k.Dynamic.Resource(kube.GVRs[route]).Namespace(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			if live, current := read.current(ctx); current && fleetCollectionVisible(live, route, cl, namespace) {
+				httperr.Write(w, req, err)
+				return
+			}
+			continue
+		}
+		if list == nil {
+			continue
+		}
+		rows := pending{read: read, list: list}
+		if route == "servers" {
+			rows.refs = access.ListedServers(list.Items)
+			list.Items = nil
+		}
+		scopes = append(scopes, rows)
+	}
+	// A server can change owners or be recreated during discovery in another
+	// namespace. Resolve only the listed identities, after all initial reads.
+	reads := make([]*collectionRead, len(scopes))
+	for i, rows := range scopes {
+		reads[i] = rows.read
+		if route == "servers" {
+			projectServerRows(ctx, rows.list, rows.read, rows.refs)
+		} else {
+			rows.read.projectRecovery(ctx, route, rows.list)
+		}
+	}
+	// Recheck the scope and SQL grants after the last projection. A cursor or
+	// count would reveal rows outside the caller's view, even on an empty page.
+	actors := currentCollections(ctx, reads)
+	for _, rows := range scopes {
+		live := actors[rows.read]
+		if live == nil {
+			continue
+		}
+		rows.list.Items = slices.DeleteFunc(rows.list.Items, func(obj unstructured.Unstructured) bool {
+			return !rows.read.visible(string(obj.GetUID()))
+		})
+		if !personal && fleetCollectionVisible(live, route, cl, ns) {
+			out.SetResourceVersion(rows.list.GetResourceVersion())
+		}
+		out.Items = append(out.Items, rows.list.Items...)
+	}
+	writeJSON(w, out)
+}
+
+func (c *collectionRead) projectRecovery(ctx context.Context, route string, list *unstructured.UnstructuredList) {
+	actor := auth.UserFromContext(ctx).ID
+	items := []unstructured.Unstructured{}
+	for i := range list.Items {
+		if obj, ok := projectListedRecovery(ctx, c.rt, c.k, actor, c.id.Cluster, c.id.Namespace, route, &list.Items[i], "/"+route, c); ok {
+			items = append(items, *obj)
+		}
+	}
+	list.Items = items
 }

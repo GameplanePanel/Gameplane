@@ -8,46 +8,59 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// A placement may submit only the templates and security fields selected in
-// its exact workload. Recheck after polling the catalog before exposing data.
-func allowedPlacement(ctx context.Context, read *collectionRead, ns string, templates []unstructured.Unstructured) (fleetPlacement, error) {
+// A read-only query may list the templates the caller could deploy. Keep
+// creation authority separate from the permissions projected for MCP.
+type placementSelection struct {
+	read        *collectionRead
+	ids, fields map[string]bool
+}
+
+func beginPlacement(ctx context.Context, cluster *collectionRead, ns string) *placementSelection {
 	rt := access.RuntimeFrom(ctx)
 	caller := auth.UserFromContext(ctx)
-	if read == nil || !accessRuntimeReady(rt) || rt != read.rt || caller == nil || !read.pin.Current(rt.Registry, read.id.Cluster) {
-		return fleetPlacement{}, errScopeChanged
+	if cluster == nil || !accessRuntimeReady(rt) || rt != cluster.rt || caller == nil || !cluster.pin.Current(rt.Registry, cluster.id.Cluster) {
+		return nil
 	}
-	cl := read.id.Cluster
-	var ids, fields map[string]bool
-	// Read deployment rights and their selected UIDs in one SQL snapshot.
-	// A namespace or client replacement must invalidate the entire result.
-	u, err := currentWorkloadRead(ctx, rt, read.k, cl, ns, workloadReadCheck{placement: true, verify: func(id scope.WorkloadIdentity, q db.Reader) error {
-		if read.id.RegistrationUID != id.RegistrationUID {
-			return errScopeChanged
+	cl := cluster.id.Cluster
+	read := beginCollection(ctx, rt, cluster.k, cl, ns)
+	if read == nil || read.id.RegistrationUID != cluster.id.RegistrationUID || !cluster.pin.Current(rt.Registry, cl) {
+		return nil
+	}
+	selected := &placementSelection{read: read}
+	read.allow = func(ctx context.Context, actor scopeActor, q db.Reader) bool {
+		eligible := func(key string) bool { return caller.Can(key, true, cl, ns) && actor.can(read.id, key) }
+		if !eligible("servers:create") && !eligible("servers:write") {
+			return false
 		}
 		var err error
-		if caller.Can("templates:use", true, cl, ns) {
-			ids, err = auth.SelectedFleetTargets(ctx, q, caller.ID, id, "templates:use")
+		if eligible("templates:use") {
+			selected.ids, err = auth.SelectedFleetTargets(ctx, q, caller.ID, read.id, "templates:use")
 			if err != nil {
-				return err
+				return false
 			}
 		}
-		if caller.Can("servers:security", true, cl, ns) {
-			fields, err = auth.SelectedFleetTargets(ctx, q, caller.ID, id, "servers:security")
+		if eligible("servers:security") {
+			selected.fields, err = auth.SelectedFleetTargets(ctx, q, caller.ID, read.id, "servers:security")
 		}
-		return err
-	}})
-	if err != nil || !read.pin.Current(rt.Registry, cl) {
-		return fleetPlacement{}, errScopeChanged
+		return err == nil
 	}
+	return selected
+}
+
+func (p *placementSelection) project(u *auth.User, templates []unstructured.Unstructured) fleetPlacement {
+	if u == nil {
+		return fleetPlacement{}
+	}
+	cl, ns := p.read.id.Cluster, p.read.id.Namespace
+	ids, fields := p.ids, p.fields
 	out := fleetPlacement{Cluster: cl, Namespace: ns, SecurityFields: []string{}, TemplatesLimited: !u.Can("templates:read", true, cl, "")}
 	if out.TemplatesLimited {
 		if !u.Can("templates:use", true, cl, ns) {
-			return fleetPlacement{}, nil
+			return fleetPlacement{}
 		}
 		for _, obj := range templates {
 			if obj.GetUID() != "" && ids[string(obj.GetUID())] {
@@ -58,7 +71,7 @@ func allowedPlacement(ctx context.Context, read *collectionRead, ns string, temp
 		out.Templates = templates
 	}
 	if !u.Can("servers:security", true, cl, ns) {
-		return out, nil
+		return out
 	}
 	if u.IsPrimaryAdmin() {
 		def, _ := rbac.LookupFleetPermission("servers:security")
@@ -73,7 +86,7 @@ func allowedPlacement(ctx context.Context, read *collectionRead, ns string, temp
 		}
 	}
 	slices.Sort(out.SecurityFields)
-	return out, nil
+	return out
 }
 
 // Only the panel computes these hints. Neither a template author nor a

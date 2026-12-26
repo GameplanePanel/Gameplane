@@ -3,11 +3,47 @@ package handlers
 import (
 	"context"
 	"slices"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 )
+
+// All phases share the request deadline. Leave room for scope confirmation
+// and the final SQL snapshot, so one slow registration cannot consume the
+// entire budget and invalidate successful reads from every other site.
+type fleetWindow struct {
+	scan, verify, policy context.Context
+}
+
+func newFleetWindow(parent context.Context) (fleetWindow, context.CancelFunc) {
+	policy, stop := context.WithTimeout(parent, fleetTimeout)
+	deadline, _ := policy.Deadline()
+	reserve := min(time.Second, max(time.Duration(0), time.Until(deadline)/8))
+	scan, stopScan := context.WithDeadline(policy, deadline.Add(-2*reserve))
+	verify, stopVerify := context.WithDeadline(policy, deadline.Add(-reserve))
+	return fleetWindow{scan, verify, policy}, func() {
+		stopScan()
+		stopVerify()
+		stop()
+	}
+}
+
+func (out *fleetResult[T]) currentFleetCollections(window fleetWindow, reads []*collectionRead) map[*collectionRead]*auth.User {
+	incomplete := window.scan.Err() != nil
+	confirmed := make([]*collectionRead, len(reads))
+	fleetParallel(len(reads), func(i int) {
+		confirmed[i] = reads[i].confirm(window.verify)
+	})
+	incomplete = incomplete || window.verify.Err() != nil
+	actors := confirmedPolicies(window.policy, confirmed)
+	if incomplete || window.policy.Err() != nil {
+		out.Partial = true
+		out.Issues = append(out.Issues, *fleetSafeIssue("", "", "unavailable"))
+	}
+	return actors
+}
 
 // A guessed registration or namespace must not be distinguishable through
 // the partial bit or a named issue when no reportable scope was verified.
@@ -25,9 +61,8 @@ func fleetCollectionVisible(u *auth.User, kind, cl, ns string) bool {
 		(kind == "servers" || u.Can("servers:read", true, cl, ns) || u.Can("servers:inventory", true, cl, ns))
 }
 
-func (r *fleetScopeResult) refresh(ctx context.Context, kind string) {
-	actor, ok := r.read.current(ctx)
-	if !ok {
+func (r *fleetScopeResult) refresh(actor *auth.User, kind string) {
+	if actor == nil {
 		*r = fleetScopeResult{}
 		return
 	}
