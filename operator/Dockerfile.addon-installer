@@ -25,18 +25,23 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath \
 
 # Helm is built from source instead of using the upstream binary, so it has
 # the standard library of the Go image above and not of Helm's release day
-# (the image scan rejects fixed HIGH findings). The Go checksum database
-# verifies the download. Keep the version in step with
+# (the image scan rejects fixed HIGH findings). golang.org/x/net is raised for
+# the same reason: Helm 4.3.1 to 4.3.3 pin a version with known holes. Drop
+# X_NET_VERSION once Helm asks for v0.64.0 or later. The Go checksum database
+# verifies the downloads. Keep the version in step with
 # .devcontainer/versions.toml.
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS helm
-ENV HELM_VERSION=v4.3.1 CGO_ENABLED=0 GOFLAGS=-trimpath
-RUN go install -ldflags="-s -w -X helm.sh/helm/v4/internal/version.version=${HELM_VERSION}" "helm.sh/helm/v4/cmd/helm@${HELM_VERSION}"
+ENV HELM_VERSION=v4.3.1 X_NET_VERSION=v0.65.0 CGO_ENABLED=0 GOFLAGS=-trimpath
+RUN go mod download "helm.sh/helm/v4@${HELM_VERSION}" \
+    && cp -r "/go/pkg/mod/helm.sh/helm/v4@${HELM_VERSION}" /helm-src \
+    && chmod -R u+w /helm-src
+WORKDIR /helm-src
+RUN go get "golang.org/x/net@${X_NET_VERSION}" \
+    && go build -ldflags="-s -w -X helm.sh/helm/v4/internal/version.version=${HELM_VERSION}" -o /go/bin/helm ./cmd/helm
 ARG TARGETARCH
-# The binary for the image; the first one runs on the build host below. `go
-# install` puts a foreign one in a folder of its own.
-RUN GOOS=linux GOARCH=${TARGETARCH} go install -ldflags="-s -w -X helm.sh/helm/v4/internal/version.version=${HELM_VERSION}" "helm.sh/helm/v4/cmd/helm@${HELM_VERSION}" \
-    && mkdir -p /out \
-    && if [ -f "/go/bin/linux_${TARGETARCH}/helm" ]; then cp "/go/bin/linux_${TARGETARCH}/helm" /out/helm; else cp /go/bin/helm /out/helm; fi
+# The binary for the image; the one above runs on the build host below.
+RUN mkdir -p /out \
+    && GOOS=linux GOARCH=${TARGETARCH} go build -ldflags="-s -w -X helm.sh/helm/v4/internal/version.version=${HELM_VERSION}" -o /out/helm ./cmd/helm
 
 WORKDIR /src
 COPY charts/ ./charts/
