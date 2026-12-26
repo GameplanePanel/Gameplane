@@ -1655,6 +1655,33 @@ install (the add-on chart plus whatever gates `kubectl exec` access to the
 can read pods, events and logs in those namespaces. If that is wider than
 acceptable for a cluster, don't install the add-on there.
 
+## Installing add-ons from the panel (optional)
+
+With `addonInstaller.enabled` (off by default) the main admin can install and
+upgrade the official add-ons in the dashboard ([addons.md](addons.md)).
+
+- **The rights sit in a separate Pod.** `gameplane-addon-installer` can create
+  every object the add-on charts hold, cluster roles and Secrets in any
+  namespace included. Treat it as cluster admin. It listens on nothing, and
+  its NetworkPolicy, which stays when `networkPolicies.enabled` is false,
+  lets it reach only the Kubernetes API. With the setting off, neither the Pod
+  nor its account and roles exist.
+- **The API cannot use those rights.** It may write one ConfigMap with
+  requests and read one with results. A request names an add-on, an action
+  and answers to a fixed form. The installer checks it again, and takes the
+  chart from its own image, so a request cannot name another chart, version,
+  namespace or Helm value.
+- **What a stolen main admin session gains:** installing or upgrading an
+  official add-on at the panel's version, with a setting such as the
+  address audit events are sent to. Each request is written to the audit log
+  before it is handed over.
+- **Whoever can write ConfigMaps in the control-plane namespace** can ask the
+  installer too, within the same limits and without an audit row for the
+  request.
+
+Leave the setting off when nobody needs it, or when Argo CD or Flux manages the
+install.
+
 ## Secrets
 
 The operator's Secret authority is namespace-local. Its manager cache, including

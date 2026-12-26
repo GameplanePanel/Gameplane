@@ -450,6 +450,12 @@ remains independent in `X-Gameplane-Server-UID`.
   - Requires disable and read on the selected workload backend, or its historical capture-management grant
   - Both actions write a synchronous audit result before returning. A rejected retry records the access denial or final patch failure.
 
+### Add-ons and runs from the panel (spec 058)
+
+- `GET /admin/addons` lists the seven add-ons from their mounted presence records. With `addonInstaller.enabled` in the main chart it adds `install` (is the installer there, may the caller use it, version, namespace) and per add-on `manager`, `action` and `run`.
+- `POST /admin/addons/{name}/runs` (`action`, `settings`) exists only with that setting and only for the primary admin. It checks the short form (`addon/form.go`), writes the audit row, then the request into the ConfigMap `gameplane-addon-requests`. The API runs nothing itself and may touch only that ConfigMap and the installer's status. Codes: `specs/058-split-helm-chart/contracts/panel-install.md`.
+- The leading replica audits the result of each finished run once; `addon_run_results` (migration 043) holds the runs already recorded.
+
 ### SFTP access (spec 040)
 
 **Personal credentials** (`api/internal/handlers/sftp.go`, mounted on `/users`, session callers only; SFTP-session and MCP-token callers are refused):

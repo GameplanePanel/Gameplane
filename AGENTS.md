@@ -34,6 +34,7 @@ operator/            controller-runtime operator
   api/v1alpha1/      CRD types (edit here, then `make generate manifests`); zz_generated.deepcopy.go GENERATED
   internal/controller/  reconcilers + envtest suites
   cmd/main.go        entrypoint;  config/{crd,rbac}/ GENERATED
+  cmd/addon-installer/, internal/addoninstall/  runs Helm for add-on installs asked for in the panel (own image; spec 058)
 api/                 REST + WebSocket gateway (chi); cmd/main.go: `serve`, `gateway`, `bootstrap-admin`, `rotate-panel-key`
   internal/{audit,auth,controlplane,db,gateway,gatewayprotocol,handlers,httperr,httpmetrics,kube,kubeconfig,messages,notify,rbac,registry,scope,steam,telemetry,themes,workerconn,ws}/
 agent/               in-pod sidecar; internal/{a2s,actions,archive,auth,caps,console,files,heartbeat,httpjson,lifecycle,logs,metrics,mods,players,quiesce,rcon,recoverybuild,sshshim,status,target,usage}/

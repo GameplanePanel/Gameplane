@@ -1,6 +1,6 @@
 name: build e2e images
 description: >
-  Build the operator/api/agent/sentinel/capture-sidecar/telemetry-receiver/fakeoidc/mcp-server/sftp/audit-syslog-bridge/tunnel-frp/dns-hub/dns-manager
+  Build the operator/api/agent/sentinel/capture-sidecar/telemetry-receiver/fakeoidc/mcp-server/sftp/audit-syslog-bridge/tunnel-frp/dns-hub/dns-manager/addon-installer
   (+ gameprobe) images the kind e2e suites load into the cluster, tagged
   gameplane-test/<component>:e2e exactly like make e2e-images, via buildx bake
   — then `docker save` them all into a single tar uploaded as an artifact
@@ -39,7 +39,7 @@ runs:
         buildkitd-config-inline: |
           [registry."docker.io"]
             mirrors = ["mirror.gcr.io"]
-    - name: bake e2e images (operator/api/agent/sentinel/capture-sidecar/telemetry-receiver/fakeoidc/mcp-server/sftp/audit-syslog-bridge/tunnel-frp/dns-hub/dns-manager)
+    - name: bake e2e images (operator/api/agent/sentinel/capture-sidecar/telemetry-receiver/fakeoidc/mcp-server/sftp/audit-syslog-bridge/tunnel-frp/dns-hub/dns-manager/addon-installer)
       uses: docker/bake-action@d3418bd7d0e9324001bca92fa8ba175ea7e6dc9b # v7.3.0
       with:
         source: ${{ inputs.source }}
@@ -60,6 +60,7 @@ runs:
           e2e-tunnel-frp.cache-from=type=gha,scope=e2e-tunnel-frp-${{ inputs.arch }}
           e2e-dns-hub.cache-from=type=gha,scope=e2e-dns-hub-${{ inputs.arch }}
           e2e-dns-manager.cache-from=type=gha,scope=e2e-dns-manager-${{ inputs.arch }}
+          e2e-addon-installer.cache-from=type=gha,scope=e2e-addon-installer-${{ inputs.arch }}
           e2e-operator.cache-to=type=gha,mode=max,scope=e2e-operator-${{ inputs.arch }}
           e2e-api.cache-to=type=gha,mode=max,scope=e2e-api-${{ inputs.arch }}
           e2e-agent.cache-to=type=gha,mode=max,scope=e2e-agent-${{ inputs.arch }}
@@ -73,6 +74,7 @@ runs:
           e2e-tunnel-frp.cache-to=type=gha,mode=max,scope=e2e-tunnel-frp-${{ inputs.arch }}
           e2e-dns-hub.cache-to=type=gha,mode=max,scope=e2e-dns-hub-${{ inputs.arch }}
           e2e-dns-manager.cache-to=type=gha,mode=max,scope=e2e-dns-manager-${{ inputs.arch }}
+          e2e-addon-installer.cache-to=type=gha,mode=max,scope=e2e-addon-installer-${{ inputs.arch }}
     - name: bake gameprobe image
       uses: docker/bake-action@d3418bd7d0e9324001bca92fa8ba175ea7e6dc9b # v7.3.0
       with:
@@ -100,6 +102,7 @@ runs:
           gameplane-test/tunnel-frp:e2e \
           gameplane-test/dns-hub:e2e \
           gameplane-test/dns-manager:e2e \
+          gameplane-test/addon-installer:e2e \
           gameplane-test/gameprobe:e2e \
           -o "$RUNNER_TEMP/e2e-images.tar"
     - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0

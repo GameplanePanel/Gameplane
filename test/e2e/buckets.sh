@@ -678,7 +678,7 @@ EOF
 # addons owns its cluster: one test uninstalls and reinstalls an add-on
 # release (spec 058) that other buckets rely on, the others install
 # panel-only releases in their own namespaces and upgrade them across the split.
-# One admin login.
+# Two admin logins and one of a user without rights.
 bucket_addons() { cat <<'EOF'
 TestAddon_TelemetryReceiver_InstallRemove
 TestAddon_UpgradeSplit_TelemetryReceiver
@@ -687,6 +687,7 @@ TestAddon_UpgradeSplit_Monitoring
 TestAddon_Monitoring_InstallRemove
 TestAddon_UpgradeSplit_Everything
 TestAddon_VersionBehind
+TestAddon_PanelInstall
 TestEmbeddedChart_Applies
 EOF
 }
