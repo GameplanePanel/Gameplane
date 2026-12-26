@@ -179,6 +179,21 @@ jobs:
           cmd="$(python3 hack/gen-devcontainers.py --checks "$PROFILE")"
           echo "cmd=${cmd}" >> "$GITHUB_OUTPUT"
 
+      # The features download from public sites and do not retry. This first try
+      # may fail; the next step then builds again from the layers that worked.
+      # A build that is really broken fails there too, and the checks run once.
+      - name: Build profile (first try)
+        id: first-try
+        continue-on-error: true
+        uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
+        with:
+          push: never
+          configFile: ${{ matrix.config }}
+
+      - name: Say that the first try failed
+        if: steps.first-try.outcome == 'failure'
+        run: echo "::warning::The first dev container build failed; building again."
+
       - name: Build profile and run its checks
         uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
         with:
