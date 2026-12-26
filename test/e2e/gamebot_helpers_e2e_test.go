@@ -541,9 +541,9 @@ func approveFixtureCommand(t *testing.T, cli *APIClient, cluster, ns, gsName, te
 }
 
 // runControlActionRCON fires an RCON-transport action via the API and
-// asserts its effect through the RCON reply body itself — the same text a
-// real RCON client would get back — rather than tailing logs.
-func runControlActionRCON(t *testing.T, cli *APIClient, gsName, ns string, ctrl pathAControl) {
+// asserts its effect through the API's filtered RCON reply. Return the text
+// so a fixture can also verify that no unrelated details were disclosed.
+func runControlActionRCON(t *testing.T, cli *APIClient, gsName, ns string, ctrl pathAControl) string {
 	t.Helper()
 	if ctrl.ExpectRaw == "" {
 		t.Fatalf("pathAControl for %s: rcon mode requires ExpectRaw", gsName)
@@ -597,6 +597,7 @@ func runControlActionRCON(t *testing.T, cli *APIClient, gsName, ns string, ctrl 
 	if !strings.Contains(respBody.Raw, ctrl.ExpectRaw) {
 		t.Fatalf("action ran but its effect never appeared: RCON reply %q does not contain %q", respBody.Raw, ctrl.ExpectRaw)
 	}
+	return respBody.Raw
 }
 
 // runControlActionStdinPTY fires a stdin-transport action via the API and

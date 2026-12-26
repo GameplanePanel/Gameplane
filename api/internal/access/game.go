@@ -68,6 +68,9 @@ func (s Server) NamedCommand(id string) (effect string, supported bool) {
 	if transport == "stdin" && s.consoleMode() != "pty" || transport == "rcon" && (protocol == "" || protocol == "none") || transport != "rcon" && transport != "stdin" {
 		return "", false
 	}
+	if sa.IsVintageStoryPlayerCount(s.templateSpec, matched) {
+		return "players.count", true
+	}
 	cmd, _ := matched["command"].(string)
 	switch cmd {
 	case "mp_pause_match", "mp_unpause_match", `say "{{.Params.message}}"`, "say {{.Params.message}}", "save-all flush", "AdminBroadcast {{.Params.message}}":
@@ -133,7 +136,7 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 		}
 		if effect != "" {
 			op := r.Operation
-			if effect == "power.restart" {
+			if effect == "power.restart" || effect == "players.count" {
 				op = Projection(effect)
 			}
 			return []Request{{Action: effect, Operation: op}}, true

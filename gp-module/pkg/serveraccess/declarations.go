@@ -48,6 +48,22 @@ func TemplateRoleID(identity, localID string) string {
 	return "template-" + hex.EncodeToString(sum[:])
 }
 
+// IsVintageStoryPlayerCount matches the single RCON query whose reply can be
+// projected to anonymous counts. Review and dispatch must agree on its scope.
+func IsVintageStoryPlayerCount(spec, action map[string]any) bool {
+	rcon, _ := spec["rcon"].(map[string]any)
+	if spec["game"] != "vintage-story" || rcon["protocol"] != "source" ||
+		action["id"] != "server-stats" || action["command"] != "stats" || action["commands"] != nil {
+		return false
+	}
+	switch action["transport"] {
+	case nil, "", "rcon":
+		params, ok := action["params"].([]any)
+		return action["params"] == nil || ok && len(params) == 0
+	}
+	return false
+}
+
 // Loader map keys are IDs. Only the display label on a loader is cosmetic.
 // Preserve the source object, including its nested loader definitions.
 func contentImplementation(caps map[string]any) any {
@@ -99,6 +115,7 @@ func TemplateCandidate(identity string, spec map[string]any, image, dataRoot str
 			return c, err
 		}
 		meaning := map[string]any{"action": a.ID, "selector": p.Selector, "requires": a.Required, "check": a.Check, "viewField": a.ViewField}
+		var commandTransport any
 		if a.Check != "" || p.Selector != (Selector{}) {
 			meaning["game"] = spec["game"]
 			meaning["image"] = image
@@ -112,6 +129,13 @@ func TemplateCandidate(identity string, spec map[string]any, image, dataRoot str
 			switch {
 			case p.Action == "actions.run":
 				meaning["implementation"] = definitionEntry(caps["actions"], "id", p.Selector.ActionID)
+				cmd, _ := meaning["implementation"].(map[string]any)
+				commandTransport = cmd["transport"]
+				if IsVintageStoryPlayerCount(spec, cmd) {
+					commandTransport = "rcon"
+					a.Required = append(a.Required, "players.count")
+					meaning["requires"] = a.Required
+				}
 			case p.Action == "metrics.view":
 				status, _ := caps["status"].(map[string]any)
 				meaning["implementation"] = definitionEntry(status["metrics"], "id", p.Selector.Field)
@@ -159,7 +183,7 @@ func TemplateCandidate(identity string, spec map[string]any, image, dataRoot str
 		p.Meaning = map[string]any{"action": a.ID, "selector": p.Selector, "requires": a.Required, "check": a.Check, "viewField": a.ViewField}
 		if p.Action == "actions.run" {
 			cmd, _ := meaning["implementation"].(map[string]any)
-			p.Meaning["transport"] = cmd["transport"]
+			p.Meaning["transport"] = commandTransport
 			p.Meaning["danger"] = cmd["danger"]
 			p.Meaning["commandId"] = p.Selector.ActionID
 		}
