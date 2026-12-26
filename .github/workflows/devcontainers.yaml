@@ -190,9 +190,11 @@ jobs:
           push: never
           configFile: ${{ matrix.config }}
 
-      - name: Say that the first try failed
+      - name: Wait before the second try
         if: steps.first-try.outcome == 'failure'
-        run: echo "::warning::The first dev container build failed; building again."
+        run: |
+          echo "::warning::The first dev container build failed; building again."
+          sleep 30
 
       - name: Build profile and run its checks
         uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
