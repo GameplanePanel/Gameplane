@@ -38,6 +38,7 @@ type Server struct {
 	templateSpec     map[string]any
 	metrics          func() map[string]metricBinding
 	templateUID      string
+	moduleUID        string
 	image, dataRoot  string
 }
 
@@ -233,11 +234,24 @@ func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadI
 	}
 	if def.Reviewable && len(unverified) == 0 {
 		s.Candidate = def.Candidate
+		s.moduleUID = installedModuleUID(tmpl)
 	}
 	s.Target.Template, s.Target.Definitions, s.Target.TemplateRoles = def.Identity, def.Definitions, def.TemplateRoles
 	s.Target.Departures = markers
 	s.Target.Unverified = unverified
 	return s, len(unverified) == 0
+}
+
+// Only the single controlling Module of a live template identifies its installation.
+func installedModuleUID(tmpl *unstructured.Unstructured) string {
+	if tmpl == nil || tmpl.GetDeletionTimestamp() != nil || tmpl.GetUID() == "" || len(tmpl.GetOwnerReferences()) != 1 {
+		return ""
+	}
+	owner := metav1.GetControllerOf(tmpl)
+	if owner == nil || owner.APIVersion != "gameplane.local/v1alpha1" || owner.Kind != "Module" || owner.Name == "" || owner.UID == "" {
+		return ""
+	}
+	return string(owner.UID)
 }
 
 // TemplateSelection identifies the exact installation or effective server

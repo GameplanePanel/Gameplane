@@ -16,7 +16,9 @@ func (s Server) consoleMode() string {
 
 // SameCommand compares the implementation about to run with the authorized snapshot.
 func (s Server) SameCommand(tmpl *unstructured.Unstructured, id string) bool {
-	if tmpl == nil {
+	if tmpl == nil || tmpl.GetDeletionTimestamp() != nil ||
+		s.templateUID != "" && string(tmpl.GetUID()) != s.templateUID ||
+		s.moduleUID != "" && installedModuleUID(tmpl) != s.moduleUID {
 		return false
 	}
 	spec, ok, err := unstructured.NestedMap(tmpl.Object, "spec")
@@ -29,7 +31,7 @@ func (s Server) SameCommand(tmpl *unstructured.Unstructured, id string) bool {
 }
 
 // NamedCommand identifies the canonical effects of an exact supported command.
-// The command must separately match a current selected and approved definition.
+// Execution requires separate authorization for the current definition.
 func (s Server) NamedCommand(id string) (effect string, supported bool) {
 	actions, _, _ := unstructured.NestedSlice(s.templateSpec, "capabilities", "actions")
 	var matched map[string]any
@@ -104,14 +106,39 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 		}
 		if effect != "" {
 			op := r.Operation
-			if effect == "power.restart" || effect == "players.count" {
+			if !isModeration(effect) {
 				op = Projection(effect)
+				if effect == "console.send" && s.consoleMode() == "pty" {
+					op = sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"}
+				}
 			}
 			return []Request{{Action: effect, Operation: op}}, true
 		}
 		return nil, true
 	}
 	return nil, false
+}
+
+func (s Snapshot) commandAuthorized(server *Server, sel sa.Selector) bool {
+	if server != nil {
+		current := server.Request("actions.run", sa.Selector{ActionID: sel.ActionID}, Projection("actions.run"))
+		if sel.Definition == "" || current.Selector != sel {
+			return false
+		}
+	}
+	if s.reviewedCommand(sel) {
+		return true
+	}
+	// Primary administrators may use an installed Module's own commands on
+	// this exact server. Canonical effects, Blocks and credentials still apply.
+	if !s.PrimaryAdmin || server == nil || server.moduleUID == "" || server.templateUID == "" {
+		return false
+	}
+	got, want := server.Target, s.Target
+	return server.Candidate.Identity != "" && server.Candidate.Identity == want.Template &&
+		got.Cluster == want.Cluster && got.RegistrationUID == want.RegistrationUID &&
+		got.Namespace == want.Namespace && got.NamespaceUID == want.NamespaceUID &&
+		got.Name == want.Name && got.UID == want.UID && got.Template == want.Template
 }
 
 func (s Snapshot) reviewedCommand(sel sa.Selector) bool {

@@ -32,7 +32,7 @@ func (s Snapshot) MappedModeration(srv Server, id string) string {
 			continue
 		}
 		req := srv.Request("actions.run", sa.Selector{ActionID: name}, Projection("actions.run"))
-		if req.Selector.Definition == "" || !s.reviewedCommand(req.Selector) || len(s.blockSources(req)) > 0 {
+		if req.Selector.Definition == "" || !s.commandAuthorized(&srv, req.Selector) || len(s.blockSources(req)) > 0 {
 			continue
 		}
 		if chosen != "" {

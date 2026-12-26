@@ -77,6 +77,58 @@ func TestReviewedSlashCommandStillNeedsCanonicalPermissionAndCurrentDefinition(t
 	}
 }
 
+func TestModuleGameplayActionNeedsCurrentApprovalForDelegation(t *testing.T) {
+	f := inventoryPolicy(t)
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
+	action := map[string]any{"id": "start", "command": "mp_warmup_start"}
+	srv := Server{
+		Target: target("match"), templateUID: "t", moduleUID: "m", image: "image", dataRoot: "/data",
+		templateSpec: map[string]any{
+			"game": "cs2", "rcon": map[string]any{"protocol": "source"},
+			"capabilities": map[string]any{"actions": []any{action}},
+			"serverAccess": map[string]any{"permissions": []any{
+				map[string]any{"id": "warmup", "action": "actions.run", "selector": map[string]any{"actionId": "start"}},
+			}},
+		},
+	}
+	srv.Target.Template = "installation:local/t"
+	current, ok := validator.EffectiveAccess(srv.Target.Template, srv.templateSpec, srv.image, srv.dataRoot)
+	if !ok || len(current.Permissions) != 1 || current.Permissions[0].Meaning["classified"] != true {
+		t.Fatalf("could not propose the installed warmup action: %+v", current)
+	}
+	srv.Candidate = current
+	srv.Target.Definitions = map[string]string{"warmup": current.Permissions[0].Definition}
+	// A policy saved before this mapping was classified binds a different
+	// authority even when the command text itself has not changed.
+	old := current.Permissions[0]
+	old.Definition = "pre-classification"
+	previous := sa.Candidate{Identity: current.Identity, Permissions: []sa.PermissionDefinition{old}}
+	f.saveMapping(f.nextMapping(previous, 1))
+	f.direct(srv.Target, "", sa.Grant{Action: "server.view"}, sa.Grant{
+		Action: "actions.run", TemplatePermission: &sa.PermissionReference{Template: current.Identity, ID: old.ID, Definition: old.Definition},
+	})
+	request := srv.Request("actions.run", sa.Selector{ActionID: "start"}, Projection("actions.run"))
+	before := f.snap(srv.Target)
+	if d := before.Decide(request, srv.Gates(ctx)); d.Status == Permitted || len(before.Mismatches) != 1 {
+		t.Fatalf("old permission unexpectedly active: %+v", d)
+	}
+	f.saveMapping(f.nextMapping(current, 2))
+	live := f.snap(srv.Target)
+	if d := live.Decide(request, srv.Gates(ctx)); d.Status != Permitted || len(d.Grants) != 1 || d.Grants[0].Permission != old.ID {
+		t.Fatalf("reviewed grant with unchanged scope not active: %+v", d)
+	}
+	stale := request
+	stale.Selector.Definition = "previous-implementation"
+	if live.Decide(stale, srv.Gates(ctx)).Status == Permitted {
+		t.Error("accepted stale dispatch proof")
+	}
+	blocked := live
+	blocked.blocks = []block{{action: "actions.run", selectors: []sa.Selector{stale.Selector}}}
+	if blocked.Decide(request, srv.Gates(ctx)).Status == Permitted {
+		t.Error("reapproval lifted an action Block")
+	}
+}
+
 func TestNamedCommandRejectsDuplicatesAndUnavailableTransports(t *testing.T) {
 	action := map[string]any{"id": "message", "command": "say {{.Params.message}}"}
 	caps := map[string]any{"actions": []any{action}}

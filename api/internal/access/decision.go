@@ -157,7 +157,7 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 	}
 	visiting[req] = true
 	defer delete(visiting, req)
-	if req.Action == "actions.run" && !s.reviewedCommand(req.Selector) {
+	if req.Action == "actions.run" && !s.commandAuthorized(gates.server, req.Selector) {
 		d.Status = Unavailable
 		return d
 	}
