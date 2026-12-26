@@ -243,6 +243,9 @@ jobs:
             # turns it on. Master pushes always run it.
             kindsmoke:
               - 'deploy/kind/**'
+              - 'charts/gameplane/templates/ingress.yaml'
+              - 'test/e2e/ingress-https.sh'
+              - 'test/e2e/fixtures/ingress-backend.yaml'
             gamecoverage:
               - 'modules'
               - 'modules/**'
@@ -2987,9 +2990,9 @@ jobs:
   # was previously only caught by a developer running `make dev-up` (#521).
   #
   # Gated on `kindsmoke` (deploy/kind/** or a full-scope run), not the
-  # broad `e2e` gate: a Go/chart/test-tree change doesn't touch the pinned
-  # manifest or the cluster config this job exercises, so it stays out of
-  # every other PR's critical path.
+  # broad `e2e` gate: apart from the chart's Ingress, a Go/chart/test-tree change
+  # doesn't touch what this job exercises, so it stays out of every other PR's
+  # critical path.
   e2e-kind-ingress-smoke:
     name: ingress-nginx smoke (kind)
     needs: [changes]
@@ -3039,12 +3042,15 @@ jobs:
         run: |
           kubectl --context "$CTX" rollout status --namespace ingress-nginx \
             deployment/ingress-nginx-controller --timeout=180s
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: the chart's Ingress reaches the dashboard over HTTPS
+        run: test/e2e/ingress-https.sh "$CTX"
       - name: dump cluster state on failure (e2e-kind-ingress-smoke)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "ingress-nginx"
+          namespaces: "ingress-nginx,gameplane-system"
           include-operator-logs: "false"
           include-api-logs: "false"
       - name: delete kind cluster
