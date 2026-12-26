@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -63,15 +64,20 @@ type keptObject struct {
 
 // handedOver reads every object of the chart's hand-over list that exists, by
 // the add-on it goes to. The key names the object; it never holds its data.
-func handedOver(t *testing.T) map[string]map[string]keptObject {
+func (p *splitPanel) handedOver(t *testing.T) map[string]map[string]keptObject {
 	t.Helper()
+	controlPlane, err := p.env.Kubectl(t.Context(), "get", "configmap/gameplane-install", "--namespace", p.namespace,
+		"-o", "jsonpath={.data.controlPlaneNamespace}")
+	if err != nil {
+		t.Fatalf("read the install record: %v\n%s", err, controlPlane)
+	}
 	list, err := os.Open(filepath.Join("..", "..", "charts", "gameplane", "files", "handover.list"))
 	if err != nil {
 		t.Fatalf("open the hand-over list: %v", err)
 	}
 	defer func() { _ = list.Close() }()
 	names := strings.NewReplacer(
-		"$controlPlaneNamespace", kubectlField(t.Context(), t, "configmap/gameplane-install", "{.data.controlPlaneNamespace}"),
+		"$controlPlaneNamespace", strings.TrimSpace(controlPlane),
 		"$diagnosticsNamespace", "gameplane-diagnostics")
 	found := map[string]map[string]keptObject{}
 	lines := bufio.NewScanner(list)
@@ -81,7 +87,7 @@ func handedOver(t *testing.T) map[string]map[string]keptObject {
 			continue
 		}
 		object := strings.ToLower(fields[0]) + "/" + names.Replace(fields[1])
-		out, err := envInstance.Kubectl(t.Context(), "get", object, "--namespace", addonsNamespace, "--ignore-not-found", "-o", "json")
+		out, err := p.env.Kubectl(t.Context(), "get", object, "--namespace", p.namespace, "--ignore-not-found", "-o", "json")
 		if err != nil {
 			t.Fatalf("read %s: %v", object, err)
 		}
@@ -105,9 +111,9 @@ func handedOver(t *testing.T) map[string]map[string]keptObject {
 
 // requireHandedOver checks that every object of want is still the same object
 // with the same content. Failures name objects only: some are Secrets.
-func requireHandedOver(t *testing.T, when string, want map[string]map[string]keptObject) {
+func (p *splitPanel) requireHandedOver(t *testing.T, when string, want map[string]map[string]keptObject) {
 	t.Helper()
-	got := handedOver(t)
+	got := p.handedOver(t)
 	for release, objects := range want {
 		for name, before := range objects {
 			after, ok := got[release][name]
@@ -126,9 +132,9 @@ func requireHandedOver(t *testing.T, when string, want map[string]map[string]kep
 }
 
 // addonRecords names the add-ons that have a presence record, sorted.
-func addonRecords(t *testing.T) []string {
+func (p *splitPanel) addonRecords(t *testing.T) []string {
 	t.Helper()
-	list, err := envInstance.K8s.CoreV1().ConfigMaps(addonsNamespace).List(t.Context(), metav1.ListOptions{LabelSelector: "gameplane.local/addon"})
+	list, err := p.env.K8s.CoreV1().ConfigMaps(p.namespace).List(t.Context(), metav1.ListOptions{LabelSelector: "gameplane.local/addon"})
 	if err != nil {
 		t.Fatalf("list the presence records: %v", err)
 	}
@@ -142,18 +148,18 @@ func addonRecords(t *testing.T) []string {
 
 // requireAddons checks that exactly these add-ons are installed, each with its
 // presence record and with every Deployment it owns available.
-func requireAddons(t *testing.T, when string, want []addonCase) {
+func (p *splitPanel) requireAddons(t *testing.T, when string, want []addonCase) {
 	t.Helper()
 	var names []string
 	for _, a := range want {
 		names = append(names, a.name)
 	}
 	slices.Sort(names)
-	if got := addonRecords(t); !slices.Equal(got, names) {
+	if got := p.addonRecords(t); !slices.Equal(got, names) {
 		t.Fatalf("presence records %s = %v, want %v", when, got, names)
 	}
 	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
-		deployments, err := envInstance.K8s.AppsV1().Deployments(addonsNamespace).List(t.Context(), metav1.ListOptions{})
+		deployments, err := p.env.K8s.AppsV1().Deployments(p.namespace).List(t.Context(), metav1.ListOptions{})
 		if err != nil {
 			return false, err.Error()
 		}
@@ -174,18 +180,76 @@ func requireAddons(t *testing.T, when string, want []addonCase) {
 	})
 }
 
-func removeAddon(t *testing.T, a addonCase) {
+func (p *splitPanel) removeAddon(t *testing.T, a addonCase) {
 	t.Helper()
-	if out, err := addonHelm(t.Context(), "uninstall", a.release(), "--namespace", addonsNamespace, "--wait", "--timeout", "3m"); err != nil {
+	if out, err := p.helm("uninstall", a.release(), "--wait", "--timeout", "3m"); err != nil {
 		t.Fatalf("helm uninstall %s: %v\n%s", a.release(), err, out)
 	}
 }
 
-func installAddon(t *testing.T, a addonCase) {
+func (p *splitPanel) installAddon(t *testing.T, a addonCase) {
 	t.Helper()
-	args := append([]string{"install", a.release(), addonChartDir(a.release()), "--namespace", addonsNamespace, "--wait", "--timeout", "6m"}, a.args...)
-	if out, err := addonHelm(t.Context(), args...); err != nil {
+	args := append([]string{"install", a.release(), addonChartDir(a.release()), "--wait", "--timeout", "6m"}, a.args...)
+	if out, err := p.helm(args...); err != nil {
 		t.Fatalf("helm install %s: %v\n%s", a.release(), err, out)
+	}
+}
+
+// chartWith is a copy of the main chart that renders the objects of these
+// add-ons itself, as the main chart did before the split.
+func (p *splitPanel) chartWith(t *testing.T, addons []addonCase) string {
+	t.Helper()
+	var manifests []string
+	for _, a := range addons {
+		chart := addonChartDir(a.release())
+		if out, err := p.helm("dependency", "build", chart); err != nil {
+			t.Fatalf("helm dependency build %s: %v\n%s", chart, err, out)
+		}
+		out, err := p.helm(append([]string{"template", a.release(), chart, "--dry-run=server"}, a.args...)...)
+		if err != nil {
+			t.Fatalf("render the objects of %s: %v\n%s", a.release(), err, out)
+		}
+		_, manifest, ok := strings.Cut(out, "---\n")
+		if !ok {
+			t.Fatalf("the render of %s holds no object:\n%s", a.release(), out)
+		}
+		manifests = append(manifests, manifest)
+	}
+	// Alerts and dashboards hold {{ }} of their own, so the objects are included as a file.
+	legacy := p.legacyChart(`{{ .Files.Get "files/legacy-features.yaml" }}`)
+	if err := os.WriteFile(filepath.Join(legacy, "files", "legacy-features.yaml"), []byte(strings.Join(manifests, "\n---\n")), 0o600); err != nil {
+		t.Fatalf("write the legacy objects: %v", err)
+	}
+	return legacy
+}
+
+// giveBack runs the commands of the upgrade guide's "Going back" section that
+// give the kept objects to the main release again, as they stand there.
+func giveBack(t *testing.T) {
+	t.Helper()
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "upgrades", "split-charts.md"))
+	if err != nil {
+		t.Fatalf("read the upgrade guide: %v", err)
+	}
+	_, section, ok := strings.Cut(string(doc), "\n## Going back\n")
+	if !ok {
+		t.Fatal("the upgrade guide has no section Going back")
+	}
+	kubeconfig, ran := bundledDBKubeconfig(t), 0
+	for _, block := range regexp.MustCompile("(?s)```sh\n(.*?)```").FindAllStringSubmatch(section, -1) {
+		if !strings.Contains(block[1], "meta.helm.sh/release-name=gameplane ") {
+			continue
+		}
+		command := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", block[1])
+		command.Env = append(os.Environ(), "KUBECONFIG="+kubeconfig)
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("run the guide's commands: %v\n%s\n%s", err, block[1], out)
+		}
+		ran++
+	}
+	// The receiver, SFTP, the syslog bridge and DNS keep data in the namespace of the release.
+	if ran != 4 {
+		t.Fatalf("the guide has %d blocks that give objects back, want 4", ran)
 	}
 }
 
@@ -197,7 +261,10 @@ func installAddon(t *testing.T, a addonCase) {
 //   - the upgrade keeps every object of the hand-over list, and the seven
 //     add-ons take the same objects over;
 //   - the add-ons go in another order than they came, and each works alone
-//     (FR-010): the others keep running, and the kept data stays.
+//     (FR-010): the others keep running, and the kept data stays;
+//   - the way back of the upgrade guide (quickstart 7): its commands and an
+//     upgrade to the older chart bring every feature back with the same data,
+//     and the move works a second time from there.
 //
 // It is not parallel, so it runs before the bucket's other tests, which expect
 // the telemetry receiver alone: that is how it leaves the cluster. No login.
@@ -218,24 +285,16 @@ func TestAddon_UpgradeSplit_Everything(t *testing.T) {
 
 	// Start without add-ons: the kept volume belongs to the receiver's release,
 	// and the main release has to create its own.
-	removeAddon(t, addons[0])
+	p.removeAddon(t, addons[0])
 	if out, err := envInstance.Kubectl(ctx, "delete", "pvc/"+receiverVolume, "--namespace", addonsNamespace, "--wait=true", "--timeout=2m"); err != nil {
 		t.Fatalf("delete the receiver's volume: %v\n%s", err, out)
 	}
-	var manifests []string
-	for _, a := range addons {
-		manifests = append(manifests, renderAddon(t, a.release(), addonsNamespace, a.args...))
-	}
-	// Alerts and dashboards hold {{ }} of their own, so the objects are included as a file.
-	legacy := p.legacyChart(`{{ .Files.Get "files/legacy-features.yaml" }}`)
-	if err := os.WriteFile(filepath.Join(legacy, "files", "legacy-features.yaml"), []byte(strings.Join(manifests, "\n---\n")), 0o600); err != nil {
-		t.Fatalf("write the legacy objects: %v", err)
-	}
+	legacy := p.chartWith(t, addons)
 	if out, err := p.helm("upgrade", p.release, legacy, "--reuse-values", "--wait", "--timeout", "8m"); err != nil {
 		t.Fatalf("give the main release the objects of all features: %v\n%s", err, out)
 	}
-	requireAddons(t, "before the split", addons)
-	kept := handedOver(t)
+	p.requireAddons(t, "before the split", addons)
+	kept := p.handedOver(t)
 	for _, name := range []string{"telemetry-receiver", "dns", "sftp", "audit-syslog-bridge", "node-diagnostics"} {
 		if len(kept["gameplane-"+name]) == 0 {
 			t.Fatalf("the install has no data of %s to move", name)
@@ -267,7 +326,7 @@ func TestAddon_UpgradeSplit_Everything(t *testing.T) {
 	if got := p.revision(); got != revision {
 		t.Fatalf("release history = %s after the refusal, want %s", got, revision)
 	}
-	requireHandedOver(t, "after a refused upgrade", kept)
+	p.requireHandedOver(t, "after a refused upgrade", kept)
 
 	started := time.Now()
 	if out, err := p.helm("upgrade", p.release, p.chart, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
@@ -276,15 +335,15 @@ func TestAddon_UpgradeSplit_Everything(t *testing.T) {
 	if !p.handsOver() {
 		t.Fatal("the upgrade had no hand-over step")
 	}
-	requireAddons(t, "after the upgrade", nil)
-	requireHandedOver(t, "after the upgrade", kept)
+	p.requireAddons(t, "after the upgrade", nil)
+	p.requireHandedOver(t, "after the upgrade", kept)
 	for _, a := range addons {
-		installAddon(t, a)
+		p.installAddon(t, a)
 	}
 	t.Logf("moved all seven features in %s", time.Since(started).Round(time.Second))
-	requireAddons(t, "with every add-on installed", addons)
-	requireHandedOver(t, "after the add-on installs", kept)
-	for release, objects := range handedOver(t) {
+	p.requireAddons(t, "with every add-on installed", addons)
+	p.requireHandedOver(t, "after the add-on installs", kept)
+	for release, objects := range p.handedOver(t) {
 		for name, object := range objects {
 			if owner := object.Metadata.Annotations["meta.helm.sh/release-name"]; owner != release {
 				t.Fatalf("%s is owned by %q after the add-on installs, want %s", name, owner, release)
@@ -307,25 +366,37 @@ func TestAddon_UpgradeSplit_Everything(t *testing.T) {
 	left := slices.Clone(addons)
 	for _, name := range []string{"sftp", "telemetry-receiver", "node-diagnostics", "dns", "monitoring", "mcp-server", "audit-syslog-bridge"} {
 		i := slices.IndexFunc(left, func(a addonCase) bool { return a.name == name })
-		removeAddon(t, left[i])
+		p.removeAddon(t, left[i])
 		left = slices.Delete(left, i, i+1)
-		requireAddons(t, "without "+name, left)
+		p.requireAddons(t, "without "+name, left)
 	}
-	requireHandedOver(t, "after every uninstall", kept)
+	p.requireHandedOver(t, "after every uninstall", kept)
 
 	// Each one alone. The receiver and monitoring have their own tests.
 	for _, a := range addons {
 		if a.name == "telemetry-receiver" || a.name == "monitoring" {
 			continue
 		}
-		installAddon(t, a)
-		requireAddons(t, "with "+a.name+" alone", []addonCase{a})
-		removeAddon(t, a)
+		p.installAddon(t, a)
+		p.requireAddons(t, "with "+a.name+" alone", []addonCase{a})
+		p.removeAddon(t, a)
 	}
-	requireHandedOver(t, "after each add-on ran alone", kept)
-	requireAddons(t, "at the end", nil)
+	p.requireHandedOver(t, "after each add-on ran alone", kept)
+	p.requireAddons(t, "before the way back", nil)
 
-	installAddon(t, addons[0])
+	giveBack(t)
+	if out, err := p.helm("upgrade", p.release, legacy, "--reuse-values", "--wait", "--timeout", "8m"); err != nil {
+		t.Fatalf("go back to the chart before the split: %v\n%s", err, out)
+	}
+	p.requireAddons(t, "back on the chart before the split", addons)
+	p.requireHandedOver(t, "back on the chart before the split", kept)
+	if out, err := p.helm("upgrade", p.release, p.chart, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
+		t.Fatalf("upgrade across the split again: %v\n%s", err, out)
+	}
+	p.requireAddons(t, "at the end", nil)
+	p.requireHandedOver(t, "after the second move", kept)
+
+	p.installAddon(t, addons[0])
 	// The next test reads the panel's view at once, so let the API start with it.
 	for _, args := range [][]string{{"restart"}, {"status", "--timeout=5m"}} {
 		args = append([]string{"rollout", args[0], "deployment/gameplane-api", "--namespace", addonsNamespace}, args[1:]...)

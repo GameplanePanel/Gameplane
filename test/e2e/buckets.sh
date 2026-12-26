@@ -432,6 +432,7 @@ TestAPI_SSORoleRules
 TestMultiCluster_ClusterDispatchAndScopedRBAC
 TestMultiCluster_GatewayParity
 TestMultiCluster_TokenRemoteGrant
+TestMultiCluster_UpgradeSplit
 EOF
 }
 

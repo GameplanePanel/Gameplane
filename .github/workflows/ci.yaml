@@ -356,6 +356,7 @@ jobs:
               - 'docs/comparison-sources.md'
               - 'FEATURES.md'
               - 'hack/check-links.sh'
+              - 'hack/check-old-chart-settings.sh'
               - 'hack/check-doc-versions.sh'
               - 'hack/test-check-doc-versions.sh'
               - 'hack/testdata/check-doc-versions/**'
@@ -689,6 +690,8 @@ jobs:
         run: ./test/e2e/lint-gate-verify.sh verify
       - name: check documentation links
         run: make check-links
+      - name: check old chart settings
+        run: make check-old-chart-settings
       - name: check documentation versions
         run: make check-doc-versions
       - name: test documentation version checker
@@ -2145,8 +2148,8 @@ jobs:
             job_timeout: 90 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: addons
             parallel: 3
-            test_timeout: 50m # one add-on removed and installed again, the panel noticing within 2 minutes; a panel-only release upgraded across the split; all seven moved, removed and installed one by one (spec 058)
-            job_timeout: 80 # Boots a kind cluster, installs the chart and the add-on, runs the bucket's suite.
+            test_timeout: 60m # one add-on removed and installed again, the panel noticing within 2 minutes; a panel-only release upgraded across the split; all seven moved, removed, installed one by one and moved back (spec 058)
+            job_timeout: 90 # Boots a kind cluster, installs the chart and the add-on, runs the bucket's suite.
           - bucket: bundled-db
             parallel: 1 # the drills stop database copies and whole workers, one after another
             test_timeout: 100m # failover drills, a replaced certificate authority, backup and restore, two recoveries, a PostgreSQL major version move, a CloudNativePG upgrade and a standalone panel (spec 055)
@@ -2368,7 +2371,7 @@ jobs:
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-multicluster == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-multicluster')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    timeout-minutes: 60 # Same, across two clusters.
+    timeout-minutes: 70 # Same, across two clusters.
     permissions:
       contents: read
     strategy:
@@ -2415,7 +2418,7 @@ jobs:
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_CLUSTER_B="$CLUSTER_B" \
             GAMEPLANE_E2E_REQUIRE_GATEWAY=1 \
-            go test -tags=e2e -timeout 45m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -timeout 55m -v -run "$RUN_REGEX" ./...
       - name: dump cluster state on failure (multicluster A)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2433,7 +2436,7 @@ jobs:
     needs: [changes, build-images-arm64]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-multicluster == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-multicluster-arm64')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    timeout-minutes: 60 # Same, across two clusters.
+    timeout-minutes: 70 # Same, across two clusters.
     permissions:
       contents: read
     strategy:

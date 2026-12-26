@@ -125,6 +125,23 @@ runs alone because it changes node scheduling. Its GameServer and template names
 are unique per run; it uses the chart-owned game namespace so the operator's
 configured Secret scope and RBAC apply. Runtime results come from CI.
 
+### Add-on charts and the split (spec 058)
+
+The amd64 `addons` bucket installs add-on charts of the working tree beside its
+panel. `TestAddon_UpgradeSplit_Everything` is not parallel and runs first: the
+bucket's release renders the objects of all seven features itself, as before the
+split, is refused while the old settings are on, and is upgraded. The objects of
+`charts/gameplane/files/handover.list` must stay the same objects with the same
+content through that upgrade, the add-on installs, every uninstall and each
+add-on running alone. It then runs the commands of "Going back" in
+`docs/upgrades/split-charts.md` as they stand there, upgrades to the older chart
+and moves a second time. The other tests use panel-only releases in namespaces of
+their own. `TestMultiCluster_UpgradeSplit`, in the `multicluster` bucket, moves
+the central panel and then a remote cluster with DNS and SFTP and checks that
+one move leaves the other cluster alone. The Argo CD phase of the upgrade test
+gives the main Application the receiver's volume and an object that is not on
+the list, syncs with pruning on, and expects only the second one to go.
+
 ### DNS record managers (spec 046)
 
 The amd64 `dns` bucket owns its cluster. The first `TestDNS_*` test installs the
