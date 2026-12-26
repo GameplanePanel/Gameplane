@@ -239,7 +239,7 @@ for _ in range(20):
 		t.Fatalf("repeated direct scrape failed: %v %s", err, out)
 	}
 	// The network lets this Pod in; without the certificate the agent does not.
-	if out, err := envInstance.Kubectl(ctx, "exec", "-n", "monitoring", approvedProbe, "--", "python", "/monitoring/scrape.py", pod.Status.PodIP, "NO_CERTIFICATE"); err == nil || !strings.Contains(out, "CERTIFICATE_REQUIRED") {
+	if out, err := envInstance.Kubectl(ctx, "exec", "-n", "monitoring", approvedProbe, "--", "python", "/monitoring/scrape.py", pod.Status.PodIP, "NO_CERTIFICATE"); err == nil || !strings.Contains(out, "ALERT_BAD_CERTIFICATE") {
 		t.Fatalf("scrape without a certificate: %v %s, want it refused for that reason", err, out)
 	}
 	if after := readCount(); after-before > int(time.Since(scrapeStart)/(30*time.Second))+1 {
