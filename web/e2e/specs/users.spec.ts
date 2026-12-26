@@ -69,6 +69,30 @@ test.describe("users page", () => {
     expect(widths.overflow).toBeLessThanOrEqual(1);
   });
 
+  test("keeps personal SFTP dialogs and the one-time password controls within a phone viewport", async ({page}) => {
+    // The mock service worker handles requests before Playwright routing.
+    await page.addInitScript(() => localStorage.setItem("gameplane-e2e-dataset", "personal-sftp"));
+    await page.setViewportSize({width:320, height:844});
+    await page.goto("/settings/sftp");
+    for (const button of ["Change", "Add key"]) {
+      await page.getByRole("button",{name:button, exact:true}).click();
+      const editor = page.getByRole("dialog");
+      await expectPhoneDialog(editor);
+      await editor.getByRole("button",{name:"Cancel"}).click();
+      await expect(editor).toHaveCount(0);
+    }
+    await page.getByRole("button",{name:"Generate password"}).click();
+    const generate = page.getByRole("dialog",{name:"Generate SFTP password"});
+    await expectPhoneDialog(generate);
+    await generate.getByRole("button",{name:"Generate", exact:true}).click();
+    const reveal = page.getByRole("dialog",{name:"Your SFTP password"});
+    await expectPhoneDialog(reveal);
+    await expect(reveal.getByRole("button",{name:"Copy"})).toBeEnabled();
+    await reveal.getByRole("button",{name:"Done"}).click();
+    await expect(reveal).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"Regenerate"})).toBeVisible();
+  });
+
   test("invite dialog submits POST /users", async ({ page }) => {
     await page.goto("/users");
     await page.waitForLoadState("domcontentloaded");

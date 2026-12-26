@@ -639,9 +639,15 @@ export const addSftpKey = (name: string, publicKey: string) =>
 export const deleteSftpKey = (id: number) =>
   api<void>(`/users/me/sftp/keys/${encodeURIComponent(String(id))}`, { method: "DELETE" });
 
+export interface IssuedSftpPassword {
+  password: string;
+  length: number;
+  createdAt: string;
+}
+
 // POST /users/me/sftp/password — the only response that carries the password.
 export const generateSftpPassword = (length: SftpPasswordLength) =>
-  api<{ password: string; length: number }>("/users/me/sftp/password", {
+  api<IssuedSftpPassword>("/users/me/sftp/password", {
     method: "POST",
     body: { length },
   });

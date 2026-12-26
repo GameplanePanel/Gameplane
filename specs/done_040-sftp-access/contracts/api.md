@@ -66,7 +66,7 @@ Every file route uses the file-access check below. The daemon supplies exactly o
 | `PUT /users/me/sftp/login-name` | signed in | `{loginName}` sets the SFTP username, `""` returns to the default → `{loginName, customLoginName}`; 400 `server.sftp.login_name_invalid`, 409 `server.sftp.login_name_taken` |
 | `POST /users/me/sftp/keys` | signed in | add key `{name, publicKey}` |
 | `DELETE /users/me/sftp/keys/{id}` | signed in | remove key, revokes sessions using it |
-| `POST /users/me/sftp/password` | signed in | generate or regenerate `{length: 20..40}` → `{password}` shown once |
+| `POST /users/me/sftp/password` | signed in | generate or regenerate `{length: 20..40}` → `{password, length, createdAt}` shown once. The UTC timestamp matches the profile entry, including fractional seconds. |
 | `DELETE /users/me/sftp/password` | signed in | revoke |
 | `GET /users/{id}/sftp` | `userSftp:read` | Inspect key metadata and password status. Key bodies, passwords and hashes are omitted. |
 | `DELETE /users/{id}/sftp/keys/{keyId}` | `userSftp:read` and `userSftp:revokeKey` | Revoke a specific key and its sessions. |
