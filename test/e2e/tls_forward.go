@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -118,12 +120,12 @@ func (e *Env) partTLS(ctx context.Context, ns, part, certificate string) (*tls.C
 // tlsRelay lets a test use a plain local address: everything between this
 // process and the part is TLS. It stops accepting when done closes, so a test
 // sees a lost port-forward as a refused connection, as without the relay.
-func tlsRelay(ctx context.Context, forward int, config *tls.Config, done <-chan struct{}) (int, error) {
+func tlsRelay(ctx context.Context, address string, config *tls.Config, done <-chan struct{}) (int, error) {
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, fmt.Errorf("listen for the TLS relay: %w", err)
 	}
-	address, ok := listener.Addr().(*net.TCPAddr)
+	local, ok := listener.Addr().(*net.TCPAddr)
 	if !ok {
 		_ = listener.Close()
 		return 0, fmt.Errorf("unexpected listener addr type %T", listener.Addr())
@@ -138,16 +140,34 @@ func tlsRelay(ctx context.Context, forward int, config *tls.Config, done <-chan 
 			if err != nil {
 				return
 			}
-			go relayTLS(ctx, client, forward, config)
+			go relayTLS(ctx, client, address, config)
 		}
 	}()
-	return address.Port, nil
+	return local.Port, nil
 }
 
-func relayTLS(ctx context.Context, client net.Conn, forward int, config *tls.Config) {
+// apiNodeURL is a plain local address for the API's HTTPS port behind a
+// NodePort Service. Unlike a port-forward it outlives the API's Pods. It stays
+// open until the test and its cleanups are done.
+func (e *Env) apiNodeURL(t *testing.T, ns, node string, nodePort int32) *url.URL {
+	t.Helper()
+	config, err := e.partTLS(t.Context(), ns, "gameplane-api", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	port, err := tlsRelay(context.WithoutCancel(t.Context()), net.JoinHostPort(node, strconv.Itoa(int(nodePort))), config, done)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
+}
+
+func relayTLS(ctx context.Context, client net.Conn, address string, config *tls.Config) {
 	defer func() { _ = client.Close() }()
 	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: config}
-	part, err := dialer.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", forward))
+	part, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return
 	}
