@@ -16,7 +16,7 @@ Three kinds of state are involved, and none of them can rebuild another:
 
 | Domain | Where it lives | What protects it |
 | --- | --- | --- |
-| Panel state: users, password hashes, roles and grants, sessions, share links, settings, audit history | The API database. SQLite on the `gameplane-api-data` PVC by default, or your PostgreSQL server | A database backup you take yourself. Gameplane does not back up its own database. |
+| Panel state: users, password hashes, roles and grants, sessions, share links, settings, audit history | The API database. SQLite on the `gameplane-api-data` PVC by default, or your PostgreSQL server | A verified SQL backup with an independently retained access checkpoint. The bundled PostgreSQL backup also needs a copy outside the cluster. |
 | Kubernetes desired state: GameServers, GameTemplates, Modules, ModuleSources, Backups, BackupSchedules, Clusters, Secrets | The cluster's etcd | Your cluster backup, or the same objects kept as files (for example in Git) |
 | Game data: worlds, configs and mods | The game PVCs | Gameplane backups to a restic repository, CSI volume snapshots, or downloaded backup archives |
 
@@ -35,6 +35,10 @@ failed cluster is not a backup.
    The chart, images, CRDs and database schema of one release belong together.
 2. **A panel database backup, on a schedule.** See
    [Back up the panel database](#back-up-the-panel-database) below.
+   Keep a matching authorization inventory separately. Retain the original
+   registration, namespace and server UIDs, owner annotations, immutable template
+   and permission history ConfigMaps, module provenance and credential revocations.
+   The portable export in step 6 discards identities and cannot prove access.
 3. **Every backup repository Secret.** A Backup reads its restic repository
    address from the key `repo` and its password from the key `password` of the
    Secret named in `spec.repoRef` (an `sftp:` repository also logs in with
@@ -97,6 +101,11 @@ failed cluster is not a backup.
    `read pinned template snapshot: ... not found`. If you already have an
    export that contains it, remove it with
    `kubectl annotate gameserver <name> gameplane.local/effective-template-revision-`.
+Keep access history and owner evidence in the separate workload backup.
+Before applying a portable export to replacement servers, review the old UID
+annotations, template history and any pending operations. A history page belongs
+to the original server UID. Never copy a page to another owner or turn an
+old name or numeric account ID into an unreviewed assignment.
    GameTemplates are left out on purpose: the operator creates them again from
    the Modules. Export a GameTemplate you created without a Module yourself.
 
@@ -114,22 +123,72 @@ may contain passwords.
 
 ### Back up the panel database
 
-**SQLite (default).** The API is the only writer and its image has no shell,
-so stop the API and copy the files from a helper Pod. Never copy only a live
-`.db` file: the write-ahead log holds recent changes.
+These steps use a combined, reset-aware release. Use the matching release's
+runbook to recover an older installation behind a fence. Complete the
+[per-server access upgrade](upgrades/per-server-access.md#fence-and-activate)
+before opening an older database with a new API.
 
-<!-- drill:backup-panel -->
+#### Stop the API and verify maintenance
+
+Close ingress, drain clients, pause automated sync and stop all other readers,
+writers and bootstrap jobs. Keep that fence through verification. Use the
+recorded chart package (`CHART`), release name, namespace and complete values
+in every Helm command below. Keep the database and storage settings unchanged.
+Run these examples in Bash with a private working directory.
+
 ```sh
-kubectl -n gameplane-system scale deployment gameplane-api --replicas=0
-kubectl -n gameplane-system wait --for=delete pod \
-  -l app.kubernetes.io/name=gameplane-api --timeout=120s
+set -euo pipefail
+umask 077
+kubectl -n gameplane-system scale deployment/gameplane-api --replicas=0
+helm upgrade gameplane "${CHART:?set the recorded chart path}" \
+  -n gameplane-system -f values.yaml \
+  --set api.accessMaintenance=true --set-string api.accessResetCheckpoint=
+```
 
-kubectl -n gameplane-system apply -f - <<'EOF'
+Check the live Deployment after every maintenance install or upgrade, including
+on a replacement cluster. Wait for terminating Pods. Stop if any check fails
+or a writer could restart.
+
+<!-- drill:check-fence -->
+```sh
+set -euo pipefail
+kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=300s
+kubectl -n gameplane-system wait --for=delete pod -l app.kubernetes.io/name=gameplane-api --timeout=300s
+kubectl -n gameplane-system get deployment gameplane-api -o json |
+  jq -e '.metadata.annotations["gameplane.local/access-reset-protocol"] == "pending"
+    and .status.observedGeneration == .metadata.generation and .spec.replicas == 0
+    and (.status.replicas // 0) == 0 and (.status.terminatingReplicas // 0) == 0'
+kubectl -n gameplane-system get pods -l app.kubernetes.io/name=gameplane-api -o json |
+  jq -e '.items | length == 0'
+```
+
+#### Copy the stopped SQLite database
+
+On the trusted installation, take a [current checkpoint](upgrades/per-server-access.md#refresh-the-recovery-checkpoint)
+and a matching workload backup under the fence. Use the deployed database,
+namespace and registration settings in a [private maintenance Pod](upgrades/per-server-access.md#prepare-the-inventory).
+Check the inventory for unknown scopes. Release its volume mount before starting
+the copy Pod. Keep the audit head and checkpoint independently of the archive.
+
+Set `PANEL_CLAIM` to the expected claim name, normally `gameplane-api-data`.
+For `api.storage.existingClaim`, use the configured claim. The same helper
+works on a new, empty recovery volume. Run just the copy Pod block when
+restoring, then return to the restore instructions.
+
+<!-- drill:copy-pod -->
+```sh
+set -euo pipefail
+claim=$(kubectl -n gameplane-system get deployment gameplane-api -o json |
+  jq -er '.spec.template.spec.volumes[] | select(.name == "data") |
+    .persistentVolumeClaim.claimName | select(length > 0)')
+test "$claim" = "${PANEL_CLAIM:?check the expected SQLite claim}"
+kubectl -n gameplane-system create -f - <<EOF
 apiVersion: v1
 kind: Pod
 metadata:
   name: panel-db-copy
 spec:
+  automountServiceAccountToken: false
   restartPolicy: Never
   securityContext:
     runAsNonRoot: true
@@ -148,25 +207,45 @@ spec:
         - { name: data, mountPath: /data }
   volumes:
     - name: data
-      persistentVolumeClaim: { claimName: gameplane-api-data }
+      persistentVolumeClaim: { claimName: "$claim" }
 EOF
-kubectl -n gameplane-system wait --for=condition=Ready pod/panel-db-copy --timeout=120s
-
-kubectl -n gameplane-system exec panel-db-copy -- \
-  tar -C /data -cf - . > panel-data-$(date -u +%Y%m%dT%H%M%SZ).tar
-kubectl -n gameplane-system delete pod panel-db-copy
-kubectl -n gameplane-system scale deployment gameplane-api --replicas=1
+kubectl -n gameplane-system wait --for=condition=Ready pod/panel-db-copy --timeout=300s
 ```
 
-The archive holds `gameplane.db` and its `-wal` and `-shm` files. The panel is
-unavailable while the API is stopped. Running games and the operator are not
-affected. If you set `api.storage.existingClaim`, use that claim name. A
-storage-level snapshot of the PVC taken while the API is stopped is an equally
-valid backup.
+Include the write-ahead log and shared memory files if present. Keep the
+archive encrypted off-cluster. Store its digest and the per-file checksums
+separately with the independent evidence. These examples assume the default
+SQLite path in a dedicated data directory.
 
-**PostgreSQL.** Backup, point-in-time recovery and failover belong to your
-database platform. Schedule base backups with WAL retention and test them. See
-[PostgreSQL physical recovery](panel-recovery.md#postgresql-physical-recovery).
+<!-- drill:backup-panel -->
+```sh
+set -euo pipefail
+umask 077
+archive=panel-data-$(date -u +%Y%m%dT%H%M%SZ).tar
+kubectl -n gameplane-system exec panel-db-copy -- sh -ec '
+  cd /data
+  test -s gameplane.db
+  for file in gameplane.db*; do
+    test -f "$file" && test ! -L "$file" || exit 1
+    case "$file" in gameplane.db|gameplane.db-wal|gameplane.db-shm) ;; *) exit 1 ;; esac
+  done
+  tar -cf - gameplane.db*
+' > "$archive"
+kubectl -n gameplane-system exec panel-db-copy -- sh -ec 'cd /data && sha256sum gameplane.db*' > "$archive.files"
+sha256sum "$archive" > "$archive.sha256"
+kubectl -n gameplane-system delete pod panel-db-copy
+```
+
+Test the archive in isolation. Verify the checkpoint again on the trusted
+installation. After a routine backup, use the [Helm reopen step](#reopen-with-a-verified-policy)
+with that verified policy and the original values. Games can keep running
+during a panel-only backup.
+
+**PostgreSQL.** Pair each verified SQL recovery point with the same evidence.
+For external PostgreSQL, schedule base backups with WAL retention and test
+[physical recovery](panel-recovery.md#postgresql-physical-recovery). For the
+bundled database, keep the [exact off-cluster snapshot](panel-recovery.md#what-is-backed-up-and-where)
+and its password separately.
 
 **The bundled database** (`api.db.driver=postgres` with no connection of its
 own) backs itself up every day, but to a volume in the same cluster: a lost
@@ -324,32 +403,73 @@ owner of the files (845 for Factorio), start it once, and restore again. See
 
 ## Replace what a destroyed node held
 
-With node-local storage (`local-path` and similar) a destroyed node takes its
-volumes with it. With network storage the volumes survive and the Pods move
-once the old node is removed, so stop after step 1.
+With network storage, confirm the volumes survived before moving Pods.
+For node-local storage (`local-path` and similar), fence the failed machine
+against a return. Record the affected PVC and PV identities and preserve
+any recoverable data.
 
-1. Make sure the machine will not come back, then remove it:
-   `kubectl delete node <node>`. Pods that ran there are removed within a few
-   minutes. Until then the panel can still show their servers as starting.
-2. A server whose new Pod stays `Pending` with
-   `didn't match PersistentVolume's node affinity` has lost its volume. Save it
-   with the export command, delete it, and follow
-   [Restore a deleted server or a lost volume](#restore-a-deleted-server-or-a-lost-volume).
-   The old PersistentVolumes stay `Released` because their node can no longer
-   clean them; delete them with `kubectl delete pv <name>`.
-3. If the panel database was on that node, stop the API, wait until its old Pod
-   is gone, and only then replace the claim. Helm does not recreate a claim
-   that is still `Terminating`:
+If the node holds the panel's SQLite storage, close ingress and pause
+other writers and automation **before** removing the node. Use the first
+[maintenance block](#stop-the-api-and-verify-maintenance) to install
+maintenance mode and scale the API to zero. Before waiting for the rollout,
+check that the Deployment requests zero replicas and its
+`gameplane.local/access-reset-protocol` annotation is `pending`. Only then
+remove the fenced node. Once the stranded Pods clear, finish all rollout
+and drain checks in the maintenance block. For PostgreSQL, follow the
+[panel recovery procedure](panel-recovery.md#database-loss-and-recovery-order).
 
-   ```sh
-   kubectl -n gameplane-system scale deployment gameplane-api --replicas=0
-   kubectl -n gameplane-system wait --for=delete pod \
-     -l app.kubernetes.io/name=gameplane-api --timeout=300s
-   kubectl -n gameplane-system delete pvc gameplane-api-data
-   ```
+1. Once the machine cannot return, remove it with `kubectl delete node <node>`.
+   Wait for its Pods to disappear. If every volume survived, verify the
+   replacements and stop here.
+2. Recover the panel database first, while the original GameServer identities
+   still exist. For a lost SQLite volume, follow the next section. For
+   PostgreSQL, follow [panel recovery](panel-recovery.md#database-loss-and-recovery-order).
+3. A server whose new Pod stays `Pending` with
+   `didn't match PersistentVolume's node affinity` may have lost its volume.
+   Confirm the loss before [replacing a game volume](#restore-a-deleted-server-or-a-lost-volume).
+   Review access on the replacement UID. Retain the old claims and volumes
+   until you have verified recovery and reviewed the storage reclaim policy.
 
-   Run the same `helm upgrade` you installed with to create the claim again,
-   then [restore the panel database](#3-restore-the-panel-database).
+### Replace a lost SQLite volume
+
+Verify that the archive, its independent checksum, current checkpoint, audit
+head and workload inventory are available. Stop if the evidence is incomplete.
+[Stop the API and verify maintenance](#stop-the-api-and-verify-maintenance).
+A normal Helm upgrade from zero replicas is fenced. Keep the old claim, even
+if its node is gone.
+
+For the chart's default claim, confirm its retention annotation and create
+a separate, empty claim. Check that the StorageClass provisions on a surviving
+node. Use a different available class if necessary. For an external claim,
+have the storage owner provision an empty replacement instead.
+
+<!-- drill:recovery-claim -->
+```sh
+set -euo pipefail
+kubectl -n gameplane-system get pvc gameplane-api-data -o json |
+  jq -e 'select(.metadata.annotations["helm.sh/resource-policy"] == "keep")
+    | {apiVersion:"v1", kind:"PersistentVolumeClaim",
+       metadata:{name:"gameplane-api-recovery"},
+       spec:(.spec | {accessModes, resources, storageClassName, volumeMode})}' |
+  kubectl -n gameplane-system create -f -
+```
+
+Save `api.storage.existingClaim: gameplane-api-recovery` in the release values
+using the actual replacement name. Keep this setting on every later upgrade
+and in GitOps. Do not wait for a delayed-binding claim before mounting it.
+
+```sh
+export PANEL_CLAIM=gameplane-api-recovery
+helm upgrade gameplane "${CHART:?set the recorded chart path}" \
+  -n gameplane-system -f values.yaml --set-string api.storage.existingClaim="$PANEL_CLAIM" \
+  --set api.accessMaintenance=true --set-string api.accessResetCheckpoint=
+```
+
+Repeat the [maintenance checks](#stop-the-api-and-verify-maintenance), then
+[restore SQLite](#3-restore-the-panel-database) and go directly to
+[check access](#5-check-access-before-opening-the-panel). Leave surviving
+GameServers and their volumes in place. If an operation fails, leave the
+API in maintenance and preserve both claims.
 
 ## Loss of the backup repository
 
@@ -394,20 +514,27 @@ and TLS setup. Check that it can reach the backup repository.
 
 ### 2. Install the same release
 
-Create the release namespace and the Secrets the panel needs at startup (for
-example the PostgreSQL DSN, the OIDC client secret and `gameplane-tls`). Then
-install the **same chart version** with the saved values file:
+Isolate the old cluster and fence all readers and writers, including any
+external database clients and automated sync. Verify the recovery set.
+Create the release namespace and the Secrets the panel needs at startup
+(for example the PostgreSQL DSN, the OIDC client secret and `gameplane-tls`).
+For [bundled PostgreSQL](panel-recovery.md#restore), install CloudNativePG
+first and use the bundled maintenance procedure. Otherwise install the
+recorded chart package with the saved values in maintenance mode. Provision
+any external SQLite claim first.
 
 ```sh
-helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
-  --version <the version you recorded> \
-  --namespace gameplane-system --create-namespace \
-  -f values.yaml
+set -euo pipefail
+helm install gameplane "${CHART:?set the recorded chart path}" \
+  --namespace gameplane-system --create-namespace -f values.yaml \
+  --set api.accessMaintenance=true --set-string api.accessResetCheckpoint=
 ```
 
 The chart creates the games namespace itself, so do not create
 `gameplane-games` by hand first. After the install, bring back the Secrets that
-live there and the credentials entered in the dashboard:
+live there and the credentials entered in the dashboard. First run the
+[maintenance checks](#stop-the-api-and-verify-maintenance) and verify the
+export against the inventory of current credentials and revocations.
 
 <!-- drill:restore-secrets -->
 ```sh
@@ -419,22 +546,36 @@ a separate change.
 
 ### 3. Restore the panel database
 
-**SQLite.** A fresh install has created an empty database. Stop the API, start
-the helper Pod from [Back up the panel database](#back-up-the-panel-database),
-and replace the files:
+**SQLite.** Keep the API in maintenance. Set `PANEL_CLAIM` to the expected
+empty claim and start the [copy Pod](#copy-the-stopped-sqlite-database).
+Use the trusted, tested archive and set `PANEL_ARCHIVE` to its filename and
+`PANEL_SHA256` to the digest from independent custody. Place the trusted file
+checksums alongside the archive as `$PANEL_ARCHIVE.files`. For an older copy
+without that manifest, hash the files from the independently verified archive
+in isolation. Refuse a nonempty database destination. If extraction or the
+byte comparison fails, isolate the partial copy.
 
 <!-- drill:restore-panel -->
 ```sh
-kubectl -n gameplane-system scale deployment gameplane-api --replicas=0
-# start the panel-db-copy Pod as shown above, then:
-kubectl -n gameplane-system exec panel-db-copy -- \
-  sh -c 'rm -f /data/gameplane.db /data/gameplane.db-wal /data/gameplane.db-shm'
-kubectl -n gameplane-system exec -i panel-db-copy -- \
-  tar -C /data -xf - < panel-data-<timestamp>.tar
+set -euo pipefail
+test "$(sha256sum "${PANEL_ARCHIVE:?select the archive}" | cut -d' ' -f1)" = \
+  "${PANEL_SHA256:?supply the independently recorded digest}"
+test -s "$PANEL_ARCHIVE.files"
+kubectl -n gameplane-system exec -i panel-db-copy -- sh -ec '
+  cd /data
+  for file in gameplane.db*; do
+    test ! -e "$file" && test ! -L "$file" || exit 1
+  done
+  tar -xkf -
+  test -s gameplane.db
+' < "$PANEL_ARCHIVE"
+kubectl -n gameplane-system exec panel-db-copy -- sh -ec 'cd /data && sha256sum gameplane.db*' |
+  cmp "$PANEL_ARCHIVE.files" -
 kubectl -n gameplane-system delete pod panel-db-copy
 ```
 
-Keep the API stopped until step 5.
+Verify database integrity on the working copy. Keep the API stopped until
+step 5.
 
 **PostgreSQL.** Restore the database on your platform, fence the old primary,
 and keep every API replica stopped. Follow
@@ -446,12 +587,10 @@ and choose the exact S3 snapshot matching the retained checkpoint.
 The volume `gameplane-db-backups` went with the cluster. You need the S3
 copy, the full snapshot ID and its `RESTIC_PASSWORD`.
 
-If you have no database backup, skip this step and create a new administrator
-with `bootstrap-admin` as in [first-time setup](install.md#first-time-setup).
-Users, roles, share links and audit history are then lost, and server owners
-must be assigned again.
-
-If SSO group synchronization demotes the last primary administrator, use a trusted operator session on the API pod and run `/api bootstrap-admin --enable-local-login --username recovery-admin --force --password-stdin` with a new password on protected stdin. This restores local sign-in, clears suspension for that account and invalidates its old sessions. Verify local administration and repair the group mapping before the next SSO login. During an access cutover, follow the [fenced recovery procedure](upgrades/per-server-access.md#before-the-window).
+If there is no trusted database backup, stop here. Rebuilding identities and
+revoking every outstanding credential requires a separate recovery plan.
+Never bootstrap an account to make an unverified restore pass. For SSO
+lockout on a trusted installation, see [bootstrap recovery](security.md#lockout-guard-and-break-glass).
 
 ### 4. Restore the Gameplane objects
 
@@ -504,24 +643,64 @@ to start empty, delete or rename the old claim.
 
 ### 5. Check access before opening the panel
 
-An old database backup brings back users, grants and sessions that were
-removed after it was taken. Before the API serves traffic, follow steps 3 and
-4 of [database loss and recovery order](panel-recovery.md#database-loss-and-recovery-order):
-remove stale accounts and grants, and invalidate restored sessions and share
-links. On reset-aware releases, verify the independently retained access
-checkpoint while ingress is fenced. Reapply the reset if the backup predates
-activation. [Access recovery procedure](upgrades/per-server-access.md#restore-under-a-fence)
+Before changing any account or credential on an activated database, run
+[verify-recovery under the fence](upgrades/per-server-access.md#restore-under-a-fence)
+in the private maintenance Pod with the independently retained checkpoint.
+Check the live inventory against the recorded identities. A pre-cutover
+backup requires the full fenced activation procedure first.
 
-Start the reset-aware API behind the fence:
+Stop before changing any account or credential if verification fails,
+the evidence is stale, or a surviving identity does not match. For a
+rebuilt cluster, use only the new-UID procedure below and complete its
+full reconciliation before making those changes.
+
+A cluster rebuilt from portable exports has new registration, namespace
+and GameServer UIDs. The old checkpoint will fail. Keep access closed.
+Recover matching identities from a trusted cluster backup where possible.
+Otherwise verify the SQL archive independently and reconcile **every**
+changed identity, grant, Block, owner, revocation and template history
+against the external records. Require primary administrator review of
+replacement assignments. If any difference remains unexplained, stop.
+A checkpoint generated from an unchecked restore cannot establish trust.
+
+On the verified working copy, follow steps 3 and 4 of
+[database loss and recovery order](panel-recovery.md#database-loss-and-recovery-order)
+to reconcile later changes and invalidate restored bearer credentials.
+Keep the original evidence. With writers still stopped, record a new
+[checkpoint and matching backup](upgrades/per-server-access.md#refresh-the-recovery-checkpoint).
+Verify that checkpoint before reopening.
+
+#### Reopen with a verified policy
+
+Run the following verification in the private maintenance environment, using
+a protected primary administrator credential. This example uses the [existing local administrator option](upgrades/per-server-access.md#restore-under-a-fence).
+Transfer only the verified policy digest to the Helm shell. Keep the full
+checkpoint private.
 
 ```sh
-kubectl -n gameplane-system scale deployment gameplane-api --replicas=1
-kubectl -n gameplane-system rollout status deployment/gameplane-api
+set -eu
+umask 077
+/api access-reset verify-recovery --local-admin recovery-admin \
+  --checkpoint-file=checkpoint-v2.json < /run/secrets/recovery-admin-password > verified.json
+jq -er 'select(.version == 2) | .policy | select(test("^[0-9a-f]{64}$"))' verified.json
 ```
 
-Check each server's owner and memberships against the recorded account and
-server UIDs in the dashboard. Reconcile any subsequent Blocks, revocations
-and template decisions before opening ingress.
+Release the maintenance mounts. Set `VERIFIED_POLICY` to that digest. Keep the current claim name in
+`values.yaml`. Never use `fresh` or scale the Deployment up by hand to leave
+maintenance. Keep external traffic fenced through the remaining checks.
+
+```sh
+set -euo pipefail
+helm upgrade gameplane "${CHART:?set the recorded chart path}" \
+  -n gameplane-system -f values.yaml --set api.accessMaintenance=false \
+  --set-string "api.accessResetCheckpoint=${VERIFIED_POLICY:?verify recovery first}"
+kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=300s
+```
+
+Verify the restored administrator, restricted accounts, denied old credentials,
+audit history and each workload's access by UID. For a panel-only loss, finish
+[verification](panel-recovery.md#database-loss-and-recovery-order) and reopen
+after these checks. For a cluster rebuild, keep ingress closed until step 7.
 
 ### 6. Restore the worlds
 
@@ -568,8 +747,9 @@ is what makes the last path practical.
    audit sinks receive events.
 4. Run a new backup of every server. Old Backup objects that no longer match
    a snapshot can be deleted.
-5. Record the recovery point you reached and the time it took, and compare
-   them with your targets.
+5. Save a new matching recovery set and reopen ingress. Resume automation
+   with the verified Helm values. Record the recovery point and elapsed time
+   and compare them with your targets.
 
 ## Drills
 
@@ -588,12 +768,15 @@ mechanisms work but not that your backups do:
   restore point. `TestPanel_PostgresActiveActiveFailover` covers a two-replica
   API across a node loss and a database outage.
 
-`make dr-drill` rehearses the loss of a whole cluster on your machine. It needs
-Docker, kind, kubectl, Helm, jq, curl and openssl. It builds a kind cluster with a test
-world, runs the commands of this page to protect it, deletes the cluster,
-rebuilds from what was kept outside, and compares every restored file. The
-commands come from this page itself, so the drill fails when a step here no
-longer works. CI does not run it. Settings are listed at the top of
+`make dr-drill` uses Docker, kind, kubectl, Helm, jq, curl, sha256sum, cmp
+and openssl. First it verifies a replacement SQLite claim against the original
+checkpoint with the old volume still intact. It then rebuilds the cluster
+using the commands on this page, checks the archived bytes and confirms the old
+checkpoint fails for the new UIDs. It compares the synthetic administrator,
+inventory and audit position before verifying the new checkpoint and reopening
+through Helm. The final check compares every restored world file. This fixture
+has one administrator, no delegated grants and no sign-ins before recovery.
+CI does not run it. Settings are listed at the top of
 [`disaster-recovery-drill.sh`](../deploy/kind/disaster-recovery-drill.sh), and
 the times go to `disaster-recovery-report.json`.
 

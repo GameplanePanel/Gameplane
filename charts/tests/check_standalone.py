@@ -118,8 +118,41 @@ def check_invitations():
 
 
 
+def check_lost_node_recovery():
+    """Retain the original SQLite claim while recovering onto a separate volume."""
+    held = render({"api": {"accessMaintenance": True, "accessResetCheckpoint": ""}}, upgrade=True)
+    original = one(held, "PersistentVolumeClaim", "gameplane-api-data")
+    assert original["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+    assert one(held, "Deployment", "gameplane-api")["spec"]["replicas"] == 0
+
+    recovery = "gameplane-api-recovery"
+    for maintenance, checkpoint, protocol, replicas in (
+        (True, "", "pending", 0),
+        (False, "ab" * 32, "1", 1),
+    ):
+        api = {
+            "storage": {"existingClaim": recovery},
+            "accessMaintenance": maintenance,
+            "accessResetCheckpoint": checkpoint,
+        }
+        handoff = render({"api": api}, upgrade=True)
+        assert not any(
+            obj["kind"] == "PersistentVolumeClaim"
+            and obj["metadata"]["name"] in ("gameplane-api-data", recovery)
+            for obj in handoff
+        )
+        deployment = one(handoff, "Deployment", "gameplane-api")
+        annotations = deployment["metadata"]["annotations"]
+        assert annotations["gameplane.local/access-reset-protocol"] == protocol
+        assert deployment["spec"]["replicas"] == replicas
+        volumes = deployment["spec"]["template"]["spec"]["volumes"]
+        data = [v for v in volumes if v["name"] == "data"]
+        assert len(data) == 1 and data[0]["persistentVolumeClaim"]["claimName"] == recovery
+
+
 def check_api_availability():
     """Singleton upgrades and explicit native PostgreSQL HA."""
+    check_lost_node_recovery()
     for upgrade in (False, True):
         render({"api": {"accessResetCheckpoint": ""}}, upgrade=upgrade, failure="api.accessResetCheckpoint")
         held = render({"api": {"accessMaintenance": True}}, upgrade=upgrade)
