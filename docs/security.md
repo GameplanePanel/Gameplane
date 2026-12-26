@@ -358,7 +358,8 @@ The agent also limits what each caller may do:
 | API | everything else: console, logs, files, players, mods, actions, status |
 
 A caller outside its routes gets `403`. The agent does not start without a
-certificate.
+certificate. [certificates.md](certificates.md) shows how to replace one
+certificate or the CA on a running install.
 
 **Upgraded installs.** An install from before the single CA keeps its Secrets
 `gameplane-agent-ca` and `gameplane-agent-client`. A running server keeps its old

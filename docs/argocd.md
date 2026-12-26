@@ -47,7 +47,7 @@ flowchart TD
 
 Provision the release namespace before syncing, and keep its ownership outside the workload Application. The Pod `gameplane-pki` creates the CA `gameplane-ca` and one certificate per part after the first sync. Argo CD does not track these Secrets, so it neither compares nor prunes them. Back up `gameplane-ca`: a lost CA means new certificates for every part.
 
-To use a CA of your own, create a Secret with `ca.crt` and `ca.key` in the release namespace and set `pki.caSecretRef.name`. An install that already names one in `api.agentMTLS.caSecretRef.name` keeps using it as the CA for all certificates. Its client Secret (`api.agentMTLS.clientCertRef.name`) is only needed until `legacyDependents` in the ConfigMap `gameplane-pki-status` is empty.
+To use a CA of your own, create a Secret with `ca.crt` and `ca.key` in the release namespace and set `pki.caSecretRef.name`. An install that already names one in `api.agentMTLS.caSecretRef.name` keeps using it as the CA for all certificates. Its client Secret (`api.agentMTLS.clientCertRef.name`) is only needed until `legacyDependents` in the ConfigMap `gameplane-pki-legacy` is empty.
 
 [Add-ons](addons.md) are one Application each, with `helm.releaseName` set to the chart name. Before the upgrade that moves an optional feature to an add-on, read [how to keep its data under pruning](upgrades/split-charts.md#argo-cd).
 
@@ -83,9 +83,9 @@ The chart fails the profile render if either kind is missing. Supplying a capabi
 
 ## Rotating a CA of your own
 
-Gameplane renews every certificate by itself, 30 days before it ends. Only a CA that you supply is yours to rotate: schedule a maintenance window, create the new CA as a new Secret, then change `pki.caSecretRef.name` in Git. Every certificate is then issued again from the new CA. Calls between parts can fail for up to two minutes, until every Pod has received its new files.
+Gameplane renews every certificate by itself, 30 days before it ends. Only a CA that you supply is yours to rotate. Do it in three commits to the source of that Secret, as in [Replace a CA of your own](certificates.md#replace-a-ca-of-your-own): no call between parts fails and no game server restarts.
 
-Finish by checking that `installCAFingerprint` in the ConfigMap `gameplane-pki-status` is the new one and that `problem` is empty, and open the console of a running game. A stopped game gets its new certificate too. Keep the previous Secret until these checks pass.
+Finish by checking that `installCAFingerprint` in the ConfigMap `gameplane-pki-status` is the new one and that `problem` is empty, and open the console of a running game. A stopped game gets its new certificate too.
 
 ## CI qualification
 

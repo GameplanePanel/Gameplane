@@ -1,5 +1,8 @@
 # Signing key rotations
 
+This page is about the key that signs Gameplane's images and modules. For the
+certificates inside an install, see [certificates.md](certificates.md).
+
 Gameplane's cosign signing key has been rotated twice. Each rotation is
 cross-signed: the retired key signed the new public key, so anyone who trusted
 the old key can confirm the new one is authorized.
