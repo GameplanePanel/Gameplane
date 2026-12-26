@@ -298,7 +298,14 @@ def main():
         # Every part of the monitoring add-on is on by default.
         with built("gameplane-monitoring") as monitoring:
             objects = beside(monitoring, objects, release="gameplane-monitoring")
+        # The certificate issuer (spec 057) is the one part with a Kubernetes
+        # permission: a Role in the release namespace. The panel still has none.
+        issuer = {(kind, "gameplane-pki") for kind in ("NetworkPolicy", "Role", "RoleBinding")}
+        assert one(objects, "RoleBinding", "gameplane-pki")["subjects"] == [
+            {"kind": "ServiceAccount", "name": "gameplane-pki", "namespace": "gameplane-system"}]
         for obj in objects:
+            if (obj["kind"], obj["metadata"]["name"]) in issuer:
+                continue
             assert obj["kind"] not in {"ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding", "Namespace", "ModuleSource", "NetworkPolicy", "PodMonitor", "PrometheusRule", "Job"}, obj
             assert "operator" not in obj["metadata"]["name"], obj
             assert not obj["metadata"]["name"].startswith("gameplane-agent"), obj
