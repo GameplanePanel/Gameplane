@@ -61,3 +61,10 @@ Raised by the plan ([research R12](research.md#r12-docker-compose-fr-032)). The 
 **Settled by the maintainer, 2026-12-23: A, HTTPS there too.** The plan was already written for A.
 
 Affects FR-032, FR-035, the Compose rows of `contracts/ports.md`.
+
+## OD-6: Which part may create certificate Secrets in the panel's namespace? (SETTLED: A, maintainer 2026-12-26)
+
+Kubernetes cannot limit "create" to certain names. A part that may create and read Secrets in the panel's namespace could therefore get the login token of any other part there, which `TestHelmInstall_OperatorSecretNamespaceBoundary` refuses for the operator.
+
+- **A (chosen):** a small Pod of its own, `gameplane-pki`, issues the certificates. The operator gains no right and the test stays as it is.
+- **B:** the operator issues them, as first planned, and that line of the test changes.
