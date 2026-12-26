@@ -1738,8 +1738,8 @@ Secrets Gameplane reads or creates, by convention:
 - `gameplane-agent-ca` — CA bundle the API trusts
 - `gameplane-agent-client` — API's client cert/key
 - `gameplane-ca` — CA certificate and key for the certificates of Gameplane's
-  own parts (spec 057), created by the operator, or by `gameplane-pki` on an
-  install without one. Anyone who can read it can pose as any part
+  own parts (spec 057), created by the Pod `gameplane-pki`. Only that Pod may
+  write these Secrets; the operator has no such right here. Anyone who can read it can pose as any part
 - `gameplane-pki-<part>` — certificate and key of one part, renewed by the same
   issuer. No connection uses them yet
 - `gameplane-oidc` — OIDC client secret (user-supplied)

@@ -12,7 +12,7 @@ Upgraded installs keep their old authorities for one release. Callers hold an ol
 
 ```mermaid
 flowchart LR
-    subgraph issuer["Issuer: operator, or gameplane-pki without an operator"]
+    subgraph issuer["Issuer: gameplane-pki"]
       ca[("gameplane-ca<br/>install CA")]
     end
     ca -->|one Secret per part| parts["web, API, SFTP, bridge,<br/>telemetry, DNS hub and managers,<br/>gateway, monitoring"]
@@ -120,7 +120,7 @@ website/                                      # the "Component communication" pa
 
 Seven pull requests in the main repository, as one GitHub stack, with one pull request per component repository where a step needs it. Each step leaves master releasable.
 
-1. **Issuer.** `pki/`, the issuing loop in the operator, `gameplane-pki` for charts without an operator, the part list, status and expiry metrics. Nothing uses the new certificates yet. Measures the first three rows of [R14](research.md#r14-measured-and-not-measured-yet).
+1. **Issuer.** `pki/`, the issuing loop in the Pod `gameplane-pki`, the part list, status and expiry metrics. Nothing uses the new certificates yet. Measures the first three rows of [R14](research.md#r14-measured-and-not-measured-yet).
 2. **Existing mTLS links move.** Caller checks and the two-authority handling in agent, archive worker, gateway, capture-sidecar and dns; own certificates for API, operator, gateway and DNS hub; the operator moves servers. The first release that contains this step is the **transition release**.
 3. **New mTLS links.** API main port, web, SFTP endpoint, bridge, telemetry receiver, Docker Compose, health ports, the end-to-end helper. Component pull requests: sftp, audit-syslog-bridge.
 4. **Metrics.** mTLS on every metrics port, the monitoring certificate, `ServiceMonitor` and NetworkPolicy changes. Component pull request: tunnel.

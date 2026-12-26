@@ -7,8 +7,8 @@
 ## Purpose
 
 Certificates of the connections between Gameplane's own parts (spec 057): who a part is, how it gets its certificate, and how the other side checks it. Used by:
-- **Operator** (`operator/cmd/partcerts.go`): the leader runs the issuer for the release namespace.
-- **API binary** (`api/cmd/pki.go`): `pki serve` runs the same loop where the chart installs no operator; `pki files` writes the certificates of the Docker Compose panel into a folder.
+- **API binary** (`api/cmd/pki.go`): `pki serve` runs the issuer for the release namespace, in the Pod `gameplane-pki` of every install; `pki files` writes the certificates of the Docker Compose panel into a folder.
+- **Operator** (`operator/internal/controller/partcerts.go`): reads the status for its metrics. It does not run the issuer: creating Secrets cannot be limited to names, and an account that creates and reads them can get a token of any ServiceAccount beside it.
 
 No connection uses these certificates yet. The parts move to them in the next steps of spec 057.
 
@@ -35,7 +35,7 @@ pki/
 ├── issue.go        # CA, Request, Issue, Current
 ├── source.go       # Material, Source, DirSource, Check
 ├── tls.go          # Server, Client, Refusal, BrowserTLSConfig
-├── issuer/         # Issuer loop, part lists, Store interface, FileStore
+├── issuer/         # Issuer loop, status, part lists, Store interface, FileStore
 └── kubestore/      # Store on the Kubernetes API
 ```
 
@@ -43,7 +43,7 @@ pki/
 
 - Names, Secret layout and lifetimes: `specs/057-encrypt-internal-connections/contracts/identities.md`.
 - Part lists: ConfigMaps labelled `gameplane.local/pki-parts: "true"`, key `parts.json`. The Secret name follows from the role (`gameplane-pki-<role>[-<provider>]`), so a list cannot point the issuer elsewhere. No list, or one that does not parse, removes nothing.
-- `gameplane-ca` holds the CA and its key; `gameplane-ca-bundle` its public part; `gameplane-pki-status` the last result (`installCAFingerprint`, `problem`, `observedAt`), written on a change and once an hour.
+- `gameplane-ca` holds the CA and its key; `gameplane-ca-bundle` its public part; `gameplane-pki-status` the last result (`installCAFingerprint`, `installCANotAfter`, `certificates` with role and end of each, `problem`, `observedAt`), written on a change and once an hour.
 - A new role or DNS provider needs its Secret name in the Role `gameplane-pki` (`charts/gameplane/templates/pki.yaml`); `charts/tests/check_pki.py` compares the two.
 - `FileStore` writes each Secret as a folder with kubelet-style generations and gives it to the container user that reads it, which needs a process running as root.
 

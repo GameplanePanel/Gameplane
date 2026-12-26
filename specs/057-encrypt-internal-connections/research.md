@@ -8,12 +8,14 @@ Checked on master `1e142bf` (v0.6.4) by reading the code, the chart and the spli
 
 **Decision.** Certificates are issued while the install runs, never by the chart.
 
-- The operator issues every certificate of its cluster: the per-server ones as today, and one per control-plane part, from a list the chart writes into a ConfigMap.
-- A chart without an operator (the standalone panel) runs the same issuing loop as a small Deployment `gameplane-pki`, from the API image with its own ServiceAccount.
+- The operator issues the per-server certificates, as today.
+- A small Deployment `gameplane-pki`, from the API image with its own ServiceAccount, issues one certificate per control-plane part, from a list the chart writes into a ConfigMap.
 - The Docker Compose panel runs the same code as a `pki` service that writes files to a volume.
 - The code lives in one new Go module, `pki/`, used by the operator and the API binary.
 
-**Why.** It satisfies FR-011, FR-024, FR-028 and FR-031 with one mechanism, removes the Argo CD and DNS restrictions above, and adds no Pod to a normal install (SC-007). The operator must hold the CA key anyway to sign per-server certificates at the rate the scalability tests need.
+_Changed in the build (2026-12-26)._ The first plan ran the loop for the control-plane parts in the operator, to add no Pod. Creating Secrets cannot be limited to names in Kubernetes, and an account that may create and read Secrets in the release namespace can get a token of any ServiceAccount there. `TestHelmInstall_OperatorSecretNamespaceBoundary` refuses that right for the operator, so the loop has a Pod and an account of its own. It writes the ends of the certificates into `gameplane-pki-status`, and the operator turns them into metrics.
+
+**Why.** It satisfies FR-011, FR-024, FR-028 and FR-031 with one mechanism, removes the Argo CD and DNS restrictions above, and adds one small Pod to an install (54 MiB, R14). The operator must hold the CA key anyway to sign per-server certificates at the rate the scalability tests need.
 
 **Alternatives.** cert-manager: refused by the spec's assumption of no new dependency. A hook Job plus a CronJob: cannot serve the expiry metrics of FR-029 or bring a deleted Secret back at once. One issuer Pod that also signs per-server certificates: puts a network hop or a watch delay into every server creation.
 

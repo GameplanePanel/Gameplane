@@ -1,8 +1,8 @@
 """CI-only checks for the certificates of Gameplane's own parts (spec 057).
 
 The charts render no key. They list the parts, and grant the issuer rights on
-exactly the Secrets it may own. The issuer is the operator, or the Deployment
-gameplane-pki where the chart installs no operator.
+exactly the Secrets it may own. The issuer is the Deployment gameplane-pki: the
+operator gets no right to write Secrets in the release namespace.
 """
 import json
 from pathlib import Path
@@ -47,9 +47,9 @@ def check_main():
         "api": (*both, names("gameplane-api")), "web": (*both, names("gameplane-web")), "operator": (*both, names("gameplane-operator")),
     }
     assert set(parts(render({"web": {"enabled": False}}))) == {"api", "operator"}
-    assert not any(obj["metadata"]["name"] == "gameplane-pki" and obj["kind"] == "Deployment" for obj in objects)
+    one(objects, "Deployment", "gameplane-pki")
     assert one(objects, "RoleBinding", "gameplane-pki")["subjects"] == [
-        {"kind": "ServiceAccount", "name": "gameplane-operator", "namespace": SYSTEM}]
+        {"kind": "ServiceAccount", "name": "gameplane-pki", "namespace": SYSTEM}]
 
     # The names in the Role are the names the issuer derives, no more and no less.
     create, named = secret_rules(objects)
@@ -63,8 +63,12 @@ def check_main():
     assert set(named["resourceNames"]) == expected | {"gameplane-ca"}, named["resourceNames"]
 
     args = one(objects, "Deployment", "gameplane-operator")["spec"]["template"]["spec"]["containers"][0]["args"]
-    assert [arg for arg in args if arg.startswith("--pki-")] == [
-        f"--pki-namespace={SYSTEM}", "--pki-certificate-lifetime=2160h", "--pki-renew-before=720h"]
+    assert [arg for arg in args if arg.startswith("--pki-")] == [f"--pki-namespace={SYSTEM}"]
+    args = one(objects, "Deployment", "gameplane-pki")["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert args == ["pki", "serve", f"--namespace={SYSTEM}", "--certificate-lifetime=2160h", "--renew-before=720h"], args
+    placed = render({"pki": {"nodeSelector": {"role": "management"}, "priorityClassName": "high"}})
+    pod = one(placed, "Deployment", "gameplane-pki")["spec"]["template"]["spec"]
+    assert pod["nodeSelector"] == {"role": "management"} and pod["priorityClassName"] == "high"
 
 
 def check_without_operator():
@@ -91,8 +95,8 @@ def check_own_ca():
         role = one(objects, "Role", "gameplane-pki-ca")
         assert role["metadata"]["namespace"] == "certificates"
         assert role["rules"] == [{"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["own"], "verbs": ["get"]}]
-        args = one(objects, "Deployment", "gameplane-operator")["spec"]["template"]["spec"]["containers"][0]["args"]
-        assert "--pki-ca-secret-name=own" in args and "--pki-ca-secret-namespace=certificates" in args
+        args = one(objects, "Deployment", "gameplane-pki")["spec"]["template"]["spec"]["containers"][0]["args"]
+        assert "--ca-secret=own" in args and "--ca-secret-namespace=certificates" in args
     render({"pki": {"caSecretRef": {"name": "a"}}, "api": {"agentMTLS": {"caSecretRef": {"name": "b"}}}}, failure="name different CAs")
 
 

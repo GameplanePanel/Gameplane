@@ -66,8 +66,8 @@ type Snapshot struct {
 
 // Certificate is one issued certificate in a Snapshot.
 type Certificate struct {
-	Role     pki.Role
-	NotAfter time.Time
+	Role     pki.Role  `json:"role"`
+	NotAfter time.Time `json:"notAfter"`
 }
 
 // New checks the configuration and returns an Issuer.
@@ -326,6 +326,7 @@ func (i *Issuer) removeUnlisted(ctx context.Context, parts []Part) error {
 // passed. ca is nil when there is none to use.
 func (i *Issuer) publish(ctx context.Context, ca *pki.CA, problem error) error {
 	status := map[string]string{"installCAFingerprint": "", "problem": ""}
+	maps.Copy(status, i.Snapshot().status())
 	if problem != nil {
 		status["problem"] = strings.ReplaceAll(problem.Error(), "\n", "; ")
 	}

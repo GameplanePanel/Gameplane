@@ -594,10 +594,16 @@ pki:
   certificateLifetime: 2160h
   # Time left at which a certificate is renewed. At most half the lifetime.
   renewBefore: 720h
-  # The gameplane-pki Pod, present only where the chart installs no operator.
+  # The gameplane-pki Pod, which issues the certificates. The panel keeps
+  # running without it; only new and renewed certificates wait.
   resources:
     requests: { cpu: 5m, memory: 48Mi }
     limits:   { cpu: 100m, memory: 128Mi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
 
 # Optional per-cluster agent gateway, using the API image's gateway subcommand.
 # It has no login/database and only read-only, namespace-scoped Kubernetes RBAC.

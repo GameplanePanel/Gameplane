@@ -912,7 +912,7 @@ until cancellation or replacement because it may have partially cleared data.
 ### Helper Reconcilers & Utilities
 
 - **agent_certs.go:** Generate per-GameServer CA-signed mTLS server cert for agent sidecar (operator CA cert/key injected via flags). The `<gs>-agent-tls` Secret is reused only when the GameServer controls it, its cert is fresh, covers the expected SANs, carries the current CA fingerprint annotation, is signed by the current agent CA, holds a `tls.key` that is the cert's own private key (the pair the agent loads), and holds a `ca.crt` equal to the current CA. A Secret this GameServer does not control is never reused or overwritten: the reconcile fails, a Warning event `AgentTLSSecretNotOwned` is emitted (no Secret contents), and the Secret is left untouched until it is deleted or renamed. Any other owned Secret that fails these checks is reissued.
-- **partcerts.go:** collector for `gameplane_pki_certificate_not_after_seconds{role,secret}` and `gameplane_pki_ca_not_after_seconds`, from the last pass of the certificate issuer (`pki/issuer`), which `cmd/partcerts.go` runs on the leader. It reads and writes the Secrets `gameplane-ca` and `gameplane-pki-*` by name with its own client, outside the Secret cache. Absent on a replica that does not lead.
+- **partcerts.go:** collector for `gameplane_pki_certificate_not_after_seconds{role,secret}` and `gameplane_pki_ca_not_after_seconds`, read on each scrape from the ConfigMap `gameplane-pki-status` of the certificate issuer. The issuer (`pki/issuer`) runs in the Pod `gameplane-pki`, because it may create Secrets in the release namespace and the operator must not. Absent until its first pass.
 - **agent_rbac.go:** Create per-GameServer ServiceAccount + Role for the agent sidecar (used to verify token).
 - **api/internal/kube/capture.go:** Kubernetes client helper methods on `*Client` for NetworkCapture CRD operations (API-tier use):
   - `(*Client) CreateNetworkCapture(ctx, ns, captureID, serverName string, serverUID types.UID, filter *string, maxDuration *metav1.Duration, maxSize *resource.Quantity, ttlSecondsAfterFinished *int32) (*NetworkCapture, error)` — creates NetworkCapture CR with Pending phase; sets ownerRef for cascade delete
@@ -970,10 +970,7 @@ The root hold is decided in `security_settings.go`. The operator reads the Confi
 | `--agent-client-key` | string | `` | PEM-encoded private key for agent client cert. |
 | `--agent-ca-secret-name` | string | `gameplane-agent-ca` | Name of Secret holding agent CA cert+key for signing per-GameServer certs. |
 | `--agent-ca-secret-namespace` | string | `gameplane-system` | Namespace of agent CA Secret. |
-| `--pki-namespace` | string | `` | Release namespace in which the leader issues the certificates of Gameplane's own parts (spec 057). Empty issues none. The chart always sets it. |
-| `--pki-ca-secret-name`, `--pki-ca-secret-namespace` | string | `` | Secret with a CA of your own (`ca.crt`, `ca.key`), only read. Empty name: the operator creates `gameplane-ca`. Empty namespace: `--pki-namespace`. |
-| `--pki-certificate-lifetime` | duration | `2160h` (at least 1h) | Lifetime of those certificates. |
-| `--pki-renew-before` | duration | `720h` (at most half the lifetime) | Time left at which one is renewed. |
+| `--pki-namespace` | string | `` | Release namespace whose certificate issuer `gameplane-pki` (spec 057) the operator reports on. Empty reports none. The chart always sets it. |
 | `--control-plane-namespace` | string | `gameplane-system` or `POD_NAMESPACE` env | Namespace containing remote cluster kubeconfig Secrets. The native chart passes the API credentials namespace. |
 | `--game-data-storage-class` | string | `` (cluster default), or `GAMEPLANE_GAME_DATA_STORAGE_CLASS` env | StorageClass name for game server data volumes (PVC.spec.storageClassName). Empty value is a no-op, preserving pre-feature behavior. Overridable per-GameServer or per-template; precedence chain: GameServer.spec > template.spec > this flag > cluster default. Applied on PVC creation only, never mutated on existing PVCs. |
 | `--game-ingress-policy` | bool | `true` | Reconcile per-GameServer ingress NetworkPolicy. |

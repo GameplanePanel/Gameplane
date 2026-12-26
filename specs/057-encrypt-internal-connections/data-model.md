@@ -33,7 +33,7 @@ The issuer deletes a managed Secret whose role is no longer in the list.
 - One URI per certificate; the role in it equals the `role` of its list entry or per-server kind.
 - A Secret's `ca.crt` never contains an authority that `gameplane-pki-status` does not list.
 - A per-server Secret is `legacy` or `install`, never a mix (one update moves it).
-- The issuer acts only as leader when the operator runs several replicas.
+- One issuer writes at a time: the Deployment has one replica and replaces it with `Recreate`. The store refuses a write to a Secret that changed since it was read.
 - `ca.key` is mounted by no Pod; the issuer reads it through the Kubernetes API.
 
 ## States

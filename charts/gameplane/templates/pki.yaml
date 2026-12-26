@@ -1,15 +1,14 @@
 {{- /*
 The certificates of Gameplane's own parts (spec 057). This chart renders no
-key: it lists the parts, and the issuer (the operator, or gameplane-pki where
-the chart installs no operator) writes one Secret per part. Add-on charts list
-their parts in ConfigMaps of their own, with the same label.
+key: it lists the parts, and the issuer writes one Secret per part. Add-on charts
+list their parts in ConfigMaps of their own, with the same label. The issuer is
+a Pod of its own: it may create Secrets, which Kubernetes cannot limit by name,
+and with that right the operator could get a token of any other part.
 */ -}}
 {{- $parts := include "gameplane.pkiParts" . | fromJsonArray }}
 {{- if $parts }}
 {{- $ca := include "gameplane.pkiCA" . | fromJson }}
 {{- $lifetimes := include "gameplane.pkiLifetimes" . | fromJson }}
-{{- $operator := eq (include "gameplane.operatorEnabled" .) "true" }}
-{{- $issuer := ternary "gameplane-operator" "gameplane-pki" $operator }}
 {{- if and $ca.name (include "gameplane.liveCluster" .) (not (.Values.argoCD | default dict).enabled) }}
 {{- $data := (lookup "v1" "Secret" $ca.namespace $ca.name).data | default dict }}
 {{- if not (and (index $data "ca.crt") (index $data "ca.key")) }}
@@ -68,7 +67,7 @@ roleRef:
   name: gameplane-pki
 subjects:
   - kind: ServiceAccount
-    name: {{ $issuer }}
+    name: gameplane-pki
     namespace: {{ .Release.Namespace }}
 {{- if $ca.name }}
 ---
@@ -97,10 +96,9 @@ roleRef:
   name: gameplane-pki-ca
 subjects:
   - kind: ServiceAccount
-    name: {{ $issuer }}
+    name: gameplane-pki
     namespace: {{ .Release.Namespace }}
 {{- end }}
-{{- if not $operator }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -130,6 +128,7 @@ spec:
         {{- include "gameplane.labels" . | nindent 8 }}
     spec:
       serviceAccountName: gameplane-pki
+      {{- include "gameplane.placement" (.Values.pki | default dict) | nindent 6 }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -195,6 +194,5 @@ spec:
         - { protocol: TCP, port: 6443 }
 {{- include "gameplane.ciliumAPIServerPolicy" (dict "root" . "name" "gameplane-pki-cilium" "namespace" .Release.Namespace
       "selector" (dict "matchLabels" (dict "app.kubernetes.io/name" "gameplane-pki" "app.kubernetes.io/instance" .Release.Name))) }}
-{{- end }}
 {{- end }}
 {{- end }}
