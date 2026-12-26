@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-26
 
-**Status**: Planned ([plan](plan.md)); OD-1 and OD-2 were settled by the maintainer on 2026-12-26 (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
+**Status**: Planned ([plan](plan.md), [tasks](tasks.md)); OD-1 and OD-2 were settled by the maintainer on 2026-12-26 (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
 
 **Input**: User description: "on the docs website, add interactive guide that will fully user side mock up the real interaction for the most important or add to explain by text only"
 

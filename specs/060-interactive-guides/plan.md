@@ -41,7 +41,7 @@ flowchart LR
 
 **Constraints**: production dashboards ship no player and no guide; only small `data-guide` attributes stay in the markup. No request leaves the website's origin.
 
-**Scale/Scope**: 6 guides of roughly 8 to 14 steps, 1 player, 1 list page; 7 pull requests in Gameplane, 7 in the website.
+**Scale/Scope**: 6 guides of roughly 8 to 14 steps, 1 player, 1 list page; 7 delivery steps, the second one split into four pull requests in Gameplane.
 
 ## Constitution Check
 
@@ -158,7 +158,8 @@ specs/060-interactive-guides/
 │   ├── frame-protocol.md
 │   ├── first-guides.md
 │   └── checks.md
-└── checklists/requirements.md
+├── checklists/requirements.md
+└── tasks.md
 ```
 
 ### Source Code
