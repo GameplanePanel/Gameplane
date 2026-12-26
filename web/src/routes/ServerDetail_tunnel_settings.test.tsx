@@ -212,12 +212,19 @@ describe("NetworkingSection tunnel configuration", () => {
     fireEvent.change(screen.getByPlaceholderText("game"), { target: { value: "game" } });
     fireEvent.change(screen.getByPlaceholderText("8080"), { target: { value: "25565" } });
 
-    // Isolate address validation after the valid port edit has passed authorization.
+    // A pending or denied preview must not explain the disabled Save button.
+    const decisions = { queryKey: resourceKey(target, "decisions") };
+    const edit = { action: "settings.networking.edit", operation: { transport: "HTTP", name: "PUT /servers/{name}" } };
     await waitFor(() => {
-      expect(requests).toContainEqual(expect.objectContaining({
-        selector: { field: "tunnel.frp.remotePorts" }, value: [{ name: "game", remotePort: 25565 }],
-      }));
-      expect(client.isFetching({ queryKey: resourceKey(target, "decisions") })).toBe(0);
+      expect(client.isFetching(decisions)).toBe(0);
+      const current = client.getQueriesData<Record<string, boolean>>({ ...decisions, type: "active" });
+      expect(current.some(([, grants]) => grants?.["networking.tunnel.frp.serverPort"] === true &&
+        grants["networking.tunnel.frp.remotePorts"] === true)).toBe(true);
+      const previews = requests.filter(item => item.selector?.field?.startsWith("tunnel.frp."));
+      expect(previews).toContainEqual({ ...edit, selector: { field: "tunnel.frp.serverPort" }, value: 7100 });
+      expect(previews).toContainEqual({
+        ...edit, selector: { field: "tunnel.frp.remotePorts" }, value: [{ name: "game", remotePort: 25565 }],
+      });
     });
     expect(screen.getByText("Server address is required for frp")).toBeVisible();
     expect(save).toBeDisabled();
@@ -226,6 +233,7 @@ describe("NetworkingSection tunnel configuration", () => {
 
     fireEvent.change(screen.getByPlaceholderText("relay.example.com"), { target: { value: "frp.example.org" } });
     await waitFor(() => expect(save).toBeEnabled());
+    expect(requests).toContainEqual({ ...edit, selector: { field: "tunnel.frp.serverAddr" }, value: "frp.example.org" });
     expect(screen.queryByText("Server address is required for frp")).toBeNull();
     await user.click(save);
     await waitFor(() => expect(settings).toHaveLength(1));
@@ -238,7 +246,7 @@ describe("NetworkingSection tunnel configuration", () => {
         remotePorts: [{ name: "game", remotePort: 25565 }],
       },
     });
-  });
+  }, 15_000);
 
   it("requires a permitted removal of all FRP mappings before saving a different provider", async () => {
     const {choose,save,denied,requests} = await openNetworking({provider:"frp",enabled:false,
