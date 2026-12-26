@@ -405,6 +405,13 @@ func main() {
 	}
 	go sftpTokens.Run(ctx)
 
+	// Installing add-ons from the panel (spec 058, User Story 6) is on only when
+	// the chart runs the installer next to this pod.
+	var addonInstaller *handlers.AddonInstaller
+	if os.Getenv("GAMEPLANE_ADDON_INSTALLER") == "true" && !cfg.standalone {
+		addonInstaller = &handlers.AddonInstaller{Kube: k8s.Typed, Namespace: releaseNamespace, Auditor: auditor, Store: store, Logger: logger}
+	}
+
 	// Notification delivery: watch CRD status transitions (server health,
 	// backup/restore outcomes) and push matching events to the sinks
 	// configured in Admin Settings. Best-effort mirror — never gates
@@ -601,7 +608,7 @@ func main() {
 			handlers.MountClustersWithSFTP(p, reg, nil, credentialsNS, cfg.clusterOps, sftpMount)
 		}
 		handlers.MountInstallation(p, store, cfg.standalone, Version)
-		handlers.MountAddons(p, addons, Version, releaseNamespace)
+		handlers.MountAddonsWithInstaller(p, addons, Version, releaseNamespace, addonInstaller)
 		handlers.MountEvents(p, reg)
 		handlers.MountDestinations(p, reg)
 		handlers.MountTunnelCredentials(p, reg)
@@ -674,6 +681,9 @@ func main() {
 			jobs.Go(func() { handlers.RunModpackAdoptSweep(leaderCtx, reg, agentLister, logger) })
 			// Theme sources refresh on their schedule, on the leader only (spec 043).
 			jobs.Go(func() { themeSvc.Run(leaderCtx) })
+			if addonInstaller != nil {
+				jobs.Go(func() { addonInstaller.RunResults(leaderCtx) })
+			}
 			jobs.Go(func() {
 				auditor.RunRetention(leaderCtx, time.Duration(cfg.auditRetentionDays)*24*time.Hour, 24*time.Hour, logger)
 			})

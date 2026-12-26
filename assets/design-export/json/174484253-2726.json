@@ -1,0 +1,299 @@
+{
+  "file": "174484253-2726",
+  "name": "Screen/Mobile — Admin Settings — Add-ons (Install from the panel)",
+  "type": "FRAME",
+  "x": 8790,
+  "y": 114509,
+  "width": 390,
+  "height": 1783,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Mobile TopBar",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 64,
+      "component": "Gameplane/Mobile TopBar",
+      "componentId": "1:1782",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [0, 16, 0, 16],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["Settings", "AD"]
+    },
+    {
+      "name": "Body",
+      "type": "FRAME",
+      "x": 0,
+      "y": 64,
+      "width": 390,
+      "height": 1719,
+      "fills": [{"type": "SOLID", "color": "#121114"}],
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 16,
+        "padding": [16, 16, 16, 16],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "background/background"},
+      "children": [
+        {
+          "name": "Page Header",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 16,
+          "width": 358,
+          "height": 53,
+          "component": "Gameplane/Page Header",
+          "componentId": "1:3282",
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "SPACE_BETWEEN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "HUG"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background"},
+          "texts": ["Add-ons", "Optional parts, each with its own Helm chart."]
+        },
+        {
+          "name": "Add-on dns",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 85,
+          "width": 358,
+          "height": 252,
+          "component": "Gameplane/Add-on Card/Mobile/Action",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "DNS",
+            "Not installed",
+            "Publishes server addresses as DNS records, through a provider or a hosted zone.",
+            "Install",
+            "helm install gameplane-dns oci://ghcr.io/gameplanepanel/charts/gameplane-dns --version 0.8.0 -n gameplane-system",
+            "Copy command"
+          ]
+        },
+        {
+          "name": "Add-on sftp",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 353,
+          "width": 358,
+          "height": 314,
+          "component": "Gameplane/Add-on Card/Mobile/Action",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "SFTP",
+            "Needs upgrade",
+            "Lets people open their server files with an SFTP client.",
+            "0.7.0",
+            "This add-on is older than the panel (0.8.0). Upgrade it here or with this command. Your settings are kept.",
+            "Upgrade",
+            "helm upgrade gameplane-sftp oci://ghcr.io/gameplanepanel/charts/gameplane-sftp --version 0.8.0 -n gameplane-system --reset-then-reuse-values",
+            "Copy command"
+          ]
+        },
+        {
+          "name": "Add-on mcp-server",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 683,
+          "width": 358,
+          "height": 134,
+          "component": "Gameplane/Add-on Card/Mobile/Action",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "MCP server",
+            "Installing",
+            "Lets an AI assistant read the cluster state. It cannot change anything.",
+            "Started by admin 20 seconds ago. You can leave this page, the installation goes on."
+          ]
+        },
+        {
+          "name": "Add-on audit-syslog-bridge",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 833,
+          "width": 358,
+          "height": 310,
+          "component": "Gameplane/Add-on Card/Mobile/Action",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "Syslog bridge",
+            "Install failed",
+            "Forwards audit events to a syslog or SIEM collector.",
+            "Helm could not finish: Deployment gameplane-audit-syslog-bridge is not ready after 5 minutes.",
+            "Try again",
+            "helm install gameplane-audit-syslog-bridge oci://ghcr.io/gameplanepanel/charts/gameplane-audit-syslog-bridge --version 0.8.0 -n gameplane-system --set syslog.addr=syslog.example:514",
+            "Copy command"
+          ]
+        },
+        {
+          "name": "Add-on telemetry-receiver",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 1159,
+          "width": 358,
+          "height": 96,
+          "component": "Gameplane/Add-on Card/Mobile/Action",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": ["Telemetry receiver", "Installed", "Collects the usage reports of your own panels.", "0.8.0"]
+        },
+        {
+          "name": "Add-on monitoring",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 1271,
+          "width": 358,
+          "height": 148,
+          "component": "Gameplane/Add-on Card/Mobile/Action",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "Monitoring",
+            "Needs upgrade",
+            "Prometheus monitors, alert rules and Grafana dashboards.",
+            "0.7.0",
+            "This add-on is older than the panel (0.8.0).",
+            "Argo CD manages this add-on. Change its version there."
+          ]
+        },
+        {
+          "name": "Add-on node-diagnostics",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 1435,
+          "width": 358,
+          "height": 268,
+          "component": "Gameplane/Add-on Card/Mobile/Action",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "Node diagnostics",
+            "Not installed",
+            "Network captures taken on the node, in a separate namespace.",
+            "Install",
+            "helm install gameplane-node-diagnostics oci://ghcr.io/gameplanepanel/charts/gameplane-node-diagnostics --version 0.8.0 -n gameplane-system",
+            "Copy command"
+          ]
+        }
+      ]
+    }
+  ]
+}

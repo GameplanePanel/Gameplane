@@ -17,7 +17,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | **Netguard** | `netguard/specs.md` | SSRF dial-guard preventing malicious outbound HTTP requests (e.g., stopping metadata server access during mod downloads). |
 | **Gameaction** | `gameaction/specs.md` | Validates and sanitizes RCON inputs/admin commands before they hit the game server to prevent command injection. |
 | **Gameproto** | `gameproto/specs.md` | Wire-protocol parsing (Minecraft/Terraria) to safely handle ping handshakes without corrupting game server connections. |
-| **Addon** | `addon/specs.md` | Add-on presence records (spec 058): the seven add-on names, record keys, decoder, version states and the reader of mounted records; shared by API and operator. |
+| **Addon** | `addon/specs.md` | Add-on presence records (spec 058): the seven add-on names, record keys, decoder, version states and the reader of mounted records, and the contract of runs from the panel (short form, request, result); shared by the API, the operator and the add-on installer (`operator/cmd/addon-installer`, `operator/internal/addoninstall`). |
 | **Pki** | `pki/specs.md` | Internal certificates (spec 057): identities, the issuer loop with its Kubernetes and file stores, and mTLS configurations that check the caller; shared by operator and API. |
 | **Gameversion** | `gameversion/specs.md` | Custom game version resolver (spec 050): checks a typed version against a template's `customVersion` rule, picks its image range and names its mod volume; shared by operator, API and gp-module. |
 

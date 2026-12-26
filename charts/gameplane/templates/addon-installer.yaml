@@ -1,0 +1,194 @@
+{{- /*
+Installs and upgrades the official add-on charts when the main admin asks for
+it in the dashboard (spec 058, User Story 6). Rendered only when
+addonInstaller.enabled is true. Contract:
+specs/058-split-helm-chart/contracts/panel-install.md.
+*/ -}}
+{{- $installer := .Values.addonInstaller | default dict }}
+{{- if $installer.enabled }}
+{{- if .Values.api.standalone }}
+{{- fail "addonInstaller.enabled does not work with api.standalone: a standalone panel has no access to its cluster. Install add-ons with helm" }}
+{{- end }}
+{{- if ne (include "gameplane.apiEnabled" .) "true" }}
+{{- fail "addonInstaller.enabled needs the panel API (api.enabled=true). On a cluster without it, install add-ons with helm" }}
+{{- end }}
+{{- $name := "gameplane-addon-installer" }}
+{{- $selector := dict "app.kubernetes.io/name" $name "app.kubernetes.io/instance" .Release.Name }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# What the main admin asked for. Only the API writes it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-addon-requests
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+---
+# What the installer did and sees. The API can only read it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-addon-installer
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+---
+# The API gets these two ConfigMaps and nothing an install needs (FR-035).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gameplane-api-addon-requests
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [gameplane-addon-requests]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [gameplane-addon-installer]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gameplane-api-addon-requests
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: gameplane-api-addon-requests }
+subjects:
+  - { kind: ServiceAccount, name: gameplane-api, namespace: {{ .Release.Namespace }} }
+---
+# Every kind the add-on charts create, and every right they give to their own
+# parts: Kubernetes lets nobody hand out a right they do not hold. Close to
+# cluster admin, because add-ons create namespaces and cluster roles.
+# charts/tests/check_addon_installer.py compares this list with the charts.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-addon-installer
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, configmaps, secrets, services, serviceaccounts, persistentvolumeclaims, resourcequotas, pods]
+    verbs: &manage [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: *manage
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: *manage
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: *manage
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: *manage
+  - apiGroups: [cilium.io]
+    resources: [ciliumnetworkpolicies]
+    verbs: *manage
+  - apiGroups: [monitoring.coreos.com]
+    resources: [servicemonitors, podmonitors, prometheusrules]
+    verbs: *manage
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: *manage
+  - apiGroups: [gameplane.local]
+    resources: [dnszones, dnszones/status, dnszones/finalizers, dnsrecordsets, dnsrecordsets/status, dnsrecordsets/finalizers]
+    verbs: *manage
+  - apiGroups: [gameplane.local]
+    resources: [gametemplates, modules, modulesources, gameservers, backups, backupschedules, restores]
+    verbs: &read [get, list, watch]
+  - apiGroups: [""]
+    resources: [events, pods/log]
+    verbs: *read
+  # Read by Helm: whether a workload is ready, and the API server's addresses.
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: *read
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: *read
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-addon-installer
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Name }}-addon-installer }
+subjects:
+  - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }} }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # Two installers would run the same request twice.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- toYaml $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        {{- include "gameplane.labels" . | nindent 8 }}
+    spec:
+      {{- include "gameplane.placement" $installer | nindent 6 }}
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: addon-installer
+          image: {{ include "gameplane.componentImage" (list . "addon-installer") }}
+          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
+          env:
+            - name: GAMEPLANE_NAMESPACE
+              valueFrom:
+                fieldRef: { fieldPath: metadata.namespace }
+          resources: {{- toYaml $installer.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+{{- include "gameplane.ciliumAPIServerPolicy" (dict "root" . "name" "gameplane-addon-installer-apiserver-cilium" "namespace" .Release.Namespace "selector" (dict "matchLabels" $selector)) }}
+---
+# It talks to the Kubernetes API only and listens on nothing. Kept even when
+# networkPolicies.enabled is false, because of the rights it holds.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- toYaml $selector | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: {{- include "gameplane.apiServerEgressPeers" . | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 6443 }
+{{- end }}

@@ -366,6 +366,12 @@ operator/
 │   Entry point; parses CLI flags (metrics/probe addresses, image refs, certificate paths,
 │   CIDR allowlists), constructs manager and controller-runtime objects, starts reconcilers.
 │
+├── cmd/addon-installer/main.go, internal/addoninstall/
+│   The add-on installer (spec 058), a program and image of its own
+│   (`Dockerfile.addon-installer`): runs Helm on the packaged add-on charts for
+│   requests the API writes to a ConfigMap. The manager imports none of it.
+│   Contract: specs/058-split-helm-chart/contracts/panel-install.md.
+│
 ├── api/v1alpha1/
 │   CRD type definitions (gameserver_types.go, gametemplate_types.go, backup_types.go,
 │   backupschedule_types.go, restore_types.go, module_types.go, modulesource_types.go,
