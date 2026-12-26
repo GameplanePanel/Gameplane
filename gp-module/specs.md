@@ -116,6 +116,19 @@ that serve as provider credentials. The preview omits private inputs to
 the digest. Loader display names can change without revoking a grant.
 The panel owns approvals and Blocks. The CLI never publishes a grant.
 
+The settings field names come from `pkg/serveraccess.StaticFields`. A
+`settings.version` grant can select the game version or the server's
+template update policy independently. The [selector table](../specs/039-per-server-access/contracts/permission-catalog.md#settings-and-module-selectors)
+also distinguishes process stop and Pod shutdown timers, load balancer
+selection, public DNS mappings and the frp trust bundle.
+
+An action in a template's quick menu needs an approved permission and a
+supported command mapping. The Vintage Story `server-stats` mapping accepts
+only the argument-free `stats` command over Source RCON. It also requires
+`players.count`. Only the anonymous count reaches the caller. Review a
+new command's parameters, effects and output before adding a mapping.
+Unrecognized commands stay unavailable even to the panel administrator.
+
 The API and agent use `pkg/serveraccess.FilePolicy.AllowsRename` for the
 source, destination and any replacement. Moving a directory requires
 coverage of both subtrees, including children that can appear during the
