@@ -1187,3 +1187,23 @@ The version cap also applies behind API path prefixes. SPDY TLS/header negotiati
 Standalone `/modules/*` requests require one explicit registered remote `cluster` selector and cluster-wide module permission on that target. The selected remote operator owns module reconciliation; upload ConfigMaps use the configured operator namespace. Combined installs retain local module ownership and reject remote selectors on this surface. Local node credential minting is incompatible with standalone startup; Kubernetes system-log endpoints return 501 and the dashboard directs administrators to container logs.
 
 See [standalone installation](../docs/standalone-panel.md) and [design](../specs/done_025-standalone-panel/spec.md).
+
+## Mod installation and updates (spec 039)
+
+A server member needs `content.view` to list installed mods at
+`GET /servers/{name}/mods`. The response omits download URLs.
+The API checks the selected server UID and the action for each request.
+
+| Request | Additional access | Selection |
+|---|---|---|
+| `POST /servers/{name}/mods/install` with `meta` | `content.browse` and `content.install` | The approved provider, project and version determine the artifact. |
+| The same request with `meta` and `replaces` | `content.browse` and `content.update` | The installed name must belong to the same project. |
+| The same request with a direct `url` and optional `name` | `content.installUrl` | The file remains unmanaged. A direct URL cannot replace an installed file. |
+| `POST /servers/{name}/mods/upload` | `content.upload` | Supply a single multipart file. |
+| `DELETE /servers/{name}/mods?name=…` | `content.remove` | Supply exactly one installed name. |
+
+The API derives the install intent. A conflicting intent, an unverified catalog
+identity or an unapproved artifact is refused. An occupied destination or
+changed project returns 409. After a failed transfer, check the installed
+list before starting a new install. The API never retries the POST on an
+older route. See [agent download and publication rules](../agent/specs.md#scoped-mod-installs).
