@@ -62,7 +62,7 @@ func TestRevalidateStreams_SFTPTransferSlidesSession(t *testing.T) {
 		select {
 		case <-r.Context().Done():
 			w.WriteHeader(http.StatusGatewayTimeout)
-		case <-time.After(3 * time.Second):
+		case <-time.After(5 * time.Second):
 			w.WriteHeader(http.StatusOK)
 		}
 	}))
