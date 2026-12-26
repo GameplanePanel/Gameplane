@@ -842,6 +842,7 @@ func main() {
 			SuppliedCANamespace: pkiCASecretNamespace,
 			Lifetime:            pkiLifetime,
 			RenewBefore:         pkiRenewBefore,
+			Legacy:              controller.LegacyCertificates(mgr.GetClient(), agentCASecretNamespace, agentCASecretName),
 		}); err != nil {
 			setupLog.Error(err, "unable to set up the certificate issuer")
 			os.Exit(1)
