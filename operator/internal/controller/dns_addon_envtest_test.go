@@ -4,8 +4,6 @@ package controller
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -100,9 +98,7 @@ func TestGameServer_DNSFollowsTheAddon(t *testing.T) {
 		return cur.Status.DNS != nil, "status.dns not set yet"
 	})
 
-	if err := os.RemoveAll(filepath.Join(dir, string(addon.DNS))); err != nil {
-		t.Fatal(err)
-	}
+	removeAddonRecord(t, dir, addon.DNS)
 	eventually(t, func() (bool, string) {
 		var cur gameplanev1alpha1.GameServer
 		if err := k8sClient.Get(context.Background(), key, &cur); err != nil {

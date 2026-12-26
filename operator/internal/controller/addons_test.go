@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,16 +14,32 @@ import (
 	"github.com/GameplanePanel/gameplane/addon"
 )
 
+// writeAddonRecord puts a record in place the way a ConfigMap volume does: the
+// whole folder at once, so a running reader never sees half a record.
 func writeAddonRecord(t *testing.T, dir string, n addon.Name, data map[string]string) {
 	t.Helper()
-	folder := filepath.Join(dir, string(n))
-	if err := os.MkdirAll(folder, 0o750); err != nil {
+	staged := filepath.Join(t.TempDir(), string(n))
+	if err := os.Mkdir(staged, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	for key, value := range data {
-		if err := os.WriteFile(filepath.Join(folder, key), []byte(value), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(staged, key), []byte(value), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	removeAddonRecord(t, dir, n)
+	if err := os.Rename(staged, filepath.Join(dir, string(n))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// removeAddonRecord takes a record away in one step; it is fine when there is
+// none.
+func removeAddonRecord(t *testing.T, dir string, n addon.Name) {
+	t.Helper()
+	err := os.Rename(filepath.Join(dir, string(n)), filepath.Join(t.TempDir(), string(n)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
 	}
 }
 
@@ -96,9 +114,7 @@ func TestAddonReader_RunsOnEveryReplicaUntilStopped(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the installed add-on was not noticed")
 	}
-	if err := os.RemoveAll(filepath.Join(dir, "dns")); err != nil {
-		t.Fatal(err)
-	}
+	removeAddonRecord(t, dir, addon.DNS)
 	select {
 	case <-changes:
 	case <-time.After(10 * time.Second):
