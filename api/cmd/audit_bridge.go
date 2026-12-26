@@ -15,9 +15,9 @@ import (
 const (
 	// bridgeService is the Service of the audit syslog bridge add-on.
 	bridgeService = "gameplane-audit-syslog-bridge"
-	// bridgeTokenFile is where the chart mounts the token the add-on generated,
+	// bridgeAuthFile is where the chart mounts the token the add-on generated,
 	// as an optional Secret volume, so reading it needs no Kubernetes access.
-	bridgeTokenFile = "/etc/gameplane/addon-secrets/audit-syslog-bridge/token"
+	bridgeAuthFile = "/etc/gameplane/addon-secrets/audit-syslog-bridge/token"
 )
 
 // bridgeTarget is the audit webhook receiver while no URL is configured: the
