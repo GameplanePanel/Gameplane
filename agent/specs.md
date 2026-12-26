@@ -397,8 +397,17 @@ requests. It checks the full selection before querying the game. Each
 definition covers the game, RCON protocol, metric ID, command, extraction
 regex, display name, unit and optional performance declaration. Duplicate
 IDs, missing declarations and mismatched definitions fail with 409.
-The scoped route excludes commands that require a separate action grant
-and requires a single named `value` group in the extraction regex.
+The scoped route requires a single named `value` group in the extraction
+regex. The agent excludes known writes and protected player lists before
+compiling readouts for any route or automatic polling. It checks each
+statement, including adapter aliases. The Minecraft Java Source command
+`list` permits only the reviewed numeric online-count extraction. The
+Palworld adapter rejects `settings` and `players`. Its `metrics` response
+contains player counts alongside FPS. The API requires `players.count`
+for the Minecraft count and for Palworld metrics other than the exact
+bundled FPS extraction. This prerequisite participates in the readout
+definition. Module authors must ensure custom queries are read-only and
+their selected values respect separate visibility rules.
 On-demand reads execute only selected commands and cache their values for
 five seconds per readout. Games with automatic monitoring use the existing
 sample cache. A panel request cannot start or reschedule a monitoring cycle.

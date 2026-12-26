@@ -1804,12 +1804,19 @@ back to the default. The user needs access to that metric separately.
 
 #### Status
 
-`capabilities.status.metrics` declares live readouts on the Overview
-tab. Each runs a read-only RCON query and extracts a value via a named-group
-regex (the group must be `value`). Access requires `metrics.view` for the
-specific metric. A metric cannot stand in for a named action. For example,
-the permission validator rejects `save-all flush`, `say` and `kick` when
-referenced as metrics.
+`capabilities.status.metrics` declares live readouts on Overview. Use one
+read-only query and exactly one named regex group called `value`. Both
+the effective permission and the running agent must agree on the readout.
+Keep the game, protocol, command and extraction rule together during rollout.
+The dashboard withdraws the label and any automatic command prefill if the
+user loses `metrics.view` for that ID. An edit the user typed stays in the
+dialog while the command and its parameters are otherwise unchanged.
+
+Review the effect of the query before publishing. In Minecraft, `difficulty`
+reads the current setting and `difficulty hard` changes it. Use a named
+action for the latter. Never use a roster, settings dump or moderation
+command as a metric. This rule also applies to automatic monitoring, which
+can run without an open dashboard.
 
 ```yaml
 capabilities:
@@ -1826,10 +1833,17 @@ capabilities:
         unit: ""                    # optional suffix, e.g. "ms", "TPS"
 ```
 
-Values are cached for a few seconds. A metric whose command errors or
-doesn't match this cycle is shown with an empty value rather than
-dropped, so the panel layout stays stable. When the game has no RCON the
-endpoint returns nothing and the dashboard omits the panel.
+The agent caches on-demand values for five seconds per readout. A failed
+query or a missing regex match leaves an empty value. For a monitored
+game, Overview uses the agent's existing samples. Opening the page does
+not schedule another monitoring cycle.
+
+Readouts that can disclose a player count need `players.count` as well as
+`metrics.view`. The reviewed Minecraft Java `list` extraction captures only
+the number in `There are (?P<value>\d+) of a max`. Keep the shipped
+Palworld frame-rate rule when granting FPS alone. Other extractions from
+that adapter's `metrics` response can include player counts. A Block on
+either required action hides the readout.
 
 #### Mods
 

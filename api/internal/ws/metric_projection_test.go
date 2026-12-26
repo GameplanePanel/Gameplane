@@ -34,21 +34,36 @@ func newMetricFixture(t *testing.T, ids ...string) metricFixture {
 	t.Helper()
 	tps := sa.StatusMetric{ID: "tps", DisplayName: "Server TPS", Unit: "Hz", Command: "tps", Regex: "TPS: (?P<value>[0-9]+)"}
 	seed := sa.StatusMetric{ID: "seed", DisplayName: "World seed", Command: "seed", Regex: "Seed: (?P<value>[0-9]+)"}
-	metric := func(m sa.StatusMetric) any {
-		return map[string]any{"id": m.ID, "displayName": m.DisplayName, "unit": m.Unit, "command": m.Command, "regex": m.Regex}
-	}
-	ctx, store, k, reg := newGameRouteFixture(t, map[string]any{
-		"game": "test-game", "image": "image", "rcon": map[string]any{"protocol": "source"},
-		"capabilities": map[string]any{"status": map[string]any{"metrics": []any{metric(tps), metric(seed)}}},
-	}, `[{"action":"server.view"}]`)
-	f := metricFixture{ctx: ctx, rt: &access.Runtime{Registry: reg, Store: store}, k: k, tps: tps, seed: seed}
-	if err := f.grant(ctx, ids...); err != nil {
+	f := newStatusFixture(t, "test-game", "source", tps, seed)
+	f.tps, f.seed = tps, seed
+	if err := f.grant(f.ctx, ids...); err != nil {
 		t.Fatal(err)
 	}
 	return f
 }
 
+func newStatusFixture(t *testing.T, game, protocol string, metrics ...sa.StatusMetric) metricFixture {
+	t.Helper()
+	data, err := json.Marshal(metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []any
+	if err := json.Unmarshal(data, &rows); err != nil {
+		t.Fatal(err)
+	}
+	ctx, store, k, reg := newGameRouteFixture(t, map[string]any{
+		"game": game, "image": "image", "rcon": map[string]any{"protocol": protocol},
+		"capabilities": map[string]any{"status": map[string]any{"metrics": rows}},
+	}, `[{"action":"server.view"}]`)
+	return metricFixture{ctx: ctx, rt: &access.Runtime{Registry: reg, Store: store}, k: k}
+}
+
 func (f metricFixture) grant(ctx context.Context, ids ...string) error {
+	return f.grantMetrics(ctx, false, ids...)
+}
+
+func (f metricFixture) grantMetrics(ctx context.Context, counts bool, ids ...string) error {
 	srv, err := f.rt.Resolve(ctx, "local", scope.DefaultNamespace, "alpha")
 	if err != nil {
 		return err
@@ -61,7 +76,11 @@ func (f metricFixture) grant(ctx context.Context, ids ...string) error {
 		}
 		selectors = append(selectors, sel)
 	}
-	grants, err := json.Marshal([]sa.Grant{{Action: "server.view"}, {Action: "metrics.view", Selectors: selectors}})
+	permissions := []sa.Grant{{Action: "server.view"}, {Action: "metrics.view", Selectors: selectors}}
+	if counts {
+		permissions = append(permissions, sa.Grant{Action: "players.count"})
+	}
+	grants, err := json.Marshal(permissions)
 	if err != nil {
 		return err
 	}
@@ -133,6 +152,103 @@ func TestScopedMetricCannotDispatchMutationEvenWithExactDirectGrant(t *testing.T
 		http.NotFound(w, r)
 	})
 	statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+}
+
+func TestScopedMetricsCannotProbeKnownActionsOrPlayerData(t *testing.T) {
+	for _, tc := range []struct {
+		game, protocol string
+		commands       []string
+	}{
+		{"minecraft-java", "source", []string{"difficulty hard", "list", "seed; time set noon"}},
+		{"vintage-story", "source", []string{"stats", "list clients"}},
+		{"palworld", "palworld", []string{"save", "announce hey", "players", "settings"}},
+		{"conan-exiles", "source", []string{"ListPlayers", "listbans"}},
+	} {
+		t.Run(tc.game, func(t *testing.T) {
+			var ids []string
+			var metrics []sa.StatusMetric
+			for i, cmd := range tc.commands {
+				id := fmt.Sprintf("alias-%d", i)
+				ids = append(ids, id)
+				metrics = append(metrics, sa.StatusMetric{ID: id, Command: cmd, Regex: "(?P<value>.*)"})
+			}
+			f := newStatusFixture(t, tc.game, tc.protocol, metrics...)
+			if err := f.grantMetrics(f.ctx, true, ids...); err != nil {
+				t.Fatal(err)
+			}
+			router := f.router(t, func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("protected command reached the agent: %s", r.URL)
+				http.NotFound(w, r)
+			})
+			statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+		})
+	}
+}
+
+func TestScopedMetricCountBlockPreventsDispatchAndDisclosure(t *testing.T) {
+	for _, tc := range []struct {
+		game, protocol        string
+		count, other          sa.StatusMetric
+		otherValue, otherBody string
+	}{
+		{"minecraft-java", "source",
+			sa.StatusMetric{ID: "online", DisplayName: "Online", Command: "list", Regex: `There are (?P<value>\d+) of a max`},
+			sa.StatusMetric{ID: "difficulty", DisplayName: "Difficulty", Command: "difficulty", Regex: `The difficulty is (?P<value>\w+)`},
+			"normal", `[{"id":"difficulty","displayName":"Difficulty","value":"normal"}]`},
+		{"palworld", "palworld",
+			sa.StatusMetric{ID: "online", DisplayName: "Online", Command: "metrics", Regex: `"currentplayernum":(?P<value>\d+)`},
+			sa.StatusMetric{ID: "server-fps", DisplayName: "Server frame rate", Command: "metrics", Regex: `"serverfps"\s*:\s*(?P<value>[0-9]+)\s*[,}]`, Unit: "FPS", Performance: &sa.PerformanceMetric{Signal: "frame_rate", Unit: "per_second"}},
+			"30", `[{"id":"server-fps","displayName":"Server frame rate","value":"30","unit":"FPS"}]`},
+	} {
+		t.Run(tc.game, func(t *testing.T) {
+			f := newStatusFixture(t, tc.game, tc.protocol, tc.count, tc.other)
+			if err := f.grant(f.ctx, tc.count.ID); err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			router := f.router(t, func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				m, value := tc.count, "2"
+				if n == 3 {
+					m, value = tc.other, tc.otherValue
+				}
+				proof := m.Definition(tc.game, tc.protocol)
+				if proof == "" || !slices.Equal(r.URL.Query()["metric"], []string{m.ID + ":" + proof}) {
+					t.Errorf("wrong metric selection at call %d: %v", n, r.URL)
+				}
+				if n == 2 {
+					_, err := f.rt.Store.DB.ExecContext(r.Context(), `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+						VALUES('count-hold',42,'local','registration',?,'ns','alpha','gs-uid','players.count','[]')`, scope.DefaultNamespace)
+					if err != nil {
+						t.Error(err)
+					}
+				}
+				_ = json.NewEncoder(w).Encode([]sa.MetricReading{{ID: m.ID, Definition: proof, Value: value}})
+			})
+			statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+			if calls.Load() != 0 {
+				t.Fatal("queried count without players.count")
+			}
+			if err := f.grantMetrics(f.ctx, true, tc.count.ID); err != nil {
+				t.Fatal(err)
+			}
+			statusCall(t, f.ctx, router, "", 200, `[{"id":"online","displayName":"Online","value":"2"}]`)
+			// The second request gains a Block in flight. The next request
+			// must honor the same Block without contacting the agent.
+			statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+			statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+			if calls.Load() != 2 {
+				t.Fatalf("blocked request reached the agent: %d calls", calls.Load())
+			}
+			if err := f.grantMetrics(f.ctx, true, tc.count.ID, tc.other.ID); err != nil {
+				t.Fatal(err)
+			}
+			statusCall(t, f.ctx, router, "", 200, tc.otherBody)
+			if calls.Load() != 3 {
+				t.Fatal("independent metric was not queried exactly once")
+			}
+		})
+	}
 }
 
 func TestScopedMetricsDiscardUnverifiedResponsesAndNeverRequestHiddenCommands(t *testing.T) {

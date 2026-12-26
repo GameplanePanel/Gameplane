@@ -53,8 +53,15 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 	players, _, _ := unstructured.NestedMap(s.templateSpec, "capabilities", "players")
 	switch r.Action {
 	case "metrics.view":
-		_, proof := s.MetricImplementation(r.Selector.Field)
-		return nil, hasRcon && r.Selector.Definition != "" && proof != ""
+		m, proof := s.MetricImplementation(r.Selector.Field)
+		if !hasRcon || r.Selector.Definition == "" || proof == "" {
+			return nil, false
+		}
+		game, _ := s.templateSpec["game"].(string)
+		if m.RequiresPlayerCount(game, protocol) {
+			return []Request{{Action: "players.count", Operation: Projection("players.count")}}, true
+		}
+		return nil, true
 	case "players.count":
 		// The agent reports unknown counts (-1) even on modules without a query.
 		return nil, s.templateSpec != nil

@@ -42,7 +42,7 @@ type PerformanceMetric struct {
 func (m StatusMetric) Definition(game, protocol string) string {
 	if game == "" || protocol == "" || protocol == "none" || !actionName.MatchString(m.ID) ||
 		len(m.Command) > MaxStatusCommandBytes || len(m.Regex) > MaxStatusRegexBytes ||
-		ValidateCommandReference(m.Command, false) != nil {
+		m.ValidateQuery(game, protocol) != nil {
 		return ""
 	}
 	re, err := regexp.Compile(m.Regex)
@@ -52,10 +52,15 @@ func (m StatusMetric) Definition(game, protocol string) string {
 	if i := re.SubexpIndex("value"); i < 0 || slices.Contains(re.SubexpNames()[i+1:], "value") {
 		return ""
 	}
-	data, err := json.Marshal(struct {
+	binding := struct {
 		Game, Protocol string
 		Metric         StatusMetric
-	}{game, protocol, m})
+		Requires       string `json:",omitempty"`
+	}{Game: game, Protocol: protocol, Metric: m}
+	if m.RequiresPlayerCount(game, protocol) {
+		binding.Requires = "players.count"
+	}
+	data, err := json.Marshal(binding)
 	if err != nil {
 		return ""
 	}

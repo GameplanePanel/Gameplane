@@ -68,12 +68,31 @@ type Source struct {
 // New validates the declared readouts and creates their shared cache and collector.
 // Call Run to collect opted-in performance readings independently of requests.
 func New(rc Rcon, spec *caps.Status) *Source {
+	return NewForGame(rc, spec, "", "")
+}
+
+// NewForGame binds the scoped route to the declarations this agent loaded at
+// startup. All polling and request paths share the same read-only commands.
+func NewForGame(rc Rcon, spec *caps.Status, game, protocol string) *Source {
 	s := &Source{rc: rc, execSlot: make(chan struct{}, 1), commandTimeout: 3 * time.Second, cached: []Result{}}
-	if spec != nil {
-		s.metrics = compile(spec.Metrics)
+	if spec == nil {
+		return s
 	}
+	s.metrics = compile(spec.Metrics, game, protocol)
 	for _, m := range s.metrics {
 		s.automatic = s.automatic || m.performance != nil
+	}
+	if len(spec.Metrics) > sa.MaxStatusMetrics || game == "" || protocol == "" {
+		return s
+	}
+	// Duplicate IDs are ambiguous even when only one row compiled.
+	s.definitions = make(map[string]string, len(spec.Metrics))
+	for _, m := range spec.Metrics {
+		if _, seen := s.definitions[m.ID]; seen {
+			s.definitions[m.ID] = ""
+		} else {
+			s.definitions[m.ID] = m.Definition(game, protocol)
+		}
 	}
 	return s
 }
@@ -86,11 +105,14 @@ func (s *Source) Mount(r chi.Router) { r.Get("/status", s.serve) }
 
 var metricID = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
-func compile(specs []caps.StatusMetric) []metric {
+func compile(specs []caps.StatusMetric, game, protocol string) []metric {
 	out := make([]metric, 0, min(len(specs), sa.MaxStatusMetrics))
 	seen := map[string]bool{}
 	for _, s := range specs[:min(len(specs), sa.MaxStatusMetrics)] {
 		if seen[s.ID] || len(s.ID) > 63 || !metricID.MatchString(s.ID) || s.Command == "" || len(s.Command) > maxCommandBytes || s.Regex == "" || len(s.Regex) > maxRegexBytes {
+			continue
+		}
+		if s.ValidateQuery(game, protocol) != nil {
 			continue
 		}
 		re, err := regexp.Compile(s.Regex)

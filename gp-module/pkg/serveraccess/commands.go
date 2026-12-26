@@ -101,9 +101,7 @@ func ValidateCommandReference(command string, singleAction bool) error {
 	}
 	// Inspect every statement. Allowing a conventional prefix here never
 	// makes that alias an executable command in the exact classifier.
-	for _, statement := range strings.FieldsFunc(command, func(r rune) bool {
-		return r == ';' || r == '\n' || r == '\r' || r == '&' || r == '|'
-	}) {
+	for _, statement := range commandStatements(command) {
 		parts := strings.Fields(statement)
 		if len(parts) == 0 {
 			continue
@@ -120,6 +118,12 @@ func ValidateCommandReference(command string, singleAction bool) error {
 		}
 	}
 	return nil
+}
+
+func commandStatements(command string) []string {
+	return strings.FieldsFunc(command, func(r rune) bool {
+		return r == ';' || r == '\n' || r == '\r' || r == '&' || r == '|'
+	})
 }
 
 func canonicalCommandEffect(verb string) string {

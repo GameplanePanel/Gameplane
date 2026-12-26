@@ -293,7 +293,10 @@ for the dashboard and read-only MCP clients. The API selects each allowed
 digest through the [UID-bound status route](../agent/specs.md#versioned-gateway-targets).
 Access previews and live reads exclude metrics with protected command
 effects or an invalid or ambiguous `value` extraction rule.
-Only the panel can choose these upstream IDs. Missing, duplicate, extra or
+The [player visibility rules](../specs/039-per-server-access/contracts/permission-catalog.md#player-visibility-and-moderation)
+also apply to readouts. A count needs `players.count` in addition to its
+`metrics.view` field. Recheck both when projecting the result.
+Only the panel can choose the upstream IDs. Missing, duplicate, extra or
 mismatched rows fail the read. A cold monitoring cache returns an empty
 array. Labels and units come from the reviewed template.
 

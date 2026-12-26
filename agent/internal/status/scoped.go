@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/GameplanePanel/gameplane/agent/internal/caps"
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"github.com/go-chi/chi/v5"
@@ -16,24 +15,6 @@ import (
 type cachedReading struct {
 	value string
 	at    time.Time
-}
-
-// NewForGame binds the scoped route to the declarations this agent loaded at
-// startup. Duplicate IDs are ambiguous even when only one row compiled.
-func NewForGame(rc Rcon, spec *caps.Status, game, protocol string) *Source {
-	s := New(rc, spec)
-	if spec == nil || len(spec.Metrics) > sa.MaxStatusMetrics {
-		return s
-	}
-	s.definitions = make(map[string]string, len(spec.Metrics))
-	for _, m := range spec.Metrics {
-		if _, seen := s.definitions[m.ID]; seen {
-			s.definitions[m.ID] = ""
-		} else {
-			s.definitions[m.ID] = m.Definition(game, protocol)
-		}
-	}
-	return s
 }
 
 // MountScoped registers the readout protocol only below the target UID guard.

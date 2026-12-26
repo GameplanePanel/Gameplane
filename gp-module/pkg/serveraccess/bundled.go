@@ -77,6 +77,9 @@ func BundledDefinition(spec map[string]any, image, dataRoot, action string, s Se
 	case action == "metrics.view":
 		status, _ := caps["status"].(map[string]any)
 		fields["mapping"] = definitionEntry(status["metrics"], "id", s.Field)
+		if metricRequiresPlayerCount(spec, fields["mapping"]) {
+			fields["requires"] = []string{"players.count"}
+		}
 	case action == "settings.game.view" || action == "settings.game.edit" ||
 		action == "settings.environment.view" || action == "settings.environment.edit":
 		fields["mapping"] = definitionEntry(spec["configSchema"], "name", s.Field)

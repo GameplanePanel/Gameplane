@@ -76,6 +76,15 @@ For Kick and Ban, recheck the selected player against an uncached roster before 
 
 A template menu entry alone conveys no authority. Vintage Story's `server-stats` is a reviewed `actions.run` selector for argument-free `stats` over Source RCON. It also needs `players.count`. Only the anonymous count may be returned. Raw roster commands such as ARK's `ListPlayers` and Conan's `listplayers` remain unavailable as named actions. Raw replies can include player identifiers. Use the separately authorized console for that operation.
 
+A status metric cannot expose a raw roster, a settings dump or the result
+of a write. Require both the reviewed `metrics.view` selector and
+`players.count` for an anonymous player count, including the supported
+Minecraft Java `list` extraction. The Palworld `metrics` response contains
+player counts. The shipped frame-rate extraction is independent, and other
+extractions from that response require `players.count`. A Block on either
+required action wins. Apply the same checks to command prefills. See the
+[module status rules](../../../docs/module-authoring.md#status).
+
 For example, a Block on `players.ban` denies the panel’s Ban action and any reviewed module button that bans a player. If the user still has effective `console.send`, show in the preview that they can type commands into the game, including a native ban command if the game accepts it. Gameplane checks `console.send` and its view prerequisites on raw input. A panel moderation grant or Block never grants, revokes or filters raw input.
 
 `players.roster` exposes display names. `players.identityDetails` adds available persistent identifiers and faction to an independently authorized roster, operator or other player listing. `players.bans` exposes basic ban entries. Adding `players.banDetails` reveals the reason and source for entries the person may already see. Neither detail permission grants a list. Apply the same projection to summaries, hydrated entries, repeats of a field elsewhere in the payload, action results and streams. If a game returns a platform ID in the display-name slot, use an opaque label when that ID would be withheld. [Player fields](../../../agent/internal/players/players.go) · [Display name resolution](../../../api/internal/ws/players_hydrate.go)

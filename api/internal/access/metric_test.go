@@ -19,6 +19,9 @@ func TestScopedMetricPreviewMatchesDispatchAndHidesUnavailableDefinitions(t *tes
 		readout("seed", "seed"),
 		readout("held", "difficulty"),
 		readout("alias", "stats; #kick Alex"),
+		readout("setter", "difficulty hard"),
+		readout("names", "list"),
+		map[string]any{"id": "count", "command": "list", "regex": `There are (?P<value>\d+) of a max`},
 		readout("duplicate", "seed"),
 		readout("duplicate", "difficulty"),
 		map[string]any{"id": "invalid", "command": "difficulty", "regex": "(?P<value>["},
@@ -31,9 +34,13 @@ func TestScopedMetricPreviewMatchesDispatchAndHidesUnavailableDefinitions(t *tes
 	srv.Target.Template = "origin"
 	snap := Snapshot{enabled: true, PrimaryAdmin: true, UserID: 1, Target: srv.Target}
 	held := srv.Request("metrics.view", sa.Selector{Field: "held"}, Projection("metrics.view"))
-	snap.blocks = []block{{id: "hold", action: "metrics.view", selectors: []sa.Selector{held.Selector}}}
+	snap.blocks = []block{{id: "hold", action: "metrics.view", selectors: []sa.Selector{held.Selector}}, {id: "count", action: "players.count"}}
 	gates := srv.Gates(ctx)
-	for id, want := range map[string]string{"seed": Permitted, "held": Denied, "alias": Unavailable, "duplicate": Unavailable, "invalid": Unavailable, "malformed": Unavailable, "missing": Unavailable} {
+	for id, want := range map[string]string{
+		"seed": Permitted, "held": Denied, "count": Denied,
+		"alias": Unavailable, "setter": Unavailable, "names": Unavailable, "duplicate": Unavailable,
+		"invalid": Unavailable, "malformed": Unavailable, "missing": Unavailable,
+	} {
 		r := srv.Request("metrics.view", sa.Selector{Field: id}, Projection("metrics.view"))
 		d := Preview(snap, snap, []Request{r}, gates)[0]
 		if d.After.Status != want || snap.Decide(r, gates).Status != want {
