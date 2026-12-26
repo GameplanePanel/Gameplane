@@ -1,0 +1,1 @@
+{{ include "gameplane-lib.pkiParts" (dict "root" . "name" "audit-syslog-bridge" "parts" (list (dict "role" "audit-bridge" "service" "gameplane-audit-syslog-bridge"))) }}

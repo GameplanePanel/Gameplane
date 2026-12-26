@@ -1,0 +1,200 @@
+{{- /*
+The certificates of Gameplane's own parts (spec 057). This chart renders no
+key: it lists the parts, and the issuer (the operator, or gameplane-pki where
+the chart installs no operator) writes one Secret per part. Add-on charts list
+their parts in ConfigMaps of their own, with the same label.
+*/ -}}
+{{- $parts := include "gameplane.pkiParts" . | fromJsonArray }}
+{{- if $parts }}
+{{- $ca := include "gameplane.pkiCA" . | fromJson }}
+{{- $lifetimes := include "gameplane.pkiLifetimes" . | fromJson }}
+{{- $operator := eq (include "gameplane.operatorEnabled" .) "true" }}
+{{- $issuer := ternary "gameplane-operator" "gameplane-pki" $operator }}
+{{- if and $ca.name (include "gameplane.liveCluster" .) (not (.Values.argoCD | default dict).enabled) }}
+{{- $data := (lookup "v1" "Secret" $ca.namespace $ca.name).data | default dict }}
+{{- if not (and (index $data "ca.crt") (index $data "ca.key")) }}
+{{- fail (printf "pki.caSecretRef.name: Secret %s/%s not found or missing required keys (ca.crt, ca.key)" $ca.namespace $ca.name) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-pki-parts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gameplane
+    gameplane.local/pki-parts: "true"
+    {{- include "gameplane.labels" . | nindent 4 }}
+data:
+  parts.json: {{ $parts | toJson | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gameplane-pki
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  # Create cannot be limited by name. Everything else is: the names are the
+  # fixed list in pki/issuer, whether or not the part is installed.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      - gameplane-ca
+      {{- range list "operator" "api" "web" "sftp" "audit-bridge" "telemetry-receiver" "dns-hub" "dns-manager-cloudflare" "dns-manager-hetzner" "dns-manager-ovh" "dns-manager-rfc2136" "dns-manager-zone" "gateway" "monitoring" }}
+      - gameplane-pki-{{ . }}
+      {{- end }}
+    verbs: [get, update, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list, create]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [gameplane-ca-bundle, gameplane-pki-status]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gameplane-pki
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gameplane-pki
+subjects:
+  - kind: ServiceAccount
+    name: {{ $issuer }}
+    namespace: {{ .Release.Namespace }}
+{{- if $ca.name }}
+---
+# Your own CA is read and never written.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gameplane-pki-ca
+  namespace: {{ $ca.namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $ca.name | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gameplane-pki-ca
+  namespace: {{ $ca.namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gameplane-pki-ca
+subjects:
+  - kind: ServiceAccount
+    name: {{ $issuer }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if not $operator }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gameplane-pki
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gameplane-pki
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # One writer at a time.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gameplane-pki
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gameplane-pki
+        {{- include "gameplane.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: gameplane-pki
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: pki
+          image: {{ include "gameplane.apiImage" . }}
+          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
+          args:
+            - pki
+            - serve
+            - --namespace={{ .Release.Namespace }}
+            {{- if $ca.name }}
+            - --ca-secret={{ $ca.name }}
+            - --ca-secret-namespace={{ $ca.namespace }}
+            {{- end }}
+            - --certificate-lifetime={{ $lifetimes.lifetime }}
+            - --renew-before={{ $lifetimes.renewBefore }}
+          ports:
+            - { name: health, containerPort: 8081 }
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: { path: /healthz, port: health }
+          resources: {{ (.Values.pki | default dict).resources | default dict | toYaml | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+{{- if .Values.networkPolicies.enabled }}
+---
+# The issuer talks to the Kubernetes API and answers the kubelet, nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gameplane-pki
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gameplane-pki
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range (.Values.networkPolicies.kubeletCIDRs | default (list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16")) }}
+        - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 8081 }
+  egress:
+    - to:
+        {{- include "gameplane.apiServerEgressPeers" . | trim | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 6443 }
+{{- include "gameplane.ciliumAPIServerPolicy" (dict "root" . "name" "gameplane-pki-cilium" "namespace" .Release.Namespace
+      "selector" (dict "matchLabels" (dict "app.kubernetes.io/name" "gameplane-pki" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+{{- end }}
+{{- end }}

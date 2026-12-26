@@ -486,6 +486,15 @@ spec:
             - --agent-client-cert=/etc/gameplane/agent-client/tls.crt
             - --agent-client-key=/etc/gameplane/agent-client/tls.key
             - --agent-ca-secret-name={{ .Values.api.agentMTLS.caSecretRef.name }}
+            {{- $pkiCA := include "gameplane.pkiCA" . | fromJson }}
+            {{- $pkiLifetimes := include "gameplane.pkiLifetimes" . | fromJson }}
+            - --pki-namespace={{ .Release.Namespace }}
+            {{- if $pkiCA.name }}
+            - --pki-ca-secret-name={{ $pkiCA.name }}
+            - --pki-ca-secret-namespace={{ $pkiCA.namespace }}
+            {{- end }}
+            - --pki-certificate-lifetime={{ $pkiLifetimes.lifetime }}
+            - --pki-renew-before={{ $pkiLifetimes.renewBefore }}
             - --game-namespaces={{ join "," $gameNamespaces }}
             {{- with .Values.operator.wakeStartLimit }}
             - {{ printf "--wake-start-limit=%v" . | quote }}
