@@ -127,11 +127,15 @@ describe("I18nProvider", () => {
 
   it("uses the user language from the account ahead of storage", async () => {
     window.localStorage.setItem("gameplane-language", JSON.stringify({ choice: "fr", applied: "fr" }));
+    vi.mocked(loadMessages).mockClear();
     render(
       <I18nProvider userLanguage="en">
         <Probe />
       </I18nProvider>,
     );
+    await waitFor(() => expect(loadMessages).toHaveBeenCalledWith("en"));
+    expect(loadMessages).not.toHaveBeenCalledWith("fr");
+    await waitFor(() => expect(window.localStorage.getItem("gameplane-language")).toContain('"applied":"en"'));
     expect(screen.getByTestId("state")).toHaveTextContent("en/ltr");
   });
 

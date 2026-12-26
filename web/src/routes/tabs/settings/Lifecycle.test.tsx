@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LifecycleSection } from "./Lifecycle";
 import { GRACE_PERIOD_ANNOTATION } from "./types";
@@ -480,19 +480,25 @@ describe("LifecycleSection", () => {
       <LifecycleSection draft={draftWithIdle} onChange={onChange} />,
     );
 
-    // Add 8 windows (max is 8)
+    const user = userEvent.setup();
     for (let i = 0; i < 8; i++) {
       const addBtn = screen.getByRole("button", { name: /Add wake window/i });
       expect(addBtn).not.toBeDisabled();
-      await userEvent.click(addBtn);
+      await user.click(addBtn);
       const lastCall = onChange.mock.calls.at(-1)![0];
-      rerender(
-        <LifecycleSection draft={lastCall} onChange={onChange} />,
-      );
+      // The last render disables the focused button and dispatches blur.
+      await act(async () => {
+        rerender(<LifecycleSection draft={lastCall} onChange={onChange} />);
+      });
+      expect(screen.getByLabelText("Wake window " + (i + 1))).toHaveValue("");
     }
 
     // Now we have 8, add button should be disabled
-    expect(screen.getByRole("button", { name: /Add wake window/i })).toBeDisabled();
+    const add = screen.getByRole("button", { name: /Add wake window/i });
+    expect(add).toBeDisabled();
+    await user.click(add);
+    expect(onChange).toHaveBeenCalledTimes(8);
+    expect(screen.queryByLabelText("Wake window 9")).toBeNull();
   });
 
   it("probe override preserves the template's action", () => {

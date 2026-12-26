@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useIntl } from "react-intl";
 
 import { I18nProvider } from "./I18nProvider";
+import { loadMessages } from "./languages";
 
 const state = vi.hoisted(() => ({ pseudo: true }));
 
@@ -40,6 +41,7 @@ function Probe() {
 }
 
 beforeEach(() => {
+  vi.mocked(loadMessages).mockClear();
   state.pseudo = true;
   window.localStorage.clear();
   document.documentElement.lang = "en";
@@ -69,13 +71,16 @@ describe("I18nProvider pseudo-language test hook", () => {
     await waitFor(() => expect(document.documentElement.lang).toBe("en"));
   });
 
-  it("ignores an override that is not listed", () => {
+  it("ignores an override that is not listed", async () => {
     render(
       <I18nProvider>
         <Probe />
       </I18nProvider>,
     );
+    await waitFor(() => expect(loadMessages).toHaveBeenCalledWith("en"));
+    expect(window.gameplaneI18nTest?.setOverride).toBeTypeOf("function");
     act(() => window.gameplaneI18nTest?.setOverride("fr"));
+    expect(loadMessages).not.toHaveBeenCalledWith("fr");
     expect(screen.getByText("Hello")).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("en");
   });
@@ -90,13 +95,14 @@ describe("I18nProvider pseudo-language test hook", () => {
     expect(window.gameplaneI18nTest).toBeUndefined();
   });
 
-  it("has no hook without the pseudo-language", () => {
+  it("has no hook without the pseudo-language", async () => {
     state.pseudo = false;
     render(
       <I18nProvider>
         <Probe />
       </I18nProvider>,
     );
+    await waitFor(() => expect(loadMessages).toHaveBeenCalledWith("en"));
     expect(window.gameplaneI18nTest).toBeUndefined();
   });
 });

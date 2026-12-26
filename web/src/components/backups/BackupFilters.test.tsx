@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BackupFilters } from "./BackupFilters";
 import { makeServer } from "@/test/factories";
@@ -74,7 +74,7 @@ describe("BackupFilters", () => {
     await userEvent.click(screen.getByRole("button", { name: /Filter by cluster/ }));
     await userEvent.click(screen.getByRole("option", { name: "remote" }));
     // Dismiss the outer filter menu, not the nested Select trigger.
-    screen.getByRole("button", { name: "Clear" }).focus();
+    act(() => screen.getByRole("button", { name: "Clear" }).focus());
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("button", { name: /Filter by cluster/ })).not.toBeInTheDocument();
     expect(onLocationChange).not.toHaveBeenCalled();
