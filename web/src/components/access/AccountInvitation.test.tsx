@@ -13,6 +13,51 @@ const options = (uid:string) => ({uid, roles:[{id:"reader",name:"Match reader"}]
 const role = "@assigned-servers-only";
 const label = (t:typeof target) => [t.cluster,t.namespace,t.name].join(" / ");
 
+it("warns about partial invitation inventory and requests an exact scope without losing the draft", async () => {
+  const user = userEvent.setup();
+  const filters = vi.fn();
+  const remote = {...next, cluster: "east", namespace: "extra-games"};
+  server.use(
+    http.get("/fleet/servers", ({request}) => {
+      const q = new URL(request.url).searchParams;
+      filters(q.get("cluster"), q.get("namespace"));
+      if (q.get("cluster") === remote.cluster && q.get("namespace") === remote.namespace) {
+        return HttpResponse.json({items: [{target: remote}], partial: false, issues: []});
+      }
+      return HttpResponse.json({
+        items: [{target}], partial: true,
+        issues: [{cluster: "east", namespace: "games", code: "unavailable", message: "Inventory is unavailable for this scope"}],
+      });
+    }),
+    http.get("/servers/:server/access/members/options", () => HttpResponse.json(options(target.uid))),
+  );
+  renderWithQuery(<AccountInvitation open onOpenChange={vi.fn()} roles={[role]} canInvitePending canSetInitialPassword />);
+  await user.type(screen.getByLabelText("Username"), "alex");
+  await user.click(screen.getByRole("button", {name: "Add server access"}));
+  const picker = within(screen.getByRole("group", {name: "Server access"}));
+  expect(await picker.findByText("Results are partial.")).toBeVisible();
+  expect(picker.getByText(/east \/ games.*Inventory is unavailable/)).toBeVisible();
+  await user.click(picker.getByRole("button", {name: /Server access/i}));
+  await user.click(await screen.findByRole("option", {name: label(target)}));
+  await user.click(picker.getByRole("button", {name: "Add"}));
+  const assignment = within(picker.getByRole("group", {name: label(target)}));
+  await user.click(await assignment.findByRole("radio", {name: "Named roles"}));
+  await user.type(picker.getByRole("textbox", {name: "Cluster name"}), " east ");
+  await user.type(picker.getByRole("textbox", {name: "Namespace"}), remote.namespace);
+  expect(filters).not.toHaveBeenCalledWith(remote.cluster, remote.namespace);
+  await user.click(picker.getByRole("button", {name: "Filter servers"}));
+  await waitFor(() => expect(filters).toHaveBeenCalledWith(remote.cluster, remote.namespace));
+  await user.click(picker.getByRole("button", {name: /Server access/i}));
+  await user.click(await screen.findByRole("option", {name: label(remote)}));
+  expect(picker.queryByText("Results are partial.")).toBeNull();
+  expect(picker.getByRole("button", {name: "Add"})).toBeEnabled();
+  await user.click(picker.getByRole("button", {name: "Clear filters"}));
+  expect(await picker.findByText("Results are partial.")).toBeVisible();
+  expect(picker.getByRole("button", {name: "Add"})).toBeDisabled();
+  expect(screen.getByLabelText("Username")).toHaveValue("alex");
+  expect(assignment.getByRole("radio", {name: "Named roles"})).toBeChecked();
+});
+
 it("requires explicit grants on each immutable server and confirms only the freshly reviewed invitation", async () => {
   const user = userEvent.setup(), ordinary = vi.fn(), closed = vi.fn();
   const preview = vi.fn(), save = vi.fn();
