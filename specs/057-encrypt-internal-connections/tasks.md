@@ -188,7 +188,7 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 - [x] T083 [P] [US5] Alerts in `charts/gameplane-monitoring/templates/prometheusrule.yaml` and `monitoring-rules.yaml`: certificate with 14 days left, CA with 180 days left, refused callers rising, parts on an old authority for more than 7 days. Panel "Certificate time left" in `charts/gameplane-monitoring/dashboards/gameplane-overview.json`. _Chart path changed by spec 058._ _Built: the alerts are in `certificate-rules.yaml`, with a promtool test beside the others._
 - [x] T084 [P] [US5] Tests: unit tests next to each metrics server; chart assertions in `charts/tests/check_internal_tls.py`; `monitoring` bucket case that every Gameplane target is `up` and that a scrape without a certificate fails. Existing monitoring tests that scrape over plain HTTP change: sign-off first. _The alerts have their own promtool test, `charts/gameplane-monitoring/tests/certificate-rules.test.yaml`._
 - [x] T085 [US5] `docs/monitoring.md`: the snippet for people who write their own scrape settings (Secret, CA ConfigMap, server names).
-- [ ] T086 [US5] Bump the `tunnel` (and `sftp`, `dns` if changed) pointers; changelog `changelog/unreleased/<PR>-metrics-mtls.md` titled `Breaking:`; open PR 4 with labels `type: feature`, `breaking`, `area: chart`, `area: operator`, `area: api`, `area: agent`.
+- [x] T086 [US5] Bump the `tunnel`, `sftp` and `dns` pointers (heads of tunnel#29, sftp#31 and dns#33, on `master` once those merge); changelog `changelog/unreleased/<PR>-metrics-mtls.md` titled `Breaking:`; open PR 4 with labels `type: feature`, `breaking`, `area: chart`, `area: operator`, `area: api`, `area: agent`.
 
 ### Ingress (PR 5)
 
