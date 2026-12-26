@@ -14,7 +14,7 @@
 import { http, HttpResponse, passthrough } from "msw";
 import { setupWorker } from "msw/browser";
 import { handlers, buildScreenshotHandlers, buildSsoOnlyHandlers } from "./handlers";
-import { makeBackup, makeConfig, makeFileEntry, makeServer, makeTemplate } from "./factories";
+import { makeBackup, makeConfig, makeFileEntry, makeServer, makeTemplate, makeUser } from "./factories";
 import type { TelemetryInfo, TelemetryPreview } from "@/lib/api";
 
 let noticePending = true;
@@ -31,6 +31,23 @@ function getHandlerSet(): Parameters<typeof setupWorker>[0][] {
       if (dataset === "sso-only") {
         return buildSsoOnlyHandlers();
       }
+    if (dataset === "personal-sftp") {
+      const {username} = makeUser();
+      let password: {length:number; createdAt:string; lastUsedAt:null} | null = null;
+      return [
+        http.get("/users/me/sftp", () => HttpResponse.json({
+          username, loginName:username, customLoginName:false, keys:[], password,
+          endpoint:{address:"sftp.example.invalid", port:2222, hostKeyFingerprint:"SHA256:"+"A".repeat(43)},
+        })),
+        http.post("/users/me/sftp/password", async ({request}) => {
+          const {length} = await request.json() as {length:number};
+          if (!Number.isInteger(length) || length < 20 || length > 40) return new HttpResponse(null, {status:400});
+          password = {length, createdAt:new Date().toISOString(), lastUsedAt:null};
+          return HttpResponse.json({...password, password:"example-only".padEnd(length, "x")});
+        }),
+        ...handlers,
+      ];
+    }
       if (dataset === "moderation") {
         const target = {cluster:"local", namespace:"gameplane-games", name:"alpha", uid:"alpha-id"};
         return [
