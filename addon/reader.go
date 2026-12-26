@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,16 +181,9 @@ func (r *Reader) Subscribe() <-chan struct{} {
 // not be read and says nothing about the add-on.
 func (r *Reader) read(n Name) (Status, error) {
 	folder := filepath.Join(r.dir, string(n))
-	data := make(map[string]string)
-	for _, key := range Keys(n) {
-		value, err := readValue(folder, key)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return Status{}, err
-		}
-		data[key] = value
+	data, err := settled(func() (map[string]string, error) { return readKeys(folder, Keys(n)) })
+	if err != nil {
+		return Status{}, err
 	}
 	if len(data) == 0 {
 		return Status{Name: n}, nil
@@ -205,6 +199,47 @@ func (r *Reader) read(n Name) (Status, error) {
 		return Status{Name: n, Installed: true, State: StateUnreadable}, nil
 	}
 	return Status{Name: n, Installed: true, State: state, Record: record}, nil
+}
+
+// settleReads bounds how often settled reads a record that keeps changing.
+const settleReads = 5
+
+// settled calls read until two reads in a row agree. The kubelet replaces a
+// mounted record in one step, but its keys are read one after the other, so a
+// single read can mix the keys of two versions, or miss some of them. A record
+// that never settles is an error: it says nothing about the add-on.
+func settled(read func() (map[string]string, error)) (map[string]string, error) {
+	last, err := read()
+	if err != nil {
+		return nil, err
+	}
+	for range settleReads - 1 {
+		next, err := read()
+		if err != nil {
+			return nil, err
+		}
+		if maps.Equal(last, next) {
+			return next, nil
+		}
+		last = next
+	}
+	return nil, fmt.Errorf("record still changing after %d reads", settleReads)
+}
+
+// readKeys reads the keys of a mounted record that exist.
+func readKeys(folder string, keys []string) (map[string]string, error) {
+	data := make(map[string]string, len(keys))
+	for _, key := range keys {
+		value, err := readValue(folder, key)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		data[key] = value
+	}
+	return data, nil
 }
 
 // readValue reads one key of a mounted record. The folder is opened as a
