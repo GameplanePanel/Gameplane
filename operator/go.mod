@@ -6,7 +6,11 @@ go 1.27.3
 // in-repo module (no published version) resolved locally.
 replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
 
+// addon is the in-repo contract of the add-on presence records (spec 058).
+replace github.com/GameplanePanel/gameplane/addon => ../addon
+
 require (
+	github.com/GameplanePanel/gameplane/addon v0.0.0
 	github.com/GameplanePanel/gameplane/bundlefetch v0.0.0
 	github.com/GameplanePanel/gameplane/gameversion v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0

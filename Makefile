@@ -44,7 +44,7 @@ KUBECONFIG_ENV :=
 KUBE_CONTEXT   := kind-$(KIND_CLUSTER)
 endif
 
-GO_MODULES     := netguard gameaction gameproto gameversion telemetryschema themepkg bundlefetch i18n gp-module operator api agent telemetry-receiver sentinel
+GO_MODULES     := netguard gameaction gameproto gameversion addon telemetryschema themepkg bundlefetch i18n gp-module operator api agent telemetry-receiver sentinel
 GO_INTEGRATION_MODULES := operator api
 
 # test/e2e is a separate module (its own go.mod, excluded from the coverage
@@ -293,6 +293,10 @@ check-i18n: ## Verify language packs, server.*, notify.*, operator condition.* d
 check-dev-load-images: ## Verify `dev-load` loads every image `images` builds
 	hack/check-dev-load-images.sh
 
+.PHONY: check-chart-size
+check-chart-size: ## Verify every packaged chart fits its size budget (spec 058; needs helm)
+	hack/check-chart-size.sh
+
 .PHONY: check-coverage-gaps
 check-coverage-gaps: ## Validate spec 013's coverage gap record and prove the validator can fail
 	hack/check-coverage-gaps.sh
@@ -315,7 +319,7 @@ test-up-registry: ## Run the fixture tests for deploy/kind/up.sh's registry/cont
 	hack/test-up-registry.sh
 
 .PHONY: lint
-lint: check-doc-versions check-links check-features-sync check-specs check-telemetry-catalog check-i18n check-dev-load-images check-coverage-gaps check-devcontainers test-up-registry lint-go lint-web ## Run all linters
+lint: check-doc-versions check-links check-features-sync check-specs check-telemetry-catalog check-i18n check-dev-load-images check-coverage-gaps check-devcontainers check-chart-size test-up-registry lint-go lint-web ## Run all linters
 
 .PHONY: lint-go
 lint-go: ## Run golangci-lint across all modules

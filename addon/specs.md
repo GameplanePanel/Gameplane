@@ -1,0 +1,45 @@
+# addon — Specification
+
+**Status:** pre-v1 (v0.6.4)  
+**Module / package:** `github.com/GameplanePanel/gameplane/addon`  
+**Dependencies:** stdlib only (Go 1.27+)
+
+## Purpose
+
+Shared contract of the add-on presence records (spec 058). Each add-on chart (`gameplane-dns`, `gameplane-sftp`, `gameplane-mcp-server`, `gameplane-audit-syslog-bridge`, `gameplane-telemetry-receiver`, `gameplane-monitoring`, `gameplane-node-diagnostics`) renders one ConfigMap `gameplane-addon-<name>` in the control-plane namespace. The main chart mounts those ConfigMaps as optional volumes into the parts that need them, and this module reads them. Used by:
+- **API** (`api/cmd/main.go`, `api/internal/handlers/addons.go`): follows all seven; `GET /api/v1/admin/addons` lists them.
+- **Operator** (`operator/internal/controller/addons.go`): follows `dns` and `node-diagnostics`.
+
+## Responsibilities
+
+1. Name things (`Names`, `Known`, `RecordName`, `ChartName`, `Keys`, `Label`): the seven add-ons, their record and chart names and the data keys of each record.
+2. Decode a record (`Decode`): schema `1` only, a version is required, the add-on's own keys go into a typed part (`SFTPRecord`, `BridgeRecord`, `TelemetryRecord`, `DiagnosticsRecord`).
+3. Compare versions (`State`): `ok`, `behind` or `ahead` by semantic version, pre-releases included; `unreadable` when a side is not a version (two equal strings are always `ok`).
+4. Follow mounted records (`Reader`): reads `<dir>/<name>/<key>` files every 30 seconds, reads a record again until two reads agree (a record can be replaced mid-read), keeps the last known state when a read fails, and tells subscribers when something changed.
+
+## Non-goals / boundaries
+
+- No Kubernetes client: the records arrive as files. That is why a standalone panel, whose API has no access to Kubernetes, sees add-ons too.
+- No decision about features: a caller turns a feature on while `Status.Usable()` is true (installed and decoded, at any version).
+- The install record `gameplane-install` is read by charts at render time, never by this module.
+
+## Directory & package layout
+
+```
+addon/
+├── addon.go        # Name, keys, Record and its parts, Decode, State, version comparison
+├── reader.go       # Status, Reader (Run, Refresh, Get, Snapshot, Subscribe)
+├── addon_test.go
+└── reader_test.go  # Unit tests (90% coverage gate)
+```
+
+## External interface / contracts
+
+- Record layout and keys: `specs/058-split-helm-chart/contracts/addon-presence.md`.
+- `Decode(n Name, data map[string]string) (Record, error)`: wraps `ErrUnknownName`, `ErrUnknownSchema` or `ErrNoVersion` with `%w`; an SFTP `port` outside 1 to 65535 is an error.
+- `NewReader(dir, ownVersion, logger, names...)`: `dir` defaults to `DefaultDir` (`/etc/gameplane/addons`), `names` to all seven. A missing or empty folder means "not installed"; a file that cannot be read, or a value over 4096 bytes, is a failed read and changes nothing.
+- A kubelet syncs a ConfigMap volume about once a minute, so a record that appears, changes or disappears is seen within about 90 seconds (measured 67 to 92 seconds), inside the 2 minutes of FR-008.
+
+## Testing
+
+Unit tests in `addon_test.go` and `reader_test.go`; coverage gate 90 (`.testcoverage.yml`). CI only (repository rule 8).

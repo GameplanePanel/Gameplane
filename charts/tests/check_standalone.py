@@ -7,6 +7,9 @@ import yaml
 
 from check_gateway import CHART, one, render
 
+# The seven add-ons whose presence records the API mounts (spec 058).
+ADDONS = ("dns", "sftp", "mcp-server", "audit-syslog-bridge", "telemetry-receiver", "monitoring", "node-diagnostics")
+
 
 EXPECTED_CRDS = {
     "gameservers.gameplane.local", "gametemplates.gameplane.local",
@@ -308,10 +311,16 @@ def main():
         assert "--standalone" in container["args"]
         assert "--panel-key-file=/keys/panel.key" in container["args"]
         assert not any(arg.startswith("--agent-") for arg in container["args"])
-        assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"}]
+        # The add-on presence records (spec 058) are optional ConfigMap mounts:
+        # the panel reads them as files and still holds no Kubernetes token.
+        assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"}] + [
+            {"name": f"addon-{name}", "mountPath": f"/etc/gameplane/addons/{name}", "readOnly": True} for name in ADDONS
+        ]
         assert pod["volumes"] == [
             {"name": "data", "persistentVolumeClaim": {"claimName": "gameplane-api-data"}},
             {"name": "panel-key", "persistentVolumeClaim": {"claimName": "gameplane-api-key"}},
+        ] + [
+            {"name": f"addon-{name}", "configMap": {"name": f"gameplane-addon-{name}", "optional": True}} for name in ADDONS
         ]
         one(objects, "PersistentVolumeClaim", "gameplane-api-key")
 

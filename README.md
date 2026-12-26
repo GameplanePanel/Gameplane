@@ -164,6 +164,7 @@ legacy default for custom deployments. See [storage and recovery](docs/standalon
 | `gameproto/` | Go | Shared protocol library for parsing game handshakes (Minecraft, Terraria) in `sentinel`. |
 | `gameaction/` | Go | Security guard and command renderer for custom module admin actions. |
 | `gameversion/` | Go | Shared custom game version resolver (spec 050) used by the operator, API and `gp-module`. |
+| `addon/` | Go | Shared add-on presence records (spec 058) used by the API and the operator. |
 | `i18n/` | Go | Shared language packs, ICU message formatter and pack checker used by the API, dashboard, operator and `gp-module`. |
 | `gp-module/` | Go | Module authoring CLI: scaffold, offline validate, dry-run preview and OCI package. |
 | `netguard/` | Go | SSRF protection layer for outgoing mod downloads and OCI module fetches. |
@@ -211,6 +212,7 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 ├── gameproto/            # Wire-protocol parsing library (Minecraft, Terraria)
 ├── gameaction/           # Console injection guard & action command renderer
 ├── gameversion/          # Custom game version resolver (spec 050)
+├── addon/                # Add-on presence records (spec 058)
 ├── i18n/                 # Shared language packs, ICU formatter, pack checker
 ├── gp-module/            # Module authoring CLI (init, validate, preview, package)
 ├── capture-sidecar/      # Optional packet capture sidecar

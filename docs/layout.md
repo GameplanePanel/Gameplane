@@ -102,6 +102,7 @@ makes.
 | `tunnel` | Service | `cmd/main.go` + `internal/<concern>/` | `main.go` 310 and `playit_reporter.go` 340 lines at root → `cmd/main.go` + `internal/<concern>/`; `frpc/` (separate build module, not in `go.work`) stays. Lives in the `GameplanePanel/tunnel` submodule. |
 | `gp-module` | CLI tool | `cmd/gp-module/` + `internal/<concern>/` | matches; `pkg/` holds the 5 packages `api` and `test/e2e` import |
 | `i18n` | Library + CLI | flat root package + `cmd/i18n-check/` | matches (see §3) |
+| `addon` | Library | flat root package | matches |
 | `gameaction` | Library | flat root package | matches |
 | `gameproto` | Library | flat root package | matches |
 | `gameversion` | Library | flat root package | matches |

@@ -21,6 +21,9 @@ replace github.com/GameplanePanel/gameplane/gp-module => ../gp-module
 // `go build ./api/...`.
 replace github.com/GameplanePanel/gameplane/telemetryschema => ../telemetryschema
 
+// addon is the in-repo contract of the add-on presence records (spec 058).
+replace github.com/GameplanePanel/gameplane/addon => ../addon
+
 // themepkg is an in-repo module (no published version); resolve it locally
 // both inside the go.work workspace and for standalone `go build ./api/...`.
 replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
@@ -38,6 +41,7 @@ replace github.com/GameplanePanel/gameplane/i18n => ../i18n
 replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
 
 require (
+	github.com/GameplanePanel/gameplane/addon v0.0.0
 	github.com/GameplanePanel/gameplane/bundlefetch v0.0.0
 	github.com/GameplanePanel/gameplane/gameaction v0.0.0
 	github.com/GameplanePanel/gameplane/gameversion v0.0.0

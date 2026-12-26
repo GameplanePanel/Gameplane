@@ -1,0 +1,23 @@
+# What the preflight asks of the main install: any of apiEnabled,
+# operatorEnabled, notStandalone.
+requires: []
+# Extra keys of the presence record.
+presence: {}
+# Full image override, as an add-on chart offers it.
+imageOverride: ""
+
+image:
+  registry: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+  digests: {}
+
+# The main install, for renders without a cluster.
+main:
+  version: ""
+  gamesNamespaces: ""
+  networkPolicies: null
+  apiEnabled: null
+  operatorEnabled: null
+  standalone: null
+  podSecurityVersion: ""

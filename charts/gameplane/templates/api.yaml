@@ -679,6 +679,7 @@ spec:
             {{- if (.Values.api.trustedCA | default dict).configMapName }}
             - { name: trusted-ca, mountPath: /etc/gameplane/trusted-ca, readOnly: true }
             {{- end }}
+            {{- include "gameplane.addonMounts" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 12 }}
       volumes:
         {{- if $db.bundled }}
         # Only ca.crt: the same Secret holds the CA's private key. No subPath,
@@ -722,6 +723,7 @@ spec:
         - name: trusted-ca
           configMap: { name: {{ . | quote }} }
         {{- end }}
+        {{- include "gameplane.addonVolumes" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 8 }}
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
