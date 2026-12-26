@@ -4,7 +4,9 @@ package e2e
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -22,6 +24,7 @@ import (
 // hard dependency of CI (actions, images), and the file is this repo's own
 // README pinned to the revision used by the upgrade and access review.
 const modDownloadURL = "https://raw.githubusercontent.com/GameplanePanel/Gameplane/6d94bff6b879fc61b9fed28256e2ed4196c9b02a/README.md"
+const modDownloadSHA256 = "a1f5dc9615caf873ca9bef6e85e7efc23c9a910cd9d14488712e326c1f3e448d"
 
 // applyModsTemplate is applyBusyboxTemplate plus a mods capability: a plain
 // "mods" directory with URL installs allowed from GitHub raw. No extension
@@ -139,6 +142,9 @@ func checkDirectModInstall(t *testing.T, cli *APIClient, gs, dir, name string, r
 	data, err := readDataFile(cli, gs, "/"+dir+"/"+name)
 	if err != nil || !strings.HasPrefix(data, "# Gameplane") {
 		t.Fatalf("missing direct install: %v", err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(data))); got != modDownloadSHA256 {
+		t.Fatalf("direct install %s: got %d bytes with SHA-256 %s, want %s", name, len(data), got, modDownloadSHA256)
 	}
 	for _, m := range listServerMods(t, cli, gs) {
 		if m.Name == name {
