@@ -13,20 +13,25 @@ import (
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// mount writes a record the way a ConfigMap volume shows it: one file per key.
+// mount puts a record in place the way a ConfigMap volume does: one file per
+// key, and the whole folder at once, so a reader never sees half a record.
 func mount(t *testing.T, dir string, n Name, data map[string]string) {
 	t.Helper()
+	staged := filepath.Join(t.TempDir(), string(n))
+	if err := os.Mkdir(staged, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range data {
+		if err := os.WriteFile(filepath.Join(staged, key), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	folder := filepath.Join(dir, string(n))
 	if err := os.RemoveAll(folder); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(folder, 0o750); err != nil {
+	if err := os.Rename(staged, folder); err != nil {
 		t.Fatal(err)
-	}
-	for key, value := range data {
-		if err := os.WriteFile(filepath.Join(folder, key), []byte(value), 0o600); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
