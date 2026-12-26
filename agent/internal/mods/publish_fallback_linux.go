@@ -59,16 +59,34 @@ func moveToReservation(root *os.Root, src, dest string, info fs.FileInfo, check 
 	return err
 }
 
+// One leaf is a public mod name. Only the private extraction and rollback
+// leaves created by the agent may start with a dot.
+func validDirectoryMove(src, dest string) bool {
+	public := dest
+	token, staged := strings.CutPrefix(src, ".ex-")
+	if staged {
+		token = strings.TrimPrefix(token, "rollback-")
+	} else {
+		var held bool
+		token, held = strings.CutPrefix(dest, ".ex-rollback-")
+		if !held {
+			return false
+		}
+		public = src
+	}
+	for _, component := range []string{public, token} {
+		if component != strings.TrimSpace(component) || !fs.ValidPath(component) || validateComponent(component) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // A directory cannot be hard linked. An exclusive mkdir claims a new
 // destination, and rename will refuse a populated directory or a symlink.
 func moveDirectory(root *os.Root, src, dest string, info fs.FileInfo, check func() error) error {
-	if src == dest {
+	if !validDirectoryMove(src, dest) {
 		return fs.ErrInvalid
-	}
-	for _, component := range []string{src, dest} {
-		if component == "." || !fs.ValidPath(component) || strings.Contains(component, "/") || validateComponent(component) != nil {
-			return fs.ErrInvalid
-		}
 	}
 	dir, err := root.Open(".")
 	if err != nil {

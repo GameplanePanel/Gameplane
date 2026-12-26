@@ -227,10 +227,18 @@ func TestMoveDirectoryRejectsInvalidLeaves(t *testing.T) {
 			t.Fatalf("unexpected reservation after invalid move: %v", err)
 		}
 	}
-	for _, invalid := range []string{"", ".", "..", "../sibling", "parent/child", "parent/../pack"} {
+	for _, invalid := range []string{
+		"", ".", "..", "../sibling", "parent/child", "parent/../pack",
+		".hidden", ".ex-", ".ex-..", ".ex-../escape", ".ex-rollback-", ".ex-rollback-/child",
+		".ex- bad", ".ex-dir\\file", ".ex-dir\x00", "pack\n",
+	} {
 		check(invalid, m.name)
 		check(m.src, invalid)
+		check(invalid, ".ex-rollback-held")
+		check(m.name, invalid)
 	}
+	check(m.src, ".ex-rollback-held")
+	check(m.name, ".ex-not-rollback")
 	check(m.src, m.src)
 	check(m.name, m.name)
 }
