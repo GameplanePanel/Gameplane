@@ -48,7 +48,7 @@ image:
   pullSecrets: []
   # Optional digest per first-party image, keyed by image name (operator, api,
   # web, agent, sentinel, sftp, mcp-server, capture-sidecar, audit-syslog-bridge,
-  # telemetry-receiver, tunnel-frp, tunnel-tailscale, tunnel-playit, dns-hub, dns-manager). A listed
+  # telemetry-receiver, tunnel-frp, tunnel-tailscale, tunnel-playit, dns-hub, dns-manager, addon-installer). A listed
   # image is referenced as {registry}/{name}@{digest} instead of by tag, so a
   # moved or re-pushed tag cannot change what runs. Each release publishes a
   # ready-made image-digests.yaml with every digest (pass it with -f). A full
@@ -838,6 +838,23 @@ clusterOps:
   # address the API pod itself connects through (typically the apiserver's
   # ClusterIP), which a joining node or an off-cluster kubectl cannot reach.
   externalAddress: ""
+
+# Lets the main admin install and upgrade the official add-ons in the
+# dashboard (Admin Settings, Add-ons). It adds a Pod that runs Helm on the
+# add-on charts of its own image. Off by default: that Pod's service account
+# is close to cluster admin, since add-ons create namespaces and cluster
+# roles (docs/security.md). The API gets none of these rights. Off, the
+# dashboard shows the commands to copy.
+addonInstaller:
+  enabled: false
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
 
 # File transfer settings shared by the dashboard Files tab and SFTP (spec 040).
 files:
