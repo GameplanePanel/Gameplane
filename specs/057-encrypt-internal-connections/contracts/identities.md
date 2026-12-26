@@ -44,7 +44,7 @@ A receiver compares the role, and for per-server parts a caller compares the nam
 
 The Secret of a control-plane part is always `gameplane-pki-<role>`, or `gameplane-pki-<role>-<provider>` for a DNS manager. The issuer derives it from the role, so a part list can never point it at another Secret. The first plan used `<part>-tls`; `gameplane-dns-hub-tls` was already taken by a Secret that the chart renders.
 
-Server certificates also carry the DNS names their callers use, as today. Per-server certificates that serve metrics carry one fixed extra DNS name per role (`agent.metrics.gameplane.internal`, `tunnel.metrics.gameplane.internal`), so that one scrape setting can verify all of them.
+Server certificates also carry the DNS names their callers use, as today. The part that people reach through `kubectl port-forward` (web, or the API with `web.enabled=false`) also carries `localhost`, so its certificate verifies there too. Per-server certificates that serve metrics carry one fixed extra DNS name per role (`agent.metrics.gameplane.internal`, `tunnel.metrics.gameplane.internal`), so that one scrape setting can verify all of them.
 
 The "server" in the name of an archive worker or a diagnostic capture Pod is the name of its Service, since that is what its caller dials. Every certificate also carries the common name `gameplane-<role>` for people who read it; no Gameplane part goes by it.
 
@@ -73,7 +73,7 @@ Every Secret a part mounts has the keys `tls.crt`, `tls.key` and `ca.crt`, type 
 - Go parts read certificate, key and authorities again for each new handshake, from one generation of the mounted Secret. Broken new material refuses new handshakes; it never falls back to old trust or to plain HTTP.
 - nginx is reloaded by a watcher when its files change. Open connections finish on the old workers.
 - A part without a usable certificate does not start, and its message names the missing file.
-- TLS 1.3 on every connection of the install CA. TLS session tickets are off on Go servers.
+- TLS 1.3 on every connection of the install CA, except the two ports an Ingress controller calls (web `https`, API `ingress`): they also accept TLS 1.2, because not every controller speaks 1.3 to its backends. TLS session tickets are off on Go servers.
 
 ## Metrics
 

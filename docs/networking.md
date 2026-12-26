@@ -467,7 +467,7 @@ address that reaches the node. Set the game hostname to publish the full
 address. On a cluster behind a router, point that name at the router
 and forward the advertised NodePort. If the router exposes a different
 public port, players need that port from the router configuration.
-The chart's `ingress.host` routes HTTP to the panel and can point to
+The chart's `ingress.host` routes HTTPS to the panel and can point to
 a different machine.
 
 ## Choosing a Load-Balancer Implementation
@@ -552,6 +552,87 @@ servers that need new ports, for example for a template update, are given
 ports from the smaller range. Removing a template from its pool returns its servers
 to the template's ports. The full rules, including template revisions and
 recovery, are in [spec 036](../specs/done_036-port-pools/spec.md).
+
+## HTTPS between the Ingress controller and the dashboard
+
+The dashboard's Service, `gameplane-web`, serves HTTPS on port 443. With
+`web.enabled=false` that is `gameplane-api`. There is no plain port to fall back
+to. The certificate comes from the install's own authority, whose public
+certificate is in the ConfigMap `gameplane-ca-bundle` under the key `ca.crt`. The
+controller needs no certificate of its own.
+
+### ingress-nginx
+
+Nothing to do: the chart sets
+`nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"` on its Ingresses. The
+connection is then encrypted, but ingress-nginx does not verify the certificate
+unless you ask for it. To turn that on, give it the authority:
+
+```sh
+kubectl -n gameplane-system create secret generic gameplane-ingress-ca \
+  --from-literal=ca.crt="$(kubectl -n gameplane-system get configmap \
+    gameplane-ca-bundle -o jsonpath='{.data.ca\.crt}')"
+```
+
+```yaml
+ingress:
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-ssl-secret: gameplane-system/gameplane-ingress-ca
+    nginx.ingress.kubernetes.io/proxy-ssl-verify: "on"
+    nginx.ingress.kubernetes.io/proxy-ssl-server-name: "on"
+    nginx.ingress.kubernetes.io/proxy-ssl-name: gameplane-web.gameplane-system.svc
+```
+
+The Secret is a copy. Make it again if you replace the install's authority.
+
+### Traefik
+
+This is for Traefik's own Kubernetes provider. It verifies backends by default,
+so without these settings it answers every request with an error. Name a
+`ServersTransport` (`rootCAs` needs Traefik 3.4 or newer):
+
+```yaml
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: gameplane
+  namespace: gameplane-system
+spec:
+  serverName: gameplane-web.gameplane-system.svc
+  rootCAs:
+    - configMap: gameplane-ca-bundle
+```
+
+and point the Service to it in the chart values:
+
+```yaml
+ingress:
+  className: traefik
+  serviceAnnotations:
+    traefik.ingress.kubernetes.io/service.serverstransport: gameplane-system-gameplane@kubernetescrd
+```
+
+### Gateway API
+
+Route to port 443 of the Service and attach a `BackendTLSPolicy`:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: gameplane-web
+  namespace: gameplane-system
+spec:
+  targetRefs:
+    - { group: "", kind: Service, name: gameplane-web }
+  validation:
+    hostname: gameplane-web.gameplane-system.svc
+    caCertificateRefs:
+      - { group: "", kind: ConfigMap, name: gameplane-ca-bundle }
+```
+
+The Traefik and Gateway API settings follow the documentation of those projects
+and are not covered by CI.
 
 ## Related
 

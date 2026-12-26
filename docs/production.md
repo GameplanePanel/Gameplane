@@ -139,14 +139,19 @@ EOF
 This was checked by hand in December 2026 with Traefik 3.8.2 and Gameplane
 v0.6.4: sign-in, visitor addresses, the raised body limit on the file upload
 route, the 512 MB limit on other routes, the request rate limit, and share links
-staying out of the access log. CI does not cover it.
+staying out of the access log. CI does not cover it. Later versions serve the
+dashboard to the controller over HTTPS
+(`nginx.ingress.kubernetes.io/backend-protocol: HTTPS`). Traefik lists that
+annotation as supported; this step has not been checked by hand yet.
 
 `externalTrafficPolicy: Local` keeps the visitor's address. Without it, visitors
 can appear under the address of one of your nodes, and then they share one
 sign-in limit and look the same in the audit log. With `Local`, only nodes that
 run a controller Pod accept traffic, so the values run two on different nodes.
 
-With another controller, set the equivalents of those annotations yourself. See
+With another controller, set the equivalents of those annotations yourself, and
+tell it that the dashboard speaks
+[HTTPS](networking.md#https-between-the-ingress-controller-and-the-dashboard). See
 `ingress.*` in the [values reference](install.md#values-reference).
 
 ### Certificate

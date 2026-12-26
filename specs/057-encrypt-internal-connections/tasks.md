@@ -159,10 +159,10 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 
 ### Tests
 
-- [ ] T070 [US1] `test/e2e/env.go`: reach the panel through `svc/gameplane-web` port `https`, verified with the install CA read from the cluster. This changes how every API test connects: put the diff on a sign-off card before pushing.
-- [ ] T071 [US1] New bucket `internal-tls` in `test/e2e/buckets.sh` and the CI matrix, with `test/e2e/internal_tls_plain_e2e_test.go`: from a throwaway Pod, a plain HTTP request to every port of `contracts/ports.md` is answered only by health ports, and only with `ok` (SC-002).
-- [ ] T072 [US1] `test/e2e/internal_tls_capture_e2e_test.go`: record traffic between the Pods (a privileged debug Pod per node) during dashboard sign-in, SFTP sign-in, an audit delivery and a telemetry report; search for the password, the cookie, the tokens and an audit field (FR-037, SC-001).
-- [ ] T073 [P] [US1] Cases in the `standalone`, `sftp` and `optional-components` buckets for the Compose panel, the SFTP endpoint and the bridge over mTLS.
+- [ ] T070 [US1] `test/e2e/env.go`: reach the panel through `svc/gameplane-web` port `https`, verified with the install CA read from the cluster. This changes how every API test connects: put the diff on a sign-off card before pushing. _Built as a relay to `svc/gameplane-api` with the `web` certificate, so tests keep their old port numbers and old releases stay reachable._
+- [ ] T071 [US1] New bucket `internal-tls` in `test/e2e/buckets.sh` and the CI matrix, with `test/e2e/internal_tls_plain_e2e_test.go`: from a throwaway Pod, a plain HTTP request to every port of `contracts/ports.md` is answered only by health ports, and only with `ok` (SC-002). _The probe was built in PR 3 as `TestHelmInstall_PlainHTTPRefused` in the `operator` bucket. The own bucket moved to PR 6, to spare CI capacity._
+- [ ] T072 [US1] `test/e2e/internal_tls_capture_e2e_test.go`: record traffic between the Pods (a privileged debug Pod per node) during dashboard sign-in, SFTP sign-in, an audit delivery and a telemetry report; search for the password, the cookie, the tokens and an audit field (FR-037, SC-001). _Moved to PR 6._
+- [ ] T073 [P] [US1] Cases in the `standalone`, `sftp` and `optional-components` buckets for the Compose panel, the SFTP endpoint and the bridge over mTLS. _Moved to PR 6; the existing cases of these buckets already run over the new links._
 - [ ] T074 [US1] Measure SC-007 against the baseline of T004 (dashboard, console, 1 GB upload, memory) and write the result into `research.md` R14. More than 5% or 30 MiB stops the PR and goes to the maintainer as a decision card.
 - [ ] T075 [US1] Bump the `sftp` and `audit-syslog-bridge` pointers; changelog `changelog/unreleased/<PR>-internal-links-mtls.md`; update `api/specs.md`, `web` notes in `docs/architecture.md`, `telemetry-receiver/specs.md`; open PR 3 with labels `type: feature`, `type: security`, `area: api`, `area: web`, `area: chart`, `area: optional-components`, `area: e2e`.
 
@@ -192,11 +192,11 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 
 ### Ingress (PR 5)
 
-- [ ] T087 [US5] `charts/gameplane/templates/ingress.yaml`: the three Ingress objects target the Service port `https` and get `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`; a user value for the same key wins.
-- [ ] T088 [US5] `api/cmd/main.go` and a new `api/cmd/ingress_listener.go`: with `web.enabled=false`, a second port `ingress` 8444, HTTPS without client certificate, serving only the routes a browser uses (list them in `api/specs.md`); chart wiring in `charts/gameplane/templates/api.yaml`.
+- [ ] T087 [US5] `charts/gameplane/templates/ingress.yaml`: the three Ingress objects target the Service port `https` and get `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`; a user value for the same key wins. _Built in PR 3: web has no plain port left._
+- [ ] T088 [US5] `api/cmd/main.go` and a new `api/cmd/ingress_listener.go`: with `web.enabled=false`, a second port `ingress` 8444, HTTPS without client certificate, serving only the routes a browser uses (list them in `api/specs.md`); chart wiring in `charts/gameplane/templates/api.yaml`. _Built in PR 3, serving every API route._
 - [ ] T089 [P] [US5] Tests `api/cmd/ingress_listener_test.go`: a route outside the browser list is `404` on that port, sessions and CSRF work, the mTLS port is unchanged.
 - [ ] T090 [P] [US5] `charts/tests/check_internal_tls.py`: Ingress backends for `web.enabled` true and false, user annotation wins.
-- [ ] T091 [US5] `telemetry-receiver/dashboard.go` and `main.go`: dashboard on `dashboard` 8444 over HTTPS with its token; chart ports in `charts/gameplane-telemetry-receiver/templates/telemetry-receiver.yaml`. _Chart path changed by spec 058._
+- [ ] T091 [US5] `telemetry-receiver/dashboard.go` and `main.go`: dashboard on `dashboard` 8444 over HTTPS with its token; chart ports in `charts/gameplane-telemetry-receiver/templates/telemetry-receiver.yaml`. _Chart path changed by spec 058._ _Built in PR 3._
 - [ ] T092 [P] [US5] `docs/networking.md` (or the Ingress section it links) and `docs/install.md`: Traefik (`ServersTransport`), a Gateway API controller (`BackendTLSPolicy`), how to verify web's certificate with `gameplane-ca-bundle`, and a client certificate for the controller as optional hardening (FR-035a).
 - [ ] T093 [US5] E2E case in `test/e2e/internal_tls_ingress_e2e_test.go`: the dashboard through ingress-nginx, backend scheme `https`. Changelog `changelog/unreleased/<PR>-ingress-https-backend.md` titled `Breaking:`; open PR 5 with labels `type: feature`, `breaking`, `area: chart`, `area: api`, `area: web`.
 

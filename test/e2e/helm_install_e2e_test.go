@@ -216,6 +216,41 @@ func TestHelmInstall_APIHealthz(t *testing.T) {
 	})
 }
 
+// plainProbeScript asks the API's ports without encryption, and its mTLS port
+// without a certificate. It prints one line per question.
+const plainProbeScript = `ask() {
+  name=$1; shift
+  code=$(curl -s -o /tmp/body -w '%{http_code}' --max-time 5 "$@") || code=refused
+  echo "$name=$code"
+}
+ask plain-mtls http://gameplane-api:8443/healthz
+ask plain-ingress http://gameplane-api:443/healthz
+ask no-certificate --cacert /ca/ca.crt https://gameplane-api:8443/healthz
+ask encrypted --cacert /ca/ca.crt https://gameplane-api/healthz`
+
+// TestHelmInstall_PlainHTTPRefused checks spec 057 on the API's Service: no
+// port passes a plain request on, and the port for Gameplane's own parts
+// turns a caller without a certificate away. No login.
+func TestHelmInstall_PlainHTTPRefused(t *testing.T) {
+	t.Parallel()
+
+	envInstance.Eventually(t, 90*time.Second, func() (bool, string) {
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		defer cancel()
+		out, err := curlProbeOutput(ctx, fmt.Sprintf("e2e-plain-probe-%d", time.Now().UnixNano()), plainProbeScript)
+		if err != nil {
+			return false, fmt.Sprintf("plain probe pod failed: %v\n%s", err, out)
+		}
+		// Go's TLS server answers a plain request with 400 before any handler.
+		for _, want := range []string{"plain-mtls=400", "plain-ingress=400", "no-certificate=refused", "encrypted=200"} {
+			if !strings.Contains(out, want+"\n") {
+				return false, "want " + want + ":\n" + out
+			}
+		}
+		return true, ""
+	})
+}
+
 // metricsProbeScript runs in a transient curl pod. It prints the public
 // API port's status code for /metrics, flags a Prometheus body there, and
 // reports whether the dedicated metrics port serves Prometheus text.

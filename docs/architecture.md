@@ -31,7 +31,7 @@ flowchart TB
     jobs["restic Jobs<br/>backup, restore, forget"]
   end
   browser -- "HTTPS / WSS (same origin)" --> web
-  web -- "proxied API, WS, SSE" --> api
+  web -- "mTLS: proxied API, WS, SSE" --> api
   api -- "CRD reads and writes" --> kube
   api -- "mTLS :8090" --> pod
   operator -- "watch and reconcile" --> kube
@@ -40,7 +40,7 @@ flowchart TB
   operator --> jobs
   sts --> pod
   pod -- "status.agent heartbeat" --> kube
-  api -. "audit webhook, daily report" .-> sats
+  api -. "mTLS: audit webhook, daily report" .-> sats
   mcp -. "get / list / watch" .-> kube
   dns -. "DNSZone, DNSRecordSet" .-> kube
 ```
@@ -630,11 +630,15 @@ flowchart LR
   AG -- "netguard IsPublic" --> DL["Mod downloads"]
   AG -- "gameaction checks" --> GAME["Game console (RCON)"]
   API -- "gameaction checks, pod attach" --> GAME
-  API -- "HTTP JSON webhook" --> SB["audit-syslog-bridge"] --> SYS["Syslog collector"]
-  API -- "daily report" --> TR["telemetry-receiver"]
+  API -- "mTLS, JSON webhook" --> SB["audit-syslog-bridge"] --> SYS["Syslog collector"]
+  API -- "mTLS, daily report" --> TR["telemetry-receiver"]
 ```
 
 - **Browser → API**: HTTPS, session cookie + CSRF header, OIDC or local login.
+  The Ingress controller reaches the web front end over HTTPS, and the web front
+  end reaches the API over mTLS with a certificate of its own. The API's main port
+  admits only the web front end and the SFTP endpoint. See
+  [HTTPS behind the Ingress](networking.md#https-between-the-ingress-controller-and-the-dashboard).
 - **API → local Agent**: mTLS; client cert signed by operator-managed CA mounted into API pod.
 - **API → remote Gateway**: dedicated mTLS trust and an exact enrolled central
   URI SAN. The central API remains the user-authorization authority.
@@ -671,9 +675,9 @@ flowchart LR
   a genuine join from a server-list ping without corrupting the connection stream.
   UDP-only games (Valheim, Factorio, etc.) have no connection to hold, so the
   sentinel uses a generic packets-in-window heuristic instead. See `gameproto/`.
-- **API → audit-syslog-bridge**: HTTP-JSON webhook; the bridge forwards plaintext or TLS syslog to the collector
+- **API → audit-syslog-bridge**: JSON webhook over mTLS; the bridge admits only the API and forwards plaintext or TLS syslog to the collector
   for the audit trail, while the add-on chart `gameplane-audit-syslog-bridge` is installed.
-- **API → telemetry-receiver**: the daily usage report, in a basic tier
+- **API → telemetry-receiver**: the daily usage report over mTLS, in a basic tier
   (version, server and template counts) and an extended tier (adds a random
   install ID, environment, game and feature categories, and an Ed25519
   signature). New installs send both by default after a first-login notice;

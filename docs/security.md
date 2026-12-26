@@ -35,7 +35,7 @@ flowchart LR
     end
   end
   Browser -->|"HTTPS, session cookie and CSRF header"| Ingress
-  Ingress --> API
+  Ingress -->|"mTLS, web's certificate"| API
   Players -->|"advertised ports only (NetworkPolicy)"| Server
   API -->|"ServiceAccount, Kubernetes RBAC"| K8s
   Operator -->|"reconciles CRDs"| K8s
@@ -190,6 +190,9 @@ flowchart TD
 4. An entry that isn't an IP address ends the walk at the last address
    already reached. With no `X-Forwarded-For` header that is the peer.
 5. With `api.trustedProxies` empty, the peer is always the client.
+6. The header counts only on a connection from the web front end, proven by its
+   certificate, or on the port for the Ingress controller. The SFTP endpoint
+   cannot name another client address with it.
 
 **IPv4-mapped IPv6 prefixes.** Prefixes must be standard IPv4 (e.g., `10.42.0.0/16`)
 or IPv6 (e.g., `fc00::/7`). IPv4-mapped IPv6 prefixes (e.g., `::ffff:10.42.0.0/112`)
@@ -1129,13 +1132,13 @@ covered yet (see the end of this section). The rule covers:
   `--telemetry-endpoint`), which receives the ingest token. The project
   default endpoint was already https.
 
-The audit syslog bridge and telemetry receiver add-ons are exempt: while one is
-installed, the API takes its address from the add-on's record, and they stay
-in-cluster plain HTTP until the links between Gameplane's own components get
-TLS. Only the add-on's own Service in the API's namespace counts
+The audit syslog bridge and telemetry receiver add-ons follow the same rule. While
+one is installed, the API takes its address from the add-on's record, calls it
+with its own certificate and checks that it reached that part. Only the add-on's
+own Service in the API's namespace counts
 (`gameplane-audit-syslog-bridge.<namespace>.svc`,
-`gameplane-telemetry-receiver.<namespace>.svc`), so a changed record is not an
-opt-in for any other receiver.
+`gameplane-telemetry-receiver.<namespace>.svc`), so a changed record cannot send
+the API's certificate or token anywhere else.
 
 The rule is checked twice: by the validator that accepts the setting (the
 dashboard API, the chart render) and by the client that uses it
@@ -1574,7 +1577,7 @@ once; any other refusal never rotates the ID.
 
 ### Dashboard authentication and the refusal invariant
 
-The receiver's dashboard runs on its own listener (`:8081`), started only
+The receiver's dashboard runs on its own listener (HTTPS on `:8444` in the add-on), started only
 when `DASHBOARD_TOKEN` is set; with no token there is no dashboard. Keep
 that port off the public internet (the chart's NetworkPolicy admits only
 configured peers). It uses one operator token from a Secret, which must be
