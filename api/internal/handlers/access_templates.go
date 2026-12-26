@@ -200,7 +200,8 @@ func (p policySubject) target(s access.Server, changes []access.Change) policyTa
 }
 
 func policyDelta(ctx context.Context, s access.Server, id int64, before, after access.Snapshot) policyTarget {
-	all := access.Preview(before, after, access.PreviewRequests(before, after), s.Gates(ctx))
+	gates := s.Gates(ctx)
+	all := access.Preview(before, after, access.PreviewRequests(before, after, gates), gates)
 	return changedDecisions(s, id, all)
 }
 

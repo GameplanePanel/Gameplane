@@ -121,6 +121,12 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 
 func (s Snapshot) commandAuthorized(server *Server, sel sa.Selector) bool {
 	if server != nil {
+		got, want := server.Target, s.Target
+		if got.Cluster != want.Cluster || got.RegistrationUID != want.RegistrationUID ||
+			got.Namespace != want.Namespace || got.NamespaceUID != want.NamespaceUID ||
+			got.Name != want.Name || got.UID != want.UID || got.Template != want.Template {
+			return false
+		}
 		current := server.Request("actions.run", sa.Selector{ActionID: sel.ActionID}, Projection("actions.run"))
 		if sel.Definition == "" || current.Selector != sel {
 			return false
@@ -134,11 +140,7 @@ func (s Snapshot) commandAuthorized(server *Server, sel sa.Selector) bool {
 	if !s.PrimaryAdmin || server == nil || server.moduleUID == "" || server.templateUID == "" {
 		return false
 	}
-	got, want := server.Target, s.Target
-	return server.Candidate.Identity != "" && server.Candidate.Identity == want.Template &&
-		got.Cluster == want.Cluster && got.RegistrationUID == want.RegistrationUID &&
-		got.Namespace == want.Namespace && got.NamespaceUID == want.NamespaceUID &&
-		got.Name == want.Name && got.UID == want.UID && got.Template == want.Template
+	return server.Candidate.Identity != "" && server.Candidate.Identity == s.Target.Template
 }
 
 func (s Snapshot) reviewedCommand(sel sa.Selector) bool {

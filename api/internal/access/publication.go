@@ -77,7 +77,7 @@ func PreviewPublicationImpact(ctx context.Context, q db.Reader, subject int64, t
 	if err != nil {
 		return nil, fmt.Errorf("preview proposed publication: %w", err)
 	}
-	return Preview(before, after, PreviewRequests(before, after), gates), nil
+	return Preview(before, after, PreviewRequests(before, after, gates), gates), nil
 }
 
 func (s *Snapshot) applyPublication(ctx context.Context, q db.Reader, p Publication) error {

@@ -142,7 +142,7 @@ func PreviewNewServerMembership(ctx context.Context, q db.Reader, target Target,
 	if err := after.readBlocks(ctx, q, nil); err != nil {
 		return nil, err
 	}
-	return Preview(before, after, PreviewRequests(before, after), gates), nil
+	return Preview(before, after, PreviewRequests(before, after, gates), gates), nil
 }
 
 func (s *Snapshot) readProspectivePrimary(ctx context.Context, q db.Reader, role string) error {

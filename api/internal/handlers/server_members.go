@@ -415,7 +415,7 @@ func checkMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, userI
 		writeAccessError(w, r, err)
 		return memberImpact{}, false
 	}
-	changes := access.Preview(old, after, access.PreviewRequests(old, after), gates)
+	changes := access.Preview(old, after, access.PreviewRequests(old, after, gates), gates)
 	return memberImpact{before, changes, pending}, true
 }
 

@@ -52,7 +52,7 @@ func (p ScopePreview) Changes(ctx context.Context, q db.Reader, gates Gates) ([]
 	if err != nil {
 		return nil, fmt.Errorf("preview proposed workload access: %w", err)
 	}
-	return Preview(p.before, after, PreviewRequests(p.before, after), gates), nil
+	return Preview(p.before, after, PreviewRequests(p.before, after, gates), gates), nil
 }
 
 // PreviewRoleImpact includes suspended and pending assignees. Return only
@@ -71,7 +71,7 @@ func PreviewRoleImpact(ctx context.Context, q db.Reader, userID int64, t Target,
 	if err != nil {
 		return false, nil, fmt.Errorf("preview proposed server role: %w", err)
 	}
-	return true, Preview(before, after, PreviewRequests(before, after), gates), nil
+	return true, Preview(before, after, PreviewRequests(before, after, gates), gates), nil
 }
 
 // PreviewBlockImpact evaluates both sides of a Block with reactivation
@@ -82,7 +82,7 @@ func PreviewBlockImpact(ctx context.Context, q db.Reader, userID int64, t Target
 		return nil, fmt.Errorf("preview current Block: %w", err)
 	}
 	after := before.WithBlock(id, next)
-	requests := PreviewRequests(before, after)
+	requests := PreviewRequests(before, after, gates)
 	for _, snapshot := range []Snapshot{before, after} {
 		for _, b := range snapshot.blocks {
 			if b.id != id {

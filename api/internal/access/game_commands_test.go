@@ -6,6 +6,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/validator"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func TestReviewedSlashCommandStillNeedsCanonicalPermissionAndCurrentDefinition(t *testing.T) {
@@ -91,6 +92,7 @@ func TestModuleGameplayActionNeedsCurrentApprovalForDelegation(t *testing.T) {
 			}},
 		},
 	}
+	srv.Object = &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"templateRef": map[string]any{"name": "installed"}}}}
 	srv.Target.Template = "installation:local/t"
 	current, ok := validator.EffectiveAccess(srv.Target.Template, srv.templateSpec, srv.image, srv.dataRoot)
 	if !ok || len(current.Permissions) != 1 || current.Permissions[0].Meaning["classified"] != true {
@@ -126,6 +128,32 @@ func TestModuleGameplayActionNeedsCurrentApprovalForDelegation(t *testing.T) {
 	blocked.blocks = []block{{action: "actions.run", selectors: []sa.Selector{stale.Selector}}}
 	if blocked.Decide(request, srv.Gates(ctx)).Status == Permitted {
 		t.Error("reapproval lifted an action Block")
+	}
+	gates := srv.Gates(ctx)
+	requests := PreviewRequests(before, live, gates)
+	found := 0
+	for _, change := range Preview(before, live, requests, gates) {
+		if change.After.Request.Action != "actions.run" {
+			continue
+		}
+		found++
+		if change.After.Request != request || change.Before.Status == Permitted || change.After.Status != Permitted ||
+			len(change.After.Grants) != 1 || change.After.Grants[0].Definition != current.Permissions[0].Definition {
+			t.Fatalf("preview did not match dispatch and reviewed source: %+v", change)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("expected one command transition, got %d", found)
+	}
+	local := request
+	local.Selector.Definition = current.Permissions[0].Definition
+	if live.Decide(local, gates).Status == Permitted || Preview(before, live, []Request{local}, gates)[0].After.Status == Permitted {
+		t.Error("accepted a permission digest as a dispatch proof")
+	}
+	other := srv
+	other.Target.UID = "other-server"
+	if live.Decide(request, other.Gates(ctx)).Status == Permitted {
+		t.Error("approved action used a sibling server's gates")
 	}
 }
 

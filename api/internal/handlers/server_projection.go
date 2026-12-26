@@ -170,7 +170,7 @@ func detailActions(r *http.Request, b access.Binding) []string {
 			permitted[id] = true
 		}
 	}
-	for _, rq := range access.PreviewRequests(b.Snapshot, b.Snapshot) {
+	for _, rq := range access.PreviewRequests(b.Snapshot, b.Snapshot, gates) {
 		if strings.HasPrefix(rq.Action, "files.") || (strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".view")) {
 			continue
 		}

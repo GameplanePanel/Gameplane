@@ -184,7 +184,7 @@ func (s Snapshot) transferable(grants []sa.Grant, discardStale bool) bool {
 
 // PreviewRequests enumerates independently supplied grants and affected
 // selectors on both sides, retaining ungranted catalog operations as context.
-func PreviewRequests(before, after Snapshot) []Request {
+func PreviewRequests(before, after Snapshot, gates Gates) []Request {
 	var out []Request
 	seen := map[Request]bool{}
 	add := func(id string, sel sa.Selector) {
@@ -203,6 +203,11 @@ func PreviewRequests(before, after Snapshot) []Request {
 		for _, entry := range s.allows {
 			for _, g := range entry.grants {
 				for _, sel := range g.Selectors {
+					// Template grants carry the permission digest. Compare the
+					// actual command dispatch across both policy snapshots.
+					if g.Action == "actions.run" && g.TemplatePermission != nil && gates.server != nil && sel.Template == gates.server.Target.Template {
+						sel = gates.server.Request(g.Action, sel, Projection(g.Action)).Selector
+					}
 					if sel.Mode == "subtree" {
 						// A more specific Block can leave the root permitted
 						// while denying a child covered by this same grant.
