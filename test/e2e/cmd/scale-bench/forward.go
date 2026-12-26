@@ -36,13 +36,13 @@ func (c *cluster) monitoringCertificate(ctx context.Context) (pki.Material, erro
 	if err != nil {
 		return pki.Material{}, fmt.Errorf("read the install CA: %w", err)
 	}
-	ca, err := pki.ParseCA(secret.Data["tls.crt"], secret.Data["tls.key"])
+	ca, err := pki.ParseCA(secret.Data[pki.CAFile], secret.Data[issuer.CAKeyFile])
 	if err != nil {
 		return pki.Material{}, fmt.Errorf("parse the install CA: %w", err)
 	}
 	// Longer than any run.
 	material, err := ca.Issue(pki.Request{
-		Identity: pki.Identity{Role: pki.RoleMonitoring}, Calls: true, Lifetime: 90 * 24 * time.Hour,
+		Identity: pki.Identity{Role: pki.RoleMonitoring, Namespace: c.monitoring.namespace}, Calls: true, Lifetime: 90 * 24 * time.Hour,
 	}, time.Now())
 	if err != nil {
 		return pki.Material{}, fmt.Errorf("issue a monitoring certificate: %w", err)
