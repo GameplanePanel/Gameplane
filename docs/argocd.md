@@ -1,6 +1,6 @@
 # Argo CD delivery of a native Gameplane installation
 
-Use the chart’s Argo CD values for a combined API and operator installation. The profile uses two externally managed mTLS Secrets and requires discovery of the GA admission policy and binding APIs. It also gives the games Namespace and chart-managed SQLite claim explicit Argo CD retention annotations.
+Use the chart’s Argo CD values for a combined API and operator installation. The render holds no certificate or key: the Pod `gameplane-pki` and the operator issue them in the cluster. The profile requires discovery of the GA admission policy and binding APIs. It also gives the games Namespace and chart-managed SQLite claim explicit Argo CD retention annotations.
 
 ## One owner for each resource
 
@@ -41,12 +41,13 @@ flowchart TD
   commit --> wlapp["Workload Application: charts/gameplane with skipCrds and argocd-values.yaml"]
   crdapp --> est["Wait until the CRDs are Established"]
   est --> wlapp
-  sec["External CA and client Secrets, pre-created and versioned"] --> wlapp
   caps["Destination serves ValidatingAdmissionPolicy and Binding v1"] --> wlapp
   wlapp --> live["Release gameplane in gameplane-system"]
 ```
 
-Provision the release namespace, CA and client Secret before syncing. Keep ownership of the release namespace and external Secrets outside the workload Application. The example expects `gameplane-external-ca-v1` with `ca.crt` and `ca.key`, and a different Secret named `gameplane-external-client-v1` with `tls.crt` and `tls.key`. Use immutable, versioned Secret names. The operator signs per-game serving certificates with this CA, and the API and operator present the client certificate to the agents.
+Provision the release namespace before syncing, and keep its ownership outside the workload Application. The Pod `gameplane-pki` creates the CA `gameplane-ca` and one certificate per part after the first sync. Argo CD does not track these Secrets, so it neither compares nor prunes them. Back up `gameplane-ca`: a lost CA means new certificates for every part.
+
+To use a CA of your own, create a Secret with `ca.crt` and `ca.key` in the release namespace and set `pki.caSecretRef.name`. An install that already names one in `api.agentMTLS.caSecretRef.name` keeps using it as the CA for all certificates. Its client Secret (`api.agentMTLS.clientCertRef.name`) is only needed until `legacyDependents` in the ConfigMap `gameplane-pki-status` is empty.
 
 [Add-ons](addons.md) are one Application each, with `helm.releaseName` set to the chart name. Before the upgrade that moves an optional feature to an add-on, read [how to keep its data under pruning](upgrades/split-charts.md#argo-cd).
 
@@ -74,18 +75,18 @@ The chart fails the profile render if either kind is missing. Supplying a capabi
 ## Adopting a populated installation
 
 1. Back up the database and game data. Record the API and game claim UIDs, the current CA public certificate fingerprint, and each Gameplane CRD’s UID and `status.storedVersions`. Verify each stored version appears in the target CRD’s `spec.versions`. A removed stored version needs a storage-version migration first.
-2. Copy the current CA and client material into the two external Secrets through your secret manager. Compare the CA’s public certificate digest and test the client against a live agent. Keep the existing trust pair for the initial handoff. Disable the prior delivery owner so it cannot concurrently change these resources.
+2. Keep the Secrets `gameplane-agent-ca` and `gameplane-agent-client` (or the ones `api.agentMTLS` names). Servers that have not moved to the new CA need them, and the operator moves each server by itself once its agent runs the new image. If the prior delivery owner made them, disable that owner first so it cannot delete them.
 3. Check both Deployments’ live update strategy before handoff. Offline rendering cannot detect an old server-defaulted `spec.strategy.rollingUpdate`. When the desired strategy is `Recreate`, migrate the live Deployment through the existing Helm upgrade path or a controlled merge patch that sets `type: Recreate` and `rollingUpdate: null` together.
 4. Sync with pruning disabled. Keep the SQLite claim name and size from the populated release. After the first sync, verify the live games Namespace and the live API PVC both carry `argocd.argoproj.io/sync-options: Prune=false,Delete=false`. If switching to `api.storage.existingClaim`, verify retention on the **old live claim before** the sync that removes its manifest. Point the API at that same populated PVC, or migrate and verify the data separately first.
 5. Review the workload prune preview. Compare the UIDs and CA fingerprint from step 1, log in with a pre-upgrade account, read a persisted game marker and make an authenticated call to the running game’s agent. On a wake-enabled test GameServer, impersonate its waker ServiceAccount for server-side dry-run patches. Its wake annotation should succeed and a spec mutation should be denied by the wake policy. Verify the policy and binding names and denial reason.
 6. Enable workload pruning after reviewing the retained objects. Argo CD may report retained resources as OutOfSync. `Prune=false` preserves an object removed from Git during sync. `Delete=false` preserves it on Application deletion. Helm’s `helm.sh/resource-policy: keep` maps to deletion protection in Argo CD. Deleting a containing namespace can still remove its claims. See [Argo CD sync options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-## Rotating external certificates
+## Rotating a CA of your own
 
-For a client renewal under the same CA, stage a new immutable client Secret and change its reference in Git. For a CA rollover, schedule a maintenance window, stage a new CA and matching client Secret, then change both references in one revision. The reference change rolls the API and operator. The operator reissues each GameServer’s agent TLS Secret against the active CA. Kubelet projection and the next TLS handshake determine when each agent starts using the new trust.
+Gameplane renews every certificate by itself, 30 days before it ends. Only a CA that you supply is yours to rotate: schedule a maintenance window, create the new CA as a new Secret, then change `pki.caSecretRef.name` in Git. Every certificate is then issued again from the new CA. Calls between parts can fail for up to two minutes, until every Pod has received its new files.
 
-Finish the rollout by checking the new CA fingerprint on each `<server>-agent-tls` Secret and making a fresh authenticated agent call for every running game. A stopped game needs that check on its next start. Retain the previous Secret pair until the checks finish. If rolling back the CA, restore both references together and repeat the per-agent checks while certificates are reissued.
+Finish by checking that `installCAFingerprint` in the ConfigMap `gameplane-pki-status` is the new one and that `problem` is empty, and open the console of a running game. A stopped game gets its new certificate too. Keep the previous Secret until these checks pass.
 
 ## CI qualification
 
-The amd64 upgrade job installs Argo CD Core v3.6.1 on a disposable kind cluster. Two Applications sync the PR commit from a read-only Git endpoint on the kind bridge. After adoption, the workload Application renews the client, switches to the previously populated database claim and prunes a tracked dashboard. A second sync replaces the CA and client together. At each stage the fixture verifies the claim and CRD identities, validates stored versions, authenticates with the original account and reads a saved world marker through the agent. Server-side dry runs check the waker's allowed annotation and denied spec mutation. [Populated upgrade fixture](../test/e2e/argocd_upgrade_e2e_test.go)
+The amd64 upgrade job installs Argo CD Core v3.6.1 on a disposable kind cluster. Two Applications sync the PR commit from a read-only Git endpoint on the kind bridge. After adoption, the workload Application switches to the previously populated database claim and prunes a tracked dashboard. A second sync replaces the CA. At each stage the fixture verifies the claim and CRD identities, validates stored versions, authenticates with the original account and reads a saved world marker through the agent. Server-side dry runs check the waker's allowed annotation and denied spec mutation. [Populated upgrade fixture](../test/e2e/argocd_upgrade_e2e_test.go)

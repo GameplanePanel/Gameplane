@@ -73,11 +73,6 @@ affinity: {}
 topologySpreadConstraints: []
 priorityClassName: ""
 
-# The chart makes the DNS CA and certificates at install time and reads them back from the
-# cluster later. A render without a cluster cannot, so it would replace them every time and is
-# refused, unless this is true.
-offlineCertificates: false
-
 # The main install, for renders without a cluster (helm template). On a live cluster these are
 # read from the main install and may stay empty.
 main:

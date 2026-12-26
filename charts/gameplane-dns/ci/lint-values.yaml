@@ -10,7 +10,6 @@ main:
   operatorEnabled: true
   standalone: false
 clusterID: lint
-offlineCertificates: true
 managers:
   cloudflare: {enabled: true}
   zone: {enabled: true}

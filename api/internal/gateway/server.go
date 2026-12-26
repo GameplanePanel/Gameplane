@@ -18,15 +18,18 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 // Config restricts a gateway to one cluster and an explicit namespace allowlist.
 type Config struct {
-	Cluster                        string
-	Namespaces                     []string
-	PeerURI                        string
-	TLS                            TLSFiles
-	AgentTLS                       TLSFiles
+	Cluster    string
+	Namespaces []string
+	PeerURI    string
+	TLS        TLSFiles
+	AgentTLS   TLSFiles
+	// AgentCaller holds the gateway's own certificate and replaces AgentTLS.
+	AgentCaller                    *pki.ServerCaller
 	MaxRequestDuration             time.Duration
 	CaptureEnabled                 bool
 	CaptureDefaultRetentionSeconds int64
@@ -81,7 +84,16 @@ func NewHandler(cfg Config, client *kube.Client) (http.Handler, error) {
 	if cfg.CaptureDefaultRetentionSeconds < 60 || cfg.CaptureDefaultRetentionSeconds > cfg.CaptureMaxRetentionSeconds || cfg.CaptureMaxRetentionSeconds > 604800 || cfg.CaptureDefaultMaxDurationSecs < 1 || cfg.CaptureDefaultMaxDurationSecs > 3600 || cfg.CaptureDefaultMaxSizeBytes < 1 {
 		return nil, errors.New("invalid gateway capture defaults or limits")
 	}
-	return &handler{cfg: cfg, client: client, transport: agentTransport}, nil
+	h := &handler{cfg: cfg, client: client, transport: agentTransport}
+	if cfg.AgentCaller != nil {
+		h.transport = func(TLSFiles) (*httpTransport, error) {
+			transport := cfg.AgentCaller.Transport()
+			transport.DisableKeepAlives = true
+			transport.ResponseHeaderTimeout = 30 * time.Second
+			return transport, nil
+		}
+	}
+	return h, nil
 }
 
 type handler struct {

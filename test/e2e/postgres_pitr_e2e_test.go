@@ -62,7 +62,7 @@ func TestPanel_PostgresPointInTimeRecovery(t *testing.T) {
 	f := recoveryFixture{t: t}
 	f.request(admin, http.MethodPost, "/servers/"+game+":transfer?namespace="+ns, map[string]any{"userId": userID}, http.StatusNoContent)
 	beforePod, beforeClaim := recoveryGameIdentity(t, game), claimID()
-	beforeCA, beforeClient := keyID("gameplane-agent-ca", "ca.crt"), keyID("gameplane-agent-client", "tls.crt")
+	beforeCA, beforeClient := keyID("gameplane-ca", "ca.crt"), keyID("gameplane-pki-api", "tls.crt")
 	beforeProgress := recoveryCounter(t, game)
 	reader := envInstance.APIClient(t, user, password)
 	t.Cleanup(reader.Close)
@@ -143,7 +143,7 @@ drill:
 	if err != nil || string(gs.GetUID()) != gameUID || gs.GetAnnotations()["gameplane.local/owner-id"] != id {
 		t.Fatalf("restored owner does not match the live GameServer: %v", err)
 	}
-	if recoveryGameIdentity(t, game) != beforePod || claimID() != beforeClaim || keyID("gameplane-agent-ca", "ca.crt") != beforeCA || keyID("gameplane-agent-client", "tls.crt") != beforeClient || recoveryCounter(t, game) <= beforeProgress {
+	if recoveryGameIdentity(t, game) != beforePod || claimID() != beforeClaim || keyID("gameplane-ca", "ca.crt") != beforeCA || keyID("gameplane-pki-api", "tls.crt") != beforeClient || recoveryCounter(t, game) <= beforeProgress {
 		t.Fatal("game process, save, claim, native CA identity or progress changed unexpectedly")
 	}
 	b, err := os.ReadFile(path)

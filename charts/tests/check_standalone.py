@@ -379,7 +379,8 @@ def main():
     remote = render({"api": {"enabled": False}}, include_crds=True)
     assert_hook_crds(remote)
     one(remote, "Deployment", "gameplane-operator")
-    one(remote, "Secret", "gameplane-agent-ca")
+    # The operator makes the CA at run time, so the render holds none (spec 057).
+    assert not any(obj["kind"] == "Secret" and obj["metadata"]["name"].startswith("gameplane-agent-") for obj in remote)
     assert not any(obj["metadata"]["name"] in {"gameplane-api", "gameplane-web"} for obj in remote)
     disabled = render({"operator": {"enabled": False}}, include_crds=True)
     assert_crds(disabled, set())

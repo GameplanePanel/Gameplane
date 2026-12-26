@@ -10,7 +10,7 @@ Use a disposable cluster (kind, or kubelab), never a real install. Commands assu
 
 ## 1. New install: nothing readable, nothing plain (User Story 1)
 
-1. Install with no `pki` value. Expect every Pod ready and `kubectl -n gameplane-system get cm gameplane-pki-status -o jsonpath='{.data.phase}'` to print `install-only`.
+1. Install with no `pki` value. Expect every Pod ready and `kubectl -n gameplane-system get cm gameplane-pki-legacy -o jsonpath='{.data.phase}'` to print `install-only`.
 2. Start a capture on both nodes, then sign in on the dashboard, open a console, sign in by SFTP with a password, upload a file, change a setting, and trigger a telemetry report.
 3. Search the capture for the password, the session cookie value, the SFTP service token and the word `actor`. Expect no match.
 4. From a throwaway Pod, send `GET /` over plain HTTP to every port in [ports.md](contracts/ports.md). Expect an answer only from the health ports, and only `ok`.

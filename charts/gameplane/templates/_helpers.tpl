@@ -155,25 +155,11 @@ kube-system exists on every cluster, so an empty lookup of it means offline.
 {{- end -}}
 
 {{- /*
-gameplane.mtlsChecksum hashes the rendered mtls.yaml plus the data of any custom
-CA or client Secret it references. mtls.yaml does not render those Secrets, so
-without them rotating a custom Secret would not roll the API and operator.
+gameplane.mtlsChecksum changes when api.agentMTLS names other Secrets. The
+content needs no rollout: every new connection reads the files again.
 */}}
 {{- define "gameplane.mtlsChecksum" -}}
-{{- if (.Values.argoCD | default dict).enabled -}}
-{{- /* Immutable external Secret names are the rotation inputs available to an offline renderer. */ -}}
 {{- list .Values.api.agentMTLS.caSecretRef.name .Values.api.agentMTLS.clientCertRef.name | toJson | sha256sum -}}
-{{- else -}}
-{{- $parts := list (include (print .Template.BasePath "/mtls.yaml") .) -}}
-{{- $m := .Values.api.agentMTLS -}}
-{{- range $name := list ($m.caSecretRef.name | default "") ($m.clientCertRef.name | default "") -}}
-{{- if and $name (ne $name "gameplane-agent-ca") (ne $name "gameplane-agent-client") -}}
-{{- $s := lookup "v1" "Secret" $.Release.Namespace $name -}}
-{{- $parts = append $parts (toJson (($s).data | default dict)) -}}
-{{- end -}}
-{{- end -}}
-{{- join "\n---\n" $parts | sha256sum -}}
-{{- end -}}
 {{- end -}}
 
 {{- /* Absent on releases predating optional gateway installs (--reuse-values). */}}

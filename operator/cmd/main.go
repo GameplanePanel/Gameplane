@@ -34,6 +34,8 @@ import (
 	"github.com/GameplanePanel/gameplane/operator/internal/controller"
 	"github.com/GameplanePanel/gameplane/operator/internal/modsrc"
 	"github.com/GameplanePanel/gameplane/operator/internal/secretscope"
+	"github.com/GameplanePanel/gameplane/pki"
+	"github.com/GameplanePanel/gameplane/pki/issuer"
 )
 
 var scheme = runtime.NewScheme()
@@ -154,6 +156,10 @@ func main() {
 		moduleLocalRoot                  string
 		controlPlaneNamespace            string
 		pkiNamespace                     string
+		pkiCASecret                      string
+		pkiCASecretNamespace             string
+		pkiLifetime                      time.Duration
+		pkiRenewBefore                   time.Duration
 		wakeStartLimit                   int
 		remoteClusters                   bool
 		gameNamespaces                   string
@@ -310,7 +316,14 @@ func main() {
 		controlPlaneNamespaceDefault = "gameplane-system"
 	}
 	flag.StringVar(&pkiNamespace, "pki-namespace", "",
-		"Release namespace whose certificate issuer (gameplane-pki) this operator reports on. Empty reports none.")
+		"Release namespace of the certificate issuer (gameplane-pki), whose CA signs the certificates of game servers. Empty uses the agent CA only.")
+	flag.StringVar(&pkiCASecret, "pki-ca-secret-name", "",
+		"Secret with your own CA (ca.crt, ca.key). Empty is the one the issuer creates.")
+	flag.StringVar(&pkiCASecretNamespace, "pki-ca-secret-namespace", "",
+		"Namespace of --pki-ca-secret-name. Empty is --pki-namespace.")
+	flag.DurationVar(&pkiLifetime, "pki-certificate-lifetime", pki.DefaultLifetime, "How long an issued certificate is valid.")
+	flag.DurationVar(&pkiRenewBefore, "pki-renew-before", pki.DefaultRenewBefore,
+		"Time left at which a certificate is renewed. At most half the lifetime.")
 	flag.StringVar(&controlPlaneNamespace, "control-plane-namespace", controlPlaneNamespaceDefault,
 		"Namespace where registered cluster kubeconfig Secrets are stored.")
 	flag.IntVar(&wakeStartLimit, "wake-start-limit", 0, "Maximum concurrent idle cold starts across the fleet; zero disables admission.")
@@ -584,14 +597,27 @@ func main() {
 		os.Exit(1)
 	}
 
-	agentClient, err := agent.New(agent.Config{
-		CABundle:   agentCABundle,
-		ClientCert: agentClientCert,
-		ClientKey:  agentClientKey,
-	})
-	if err != nil {
-		setupLog.Error(err, "unable to build agent client")
-		os.Exit(1)
+	var (
+		agentClient         *agent.Client
+		installCertificates *controller.InstallCertificates
+	)
+	if pkiNamespace == "" {
+		agentClient, err = agent.New(agent.Config{CABundle: agentCABundle, ClientCert: agentClientCert, ClientKey: agentClientKey})
+		if err != nil {
+			setupLog.Error(err, "unable to build agent client")
+			os.Exit(1)
+		}
+	} else {
+		pkiSecrets := newHeldSecrets(mgr.GetAPIReader())
+		agentClient = agent.NewWithCaller(pki.ServerCaller{
+			Source: ownCertificate(pkiSecrets, pkiNamespace),
+			Legacy: legacyCertificate(agentClientCert, agentClientKey, agentCABundle),
+		})
+		installCertificates = &controller.InstallCertificates{
+			Reader:    pkiSecrets,
+			Namespace: cmp.Or(pkiCASecretNamespace, pkiNamespace), Name: cmp.Or(pkiCASecret, issuer.CASecret),
+			Lifetime: pkiLifetime, RenewBefore: pkiRenewBefore,
+		}
 	}
 
 	// Read once before anything reconciles: a server must not look as if the DNS
@@ -628,6 +654,7 @@ func main() {
 		FilesIdleTimeout:        filesIdleTimeout,
 		AgentCASecretName:       agentCASecretName,
 		AgentCASecretNamespace:  agentCASecretNamespace,
+		InstallCertificates:     installCertificates,
 		WakeStartLimit:          wakeStartLimit,
 		WakeStartNamespace:      controlPlaneNamespaceDefault,
 		ControlPlaneNamespace:   controlPlaneNamespace,
@@ -716,6 +743,7 @@ func main() {
 		AgentImagePullPolicy:      cmp.Or(componentImagePullPolicies[agentImage], corev1.PullPolicy(agentImagePullPolicy)),
 		AgentCASecretName:         agentCASecretName,
 		AgentCASecretNamespace:    agentCASecretNamespace,
+		InstallCertificates:       installCertificates,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to set up controller", "controller", "Restore")
 		os.Exit(1)
@@ -740,6 +768,7 @@ func main() {
 		BackupResources:        backupResources,
 		AgentCASecretName:      agentCASecretName,
 		AgentCASecretNamespace: agentCASecretNamespace,
+		InstallCertificates:    installCertificates,
 		DefaultTTL:             backupExportTTL,
 		WriterVersion:          Version,
 		Now:                    time.Now,
@@ -760,6 +789,7 @@ func main() {
 		ProtectedNamespaces:              protectedNamespaces,
 		AgentCASecretName:                agentCASecretName,
 		AgentCASecretNamespace:           agentCASecretNamespace,
+		InstallCertificates:              installCertificates,
 		CaptureEnabled:                   captureEnabled,
 		CaptureSidecarImage:              captureSidecarImage,
 		ImagePullPolicies:                componentImagePullPolicies,
@@ -806,7 +836,15 @@ func main() {
 	}
 
 	if pkiNamespace != "" {
+		if err := issuer.CheckLifetimes(pkiLifetime, pkiRenewBefore); err != nil {
+			setupLog.Error(err, "invalid certificate lifetimes")
+			os.Exit(1)
+		}
 		metrics.Registry.MustRegister(controller.NewPartCertificateCollector(mgr.GetAPIReader(), pkiNamespace))
+		if err := setupLegacyReport(mgr, pkiNamespace, agentCASecretNamespace, agentCASecretName); err != nil {
+			setupLog.Error(err, "unable to set up the report on old certificates")
+			os.Exit(1)
+		}
 	}
 
 	// Fleet metrics: report GameServers, Backups, Restores and schedules,

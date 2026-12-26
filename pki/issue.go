@@ -303,3 +303,13 @@ func parseKey(data []byte) (crypto.Signer, error) {
 		}
 	}
 }
+
+// FingerprintOf returns the fingerprint of the first certificate in PEM, in
+// the form CA.Fingerprint has.
+func FingerprintOf(certPEM []byte) (string, error) {
+	certs, err := ParseCertificates(certPEM)
+	if err != nil {
+		return "", err
+	}
+	return fingerprint(certs[0]), nil
+}

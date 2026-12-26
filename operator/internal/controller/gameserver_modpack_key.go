@@ -107,7 +107,7 @@ func (r *GameServerReconciler) managedCurseForgeKey(ctx context.Context) ([]byte
 	}
 	key := sec.Data[curseforgeKeyDataKey]
 	if client.ObjectKeyFromObject(&sec) != expected || sec.UID == "" || sec.ResourceVersion == "" || sec.DeletionTimestamp != nil ||
-		sec.Namespace == r.AgentCASecretNamespace && sec.Name == r.AgentCASecretName ||
+		sec.Namespace == r.AgentCASecretNamespace && sec.Name == r.AgentCASecretName || r.InstallCertificates.holds(&sec) ||
 		len(key) == 0 || sec.Annotations[curseforgeShareAnnotation] != "true" ||
 		!sa.ManagedRegistrySecretAllowed(sec.Name, string(sec.Type), sec.Labels, sec.Annotations, len(sec.OwnerReferences), hostKeySecret()) {
 		return nil, false, nil

@@ -18,6 +18,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 // ErrUnsupported means the agent declined the pause because it cannot quiesce
@@ -87,6 +89,13 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
+// NewWithCaller builds a Client that shows the operator's own certificate and
+// checks which server's part it reached. The certificate is read for every new
+// connection, so it may appear or be renewed while the operator runs.
+func NewWithCaller(caller pki.ServerCaller) *Client {
+	return &Client{http: &http.Client{Timeout: 30 * time.Second, Transport: caller.Transport()}}
+}
+
 // agentURL builds the in-cluster URL for a given GameServer's agent,
 // via the dedicated `<gs>-agent` ClusterIP Service the GameServer
 // reconciler maintains. Layout matches api/internal/ws/dialer.go's
@@ -127,22 +136,35 @@ func (c *Client) CheckPod(ctx context.Context, namespace, server, podUID string)
 // PodBackupMode also accepts older v2 agents whose identity response has no
 // mode header. Those agents only implement the original pause/resume protocol.
 func (c *Client) PodBackupMode(ctx context.Context, namespace, server, podUID string) (string, error) {
+	header, err := c.identity(ctx, namespace, server, podUID)
+	return header.Get("Gameplane-Backup-Mode"), err
+}
+
+// ChecksCallers reports whether the agent of this Pod knows which part of
+// Gameplane calls it. Only such an agent may get a certificate of the install
+// CA: an older one would let every part in.
+func (c *Client) ChecksCallers(ctx context.Context, namespace, server, podUID string) (bool, error) {
+	header, err := c.identity(ctx, namespace, server, podUID)
+	return header.Get("Gameplane-Caller-Check") == "true", err
+}
+
+func (c *Client) identity(ctx context.Context, namespace, server, podUID string) (http.Header, error) {
 	if c.Disabled || podUID == "" {
-		return "", fmt.Errorf("agent: pod identity check requires an enabled client and pod UID")
+		return nil, fmt.Errorf("agent: pod identity check requires an enabled client and pod UID")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, agentURL(namespace, server, "/v2/pods/"+url.PathEscape(podUID)+"/identity"), nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("agent: pod identity check: %w", err)
+		return nil, fmt.Errorf("agent: pod identity check: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNoContent {
-		return "", fmt.Errorf("agent: pod identity check: status %d", resp.StatusCode)
+		return nil, fmt.Errorf("agent: pod identity check: status %d", resp.StatusCode)
 	}
-	return resp.Header.Get("Gameplane-Backup-Mode"), nil
+	return resp.Header, nil
 }
 
 // FlushPod checkpoints the game without changing its write policy.

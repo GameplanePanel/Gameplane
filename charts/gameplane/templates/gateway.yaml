@@ -183,6 +183,7 @@ spec:
             - --tls-cert=/tls/server/tls.crt
             - --tls-key=/tls/server/tls.key
             - --tls-client-ca=/tls/central/ca.crt
+            - --pki-dir=/tls/pki
             - --agent-client-cert=/tls/agent-client/tls.crt
             - --agent-client-key=/tls/agent-client/tls.key
             - --agent-ca=/tls/agent-ca/ca.crt
@@ -213,6 +214,7 @@ spec:
           volumeMounts:
             - { name: server-tls, mountPath: /tls/server, readOnly: true }
             - { name: central-ca, mountPath: /tls/central, readOnly: true }
+            - { name: pki, mountPath: /tls/pki, readOnly: true }
             - { name: agent-client, mountPath: /tls/agent-client, readOnly: true }
             - { name: agent-ca, mountPath: /tls/agent-ca, readOnly: true }
       volumes:
@@ -227,15 +229,26 @@ spec:
             secretName: {{ $clientCA }}
             items:
               - { key: ca.crt, path: ca.crt }
+        # The gateway's own certificate towards this cluster's servers.
+        - name: pki
+          secret:
+            secretName: gameplane-pki-gateway
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+              - { key: ca.crt, path: ca.crt }
+        # From before spec 057, for servers that still use the old agent CA.
         - name: agent-client
           secret:
             secretName: {{ $gateway.agentClientSecret }}
+            optional: true
             items:
               - { key: tls.crt, path: tls.crt }
               - { key: tls.key, path: tls.key }
         - name: agent-ca
           secret:
             secretName: {{ $gateway.agentCASecret }}
+            optional: true
             # Do not mount ca.key from the operator's agent CA Secret.
             items:
               - { key: ca.crt, path: ca.crt }

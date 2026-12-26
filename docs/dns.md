@@ -73,7 +73,6 @@ The chart refuses to render when a requirement is not met:
 |---|---|
 | The main chart is installed in the same namespace, with `operator.enabled` true | The operator builds the records the hub publishes. |
 | At least one `managers.<name>.enabled` is true | The hub has nothing to call otherwise. |
-| The render can read the cluster, or `offlineCertificates` is true | The chart generates the mTLS CA and certificates at install time. A render without a cluster (`helm template`, Argo CD) makes new ones every time, which restarts every DNS pod. |
 
 | Value | Default | Meaning |
 |---|---|---|

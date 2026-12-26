@@ -138,8 +138,8 @@ def main():
     assert not any(obj["metadata"]["name"] in {"gameplane-api", "gameplane-api-data", "gameplane-web", "gameplane-strategy-migrate", "gameplane-telemetry-receiver"} for obj in objects)
     assert not any(obj["kind"] == "Ingress" for obj in objects)
     one(objects, "Deployment", "gameplane-operator")
-    one(objects, "Secret", "gameplane-agent-ca")
-    one(objects, "Secret", "gameplane-agent-client")
+    # The issuer makes the certificates at run time: a render holds none (spec 057).
+    assert not any(obj["kind"] == "Secret" and obj["metadata"]["name"].startswith("gameplane-agent-") for obj in objects)
     one(objects, "ServiceMonitor", "gameplane-operator")
     job = one(objects, "Job", "gameplane-crd-apply")
     assert "initContainers" not in job["spec"]["template"]["spec"]

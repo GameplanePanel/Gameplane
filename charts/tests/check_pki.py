@@ -10,7 +10,7 @@ import re
 
 import yaml
 
-from check_addon_lib import built
+from check_addon_lib import base, built
 from check_addon_lib import render as render_addon
 from check_gateway import one, render, settings
 
@@ -63,12 +63,56 @@ def check_main():
     assert set(named["resourceNames"]) == expected | {"gameplane-ca"}, named["resourceNames"]
 
     args = one(objects, "Deployment", "gameplane-operator")["spec"]["template"]["spec"]["containers"][0]["args"]
-    assert [arg for arg in args if arg.startswith("--pki-")] == [f"--pki-namespace={SYSTEM}"]
+    assert [arg for arg in args if arg.startswith("--pki-")] == [
+        f"--pki-namespace={SYSTEM}", "--pki-certificate-lifetime=2160h", "--pki-renew-before=720h"]
+    assert one(objects, "Role", "gameplane-operator-pki")["rules"] == [
+        {"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["gameplane-ca", "gameplane-pki-operator"], "verbs": ["get"]}]
     args = one(objects, "Deployment", "gameplane-pki")["spec"]["template"]["spec"]["containers"][0]["args"]
     assert args == ["pki", "serve", f"--namespace={SYSTEM}", "--certificate-lifetime=2160h", "--renew-before=720h"], args
     placed = render({"pki": {"nodeSelector": {"role": "management"}, "priorityClassName": "high"}})
     pod = one(placed, "Deployment", "gameplane-pki")["spec"]["template"]["spec"]
     assert pod["nodeSelector"] == {"role": "management"} and pod["priorityClassName"] == "high"
+
+
+def volumes(objects, deployment):
+    return {vol["name"]: vol["secret"] for vol in one(objects, "Deployment", deployment)["spec"]["template"]["spec"]["volumes"]
+            if "secret" in vol}
+
+
+def check_callers():
+    """The API and the gateway mount their own certificate; the old ones are optional everywhere."""
+    objects = render({"gateway": settings()})
+    for name, own, folder in (("api", "gameplane-pki-api", "/etc/gameplane/pki"), ("gateway", "gameplane-pki-gateway", "/tls/pki"),
+                              ("operator", None, None)):
+        mounted = volumes(objects, f"gameplane-{name}")
+        for old in ("agent-ca", "agent-client"):
+            assert mounted[old]["secretName"] == f"gameplane-{old}" and mounted[old]["optional"] is True, (name, mounted)
+        assert mounted["agent-ca"]["items"] == [{"key": "ca.crt", "path": "ca.crt"}], (name, mounted)
+        container = one(objects, "Deployment", f"gameplane-{name}")["spec"]["template"]["spec"]["containers"][0]
+        if own is None:
+            # The operator issues its own certificate, so a mount would hold its first start back.
+            assert "pki" not in mounted
+            continue
+        assert mounted["pki"]["secretName"] == own and not mounted["pki"].get("optional"), (name, mounted)
+        assert f"--pki-dir={folder}" in container["args"], container["args"]
+        assert {"name": "pki", "mountPath": folder, "readOnly": True} in container["volumeMounts"]
+
+
+def check_no_keys():
+    """No render makes a certificate or a key, whatever is switched on."""
+    for values in ({}, {"gateway": settings()}, {"api": {"enabled": False}}, {"operator": {"enabled": False}, "api": {"standalone": True}}):
+        for obj in render(values):
+            held = {**obj.get("data", {}), **obj.get("stringData", {})} if obj["kind"] == "Secret" else {}
+            assert not {"ca.key", "tls.key"} & held.keys(), obj["metadata"]["name"]
+
+
+def check_dns():
+    """The hub and the managers mount what the issuer writes, also in a render without a cluster."""
+    with built("gameplane-dns") as chart:
+        objects = render_addon(chart, base(clusterID="cluster-a", managers={"cloudflare": {"enabled": True}, "zone": {"enabled": True}}),
+                               release="gameplane-dns")
+    for name, secret in (("hub", "dns-hub"), ("cloudflare", "dns-manager-cloudflare"), ("zone", "dns-manager-zone")):
+        assert volumes(objects, f"gameplane-dns-{name}")["tls"]["secretName"] == f"gameplane-pki-{secret}"
 
 
 def check_without_operator():
@@ -97,6 +141,11 @@ def check_own_ca():
         assert role["rules"] == [{"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["own"], "verbs": ["get"]}]
         args = one(objects, "Deployment", "gameplane-pki")["spec"]["template"]["spec"]["containers"][0]["args"]
         assert "--ca-secret=own" in args and "--ca-secret-namespace=certificates" in args
+        args = one(objects, "Deployment", "gameplane-operator")["spec"]["template"]["spec"]["containers"][0]["args"]
+        assert "--pki-ca-secret-name=own" in args and "--pki-ca-secret-namespace=certificates" in args
+        assert one(objects, "Role", "gameplane-operator-pki")["rules"][0]["resourceNames"] == ["gameplane-pki-operator"]
+        assert [subject["name"] for subject in one(objects, "RoleBinding", "gameplane-pki-ca")["subjects"]] == [
+            "gameplane-pki", "gameplane-operator"]
     render({"pki": {"caSecretRef": {"name": "a"}}, "api": {"agentMTLS": {"caSecretRef": {"name": "b"}}}}, failure="name different CAs")
 
 
@@ -131,6 +180,9 @@ def check_addons():
 
 def main():
     check_main()
+    check_callers()
+    check_no_keys()
+    check_dns()
     check_without_operator()
     check_own_ca()
     check_lifetimes()

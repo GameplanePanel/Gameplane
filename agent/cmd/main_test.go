@@ -19,13 +19,13 @@ func TestValidateTLSFlags(t *testing.T) {
 		{"cert only", "/tls/tls.crt", "", true},
 		{"key only", "", "/tls/tls.key", true},
 		{"both set", "/tls/tls.crt", "/tls/tls.key", false},
-		{"neither set", "", "", false},
+		{"neither set", "", "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateTLSFlags(tc.cert, tc.key)
-			if tc.wantErr && !errors.Is(err, errTLSFlagsUnpaired) {
-				t.Fatalf("validateTLSFlags(%q, %q) = %v, want errTLSFlagsUnpaired", tc.cert, tc.key, err)
+			if tc.wantErr && !errors.Is(err, errTLSFlagsMissing) {
+				t.Fatalf("validateTLSFlags(%q, %q) = %v, want errTLSFlagsMissing", tc.cert, tc.key, err)
 			}
 			if !tc.wantErr && err != nil {
 				t.Fatalf("validateTLSFlags(%q, %q) = %v, want nil", tc.cert, tc.key, err)

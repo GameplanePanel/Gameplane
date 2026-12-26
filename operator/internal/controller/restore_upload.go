@@ -27,6 +27,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/gameversion"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 // Upload restores (spec 041 R5) receive an archive onto a temporary staging
@@ -459,7 +460,7 @@ func (r *RestoreReconciler) reconcileUpload(ctx context.Context, rs *gameplanev1
 
 // uploadPending creates the staging claim, receiver Secret, Service and Pod.
 func (r *RestoreReconciler) uploadPending(ctx context.Context, rs *gameplanev1alpha1.Restore) (ctrl.Result, error) {
-	if r.AgentImage == "" || r.AgentCASecretName == "" || r.AgentCASecretNamespace == "" {
+	if r.AgentImage == "" || r.InstallCertificates == nil && (r.AgentCASecretName == "" || r.AgentCASecretNamespace == "") {
 		return r.failUpload(ctx, rs, "upload restores need the archive worker image and agent CA Secret, which are not configured")
 	}
 	target, reason, err := r.loadUploadTarget(ctx, rs)
@@ -1084,6 +1085,14 @@ func (r *RestoreReconciler) ensureUploadTLS(ctx context.Context, rs *gameplanev1
 	}
 	if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("get receiver TLS Secret %s/%s: %w", rs.Namespace, name, err)
+	}
+	if r.InstallCertificates != nil {
+		m, err := r.InstallCertificates.worker(ctx, pki.RoleArchiveWorker, rs.Namespace, name,
+			workerDNSNames(name, rs.Namespace), uploadCertValidity)
+		if err != nil {
+			return fmt.Errorf("certificate of receiver %s/%s: %w", rs.Namespace, name, err)
+		}
+		return r.ensureUploadObject(ctx, rs, buildArchiveWorkerTLSSecret(name, rs.Namespace, m.Cert, m.Key, m.CA))
 	}
 	caCert, caKey, caPEM, err := r.loadUploadCA(ctx)
 	if err != nil {

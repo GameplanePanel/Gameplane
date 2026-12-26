@@ -98,6 +98,42 @@ subjects:
   - kind: ServiceAccount
     name: gameplane-pki
     namespace: {{ .Release.Namespace }}
+  {{- if eq (include "gameplane.operatorEnabled" .) "true" }}
+  - kind: ServiceAccount
+    name: gameplane-operator
+    namespace: {{ .Release.Namespace }}
+  {{- end }}
+{{- end }}
+{{- if eq (include "gameplane.operatorEnabled" .) "true" }}
+---
+# The operator signs the certificates of game servers and calls their agents. It
+# reads the CA and its own certificate, by name, and writes neither.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gameplane-operator-pki
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ if not $ca.name }}gameplane-ca, {{ end }}gameplane-pki-operator]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gameplane-operator-pki
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gameplane-operator-pki
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-operator
+    namespace: {{ .Release.Namespace }}
 {{- end }}
 ---
 apiVersion: v1

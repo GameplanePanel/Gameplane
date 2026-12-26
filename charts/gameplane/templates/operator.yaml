@@ -486,7 +486,15 @@ spec:
             - --agent-client-cert=/etc/gameplane/agent-client/tls.crt
             - --agent-client-key=/etc/gameplane/agent-client/tls.key
             - --agent-ca-secret-name={{ .Values.api.agentMTLS.caSecretRef.name }}
+            {{- $pkiCA := include "gameplane.pkiCA" . | fromJson }}
+            {{- $pkiLifetimes := include "gameplane.pkiLifetimes" . | fromJson }}
             - --pki-namespace={{ .Release.Namespace }}
+            {{- if $pkiCA.name }}
+            - --pki-ca-secret-name={{ $pkiCA.name }}
+            - --pki-ca-secret-namespace={{ $pkiCA.namespace }}
+            {{- end }}
+            - --pki-certificate-lifetime={{ $pkiLifetimes.lifetime }}
+            - --pki-renew-before={{ $pkiLifetimes.renewBefore }}
             - --game-namespaces={{ join "," $gameNamespaces }}
             {{- with .Values.operator.wakeStartLimit }}
             - {{ printf "--wake-start-limit=%v" . | quote }}
@@ -607,10 +615,16 @@ spec:
             {{- end }}
       volumes:
         {{- include "gameplane.addonVolumes" (list "dns" "sftp" "node-diagnostics") | indent 8 }}
+        # From before spec 057, for servers that still use the old agent CA.
         - name: agent-ca
-          secret: { secretName: {{ .Values.api.agentMTLS.caSecretRef.name }} }
+          secret:
+            secretName: {{ .Values.api.agentMTLS.caSecretRef.name }}
+            optional: true
+            # The operator reads the key from the API server where it needs it.
+            items:
+              - { key: ca.crt, path: ca.crt }
         - name: agent-client
-          secret: { secretName: {{ .Values.api.agentMTLS.clientCertRef.name }} }
+          secret: { secretName: {{ .Values.api.agentMTLS.clientCertRef.name }}, optional: true }
         {{- if .Values.operator.localModules.enabled }}
         - name: local-modules
           {{- if .Values.operator.localModules.existingClaim }}

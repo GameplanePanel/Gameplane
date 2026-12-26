@@ -37,6 +37,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 // CaptureConfig holds cluster-wide capture defaults and limits.
@@ -49,6 +50,9 @@ type CaptureConfig struct {
 	FeatureEnabled bool
 	// GatewayNamespace is the central namespace containing enrolled gateway credentials.
 	GatewayNamespace string
+	// Caller holds the API's own certificate for its calls to capture
+	// sidecars. With it the certificate paths are not used.
+	Caller *pki.ServerCaller
 
 	DefaultRetentionSeconds int64
 	MaxRetentionSeconds     int64
@@ -62,7 +66,9 @@ type CaptureConfig struct {
 // The mTLS cert paths are used to authenticate to the capture sidecar's :9091 endpoint.
 func MountCapture(r chi.Router, reg *kube.Registry, auditor *audit.Auditor, cfg CaptureConfig, agentCABundle, agentClientCert, agentClientKey string) {
 	var tlsClient *http.Client
-	if agentCABundle != "" && agentClientCert != "" && agentClientKey != "" {
+	if cfg.Caller != nil {
+		tlsClient = callerHTTPClient(cfg.Caller)
+	} else if agentCABundle != "" && agentClientCert != "" && agentClientKey != "" {
 		tlsClient = buildAgentHTTPClient(agentCABundle, agentClientCert, agentClientKey)
 	}
 
@@ -1319,6 +1325,15 @@ func (h *captureHandler) auditWriteOrFail(w http.ResponseWriter, req *http.Reque
 	// second, less detailed one for the same request.
 	audit.MarkRecorded(req.Context())
 	return true
+}
+
+// callerHTTPClient is the client for file transfers from per-server parts. It
+// has no overall timeout: a transfer may take hours.
+func callerHTTPClient(caller *pki.ServerCaller) *http.Client {
+	return &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport:     caller.Transport(),
+	}
 }
 
 // buildAgentHTTPClient constructs an HTTP client configured with mTLS for agent communication.

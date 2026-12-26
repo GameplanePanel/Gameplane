@@ -571,15 +571,12 @@ api:
       # Example: ["gameplane-viewers", "readonly-users"]
       viewer: []
 
-  # mTLS material the API and operator present to in-pod agents. By default
-  # the chart generates a self-signed CA Secret (gameplane-agent-ca) and a
-  # client cert Secret (gameplane-agent-client) at install, and reuses them
-  # on upgrade. To bring your own, pre-create the Secret in the release
-  # namespace and set its name here; the chart then does not generate that
-  # Secret. The CA Secret must hold `ca.crt` and `ca.key`; the client Secret
-  # must hold `tls.crt` and `tls.key`. These data key names are fixed. A
-  # referenced Secret that does not exist fails a live install or upgrade, and
-  # rotating a custom Secret rolls the API and operator.
+  # The agent CA and client certificate from before the install CA (see pki
+  # below). An upgraded install keeps them for servers that have not restarted
+  # yet; a fresh install has neither. Names of your own from an earlier release
+  # stay valid: a CA named here is the install CA too (keys `ca.crt` and
+  # `ca.key`), and the client Secret (`tls.crt`, `tls.key`) may be missing.
+  # For a new install set only pki.caSecretRef.name.
   agentMTLS:
     caSecretRef:   { name: gameplane-agent-ca }
     clientCertRef: { name: gameplane-agent-client }
@@ -607,8 +604,8 @@ pki:
 
 # Optional per-cluster agent gateway, using the API image's gateway subcommand.
 # It has no login/database and only read-only, namespace-scoped Kubernetes RBAC.
-# TLS Secrets must already exist in the release namespace; do not reuse the
-# operator's agent CA as the central-management trust root.
+# The server and central CA Secrets must already exist in the release namespace;
+# do not reuse the install CA as the central-management trust root.
 gateway:
   enabled: false
   replicas: 1
@@ -626,6 +623,7 @@ gateway:
   namespaces: []
   serverTLSSecret: ""        # tls.crt, tls.key: gateway server identity
   centralClientCASecret: ""  # ca.crt: CA issuing central API client certificates
+  # From before the install CA; a fresh install has neither Secret.
   agentCASecret: gameplane-agent-ca
   agentClientSecret: gameplane-agent-client
   # Optional total lifetime for operations/streams. 0s disables this cap;

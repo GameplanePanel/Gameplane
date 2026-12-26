@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/auth"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 const (
@@ -304,7 +305,7 @@ func runExport(ctx context.Context, opts Options, getenv func(string) string, st
 	if err != nil {
 		return reportExport(opts, exportResult{Error: err.Error()}, stderr)
 	}
-	tlsCfg, err := auth.ServerTLS(opts.Cert, opts.Key, opts.ClientCA)
+	tlsCfg, err := auth.ServerTLS(opts.Cert, opts.Key, opts.ClientCA, auth.Allow(auth.LogRefused, pki.RoleAPI, pki.RoleGateway))
 	if err != nil {
 		return reportExport(opts, exportResult{Error: "load TLS: " + err.Error()}, stderr)
 	}

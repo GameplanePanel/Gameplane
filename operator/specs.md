@@ -911,8 +911,10 @@ until cancellation or replacement because it may have partially cleared data.
 
 ### Helper Reconcilers & Utilities
 
-- **agent_certs.go:** Generate per-GameServer CA-signed mTLS server cert for agent sidecar (operator CA cert/key injected via flags). The `<gs>-agent-tls` Secret is reused only when the GameServer controls it, its cert is fresh, covers the expected SANs, carries the current CA fingerprint annotation, is signed by the current agent CA, holds a `tls.key` that is the cert's own private key (the pair the agent loads), and holds a `ca.crt` equal to the current CA. A Secret this GameServer does not control is never reused or overwritten: the reconcile fails, a Warning event `AgentTLSSecretNotOwned` is emitted (no Secret contents), and the Secret is left untouched until it is deleted or renamed. Any other owned Secret that fails these checks is reissued.
+- **agent_certs.go:** Per-GameServer server cert from the agent CA of a release before spec 057, for servers that have not moved to the install CA (see install_certs.go). The `<gs>-agent-tls` Secret is reused only when the GameServer controls it, its cert is fresh, covers the expected SANs, carries the current CA fingerprint annotation, is signed by the current agent CA, holds a `tls.key` that is the cert's own private key (the pair the agent loads), and holds a `ca.crt` equal to the current CA. A Secret this GameServer does not control is never reused or overwritten: the reconcile fails, a Warning event `AgentTLSSecretNotOwned` is emitted (no Secret contents), and the Secret is left untouched until it is deleted or renamed. Any other owned Secret that fails these checks is reissued.
+- **install_certs.go:** certificates of a server's own parts from the install CA (`InstallCertificates`, spec 057): `<gs>-agent-tls` and `<gs>-capture-tls`, ECDSA, 90 days, one identity each (part, namespace, server), and the certificates of archive workers and diagnostic capture Pods. A new server starts on the install CA. A server whose agent certificate comes from the old agent CA stays on it (agent_certs.go) until the running agent answers `Gameplane-Caller-Check: true` on `/v2/pods/{uid}/identity`; then one update replaces certificate, key and `ca.crt`. Without the old CA Secret it moves at once. The ownership rule of agent_certs.go applies.
 - **partcerts.go:** collector for `gameplane_pki_certificate_not_after_seconds{role,secret}` and `gameplane_pki_ca_not_after_seconds`, read on each scrape from the ConfigMap `gameplane-pki-status` of the certificate issuer. The issuer (`pki/issuer`) runs in the Pod `gameplane-pki`, because it may create Secrets in the release namespace and the operator must not. Absent until its first pass.
+- **legacy_certs.go:** `LegacyReporter` runs on the leader and writes every 15 seconds, when something changed, what still depends on the agent CA of an older release into the ConfigMap `gameplane-pki-legacy`, and counts it in `gameplane_pki_legacy_dependents{role}`.
 - **agent_rbac.go:** Create per-GameServer ServiceAccount + Role for the agent sidecar (used to verify token).
 - **api/internal/kube/capture.go:** Kubernetes client helper methods on `*Client` for NetworkCapture CRD operations (API-tier use):
   - `(*Client) CreateNetworkCapture(ctx, ns, captureID, serverName string, serverUID types.UID, filter *string, maxDuration *metav1.Duration, maxSize *resource.Quantity, ttlSecondsAfterFinished *int32) (*NetworkCapture, error)` — creates NetworkCapture CR with Pending phase; sets ownerRef for cascade delete
@@ -965,12 +967,15 @@ The root hold is decided in `security_settings.go`. The operator reads the Confi
 | `--module-configmap-namespace` | string | value of `--module-namespace` | Namespace for uploaded bundles and published translation ConfigMaps. A combined chart installation sets this to the native API's credentials namespace. |
 | `--game-namespaces` | string | `gameplane-games` | Comma-separated managed game namespaces included in the Secret cache; requires matching namespace RBAC. Empty or malformed entries fail startup. Namespace changes require restart. |
 | `--module-local-root` | string | `` | Base directory for local-type ModuleSources; empty disables local sources. |
-| `--agent-ca-bundle` | string | `` | PEM-encoded CA cert signing agent server certs (operator → agent mTLS). |
-| `--agent-client-cert` | string | `` | PEM-encoded client cert for operator → agent calls. |
+| `--agent-ca-bundle` | string | `` | CA cert from before the install CA, for agents that have not moved. The file may be missing. Without `--pki-namespace` it is the only trust. |
+| `--agent-client-cert` | string | `` | Client cert from before the install CA, presented to agents that list only the old CA. |
 | `--agent-client-key` | string | `` | PEM-encoded private key for agent client cert. |
-| `--agent-ca-secret-name` | string | `gameplane-agent-ca` | Name of Secret holding agent CA cert+key for signing per-GameServer certs. |
+| `--agent-ca-secret-name` | string | `gameplane-agent-ca` | Name of the Secret with the old agent CA cert+key. Missing on an install made after spec 057. |
 | `--agent-ca-secret-namespace` | string | `gameplane-system` | Namespace of agent CA Secret. |
-| `--pki-namespace` | string | `` | Release namespace whose certificate issuer `gameplane-pki` (spec 057) the operator reports on. Empty reports none. The chart always sets it. |
+| `--pki-namespace` | string | `` | Release namespace of the certificate issuer `gameplane-pki` (spec 057). The operator reads its own certificate, the install CA and the issuer's status there, and signs the certificates of game servers with that CA. Empty keeps the agent CA from before. The chart always sets it. |
+| `--pki-ca-secret-name`, `--pki-ca-secret-namespace` | string | `` | Secret with a CA of your own (`ca.crt`, `ca.key`), only read. Empty name: `gameplane-ca`. Empty namespace: `--pki-namespace`. |
+| `--pki-certificate-lifetime` | duration | `2160h` (at least 1h) | Lifetime of the certificates of game servers. |
+| `--pki-renew-before` | duration | `720h` (at most half the lifetime) | Time left at which one is renewed. |
 | `--control-plane-namespace` | string | `gameplane-system` or `POD_NAMESPACE` env | Namespace containing remote cluster kubeconfig Secrets. The native chart passes the API credentials namespace. |
 | `--game-data-storage-class` | string | `` (cluster default), or `GAMEPLANE_GAME_DATA_STORAGE_CLASS` env | StorageClass name for game server data volumes (PVC.spec.storageClassName). Empty value is a no-op, preserving pre-feature behavior. Overridable per-GameServer or per-template; precedence chain: GameServer.spec > template.spec > this flag > cluster default. Applied on PVC creation only, never mutated on existing PVCs. |
 | `--game-ingress-policy` | bool | `true` | Reconcile per-GameServer ingress NetworkPolicy. |
@@ -1089,7 +1094,7 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 
 2. **SSRF dial guard (netguard):** ModuleSource fetch (git clone, HTTP download) uses netguard's permissive IsAllowed policy — allows self-hosted registries on private addresses (10.0.0.0/8, etc.), but blocks obvious metadata-service endpoints (169.254.169.254). Agent module install (`capabilities.mods.install`) uses strict IsPublic policy, rejecting private IPs.
 
-3. **Agent mTLS:** Operator → agent calls are over HTTPS with client+server certs. Server certs are per-GameServer, signed by an operator-held CA. Operator's CA cert, client cert, and private key injected via CLI flags (never in YAML).
+3. **Agent mTLS:** Operator → agent calls use TLS 1.3 with the operator's own certificate, read from the Secret `gameplane-pki-operator` and held for 30 seconds. The operator checks that the answering certificate names the agent of the server it meant to reach. Agents that have not moved are reached with the client certificate from before the install CA.
 
 4. **Agent RBAC:** Each GameServer gets a unique ServiceAccount + Role (verb:exec on that Pod only). Agent token is bound to that SA and verified by the operator before accepting quiesce/unquiesce calls.
 
