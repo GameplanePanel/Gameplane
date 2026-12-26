@@ -40,6 +40,68 @@ Before upgrading clients, check these workflows.
 - For [template changes](../../operator/specs.md#template-revision-admission), clear protected inputs before changing their environment target or provider. Re-enter fresh credentials on the new revision. A module update cannot turn a stored password into an ordinary field.
 - Inventory outstanding CSI restores and live input references before the window. When a plan references a replaced Secret, ConfigMap or server, review the current sources and submit a fresh restore. Do not edit a controller's copy plan or identity annotations to force a retry.
 
+### Bundled PostgreSQL
+
+Keep the release on its existing database throughout maintenance and recovery.
+Check the running API Deployment's `GAMEPLANE_DB_DRIVER` and
+`GAMEPLANE_DB_DSN` source before changing the chart. A bundled installation
+uses `api.db.driver=postgres` with no external DSN or existing Secret.
+CloudNativePG manages the `gameplane-db` Cluster. Preserve its existing
+PostgreSQL major version, instance count and storage settings. Keep an external
+PostgreSQL installation's connection values in **both** Helm upgrades. Dropping
+them selects the bundled database. Keep SQLite on `api.db.driver=sqlite`.
+
+For every reset command on the bundled database, run a private maintenance
+Pod in the release namespace. Use the new API binary and PostgreSQL client
+tools compatible with the installed major version. A combined panel uses the
+`gameplane-api` service account for the inventory and drain check. For a
+standalone panel, disable Kubernetes token mounting, mount its original
+management key read-only and pass `--standalone`, `--panel-key-file` and any
+configured `--remote-allowed-cidrs` on every command. Keep the operator and
+database replicas running.
+
+Use the backup Pod label allowed by the chart's database NetworkPolicy.
+The `gameplane-api` Pod label selects serving endpoints and would prevent
+the drain check from succeeding. Copy the following settings into the
+maintenance Pod along with the namespace and credential settings below.
+Project only the CA certificate, leaving the private key in its Secret.
+
+```yaml
+metadata:
+  labels:
+    app.kubernetes.io/name: gameplane-db-backup
+spec:
+  containers:
+    - name: maintenance
+      env:
+        - { name: GAMEPLANE_DB_DRIVER, value: postgres }
+        - name: GAMEPLANE_DB_DSN
+          valueFrom:
+            secretKeyRef: { name: gameplane-db-app, key: uri }
+        - { name: PGSSLMODE, value: verify-full }
+        - { name: PGSSLROOTCERT, value: /etc/gameplane/db-ca/ca.crt }
+      volumeMounts:
+        - { name: db-ca, mountPath: /etc/gameplane/db-ca, readOnly: true }
+  volumes:
+    - name: db-ca
+      secret:
+        secretName: gameplane-db-ca
+        items: [{ key: ca.crt, path: ca.crt }]
+```
+
+At the SQL backup step below, take a [manual bundled backup](../panel-recovery.md#what-is-backed-up-and-where)
+**after** draining API replicas and writers. Record the exact `gameplane-*.dump`
+filename from the completed Job. Copy that file from `gameplane-db-backups`
+to private maintenance storage as `panel.backup` and retain an independent
+copy. For a ReadWriteOnce claim, release the backup Job's mount before
+attaching it read-only to a transfer Pod. Ensure no scheduled backup, restore,
+pool or external client is connected to the panel database during activation.
+If you pause the backup schedule, record its previous state and restore it
+after verification. A nightly dump from before the fence can omit recent
+decisions. Verify the archive, its SHA-256 and the audit head as below.
+Keep the full checkpoint outside the backup volume and take a new matching
+dump and checkpoint after activation.
+
 ### Prepare the inventory
 
 
