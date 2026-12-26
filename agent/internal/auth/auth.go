@@ -1,99 +1,119 @@
-// Package auth implements the agent's request authenticator. Two
-// modes are supported:
+// Package auth checks who calls the agent.
 //
-//   - mTLS (preferred): the agent listens TLS and requires the client
-//     (API) to present a cert signed by --tls-client-ca. Request
-//     handlers receive a verified chain. Nothing else is needed.
-//
-//   - Shared token (fallback for early dev): the agent accepts any
-//     request bearing Authorization: Bearer <token> where <token>
-//     matches the contents of --api-token-file.
-//
-// mTLS is the default the operator wires up at production time. The
-// shared-token path exists so the agent can run on a plain port 8090
-// during local kind development.
+// The agent listens with mTLS only. Its certificate names it as the agent of
+// one server and comes from the install CA, and so does every caller's: the
+// handshake lets in the roles given to ServerTLS, and Only narrows them per
+// group of routes. In the transition release an agent may still hold a
+// certificate of the old agent CA, which names nobody; it then accepts every
+// certificate of that CA on every route, as before.
 package auth
 
 import (
-	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 // Config holds the configuration for setting up the authenticator.
 type Config struct {
-	ClientCAFile string // mTLS CA bundle
-	TokenFile    string // shared-secret fallback
+	ClientCAFile string // authorities of the callers
 }
 
-// Authenticator implements request authentication via mTLS or shared token.
+// Authenticator checks callers and counts the ones it refuses.
 type Authenticator struct {
-	mode  string
-	token []byte
+	refused *prometheus.CounterVec
 }
 
 // New creates a new Authenticator from the supplied configuration.
 func New(cfg Config) (*Authenticator, error) {
-	switch {
-	case cfg.ClientCAFile != "":
-		// mTLS is enforced by the TLS layer; no token needed.
-		return &Authenticator{mode: "mtls"}, nil
-	case cfg.TokenFile != "":
-		b, err := os.ReadFile(cfg.TokenFile)
-		if err != nil {
-			return nil, fmt.Errorf("read token file: %w", err)
-		}
-		tok := strings.TrimSpace(string(b))
-		if tok == "" {
-			return nil, errors.New("token file is empty")
-		}
-		return &Authenticator{mode: "token", token: []byte(tok)}, nil
-	default:
-		return nil, errors.New("no auth configured: provide --tls-client-ca or --api-token-file")
+	if cfg.ClientCAFile == "" {
+		return nil, errors.New("no auth configured: provide --tls-client-ca")
+	}
+	return &Authenticator{refused: prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "gameplane_tls_refused_callers_total",
+		Help: "Callers turned away because of their certificate, by reason.",
+	}, []string{"reason"})}, nil
+}
+
+// Collector returns the count of refused callers.
+func (a *Authenticator) Collector() prometheus.Collector { return a.refused }
+
+// Refused logs and counts a refused caller. Only the name in its certificate
+// is logged.
+func (a *Authenticator) Refused(refused *pki.RefusedError) {
+	LogRefused(refused)
+	a.refused.WithLabelValues(string(refused.Reason)).Inc()
+}
+
+// LogRefused logs a refused caller, for a listener without metrics.
+func LogRefused(refused *pki.RefusedError) {
+	slog.Warn("caller refused", "caller", refused.Caller, "reason", string(refused.Reason))
+}
+
+// Middleware returns an HTTP middleware that lets in requests whose client
+// certificate was verified in the handshake.
+func (a *Authenticator) Middleware(next http.Handler) http.Handler {
+	return a.check(next, nil)
+}
+
+// Only is Middleware for one group of routes: a caller with an identity also
+// needs one of the given roles.
+func (a *Authenticator) Only(allowed ...pki.Role) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return a.check(next, allowed)
 	}
 }
 
-// Middleware returns an HTTP middleware that enforces authentication.
-func (a *Authenticator) Middleware(next http.Handler) http.Handler {
+func (a *Authenticator) check(next http.Handler, allowed []pki.Role) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		switch a.mode {
-		case "mtls":
-			if req.TLS == nil || len(req.TLS.VerifiedChains) == 0 {
-				http.Error(w, "client certificate required", http.StatusUnauthorized)
-				return
-			}
-		case "token":
-			got := bearer(req.Header.Get("Authorization"))
-			if got == "" || subtle.ConstantTimeCompare([]byte(got), a.token) != 1 {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
+		caller, err := pki.Caller(req.TLS)
+		switch {
+		case err != nil && (req.TLS == nil || len(req.TLS.VerifiedChains) == 0):
+			http.Error(w, "client certificate required", http.StatusUnauthorized)
+			return
+		case err != nil:
+			// A certificate without an identity gets past the handshake only
+			// while the agent is still served by the old agent CA.
+		case allowed != nil && !slices.Contains(allowed, caller.Role):
+			a.Refused(&pki.RefusedError{Reason: pki.RefusedRole, Caller: caller.String()})
+			http.Error(w, "caller not allowed", http.StatusForbidden)
+			return
 		}
 		next.ServeHTTP(w, req)
 	})
 }
 
-func bearer(h string) string {
-	const prefix = "Bearer "
-	if !strings.HasPrefix(h, prefix) {
-		return ""
+// Allow names the roles a listener lets in, and what to do about the others.
+func Allow(onRefused func(*pki.RefusedError), roles ...pki.Role) func(*pki.Server) {
+	return func(server *pki.Server) {
+		server.OnRefused = onRefused
+		server.Allowed = roles
 	}
-	return strings.TrimSpace(h[len(prefix):])
 }
 
 // ServerTLS builds a tls.Config enforcing client-cert verification
-// against the supplied CA bundle. Material is validated at startup and loaded
+// against the supplied CA bundle. Once the serving certificate carries an
+// identity, callers need one of the roles named with Allow; without Allow
+// nobody gets in. Material is validated at startup and loaded
 // again for each new handshake so projected Secret renewal needs no rollout.
 // It advertises HTTP/2 and HTTP/1.1, matching the agent's HTTP server. Callers
 // using other protocol policies must set NextProtos to their supported list.
-func ServerTLS(certFile, keyFile, clientCAFile string) (*tls.Config, error) {
+func ServerTLS(certFile, keyFile, clientCAFile string, options ...func(*pki.Server)) (*tls.Config, error) {
+	server := pki.Server{AllowLegacy: true}
+	for _, option := range options {
+		option(&server)
+	}
 	paths := []string{certFile, keyFile, clientCAFile}
 	cfg, err := loadServerTLS(paths, os.ReadFile)
 	if err != nil {
@@ -114,6 +134,7 @@ func ServerTLS(certFile, keyFile, clientCAFile string) (*tls.Config, error) {
 		next.ClientAuth = tls.RequireAndVerifyClientCert
 		next.MinVersion = max(next.MinVersion, tls.VersionTLS12)
 		next.SessionTicketsDisabled = true
+		server.Guard(next)
 		return next, nil
 	}
 	return cfg, nil

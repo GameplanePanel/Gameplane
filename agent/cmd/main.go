@@ -38,6 +38,7 @@ import (
 	"github.com/GameplanePanel/gameplane/agent/internal/status"
 	"github.com/GameplanePanel/gameplane/agent/internal/target"
 	"github.com/GameplanePanel/gameplane/agent/internal/usage"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 // Version is overridden at build time via -ldflags.
@@ -76,7 +77,6 @@ func main() {
 		certFile       string
 		keyFile        string
 		clientCAFile   string
-		apiTokenFile   string
 		serverName     string
 		serverUID      string
 		templateName   string
@@ -112,10 +112,9 @@ func main() {
 	flag.StringVar(&cliPipe, "cli-pipe", envOr("GAMEPLANE_CLI_PIPE", "/var/run/gameplane/console.pipe"),
 		"path to FIFO stdin pipe for CLI console protocol")
 	flag.StringVar(&gameLogPath, "game-log-path", "", "path to the game container's log file (for /logs/tail)")
-	flag.StringVar(&certFile, "tls-cert", "", "server TLS cert (PEM). Enables HTTPS + requires client cert")
+	flag.StringVar(&certFile, "tls-cert", "", "server TLS cert (PEM)")
 	flag.StringVar(&keyFile, "tls-key", "", "server TLS key (PEM)")
 	flag.StringVar(&clientCAFile, "tls-client-ca", "", "CA that signs API client certs")
-	flag.StringVar(&apiTokenFile, "api-token-file", "", "fallback shared-secret auth (used when TLS is not configured)")
 	flag.StringVar(&serverName, "server-name", envOr("GAMEPLANE_SERVER_NAME", ""), "owning GameServer name")
 	flag.StringVar(&serverUID, "server-uid", envOr("GAMEPLANE_SERVER_UID", ""), "immutable owning GameServer UID for versioned routes")
 	flag.StringVar(&templateName, "template", envOr("GAMEPLANE_TEMPLATE", ""), "GameTemplate name")
@@ -160,10 +159,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	authCheck, err := auth.New(auth.Config{
-		ClientCAFile: clientCAFile,
-		TokenFile:    apiTokenFile,
-	})
+	authCheck, err := auth.New(auth.Config{ClientCAFile: clientCAFile})
 	if err != nil {
 		logger.Error("auth setup", "err", err)
 		os.Exit(1)
@@ -256,12 +252,18 @@ func main() {
 		chownUID:       chownUID,
 		chownGID:       chownGID,
 	}
+	// Each group of routes belongs to one caller: a stolen operator certificate
+	// opens no console, and a stolen API certificate pauses no game.
 	r.Group(func(protected chi.Router) {
-		protected.Use(authCheck.Middleware)
+		protected.Use(authCheck.Only(pki.RoleAPI))
 		routes.mount(protected)
 	})
+	r.Group(func(protected chi.Router) {
+		protected.Use(authCheck.Only(pki.RoleOperator))
+		routes.mountOperator(protected)
+	})
 	r.Route("/v1/targets/{uid}", func(protected chi.Router) {
-		protected.Use(authCheck.Middleware, target.Guard(serverUID))
+		protected.Use(authCheck.Only(pki.RoleAPI, pki.RoleGateway), target.Guard(serverUID))
 		routes.mount(protected)
 		if !filesOnly {
 			statusSource.MountScoped(protected.With(middleware.Timeout(30 * time.Second)))
@@ -274,10 +276,15 @@ func main() {
 		// may already route to a replacement pod, which must reject the old UID.
 		for _, version := range []string{"v1", "v2"} {
 			r.Route("/"+version+"/pods/{uid}", func(protected chi.Router) {
-				protected.Use(authCheck.Middleware, target.Guard(envOr("GAMEPLANE_POD_UID", "")), middleware.Timeout(30*time.Second))
+				protected.Use(authCheck.Only(pki.RoleOperator), target.Guard(envOr("GAMEPLANE_POD_UID", "")), middleware.Timeout(30*time.Second))
 				protected.Get("/identity", func(w http.ResponseWriter, _ *http.Request) {
 					if version == "v2" && flushOnly {
 						w.Header().Set("Gameplane-Backup-Mode", "flush-only")
+					}
+					if version == "v2" {
+						// Tells the operator that this agent can be moved to a
+						// certificate of the install CA.
+						w.Header().Set("Gameplane-Caller-Check", "true")
 					}
 					w.WriteHeader(http.StatusNoContent)
 				})
@@ -298,14 +305,13 @@ func main() {
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	if certFile != "" && keyFile != "" {
-		tlsCfg, err := auth.ServerTLS(certFile, keyFile, clientCAFile)
-		if err != nil {
-			logger.Error("tls setup", "err", err)
-			os.Exit(1)
-		}
-		srv.TLSConfig = tlsCfg
+	srv.TLSConfig, err = auth.ServerTLS(certFile, keyFile, clientCAFile,
+		auth.Allow(authCheck.Refused, pki.RoleAPI, pki.RoleOperator, pki.RoleGateway))
+	if err != nil {
+		logger.Error("tls setup", "err", err)
+		os.Exit(1)
 	}
+	prometheus.MustRegister(authCheck.Collector())
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -358,14 +364,8 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("agent listening", "addr", addr, "tls", srv.TLSConfig != nil, "version", Version)
-		var err error
-		if srv.TLSConfig != nil {
-			err = srv.ListenAndServeTLS("", "")
-		} else {
-			err = srv.ListenAndServe()
-		}
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Info("agent listening", "addr", addr, "version", Version)
+		if err := srv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("listen", "err", err)
 			os.Exit(1)
 		}
@@ -429,8 +429,8 @@ type protectedRoutes struct {
 }
 
 // mount registers the protected routes on protected. A files-only pod stops
-// after the file browser: console, logs, mods, players, quiesce, lifecycle,
-// actions and status are not served there.
+// after the file browser: console, logs, mods, players, actions and status are
+// not served there.
 func (p protectedRoutes) mount(protected chi.Router) {
 	// Console/Logs open long-lived WebSockets and Mods installs can run
 	// well past a short request deadline (a large download bounded by
@@ -451,21 +451,31 @@ func (p protectedRoutes) mount(protected chi.Router) {
 	protected.Group(func(bounded chi.Router) {
 		bounded.Use(middleware.Timeout(30 * time.Second))
 		players.Mount(bounded, p.rconClient, p.gameName, p.playerActions, p.dataRoot)
-		quiesce.Mount(bounded, p.commands, p.gameName, p.quiesceSpec)
-		lifecycle.Mount(bounded, p.rconClient, p.gameName, p.lifecycleSpec)
 		actions.Mount(bounded, p.rconClient, p.gameName, p.actionSpecs)
 		p.statusSource.Mount(bounded)
 	})
 }
 
-// errTLSFlagsUnpaired reports that only one of --tls-cert / --tls-key was set.
-var errTLSFlagsUnpaired = errors.New("--tls-cert and --tls-key must both be set or both be empty")
+// mountOperator registers the routes that only the operator calls: pausing
+// saves for a backup and the module's stop sequence. A files-only pod runs
+// next to a stopped game and has neither.
+func (p protectedRoutes) mountOperator(protected chi.Router) {
+	if p.filesOnly {
+		return
+	}
+	bounded := protected.With(middleware.Timeout(30 * time.Second))
+	quiesce.Mount(bounded, p.commands, p.gameName, p.quiesceSpec)
+	lifecycle.Mount(bounded, p.rconClient, p.gameName, p.lifecycleSpec)
+}
 
-// validateTLSFlags rejects a half-configured TLS setup: with only one of the
-// cert/key pair set the agent would otherwise silently start in plain HTTP.
+// errTLSFlagsMissing reports that --tls-cert or --tls-key is not set.
+var errTLSFlagsMissing = errors.New("--tls-cert and --tls-key are required")
+
+// validateTLSFlags rejects a start without a certificate: the agent serves
+// mTLS only.
 func validateTLSFlags(cert, key string) error {
-	if (cert != "") != (key != "") {
-		return errTLSFlagsUnpaired
+	if cert == "" || key == "" {
+		return errTLSFlagsMissing
 	}
 	return nil
 }
