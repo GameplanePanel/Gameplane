@@ -71,16 +71,16 @@ def main():
     for kind, name in (("PersistentVolumeClaim", "gameplane-api-data"), ("Namespace", "gameplane-games")):
         annotations = one(resources, kind, name)["metadata"]["annotations"]
         assert set(annotations["argocd.argoproj.io/sync-options"].split(",")) == {"Prune=false", "Delete=false"}
-    current = check_trust(resources, "gameplane-external-ca-v1", "gameplane-external-client-v1")
+    # The operator makes the certificates, so the profile needs no Secret made by hand (spec 057).
+    current = check_trust(resources, "gameplane-agent-ca", "gameplane-agent-client")
     rotated = objects(render("--set", "api.agentMTLS.caSecretRef.name=external-ca-v2",
                              "--set", "api.agentMTLS.clientCertRef.name=external-client-v2"))
     assert check_trust(rotated, "external-ca-v2", "external-client-v2") != current
     for capabilities, missing in (((), POLICY), ((POLICY,), BINDING), ((BINDING,), POLICY)):
         render(capabilities=capabilities, failure=missing)
     for path, value, reason in (
-        ("api.agentMTLS.caSecretRef.name", "gameplane-agent-ca", "distinct external"),
-        ("api.agentMTLS.clientCertRef.name", "gameplane-agent-client", "distinct external"),
-        ("api.agentMTLS.clientCertRef.name", "gameplane-external-ca-v1", "distinct external"),
+        ("api.agentMTLS.caSecretRef.name", "gameplane-agent-client", "distinct external"),
+        ("api.agentMTLS.clientCertRef.name", "gameplane-agent-ca", "distinct external"),
         ("crds.autoApply.enabled", "true", "one external CRD owner"),
     ):
         render("--set", f"{path}={value}", failure=reason)
