@@ -101,7 +101,7 @@ spec:
   selector: $(k get service -n gameplane-system gameplane-api -o jsonpath='{.spec.selector}')
   ports:
     - port: 8000
-      targetPort: http
+      targetPort: ingress
       nodePort: ${NODE_PORT}
 EOF
 }
@@ -113,12 +113,14 @@ run() {
     mkdir -p "${OUT}"
     pass_file="$(mktemp)"
     trap 'rm -f "${pass_file}"' EXIT
+    # The panel serves HTTPS with a certificate of the install's own authority.
+    k get configmap -n gameplane-system gameplane-ca-bundle -o jsonpath='{.data.ca\.crt}' > "${OUT}/ca.crt"
     head -c 24 /dev/urandom | base64 | tr -d '/+=\n' > "${pass_file}"
     k exec -i -n gameplane-system deploy/gameplane-api -- \
         /api bootstrap-admin --username=scale-bench-admin --password-stdin --force < "${pass_file}"
     (cd "${REPO}/test/e2e" && go build -o "${OUT}/scale-bench" ./cmd/scale-bench)
     "${OUT}/scale-bench" --context "${CONTEXT}" \
-        --api-url "http://${node_ip}:${NODE_PORT}" \
+        --api-url "https://${node_ip}:${NODE_PORT}" --api-ca-file "${OUT}/ca.crt" \
         --admin-user scale-bench-admin --admin-password-file "${pass_file}" \
         --out "${OUT}" "$@"
 }

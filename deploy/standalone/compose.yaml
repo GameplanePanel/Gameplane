@@ -1,6 +1,8 @@
 name: gameplane-panel
 
 x-pki: &pki
+  # The same image as gameplane-api, by the name Compose gives that one.
+  image: gameplane-panel-gameplane-api
   build:
     context: ../..
     dockerfile: api/Dockerfile

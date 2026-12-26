@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,10 +14,11 @@ import (
 )
 
 // apiSession is one logged-in user. Cookies are kept by hand because the
-// API marks them Secure and the benchmark may talk plain HTTP.
+// API marks them Secure and the URL may be of a panel without TLS.
 type apiSession struct {
 	base string
 	hc   *http.Client
+	tls  *tls.Config
 	csrf string
 
 	username, password string
@@ -26,9 +28,10 @@ type apiSession struct {
 	cookies map[string]string
 }
 
-func newSession(base string) *apiSession {
-	tr := &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second}
-	return &apiSession{base: base, hc: &http.Client{Transport: tr}, cookies: map[string]string{}}
+// newSession talks to the API at base and verifies it with config.
+func newSession(base string, config *tls.Config) *apiSession {
+	tr := &http.Transport{Proxy: nil, TLSClientConfig: config, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second}
+	return &apiSession{base: base, tls: config, hc: &http.Client{Transport: tr}, cookies: map[string]string{}}
 }
 
 func (s *apiSession) request(ctx context.Context, method, path string, body any) (*http.Request, error) {
