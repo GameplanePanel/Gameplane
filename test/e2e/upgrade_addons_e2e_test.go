@@ -97,6 +97,7 @@ spec:
 // splitPanel is the release under test.
 type splitPanel struct {
 	t         *testing.T
+	env       *Env // the cluster it runs on
 	namespace string
 	release   string
 	chart     string // the working-tree main chart
@@ -109,11 +110,11 @@ func newSplitPanel(t *testing.T, namespace, release string) *splitPanel {
 	if tag == "" {
 		tag = "e2e"
 	}
-	return &splitPanel{t: t, namespace: namespace, release: release, chart: filepath.Join("..", "..", "charts", "gameplane"), tag: tag}
+	return &splitPanel{t: t, env: envInstance, namespace: namespace, release: release, chart: filepath.Join("..", "..", "charts", "gameplane"), tag: tag}
 }
 
 func (p *splitPanel) helm(args ...string) (string, error) {
-	args = append(args, "--namespace", p.namespace, "--kube-context", envInstance.Context)
+	args = append(args, "--namespace", p.namespace, "--kube-context", p.env.Context)
 	out, err := exec.CommandContext(p.t.Context(), "helm", args...).CombinedOutput()
 	return string(out), err
 }

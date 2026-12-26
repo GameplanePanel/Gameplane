@@ -163,7 +163,5 @@ Measured on 2026-12-26 (T003):
    - So the main chart has a second form of the step, `templates/handover-argocd.yaml`, for `argoCD.enabled`.
 6. Flux (helm-controller 1.7.1): **works as planned**. The hook ran, one HelmRelease per add-on adopted the objects with the same UIDs, and `lookup` kept the Secret's value.
 
-Still to measure:
-
-7. The time between the main upgrade and a working add-on for each feature (SC-004, SC-006).
-8. `helm rollback` of the main release after hand-over: expected to fail on handed-over objects until ownership is given back, which the way-back section of the upgrade guide must do with one command.
+7. The time of a move (SC-004), **measured in CI** on 2026-12-26 by `TestAddon_UpgradeSplit_Everything` (kind, amd64, images already loaded): the main upgrade and the install of all seven add-ons took 1 minute 21 seconds together. The time a person needs to read the guide and gather the settings comes on top; the walk by hand (T109) measures that.
+8. The way back, **measured** on 2026-12-26 with sample charts. After `helm uninstall` of the add-on and giving the kept objects back, `helm rollback` of the main release works with Helm 4.3.1 and **fails with Helm 3.13.3** (`no Secret with the name "..." found`): Helm 3 refuses a rollback over an object the current release does not have. `helm upgrade` to the older chart version works on both and keeps the same objects and values. The guide uses the upgrade. Services and DNS certificates go with the add-on and are created anew.

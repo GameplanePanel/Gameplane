@@ -39,4 +39,4 @@ Not on the list, on purpose: Deployments, ServiceAccounts, roles, network rules,
 
 ## The way back
 
-The upgrade guide gives one command per add-on that returns ownership of its listed objects to the main release, to be run after `helm uninstall <add-on>` and before `helm rollback` of the main release to the release before the split.
+The upgrade guide gives one command per add-on that returns ownership of its listed objects to the main release, to be run after `helm uninstall <add-on>` and before `helm upgrade` of the main release to the version before the split. `helm rollback` is not used: Helm 3.13 refuses it over existing objects ([R12](../research.md#r12-measured-and-not-measured-yet), item 8).
