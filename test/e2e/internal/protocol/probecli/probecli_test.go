@@ -47,3 +47,19 @@ func TestRunReportsAnUnreachableServer(t *testing.T) {
 		t.Errorf("negative control exit code = %d, want 0", code)
 	}
 }
+
+func TestRunKeepsARefusal(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	v := run(ctx, "server:1", time.Second, func(context.Context, string) (joindepth.JoinDepth, string, error) {
+		return joindepth.QUERY, "", errors.New("refused: login\ttimeout")
+	})
+	if v.Err != nil || v.ReachedDepth != joindepth.QUERY || v.Detail != "server answered, but: refused: login timeout" {
+		t.Fatalf("verdict = %+v, want QUERY with the refusal", v)
+	}
+	// 2 is the code for a live server that did not let the player in.
+	if code := joindepth.ExitCodeFromVerdict(v, joindepth.JOINED, false); code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+}

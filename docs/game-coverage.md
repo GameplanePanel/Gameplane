@@ -8,27 +8,27 @@ Every Gameplane-shipped game module is listed here with its join-protocol covera
 | `terraria` | Terraria | covered-in-ci | JOINED | TestGameServer_TerrariaBot_Joined | bot-fast | 2026-08-16 | — | — |
 | `valheim` | Valheim | out-of-scope-by-design | QUERY | TestGameServer_ValheimBot_Query | bot-heavy | — | Joins route through Steam Datagram Relay; no direct-UDP join path for a headless client | architectural |
 | `dayz` | DayZ | out-of-scope-by-design | QUERY | TestGameServer_DayZBot_Query | bot-heavy | — | BattlEye anti-cheat gates the join; requires a real game binary | architectural |
-| `garrys-mod` | Garry's Mod | blocked-doc | QUERY | TestGameServer_GarrysModBot_Query | bot-fast | — | C2S_CONNECT field offsets unknown; challenge exchange already decoded, sv_lan 1 removes the Steam gate | documentation |
-| `factorio` | Factorio | blocked-doc | QUERY | TestGameServer_FactorioBot_Query | bot-heavy | — | Wire format undocumented; server and client must match exactly (version-locked) | documentation |
+| `garrys-mod` | Garry's Mod | covered-in-ci | JOINED | TestGameServer_GarrysModBot_Joined | bot-fast | 2026-12-25 | — | — |
+| `factorio` | Factorio | covered-in-ci | JOINED | TestGameServer_FactorioBot_Joined | bot-fast | 2026-12-25 | — | — |
 | `cs2` | Counter-Strike 2 | blocked-doc | QUERY | TestGameServer_CS2Bot_Query | bot-heavy | — | Source 2 connect packet reportedly carries embedded protobuf and Steam auth ticket; incomplete public documentation | documentation |
 | `rust` | Rust | blocked-doc | QUERY | TestGameServer_RustBot_Query | bot-heavy | — | RakNet wire format partially documented but implementation incomplete; anti-cheat may block headless clients | documentation |
 | `ark-survival-ascended` | ARK: Survival Ascended | blocked-doc | QUERY | TestGameServer_ArkBot_Query | bot-heavy | — | Unreal Engine 5 network stack partially documented; custom protocol variant under reverse-engineering | documentation |
 | `palworld` | Palworld | blocked-doc | QUERY | TestGameServer_PalworldBot_Query | bot-heavy | — | Unreal Engine 5; stateless-connect handshake under reverse-engineering, Steam authentication integration incomplete | documentation |
 | `satisfactory` | Satisfactory | blocked-doc | QUERY | TestGameServer_SatisfactoryBot_Query | bot-heavy | — | Undocumented proprietary HTTPS API (not standard UDP game protocol); TLS-over-UDP encryption from byte 0 | documentation |
-| `7-days-to-die` | 7 Days to Die | blocked-doc | QUERY | TestGameServer_SevenDaysToDieBot_Query | bot-heavy | — | Undocumented proprietary UDP protocol; Steam A2S query reachable but join handshake unknown | documentation |
+| `7-days-to-die` | 7 Days to Die | covered-deferred | JOINED | TestGameServer_SevenDaysToDieBot_Joined | bot-heavy | 2026-12-25 | — | — |
 | `project-zomboid` | Project Zomboid | covered-in-ci | JOINED | TestGameServer_ProjectZomboidBot_Joined | bot-fast | 2026-12-25 | — | — |
 | `dont-starve-together` | Don't Starve Together | blocked-doc | QUERY | TestGameServer_DontStarveTogetherBot_Query | bot-heavy | — | Klei reliable-UDP frame format and handshake not documented; server credentials required at join | documentation |
 | `enshrouded` | Enshrouded | blocked-doc | QUERY | TestGameServer_EnshroudedBot_Query | bot-heavy | — | Undocumented proprietary protocol; wire format and handshake feasibility unknown | documentation |
 | `v-rising` | V Rising | blocked-doc | QUERY | TestGameServer_VRisingBot_Query | bot-heavy | — | Undocumented proprietary UDP protocol; transport layer unidentified | documentation |
 | `nuclear-option` | Nuclear Option | blocked-doc | QUERY | TestGameServer_NuclearOptionBot_Query | bot-heavy | — | UDP 7777 not bound; joins route through Steam game-server networking and the join handshake requires a real-client packet capture | documentation |
 | `fivem` | FiveM | blocked-doc | QUERY | TestGameServer_FiveMBot_Query | bot-heavy | — | CitizenFX join protocol undocumented; dynamic.json query reachable but ENet connection format requires packet capture | documentation |
-| `team-fortress-2` | Team Fortress 2 | blocked-doc | QUERY | TestGameServer_TeamFortress2Bot_Query | bot-heavy | — | Source engine C2S_CONNECT field offsets and Steam auth ticket format incomplete in public documentation | documentation |
+| `team-fortress-2` | Team Fortress 2 | covered-deferred | JOINED | TestGameServer_TeamFortress2Bot_Joined | bot-heavy | 2026-12-25 | — | — |
 | `farming-simulator-25` | Farming Simulator 25 | blocked-doc | QUERY | TestGameServer_FarmingSimulator25Bot_Query | bot-heavy | — | Undocumented proprietary UDP protocol; GIANTS web API health reachable but game join handshake unknown | documentation |
 | `euro-truck-simulator-2` | Euro Truck Simulator 2 | blocked-doc | QUERY | TestGameServer_EuroTruckSimulator2Bot_Query | bot-heavy | — | Undocumented Prism3D multiplayer protocol; Steam A2S query verified but convoy join handshake requires packet capture | documentation |
 | `mount-and-blade-2-bannerlord` | Mount & Blade II: Bannerlord | blocked-doc | QUERY | TestGameServer_MountAndBlade2BannerlordBot_Query | bot-heavy | — | Undocumented TaleWorlds UDP protocol; Steam A2S query verified but custom server authentication token format undocumented | documentation |
 | `tmodloader` | tModLoader | covered-in-ci | JOINED | TestGameServer_TModLoaderBot_Joined | bot-fast | 2026-12-25 | — | — |
 | `beammp` | BeamMP | blocked-doc | QUERY | TestGameServer_BeamMPBot_Query | bot-heavy | — | Undocumented custom TCP/UDP bridge protocol; auth handshake verified but client vehicle synchronization protocol format unknown | documentation |
-| `left-4-dead-2` | Left 4 Dead 2 | blocked-doc | QUERY | TestGameServer_Left4Dead2Bot_Query | bot-heavy | — | Source engine connection challenge verified but C2S_CONNECT field offsets and Steam auth ticket format incomplete in documentation | documentation |
+| `left-4-dead-2` | Left 4 Dead 2 | covered-deferred | JOINED | TestGameServer_Left4Dead2Bot_Joined | bot-heavy | 2026-12-25 | — | — |
 | `the-isle` | The Isle | blocked-doc | QUERY | TestGameServer_TheIsleBot_Query | bot-heavy | — | Unreal Engine 4 network protocol variant partially documented; stateless connect handshake requires packet capture | documentation |
 | `ark-survival-evolved` | ARK: Survival Evolved | blocked-doc | QUERY | TestGameServer_ArkSurvivalEvolvedBot_Query | bot-heavy | — | Unreal Engine 4 custom net driver; A2S query verified but ShooterGame client login handshake requires reverse-engineering | documentation |
 | `arma-reforger` | Arma Reforger | blocked-doc | QUERY | TestGameServer_ArmaReforgerBot_Query | bot-heavy | — | Bohemia Interactive Enfusion engine proprietary network protocol; A2S query verified but backend authentication format undocumented | documentation |
@@ -48,12 +48,18 @@ These modules have a real protocol-join test that runs in the `bot-fast` bucket 
 - **terraria**: TCP message frames with per-player handshake and WorldData packet. Runs ~2 minutes.
 - **tmodloader**: The Terraria join with tModLoader's version and mod handshake in front, until the WorldData packet. The client reads the version from the server, so it follows new releases, except one that declares an incompatible patch in the middle of a month. The test server runs without mods.
 - **minecraft-bedrock**: Full join with a real client library until the player spawns, with Xbox sign-in off. The client and the server version are pinned together.
+- **factorio**: The client logs in, downloads the whole map and checks it. Account checks are off. Factorio only accepts a client of exactly its own version, so the client and the image are pinned together.
+- **garrys-mod**: The client logs in and receives the map name and number of player slots, which the server only sends to a connected client. The server runs with `sv_lan 1`, so no Steam account is needed.
 - **vintage-story**: Full join until the server sends terrain, with the account check off. The client reads the version from the server, so it follows new releases. A second CI test reads the player count over RCON.
 - **project-zomboid**: Full join with the load-test client the developers ship inside the dedicated server files, until the server lists the player. The test server runs without Steam and without the Lua file check, because that client has neither.
 
 ## Covered (deferred)
 
-Currently empty. No modules are committed to deferred join coverage at this time.
+These modules have a real join test that is too big for a CI runner, so a maintainer runs it by hand. `Last Verified` is the day the client last joined a real server with the image and start command of the test.
+
+- **7-days-to-die**: The client logs in and spawns a player. EasyAntiCheat is off and the server allows the Local platform. The server downloads about 17 GB on its first start.
+- **team-fortress-2**: Same client as Garry's Mod. The server downloads about 14 GB on its first start.
+- **left-4-dead-2**: Same client as Garry's Mod, with the login layout of this game. The image is about 10 GB.
 
 ## Blocked
 
@@ -61,25 +67,20 @@ These modules lack a join-protocol client. The reason is documented as temporary
 
 ### Documentation Blockers (reversible)
 
-- **garrys-mod**: C2S_CONNECT field offsets unknown. Challenge exchange is already decoded and sv_lan 1 removes the Steam authentication gate, but the version negotiation field order cannot be derived by blind iteration — a real client capture is needed to establish the exact packet layout.
-- **factorio**: Wire format undocumented. Mutual random-ID exchange is known but no further byte layout is published. Critical constraint: Factorio is version-locked (client and server must match exactly); a capture must record both versions.
 - **cs2**: Source 2 connect packet reportedly carries embedded protobuf and Steam auth ticket, making it more opaque than Source 1. Incomplete public documentation; packet capture would accelerate reverse-engineering.
 - **rust**: RakNet wire format is open-source and partially documented, but implementation in the project is incomplete. Anti-cheat may block headless clients once protocol is solved.
 - **ark-survival-ascended**: Unreal Engine 5 network stack is partially documented. Custom protocol variant under reverse-engineering; anti-cheat may apply.
 - **palworld**: Unreal Engine 5 stateless-connect handshake under reverse-engineering. Steam authentication integration incomplete for a headless client.
 - **satisfactory**: Undocumented proprietary HTTPS API (not standard UDP game protocol). Uses TLS-over-UDP with encryption from byte 0, making raw packet captures unreadable without the server's key material.
-- **7-days-to-die**: Undocumented proprietary UDP protocol. Steam A2S query is reachable but the join handshake format is unknown. No public protocol analysis or modding documentation covers networking.
 - **dont-starve-together**: Klei reliable-UDP frame format and handshake are not documented. Server credentials are required at join but the authentication flow is undocumented.
 - **enshrouded**: Undocumented proprietary protocol. Wire format and handshake feasibility are completely unknown; no public reverse-engineering exists.
 - **v-rising**: Undocumented proprietary UDP protocol. Transport layer is unidentified despite community modding ecosystem. Packet capture and reverse-engineering required.
 - **fivem**: CitizenFX join protocol undocumented. dynamic.json query is reachable but ENet connection format requires packet capture and analysis.
-- **team-fortress-2**: Source engine C2S_CONNECT field offsets and Steam auth ticket format are incomplete in public documentation.
 - **farming-simulator-25**: Undocumented proprietary UDP protocol. GIANTS web API health is reachable but game join handshake requires packet capture.
 - **euro-truck-simulator-2**: Undocumented Prism3D multiplayer protocol. Steam A2S query verified but convoy join handshake requires packet capture.
 - **mount-and-blade-2-bannerlord**: Undocumented TaleWorlds UDP protocol. Steam A2S query verified but custom server authentication token format is undocumented.
 - **beammp**: Undocumented custom TCP/UDP bridge protocol. Auth handshake verified but client vehicle synchronization protocol format is unknown.
 - **nuclear-option**: UDP 7777 is not bound and joins route through Steam game-server networking. The QUERY probe targets the UDP 7778 query port; the join handshake requires a real-client packet capture.
-- **left-4-dead-2**: Source engine connection challenge verified but C2S_CONNECT field offsets and Steam auth ticket format are incomplete in documentation.
 - **the-isle**: Unreal Engine 4 network protocol variant partially documented. Stateless connect handshake requires packet capture.
 - **ark-survival-evolved**: Unreal Engine 4 custom net driver. A2S query verified but ShooterGame client login handshake requires reverse-engineering.
 - **arma-reforger**: Bohemia Interactive Enfusion engine proprietary network protocol. A2S query verified but backend authentication format is undocumented.

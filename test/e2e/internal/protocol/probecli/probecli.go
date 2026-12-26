@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	a2s "github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/a2sproto"
@@ -23,7 +24,8 @@ const unknownDepth = joindepth.JoinDepth(-1)
 const retryInterval = 3 * time.Second
 
 // Func measures one server. It returns the depth it reached and evidence that
-// came from the server. It owns no retry loop: Main calls it until it
+// came from the server. An error with a known depth means that the server
+// answered but did not let the player in. It owns no retry loop: Main calls it until it
 // succeeds or the deadline passes, because a server answers its first packets
 // before it accepts players.
 type Func func(ctx context.Context, addr string) (joindepth.JoinDepth, string, error)
@@ -61,6 +63,7 @@ func Main(attempt time.Duration, probe Func) {
 
 // run calls probe until it succeeds or ctx ends, and returns the verdict.
 func run(ctx context.Context, addr string, attempt time.Duration, probe Func) *joindepth.ProbeVerdict {
+	verdict := &joindepth.ProbeVerdict{ReachedDepth: unknownDepth, Detail: "server never answered"}
 	for {
 		actx, cancel := context.WithTimeout(ctx, attempt)
 		depth, evidence, err := probe(actx, addr)
@@ -69,13 +72,17 @@ func run(ctx context.Context, addr string, attempt time.Duration, probe Func) *j
 			return &joindepth.ProbeVerdict{ReachedDepth: depth, Detail: evidence}
 		}
 		log.Printf("%s not ready yet: %v", addr, err)
+		if depth != unknownDepth {
+			// Keep the server's last answer: the last attempt may be cut short.
+			verdict.ReachedDepth = depth
+			verdict.Detail = "server answered, but: " + strings.Join(strings.Fields(err.Error()), " ")
+		}
 		select {
 		case <-ctx.Done():
-			return &joindepth.ProbeVerdict{
-				ReachedDepth: unknownDepth,
-				Detail:       "server never answered",
-				Err:          fmt.Errorf("timeout waiting for %s: %w", addr, err),
+			if verdict.ReachedDepth == unknownDepth {
+				verdict.Err = fmt.Errorf("timeout waiting for %s: %w", addr, err)
 			}
+			return verdict
 		case <-time.After(retryInterval):
 		}
 	}

@@ -295,7 +295,8 @@ Each game's e2e test (`TestGameServer_<Game>Bot_<Depth>`) is registered in `test
 - **Fast set** (`bot-fast` bucket) — runs in the `e2e-game-bot` CI job on every PR (amd64 only):
   - `TestGameServer_MinecraftJavaBot_Joined`
   - `TestGameServer_TerrariaBot_Joined`
-  - `TestGameServer_GarrysModBot_Query`
+  - `TestGameServer_FactorioBot_Joined`
+  - `TestGameServer_GarrysModBot_Joined`
   - `TestGameServer_ProjectZomboidBot_Joined` (runs the game's own test client, not a probe from this folder)
 
 - **Heavy set** (`bot-heavy` bucket) — **deliberately never runs in CI** — only on maintainer hand-run with `GAMEPLANE_E2E_GAMES=all`:
@@ -339,7 +340,7 @@ Note: this section is about the design of `fastGameSet` in
 `gamebot_helpers_e2e_test.go` — the default game scope for a local
 `GAMEPLANE_E2E_GAME_BOT=1` run — 6 games: minecraft-java, terraria,
 garrys-mod, factorio, tmodloader and beammp. The CI `bot-fast` bucket (see
-`buckets.sh`) is a different set: it leaves out factorio and beammp, which are
+`buckets.sh`) is a different set: it leaves out beammp, which is
 bucketed under `bot-heavy` instead of `bot-fast`, mainly to stay within
 the GitHub runner's CI disk budget (see `buckets.sh`'s `bot-heavy`
 comments) — not because they lack protocol variety.
@@ -348,10 +349,10 @@ Four of `fastGameSet`'s six games cover the essential depth variety:
 
 - **minecraft-java (TCP, Java):** traditional login state machine, tests *JOINED* via Encryption Request rejection (offline-mode override) or Login Success.
 - **terraria (TCP, .NET):** different TCP framing (message length prefixes), tests *JOINED* via the initial handshake and player ID assignment.
-- **factorio (TCP, Lua):** hand-rolled TCP accept probe and *QUERY* depth (no headless join possible — Factorio uses in-game UI for multiplayer, no headless auth). Demonstrates that UDP diagnostics can deceive: the server exposes no UDP query surface despite listening on its game port.
-- **garrys-mod (UDP, Source engine):** shared Source family with cs2, exercises A2S query protocol.
+- **factorio (UDP, own protocol):** tests *JOINED* with a login and a complete map download.
+- **garrys-mod (UDP, Source engine):** tests *JOINED* with the Source 1 client that Team Fortress 2 and Left 4 Dead 2 also use.
 
-These four, plus their shared protocol families, give coverage: TCP state machines, UDP queries, TCP-only (non-protocol) probes, and the two depth tiers most games hit (JOINED or QUERY). tmodloader is a second *JOINED* game, on Terraria's framing with its own version and mod handshake. beammp rounds out `fastGameSet`'s engine coverage without changing this depth-tier story. Adding Valheim, Palworld, 7-days-to-die, and Rust would triple CI boot time with no new protocol variety.
+These four, plus their shared protocol families, give coverage: TCP state machines and UDP protocols with their own reliability layer, all to JOINED depth. tmodloader is a second TCP game, on Terraria's framing with its own version and mod handshake. beammp rounds out `fastGameSet`'s engine coverage without changing this depth-tier story. Adding Valheim, Palworld, 7-days-to-die, and Rust would triple CI boot time with no new protocol variety.
 
 ## Why the heavy set never runs in CI
 
