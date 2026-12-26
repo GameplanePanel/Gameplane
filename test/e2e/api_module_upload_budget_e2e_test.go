@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -56,23 +57,102 @@ func uploadBudgetBundle(t *testing.T, name string, extra map[string][]byte) []by
 	return buf.Bytes()
 }
 
-// postUploadBudgetBundle POSTs a raw archive body with the session's CSRF
-// header (APIClient.Do only sends JSON bodies).
+// postUploadBudgetBundle uses the session's mutation policy for raw uploads.
 func postUploadBudgetBundle(t *testing.T, cli *APIClient, path string, body []byte) (int, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, cli.BaseURL+path, bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/gzip")
-	req.Header.Set("X-Gameplane-CSRF", cli.CSRF)
-	resp, err := cli.HTTP.Do(req)
+	resp, rb, err := cli.DoContext(t.Context(), http.MethodPost, path, gzipBody(body))
 	if err != nil {
 		t.Fatalf("POST %s: %v", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	rb, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(rb)
+}
+
+type mutationRetryTransport func(*http.Request) (*http.Response, error)
+
+func (send mutationRetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return send(req)
+}
+
+func TestAPIClient_MutationRetry(t *testing.T) {
+	t.Parallel()
+	const path = "/modules/sources/fixture/upload?dryRun=true"
+	archive := uploadBudgetBundle(t, "fixture", nil)
+	for _, tc := range []struct {
+		name        string
+		optIn, read bool
+		retryAfter  string
+		statuses    []int
+	}{
+		{"created", true, false, "30", []int{429, 201}},
+		{"denied", true, false, "30", []int{429, 403}},
+		{"conflict", true, false, "30", []int{429, 409}},
+		{"unavailable", true, false, "30", []int{429, 503}},
+		{"default client", false, false, "30", []int{429}},
+		{"read", true, true, "30", []int{429}},
+		{"missing delay", true, false, "", []int{429}},
+		{"invalid delay", true, false, "later", []int{429}},
+		{"zero delay", true, false, "0", []int{429}},
+		{"excessive delay", true, false, "91", []int{429}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				calls := 0
+				send := mutationRetryTransport(func(req *http.Request) (*http.Response, error) {
+					if req.Body != nil {
+						defer req.Body.Close()
+					}
+					if calls >= len(tc.statuses) || req.URL.RequestURI() != path || req.Header.Get("X-Gameplane-Server-UID") != "target" {
+						t.Fatalf("unexpected attempt %d: %s %s", calls+1, req.Method, req.URL)
+					}
+					if tc.read {
+						if req.Method != http.MethodGet || req.Body != nil || req.Header.Get("X-Gameplane-CSRF") != "" {
+							t.Fatal("read sent as a mutation")
+						}
+					} else {
+						if req.Method != http.MethodPost || req.Body == nil || req.Header.Get("Content-Type") != "application/gzip" ||
+							req.Header.Get("X-Gameplane-CSRF") != "fixture-csrf" {
+							t.Fatalf("attempt %d lost the upload method, body or headers", calls+1)
+						}
+						got, err := io.ReadAll(req.Body)
+						if err != nil || !bytes.Equal(got, archive) || req.ContentLength != int64(len(archive)) {
+							t.Fatalf("attempt %d changed the binary body: %d bytes, %v", calls+1, len(got), err)
+						}
+						if deadline, ok := req.Context().Deadline(); tc.optIn && (!ok || !deadline.Equal(start.Add(90*time.Second))) {
+							t.Fatal("mutation did not retain its original retry deadline")
+						}
+					}
+					status := tc.statuses[calls]
+					calls++
+					headers := make(http.Header)
+					if tc.retryAfter != "" {
+						headers.Set("Retry-After", tc.retryAfter)
+					}
+					return &http.Response{StatusCode: status, Header: headers, Body: io.NopCloser(strings.NewReader(http.StatusText(status)))}, nil
+				})
+				cli := &APIClient{BaseURL: "https://fixture.invalid", HTTP: &http.Client{Transport: send},
+					CSRF: "fixture-csrf", serverUID: "target", retryMutationLimit: tc.optIn}
+				var status int
+				var body string
+				if tc.read {
+					resp, data, err := cli.DoContext(t.Context(), http.MethodGet, path, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer resp.Body.Close()
+					status, body = resp.StatusCode, string(data)
+				} else {
+					status, body = postUploadBudgetBundle(t, cli, path, archive)
+				}
+				want := tc.statuses[len(tc.statuses)-1]
+				wait := time.Duration(len(tc.statuses)-1) * 30 * time.Second
+				if status != want || body != http.StatusText(want) || calls != len(tc.statuses) || time.Since(start) != wait {
+					t.Fatalf("got %d %q after %d calls in %s, want %v in %s", status, body, calls, time.Since(start), tc.statuses, wait)
+				}
+			})
+		})
+	}
 }
 
 // TestAPI_ModuleUpload_ExtractionStaysWithinBudget checks, through the real
