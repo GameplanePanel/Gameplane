@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: In progress; OD-1 to OD-5 are settled, OD-6 is open (see `OPEN-DECISIONS.md`). User Story 6 (install and upgrade add-ons from the panel) was added at the maintainer's request on 2026-12-26 and is not planned yet
+**Status**: In progress; OD-1 to OD-6 are settled (see `OPEN-DECISIONS.md`). User Story 6 (install and upgrade add-ons from the panel) was added at the maintainer's request on 2026-12-26 and is not planned yet
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 
@@ -165,7 +165,7 @@ This is off until the person who runs the cluster turns it on with a setting of 
 
 - The main admin presses Install twice, or two browser tabs ask at once: one run per add-on at a time.
 - The panel restarts, or the browser closes, while an install runs: it goes on, and its result is shown afterwards.
-- An add-on needs a setting to install at all: DNS needs a DNS provider, the syslog bridge its collector address, monitoring the namespace of Prometheus when network rules are on (OD-6).
+- An add-on needs a setting to install at all: DNS needs a DNS provider, the syslog bridge its collector address, monitoring the namespace of Prometheus when network rules are on. The form asks for it (FR-034a).
 - An earlier run was cut off and left the release half done.
 - The cluster cannot reach the internet.
 - An attacker controls the panel while the setting is on: what they can ask for is limited by FR-034 and FR-035.
@@ -214,6 +214,7 @@ This is off until the person who runs the cluster turns it on with a setting of 
 - **FR-033**: Every request and its result MUST be written to the audit log.
 - **FR-034**: It MUST accept only the seven official add-ons, only at the panel's own version, and only into the panel's own namespace. No request may name another chart, address, version or namespace.
 - **FR-035**: The panel's API MUST NOT hold the rights an install needs. They belong to a separate part that checks FR-034 again by itself, so that control of the API gives no more than the installs FR-034 allows.
+- **FR-034a**: Installing from the panel MUST use a short form (OD-6): the settings the add-on cannot install without, plus the few that most people change, each checked before the run starts. It MUST NOT accept free Helm values. The separate part of FR-035 checks the same list of settings.
 - **FR-036**: Copying the command MUST stay available to everyone who can see the section, whether the setting is on or off.
 - **FR-037**: An upgrade MUST keep the settings the add-on was installed with, and take the new version's defaults for settings that did not exist before.
 - **FR-038**: The panel MUST NOT change an add-on that Helm does not manage in this cluster, such as one applied by Argo CD or Flux, and MUST say so.
