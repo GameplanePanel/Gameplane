@@ -174,7 +174,7 @@ After the stack merges: T113 to T116.
 - [x] T088 [US2] `hack/check-chart-size.sh`: add a check that every add-on chart is present in the loop and print the total. Record the measured sizes in `specs/058-split-helm-chart/research.md` R8.
 - [x] T089 [US2] Lower the main chart's budget in `hack/check-chart-size.sh` to 166,608 bytes per `contracts/size-budget.md`. If the measured size is over it, stop and report the numbers instead of raising the budget.
 - [x] T090 [US2] `TestEmbeddedChart_Applies` in `test/e2e/` (bucket `upgrade`, or `addons` if it owns a k3s-free cluster): build a `HelmChart`-shaped object whose annotation carries the base64 of the packaged main chart and apply it client-side to the API server; it is accepted (quickstart 5). The object is not reconciled; the test only proves the size.
-- [ ] T091 Open PR 6 on the stack, labels include `breaking`.
+- [x] T091 Open PR 6 on the stack, labels include `breaking`.
 
 **Checkpoint**: no old setting is left; quickstart sections 1 to 5 pass.
 
