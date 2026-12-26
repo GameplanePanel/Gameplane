@@ -166,7 +166,7 @@ func (e *bundledDBVersionEvidence) verify(p *standalonePanel, backup bool) (poli
 	if backup {
 		dump = bundledDBBackupNow(t, ns)
 	}
-	maintenance.run(string(e.checkpoint), "sh", "-ec", "umask 077; cat > /work/checkpoint.json")
+	maintenance.publishJSON(t, "/work/checkpoint.json", e.checkpoint)
 	verified := run("verify-recovery", "--checkpoint-file=/work/checkpoint.json")
 	if !bytes.Equal(verified, e.checkpoint) {
 		t.Fatal("the access policy or audit head changed across the PostgreSQL move")

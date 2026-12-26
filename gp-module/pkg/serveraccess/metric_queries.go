@@ -78,11 +78,11 @@ func (m StatusMetric) ValidateQuery(game, protocol string) error {
 			return fmt.Errorf("player lists require an authorized player projection")
 		case "stats":
 			if game == "vintage-story" {
-				return fmt.Errorf("Vintage Story stats require the reviewed player count action")
+				return fmt.Errorf("reading Vintage Story stats requires the reviewed player count action")
 			}
 		case "settings":
 			if protocol == "palworld" {
-				return fmt.Errorf("Palworld settings require an authorized settings projection")
+				return fmt.Errorf("reading Palworld settings requires an authorized settings projection")
 			}
 		}
 		if metricMutation(game, verb, parts[1:]) {
