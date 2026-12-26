@@ -56,7 +56,10 @@ func TestInternalTLS_InUse(t *testing.T) {
 	uninstallAddonAfter(t, bridge, tlsSystemNS)
 	uninstallAddonAfter(t, sftpRelease, tlsSystemNS)
 	upgradeAddon(t, bridge, tlsSystemNS, "syslog.addr=127.0.0.1:514")
-	upgradeAddon(t, sftpRelease, tlsSystemNS, "")
+	// The endpoint has a metrics port only when something scrapes it.
+	ensureMonitoringAddon(t)
+	upgradeAddon(t, sftpRelease, tlsSystemNS,
+		`serviceMonitor.enabled=true,serviceMonitor.scrapeNamespaceSelector.matchLabels.kubernetes\.io/metadata\.name=`+tlsSystemNS)
 	applyBusyboxLogTickerTemplate(t, tlsServer, tlsMarker)
 	applyBusyboxGameServer(t, tlsGamesNS, tlsServer, tlsServer)
 	requireAgentReady(t, tlsGamesNS, tlsServer)
@@ -64,12 +67,8 @@ func TestInternalTLS_InUse(t *testing.T) {
 
 	startTLSProbes(t)
 
-	if !t.Run("callers", checkCallers) {
-		return
-	}
-	if !t.Run("nothing-readable", func(t *testing.T) { checkNothingReadable(t, admin) }) {
-		return
-	}
+	t.Run("callers", checkCallers)
+	t.Run("nothing-readable", func(t *testing.T) { checkNothingReadable(t, admin) })
 	if !t.Run("deleted-certificate", checkDeletedCertificate) {
 		return
 	}

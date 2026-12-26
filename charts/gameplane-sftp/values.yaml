@@ -44,7 +44,7 @@ maxTransfersPerUser: 8
 # Connections one source IP may have open before login finishes; more are closed at once. Raise it
 # when many users reach the pod from one address (a LoadBalancer that rewrites client IPs).
 maxPreAuthPerIP: 8
-# /metrics (port 9102, no authentication) is served only when serviceMonitor.enabled is true, on a
+# /metrics (port 9102, mTLS for the monitoring certificate) is served only when serviceMonitor.enabled is true, on a
 # separate in-cluster gameplane-sftp-metrics Service; the public SFTP Service carries only SSH.
 # Prometheus Operator scraping of the endpoint. scrapeNamespaceSelector is the
 # namespaceSelector of your Prometheus; it opens port 9102 to it when

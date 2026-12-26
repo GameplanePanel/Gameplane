@@ -37,7 +37,7 @@ def attempt(target, certificate):
                 except TimeoutError:
                     pass
                 connection.settimeout(10)
-                request = f"GET {target['path']} HTTP/1.1\r\nHost: {target['name']}\r\nConnection: close\r\n\r\n"
+                request = f"GET {target['path']} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
                 connection.sendall(request.encode())
                 status = connection.recv(64).split(b" ")
                 return int(status[1]) if len(status) > 1 else "error: no HTTP answer"
