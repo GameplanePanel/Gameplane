@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +94,23 @@ func listServerMods(t *testing.T, cli *APIClient, gs string) []modEntry {
 	return mods
 }
 
+// installMod posts a mod install, up to 4 times while the agent says it could
+// not download the file: that download comes from a public site. Every other
+// answer is returned at once.
+func installMod(t *testing.T, cli *APIClient, gs string, req map[string]any) (*http.Response, []byte, error) {
+	t.Helper()
+	for attempt := 1; ; attempt++ {
+		resp, body, err := cli.Post("/servers/"+gs+"/mods/install", req)
+		if err != nil || resp.StatusCode != http.StatusBadGateway ||
+			!strings.Contains(string(body), "could not download the mod") || attempt == 4 {
+			return resp, body, err
+		}
+		_ = resp.Body.Close()
+		t.Logf("mod download failed (attempt %d/4), trying again", attempt)
+		time.Sleep(time.Duration(attempt*5) * time.Second)
+	}
+}
+
 // TestAPI_ModManifestInstallUpgrade proves the mod install manifest
 // round-trips through the whole stack: dashboard-shaped install requests
 // with registry metadata land in the agent's per-volume manifest, listings
@@ -130,7 +148,7 @@ func TestAPI_ModManifestInstallUpgrade(t *testing.T) {
 	// Install v1 with registry identity. The download host must be public
 	// (SSRF guard), so this leg needs egress — same dependency as image
 	// pulls in this job.
-	resp, body, err := cli.Post("/servers/"+gs+"/mods/install", map[string]any{
+	resp, body, err := installMod(t, cli, gs, map[string]any{
 		"url":  modDownloadURL,
 		"name": "e2e-mod-1.0.0.bin",
 		"meta": map[string]any{
@@ -158,7 +176,7 @@ func TestAPI_ModManifestInstallUpgrade(t *testing.T) {
 	}
 
 	// Upgrade in place: install v2 replacing v1.
-	resp, body, err = cli.Post("/servers/"+gs+"/mods/install", map[string]any{
+	resp, body, err = installMod(t, cli, gs, map[string]any{
 		"url":      modDownloadURL,
 		"name":     "e2e-mod-2.0.0.bin",
 		"replaces": "e2e-mod-1.0.0.bin",
