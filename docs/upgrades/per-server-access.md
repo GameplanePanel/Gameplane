@@ -55,6 +55,11 @@ PostgreSQL major version, instance count and storage settings. Keep an external
 PostgreSQL installation's connection values in **both** Helm upgrades. Dropping
 them selects the bundled database. Keep SQLite on `api.db.driver=sqlite`.
 
+If the bundled backup volume is lost, follow the [panel recovery procedure](../panel-recovery.md#restore)
+with the API still fenced. The temporary `gameplane-db-bind-backups` Job
+prepares the replacement volume. Keep the original dump or snapshot and
+its checkpoint until you have verified the restored installation.
+
 For every reset command on the bundled database, run a private maintenance
 Pod in the release namespace. Use the new API binary and PostgreSQL client
 tools compatible with the installed major version. A combined panel uses the
