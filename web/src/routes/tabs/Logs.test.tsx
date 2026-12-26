@@ -289,23 +289,21 @@ describe("LogsTab", () => {
     await waitFor(() => expect(screen.getByText(/1 line\b/)).toBeInTheDocument());
   });
 
-  it("download button navigates to the log download URL", async () => {
+  it("downloads the selected UID's log without leaving a link in the dashboard", async () => {
     render(<GrantedLogs name="alpha" hasGameLog actions={["logs.download"]} />);
-    // jsdom can't navigate; swap in a plain object so the href
-    // assignment is observable instead of throwing "not implemented".
-    const original = window.location;
-    Object.defineProperty(window, "location", {
-      writable: true,
-      value: { href: "" },
+    const links: HTMLAnchorElement[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      links.push(this);
     });
     try {
       await userEvent.click(screen.getByRole("button", { name: /download/i }));
-      expect(window.location.href).toBe("/servers/alpha/logs/download?namespace=games&expectedUID=alpha-uid");
+      expect(links).toHaveLength(1);
+      expect(links[0]).toHaveAttribute("href", "/servers/alpha/logs/download?namespace=games&expectedUID=alpha-uid");
+      expect(links[0]).toHaveAttribute("download", "");
+      expect(links[0]).toHaveAttribute("rel", "noopener");
+      expect(links[0]).not.toBeInTheDocument();
     } finally {
-      Object.defineProperty(window, "location", {
-        writable: true,
-        value: original,
-      });
+      click.mockRestore();
     }
   });
 

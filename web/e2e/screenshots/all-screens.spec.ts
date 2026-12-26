@@ -144,127 +144,60 @@ test.describe("All-Screens: Settings tabs (Desktop — 1440x900) @screenshots", 
     await useScreenshotDataset(page);
   });
 
-  test("hLB9Z: Server Detail — Settings (root)", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
+  async function openSetting(page: Page, section: string, server = "mc-survival") {
+    await page.goto("/servers/" + server);
+    await expect(page.getByRole("heading", { name: server })).toBeVisible({ timeout: 10_000 });
     await clickTab(page, "Settings");
-    // Should land on Settings root; wait for any settings content
-    await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
+    if (section !== "General") await clickTab(page, section);
+    await expect(page.getByRole("tab", { name: section, exact: true })).toHaveAttribute("aria-selected", "true");
+  }
 
-    await page.waitForTimeout(200);
+  test("hLB9Z: Server Detail — Settings (root)", async ({ page }) => {
+    await openSetting(page, "General");
+    await expect(page.getByPlaceholder("Long-standing survival realm. Invite-only.")).toBeVisible();
     await capture(page, "hLB9Z");
   });
 
   test("E0ypH: Server Detail — Settings · Resources", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    await clickTab(page, "Settings");
-    await clickTab(page, "Resources");
-    // Wait for the Resources tab content to load
-    await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
-
-    await page.waitForTimeout(200);
+    await openSetting(page, "Resources");
+    await expect(page.getByRole("spinbutton", { name: "Memory value" })).toBeVisible();
     await capture(page, "E0ypH");
   });
 
   test("swxkJ: Server Detail — Settings · Version", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    await clickTab(page, "Settings");
-    // Check if Version tab exists before clicking
-    const versionTab = page.getByRole("tab", { name: /version/i });
-    if (await versionTab.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await versionTab.click();
-    }
-    // Wait for content
-    await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
-
-    await page.waitForTimeout(200);
+    await openSetting(page, "Version");
+    await expect(page.getByRole("heading", { name: "Game version", exact: true })).toBeVisible();
     await capture(page, "swxkJ");
   });
 
   test("ugDSa: Server Detail — Settings · Environment", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    await clickTab(page, "Settings");
-    // Check if Environment tab exists before clicking
-    const envTab = page.getByRole("tab", { name: /environment/i });
-    if (await envTab.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await envTab.click();
-    }
-    // Wait for content
-    await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
-
-    await page.waitForTimeout(200);
+    await openSetting(page, "Environment");
+    await expect(page.getByRole("button", { name: "Add variable", exact: true })).toBeEnabled();
     await capture(page, "ugDSa");
   });
 
   test("i8wib: Server Detail — Settings · Danger zone", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    await clickTab(page, "Settings");
-    // Check if Danger zone tab exists before clicking
-    const dangerTab = page.getByRole("tab", { name: /danger/i });
-    if (await dangerTab.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await dangerTab.click();
-    }
-    // Wait for content
-    await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
-
-    await page.waitForTimeout(200);
+    await openSetting(page, "Danger Zone");
+    await expect(page.getByRole("button", { name: "Transfer…", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
     await capture(page, "i8wib");
   });
 
   test("xCJlu: Server Detail — Settings · Share links", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    await clickTab(page, "Settings");
-    // Check if Share links tab exists before clicking
-    const shareTab = page.getByRole("tab", { name: /share/i });
-    if (await shareTab.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await shareTab.click();
-    }
-    // Wait for content
-    await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
-
-    await page.waitForTimeout(200);
+    await openSetting(page, "Share Links");
+    const links = page.getByRole("grid", { name: "Share links" });
+    const active = links.getByRole("row", { name: "share-1", exact: true });
+    await expect(active.getByRole("switch")).toBeChecked();
+    await expect(active.getByRole("button", { name: "Revoke" })).toBeEnabled();
+    await expect(links.getByRole("row", { name: "share-2", exact: true })).toContainText("Expired");
     await capture(page, "xCJlu");
   });
 
   test("dQV9N: Server Detail — Settings · Share links (Empty)", async ({ page }) => {
-    await page.goto("/servers/test-server-no-shares");
-    await expect(page.getByRole("heading", { name: "test-server-no-shares" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    await clickTab(page, "Settings");
-    // Check if Share links tab exists before clicking
-    const shareTab = page.getByRole("tab", { name: /share/i });
-    if (await shareTab.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await shareTab.click();
-    }
-    // Wait for content
-    await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
-
-    await page.waitForTimeout(200);
+    await openSetting(page, "Share Links", "test-server-no-shares");
+    await expect(page.getByRole("heading", { name: "No share links yet" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create link", exact: true }).last()).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Revoke", exact: true })).toHaveCount(0);
     await capture(page, "dQV9N");
   });
 });
@@ -420,119 +353,69 @@ test.describe("All-Screens: Capture tab (Desktop — 1440x900) @screenshots", ()
     await capture(page, "Bbnga");
   });
 
-  test("dBILX: Server Detail — Capture (Empty)", async ({ page }) => {
+  async function openCapture(page: Page, variant?: "list" | "running") {
+    if (variant) {
+      // One minute into the running capture, before the completed files expire.
+      await page.clock.setFixedTime(new Date("2026-09-13T12:31:00Z"));
+      await page.addInitScript(value => {
+        document.cookie = "e2e_capture_variant=" + value + "; path=/";
+      }, variant);
+    }
     await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
+    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({ timeout: 10_000 });
     await clickTab(page, "Capture");
+    await expect(page.getByRole("tab", { name: "Capture", exact: true })).toHaveAttribute("aria-selected", "true");
+  }
 
-    await page.waitForTimeout(200);
+  async function openStartDialog(page: Page) {
+    await openCapture(page);
+    await page.getByRole("button", { name: "Start Capture", exact: true }).click();
+    const modal = page.getByRole("dialog", { name: "Start Capture" });
+    await expect(modal).toBeVisible({ timeout: 5000 });
+    await expect(modal.getByLabel("Packet Filter")).toBeVisible();
+    return modal;
+  }
+
+  test("dBILX: Server Detail — Capture (Empty)", async ({ page }) => {
+    await openCapture(page);
+    await expect(page.getByText("No captures yet.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start Capture", exact: true })).toBeEnabled();
     await capture(page, "dBILX");
   });
 
   test("O08uaD: Server Detail — Capture — Start capture", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    const captureTab = page.getByRole("tab", { name: /capture|pcap|network/i });
-    if (await captureTab.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await captureTab.click();
-
-      // Look for start capture button
-      // Exact name: a /start/ pattern also matched the header's "Restart",
-      // so the lookup was ambiguous and the dialog never opened.
-      const startButton = page.getByRole("button", { name: "Start Capture" });
-      if (await startButton.isVisible({ timeout: 5000 }).catch(() => false)) {
-        await startButton.click();
-        // Wait for dialog to open
-        await page.locator('[role="dialog"]').waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
-      }
-    }
-
-    await page.waitForTimeout(200);
+    await openStartDialog(page);
     await capture(page, "O08uaD");
   });
 
   test("b4eaUf: Server Detail — Capture — Start capture (Invalid filter)", async ({ page }) => {
-    await page.goto("/servers/mc-survival", { waitUntil: "networkidle" });
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    await clickTab(page, "Capture");
-
-    // Click the "Start Capture" button to open the dialog
-    const startButton = page.getByRole("button", { name: "Start Capture" });
-    await expect(startButton).toBeVisible({ timeout: 5000 });
-    await startButton.click();
-
-    // Wait for the Start Capture modal to open
-    const modal = page.locator('[role="dialog"]');
-    await expect(modal).toBeVisible({ timeout: 5000 });
-
-    // Wait for the form to be fully rendered
-    const filterInput = page.getByLabel("Packet Filter");
-    await expect(filterInput).toBeVisible({ timeout: 5000 });
-
-    // Fill in an invalid BPF filter to trigger validation error
-    await filterInput.fill("tcp prot 8080 foo");
-    await page.waitForTimeout(500);
-
-    // Click the "Start Capture" button to submit the form and trigger the API validation error
-    const submitButton = modal.getByRole("button", { name: "Start Capture" });
-    await expect(submitButton).toBeVisible({ timeout: 5000 });
-    await submitButton.click();
-
-    // Wait for the validation error to appear (red X icon and error alert message)
-    const errorAlert = page.locator('[role="alert"]');
-    await expect(errorAlert).toBeVisible({ timeout: 5000 });
-    await page.waitForTimeout(200);
-
-    // Capture the full page showing the dialog with invalid filter error
+    const modal = await openStartDialog(page);
+    await modal.getByLabel("Packet Filter").fill("tcp prot 8080 foo");
+    await modal.getByRole("button", { name: "Start Capture" }).click();
+    await expect(modal.getByRole("alert")).toBeVisible({ timeout: 5000 });
+    await expect(modal.getByRole("alert")).toContainText("Invalid BPF filter syntax");
+    await expect(modal.getByRole("button", { name: "Start Capture" })).toBeDisabled();
     await capture(page, "b4eaUf");
   });
 
   test("m5kOm4: Server Detail — Capture (List)", async ({ page }) => {
-    await page.addInitScript(() => {
-      document.cookie = "e2e_capture_variant=list; path=/";
-    });
-    await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    const captureTab = page.getByRole("tab", { name: /capture|pcap|network/i });
-    if (await captureTab.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await captureTab.click();
-      // Wait for content to load
-      await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
+    await openCapture(page, "list");
+    for (const id of ["cap-001", "cap-002"]) {
+      const row = page.getByRole("row", { name: id, exact: true });
+      await expect(row).toContainText("Completed");
+      await expect(row.getByRole("button", { name: "Download capture " + id })).toBeEnabled();
+      await expect(row.getByRole("button", { name: "Delete capture " + id })).toBeEnabled();
     }
-
-    await page.waitForTimeout(200);
     await capture(page, "m5kOm4");
   });
 
   test("xvlB6: Server Detail — Capture (Running)", async ({ page }) => {
-    await page.addInitScript(() => {
-      document.cookie = "e2e_capture_variant=running; path=/";
-    });
-    await page.goto("/servers/mc-survival");
-    await expect(page.getByRole("heading", { name: "mc-survival" })).toBeVisible({
-      timeout: 10_000,
-    });
-
-    const captureTab = page.getByRole("tab", { name: /capture|pcap|network/i });
-    if (await captureTab.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await captureTab.click();
-      // Wait for content to load
-      await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
-    }
-
-    await page.waitForTimeout(200);
+    await openCapture(page, "running");
+    await expect(page.getByText("cap-running", { exact: true })).toBeVisible();
+    // Only the detail response with both UID headers supplies the limit.
+    await expect(page.getByText(/^Time remaining: ~4m/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop Capture", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Start Capture", exact: true })).toHaveCount(0);
     await capture(page, "xvlB6");
   });
 });

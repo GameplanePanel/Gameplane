@@ -136,4 +136,38 @@ test.describe("live: data screens render real backend data", () => {
     await page.getByRole("button", { name: "Filters", exact: true }).click();
     await expect(page.getByRole("button", { name: /Source/ })).toHaveText("All sources");
   });
+
+  test("the primary admin can choose each fleet permission once and narrow a broad grant", async ({ page }) => {
+    await page.goto("/users");
+    const response = await page.request.get(new URL("/roles/permissions", page.url()).href, {
+      headers: { Accept: "application/json" },
+    });
+    await expect(response).toBeOK();
+    const { grantableKeys }: { grantableKeys: string[] } = await response.json();
+    // 125 contract keys plus the separate theme-source duty.
+    expect(grantableKeys).toHaveLength(126);
+    expect(new Set(grantableKeys).size).toBe(126);
+    expect(grantableKeys).toContain("themes:manage");
+    expect(grantableKeys).not.toContain("*");
+
+    await page.getByRole("tab", { name: /^panel roles/i }).click();
+    await page.getByRole("button", { name: "New role", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "New role" });
+    // Every key includes a colon. Searching expands all matching groups.
+    await editor.getByLabel("Find a permission").fill(":");
+    await expect.poll(async () => (await editor.locator("code").allTextContents()).sort()).toEqual(grantableKeys.sort());
+    await expect(editor.getByRole("checkbox", { checked: true })).toHaveCount(0);
+
+    const broad = editor.getByText("servers:read", { exact: true });
+    const inventory = editor.getByRole("checkbox", { name: /servers:inventory/ });
+    await broad.click();
+    await expect(inventory).toBeDisabled();
+    await broad.click();
+    await expect(inventory).toBeEnabled();
+    await editor.getByText("servers:inventory", { exact: true }).click();
+    await expect(inventory).toBeChecked();
+    await expect(editor.getByRole("checkbox", { name: /servers:read/ })).not.toBeChecked();
+    await editor.getByRole("button", { name: "Cancel" }).click();
+    await expect(editor).toHaveCount(0);
+  });
 });

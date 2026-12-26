@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -42,18 +43,18 @@ func TestPlayerListRechecksViewsDetailsAndReferencesBeforeReturningRows(t *testi
 				if r.URL.Path != "/v1/targets/gs-uid"+tc.path {
 					t.Errorf("unbound player request: %s", r.URL)
 				}
-				change := func(grants string) {
-					if _, err := store.DB.ExecContext(r.Context(), "UPDATE server_access_memberships SET grants=? WHERE user_id=42", grants); err != nil {
+				change := func(requestCtx context.Context, grants string) {
+					if _, err := store.DB.ExecContext(requestCtx, "UPDATE server_access_memberships SET grants=? WHERE user_id=42", grants); err != nil {
 						t.Error(err)
 					}
 				}
 				switch calls.Add(1) {
 				case 2:
-					change(base + "]")
+					change(r.Context(), base+"]")
 				case 3:
-					change(full)
+					change(r.Context(), full)
 				case 4:
-					change(`[{"action":"server.view"}]`)
+					change(r.Context(), `[{"action":"server.view"}]`)
 				case 5:
 					if _, err := store.DB.ExecContext(r.Context(), "UPDATE users SET session_epoch=session_epoch+1 WHERE id=42"); err != nil {
 						t.Error(err)

@@ -99,7 +99,7 @@ func (f metricFixture) router(t *testing.T, agent http.HandlerFunc) http.Handler
 	return r
 }
 
-func statusCall(t *testing.T, ctx context.Context, router http.Handler, token string, code int, want string) {
+func statusCall(ctx context.Context, t *testing.T, router http.Handler, token string, code int, want string) {
 	t.Helper()
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/servers/alpha/status?metric=caller-supplied&expectedUID=gs-uid", nil)
 	if token != "" {
@@ -151,7 +151,7 @@ func TestScopedMetricCannotDispatchMutationEvenWithExactDirectGrant(t *testing.T
 		t.Errorf("protected operation sent as a metric: %s", r.URL)
 		http.NotFound(w, r)
 	})
-	statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+	statusCall(f.ctx, t, router, "", 403, "no visible readouts")
 }
 
 func TestScopedMetricsCannotProbeKnownActionsOrPlayerData(t *testing.T) {
@@ -180,7 +180,7 @@ func TestScopedMetricsCannotProbeKnownActionsOrPlayerData(t *testing.T) {
 				t.Errorf("protected command reached the agent: %s", r.URL)
 				http.NotFound(w, r)
 			})
-			statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+			statusCall(f.ctx, t, router, "", 403, "no visible readouts")
 		})
 	}
 }
@@ -225,25 +225,25 @@ func TestScopedMetricCountBlockPreventsDispatchAndDisclosure(t *testing.T) {
 				}
 				_ = json.NewEncoder(w).Encode([]sa.MetricReading{{ID: m.ID, Definition: proof, Value: value}})
 			})
-			statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+			statusCall(f.ctx, t, router, "", 403, "no visible readouts")
 			if calls.Load() != 0 {
 				t.Fatal("queried count without players.count")
 			}
 			if err := f.grantMetrics(f.ctx, true, tc.count.ID); err != nil {
 				t.Fatal(err)
 			}
-			statusCall(t, f.ctx, router, "", 200, `[{"id":"online","displayName":"Online","value":"2"}]`)
+			statusCall(f.ctx, t, router, "", 200, `[{"id":"online","displayName":"Online","value":"2"}]`)
 			// The second request gains a Block in flight. The next request
 			// must honor the same Block without contacting the agent.
-			statusCall(t, f.ctx, router, "", 403, "no visible readouts")
-			statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+			statusCall(f.ctx, t, router, "", 403, "no visible readouts")
+			statusCall(f.ctx, t, router, "", 403, "no visible readouts")
 			if calls.Load() != 2 {
 				t.Fatalf("blocked request reached the agent: %d calls", calls.Load())
 			}
 			if err := f.grantMetrics(f.ctx, true, tc.count.ID, tc.other.ID); err != nil {
 				t.Fatal(err)
 			}
-			statusCall(t, f.ctx, router, "", 200, tc.otherBody)
+			statusCall(f.ctx, t, router, "", 200, tc.otherBody)
 			if calls.Load() != 3 {
 				t.Fatal("independent metric was not queried exactly once")
 			}
@@ -285,7 +285,7 @@ func TestScopedMetricsDiscardUnverifiedResponsesAndNeverRequestHiddenCommands(t 
 		_, _ = io.WriteString(w, cases[i].body)
 	})
 	for _, tc := range cases {
-		statusCall(t, f.ctx, router, "", tc.status, tc.want)
+		statusCall(f.ctx, t, router, "", tc.status, tc.want)
 	}
 	if int(calls.Load()) != len(cases) {
 		t.Fatalf("unexpected number of upstream calls: %d", calls.Load())
@@ -342,11 +342,11 @@ func TestScopedMetricsIntersectGrantsAndCurrentDefinitionsAfterFetch(t *testing.
 			})
 			switch change {
 			case "duplicate":
-				statusCall(t, f.ctx, router, "", 502, "readouts unavailable")
+				statusCall(f.ctx, t, router, "", 502, "readouts unavailable")
 			case "partial":
-				statusCall(t, f.ctx, router, "", 200, visibleTPS)
+				statusCall(f.ctx, t, router, "", 200, visibleTPS)
 			default:
-				statusCall(t, f.ctx, router, "", 403, "no visible readouts")
+				statusCall(f.ctx, t, router, "", 403, "no visible readouts")
 			}
 		})
 	}
@@ -373,8 +373,8 @@ func TestScopedMetricsRecheckOriginalMCPTokenBeforeDisclosure(t *testing.T) {
 		_ = json.NewEncoder(w).Encode([]sa.MetricReading{{ID: "tps", Definition: f.tps.Definition("test-game", "source"), Value: "18"}})
 	})
 	guard := sessions.Authenticate(sessions.MCPTokenGuard(router))
-	statusCall(t, t.Context(), guard, token, 200, visibleTPS)
-	statusCall(t, t.Context(), guard, token, 403, "no visible readouts")
+	statusCall(t.Context(), t, guard, token, 200, visibleTPS)
+	statusCall(t.Context(), t, guard, token, 403, "no visible readouts")
 	if calls.Load() != 2 {
 		t.Fatalf("MCP reads did not both reach the agent: %d", calls.Load())
 	}
