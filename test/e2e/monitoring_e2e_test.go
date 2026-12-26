@@ -21,6 +21,16 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+// upgradeMonitoringAddon renders the monitoring add-on again after a change of
+// the managed namespaces: it reads them from the main chart when it renders.
+func upgradeMonitoringAddon(ctx context.Context, t *testing.T) {
+	t.Helper()
+	if out, err := addonHelm(ctx, "upgrade", monitoringRelease, addonChartDir(monitoringRelease),
+		"--namespace", addonsNamespace, "--reuse-values", "--wait", "--timeout", "5m"); err != nil {
+		t.Fatalf("upgrade the monitoring add-on: %v\n%s", err, out)
+	}
+}
+
 // Dedicated serial bucket: real Prometheus Operator discovery and Cilium policy
 // enforcement, with deterministic game readouts instead of an external module.
 func TestMonitoring_DiscoveryPerformanceAndPolicy(t *testing.T) {
@@ -40,11 +50,7 @@ func TestMonitoring_DiscoveryPerformanceAndPolicy(t *testing.T) {
 	helmUpgradeReuseJSON(ctx, t, []string{"networkPolicies.probePorts=[]"},
 		"operator.gameNamespaces[0]="+otherTenant, "networkPolicies.tenantIsolation=true",
 		"networkPolicies.gameEgress.enabled=false", "networkPolicies.backupEgress.enabled=false")
-	// The add-on reads the managed namespaces when it renders, so it follows the change.
-	if out, err := addonHelm(ctx, "upgrade", monitoringRelease, addonChartDir(monitoringRelease),
-		"--namespace", addonsNamespace, "--reuse-values", "--wait", "--timeout", "5m"); err != nil {
-		t.Fatalf("upgrade the monitoring add-on: %v\n%s", err, out)
-	}
+	upgradeMonitoringAddon(ctx, t)
 	port, stop := envInstance.PortForward(t, "monitoring", "svc/prometheus-operated", 9090)
 	defer stop()
 	client := &http.Client{Timeout: 10 * time.Second}
