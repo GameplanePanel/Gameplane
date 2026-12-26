@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-26
 
-**Status**: Draft; OD-1 and OD-2 are open (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). This text is written on the recommended answers.
+**Status**: Draft; OD-1 was settled by the maintainer on 2026-12-26, OD-2 is open (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). This text is written on the recommended answer to OD-2.
 
 **Input**: User description: "on the docs website, add interactive guide that will fully user side mock up the real interaction for the most important or add to explain by text only"
 
@@ -27,13 +27,14 @@ The website already has a **demo**: the real dashboard with sample data, at `/de
 
 - **Guide**: one task, such as "restore a backup", split into steps the reader carries out.
 - **Step**: one thing to do, with a short text saying what to do and why.
-- **Practice dashboard**: the imitation the reader clicks in. Nothing in it is real.
+- **Practice dashboard**: the website's demo, shown in a frame inside the docs page. Nothing in it is real.
+- **Overlay**: the step text shown on top of the practice dashboard, next to the control it is about.
 
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Learn a task by doing it (Priority: P1)
 
-Someone deciding on Gameplane, or using it for the first time, reads "Create a server". On that page they start the guide. A practice dashboard opens and the first step says what to click and points at it. They click and type themselves, and each step moves on once it is done. At the end they have created a practice server and watched it start.
+Someone deciding on Gameplane, or using it for the first time, reads "Create a server". On that page they start the guide. The practice dashboard opens inside the page, on the screen the task starts from, and an overlay says what to click and points at it. They click and type themselves, and each step moves on once it is done. At the end they have created a practice server and watched it start.
 
 **Why this priority**: this is the request. One guide for the most common task is already useful alone.
 
@@ -41,7 +42,7 @@ Someone deciding on Gameplane, or using it for the first time, reads "Create a s
 
 **Acceptance Scenarios**:
 
-1. **Given** the "Create a server" page, **When** the reader starts the guide, **Then** the practice dashboard opens at the first step, already signed in.
+1. **Given** the "Create a server" page, **When** the reader starts the guide, **Then** the practice dashboard opens inside that page, already signed in and on the screen of the first step.
 2. **Given** a step that asks for a click or a value, **When** the reader does it, **Then** the guide confirms it and shows the next step without a separate "Next" click.
 3. **Given** a step that only explains something, **When** the reader has read it, **Then** they continue with one click.
 4. **Given** a step in progress, **When** the reader enters a value the real dashboard refuses, **Then** they see the same message as in the real dashboard, and the step stays open.
@@ -130,7 +131,7 @@ A maintainer updates the dashboard the website shows. A button used in a guide w
 
 **The practice dashboard**
 
-- **FR-001**: Guides MUST use the screens of the real dashboard, not a redrawn copy (OD-1).
+- **FR-001**: Guides MUST use the real dashboard as shown in the website's demo, not a redrawn copy, in a frame inside the docs page about the task (OD-1).
 - **FR-002**: Everything a reader does MUST happen in their browser. No account, install or server is needed, and no request leaves for anything but the website's own files.
 - **FR-003**: What the reader types MUST NOT be sent or kept after the page closes.
 - **FR-004**: It MUST be clear at all times that the reader is in a practice dashboard with sample data.
@@ -140,7 +141,7 @@ A maintainer updates the dashboard the website shows. A button used in a guide w
 
 **Steps**
 
-- **FR-008**: Each step MUST say what to do, and why where that is not obvious, in at most 60 words, and point at the control concerned.
+- **FR-008**: Each step MUST say what to do, and why where that is not obvious, in at most 60 words, as an overlay on the dashboard that points at the control concerned and does not cover it.
 - **FR-009**: A step that asks for an action MUST recognise by itself that the action was done.
 - **FR-010**: A step MUST stay open when the action was not done or was refused.
 - **FR-011**: Readers MUST see their place in the guide and MUST be able to go back, start over, leave, and have a step done for them.
@@ -151,7 +152,7 @@ A maintainer updates the dashboard the website shows. A button used in a guide w
 
 **On the docs website**
 
-- **FR-016**: A guide MUST start from the docs page about its task, and return the reader to where they were.
+- **FR-016**: A guide MUST run inside the docs page about its task, open on the dashboard screen the task starts from, and return the reader to where they were. The reader MUST be able to enlarge it to the full window.
 - **FR-017**: The page's text MUST remain complete without the guide. No fact may exist only in a guide.
 - **FR-018**: The practice dashboard MUST load only after the reader starts a guide.
 - **FR-019**: The docs MUST have one page that lists all guides, reachable from the docs navigation and from the demo.
@@ -208,7 +209,7 @@ A maintainer updates the dashboard the website shows. A button used in a guide w
 - Guides are in English, like the rest of the docs website.
 - The guides show the same version as the demo, which should be the latest release or close to it.
 - Building starts after spec 039 (per-server access) merges. It changes the server and access screens that the guides walk through, and nothing new enters Gameplane before it.
-- The look of the step panel and the list page is designed before it is built, as for every dashboard and website screen.
+- The look of the overlay and the list page is designed before it is built, as for every dashboard and website screen.
 - SC-001 and SC-002 are checked by the maintainer with a few volunteers. The website gets no usage tracking for this.
 
 ### Out of scope
