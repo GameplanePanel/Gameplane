@@ -1879,7 +1879,9 @@ jobs:
     needs: [changes]
     if: (contains(fromJSON(needs.changes.outputs.modules), 'api')) || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'api-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The full PostgreSQL handlers suite alone can take over 15 minutes.
+    # Reserve time for setup, envtest and the other packages as well.
+    timeout-minutes: 40
     permissions:
       contents: read
     services:
@@ -1938,7 +1940,7 @@ jobs:
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
           KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
           export KUBEBUILDER_ASSETS
-          go test -tags postgres,envtest -count=1 -timeout 15m ./...
+          go test -tags postgres,envtest -count=1 -timeout 30m ./...
 
   # ---------------------------------------------------------------------
   # kind e2e — one job per suite, each with its own throwaway cluster on
