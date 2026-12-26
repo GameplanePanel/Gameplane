@@ -81,6 +81,73 @@ func TestTemplatePermissionsMatchEffectiveTargets(t *testing.T) {
 	}
 }
 
+func TestCanonicalCommandsCannotHideInAliasesOrMetrics(t *testing.T) {
+	const kick = "/kick {{.Params.player}} {{.Params.reason}}"
+	const ban = "/ban {{.Params.player}} {{.Params.reason}}"
+	const unban = "/unban {{.Params.player}}"
+	for _, tc := range []struct {
+		label   string
+		command any
+		metric  bool
+		want    string
+	}{
+		{"supported slash kick", kick, false, ""},
+		{"supported slash ban", ban, false, ""},
+		{"supported slash unban", unban, false, ""},
+		{"slash kick as a metric", kick, true, "players.kick"},
+		{"slash ban as a metric", ban, true, "players.ban"},
+		{"slash unban as a metric", unban, true, "players.unban"},
+		{"single-item sequence", []any{kick}, false, "players.kick"},
+		{"later operation", []any{"status", ban}, false, "players.ban"},
+		{"similar kick", "/kick {{.Params.player}}", false, "players.kick"},
+		{"different case", "/BAN {{.Params.player}} {{.Params.reason}}", false, "players.ban"},
+		{"prefixed moderation", "#kick {{.Params.number}}", false, "players.kick"},
+		{"admin alias", "AdminKick {{.Params.user}}", false, "players.kick"},
+		{"alternate ban", "banuser {{.Params.player}}", false, "players.ban"},
+		{"alternate unban", "UnbanPlayer {{.Params.player}}", true, "players.unban"},
+		{"indirect metric", "status; /pardon player", true, "players.unban"},
+		{"shutdown alias", "status\n/SV_SHUTDOWN", true, "power.stop"},
+		{"stop alias", "/quit", false, "power.stop"},
+		{"restart alias", "restart {{.Params.seconds}}", false, "power.restart"},
+		{"metric cannot pause", "mp_pause_match", true, "single named action"},
+		{"metric cannot save", "save-all flush", true, "single named action"},
+		{"unrelated metric", "status", true, ""},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			entry := map[string]any{"id": "probe"}
+			if _, sequence := tc.command.([]any); sequence {
+				entry["commands"] = tc.command
+			} else {
+				entry["command"] = tc.command
+			}
+			action, selector := "actions.run", "actionId"
+			caps := map[string]any{"actions": []any{entry}}
+			if tc.metric {
+				action, selector = "metrics.view", "field"
+				caps = map[string]any{"status": map[string]any{"metrics": []any{entry}}}
+			}
+			spec := map[string]any{
+				"rcon":         map[string]any{"protocol": "source"},
+				"capabilities": caps,
+				"serverAccess": map[string]any{"permissions": []any{
+					map[string]any{"id": "control", "action": action, "selector": map[string]any{selector: "probe"}},
+				}},
+			}
+			findings, err := ValidateAccessSpec(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if len(findings) != 0 {
+					t.Fatalf("unexpected findings: %+v", findings)
+				}
+			} else if len(findings) != 1 || findings[0].Field != "spec.serverAccess.permissions[0]" || !strings.Contains(findings[0].Message, tc.want) {
+				t.Fatalf("expected %s at permission 0, got %+v", tc.want, findings)
+			}
+		})
+	}
+}
+
 func TestOperatorTemplateContributionsExcludeSensitiveTargets(t *testing.T) {
 	for _, tc := range []struct{ label, fragment, permission, want string }{
 		{"routine", "configSchema: [{name: title}]", "action: settings.game.edit, selector: {field: title}", ""},

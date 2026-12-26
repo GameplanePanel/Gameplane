@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Button, Card, Label, ModalBackdrop, ModalBody, ModalContainer, ModalDialog,
+  Button, Card, Input, Label, ModalBackdrop, ModalBody, ModalContainer, ModalDialog,
   ModalHeading, ModalHeader, Radio, RadioGroup,
 } from "@heroui/react";
+import { FleetCoverage } from "@/components/FleetScope";
 import { InviteUserDialog } from "@/components/ui/admin/InviteUserDialog";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { panelRoleLabel } from "@/lib/panelRole";
@@ -270,9 +271,19 @@ function TargetPicker({
   disabled: boolean;
   onChange: (targets: Selection[]) => void;
 }) {
-  const intl = useOptionalIntl(),
-    inventory = useFleetServers();
+  const intl = useOptionalIntl();
+  const [filter, setFilter] = useState({cluster: "", namespace: ""});
+  const [draft, setDraft] = useState(filter);
+  const inventory = useFleetServers(filter);
   const [selected, setSelected] = useState("");
+  const changed = draft.cluster.trim() !== filter.cluster || draft.namespace.trim() !== filter.namespace;
+  const filtered = !!(filter.cluster || filter.namespace);
+  const apply = (cluster: string, namespace: string) => {
+    setSelected("");
+    const next = {cluster: cluster.trim(), namespace: namespace.trim()};
+    setFilter(next);
+    setDraft(next);
+  };
   const choices = (inventory.isError ? [] : inventory.data?.items ?? []).filter(({target}) =>
     target.cluster && target.namespace && target.name && target.uid && !targets.some(t => targetKey(t) === targetKey(target)));
   const chosen = choices.find(row => targetKey(row.target) === selected)?.target;
@@ -282,10 +293,57 @@ function TargetPicker({
       <legend className="text-sm font-semibold">
         {intl.formatMessage(m.serverAccess)}
       </legend>
+      <FleetCoverage
+        error={inventory.error}
+        partial={inventory.data?.partial}
+        issues={inventory.data?.issues}
+        guidance={intl.formatMessage({
+          id: "web.access.invite_filter_help",
+          defaultMessage: "Some servers may be missing. Enter an exact cluster or namespace to narrow the list.",
+          description: "Invitation inventory is incomplete and can be requested again for a smaller scope",
+        })}
+      />
+      {(inventory.data?.partial || filtered || changed) && (
+        <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+          {(["cluster", "namespace"] as const).map(key => (
+            <label key={key} className="min-w-0 space-y-1 text-xs">
+              <span>{key === "cluster" ? intl.formatMessage({
+                id: "web.access.invite_cluster", defaultMessage: "Cluster name", description: "Exact cluster name for the invitation server filter",
+              }) : intl.formatMessage(m.namespace)}</span>
+              <Input
+                className="w-full"
+                disabled={disabled}
+                value={draft[key]}
+                onChange={e => setDraft({...draft, [key]: e.target.value})}
+                onKeyDown={e => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (changed && !disabled) apply(draft.cluster, draft.namespace);
+                  }
+                }}
+              />
+            </label>
+          ))}
+          <div className="flex flex-wrap gap-2 sm:col-span-2">
+            <Button type="button" size="sm" variant="outline" isDisabled={disabled || !changed}
+              onPress={() => apply(draft.cluster, draft.namespace)}>
+              {intl.formatMessage({
+                id: "web.access.invite_filter", defaultMessage: "Filter servers", description: "Refresh the invitation server list for the chosen scope",
+              })}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" isDisabled={disabled || (!changed && !filtered)}
+              onPress={() => apply("", "")}>
+              {intl.formatMessage({
+                id: "web.access.invite_clear", defaultMessage: "Clear filters", description: "Return to all authorized servers in the invitation form",
+              })}
+            </Button>
+          </div>
+        </div>
+      )}
       <KnownResourceField
         label={intl.formatMessage(m.serverAccess)}
         value={chosen ? selected : ""}
-        disabled={disabled || full}
+        disabled={disabled || full || changed}
         onChange={setSelected}
         options={choices.map(({target}) => ({id:targetKey(target),name:serverLabel(target)}))}
         placeholder={intl.formatMessage({
@@ -297,9 +355,9 @@ function TargetPicker({
       <Button
         size="sm"
         variant="outline"
-        isDisabled={!chosen || full || disabled}
+        isDisabled={!chosen || full || disabled || changed}
         onPress={() => {
-          if (chosen && !disabled && !full) {
+          if (chosen && !disabled && !full && !changed) {
             const {cluster, namespace, name, uid} = chosen;
             onChange([...targets, {cluster, namespace, name, uid, roleIds: [], grants: []}]);
             setSelected("");
@@ -308,7 +366,6 @@ function TargetPicker({
       >
         {intl.formatMessage(m.add)}
       </Button>
-      {inventory.error && <p role="alert">{inventory.error.message}</p>}
       {targets.map((t, index) => (
         <TargetAssignment
           key={targetKey(t)}

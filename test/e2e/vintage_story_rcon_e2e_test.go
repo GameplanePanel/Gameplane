@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"net/http"
 	"testing"
 	"time"
 )
@@ -68,5 +69,22 @@ func TestGameServer_VintageStory_RCON(t *testing.T) {
 		},
 		Control: control,
 	})
-	runGameBotPathA(t, gs, ns, "e2e-vintage-story", control)
+	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
+	cli := envInstance.APIClient(t, adminUsername, adminPassword)
+	defer cli.Close()
+
+	// A module declaration alone cannot make a command usable, even by the
+	// primary administrator. Approve this server's effective implementation.
+	resp, _, err := cli.Post("/servers/"+gs+"/actions/run", map[string]string{"id": control.Action})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("unapproved stats returned %d, want 403", resp.StatusCode)
+	}
+	approveFixtureCommand(t, cli, "local", ns, gs, "e2e-vintage-story")
+	if got := runControlActionRCON(t, cli, gs, ns, control); got != control.ExpectRaw {
+		t.Fatal("stats reply disclosed more than the anonymous player count")
+	}
 }

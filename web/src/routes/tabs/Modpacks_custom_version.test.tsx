@@ -1,9 +1,10 @@
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { selectedVersion } from "@/lib/customVersion";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { ModpacksTab } from "./Modpacks";
-import type { GameTemplate, ModpackView, RegistryProject, RegistryVersion } from "@/types";
+import type { GameServer, GameTemplate, ModpackView, RegistryProject, RegistryVersion } from "@/types";
 
 // Spec 050 on the Modpacks tab: a pack version that only a custom version can
 // run reads "(custom)" in the picker and the warning, and the install body
@@ -61,7 +62,7 @@ const baseView: ModpackView = {
 const posts: unknown[] = [];
 const previews: { expectedUid: string; requests: { action: string; value: Record<string, unknown> }[] }[] = [];
 
-function route(serverSpec: Record<string, unknown>, denied = false) {
+function route(serverSpec: Pick<GameServer["spec"], "version" | "customVersion">, denied = false) {
   previews.length = 0;
   posts.length = 0;
   fetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
@@ -77,8 +78,17 @@ function route(serverSpec: Record<string, unknown>, denied = false) {
     }
     if (url.includes("/mods/registry/search")) return Promise.resolve(jsonRes([pack]));
     if (url.includes("/versions?")) return Promise.resolve(jsonRes([customVersion]));
-    if (new URL(url, "http://test").pathname.endsWith("/servers/s1")) {
-      return Promise.resolve(jsonRes({ metadata: { name: "s1", namespace: "games", uid: "server-uid" }, spec: serverSpec }));
+    if (url.includes("/servers/s1/settings/version?")) {
+      const { versions, customVersion } = tmpl().spec;
+      return Promise.resolve(jsonRes({
+        uid: "server-uid", resourceVersion: "7", fields: { version: selectedVersion(serverSpec) || null },
+        controls: { version: { kind: "string", editable: true, versionChoices: {
+          versions, customVersion: {
+            selectionOnly: true, pattern: customVersion?.pattern, loaders: customVersion?.loaders,
+            images: [{ below: "1.17", runtimeTag: "java8" }, { runtimeTag: "java21" }],
+          },
+        } } },
+      }));
     }
     if (url.includes("/servers/s1/modpack") && method === "POST") {
       posts.push(JSON.parse(init?.body ?? "{}"));

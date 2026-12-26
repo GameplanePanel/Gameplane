@@ -146,6 +146,11 @@ func TestRestrictedWorkloads_NodeCaptureAndTokenRotation(t *testing.T) {
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	cli := envInstance.APIClient(t, adminUsername, adminPassword)
 	defer cli.Close()
+	target, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil || target.GetUID() == "" || target.GetDeletionTimestamp() != nil {
+		t.Fatalf("resolve restricted capture target: %v", err)
+	}
+	cli.serverUID = string(target.GetUID())
 	post := func(path string, body any, want int) []byte {
 		resp, raw, err := cli.Post(path, body)
 		if err != nil {
@@ -167,6 +172,7 @@ func TestRestrictedWorkloads_NodeCaptureAndTokenRotation(t *testing.T) {
 				t.Fatal(err)
 			}
 			req.Header.Set("X-Gameplane-CSRF", cli.CSRF)
+			req.Header.Set("X-Gameplane-Server-UID", cli.serverUID)
 			resp, err := cli.HTTP.Do(req)
 			if err != nil {
 				t.Fatal(err)
@@ -188,20 +194,30 @@ func TestRestrictedWorkloads_NodeCaptureAndTokenRotation(t *testing.T) {
 		if err != nil {
 			return false, err.Error()
 		}
+		if gs.GetUID() != target.GetUID() || gs.GetDeletionTimestamp() != nil {
+			t.Fatal("restricted capture target changed during opt-in")
+		}
 		ready, _, _ := unstructured.NestedBool(gs.Object, "status", "capture", "ready")
 		return ready, "capture not ready"
 	})
 	start := func(duration int) *unstructured.Unstructured {
 		raw := post("/servers/"+name+":capture-start", map[string]any{"filter": "tcp port 12345", "maxDurationSeconds": duration, "maxSizeBytes": int64(4 << 20), "ttlSecondsAfterFinished": 3600}, http.StatusAccepted)
 		var response struct {
-			CaptureID string `json:"captureId"`
+			CaptureID  string `json:"captureId"`
+			UID        string `json:"uid"`
+			ServerName string `json:"serverName"`
 		}
-		if err := json.Unmarshal(raw, &response); err != nil || response.CaptureID == "" {
+		if err := json.Unmarshal(raw, &response); err != nil || response.CaptureID == "" || response.UID == "" || response.ServerName != name {
 			t.Fatalf("capture response: %s %v", raw, err)
 		}
 		nc, err := envInstance.Dyn.Resource(networkCaptureGVR).Namespace(ns).Get(ctx, response.CaptureID, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
+		}
+		owners := nc.GetOwnerReferences()
+		if string(nc.GetUID()) != response.UID || len(owners) != 1 || owners[0].Kind != "GameServer" ||
+			owners[0].Name != name || owners[0].UID != target.GetUID() {
+			t.Fatalf("capture %s has a different identity or owner: %s %+v", response.CaptureID, nc.GetUID(), owners)
 		}
 		t.Cleanup(func() {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)

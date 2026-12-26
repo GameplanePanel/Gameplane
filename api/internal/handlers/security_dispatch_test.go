@@ -14,6 +14,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
@@ -68,15 +69,11 @@ func TestSecurityOverrideRechecksAfterIntentAudit(t *testing.T) {
 				}
 				switch change {
 				case "selector", "permission":
-					trigger := `CREATE TRIGGER withdraw_override AFTER INSERT ON audit_events WHEN NEW.reason LIKE 'security:%'
-						BEGIN DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission='servers:security'; END`
+					statement := "DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission='servers:security'"
 					if change == "selector" {
-						trigger = `CREATE TRIGGER withdraw_override AFTER INSERT ON audit_events WHEN NEW.reason LIKE 'security:%'
-							BEGIN INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES ('inline-manager','servers:security','fsGroup'); END`
+						statement = "INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES ('inline-manager','servers:security','fsGroup')"
 					}
-					if _, err := rt.Store.DB.ExecContext(ctx, trigger); err != nil {
-						t.Fatal(err)
-					}
+					dbtest.AfterWrite(ctx, t, rt.Store, "INSERT", "audit_events", "NEW.reason LIKE 'security:%'", statement)
 				case "status":
 					// Advance only the resource version during the post-audit
 					// switch read, after the initial update checks have passed.

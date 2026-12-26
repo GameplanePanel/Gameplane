@@ -7,6 +7,7 @@ import { ClusterField, ClusterSection } from "@/components/clusters/ClusterSecti
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { selectorFieldLabel } from "@/lib/settingFields";
 import {
   serverRoles,
   roleLibraryKey,
@@ -176,7 +177,7 @@ function RoleRow({role, label, contributions, onSelect}: {role: ServerRole; labe
   const examples = (direct.length ? direct : contributions).slice(0, 3).map(grant => {
     const label = actionLabel(intl, grant.action);
     const selector = grant.selectors?.length === 1 ? grant.selectors[0] : undefined;
-    const detail = selector?.actionId || selector?.field || selector?.path;
+    const detail = selector?.actionId || (selector?.field && selectorFieldLabel(intl, grant.action, selector.field)) || selector?.path;
     if (detail) return intl.formatMessage(m.labelDetail, {label, detail});
     return grant.selectors?.length ? intl.formatMessage({
       id: "web.access.limited_action", defaultMessage: "{action} (restricted)", description: "The grant applies only to selected paths, fields or commands",

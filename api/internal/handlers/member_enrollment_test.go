@@ -212,10 +212,10 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	}
 	accept(second, 403)
 	final := strings.TrimPrefix(renew().SetupURL, link)
-	// Simulate an invitation left behind by an older SQLite account deletion.
-	if _, err := store.DB.ExecContext(ctx, "UPDATE member_account_invitations SET issuer_id=0 WHERE user_id=?", id); err != nil {
-		t.Fatal(err)
-	}
+	// A legacy dangling issuer must fail, unlike a NULL issuer after a
+	// deliberate account deletion and administrative reissue.
+	seedOrphanedReference(t, store, "member_account_invitations", "issuer_id",
+		"UPDATE member_account_invitations SET issuer_id=? WHERE user_id=?", 0, -1, id)
 	accept(final, 403)
 	if _, err := store.DB.ExecContext(ctx, "UPDATE member_account_invitations SET issuer_id=? WHERE user_id=?", lead, id); err != nil {
 		t.Fatal(err)

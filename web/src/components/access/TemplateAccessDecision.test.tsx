@@ -25,12 +25,20 @@ const approved: Policy = {
   roles:{"template-hashed-role-id":role},declared:{operator:["start-round"]},lastDecision:"approve",
 };
 
+function commandRequest(meaning: Record<string, unknown>): Candidate {
+  return {
+    identity:candidate.identity,roles:[],baseRoleAdditions:[],baseRoleRecommendations:[],
+    permissions:[{id:"start-round",action:"actions.run",selector:{actionId:"round-start"},definition:"new",meaning}],
+  };
+}
+
 it("leads with one review action and flags destructive commands before advanced settings", async () => {
   const preview = vi.fn(), user = userEvent.setup();
   renderWithQuery(<TemplateAccessDecision candidate={candidate} policy={empty} onPreview={preview} />);
   expect(screen.getByRole("heading",{name:"Awaiting a decision"})).toBeVisible();
   expect(screen.getByRole("heading",{name:"Destructive game actions"})).toBeVisible();
   expect(within(screen.getByRole("article")).getByText("Run named commands · round-start")).toBeVisible();
+  expect(within(screen.getByRole("article")).getByText("Could not verify how this command runs.")).toBeVisible();
   expect(screen.queryByRole("button",{name:"Publish role"})).toBeNull();
   expect(screen.getByRole("button",{name:"Preview recommendation"})).toBeDisabled();
   await user.click(screen.getByRole("button",{name:"Review changes"}));
@@ -41,6 +49,64 @@ it("leads with one review action and flags destructive commands before advanced 
   expect(preview).toHaveBeenLastCalledWith({operation:"publish-permission",id:"start-round"});
   await user.click(screen.getByRole("button",{name:"Decline request"}));
   expect(preview).toHaveBeenLastCalledWith({operation:"reject"});
+});
+
+it.each([
+  {transport:"rcon",note:"Uses RCON."},
+  {transport:"stdin",note:"Uses the game server’s standard input."},
+])("shows the classified $transport transport in the request and advanced review", async ({transport,note}) => {
+  const user = userEvent.setup();
+  const request = commandRequest({classified:true,transport,requires:["server.view","players.count"],check:"reviewed-command-and-effects"});
+  renderWithQuery(<TemplateAccessDecision candidate={request} policy={empty} onPreview={vi.fn()} />);
+  expect(screen.getByText(note)).toBeVisible();
+  await user.click(screen.getByText("Advanced permissions"));
+  expect(await screen.findByRole("button",{name:"Publish permission"})).toBeEnabled();
+  expect(screen.getAllByText(note)).toHaveLength(2);
+  expect(screen.getByText(/View server.*View player count/)).toBeVisible();
+  await user.click(screen.getByText("Technical details"));
+  expect(screen.getByText(/reviewed-command-and-effects/)).toBeVisible();
+});
+
+it("explains that approval cannot enable an unclassified command and keeps diagnostics private", async () => {
+  const user = userEvent.setup(), preview = vi.fn();
+  const request = commandRequest({
+    classified:false,transport:"rcon",check:"private diagnostic",implementation:{command:"private diagnostic"},
+    requires:["server.view","private diagnostic",42],error:"private diagnostic",
+  });
+  const {container} = renderWithQuery(<TemplateAccessDecision candidate={request} policy={empty} onPreview={preview} />);
+  const note = "This command is unavailable. Approving this permission won’t enable it.";
+  expect(screen.getByText(note)).toBeVisible();
+  expect(screen.queryByText("Uses RCON.")).toBeNull();
+  await user.click(screen.getByText("Advanced permissions"));
+  await user.click(await screen.findByText("Technical details"));
+  expect(screen.getAllByText(note)).toHaveLength(2);
+  expect(screen.getByText(/View server/)).toBeVisible();
+  expect(container).not.toHaveTextContent("private diagnostic");
+  await user.click(screen.getByRole("button",{name:"Publish permission"}));
+  expect(preview).toHaveBeenCalledWith({operation:"publish-permission",id:"start-round"});
+});
+
+it.each([
+  {classified:undefined,transport:"rcon"},
+  {classified:"true",transport:"stdin"},
+  {classified:true,transport:undefined},
+  {classified:true,transport:"private diagnostic"},
+  {classified:true,transport:{message:"private diagnostic"}},
+])("uses a neutral command note for incomplete or unrecognized metadata %#", async meaning => {
+  const user = userEvent.setup();
+  const {container} = renderWithQuery(<TemplateAccessDecision candidate={commandRequest(meaning)} policy={empty} onPreview={vi.fn()} />);
+  expect(screen.getByText("Could not verify how this command runs.")).toBeVisible();
+  await user.click(screen.getByText("Advanced permissions"));
+  await user.click(await screen.findByText("Technical details"));
+  expect(container).not.toHaveTextContent("private diagnostic");
+});
+
+it("does not apply command notes to other permissions or withdrawn commands", async () => {
+  const request = {...commandRequest({}), permissions:[{id:"view",action:"server.view",definition:"view",meaning:{classified:true,transport:"rcon"}}]};
+  renderWithQuery(<TemplateAccessDecision candidate={request} policy={approved} onPreview={vi.fn()} />);
+  await userEvent.click(screen.getByText("Advanced permissions"));
+  expect(await screen.findByRole("button",{name:"Publish permission"})).toBeVisible();
+  expect(screen.queryByText(/Uses RCON|Could not verify how this command runs|This command is unavailable/)).toBeNull();
 });
 
 it("opens only verified matching server links on demand for an approved game", async () => {

@@ -286,7 +286,7 @@ func TestFleetPaginationLimitsAndStaleProjection(t *testing.T) {
 	u := inventoryUser("local", scope.DefaultNamespace, "servers:read")
 	rt := fleetTestRuntime(t, reg)
 	got := decodeFleet[fleetResource](t, fleetTestRoutes(t, rt, u), u, "/fleet/servers?limit=1")
-	if calls != 2 || !got.Partial || len(got.Items) != 1 || got.Issues[0].Code != "limit" {
+	if calls != 4 || !got.Partial || len(got.Items) != 1 || got.Issues[0].Code != "limit" {
 		t.Fatalf("pagination/limit: calls=%d result=%+v", calls, got)
 	}
 	if _, found, _ := unstructured.NestedInt64(got.Items[0].Resource.Object, "status", "agent", "playersOnline"); found {
@@ -300,14 +300,14 @@ func TestFleetPaginationLimitsAndStaleProjection(t *testing.T) {
 	handler := fleetHandler{reg: reg, store: rt.Store}
 	actor := auth.WithUser(access.WithRuntime(t.Context(), rt), u)
 	limited := handler.readScope(actor, u, "servers", fleetScope{cluster: fleetCluster{id: "local", k: home}, namespace: scope.DefaultNamespace, granted: true}, &budget)
-	if !limited.partial || limited.issue.Code != "limit" || calls != 2 {
+	if !limited.partial || limited.issue.Code != "limit" || calls != 4 {
 		t.Fatal("scan budget did not stop before API read")
 	}
 	ctx, cancel := context.WithCancel(actor)
 	cancel()
 	budget.Store(fleetMaxScan)
 	stopped := handler.readScope(ctx, u, "servers", fleetScope{cluster: fleetCluster{id: "local", k: home}, namespace: scope.DefaultNamespace, granted: true}, &budget)
-	if !stopped.partial || stopped.issue.Code != "unavailable" || calls != 2 {
+	if !stopped.partial || stopped.issue.Code != "unavailable" || calls != 4 {
 		t.Fatal("canceled scope continued reading")
 	}
 }

@@ -354,6 +354,39 @@ describe("ZoneList", () => {
     expect(seen.sort()).toEqual(["homelab-01", "remote-lab"]);
   });
 
+  it("omits a cluster that denies access from the Add zone dialog and create request", async () => {
+    const create = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({role: "admin", permissionsByCluster: {"*": {"*": ["*"]}}}))),
+      http.get("/admin/installation", () => HttpResponse.json({standalone: true, localCluster: false, version: "0.6.1"})),
+      http.get("/clusters", () => HttpResponse.json({items: [
+        {name: "denied", displayName: "Restricted cluster", phase: "Healthy"},
+        {name: "homelab-01", displayName: "Homelab", phase: "Healthy"},
+      ]})),
+      http.get("/dns/zones", ({request}) => new URL(request.url).searchParams.get("cluster") === "denied"
+        ? new HttpResponse("forbidden", {status: 403})
+        : HttpResponse.json({items: [connected]})),
+      http.post("/dns/zones", async ({request}) => {
+        const body = await request.json() as DNSZoneCreate;
+        create(new URL(request.url).searchParams.get("cluster"), body.clusters);
+        return HttpResponse.json(connected, {status: 201});
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<ZoneList />);
+    expect(await screen.findByText(/Restricted cluster/)).toBeVisible();
+    await user.click(await screen.findByRole("button", {name: "Add zone"}));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("checkbox", {name: "Homelab"})).toBeChecked();
+    expect(dialog.queryByRole("checkbox", {name: "Restricted cluster"})).toBeNull();
+    expect(dialog.getAllByRole("checkbox")).toHaveLength(1);
+    await user.type(dialog.getByLabelText("Zone"), "new.example.com");
+    await user.type(dialog.getByLabelText("API token"), "cf-token");
+    await user.click(dialog.getByRole("button", {name: "Add zone"}));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("homelab-01", ["homelab-01"]));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it("does not query DNS for a workload-scoped wildcard", async () => {
     const seen: Array<string | null> = [];
     server.use(
