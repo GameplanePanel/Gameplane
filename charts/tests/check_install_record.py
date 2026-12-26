@@ -60,7 +60,7 @@ def main():
     # No bundled database: the monitoring add-on renders nothing for one.
     assert (data["databaseInstances"], data["databaseBackup"]) == ("0", "false")
     assert addon_mounts(default, "Deployment", "gameplane-api", "api") == sorted(ADDONS)
-    assert addon_mounts(default, "Deployment", "gameplane-operator", "manager") == ["dns", "sftp", "node-diagnostics"]
+    assert addon_mounts(default, "Deployment", "gameplane-operator", "manager") == ["dns", "node-diagnostics", "sftp"]
 
     # The token the audit syslog bridge add-on generated: one key, optional, only for the API.
     for kind_name, holds in (("gameplane-api", True), ("gameplane-operator", False)):
