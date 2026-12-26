@@ -9,6 +9,9 @@ replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
 // addon is the in-repo contract of the add-on presence records (spec 058).
 replace github.com/GameplanePanel/gameplane/addon => ../addon
 
+// pki issues and checks the certificates of the internal connections (spec 057).
+replace github.com/GameplanePanel/gameplane/pki => ../pki
+
 require (
 	github.com/GameplanePanel/gameplane/addon v0.0.0
 	github.com/GameplanePanel/gameplane/bundlefetch v0.0.0
@@ -16,6 +19,7 @@ require (
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
+	github.com/GameplanePanel/gameplane/pki v0.0.0
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/go-logr/logr v1.4.4
 	github.com/google/go-containerregistry v0.22.1

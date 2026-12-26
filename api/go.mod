@@ -24,6 +24,9 @@ replace github.com/GameplanePanel/gameplane/telemetryschema => ../telemetryschem
 // addon is the in-repo contract of the add-on presence records (spec 058).
 replace github.com/GameplanePanel/gameplane/addon => ../addon
 
+// pki issues and checks the certificates of the internal connections (spec 057).
+replace github.com/GameplanePanel/gameplane/pki => ../pki
+
 // themepkg is an in-repo module (no published version); resolve it locally
 // both inside the go.work workspace and for standalone `go build ./api/...`.
 replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
@@ -48,6 +51,7 @@ require (
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
+	github.com/GameplanePanel/gameplane/pki v0.0.0
 	github.com/GameplanePanel/gameplane/telemetryschema v0.0.0
 	github.com/GameplanePanel/gameplane/themepkg v0.0.0
 	github.com/coder/websocket v1.8.16

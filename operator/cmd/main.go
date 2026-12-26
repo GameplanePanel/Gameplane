@@ -34,6 +34,8 @@ import (
 	"github.com/GameplanePanel/gameplane/operator/internal/controller"
 	"github.com/GameplanePanel/gameplane/operator/internal/modsrc"
 	"github.com/GameplanePanel/gameplane/operator/internal/secretscope"
+	"github.com/GameplanePanel/gameplane/pki"
+	"github.com/GameplanePanel/gameplane/pki/issuer"
 )
 
 var scheme = runtime.NewScheme()
@@ -153,6 +155,11 @@ func main() {
 		moduleConfigMapNamespace         string
 		moduleLocalRoot                  string
 		controlPlaneNamespace            string
+		pkiNamespace                     string
+		pkiCASecret                      string
+		pkiCASecretNamespace             string
+		pkiLifetime                      time.Duration
+		pkiRenewBefore                   time.Duration
 		wakeStartLimit                   int
 		remoteClusters                   bool
 		gameNamespaces                   string
@@ -308,6 +315,15 @@ func main() {
 	if controlPlaneNamespaceDefault == "" {
 		controlPlaneNamespaceDefault = "gameplane-system"
 	}
+	flag.StringVar(&pkiNamespace, "pki-namespace", "",
+		"Release namespace in which the operator issues the certificates of Gameplane's own parts. Empty issues none.")
+	flag.StringVar(&pkiCASecret, "pki-ca-secret-name", "",
+		"Secret with your own CA (ca.crt, ca.key) that signs those certificates. Empty creates one.")
+	flag.StringVar(&pkiCASecretNamespace, "pki-ca-secret-namespace", "",
+		"Namespace of --pki-ca-secret-name. Empty is --pki-namespace.")
+	flag.DurationVar(&pkiLifetime, "pki-certificate-lifetime", pki.DefaultLifetime, "How long an issued certificate is valid.")
+	flag.DurationVar(&pkiRenewBefore, "pki-renew-before", pki.DefaultRenewBefore,
+		"Time left at which a certificate is renewed. At most half the lifetime.")
 	flag.StringVar(&controlPlaneNamespace, "control-plane-namespace", controlPlaneNamespaceDefault,
 		"Namespace where registered cluster kubeconfig Secrets are stored.")
 	flag.IntVar(&wakeStartLimit, "wake-start-limit", 0, "Maximum concurrent idle cold starts across the fleet; zero disables admission.")
@@ -798,6 +814,19 @@ func main() {
 			Namespace: controlPlaneNamespace,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to set up controller", "controller", "Cluster")
+			os.Exit(1)
+		}
+	}
+
+	if pkiNamespace != "" {
+		if err := setupPartCertificates(mgr, issuer.Config{
+			Namespace:           pkiNamespace,
+			SuppliedCA:          pkiCASecret,
+			SuppliedCANamespace: pkiCASecretNamespace,
+			Lifetime:            pkiLifetime,
+			RenewBefore:         pkiRenewBefore,
+		}); err != nil {
+			setupLog.Error(err, "unable to set up the certificate issuer")
 			os.Exit(1)
 		}
 	}
