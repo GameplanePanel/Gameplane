@@ -269,7 +269,9 @@ A member manager can save a role for just one server. Creating it requires membe
 
 In **GameTemplate proposals**, a primary panel administrator can withdraw an approved addition or active recommendation for one named base. The preview shows which holders lose rights across verified installations and which keep them through an independent assignment. A recommendation stays available for withdrawal even when a later module release stops offering it. Approving a later declaration set can restore a withdrawn addition after the administrator reviews that gain.
 
-The operator records changes to each server’s effective template permission definitions, including while the panel is offline. If a reviewed command changes or disappears, rolling back the template leaves that command suspended on the affected server. A primary panel administrator can review its current meaning and affected users under **GameTemplate proposals**. Other servers still using the approved version keep it.
+The operator records changes to each server’s effective template permission definitions, including while the panel is offline. If a delegated command changes or disappears, rolling back the template leaves that grant suspended on the affected server. A primary panel administrator can review its current meaning and affected users under **GameTemplate proposals**. Other servers still using the approved version keep it.
+
+Only primary panel admins can use [installed Module actions](module-authoring.md#actions) without a separate permission approval. The panel checks the controlling Module, template UID and effective definition. Delegates need a reviewed mapping. Check each new game command against the server's plugins before approving it. Blocks and required player, power and console permissions apply to both paths.
 
 The beta upgrade retires collaborator annotations and previous supplemental bindings installation-wide. The old collaborator endpoint returns 410. Operators can inspect what survived, review verified replacements and leave an item unassigned. [Upgrade and reassignment procedure](upgrades/per-server-access.md)
 

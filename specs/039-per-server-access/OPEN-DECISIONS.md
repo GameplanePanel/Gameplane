@@ -91,6 +91,8 @@ For example, Alex inherits Power User throughout `eu/tournaments` and can also r
 
 **Decided for console and moderation.** Kick, Ban and Unban are separate Gameplane controls. Each requires support for that operation on the effective module, its permission and its views. Its Block also applies to named actions performing that operation. A user whose raw console access is independently authorized can still send a native game command. Show this in the effective-access preview whenever it matters. [Server action catalog](contracts/permission-catalog.md#operations)
 
+**Decided for installed game actions.** Primary panel admins can run supported actions of an installed Module without publishing permissions. Require the effective Module owner, current template and command definition, and every canonical effect and view. Keep roster, player verification and Block checks. A manual installation needs separate review. A module can declare its own gameplay commands for delegation under [the catalog](contracts/permission-catalog.md#player-visibility-and-moderation).
+
 ## Decided · Protecting the last panel administrator
 
 Require another enabled built-in primary panel admin before the panel permits removing, suspending or demoting the last one. A delegated user manager or server Administrator does not count. Honor an authoritative OIDC demotion at sign-in for an SSO-managed account, even if it leaves zero primary admins. Operator recovery with `bootstrap-admin` restores a local primary admin. [Panel admin identity](spec.md#roles-grants-and-scope) · [Recovery command](../../docs/security.md#lockout-guard-and-break-glass)

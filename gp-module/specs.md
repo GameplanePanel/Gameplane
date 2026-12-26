@@ -122,14 +122,17 @@ template update policy independently. The [selector table](../specs/039-per-serv
 also distinguishes process stop and Pod shutdown timers, load balancer
 selection, public DNS mappings and the frp trust bundle.
 
-An action in a template's quick menu needs an approved permission and a
-supported command mapping. Review and dispatch use `ClassifyNamedCommand`.
-The preview shows whether the command is classified, its effective RCON or
-stdin transport and its unconditional permissions. The exact supported
-`/kick`, `/ban` and `/unban` forms still require their independent player
-permissions and views. The API rechecks the live target before dispatch.
-Other spellings cannot inherit those mappings. A metric or command sequence
-cannot stand in for a moderation or power operation.
+Use `ClassifyNamedCommand` for approval and dispatch. The original mappings
+keep their existing hashes. A newly recognized gameplay verb binds its
+transport and effects to the definition, so a previously unavailable
+command needs fresh approval for delegation. The preview lists its
+classification and unconditional prerequisites. See the [command grammar
+and examples](../docs/module-authoring.md#actions). A primary panel admin
+can use supported actions of an installed Module without publishing those
+permissions. The API checks the selected action and canonical effects
+on every dispatch. The exact `/kick`, `/ban` and `/unban` forms still
+require independent player permissions, views and a current target.
+Metrics and command sequences cannot stand in for moderation.
 
 The Vintage Story `server-stats` mapping accepts
 only the argument-free `stats` command over Source RCON. It also requires

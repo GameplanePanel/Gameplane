@@ -272,18 +272,22 @@ All cluster-dispatch routes accept `?cluster={name}` (validates against register
 `POST /servers/{name}/actions/run` accepts an action `id` and optional
 string-valued `params`. Select the cluster and namespace with query
 parameters. Send the GameServer UID in the `X-Gameplane-Server-UID` header.
-The API checks `server.view`, the exact reviewed
-`actions.run` selector and every applicable effect on the live server.
-An approval preview reports the resolved transport, classification and
+The API resolves the current `actions.run` selector, checks `server.view`
+and applies Blocks and all command prerequisites. A primary panel admin
+can use the actions of an installed Module without publishing grants.
+The effective template must have one controlling Module, a current UID
+and a valid origin and access history. A pinned revision uses its recorded
+owner and proof. Manual templates still require review. Other users need
+a reviewed mapping and an effective grant for that selector.
+The approval preview reports the resolved transport, classification and
 unconditional prerequisites. Dispatch also checks the target, including
-a fresh roster for Kick and Ban. A primary administrator cannot bypass
-command review. See the [supported command templates](../docs/module-authoring.md#actions).
+a fresh roster for Kick and Ban. See [module actions](../docs/module-authoring.md#actions).
 
 The API sends a definition digest to the agent's `/scoped/actions/run`
 for RCON. Stdin uses pod attach on the selected cluster. A successful
 response normally contains only `{"ok":true}`. The optional `raw` string
 is limited to `Saved the game` for a recognized `save-all flush` reply
-or `Players online: N / M` for Vintage Story's approved `server-stats`
+or `Players online: N / M` for Vintage Story's `server-stats`
 action. The latter requires `players.count` and another access check
 after the query. Missing or ambiguous counts fail the request.
 

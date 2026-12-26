@@ -8750,8 +8750,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Run an approved named command on the current server
-         * @description Checks the effective template, command definition, parameters and every declared effect. Moderation also requires the relevant player permissions. A kick or a roster-based ban must match an uncached roster from a compatible agent and gateway.
+         * Run a named game action on the current server
+         * @description Checks the effective template, exact command definition, parameters, Blocks and every required effect. A primary panel administrator can run supported actions of the installed Module without publishing permission grants. Other users need a reviewed mapping and effective access. Moderation requires the relevant player permissions. Kick and Ban check an uncached roster from a compatible agent and gateway. Raw roster commands are unavailable.
          */
         post: {
             parameters: {
@@ -8792,6 +8792,20 @@ export interface paths {
                             raw?: string;
                         };
                     };
+                };
+                /** @description Invalid action or parameters */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Command or required effect is unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 /** @description Target is unavailable or hidden */
                 404: {

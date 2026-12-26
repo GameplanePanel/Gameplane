@@ -1706,11 +1706,12 @@ capabilities:
 
 #### Actions
 
-A named action needs both an implementation in `spec.capabilities.actions`
-and a reviewed permission mapping. The following **proposed** Minecraft
-Java fragment uses two commands the panel recognizes. Merge it into a
-template with working RCON. Each permission can be assigned separately
-after [approval](#server-permissions-specserveraccess).
+Define each action in `spec.capabilities.actions`. Primary panel admins can
+run supported controls on servers using the installed Module. To delegate
+a new command, declare the corresponding `actions.run` permission and
+submit it for [approval](#server-permissions-specserveraccess). For example,
+the following Minecraft Java fragment offers two independent permissions
+on a template with working RCON.
 
 ```yaml
 spec:
@@ -1741,18 +1742,27 @@ spec:
         selector: {actionId: save-world}
 ```
 
-A caller needs `server.view` on the selected server UID and an effective
-`actions.run` grant for the trusted template, action ID and reviewed
-definition. The panel resolves the template and definition from the
-installation. Review the resolved transport, parameters, command and
-effects before approving. A Block on the action or a required operation
-still applies. Even a primary panel administrator cannot run an unreviewed
-or unclassified action.
+The panel checks `server.view`, `actions.run`, the current definition and
+any extra permissions on that GameServer UID. Review the transport, input
+schema, game commands and effects before approving a permission. A Block
+on the action or a required operation still applies. The primary admin's
+installation access depends on a live template or pinned copy with a
+single controlling Module and verified access evidence. A manually created
+template still needs an approved mapping. Installing a module grants
+nothing to a server Administrator, owner or fleet writer.
 
-**Which commands can I propose?** The
-[command classifier](../gp-module/pkg/serveraccess/commands.go) matches
-one exact `command` string. Keep the spelling, quoting and parameter names
-shown here. Each row still needs the named grant and a working transport.
+**Which commands can I propose?** A module can supply its own game verbs.
+For example, `SaveWorld` and `weather {{.Params.weather}}` can be separate
+permissions. Use a fixed verb and simple arguments separated by spaces.
+An argument can be a literal or a declared `{{.Params.name}}` placeholder,
+optionally in double quotes. The [classifier](../gp-module/pkg/serveraccess/module_commands.go)
+rejects command chaining, arbitrary template expressions and known command
+dispatchers. A closed Terraria time enum and specific Don't Starve Together
+expressions have dedicated checks. Verify the behavior of the game's
+plugins and aliases yourself before delegating a new command.
+
+Some commands have exact mappings. Keep the spelling, quoting and
+parameter names shown here.
 
 | Command template | Additional checks |
 | --- | --- |
@@ -1763,6 +1773,7 @@ shown here. Each row still needs the named grant and a working transport.
 | `/ban {{.Params.player}} {{.Params.reason}}` | `players.ban` and `players.bans`, plus `players.roster` for a connected player |
 | `/unban {{.Params.player}}` | `players.unban` and `players.bans` |
 | `stats` | Only `game: vintage-story`, action ID `server-stats`, Source RCON, no parameters and `players.count`. |
+| `exec {{.Params.cfg}}`, `op {{.Params.player}}`, `/mute {{.Params.player}}` | Require `console.send` on the server's console and `logs.live`. |
 
 Kick and Ban check a fresh roster before dispatch. Prefer the
 [standard player controls](../specs/039-per-server-access/contracts/permission-catalog.md#operations)
@@ -1771,12 +1782,19 @@ rejects attempts to publish bare `kick`, `ban`, `pardon` or `shutdown` as
 ordinary buttons. Renaming an action or putting the command in a metric
 does not authorize its effects.
 
-The template schema also accepts a `commands` sequence. The panel cannot
-dispatch a sequence as a named action, even if one step is recognized.
-For example, Minecraft Java's weather command, plain `save-all` and the
-announce/save/stop sequence are unavailable. Lifecycle and backup hooks
-have separate rules. An unfamiliar command may pass structural validation
-and still be unavailable at runtime.
+Use one `command` or a nonempty `commands` sequence. The panel checks every
+step before dispatch. A sequence cannot mix different protected effects
+or perform moderation. Minecraft Java's installed announce/save/stop
+sequence requires `power.stop`. The supported restart controls in Rust,
+Palworld and V Rising require `power.restart`. A round restart in CS2
+changes the match only. Use the dedicated power controls when delegating
+server lifecycle changes.
+
+Raw player lists, ban lists and actions without a usable target check stay
+unavailable. A new spelling of a kick command cannot establish support for
+that game's player identifiers. Use a supported player list and the exact
+moderation mapping. Review changed permissions again before delegating
+them, even if only the panel's interpretation of the effect has changed.
 
 **Transport and replies.** Set `transport` to `rcon` or `stdin`. If omitted,
 the panel uses RCON when `rcon.protocol` is set to a value other than
