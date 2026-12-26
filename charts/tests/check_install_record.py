@@ -58,7 +58,7 @@ def main():
     # No bundled database: the monitoring add-on renders nothing for one.
     assert (data["databaseInstances"], data["databaseBackup"]) == ("0", "false")
     assert addon_mounts(default, "Deployment", "gameplane-api", "api") == sorted(ADDONS)
-    assert addon_mounts(default, "Deployment", "gameplane-operator", "manager") == ["dns", "sftp", "node-diagnostics"]
+    assert addon_mounts(default, "Deployment", "gameplane-operator", "manager") == ["dns", "node-diagnostics", "sftp"]
 
     custom = record(render({
         "gamesNamespace": "games-a", "operator": {"gameNamespaces": ["games-b", "games-a"]},
