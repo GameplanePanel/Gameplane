@@ -631,6 +631,33 @@ spec:
       - { group: "", kind: ConfigMap, name: gameplane-ca-bundle }
 ```
 
+### Who may reach the dashboard's port
+
+The dashboard does not ask the controller for a certificate, so any Pod that may
+open a connection to it gets the sign-in page, as any browser does. A client
+certificate for the controller would add nothing here. To let only your
+controller in, add a NetworkPolicy, here for ingress-nginx in its own namespace:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gameplane-web-from-ingress
+  namespace: gameplane-system
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: gameplane-web }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+      ports:
+        - { protocol: TCP, port: 8443 }
+        - { protocol: TCP, port: 8081 }
+```
+
+
 The Traefik and Gateway API settings follow the documentation of those projects
 and are not covered by CI.
 

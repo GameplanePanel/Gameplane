@@ -36,7 +36,7 @@ Use a disposable cluster (kind, or kubelab), never a real install. Commands assu
 
 1. Set `pki.certificateLifetime=1h` and `pki.renewBefore=30m` on a test install, keep a console and an SFTP session open, and wait 35 minutes. Expect every Secret to change, no Pod restart, and both sessions still open.
 2. Delete `gameplane-pki-web`. Expect it back within seconds and the dashboard to answer.
-3. Run the documented CA replacement. Expect `phase` to go `rotating` then `install-only` in under 15 minutes, no Pod restart, and `openssl s_client` to show the new CA everywhere.
+3. Run the documented CA replacement. Expect `phase` in `gameplane-pki-status` to go `rotating` then `current` in under 15 minutes, no Pod restart, and `openssl s_client` to show the new CA everywhere.
 
 ## 5. Metrics, health, Ingress (User Story 5)
 

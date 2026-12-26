@@ -4,6 +4,22 @@ Every release publishes the main chart and one chart per [add-on](addons.md), al
 
 The first release with add-on charts needs a manual step if you used one of those features before: see [upgrading to the split charts](upgrades/split-charts.md).
 
+# Encrypted connections between Gameplane's parts
+
+The first release with one certificate authority per install encrypts every connection between Gameplane's own parts with mTLS. `helm upgrade` moves an install by itself and game servers move while they run. Check this list before you upgrade:
+
+| Your install | What to do |
+|---|---|
+| ingress-nginx, the chart's default | Nothing |
+| Traefik, a Gateway or another Ingress controller | Before the upgrade, tell it that the dashboard speaks HTTPS: [networking.md](networking.md#https-between-the-ingress-controller-and-the-dashboard) |
+| Docker Compose panel behind a reverse proxy | Point the proxy to `https://127.0.0.1:8443`: [standalone-panel.md](standalone-panel.md#reverse-proxy) |
+| Any add-on | Upgrade it right after the main chart. SFTP sign-ins and DNS changes wait until then |
+| Your own Prometheus settings | Give the scrape the monitoring certificate: [monitoring.md](monitoring.md#your-own-scrape-settings) |
+| A pinned agent image | Move the pin to this release, or those servers stay on the old certificates |
+| Argo CD or Flux | Keep the two old agent Secrets until `gameplane-pki-legacy` lists no server: [argocd.md](argocd.md) |
+
+A later release stops trusting the old certificates and refuses to install while a part still uses one. `kubectl -n gameplane-system get configmap gameplane-pki-legacy -o jsonpath='{.data}'` lists what is left. Renewing and replacing certificates by hand is in [certificates.md](certificates.md).
+
 # v0.4.0 operational changes
 
 ## Auxiliary resource requests and management placement (#724)

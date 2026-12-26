@@ -68,8 +68,8 @@ Existing remote-cluster kubeconfigs and manually maintained API Roles need
 the chart grants this only in its configured games namespace. The operator's
 Restore workflow continues to create its data source directly.
 
-Operator-managed agent and capture-sidecar control traffic uses mTLS with TLS 1.2 or newer and a verified
-client certificate. Both servers reload their serving certificate, key and
+Agent and capture-sidecar control traffic uses mTLS with TLS 1.3 and a verified
+client certificate (see [Between Gameplane's parts](#between-gameplanes-parts)). Both servers reload their serving certificate, key and
 client CA on each new handshake, so operator Secret renewal takes effect
 once Kubernetes updates the mounted projection. Each server reads one pinned
 `..data` generation from the Secret rather than mixing files during a
@@ -371,6 +371,45 @@ moved (`legacyDependents`), and the metric `gameplane_pki_legacy_dependents`
 counts them. A stopped server moves after its next start.
 
 **Console-injection guard.** Free text folded into an RCON/stdin command (module action string params and player kick/ban reasons) passes through `gameaction.CheckText`, which rejects ASCII control characters and the metacharacters ; & | $ ` \ " '. The agent applies it independently of the API.
+
+## Between Gameplane's parts
+
+Every connection between two parts of an install is mTLS, and every receiver
+names the callers it lets in. The check runs in the TLS handshake, before a
+request is read. The lists are part of the product, not settings.
+
+A certificate opens only the ports below, so this is what a thief of one key
+reaches. The key alone never replaces a sign-in: the API still wants a user's
+session, or the SFTP service token with a user's password.
+
+| Stolen certificate | What it opens |
+|---|---|
+| `web`, `sftp` | The API's port, where a session or a password is still needed |
+| `api` | Every agent route a user can use, capture sidecars, export and restore workers, the syslog bridge (which also wants its token) and the telemetry receiver |
+| `operator` | On agents only the stop, save and lifecycle routes, and capture sidecars |
+| `gateway` | The agent routes that name a server by its ID, capture sidecars, export and restore workers |
+| `dns-hub` | The DNS managers, so the records of the zones they hold |
+| `monitoring` | Metrics, everywhere, and nothing else |
+| A server's agent, capture sidecar or tunnel | Nothing. It only proves who answers |
+| DNS manager, syslog bridge, telemetry receiver | Nothing. It only proves who answers |
+| The CA (`gameplane-ca`) | Everything above: its holder can write any certificate |
+
+A stolen certificate works until its end, at most 90 days, and there is no list
+of revoked ones: [replace the CA](certificates.md#replace-the-ca) instead. Another
+install's certificates open nothing, also in the same cluster, because each
+install has its own CA.
+
+**Ports without a client certificate.** The dashboard's port, the port the API
+opens for the Ingress controller when `web.enabled=false`, and the telemetry
+receiver's dashboard serve browsers. They are HTTPS, and each has its own sign-in.
+
+**Ports without TLS.** Only the health ports. They answer the kubelet with a fixed
+word on two paths and nothing about the install. CI refuses any other listener or
+address without TLS (`hack/check-internal-tls.sh`).
+
+**TLS versions.** Parts accept TLS 1.3 from each other. Ports for browsers and
+Ingress controllers, and agents that still use a certificate from before the
+single CA, also accept TLS 1.2.
 
 ## Hardened hosting profile
 
@@ -1183,9 +1222,7 @@ separately.
   carry the repository password and any credentials in the URL.
 - Module and theme sources: `http` archive sources and OCI registries with
   `insecure: true`.
-- The MCP server's loopback link, and the in-cluster links between
-  Gameplane's own components (the bundled audit syslog bridge, the bundled
-  telemetry receiver, SFTP, web to API).
+- The MCP server's loopback link.
 
 **Documented exception: game admin APIs inside the pod.** Palworld's REST
 API, FS25's web API and txAdmin, and Rust's WebRCON only offer plain HTTP or

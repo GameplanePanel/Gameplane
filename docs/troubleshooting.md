@@ -164,6 +164,28 @@ The dashboard reaches a server through its agent sidecar.
 5. Disk usage is the same on every server: an old agent image is pinned. See
    [upgrading agents](install.md#upgrading-agents-for-per-server-disk-usage).
 
+## Gameplane's own parts cannot reach each other
+
+Every part has a certificate that the Pod `gameplane-pki` issues and renews. Start
+with what that Pod knows:
+
+```sh
+kubectl -n gameplane-system get configmap gameplane-pki-status -o jsonpath='{.data}'
+```
+
+`problem` names what is wrong, and is empty when all certificates are current.
+
+| What you see | Cause and fix |
+| --- | --- |
+| A new Pod stays in `ContainerCreating` with the event `secret "gameplane-pki-..." not found` | Normal for the first seconds of an install. If it stays, the issuer does not run or may not write Secrets: check the Pod `gameplane-pki` and its log. |
+| `caller refused` in the log of a part, or the alert on refused callers | The `reason` says why: `no_certificate` (something without a certificate knocks, often a Prometheus with old settings), `unknown_authority` (a certificate of another install or of a CA that was replaced), `expired`, or `role_not_allowed` (the certificate belongs to a part that has no business there). See [the alert](monitoring.md#gameplanecallersrefused). |
+| 502 or `tls` errors from the Ingress controller after an upgrade | The dashboard speaks HTTPS. See [HTTPS between the Ingress controller and the dashboard](networking.md#https-between-the-ingress-controller-and-the-dashboard). |
+| `gameplane-pki-legacy` still lists a server | Its agent image is from before the single CA, often because the image is pinned (`operator.agentImage`, or `spec.agent.image` in the GameTemplate). Move the pin to this release; the server keeps working until then. |
+| SFTP, the syslog bridge or DNS stopped after an upgrade of the main chart | Upgrade that add-on to the same version. |
+| Everything fails with `certificate has expired or is not yet valid` | The clock of a node is wrong. A certificate is valid from one hour before it is issued, so a clock that is further behind refuses it. |
+
+To replace a certificate or the CA, see [certificates.md](certificates.md).
+
 ## Backup or restore fails
 
 Open the backup in the dashboard, or
