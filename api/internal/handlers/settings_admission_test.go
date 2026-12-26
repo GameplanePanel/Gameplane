@@ -160,6 +160,7 @@ func TestSettingsAdmissionUsesEffectiveValues(t *testing.T) {
 		{"networking", "tunnel.frp.caCertificate", "-----BEGIN CERTIFICATE-----\nZg==\n-----END CERTIFICATE-----"},
 		{"networking", "loadBalancerClass", "cluster.local/invalid/class"},
 		{"version", "templateRollout", map[string]any{"policy": "OnRequest", "requestedRevision": "next"}},
+		{"version", "templateRollout", map[string]any{"policy": "OnRequest", "requestedRevision": strings.Repeat("a", 64)}},
 		{"version", "templateRollout", map[string]any{"policy": "Automatic", "unexpected": true}},
 		{"networking", "tunnel.frp.serverPort", float64(65536)},
 		{"networking", "portOverrides", []any{map[string]any{"name": "game", "nodePort": int64(65536)}}},

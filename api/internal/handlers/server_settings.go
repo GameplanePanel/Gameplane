@@ -325,7 +325,7 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 			return nil, security
 		case "settings.version.edit":
 			if rq.Selector.Field == "templateRollout" {
-				return nil, validTemplateRollout(value) && contentSelectionSafe(b, sa.PackAlias|sa.IDAlias)
+				return nil, validRolloutChange(b.Server.Object, value) && contentSelectionSafe(b, sa.PackAlias|sa.IDAlias)
 			}
 			current, ok := access.SelectedVersion(b.Server.Object)
 			id, _ := value.(string)

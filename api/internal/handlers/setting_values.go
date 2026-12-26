@@ -87,6 +87,17 @@ func validTemplateRollout(value any) bool {
 	return true
 }
 
+// A new panel request authorizes only the installed revision just reviewed.
+// Unrelated saves may retain a previously requested (now older) revision.
+func validRolloutChange(gs *unstructured.Unstructured, value any) bool {
+	if !validTemplateRollout(value) {
+		return false
+	}
+	fields, _ := value.(map[string]any)
+	requested, ok := fields["requestedRevision"].(string)
+	return !ok || fields["policy"] == "OnRequest" && requested == strAt(gs, "status", "templateRevision", "desired")
+}
+
 func tunnelRecipientField(field string) bool {
 	switch field {
 	case "tunnel.provider", "tunnel.frp.serverAddr", "tunnel.frp.serverPort", "tunnel.frp.caCertificate":
@@ -117,7 +128,8 @@ func validInitialOverrides(gs *unstructured.Unstructured) bool {
 
 func tunnelRecipientEditable(gs *unstructured.Unstructured) bool {
 	_, bound, err := unstructured.NestedFieldNoCopy(gs.Object, "spec", "networking", "tunnel", "credentialsSecretRef")
-	return err == nil && !bound
+	enabled, _, switchErr := unstructured.NestedBool(gs.Object, "spec", "networking", "tunnel", "enabled")
+	return err == nil && !bound && switchErr == nil && !enabled
 }
 
 // Only public certificate blocks may cross the settings boundary. pem.Decode

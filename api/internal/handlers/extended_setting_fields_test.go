@@ -209,6 +209,41 @@ func TestExtendedSettingsRequireTheirOwnField(t *testing.T) {
 	}
 }
 
+func TestRolloutRequestMatchesCurrentServerAndPolicy(t *testing.T) {
+	installed := strings.Repeat("a", 64)
+	obj := &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{"templateRevision": map[string]any{"desired": installed}}}}
+	for _, tc := range []struct {
+		policy, digest string
+		want           bool
+	}{
+		{"OnRequest", installed, true}, {"OnRequest", strings.Repeat("b", 64), false}, {"Automatic", installed, false},
+	} {
+		if validRolloutChange(obj, map[string]any{"policy": tc.policy, "requestedRevision": tc.digest}) != tc.want {
+			t.Errorf("unexpected rollout decision for %s %q", tc.policy, tc.digest)
+		}
+	}
+	if !validRolloutChange(obj, nil) || !validRolloutChange(obj, map[string]any{"policy": "Automatic"}) {
+		t.Fatal("reset and automatic rollout must remain available")
+	}
+}
+
+func TestActiveUnlinkedTunnelCannotChangeTrustBeforeDisable(t *testing.T) {
+	f := resourceDefaultsFixture(t)
+	if err := unstructured.SetNestedMap(f.src.Object, map[string]any{"enabled": true, "provider": "frp", "frp": map[string]any{"serverAddr": "relay.example.org"}}, "spec", "networking", "tunnel"); err != nil {
+		t.Fatal(err)
+	}
+	f.persistSource(t)
+	const url = "/servers/arena/settings/networking"
+	fields := sectionData{UID: "server-uid", ResourceVersion: "37", Fields: map[string]any{"tunnel.frp.caCertificate": relayTestCertificate(t)}}
+	if rr := doWithUser(t, f.router, "PUT", url, fields, f.u); rr.Code != 403 {
+		t.Fatalf("changed active trust roots: %d", rr.Code)
+	}
+	fields.Fields = map[string]any{"tunnel.enabled": false}
+	if rr := doWithUser(t, f.router, "PUT", url, fields, f.u); rr.Code != 200 {
+		t.Fatalf("could not disable an incomplete tunnel: %d %s", rr.Code, rr.Body)
+	}
+}
+
 func TestRelayTrustIsBoundToCredentials(t *testing.T) {
 	f := resourceDefaultsFixture(t)
 	const field = "tunnel.frp.caCertificate"
