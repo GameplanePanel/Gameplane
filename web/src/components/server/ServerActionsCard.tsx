@@ -181,10 +181,10 @@ export function ServerActionsCard({
       // A successful CLI write or pod attach can confirm delivery only.
       // Network RCON commands can legitimately return an empty reply.
       if (!hasRcon || resolveTransport(vars.action, hasAgent) === "stdin") {
-        setStatus({ action:vars.action, kind: "ok", type: "sent", text: intl.formatMessage({ id: "web.components.server.server_actions_card.action_sent", defaultMessage: "{name} sent", description: "Server actions card: status line after a fire-and-forget action is sent; {name} is the action name" }, { name: vars.action.displayName }) });
+        setStatus({ action: vars.action, kind: "ok", type: "sent", text: intl.formatMessage({ id: "web.components.server.server_actions_card.action_sent", defaultMessage: "{name} sent", description: "Server actions card: status line after a fire-and-forget action is sent; {name} is the action name" }, { name: vars.action.displayName }) });
       } else {
         setStatus({
-          action:vars.action,
+          action: vars.action,
           kind: "ok",
           type: "output",
           text: !vars.action.moderation && resp.raw ? truncate(resp.raw, 200) : intl.formatMessage({ id: "web.components.server.server_actions_card.action_ran", defaultMessage: "{name} ran", description: "Server actions card: status line after an action returns no output; {name} is the action name" }, { name: vars.action.displayName }),
@@ -192,13 +192,13 @@ export function ServerActionsCard({
       }
       return qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "server-status", name) });
     },
-    onError: (err,vars) => {
+    onError: (err, vars) => {
       setActive(null);
-      setStatus({ action:vars.action, kind: "err", text: errMsg(err, intl) });
+      setStatus({ action: vars.action, kind: "err", text: errMsg(err, intl) });
     },
   });
 
-  const currentAction = (action:ServerActionDecl) => actions.find(a => a.id === action.id && JSON.stringify(a) === JSON.stringify(action));
+  const currentAction = (action: ServerActionDecl) => actions.find(a => a.id === action.id && JSON.stringify(a) === JSON.stringify(action));
   if (status && !currentAction(status.action)) setStatus(null);
   // A metric Block removes both its declaration and the corresponding
   // prefill hint on the next template refresh. Keep the user's other edits
@@ -308,7 +308,7 @@ export function ServerActionsCard({
         <span className={a.danger ? "text-danger" : "text-muted"}>
           <Icon className="h-4.5 w-4.5" />
         </span>
-        <div className="flex-1">
+        <div className="min-w-0 flex-1 wrap-anywhere">
           <div className={a.danger ? "text-sm font-medium text-danger" : "text-sm font-medium text-foreground"}>
             {a.displayName}
           </div>
@@ -348,8 +348,8 @@ export function ServerActionsCard({
             <span
               className={
                 ((status.kind === "ok" && status.type === "output") || status.kind === "err")
-                  ? "break-all font-mono"
-                  : "break-all"
+                  ? "min-w-0 wrap-anywhere font-mono"
+                  : "min-w-0 wrap-anywhere"
               }
             >
               {status.text}
@@ -429,7 +429,7 @@ function LifecycleButton({
       <span className="text-muted">
         <Icon className="h-4 w-4" />
       </span>
-      <span className="text-sm text-foreground">{label}</span>
+      <span className="min-w-0 wrap-anywhere text-sm text-foreground">{label}</span>
     </button>
   );
 }

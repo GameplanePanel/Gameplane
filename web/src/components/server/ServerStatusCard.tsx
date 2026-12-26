@@ -82,10 +82,10 @@ export function ServerStatusCard({
             return (
               <div
                 key={m.id}
-                className="flex items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5"
               >
-                <dt className="text-muted">{m.displayName}</dt>
-                <dd className="font-mono text-foreground">
+                <dt className="min-w-0 wrap-anywhere text-muted">{m.displayName}</dt>
+                <dd className="min-w-0 wrap-anywhere font-mono text-foreground">
                   {value ? (
                     <>
                       {value}
@@ -108,9 +108,9 @@ export function ServerStatusCard({
 // summary — same visual row shape as the declared-metric rows above.
 function GenericStatusRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5">
-      <dt className="text-muted">{label}</dt>
-      <dd className="font-mono text-foreground">{value}</dd>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5">
+      <dt className="min-w-0 wrap-anywhere text-muted">{label}</dt>
+      <dd className="min-w-0 wrap-anywhere font-mono text-foreground">{value}</dd>
     </div>
   );
 }

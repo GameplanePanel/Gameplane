@@ -536,10 +536,10 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   }
 
   return (
-    <div className="flex h-full flex-col gap-3">
-      <div className="flex items-center justify-between gap-3">
+    <div className="flex h-full min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-3">
         <BreadcrumbsNav cwd={cwd} onNavigate={navigateTo} />
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <Button
             variant="secondary"
             size="sm"
@@ -587,7 +587,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
       {loadedFile?.error && mayWrite && <ErrorBanner err={fileError(loadedFile.error)} />}
       {mayList && listError && !filesStarting && <ErrorBanner err={projected ? fileError(listError) : listError} />}
       {checked.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
           <span>{intl.formatMessage({ id: "web.routes.tabs.files.selected_count", defaultMessage: "{count} selected", description: "Number of checked file paths." }, { count: checked.length })}</span>
           <Button size="sm" isDisabled={!selectedRoots.every(e=>allowSelection("archiveDownload",e,true)) || archiveMutation.isPending} onPress={() => archiveMutation.mutate({ origin: view })}>{intl.formatMessage({ id: "web.routes.tabs.files.download_zip", defaultMessage: "Download ZIP", description: "Download the selected paths as one ZIP archive." })}</Button>
           <Button size="sm" isDisabled={!canArchive || archiveMutation.isPending} onPress={() => setPrompt({ origin: view, action: "archive" })}>{intl.formatMessage({ id: "web.routes.tabs.files.create_zip", defaultMessage: "Create ZIP", description: "Create a ZIP of the selected files on the server." })}</Button>
@@ -602,18 +602,18 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
         </div>)}
       </nav>}
       {filesStarting ? (
-        <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg border border-divider bg-surface">
+        <div className="flex min-h-64 flex-1 overflow-hidden rounded-lg border border-divider bg-surface md:min-h-0">
           <FilesStarting intl={intl} onRetry={() => void refetch()} />
         </div>
       ) : (
-      <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg border border-divider bg-surface">
+      <div className="flex min-h-64 flex-1 overflow-hidden rounded-lg border border-divider bg-surface md:min-h-0">
         <aside
           className={cn(
             "w-full shrink-0 flex-col border-r border-divider md:flex md:w-72",
             isFolder ? "flex" : "hidden",
           )}
         >
-          <div className="border-b border-divider bg-background px-3 py-2 font-mono text-xs text-default-500">
+          <div className="max-h-24 overflow-y-auto wrap-anywhere border-b border-divider bg-background px-3 py-2 font-mono text-xs text-default-500">
             {cwd}
           </div>
           <ul className="flex-1 overflow-auto">
@@ -637,7 +637,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
 
         <main
           className={cn(
-            "min-w-0 flex-1 flex-col md:flex",
+            "min-w-0 flex-1 flex-col overflow-y-auto md:flex",
             isFolder ? "hidden" : "flex",
           )}
         >
@@ -656,15 +656,15 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
           </div>
           {selected && !selected.dir && mayRead ? (
             <>
-              <div className="flex items-center justify-between border-b border-divider bg-background px-4 py-2">
-                <div className="flex items-center gap-2 text-sm">
-                  <FileIcon className="h-4 w-4 text-primary" />
-                  <span className="font-medium text-foreground">{selected.name}</span>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-divider bg-background px-4 py-2">
+                <div className="flex min-w-0 max-w-full items-center gap-2 text-sm">
+                  <FileIcon className="h-4 w-4 shrink-0 text-primary" />
+                  <span className="min-w-0 wrap-anywhere font-medium text-foreground">{selected.name}</span>
                   {dirty && (
                     <span className="text-xs text-warning">{intl.formatMessage({ id: "web.routes.tabs.files.modified", defaultMessage: "· modified", description: "Files tab: warning marker shown beside the open file name when it has unsaved edits" })}</span>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   <Button
                     variant="secondary"
                     size="sm"
@@ -691,7 +691,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
                     )} {intl.formatMessage({ id: "web.routes.tabs.files.save", defaultMessage: "Save", description: "Files tab: button that saves edits to the open file; shows a spinner while saving; keep it short" })}</Button>
                 </div>
               </div>
-              <div className="min-h-0 flex-1 bg-background">
+              <div className="min-h-32 flex-1 bg-background md:min-h-0">
                 {loadError?.origin === view && !loadedFile ? (
                   <div className="grid h-full place-items-center text-sm text-danger">
                     {fileError(loadError.error)}
@@ -796,7 +796,7 @@ function BreadcrumbsNav({
   const intl = useOptionalIntl();
   const segments = cwd === ROOT ? [] : cwd.split("/").filter(Boolean);
   return (
-    <div className="flex items-center gap-0.5 rounded-lg border border-divider bg-background px-3 py-1.5">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-divider bg-background px-3 py-1.5">
       <button
         type="button"
         className="text-default-500 hover:text-foreground text-xs font-mono"
@@ -808,11 +808,11 @@ function BreadcrumbsNav({
         const path = "/" + segments.slice(0, i + 1).join("/");
         const isLast = i === segments.length - 1;
         return (
-          <span key={path} className="flex items-center gap-0.5">
+          <span key={path} className="flex min-w-0 max-w-full items-center gap-0.5">
             <button
               type="button"
               className={cn(
-                "text-xs font-mono hover:text-foreground",
+                "min-w-0 wrap-anywhere text-left text-xs font-mono hover:text-foreground",
                 isLast
                   ? "font-medium text-foreground"
                   : "text-default-500",
