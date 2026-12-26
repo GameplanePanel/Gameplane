@@ -124,9 +124,16 @@ export class APIError extends Error {
   }
 }
 
+const settingsRevisionHeader = "X-Gameplane-Settings-Revision";
+
+export function settingsRevisionHeaders(revision?: string): Record<string, string> {
+  return revision ? { [settingsRevisionHeader]: revision } : {};
+}
+
 export interface Options {
   method?: string;
   body?: unknown;
+  captureSettingsRevision?: boolean;
   headers?: Record<string, string>;
   signal?: AbortSignal;
   /** Capture the intended cluster when a query or operation is created. */
@@ -170,7 +177,12 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
   // no payload instead of attempting to parse it.
   const text = await sessionBody(res, res.text());
   if (text === "") return undefined as T;
-  return JSON.parse(text) as T;
+  const parsed = JSON.parse(text) as T;
+  const revision = opts.captureSettingsRevision ? res.headers.get(settingsRevisionHeader) : null;
+  if (revision && parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    Object.assign(parsed, { settingsRevision: revision });
+  }
+  return parsed;
 }
 
 // ---------------------------------------------------------------------

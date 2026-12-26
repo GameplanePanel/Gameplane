@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Tabs } from "@heroui/react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
-import { api, APIError } from "@/lib/api";
+import { api, APIError, settingsRevisionHeaders } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { useMediaQuery } from "@/lib/media";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
@@ -240,6 +240,7 @@ export function FieldEditor({
       return api<Section>(path, {
         method: "PUT",
         cluster: target.cluster,
+        headers: settingsRevisionHeaders(baseline.settingsRevision),
         body: { uid: baseline.uid, resourceVersion: baseline.resourceVersion, fields: values },
       });
     },
@@ -280,6 +281,7 @@ export function FieldEditor({
               key={key}
               target={target}
               resourceVersion={data.resourceVersion}
+              settingsRevision={data.settingsRevision}
               controls={tunnel}
               savedProvider={data.fields["tunnel.provider"]}
               enabled={data.fields["tunnel.enabled"] === true}

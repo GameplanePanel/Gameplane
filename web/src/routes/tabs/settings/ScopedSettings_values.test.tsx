@@ -15,8 +15,9 @@ type View = {
   controls: Record<string, Control>;
   securityStatus?: Record<string, unknown>;
 };
-function mount(views: Record<string, View>, duties: string[] = [], absent = false) {
-  const writes: { path: string; method: string; body?: Record<string, unknown>; version: string | null }[] =
+const revisionHeader = "X-Gameplane-Settings-Revision";
+function mount(views: Record<string, View>, duties: string[] = [], absent = false, heartbeatOnly = false) {
+  const writes: { path: string; method: string; body?: Record<string, unknown>; version: string | null; revision: string | null }[] =
     [];
   const previews: { action: string; value?: unknown }[] = [];
   let configured = !absent;
@@ -36,6 +37,8 @@ function mount(views: Record<string, View>, duties: string[] = [], absent = fals
         throw new Error("wrong scope");
       const path = url.pathname;
       const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      const revision = new Headers(init.headers).get(revisionHeader);
+      if (url.search.includes("proof-")) throw new Error("revision in query parameters");
       if (path.endsWith("/access/preview")) {
         expect(body.expectedUid).toBe(target.uid);
         previews.push(...body.requests);
@@ -55,18 +58,23 @@ function mount(views: Record<string, View>, duties: string[] = [], absent = fals
         if (init.method === "GET") return Response.json({
           configured, canRemove: responses.canRemove, canReplace: responses.canReplace,
         });
-        writes.push({ path, method: init.method!, body, version: url.searchParams.get("resourceVersion") });
-        if (url.searchParams.get("resourceVersion") !== version) return new Response(null, { status: 409 });
+        const reviewed = url.searchParams.get("resourceVersion");
+        writes.push({ path, method: init.method!, body, version: reviewed, revision });
+        if (reviewed !== version && !(heartbeatOnly && revision === "proof-" + reviewed)) {
+          return new Response(null, { status: 409 });
+        }
         configured = init.method === "PUT";
         return new Response(null, { status: 204 });
       }
       const section = path.split("/").at(-1)!;
       if (!views[section]) throw new Error("unexpected unfiltered request " + path);
       if (init.method === "PUT") {
-        writes.push({ path, method: "PUT", body, version: null });
+        writes.push({ path, method: "PUT", body, version: null, revision });
         await responses.delayWrite;
       }
-      return Response.json({ uid: target.uid, resourceVersion: version, ...views[section] });
+      return Response.json({ uid: target.uid, resourceVersion: version, ...views[section] }, {
+        headers: { [revisionHeader]: "proof-" + version },
+      });
     }),
   );
   const render = renderWithQuery(
@@ -316,7 +324,21 @@ it("can remove a confirmed broken credential reference without treating it as co
     await client.invalidateQueries({queryKey: resourceKey(target,"tunnel-credential-presence")});
   });
   fireEvent.click(await screen.findByRole("button",{name:"Remove tunnel credentials"}));
-  await waitFor(()=>expect(writes[0]).toMatchObject({method:"DELETE",version:"41"}));
+  await waitFor(()=>expect(writes[0]).toMatchObject({method:"DELETE",version:"41",revision:"proof-41"}));
+});
+
+it("removes the displayed credential with the latest reviewed pair after a refresh", async () => {
+  const { writes, refetch } = mount({
+    networking: {
+      fields: { "tunnel.credentials": null },
+      controls: { "tunnel.credentials": { kind: "credentials", editable: false } },
+    },
+  }, ["tunnelCredentials.remove"]);
+  const remove = await screen.findByRole("button", { name: "Remove tunnel credentials" });
+  await refetch("networking", "44");
+  await userEvent.click(remove);
+  await waitFor(() => expect(writes[0]).toMatchObject({ method: "DELETE", version: "44", revision: "proof-44" }));
+  expect(writes[0].body).toBeUndefined();
 });
 
 it("locks an enabled provider recipient and removes the enable option until setup succeeds", async () => {
@@ -342,6 +364,43 @@ it("locks an enabled provider recipient and removes the enable option until setu
   await waitFor(()=>expect(screen.getByRole("option",{name:"true"})).toBeDisabled());
 });
 
+it("keeps the reviewed networking revision with an unsaved hostname across polls", async () => {
+  const { writes, refetch } = mount({
+    networking: { fields: { hostname: "old.example" }, controls: { hostname: control("string", "Hostname") } },
+  });
+  fireEvent.change(await screen.findByLabelText("Hostname"), { target: { value: "new.example" } });
+  const save = screen.getByRole("button", { name: "Save changes" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await refetch("networking", "42");
+  await refetch("networking", "43");
+  await userEvent.click(save);
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].revision).toBe("proof-41");
+  expect(writes[0].body).toEqual({ uid: target.uid, resourceVersion: "41", fields: { hostname: "new.example" } });
+});
+
+it("submits a credential once with the provider selection's version after a heartbeat", async () => {
+  const { writes, refetch, previews, client } = mount({
+    networking: {
+      fields: { "tunnel.credentials": null },
+      controls: { "tunnel.credentials": { kind: "credentials", editable: false } },
+    },
+  }, ["tunnelCredentials.replace"], false, true);
+  const select = await screen.findByRole("combobox", { name: "Provider" });
+  fireEvent.change(select, { target: { value: "frp" } });
+  const input = screen.getByLabelText("Tunnel credentials", { selector: "input" });
+  fireEvent.change(input, { target: { value: "new-relay-key" } });
+  await refetch("networking", "42");
+  expect(input).toHaveValue("new-relay-key");
+  await userEvent.click(screen.getByRole("button", { name: "Save credential" }));
+  await waitFor(() => expect(input).toHaveValue(""));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ method: "PUT", version: "41", revision: "proof-41" });
+  expect(writes[0].body).toEqual({ provider: "frp", values: { token: "new-relay-key" } });
+  expect(JSON.stringify([previews, client.getQueriesData({})])).not.toContain("new-relay-key");
+});
+
 it("discards a conflicting tunnel replacement without sending it against a refreshed resource version", async () => {
   const { writes, refetch } = mount(
     {
@@ -363,12 +422,14 @@ it("discards a conflicting tunnel replacement without sending it against a refre
   expect(password).toHaveValue("");
   expect(save).toBeDisabled();
   expect(writes.map((w) => w.version)).toEqual(["41"]);
+  expect(writes[0].revision).toBe("proof-41");
   fireEvent.change(select, { target: { value: "playit" } });
   fireEvent.change(password, { target: { value: "reviewed-again" } });
   await userEvent.click(save);
   await waitFor(() =>
     expect(writes[1]).toMatchObject({
       version: "42",
+        revision: "proof-42",
       body: { provider: "playit", values: { secretKey: "reviewed-again" } },
     }),
   );

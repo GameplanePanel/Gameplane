@@ -745,6 +745,8 @@ export interface SecuritySettingsResponse {
 }
 
 export interface GameServer {
+  /** Transport only. Send alongside the reviewed resourceVersion as a header. */
+  settingsRevision?: string;
   metadata: ObjectMeta & { resourceVersion?: string };
   spec: {
     templateRef: { name: string };

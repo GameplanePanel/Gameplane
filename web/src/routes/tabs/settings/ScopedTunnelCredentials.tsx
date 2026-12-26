@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@heroui/react";
 import { defineMessages } from "react-intl";
-import { api, APIError } from "@/lib/api";
+import { api, APIError, settingsRevisionHeaders } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
 import { httpAction, useServerActionDecisions } from "@/lib/useServerActionDecisions";
@@ -30,6 +30,7 @@ const requests = {
 export function ScopedTunnelCredentials({
   target,
   resourceVersion,
+  settingsRevision,
   controls,
   savedProvider,
   enabled,
@@ -37,6 +38,7 @@ export function ScopedTunnelCredentials({
 }: {
   target: ResourceTarget;
   resourceVersion: string;
+  settingsRevision?: string;
   controls: TunnelControls;
   savedProvider?: unknown;
   enabled?: boolean;
@@ -47,19 +49,19 @@ export function ScopedTunnelCredentials({
   const allowed = useServerActionDecisions(target, requests);
   const [provider, setProvider] = useState<keyof typeof keys | "">("");
   const [secret, setSecret] = useState("");
-  const [editVersion, setEditVersion] = useState("");
+  const [editVersion, setEditVersion] = useState<{ resourceVersion: string; settingsRevision?: string }>();
   const {path, status, queryKey, saving} = controls;
   // A credentials-only delegate can know the provider without being allowed
   // to read that separate setting. A visible provider must match exactly.
   const providers = Object.keys(keys).filter(id => savedProvider === undefined || savedProvider === id);
   const replace = status?.canReplace === true && allowed("replace") && providers.length > 0;
   const remove = !enabled && status?.canRemove === true && allowed("remove");
-  const ready = !!provider && providers.includes(provider) && !!secret.trim() && !!editVersion;
+  const ready = !!provider && providers.includes(provider) && !!secret.trim() && !!editVersion?.resourceVersion;
   if ((provider || secret) && (!status?.canReplace || (!allowed.checking && !replace) ||
     (provider && !providers.includes(provider)))) {
     setSecret("");
     setProvider("");
-    setEditVersion("");
+    setEditVersion(undefined);
   }
   const refresh = () => Promise.all([
     client.invalidateQueries({queryKey}),
@@ -69,13 +71,15 @@ export function ScopedTunnelCredentials({
   const save = useMutation({
     mutationKey: queryKey,
     mutationFn: (mode: "replace" | "remove") => {
-      if (locked || !resourceVersion || (mode === "replace" ? !replace || !ready : !remove))
+      const selected = mode === "replace" ? editVersion : { resourceVersion, settingsRevision };
+      if (locked || !resourceVersion || !selected?.resourceVersion || (mode === "replace" ? !replace || !ready : !remove))
         throw new Error("Tunnel credential change unavailable");
       return api<void>(
-        path + "&resourceVersion=" + encodeURIComponent(mode === "replace" ? editVersion : resourceVersion),
+        path + "&resourceVersion=" + encodeURIComponent(selected.resourceVersion),
         {
           method: mode === "replace" ? "PUT" : "DELETE",
           cluster: target.cluster,
+          headers: settingsRevisionHeaders(selected.settingsRevision),
           body:
             mode === "replace" && provider ? { provider, values: { [keys[provider]]: secret } } : undefined,
         },
@@ -84,14 +88,14 @@ export function ScopedTunnelCredentials({
     onSuccess: () => {
       setSecret("");
       setProvider("");
-      setEditVersion("");
+      setEditVersion(undefined);
       return refresh();
     },
     onError: (err) => {
       if (err instanceof APIError && [403,404,409].includes(err.status)) {
         setSecret("");
         setProvider("");
-        setEditVersion("");
+        setEditVersion(undefined);
         return refresh();
       }
     },
@@ -126,7 +130,7 @@ export function ScopedTunnelCredentials({
               value={provider}
               onChange={(e) => {
                 save.reset();
-                setEditVersion(resourceVersion);
+                setEditVersion({ resourceVersion, settingsRevision });
                 setProvider(e.target.value as keyof typeof keys);
                 setSecret("");
               }}
