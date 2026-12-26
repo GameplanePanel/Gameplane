@@ -73,8 +73,8 @@ After the stack merges: T113 to T116.
 
 ### Design
 
-- [ ] T023 Design the Admin Settings, Add-ons section in `design.fig` through OpenPencil (rows for the seven add-ons: installed or not, version, "behind", the install command with a copy button; desktop, mobile, light and dark), following the `pen-canvas-layout` and `pen-componentize` skills, then run `hack/design/fig-export.ts` and commit `assets/design-export/` in the same commit. If OpenPencil cannot run in the session, write the local prompt with the `local-prompt` skill and wait.
-- [ ] T024 Ask the maintainer's approval of the Add-ons design on a card with the exported screenshots, then open PR 1 with labels `type: feature`, `area: chart`, `area: api`, `area: operator`.
+- [x] T023 Design the Admin Settings, Add-ons section in `design.fig` through OpenPencil (rows for the seven add-ons: installed or not, version, "behind", the install command with a copy button; desktop, mobile, light and dark), following the `pen-canvas-layout` and `pen-componentize` skills, then run `hack/design/fig-export.ts` and commit `assets/design-export/` in the same commit. If OpenPencil cannot run in the session, write the local prompt with the `local-prompt` skill and wait. *(Done in PR 7, not PR 1: the design file cannot be merged between branches.)*
+- [x] T024 Ask the maintainer's approval of the Add-ons design on a card with the exported screenshots, then open PR 1 with labels `type: feature`, `area: chart`, `area: api`, `area: operator`. *(Approved on a card on 2026-12-26; the export is in PR 7.)*
 
 **Checkpoint**: PR 1 is green and changes no behaviour.
 
@@ -182,12 +182,12 @@ After the stack merges: T113 to T116.
 
 ## Phase 8: Dashboard (PR 7)
 
-- [ ] T092 [US3] `web/src/routes/` Admin Settings: the Add-ons section built from the approved export of T023, data from `GET /api/v1/admin/addons` through TanStack Query, refreshed every 30 seconds while open. Strings in `i18n/` packs with `make check-i18n` clean. Includes the client method in `web/src/lib/api.ts` and the types in `web/src/types.ts` (moved here from T017).
-- [ ] T093 [US3] Replace every dashboard and API text that names an old setting (search `web/src/components`, `web/src/routes`, `api/internal/handlers`, `i18n/`) with the add-on's name and a link to the Add-ons section.
-- [ ] T094 [P] [US3] `web/src/routes/*.test.tsx` for the section: absent, installed, behind, unreadable, copy command, non-admin sees nothing. Demo data in `web/src/demo/`.
-- [ ] T095 [US4] The "behind" state shows the add-on's upgrade command (FR-026).
-- [ ] T096 Browser smoke test of the section on a kind cluster with one add-on installed and one behind (Chrome, at `sonnet`), screenshots to the project file `notes/058/smoke/`.
-- [ ] T097 Open PR 7 on the stack, labels `type: feature`, `area: web`.
+- [x] T092 [US3] `web/src/routes/` Admin Settings: the Add-ons section built from the approved export of T023, data from `GET /api/v1/admin/addons` through TanStack Query, refreshed every 30 seconds while open. Strings in `i18n/` packs with `make check-i18n` clean. Includes the client method in `web/src/lib/api.ts` and the types in `web/src/types.ts` (moved here from T017).
+- [x] T093 [US3] Replace every dashboard and API text that names an old setting (search `web/src/components`, `web/src/routes`, `api/internal/handlers`, `i18n/`) with the add-on's name and a link to the Add-ons section.
+- [x] T094 [P] [US3] `web/src/routes/*.test.tsx` for the section: absent, installed, behind, unreadable, copy command, non-admin sees nothing. Demo data in `web/src/demo/`.
+- [x] T095 [US4] The "behind" state shows the add-on's upgrade command (FR-026).
+- [x] T096 Browser smoke test of the section on a kind cluster with one add-on installed and one behind (Chrome, at `sonnet`), screenshots to the project file `notes/058/smoke/`. *(The real API on a kind cluster with the MCP server add-on at the panel's version and the SFTP add-on one patch behind; Playwright instead of Chrome.)*
+- [x] T097 Open PR 7 on the stack, labels `type: feature`, `area: web`.
 
 ## Phase 9: Docs, guides and the other repositories (PR 8)
 

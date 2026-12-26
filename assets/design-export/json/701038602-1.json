@@ -3,7 +3,7 @@
   "name": "States/Backup Detail Drawer — Delete confirmation",
   "type": "FRAME",
   "x": 10415,
-  "y": 145485,
+  "y": 147498,
   "width": 640,
   "height": 360,
   "fills": [{"type": "SOLID", "color": "#121114"}],

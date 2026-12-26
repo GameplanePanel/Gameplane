@@ -4727,6 +4727,130 @@
     "defaultMessage": "·",
     "description": "Visual separator between two items"
   },
+  "web.components.addons.about.audit_syslog_bridge": {
+    "defaultMessage": "Forwards audit events to a syslog or SIEM collector.",
+    "description": "Add-ons: what the syslog bridge add-on does (SIEM is a technical term)"
+  },
+  "web.components.addons.about.dns": {
+    "defaultMessage": "Publishes server addresses as DNS records, through a provider or a hosted zone.",
+    "description": "Add-ons: what the DNS add-on does"
+  },
+  "web.components.addons.about.mcp_server": {
+    "defaultMessage": "Lets an AI assistant read the cluster state. It cannot change anything.",
+    "description": "Add-ons: what the MCP server add-on does"
+  },
+  "web.components.addons.about.monitoring": {
+    "defaultMessage": "Prometheus monitors, alert rules and Grafana dashboards.",
+    "description": "Add-ons: what the monitoring add-on holds (Prometheus and Grafana are products)"
+  },
+  "web.components.addons.about.node_diagnostics": {
+    "defaultMessage": "Network captures taken on the node, in a separate namespace.",
+    "description": "Add-ons: what the node diagnostics add-on does"
+  },
+  "web.components.addons.about.sftp": {
+    "defaultMessage": "Lets people open their server files with an SFTP client.",
+    "description": "Add-ons: what the SFTP add-on does"
+  },
+  "web.components.addons.about.telemetry_receiver": {
+    "defaultMessage": "Collects the usage reports of your own panels.",
+    "description": "Add-ons: what the telemetry receiver add-on does"
+  },
+  "web.components.addons.addon_list.ahead_text": {
+    "defaultMessage": "This add-on is newer than the panel ({version}). Upgrade the panel to the same version.",
+    "description": "Add-ons: line under an add-on that is newer than the panel; version is the panel's version"
+  },
+  "web.components.addons.addon_list.behind_text": {
+    "defaultMessage": "This add-on is older than the panel ({version}). Upgrade it with this command. Your settings are kept.",
+    "description": "Add-ons: line above the upgrade command of an add-on that is behind; version is the panel's version"
+  },
+  "web.components.addons.addon_list.copied": {
+    "defaultMessage": "Copied",
+    "description": "Add-ons: the copy button's text for a moment after the command was copied; keep it short"
+  },
+  "web.components.addons.addon_list.copy": {
+    "defaultMessage": "Copy",
+    "description": "Add-ons: button beside a command that copies it; keep it short"
+  },
+  "web.components.addons.addon_list.copy_command": {
+    "defaultMessage": "Copy command",
+    "description": "Add-ons on small screens: button under a command that copies it"
+  },
+  "web.components.addons.addon_list.copy_failed": {
+    "defaultMessage": "Could not copy. Select the command and copy it by hand.",
+    "description": "Add-ons: shown under a command when the browser refuses access to the clipboard"
+  },
+  "web.components.addons.addon_list.copy_for": {
+    "defaultMessage": "Copy the command for {name}",
+    "description": "Add-ons: screen-reader name of a copy button; name is the add-on, such as DNS"
+  },
+  "web.components.addons.addon_list.description": {
+    "defaultMessage": "Optional parts of Gameplane. Each one is a Helm chart of its own that you install next to the panel, in the same namespace.",
+    "description": "Admin settings: text under the Add-ons title (Helm chart and namespace are technical terms)"
+  },
+  "web.components.addons.addon_list.footer": {
+    "defaultMessage": "Run the commands with Helm on a machine that can reach the cluster. This list updates by itself, up to two minutes after a change.",
+    "description": "Add-ons: note under the list saying where to run the shown commands and when the list changes"
+  },
+  "web.components.addons.addon_list.installed": {
+    "defaultMessage": "Installed",
+    "description": "Add-on badge: installed, at the version of the panel"
+  },
+  "web.components.addons.addon_list.load_failed": {
+    "defaultMessage": "Could not load the add-ons.",
+    "description": "Add-ons: error shown with a retry button when the list cannot be loaded"
+  },
+  "web.components.addons.addon_list.needs_upgrade": {
+    "defaultMessage": "Needs upgrade",
+    "description": "Add-on badge: installed, but older than the panel"
+  },
+  "web.components.addons.addon_list.newer_than_panel": {
+    "defaultMessage": "Newer than panel",
+    "description": "Add-on badge: installed, but newer than the panel"
+  },
+  "web.components.addons.addon_list.not_installed": {
+    "defaultMessage": "Not installed",
+    "description": "Add-on badge: not installed on this cluster"
+  },
+  "web.components.addons.addon_list.title": {
+    "defaultMessage": "Add-ons",
+    "description": "Admin settings: title of the card that lists the optional parts of Gameplane; keep it short"
+  },
+  "web.components.addons.addon_list.unreadable": {
+    "defaultMessage": "Unreadable",
+    "description": "Add-on badge: installed, but the panel cannot read its version"
+  },
+  "web.components.addons.addon_list.unreadable_text": {
+    "defaultMessage": "The panel cannot read what this add-on reports about itself. Upgrade the panel and the add-on to the same version.",
+    "description": "Add-ons: line under an add-on whose record the panel cannot read"
+  },
+  "web.components.addons.name.audit_syslog_bridge": {
+    "defaultMessage": "Syslog bridge",
+    "description": "Add-ons: name of the add-on that forwards audit events to syslog"
+  },
+  "web.components.addons.name.dns": {
+    "defaultMessage": "DNS",
+    "description": "Add-ons: name of the DNS add-on"
+  },
+  "web.components.addons.name.mcp_server": {
+    "defaultMessage": "MCP server",
+    "description": "Add-ons: name of the MCP server add-on (MCP is a protocol name)"
+  },
+  "web.components.addons.name.monitoring": {
+    "defaultMessage": "Monitoring",
+    "description": "Add-ons: name of the monitoring add-on"
+  },
+  "web.components.addons.name.node_diagnostics": {
+    "defaultMessage": "Node diagnostics",
+    "description": "Add-ons: name of the node diagnostics add-on"
+  },
+  "web.components.addons.name.sftp": {
+    "defaultMessage": "SFTP",
+    "description": "Add-ons: name of the SFTP add-on; a protocol name, keep it as is"
+  },
+  "web.components.addons.name.telemetry_receiver": {
+    "defaultMessage": "Telemetry receiver",
+    "description": "Add-ons: name of the self-hosted telemetry receiver add-on"
+  },
   "web.components.app_layout.access_reset_notice": {
     "defaultMessage": "Your access changed during the upgrade. Contact a panel administrator if you need access restored.",
     "description": "Generic upgrade notice for an affected account without identifying other people or hidden resources"
@@ -6760,8 +6884,8 @@
     "description": "Admin settings: text under the DNS zones title (SRV and Secret are technical terms)"
   },
   "web.components.dns.zone_list.disabled_text": {
-    "defaultMessage": "The DNS layer is off for this cluster, so hostnames stay ExternalDNS hints only. An operator turns it on in the Helm chart with dns.enabled=true.",
-    "description": "DNS zones: explanation shown when the cluster runs no DNS layer (ExternalDNS, Helm and dns.enabled=true are technical terms, keep them as is)"
+    "defaultMessage": "The DNS add-on is not installed on this cluster, so hostnames stay ExternalDNS hints only. Its install command is under Add-ons in these settings.",
+    "description": "DNS zones: explanation shown when the DNS add-on is not installed (ExternalDNS is a product name; Add-ons is the settings section of that name)"
   },
   "web.components.dns.zone_list.disabled_title": {
     "defaultMessage": "DNS publishing is not enabled",
@@ -6806,6 +6930,10 @@
   "web.components.dns.zone_list.never": {
     "defaultMessage": "Never",
     "description": "DNS zones table: last sync value of a zone that never synced"
+  },
+  "web.components.dns.zone_list.open_addons": {
+    "defaultMessage": "Open Add-ons",
+    "description": "DNS zones: button that opens the Add-ons section of the admin settings; keep it short"
   },
   "web.components.dns.zone_list.pause_changes": {
     "defaultMessage": "Pause changes",
@@ -9866,6 +9994,10 @@
   "web.components.ui.settings_nav.account": {
     "defaultMessage": "Account",
     "description": "Settings nav: heading of the group of per-user settings (Theme, MCP tokens, SFTP); shown in uppercase"
+  },
+  "web.components.ui.settings_nav.addons": {
+    "defaultMessage": "Add-ons",
+    "description": "Settings nav: label of the Add-ons settings section (administrators), the optional parts of Gameplane"
   },
   "web.components.ui.settings_nav.authentication": {
     "defaultMessage": "Authentication",
@@ -13452,8 +13584,8 @@
     "description": "SFTP page: shown when the user has no SSH keys"
   },
   "web.routes.profile_sftp.not_enabled": {
-    "defaultMessage": "SFTP is not enabled on this cluster. An administrator can turn it on with the sftp.enabled Helm value. Your SSH keys and password are still managed here.",
-    "description": "SFTP page: shown when the cluster has no SFTP endpoint; sftp.enabled is a Helm value name, keep it as is"
+    "defaultMessage": "SFTP is not enabled on this cluster. An administrator can install the SFTP add-on, listed under Add-ons in the settings. Your SSH keys and password are still managed here.",
+    "description": "SFTP page: shown when the cluster has no SFTP endpoint; Add-ons is the admin settings section of that name"
   },
   "web.routes.profile_sftp.password_help": {
     "defaultMessage": "Shown once when generated and stored only as a hash. It never expires. Regenerating or revoking it stops the old password at once.",

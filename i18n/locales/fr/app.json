@@ -10164,8 +10164,8 @@
     "description": "SFTP page: shown when the user has no SSH keys"
   },
   "web.routes.profile_sftp.not_enabled": {
-    "defaultMessage": "SFTP est désactivé sur ce cluster. Un administrateur peut l’activer avec la valeur Helm sftp.enabled. Vous pouvez toujours gérer ici vos clés SSH et votre mot de passe.",
-    "description": "SFTP page: shown when the cluster has no SFTP endpoint; sftp.enabled is a Helm value name, keep it as is"
+    "defaultMessage": "SFTP n’est pas activé sur ce cluster. Un administrateur peut installer le module complémentaire SFTP, indiqué sous Modules complémentaires dans les paramètres. Vous pouvez toujours gérer ici vos clés SSH et votre mot de passe.",
+    "description": "SFTP page: shown when the cluster has no SFTP endpoint; Add-ons is the admin settings section of that name"
   },
   "web.routes.profile_sftp.password_help": {
     "defaultMessage": "Le mot de passe est affiché une seule fois à sa création. Seule son empreinte est conservée. Il n’expire jamais. Le régénérer ou le révoquer invalide immédiatement l’ancien mot de passe.",
@@ -17029,8 +17029,8 @@
     "description": "Admin settings: text under the DNS zones title (SRV and Secret are technical terms)"
   },
   "web.components.dns.zone_list.disabled_text": {
-    "defaultMessage": "La couche DNS est désactivée pour ce cluster : les noms d’hôte restent de simples indications pour ExternalDNS. Un opérateur l’active dans le chart Helm avec dns.enabled=true.",
-    "description": "DNS zones: explanation shown when the cluster runs no DNS layer (ExternalDNS, Helm and dns.enabled=true are technical terms, keep them as is)"
+    "defaultMessage": "Le module complémentaire DNS n’est pas installé sur ce cluster : les noms d’hôte restent de simples indications pour ExternalDNS. Sa commande d’installation se trouve dans ces paramètres, sous Modules complémentaires.",
+    "description": "DNS zones: explanation shown when the DNS add-on is not installed (ExternalDNS is a product name; Add-ons is the settings section of that name)"
   },
   "web.components.dns.zone_list.disabled_title": {
     "defaultMessage": "La publication DNS n’est pas activée",
@@ -17787,5 +17787,137 @@
   "web.access.template_role_examples": {
     "defaultMessage": "Sur les serveurs correspondants, ce rôle accorde les permissions suivantes : {actions}.",
     "description": "Examples of conditional permissions in a role supplied by approved game templates"
+  },
+  "web.components.addons.addon_list.title": {
+    "defaultMessage": "Modules complémentaires",
+    "description": "Admin settings: title of the card that lists the optional parts of Gameplane; keep it short"
+  },
+  "web.components.addons.addon_list.description": {
+    "defaultMessage": "Parties facultatives de Gameplane. Chacune est un chart Helm distinct que vous installez à côté du panneau, dans le même espace de noms.",
+    "description": "Admin settings: text under the Add-ons title (Helm chart and namespace are technical terms)"
+  },
+  "web.components.addons.addon_list.footer": {
+    "defaultMessage": "Exécutez les commandes avec Helm sur une machine qui a accès au cluster. Cette liste se met à jour d’elle-même, au plus tard deux minutes après un changement.",
+    "description": "Add-ons: note under the list saying where to run the shown commands and when the list changes"
+  },
+  "web.components.addons.addon_list.load_failed": {
+    "defaultMessage": "Impossible de charger les modules complémentaires.",
+    "description": "Add-ons: error shown with a retry button when the list cannot be loaded"
+  },
+  "web.components.addons.addon_list.installed": {
+    "defaultMessage": "Installé",
+    "description": "Add-on badge: installed, at the version of the panel"
+  },
+  "web.components.addons.addon_list.not_installed": {
+    "defaultMessage": "Non installé",
+    "description": "Add-on badge: not installed on this cluster"
+  },
+  "web.components.addons.addon_list.needs_upgrade": {
+    "defaultMessage": "À mettre à jour",
+    "description": "Add-on badge: installed, but older than the panel"
+  },
+  "web.components.addons.addon_list.newer_than_panel": {
+    "defaultMessage": "Plus récent que le panneau",
+    "description": "Add-on badge: installed, but newer than the panel"
+  },
+  "web.components.addons.addon_list.unreadable": {
+    "defaultMessage": "Illisible",
+    "description": "Add-on badge: installed, but the panel cannot read its version"
+  },
+  "web.components.addons.addon_list.behind_text": {
+    "defaultMessage": "Ce module complémentaire est plus ancien que le panneau ({version}). Mettez-le à jour avec cette commande. Vos réglages sont conservés.",
+    "description": "Add-ons: line above the upgrade command of an add-on that is behind; version is the panel's version"
+  },
+  "web.components.addons.addon_list.ahead_text": {
+    "defaultMessage": "Ce module complémentaire est plus récent que le panneau ({version}). Mettez le panneau à la même version.",
+    "description": "Add-ons: line under an add-on that is newer than the panel; version is the panel's version"
+  },
+  "web.components.addons.addon_list.unreadable_text": {
+    "defaultMessage": "Le panneau ne peut pas lire les informations de ce module complémentaire. Mettez le panneau et le module à la même version.",
+    "description": "Add-ons: line under an add-on whose record the panel cannot read"
+  },
+  "web.components.addons.addon_list.copy": {
+    "defaultMessage": "Copier",
+    "description": "Add-ons: button beside a command that copies it; keep it short"
+  },
+  "web.components.addons.addon_list.copied": {
+    "defaultMessage": "Copié",
+    "description": "Add-ons: the copy button's text for a moment after the command was copied; keep it short"
+  },
+  "web.components.addons.addon_list.copy_command": {
+    "defaultMessage": "Copier la commande",
+    "description": "Add-ons on small screens: button under a command that copies it"
+  },
+  "web.components.addons.addon_list.copy_for": {
+    "defaultMessage": "Copier la commande de {name}",
+    "description": "Add-ons: screen-reader name of a copy button; name is the add-on, such as DNS"
+  },
+  "web.components.addons.addon_list.copy_failed": {
+    "defaultMessage": "Copie impossible. Sélectionnez la commande et copiez-la à la main.",
+    "description": "Add-ons: shown under a command when the browser refuses access to the clipboard"
+  },
+  "web.components.addons.name.dns": {
+    "defaultMessage": "DNS",
+    "description": "Add-ons: name of the DNS add-on"
+  },
+  "web.components.addons.name.sftp": {
+    "defaultMessage": "SFTP",
+    "description": "Add-ons: name of the SFTP add-on; a protocol name, keep it as is"
+  },
+  "web.components.addons.name.mcp_server": {
+    "defaultMessage": "Serveur MCP",
+    "description": "Add-ons: name of the MCP server add-on (MCP is a protocol name)"
+  },
+  "web.components.addons.name.audit_syslog_bridge": {
+    "defaultMessage": "Passerelle syslog",
+    "description": "Add-ons: name of the add-on that forwards audit events to syslog"
+  },
+  "web.components.addons.name.telemetry_receiver": {
+    "defaultMessage": "Récepteur de télémétrie",
+    "description": "Add-ons: name of the self-hosted telemetry receiver add-on"
+  },
+  "web.components.addons.name.monitoring": {
+    "defaultMessage": "Supervision",
+    "description": "Add-ons: name of the monitoring add-on"
+  },
+  "web.components.addons.name.node_diagnostics": {
+    "defaultMessage": "Diagnostic des nœuds",
+    "description": "Add-ons: name of the node diagnostics add-on"
+  },
+  "web.components.addons.about.dns": {
+    "defaultMessage": "Publie les adresses des serveurs sous forme d’enregistrements DNS, via un fournisseur ou une zone hébergée.",
+    "description": "Add-ons: what the DNS add-on does"
+  },
+  "web.components.addons.about.sftp": {
+    "defaultMessage": "Permet d’ouvrir les fichiers de ses serveurs avec un client SFTP.",
+    "description": "Add-ons: what the SFTP add-on does"
+  },
+  "web.components.addons.about.mcp_server": {
+    "defaultMessage": "Permet à un assistant IA de lire l’état du cluster. Il ne peut rien modifier.",
+    "description": "Add-ons: what the MCP server add-on does"
+  },
+  "web.components.addons.about.audit_syslog_bridge": {
+    "defaultMessage": "Transmet les événements d’audit à un collecteur syslog ou SIEM.",
+    "description": "Add-ons: what the syslog bridge add-on does (SIEM is a technical term)"
+  },
+  "web.components.addons.about.telemetry_receiver": {
+    "defaultMessage": "Reçoit les rapports d’utilisation de vos propres panneaux.",
+    "description": "Add-ons: what the telemetry receiver add-on does"
+  },
+  "web.components.addons.about.monitoring": {
+    "defaultMessage": "Moniteurs Prometheus, règles d’alerte et tableaux de bord Grafana.",
+    "description": "Add-ons: what the monitoring add-on holds (Prometheus and Grafana are products)"
+  },
+  "web.components.addons.about.node_diagnostics": {
+    "defaultMessage": "Captures réseau effectuées sur le nœud, dans un espace de noms distinct.",
+    "description": "Add-ons: what the node diagnostics add-on does"
+  },
+  "web.components.ui.settings_nav.addons": {
+    "defaultMessage": "Modules complémentaires",
+    "description": "Settings nav: label of the Add-ons settings section (administrators), the optional parts of Gameplane"
+  },
+  "web.components.dns.zone_list.open_addons": {
+    "defaultMessage": "Ouvrir les modules complémentaires",
+    "description": "DNS zones: button that opens the Add-ons section of the admin settings; keep it short"
   }
 }

@@ -99,6 +99,7 @@ import {
   type SinkKind,
   type TelemetryCfg,
 } from "@/lib/config";
+import { AddonList } from "@/components/addons/AddonList";
 import { ModuleSourcesPanel } from "@/components/modules/ModuleSourcesPanel";
 import { defineMessages, type IntlShape } from "react-intl";
 import { useFormat, useOptionalIntl, type FormatApi } from "@/lib/i18n/format";
@@ -107,11 +108,11 @@ import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 
 type Section =
   | "general" | "auth" | "backups" | "modules" | "modRegistries" | "dnsZones" | "notifications"
-  | "telemetry" | "updates" | "about";
+  | "telemetry" | "addons" | "updates" | "about";
 
 const SECTIONS: readonly Section[] = [
   "general", "auth", "backups", "modules", "modRegistries", "dnsZones", "notifications",
-  "telemetry", "updates", "about",
+  "telemetry", "addons", "updates", "about",
 ];
 
 // initialSection honours /admin?section=<key> (the theme page's settings nav
@@ -228,9 +229,10 @@ function AuthorizedSettings({ me }: { me: User }) {
           {section === "backups" && hasWorkloadView(me, ["destinations:read"], DESTINATION_NAMESPACE) && <LegacyBackupSettings me={me} />}
           {section === "modules" && navigation.showModuleSources && <ModuleSourcesPanel />}
           {data && section === "modRegistries" && <ModRegistriesSection initial={data.modRegistries} />}
-          {section === "dnsZones" && navigation.showDnsZones && <ZoneList />}
+          {section === "dnsZones" && navigation.showDnsZones && <ZoneList onOpenAddons={() => selectSection("addons")} />}
           {data && section === "notifications" && <NotificationsSection initial={data.notifications} />}
           {data && section === "telemetry" && <TelemetrySection initial={data.telemetry} me={me} />}
+          {section === "addons" && navigation.showAddons && <AddonList />}
           {section === "updates"                   && <UpdatesSection />}
           {section === "about"                     && <AboutSection />}
         </div>

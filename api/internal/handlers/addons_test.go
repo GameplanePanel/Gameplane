@@ -50,7 +50,8 @@ func TestAddons_ListsEveryAddon(t *testing.T) {
 	want := []addonEntry{
 		{Name: "dns", Chart: "gameplane-dns", InstallCommand: "helm install gameplane-dns oci://ghcr.io/gameplanepanel/charts/gameplane-dns --version 0.7.0 -n gameplane-system"},
 		{Name: "sftp", Chart: "gameplane-sftp", Installed: true, Version: "0.7.0", State: "ok"},
-		{Name: "mcp-server", Chart: "gameplane-mcp-server", Installed: true, Version: "0.6.9", State: "behind"},
+		{Name: "mcp-server", Chart: "gameplane-mcp-server", Installed: true, Version: "0.6.9", State: "behind",
+			UpgradeCommand: "helm upgrade gameplane-mcp-server oci://ghcr.io/gameplanepanel/charts/gameplane-mcp-server --version 0.7.0 -n gameplane-system --reuse-values"},
 		{Name: "audit-syslog-bridge", Chart: "gameplane-audit-syslog-bridge", Installed: true, Version: "0.8.0", State: "ahead"},
 		{Name: "telemetry-receiver", Chart: "gameplane-telemetry-receiver", Installed: true, State: "unreadable"},
 		{Name: "monitoring", Chart: "gameplane-monitoring", InstallCommand: "helm install gameplane-monitoring oci://ghcr.io/gameplanepanel/charts/gameplane-monitoring --version 0.7.0 -n gameplane-system"},
@@ -96,6 +97,24 @@ func TestAddonInstallCommand(t *testing.T) {
 	for _, c := range cases {
 		if got := addonInstallCommand(addon.SFTP, c.version, c.namespace); got != c.want {
 			t.Errorf("addonInstallCommand(%q, %q) = %q, want %q", c.version, c.namespace, got, c.want)
+		}
+	}
+}
+
+func TestAddons_ReportsThePanelVersion(t *testing.T) {
+	for version, want := range map[string]string{"0.7.0": "0.7.0", "v0.7.0": "0.7.0", "dev": "dev"} {
+		r := chi.NewRouter()
+		MountAddons(r, fixedAddons{}, version, "gameplane-system")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/addons", nil))
+		var body struct {
+			PanelVersion string `json:"panelVersion"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode %s: %v", rec.Body.String(), err)
+		}
+		if body.PanelVersion != want {
+			t.Errorf("panelVersion for %q = %q, want %q", version, body.PanelVersion, want)
 		}
 	}
 }

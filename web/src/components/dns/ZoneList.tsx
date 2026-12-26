@@ -41,7 +41,10 @@ import { useZoneActions } from "./useZoneActions";
 
 const COLUMN_CLASS = "px-3 py-2 text-xs font-normal text-muted";
 
-export function ZoneList() {
+export function ZoneList({ onOpenAddons }: {
+  /** Opens the Add-ons section, offered when the DNS add-on is not installed. */
+  onOpenAddons?: () => void;
+}) {
   const meQuery = useMe();
   const isAdmin = !identityDenied(meQuery.error) && can(meQuery.data, "*");
   const clusterQuery = useDnsClusters();
@@ -50,14 +53,15 @@ export function ZoneList() {
   // available destination changes. Normal status refreshes preserve the form.
   const key = JSON.stringify([meQuery.data?.id, isAdmin, zoneQuery.enabledClusters.map(c => c.name).sort()]);
   return <ZoneListContent key={key} isAdmin={isAdmin} identityPending={meQuery.isPending}
-    clusterQuery={clusterQuery} zoneQuery={zoneQuery} />;
+    clusterQuery={clusterQuery} zoneQuery={zoneQuery} onOpenAddons={onOpenAddons} />;
 }
 
-function ZoneListContent({isAdmin, identityPending, clusterQuery, zoneQuery}: {
+function ZoneListContent({isAdmin, identityPending, clusterQuery, zoneQuery, onOpenAddons}: {
   isAdmin: boolean;
   identityPending: boolean;
   clusterQuery: ReturnType<typeof useDnsClusters>;
   zoneQuery: ReturnType<typeof useDnsZones>;
+  onOpenAddons?: () => void;
 }) {
   const intl = useOptionalIntl();
   const navigate = useNavigate();
@@ -203,7 +207,16 @@ function ZoneListContent({isAdmin, identityPending, clusterQuery, zoneQuery}: {
   } else if (clusterQuery.error && clusterQuery.clusters.length === 0) {
     body = <ErrorCard message={dnsErrorText(intl, clusterQuery.error)} onRetry={clusterQuery.refetch} />;
   } else if (disabled) {
-    body = centered(<Server className="h-6 w-6" />, intl.formatMessage(M.disabledTitle), intl.formatMessage(M.disabledText));
+    body = centered(
+      <Server className="h-6 w-6" />,
+      intl.formatMessage(M.disabledTitle),
+      intl.formatMessage(M.disabledText),
+      onOpenAddons && (
+        <Button variant="primary" size="sm" className="text-xs" onPress={onOpenAddons}>
+          {intl.formatMessage(M.openAddons)}
+        </Button>
+      ),
+    );
   } else if (zones.length === 0 && zoneQuery.failures.length === 0) {
     body = centered(
       <Server className="h-6 w-6" />,
