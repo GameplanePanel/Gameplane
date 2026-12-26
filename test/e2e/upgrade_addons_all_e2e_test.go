@@ -26,9 +26,27 @@ type addonCase struct {
 	args        []string
 	oldSettings []string
 	workload    bool // runs at least one Deployment
+	inMain      bool // rendered by the main chart, as before the split
 }
 
 func (a addonCase) release() string { return "gameplane-" + a.name }
+
+// owner is the Helm release that the objects of the feature belong to.
+func (a addonCase) owner() string {
+	if a.inMain {
+		return "gameplane"
+	}
+	return a.release()
+}
+
+// inMainChart is these features while the main release still renders them.
+func inMainChart(addons []addonCase) []addonCase {
+	moved := slices.Clone(addons)
+	for i := range moved {
+		moved[i].inMain = true
+	}
+	return moved
+}
 
 // allAddons lists the seven add-ons. receiverValues is a values file with what
 // the e2e install gave the telemetry receiver.
@@ -141,7 +159,8 @@ func addonRecords(t *testing.T) []string {
 }
 
 // requireAddons checks that exactly these add-ons are installed, each with its
-// presence record and with every Deployment it owns available.
+// presence record, with its Deployments owned by the release that should own
+// them, and with every Deployment of the namespace available.
 func requireAddons(t *testing.T, when string, want []addonCase) {
 	t.Helper()
 	var names []string
@@ -157,17 +176,18 @@ func requireAddons(t *testing.T, when string, want []addonCase) {
 		if err != nil {
 			return false, err.Error()
 		}
-		available := map[string]int{}
+		type workload struct{ addon, owner string }
+		available := map[workload]int{}
 		for _, d := range deployments.Items {
 			owner := d.Annotations["meta.helm.sh/release-name"]
 			if d.Status.AvailableReplicas < 1 {
 				return false, fmt.Sprintf("Deployment %s of %s has no available Pod %s", d.Name, owner, when)
 			}
-			available[owner]++
+			available[workload{d.Labels["app.kubernetes.io/instance"], owner}]++
 		}
 		for _, a := range want {
-			if a.workload && available[a.release()] == 0 {
-				return false, fmt.Sprintf("%s runs no Deployment %s", a.release(), when)
+			if a.workload && available[workload{a.release(), a.owner()}] == 0 {
+				return false, fmt.Sprintf("%s runs no Deployment owned by the release %s %s", a.release(), a.owner(), when)
 			}
 		}
 		return true, ""
@@ -234,7 +254,7 @@ func TestAddon_UpgradeSplit_Everything(t *testing.T) {
 	if out, err := p.helm("upgrade", p.release, legacy, "--reuse-values", "--wait", "--timeout", "8m"); err != nil {
 		t.Fatalf("give the main release the objects of all features: %v\n%s", err, out)
 	}
-	requireAddons(t, "before the split", addons)
+	requireAddons(t, "before the split", inMainChart(addons))
 	kept := handedOver(t)
 	for _, name := range []string{"telemetry-receiver", "dns", "sftp", "audit-syslog-bridge", "node-diagnostics"} {
 		if len(kept["gameplane-"+name]) == 0 {
