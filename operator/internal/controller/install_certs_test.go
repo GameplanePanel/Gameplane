@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	"github.com/GameplanePanel/gameplane/pki"
@@ -224,6 +225,12 @@ func TestCaptureSidecarUsesItsOwnCertificateWhereThePodHasIt(t *testing.T) {
 
 func TestTunnelMetricsNeedACertificateOfTheTunnel(t *testing.T) {
 	r, gs := moveReconciler(t, &askedAgent{})
+	// The relay is a Deployment, which the scheme of the other tests lacks.
+	ca := serverSecret(t, r, "gameplane-ca")
+	ca.ResourceVersion = ""
+	r.Scheme = testScheme(t)
+	r.Client = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(gs.DeepCopy(), ca).Build()
+	r.InstallCertificates.Reader = r.Client
 	gs.Spec.Networking.Tunnel = &gameplanev1alpha1.GameServerTunnel{
 		Enabled: true, Provider: "frp", Frp: &gameplanev1alpha1.FrpTunnelSpec{ServerAddr: "relay.example"},
 	}
