@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Draft; OD-1 to OD-5 are settled (see `OPEN-DECISIONS.md`)
+**Status**: In progress; OD-1 to OD-6 are settled (see `OPEN-DECISIONS.md`). User Story 6 (install and upgrade add-ons from the panel) was added at the maintainer's request on 2026-12-26 and is not planned yet
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 
@@ -139,7 +139,36 @@ Every guide that tells the reader to set an old setting tells them to install th
 1. **Given** the split release, **When** the docs and the website are searched for an old setting, **Then** it appears only in the upgrade guide and the changelog.
 2. **Given** the changelog entry, **When** it is read, **Then** its title starts with "Breaking:" and it links to the upgrade guide.
 
+---
+
+### User Story 6 - The main admin installs and upgrades add-ons from the panel (Priority: P3)
+
+The main admin opens the Add-ons section and presses Install on SFTP. The panel says what will be installed, asks for confirmation, runs the same Helm install the admin could have typed, and shows whether it worked. After a panel upgrade the section lists add-ons that are behind, and Upgrade brings each one to the panel's version. An add-on installed this way is an ordinary Helm release: `helm list`, `helm upgrade` and `helm uninstall` work on it as if it had been installed by hand.
+
+This is off until the person who runs the cluster turns it on with a setting of the main install, because installing an add-on needs far more rights in the cluster than the panel has today.
+
+**Why this priority**: every add-on can already be installed with one command. This saves a trip to a terminal; it is not needed for the split to work.
+
+**Independent Test**: turn the setting on, install each add-on from the panel, compare the result with the same add-on installed by command, then upgrade the main install and upgrade each add-on from the panel. Repeat the requests as another user and with the setting off.
+
+**Acceptance Scenarios**:
+
+1. **Given** the setting is off, which is the default, **When** the main admin opens the Add-ons section, **Then** it shows the commands to copy and no Install or Upgrade button, and the cluster holds none of the extra rights.
+2. **Given** the setting is on, **When** the main admin installs an add-on and confirms, **Then** the add-on works as if installed by command, and Helm lists it as an ordinary release.
+3. **Given** the setting is on and an add-on is behind the panel, **When** the main admin upgrades it, **Then** it runs at the panel's version with the settings it had.
+4. **Given** any other user, including an admin who is not the main admin, **When** they open the section or send the request directly, **Then** they get no button and the request is refused.
+5. **Given** an install or upgrade that fails, **When** it ends, **Then** the section shows the reason in Helm's words, the panel keeps working, and the admin can try again.
+6. **Given** an add-on managed by Argo CD or Flux, **When** the main admin opens the section, **Then** the panel does not offer to change it and says that it is managed elsewhere.
+7. **Given** an install or upgrade was asked for, **When** the audit log is read, **Then** it shows who asked, for which add-on and version, and how it ended.
+
 ### Edge Cases
+
+- The main admin presses Install twice, or two browser tabs ask at once: one run per add-on at a time.
+- The panel restarts, or the browser closes, while an install runs: it goes on, and its result is shown afterwards.
+- An add-on needs a setting to install at all: DNS needs a DNS provider, the syslog bridge its collector address, monitoring the namespace of Prometheus when network rules are on. The form asks for it (FR-034a).
+- An earlier run was cut off and left the release half done.
+- The cluster cannot reach the internet.
+- An attacker controls the panel while the setting is on: what they can ask for is limited by FR-034 and FR-035.
 
 - The admin upgrades with `--reuse-values`: the old settings are still in the stored values and must be caught like any other.
 - The admin removes the old settings and upgrades without installing the add-on: the feature is gone but its kept data must still be there when the add-on is installed later.
@@ -177,6 +206,20 @@ Every guide that tells the reader to set an old setting tells them to install th
 - **FR-012**: Add-ons that work on a remote cluster today (operator without the API) MUST work there after the split.
 - **FR-013**: Each add-on MUST be its own release with its own command. There MUST NOT be a bundle chart that installs the main chart and add-ons together (OD-3).
 
+**Installing and upgrading from the panel** (added 2026-12-26)
+
+- **FR-030**: The panel MUST be able to install an add-on that is missing and upgrade one that is behind, by running Helm itself, so that the result is an ordinary Helm release that the documented commands keep managing.
+- **FR-031**: This MUST be off by default and turned on with a setting of the main install. While it is off, no extra right, account or running part may exist in the cluster.
+- **FR-032**: Only the main admin may ask for an install or an upgrade. The panel MUST refuse everyone else on the server side, not only hide the button.
+- **FR-033**: Every request and its result MUST be written to the audit log.
+- **FR-034**: It MUST accept only the seven official add-ons, only at the panel's own version, and only into the panel's own namespace. No request may name another chart, address, version or namespace.
+- **FR-035**: The panel's API MUST NOT hold the rights an install needs. They belong to a separate part that checks FR-034 again by itself, so that control of the API gives no more than the installs FR-034 allows.
+- **FR-034a**: Installing from the panel MUST use a short form (OD-6): the settings the add-on cannot install without, plus the few that most people change, each checked before the run starts. It MUST NOT accept free Helm values. The separate part of FR-035 checks the same list of settings.
+- **FR-036**: Copying the command MUST stay available to everyone who can see the section, whether the setting is on or off.
+- **FR-037**: An upgrade MUST keep the settings the add-on was installed with, and take the new version's defaults for settings that did not exist before.
+- **FR-038**: The panel MUST NOT change an add-on that Helm does not manage in this cluster, such as one applied by Argo CD or Flux, and MUST say so.
+- **FR-039**: The section MUST show that a run is in progress and how the last one ended, with the reason when it failed. At most one run per add-on may be active, and a failed or interrupted run MUST be repeatable.
+
 **Moving existing installs**
 
 - **FR-014**: An upgrade of the main chart to the split release MUST stop, before changing anything, while an old setting of a moved feature is still on (OD-4). The split ships in one release: there is no release in which a feature can be installed both ways.
@@ -208,6 +251,7 @@ Every guide that tells the reader to set an old setting tells them to install th
 
 ### Key Entities
 
+- **Add-on run**: one install or upgrade asked for from the panel: the add-on, the version, who asked, its state and its result.
 - **Main chart**: installs the panel. Carries no optional feature after the split.
 - **Add-on chart**: one per optional feature in scope. Has the feature's settings, the Gameplane version, and a check that the main install is present.
 - **Add-on presence**: what the panel knows about an installed add-on: which one, its version, whether it is ready. Replaces the old setting as the way the panel learns that a feature is on.
@@ -227,6 +271,8 @@ Every guide that tells the reader to set an old setting tells them to install th
 - **SC-006**: Each add-on is working within 2 minutes of one install command on a fresh panel, with zero changes to the main install.
 - **SC-007**: Every chart of a release carries the same version, and a pull request that breaks the size budget fails CI every time.
 - **SC-008**: A search of the docs and the website for the old settings finds them only in the upgrade guide and the changelog.
+- **SC-009**: Each of the seven add-ons can be installed and upgraded from the panel in the end-to-end test, and Helm then upgrades and removes it by command with no extra step.
+- **SC-010**: In tests, 100% of requests from another user, for another chart, version or namespace, or with the setting off, are refused.
 
 ## Assumptions
 
@@ -241,13 +287,16 @@ Every guide that tells the reader to set an old setting tells them to install th
 - Spec 057 (encrypt internal connections) changes most of the same chart files and also waits for spec 039. Its plan has the operator hand out certificates at run time, which suits add-ons installed later. This feature is built first and 057 is then written against the split charts (OD-5).
 - Spec 055's stack (#1392 to #1398) continues as planned (OD-2).
 - The Docker Compose panel is unchanged.
+- Installing from the panel (User Story 6) covers the cluster the panel runs in. A remote cluster keeps the command, because the central panel would otherwise need the same rights in every cluster.
+- Uninstalling an add-on and upgrading Gameplane itself from the panel are not part of the request and stay commands.
+- User Story 6 needs its own design (the Install and Upgrade buttons, the confirmation, the running and failed states) before any dashboard code. The Add-ons section approved on 2026-12-26 stays as it is and gains them.
 - Only moves from the last release before the split are supported. An older panel upgrades to that release first.
 - The project is before v1, so a breaking chart change is acceptable when the upgrade guide and the upgrade test cover it.
 
 ## Out of scope
 
 - Making the CRDs smaller (#1397), or changing how CRDs are installed.
-- Changing what any feature does, its defaults or its permissions.
+- Changing what any feature does, its defaults or its permissions. The rights of User Story 6 are new, off by default and separate from the features.
 - New optional features.
-- A graphical way to install add-ons from the dashboard.
+- Uninstalling add-ons, or upgrading the main install, from the dashboard.
 - Moving the split component repositories' code or images.

@@ -214,6 +214,112 @@ class Main(unittest.TestCase):
         self.assertEqual(api.writes(), [])
 
 
+OVH_NAME = "DNS_E2E_OVH"
+OVH_KEYS = ("ovh-eu", "app-key-value", "app-secret-value", "consumer-key-value")
+
+
+class FakeOVH:
+    """Stands in for send(): answers the two OVH calls and records them."""
+
+    def __init__(self, status=200, credential=None, time_status=200):
+        self.answer = (status, {}, credential)
+        self.time_status = time_status
+        self.calls = []
+
+    def __call__(self, method, url, headers, body=None):
+        self.calls.append((method, url, headers))
+        if url.endswith("/auth/time"):
+            return self.time_status, {}, 1800000000
+        return self.answer
+
+
+class OVHState(unittest.TestCase):
+    def state(self, api, parts=OVH_KEYS):
+        with mock.patch.object(cte, "send", api):
+            return cte.ovh_state(parts)
+
+    def test_valid_credential(self):
+        api = FakeOVH(credential={"status": "validated", "expiration": "2027-01-24T16:00:00+01:00"})
+        want = cte.TokenState("valid", datetime(2027, 1, 24, 15, tzinfo=timezone.utc), "OVH")
+        self.assertEqual(self.state(api), want)
+        api = FakeOVH(credential={"status": "validated", "expiration": None})
+        self.assertEqual(self.state(api), cte.TokenState("valid", provider="OVH"))
+
+    def test_request_is_signed_and_the_secret_stays_here(self):
+        api = FakeOVH(credential={"status": "validated"})
+        self.state(api)
+        method, url, headers = api.calls[-1]
+        self.assertEqual((method, url), ("GET", "https://api.eu.ovhcloud.com/1.0/auth/currentCredential"))
+        # sha1 of "app-secret-value+consumer-key-value+GET+<url>++1800000000"
+        self.assertEqual(headers["X-Ovh-Signature"], "$1$945652daaeb9184033146e93878d488889b1f365")
+        self.assertEqual(headers["X-Ovh-Timestamp"], "1800000000")
+        self.assertNotIn("app-secret-value", repr(api.calls))
+
+    def test_refused_credential(self):
+        refused = cte.TokenState("refused", provider="OVH")
+        for status in (400, 401, 403):
+            with self.subTest(status=status):
+                self.assertEqual(self.state(FakeOVH(status=status)), refused)
+        self.assertEqual(self.state(FakeOVH(credential={"status": "expired"})), refused)
+
+    def test_unclear_answers_are_errors(self):
+        for api in (FakeOVH(status=503), FakeOVH(status=404), FakeOVH(time_status=500)):
+            with self.subTest(api=api.answer), self.assertRaises(RuntimeError):
+                self.state(api)
+        with self.assertRaises(RuntimeError):
+            self.state(FakeOVH(), ("https://eu.api.ovh.com", *OVH_KEYS[1:]))
+
+    def test_unset_partial_and_malformed_are_never_sent(self):
+        api = FakeOVH()
+        self.assertIsNone(self.state(api, ("", "", " ", "")))
+        self.assertEqual(self.state(api, (*OVH_KEYS[:3], "")), cte.TokenState("missing", provider="OVH"))
+        self.assertEqual(
+            self.state(api, (*OVH_KEYS[:3], "a\nb")), cte.TokenState("malformed", provider="OVH")
+        )
+        self.assertEqual(api.calls, [])
+
+
+class MainWithOVH(unittest.TestCase):
+    def run_main(self, parts, ovh, *argv):
+        env = {
+            "GITHUB_REPOSITORY": REPO,
+            "GITHUB_TOKEN": "bot",
+            "CHECK_TOKENS": NAME,
+            NAME: SECRET,
+            "CHECK_OVH_CREDENTIALS": OVH_NAME,
+        }
+        env.update({f"{OVH_NAME}_{part}": value for part, value in zip(cte.OVH_PARTS, parts)})
+        github = FakeAPI()
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(cte, "request", github),
+            mock.patch.object(cte, "send", ovh),
+            contextlib.redirect_stdout(out),
+        ):
+            code = cte.main(argv)
+        return code, out.getvalue(), github
+
+    def test_skipped_when_not_set(self):
+        code, out, github = self.run_main(("", "", "", ""), FakeOVH())
+        self.assertEqual(code, 0)
+        self.assertIn(f"{OVH_NAME}: no secret is set", out)
+        self.assertEqual(github.writes(), [])
+
+    def test_opens_an_issue_that_names_no_value(self):
+        soon = datetime.now(timezone.utc) + timedelta(days=2)
+        ovh = FakeOVH(credential={"status": "validated", "expiration": soon.isoformat()})
+        code, out, github = self.run_main(OVH_KEYS, ovh)
+        self.assertEqual(code, 0)
+        body = github.calls[-1][3]
+        self.assertEqual(body["title"], f"CI token {OVH_NAME} expires on {soon:%Y-%m-%d}")
+        self.assertIn(cte.marker(OVH_NAME), body["body"])
+        self.assertIn(f"`{OVH_NAME}_CONSUMER_KEY`", body["body"])
+        self.assertIn("- `ci.yaml`", body["body"])
+        for value in OVH_KEYS[1:]:
+            self.assertNotIn(value, out + repr(github.calls))
+
+
 class WorkflowsUsing(unittest.TestCase):
     def test_lists_only_readers(self):
         with tempfile.TemporaryDirectory() as tmp:

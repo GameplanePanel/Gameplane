@@ -2631,7 +2631,7 @@ jobs:
       - name: load images
         uses: ./.github/actions/e2e-images
       - name: free runner disk for the Garry's Mod image and Project Zomboid files
-        if: contains(fromJSON('["TestGameServer_GarrysModBot_Query", "TestGameServer_ProjectZomboidBot_Joined"]'), matrix.test)
+        if: contains(fromJSON('["TestGameServer_GarrysModBot_Joined", "TestGameServer_ProjectZomboidBot_Joined"]'), matrix.test)
         # The pre-baked Garry's Mod image exhausts the standard runner while
         # containerd unpacks it, and the Project Zomboid server downloads about
         # 7 GB from Steam when it starts. These unused SDKs and the already-loaded archive share
@@ -2955,7 +2955,9 @@ jobs:
         env:
           INGRESS_NGINX_VERSION: ${{ steps.pin.outputs.version }}
         run: |
-          kubectl --context "$CTX" apply -f \
+          kubectl() { command kubectl --context "$CTX" "$@"; }
+          source deploy/kind/apply-remote.sh
+          apply_remote_manifest \
             "https://raw.githubusercontent.com/kubernetes/ingress-nginx/${INGRESS_NGINX_VERSION}/deploy/static/provider/kind/deploy.yaml"
       - name: wait for ingress-nginx-controller to become Available
         # rollout status, not `wait --for=condition=Available`: the manifest

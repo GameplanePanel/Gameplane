@@ -147,7 +147,7 @@ zizmor .github/workflows/ .github/actions/
 
 `actionlint` catches workflow schema errors and runs `shellcheck` against `run:` bodies. `zizmor` verifies SHA pinning, least-privilege permissions, dangerous triggers, and other security concerns.
 
-The `token expiry` workflow (`hack/check_token_expiry.py`) checks every day when `SCREENSHOT_BOT_PAT` expires. It opens an issue 3 days before, or when the secret is not set or GitHub refuses the token, and closes it once the secret holds a working token (with a later expiry date or none). It cannot read the copy saved as a Dependabot secret. A workflow that needs another GitHub token with an expiry date adds it to that check.
+The `token expiry` workflow (`hack/check_token_expiry.py`) checks every day when `SCREENSHOT_BOT_PAT` and the OVH credential of the DNS tests (`DNS_E2E_OVH_*`, skipped while not set) expire. It opens an issue 3 days before, or when `SCREENSHOT_BOT_PAT` is not set, only some of the OVH secrets are set, or the provider refuses the token, and closes it once the secret holds a working token (with a later expiry date or none). It cannot read the copy saved as a Dependabot secret. A workflow that needs another GitHub token or OVH credential with an expiry date adds it to that check.
 
 Every job in every workflow must have:
 - An explicit `permissions` block granting only what that job needs (top-level default is `contents: read`; anything more is granted only to the specific job that needs it)

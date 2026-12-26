@@ -4,6 +4,16 @@
 **Module / package:** `test/e2e/internal/protocol/source`  
 **Dependencies:** stdlib only (Go 1.25+)
 
+## Joining a Source 1 server
+
+`Join` (`join.go`) is the working client for Garry's Mod, Team Fortress 2 and Left 4 Dead 2, checked against a real
+server of each. It logs in, reads the reliable data stream and returns the server info. `JoinProbe` wraps it for the
+test binaries. The server must run with `sv_lan 1`, which skips the Steam ticket. The `Engine` value picks the
+differences between the games: the login layout, one extra header byte and the message numbers. The layout was learned
+from the MIT-licensed [leysourceengineclient](https://github.com/Leystryku/leysourceengineclient).
+
+The rest of this file describes the older `Challenge` and `Connect` functions, which the `cs2` and `squad` probes use.
+
 ## Purpose
 
 Implement the Valve Source engine's connectionless UDP protocol (`0xFFFFFFFF` header) for headless player-join probing. This is distinct from the in-game protocol layer; it handles the initial handshake before a client is admitted to the game.
