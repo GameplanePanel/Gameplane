@@ -567,9 +567,6 @@ func main() {
 	}
 
 	secretNamespaces := []string{agentCASecretNamespace, moduleNamespace}
-	if pkiNamespace != "" {
-		secretNamespaces = append(secretNamespaces, pkiNamespace, cmp.Or(pkiCASecretNamespace, pkiNamespace))
-	}
 	if remoteClusters {
 		secretNamespaces = append(secretNamespaces, controlPlaneNamespace)
 	}
@@ -611,12 +608,13 @@ func main() {
 			os.Exit(1)
 		}
 	} else {
+		pkiSecrets := newHeldSecrets(mgr.GetAPIReader())
 		agentClient = agent.NewWithCaller(pki.ServerCaller{
-			Source: ownCertificate(mgr.GetClient(), pkiNamespace),
+			Source: ownCertificate(pkiSecrets, pkiNamespace),
 			Legacy: legacyCertificate(agentClientCert, agentClientKey, agentCABundle),
 		})
 		installCertificates = &controller.InstallCertificates{
-			Reader:    mgr.GetClient(),
+			Reader:    pkiSecrets,
 			Namespace: cmp.Or(pkiCASecretNamespace, pkiNamespace), Name: cmp.Or(pkiCASecret, issuer.CASecret),
 			Lifetime: pkiLifetime, RenewBefore: pkiRenewBefore,
 		}

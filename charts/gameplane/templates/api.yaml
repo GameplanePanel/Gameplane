@@ -348,6 +348,7 @@ spec:
             {{- if and .Values.operator.gameDataStorage .Values.operator.gameDataStorage.storageClassName }}
             - --game-data-storage-class={{ .Values.operator.gameDataStorage.storageClassName }}
             {{- end }}
+            - --pki-dir=/etc/gameplane/pki
             - --agent-ca-bundle=/etc/gameplane/agent-ca/ca.crt
             - --agent-client-cert=/etc/gameplane/agent-client/tls.crt
             - --agent-client-key=/etc/gameplane/agent-client/tls.key
@@ -617,6 +618,7 @@ spec:
               {{- end }}
             {{- end }}
             {{- if not .Values.api.standalone }}
+            - { name: pki, mountPath: /etc/gameplane/pki, readOnly: true }
             - { name: agent-ca, mountPath: /etc/gameplane/agent-ca, readOnly: true }
             - { name: agent-client, mountPath: /etc/gameplane/agent-client, readOnly: true }
             {{- end }}
@@ -656,14 +658,19 @@ spec:
             claimName: {{ ($panelKey.storage | default dict).existingClaim | default "gameplane-api-key" | quote }}
           {{- end }}
         {{- else }}
+        # The API's own certificate. The Pod waits until the issuer has made it.
+        - name: pki
+          secret: { secretName: gameplane-pki-api }
+        # From before spec 057, for servers that still use the old agent CA.
         - name: agent-ca
           secret:
             secretName: {{ .Values.api.agentMTLS.caSecretRef.name }}
+            optional: true
             # The API only verifies agent server certs: never mount ca.key.
             items:
               - { key: ca.crt, path: ca.crt }
         - name: agent-client
-          secret: { secretName: {{ .Values.api.agentMTLS.clientCertRef.name }} }
+          secret: { secretName: {{ .Values.api.agentMTLS.clientCertRef.name }}, optional: true }
         {{- end }}
         {{- with (.Values.api.trustedCA | default dict).configMapName }}
         - name: trusted-ca

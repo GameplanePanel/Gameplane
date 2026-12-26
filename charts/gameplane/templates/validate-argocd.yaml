@@ -6,11 +6,8 @@
 {{- fail "argoCD.enabled requires crds.autoApply.enabled=false and one external CRD owner" }}
 {{- end }}
 {{- $mtls := .Values.api.agentMTLS }}
-{{- $ca := $mtls.caSecretRef.name | default "" }}
-{{- $client := $mtls.clientCertRef.name | default "" }}
-{{- $generated := list "" "gameplane-agent-ca" "gameplane-agent-client" }}
-{{- if or (has $ca $generated) (has $client $generated) (eq $ca $client) }}
-{{- fail "argoCD.enabled requires distinct external CA and client Secret names in api.agentMTLS" }}
+{{- if eq ($mtls.caSecretRef.name | default "gameplane-agent-ca") ($mtls.clientCertRef.name | default "gameplane-agent-client") }}
+{{- fail "api.agentMTLS must name distinct external CA and client Secrets" }}
 {{- end }}
 {{- range $kind := list "ValidatingAdmissionPolicy" "ValidatingAdmissionPolicyBinding" }}
 {{- $api := printf "admissionregistration.k8s.io/v1/%s" $kind }}

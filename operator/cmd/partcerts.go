@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -42,6 +43,52 @@ func setupPartCertificates(mgr ctrl.Manager, cfg issuer.Config) error {
 	if err := mgr.Add(manager.RunnableFunc(loop.Run)); err != nil {
 		return fmt.Errorf("add the issuer: %w", err)
 	}
+	return nil
+}
+
+// secretHold is how long a Secret read from the API server is used again. A
+// renewed certificate is in use this much later, long before the old one ends.
+const secretHold = 30 * time.Second
+
+// heldSecrets reads named Secrets from the API server and holds each for
+// secretHold. The certificate Secrets are read on every connection and every
+// reconcile, and the operator may get them only by name: the manager's cache
+// would need to list all Secrets of their namespaces.
+type heldSecrets struct {
+	client.Reader
+	now  func() time.Time
+	mu   sync.Mutex
+	held map[client.ObjectKey]heldSecret
+}
+
+type heldSecret struct {
+	secret *corev1.Secret
+	until  time.Time
+}
+
+func newHeldSecrets(reader client.Reader) *heldSecrets {
+	return &heldSecrets{Reader: reader, now: time.Now, held: map[client.ObjectKey]heldSecret{}}
+}
+
+// Get returns the held Secret, or reads it. A failed read is never held.
+func (h *heldSecrets) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	sec, ok := obj.(*corev1.Secret)
+	if !ok {
+		return h.Reader.Get(ctx, key, obj, opts...)
+	}
+	h.mu.Lock()
+	entry, ok := h.held[key]
+	h.mu.Unlock()
+	if ok && h.now().Before(entry.until) {
+		entry.secret.DeepCopyInto(sec)
+		return nil
+	}
+	if err := h.Reader.Get(ctx, key, sec, opts...); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.held[key] = heldSecret{secret: sec.DeepCopy(), until: h.now().Add(secretHold)}
 	return nil
 }
 
