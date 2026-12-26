@@ -294,6 +294,56 @@ def check_backups(base):
         assert result.returncode == 0, result.stderr
 
 
+def check_recovery_claim():
+    """A replacement claim can bind without backing up an empty database over S3."""
+    s3 = {"api": {"db": {"bundled": {"backup": {"s3": {"existingSecret": "db-s3"}}}}}}
+    restore = merged(BUNDLED, s3, {"api": {"accessMaintenance": True}})
+
+    def initial_jobs(objects):
+        return [job for job in kinds(objects, "Job") if job["metadata"]["name"].startswith("gameplane-db-")]
+
+    assert not initial_jobs(render(restore, api_versions=CNPG))
+    with tempfile.TemporaryDirectory() as directory:
+        chart = pathlib.Path(directory) / "chart"
+        shutil.copytree(CHART, chart)
+        template = chart / "templates/database-backup.yaml"
+        # Supply only Helm's live lookup results. The real recovery drill uses a new PVC.
+        live = 'include "gameplane.liveCluster" .'
+        lookup = 'lookup "v1" "PersistentVolumeClaim" .Release.Namespace "gameplane-db-backups"'
+        source = template.read_text()
+        assert live in source and lookup in source
+
+        def live_render(values, claim):
+            template.write_text(source.replace(live, '"true"').replace(lookup, claim))
+            return render(values, upgrade=True, chart=chart, api_versions=CNPG)
+
+        ordinary = live_render(merged(BUNDLED, s3), "dict")
+        first = one(ordinary, "Job", "gameplane-db-first-backup")["spec"]["template"]["spec"]
+        assert [c["name"] for c in first["initContainers"] + first["containers"]] == ["all", "s3"]
+        assert env(first["initContainers"][0], "WAIT")["value"] == "300"
+
+        for base, response in (({}, "dict"), (STANDALONE, 'dict "status" (dict "phase" "Pending")')):
+            objects = live_render(merged(base, restore), response)
+            jobs = initial_jobs(objects)
+            job = one(jobs, "Job", "gameplane-db-bind-backups")
+            assert len(jobs) == 1
+            assert job["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/name"] == "gameplane-db-bind-backups"
+            pod = job["spec"]["template"]["spec"]
+            assert pod["automountServiceAccountToken"] is False and "initContainers" not in pod
+            assert pod["securityContext"] == first["securityContext"]
+            assert pod["volumes"] == [{"name": "backups", "persistentVolumeClaim": {"claimName": "gameplane-db-backups"}}]
+            container, = pod["containers"]
+            assert container["securityContext"] == first["initContainers"][0]["securityContext"]
+            assert "env" not in container and "envFrom" not in container
+            assert container["volumeMounts"] == [{"name": "backups", "mountPath": "/backups"}]
+            assert container["args"] == ["test -d /backups && test -x /backups && test -w /backups"]
+            assert one(objects, "CronJob", "gameplane-db-restore")["spec"]["suspend"] is True
+            assert job_pod(objects, "gameplane-db-backup")["containers"][0]["args"] == [script_text("db-backup.sh")]
+
+        for phase in ("Bound", "Lost"):
+            assert not initial_jobs(live_render(restore, f'dict "status" (dict "phase" "{phase}")'))
+
+
 def script_text(script):
     """A job's script as the chart passes it: the lock of the backup volume, then the script."""
     return (CHART / "files" / "db-lock.sh").read_text() + "\n" + (CHART / "files" / script).read_text()
@@ -528,6 +578,7 @@ def main():
     check_postgres_ha()
     check_backups({})
     check_backups(STANDALONE)
+    check_recovery_claim()
     check_backup_scripts()
 
 
