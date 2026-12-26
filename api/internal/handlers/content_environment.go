@@ -25,8 +25,11 @@ func contentEnvironmentFor(tmpl *unstructured.Unstructured) (contentEnvironment,
 	if tmpl == nil {
 		return contentEnvironment{}, false
 	}
-	spec, _, err := unstructured.NestedMap(tmpl.Object, "spec")
-	if err != nil {
+	// The alias readers only inspect the spec and build their own maps.
+	// An absent spec has no aliases, but an explicit null is malformed.
+	raw, present := tmpl.Object["spec"]
+	spec, isMap := raw.(map[string]any)
+	if present && !isMap {
 		return contentEnvironment{}, false
 	}
 	env, ok := sa.ModEnvironmentAliases(spec)
