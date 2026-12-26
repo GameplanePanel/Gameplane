@@ -166,4 +166,4 @@ Measured on 2026-12-26 (T003):
 Still to measure:
 
 7. The time between the main upgrade and a working add-on for each feature (SC-004, SC-006).
-8. `helm rollback` of the main release after hand-over: expected to fail on handed-over objects until ownership is given back, which the way-back section of the upgrade guide must do with one command.
+8. The way back, **measured** on 2026-12-26 with sample charts. After `helm uninstall` of the add-on and giving the kept objects back, `helm rollback` of the main release works with Helm 4.3.1 and **fails with Helm 3.13.3** (`no Secret with the name "..." found`): Helm 3 refuses a rollback over an object the current release does not have. `helm upgrade` to the older chart version works on both and keeps the same objects and values. The guide uses the upgrade. Services and DNS certificates go with the add-on and are created anew.

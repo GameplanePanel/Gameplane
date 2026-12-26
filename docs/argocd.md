@@ -48,6 +48,8 @@ flowchart TD
 
 Provision the release namespace, CA and client Secret before syncing. Keep ownership of the release namespace and external Secrets outside the workload Application. The example expects `gameplane-external-ca-v1` with `ca.crt` and `ca.key`, and a different Secret named `gameplane-external-client-v1` with `tls.crt` and `tls.key`. Use immutable, versioned Secret names. The operator signs per-game serving certificates with this CA, and the API and operator present the client certificate to the agents.
 
+[Add-ons](addons.md) are one Application each, with `helm.releaseName` set to the chart name. Before the upgrade that moves an optional feature to an add-on, read [how to keep its data under pruning](upgrades/split-charts.md#argo-cd).
+
 If you install the SFTP add-on `gameplane-sftp`, also create the SFTP host key and service token Secrets yourself and set its `hostKeySecret` and `serviceTokenSecret`. Otherwise every render generates new ones, and SFTP logins stop working after a sync. [SFTP with Argo CD and offline renders](sftp.md#argo-cd-and-offline-renders) has the commands.
 
 Carry the installation's `nativeRBAC` settings, additional game namespaces, and credentials namespace into the workload Application. For a single-cluster panel where GitOps owns catalogs, configure the reduced Kubernetes permissions described in the [native RBAC guide](native-rbac.md).

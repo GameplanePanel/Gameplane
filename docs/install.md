@@ -1365,6 +1365,10 @@ helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
   --reuse-values
 ```
 
+Then upgrade each [add-on](addons.md#upgrade) to the same version. If the upgrade stops
+because an optional feature moved to an add-on, follow the
+[upgrade guide of the split](upgrades/split-charts.md).
+
 CRDs are brought up to date automatically by the chart's pre-install/pre-upgrade hook —
 see [Helm CRD caveat](#helm-crd-caveat).
 
