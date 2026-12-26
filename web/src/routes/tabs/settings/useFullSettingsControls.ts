@@ -1,12 +1,14 @@
 import { useMemo } from "react";
 import type { GameServer, GameTemplate } from "@/types";
 import { hasServerAction, useResourceAccess, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
-import { useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
+import { httpAction, useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
+import { publicCertificatePem, validShutdownGrace } from "@/lib/settingFields";
+import { validRolloutEdit, validTemplateRollout } from "@/lib/templateRollout";
 import { contentEnvironment, plainLaunchArguments } from "@/lib/contentConfig";
 import { selectedVersion } from "@/lib/customVersion";
 import { credentialEnvironment, reservedEnvironmentSecrets } from "@/lib/configCredentials";
 import { CONFIG_REDACTED_MARKER } from "@/lib/validation";
-import { editableControl, fieldPreview, useTypedSettings } from "./useTypedSettings";
+import { editableControl, fieldPreview, gameVersionControl, useTypedSettings } from "./useTypedSettings";
 import { networkingChanges, sameTunnel, tunnelRecipient, useTunnelPresence } from "./useTunnelPresence";
 import type { SectionKey } from "./sections";
 
@@ -30,13 +32,35 @@ export function useFullSettingsControls(
   let valid = true;
   const selection = selectedVersion(draft?.spec);
   const versionChanged = selection !== selectedVersion(baseline?.spec);
-  const version = useTypedSettings(target, "version", !!template && hasServerAction(access, "settings.version.view") &&
-    (selected === "version" || versionChanged));
-  const canEditVersion = version.data?.controls?.version?.editable === true &&
-    Object.hasOwn(version.data.fields, "version");
+  const rollout = draft?.spec.templateRollout;
+  const rolloutChanged = JSON.stringify(rollout) !== JSON.stringify(baseline?.spec.templateRollout);
+  // The installed template may support rollout even without a game version catalog.
+  const catalog = !!template?.spec.versions?.length || !!template?.spec.customVersion;
+  const version = useTypedSettings(target, "version", !!draft && hasServerAction(access, "settings.version.view") &&
+    (!catalog || selected === "version" || versionChanged || rolloutChanged));
+  const catalogControl = gameVersionControl(version.data);
+  const canEditVersion = catalogControl?.editable === true;
+  const rolloutControl = version.data && Object.hasOwn(version.data.fields, "templateRollout") &&
+    version.data.controls?.templateRollout?.kind === "json" && validTemplateRollout(rollout)
+    ? version.data.controls.templateRollout : undefined;
   if (versionChanged) {
     if (!canEditVersion) valid = false;
     else requests.version = fieldPreview("version", "version", selection || null, false);
+  }
+  if (rolloutChanged) {
+    if (!rolloutControl?.editable || !validRolloutEdit(rollout, rolloutControl.desiredTemplateRevision)) valid = false;
+    else requests.templateRollout = {
+      ...httpAction("settings.version.edit", "PUT /servers/{name}"),
+      selector: {field: "templateRollout"}, value: rollout ?? null,
+    };
+  }
+  const shutdown = draft?.spec.terminationGracePeriodSeconds;
+  if (shutdown !== baseline?.spec.terminationGracePeriodSeconds) {
+    if (!validShutdownGrace(shutdown)) valid = false;
+    else requests.terminationGracePeriodSeconds = {
+      ...httpAction("settings.lifecycle.edit", "PUT /servers/{name}"),
+      selector: {field: "terminationGracePeriodSeconds"}, value: shutdown ?? null,
+    };
   }
   if (draft?.spec.image !== baseline?.spec.image && !access?.canOverrideImage) valid = false;
   for (const key of securityChanges) {
@@ -87,6 +111,11 @@ export function useFullSettingsControls(
   const tunnel = useTunnelPresence(target, hasServerAction(access,"settings.networking.view") &&
     (selected === "networking" || tunnelChanged));
   if (tunnelChanged) {
+    const ca = requests["networking.tunnel.frp.caCertificate"];
+    if (ca && !publicCertificatePem(ca.value)) {
+      delete requests["networking.tunnel.frp.caCertificate"];
+      valid = false;
+    }
     if (after?.enabled && !before?.enabled && tunnel.status?.configured !== true) valid = false;
     if (Object.values(requests).some(item => tunnelRecipient(item.selector?.field ?? "")) &&
       (!tunnel.status || tunnel.bound || before?.enabled)) valid = false;
@@ -108,10 +137,11 @@ export function useFullSettingsControls(
   // When a template becomes private, a previous raw edit must be explicitly
   // discarded. An unchanged opaque map is still safe to retain on a full PUT.
   if (!template && (JSON.stringify(draft?.spec.config) !== JSON.stringify(baseline?.spec.config) ||
-    versionChanged)) valid = false;
+    versionChanged || rolloutChanged)) valid = false;
   const permitted = useServerActionDecisions(target, requests, true);
   return {
     locked, removalOnly, securityFields, envLocked, aliases, restrictedEnv, reserved, credentials, tunnel, canEditVersion,
+    catalogControl, rolloutControl, loadingVersion: version.query.isLoading,
     valid: valid && Object.keys(requests).every(key => permitted(key)),
     checking: permitted.checking || security.query.isLoading || game.query.isLoading || version.query.isLoading ||
       tunnel.loading || tunnel.saving,

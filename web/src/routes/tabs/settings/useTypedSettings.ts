@@ -11,6 +11,7 @@ interface Control {
   label?: string;
   choices?: string[];
   versionChoices?: Pick<GameTemplate["spec"], "versions" | "customVersion">;
+  desiredTemplateRevision?: string;
   editable: boolean;
   contentControl?: ContentControl;
   removalOnly?: boolean;
@@ -18,6 +19,7 @@ interface Control {
 export function editableControl(control?: Control, base?: Control): control is Control {
   if (!control?.editable || !base?.editable || control.kind !== base.kind ||
     control.contentControl !== base.contentControl || !!control.removalOnly !== !!base.removalOnly ||
+    control.desiredTemplateRevision !== base.desiredTemplateRevision ||
     JSON.stringify(control.versionChoices) !== JSON.stringify(base.versionChoices) ||
       JSON.stringify(control.choices) !== JSON.stringify(base.choices)) return false;
   return control.contentControl === undefined || control.contentControl === "appendMods" ||
@@ -33,6 +35,16 @@ export interface Section {
 export interface Draft {
   base: Section;
   edits: Record<string, string>;
+}
+
+// A grant on templateRollout can make the Version section available without
+// authorizing a game version read or switch.
+export function gameVersionControl(data?: Section) {
+  const control = data?.controls?.version;
+  if (!data || !Object.hasOwn(data.fields, "version") || control?.kind !== "string" ||
+    (!control.versionChoices?.versions?.length && !control.versionChoices?.customVersion) ||
+    (data.fields.version != null && typeof data.fields.version !== "string")) return;
+  return control;
 }
 
 export function useTypedSettings(target: ResourceTarget, section: string, enabled = true) {

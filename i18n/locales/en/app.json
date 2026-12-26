@@ -3071,6 +3071,22 @@
     "defaultMessage": "Invite member",
     "description": "Start an explicit direct server assignment"
   },
+  "web.access.invite_clear": {
+    "defaultMessage": "Clear filters",
+    "description": "Return to all authorized servers in the invitation form"
+  },
+  "web.access.invite_cluster": {
+    "defaultMessage": "Cluster name",
+    "description": "Exact cluster name for the invitation server filter"
+  },
+  "web.access.invite_filter": {
+    "defaultMessage": "Filter servers",
+    "description": "Refresh the invitation server list for the chosen scope"
+  },
+  "web.access.invite_filter_help": {
+    "defaultMessage": "Some servers may be missing. Enter an exact cluster or namespace to narrow the list.",
+    "description": "Invitation inventory is incomplete and can be requested again for a smaller scope"
+  },
   "web.access.join_token_lifetime": {
     "defaultMessage": "Joining a node requires cluster operations to be enabled. A previously issued bootstrap token stays valid until cluster-side revocation or expiry after {hours} hours.",
     "description": "Impact and lifetime of an issued Kubernetes bootstrap token"
@@ -7107,6 +7123,10 @@
     "defaultMessage": "Loading versions…",
     "description": "Modpack version picker: shown while the versions of the modpack are loading"
   },
+  "web.components.modpack_version_picker.no_compatible": {
+    "defaultMessage": "No compatible versions of this pack are available.",
+    "description": "Empty filtered modpack list when the server's version and loader are unavailable"
+  },
   "web.components.modpack_version_picker.no_runnable_versions": {
     "defaultMessage": "This server can't run any version of this pack.",
     "description": "Modpack version picker: empty state with All loaders on; the server's game version and loader cannot run any version of this pack"
@@ -7154,6 +7174,10 @@
   "web.components.modpack_version_picker.showing_all_loaders": {
     "defaultMessage": "Showing every version this server can run, newest first.",
     "description": "Modpack version picker: subtitle when All loaders is on; lists every pack version the server can run, whatever loader it needs, newest first"
+  },
+  "web.components.modpack_version_picker.showing_compatible": {
+    "defaultMessage": "Showing compatible versions, newest first.",
+    "description": "Filtered modpack versions when the server's game version and loader are unavailable"
   },
   "web.components.modpack_version_picker.showing_versions": {
     "defaultMessage": "Showing versions for {mcLabel}, newest first.",
@@ -16127,6 +16151,10 @@
     "defaultMessage": "Current assignment",
     "description": "Networking: field label for the address and pool the operator has currently bound to this server"
   },
+  "web.routes.tabs.settings.networking.dns_public_mappings": {
+    "defaultMessage": "Public DNS port mappings",
+    "description": "Per-port public addresses and ports for DNS publishing"
+  },
   "web.routes.tabs.settings.networking.e_g_203_0_113_50": {
     "defaultMessage": "e.g. 203.0.113.50",
     "description": "Networking: example placeholder in the requested address box; an example address, not a default"
@@ -16158,6 +16186,18 @@
   "web.routes.tabs.settings.networking.from_pool_pool": {
     "defaultMessage": "from pool ''{pool}'",
     "description": "Networking: sentence with pool in span"
+  },
+  "web.routes.tabs.settings.networking.frp_ca_certificate": {
+    "defaultMessage": "frp CA certificate",
+    "description": "PEM certificate for verifying the frp relay and the corresponding permission selector"
+  },
+  "web.routes.tabs.settings.networking.frp_ca_certificate_hint": {
+    "defaultMessage": "Paste the relay’s CA certificate in PEM format. Disable the tunnel and remove its credentials before changing the certificate.",
+    "description": "Trust anchor for the frp relay, locked while credentials are bound"
+  },
+  "web.routes.tabs.settings.networking.frp_ca_invalid": {
+    "defaultMessage": "Enter only public PEM certificates, up to 16 KiB total. Never paste a private key.",
+    "description": "A relay trust bundle contains malformed PEM, a private key, or too much data"
   },
   "web.routes.tabs.settings.networking.frp_port_mapping_required": {
     "defaultMessage": "At least one port mapping is required for frp",
@@ -16198,6 +16238,14 @@
   "web.routes.tabs.settings.networking.key_value_separator": {
     "defaultMessage": "=",
     "description": "Networking: separator shown between an annotation key and its value"
+  },
+  "web.routes.tabs.settings.networking.load_balancer_class": {
+    "defaultMessage": "Load balancer class",
+    "description": "Kubernetes Service loadBalancerClass setting and permission selector"
+  },
+  "web.routes.tabs.settings.networking.load_balancer_class_hint": {
+    "defaultMessage": "Leave blank to use the cluster’s default load balancer.",
+    "description": "Explanation of the optional Kubernetes Service class for a load balancer"
   },
   "web.routes.tabs.settings.networking.load_balancer_hostname_hint": {
     "defaultMessage": "Leave blank for the template hostname or load balancer address.",
@@ -16870,6 +16918,46 @@
   "web.routes.tabs.settings.version.pick_a_version_loader_from_the_template": {
     "defaultMessage": "Pick a version + loader from the template's catalog. Saving restarts the server on the new version.",
     "description": "Version: hint under the game version heading saying the version and loader come from the template catalog and saving restarts the server"
+  },
+  "web.routes.tabs.settings.version.rollout_automatic": {
+    "defaultMessage": "Automatic",
+    "description": "Automatically adopt the installed template revision"
+  },
+  "web.routes.tabs.settings.version.rollout_clear": {
+    "defaultMessage": "Clear request",
+    "description": "Remove the requested revision from the settings draft"
+  },
+  "web.routes.tabs.settings.version.rollout_default": {
+    "defaultMessage": "Use default (automatic)",
+    "description": "Clear the server override for template updates"
+  },
+  "web.routes.tabs.settings.version.rollout_hint": {
+    "defaultMessage": "Automatic applies installed template updates as they arrive. On request keeps the current template until you request a specific revision. Applying an update can restart the server.",
+    "description": "How the template update policy affects a running server"
+  },
+  "web.routes.tabs.settings.version.rollout_installed": {
+    "defaultMessage": "Installed revision",
+    "description": "The exact installed template digest this server can request"
+  },
+  "web.routes.tabs.settings.version.rollout_on_request": {
+    "defaultMessage": "On request",
+    "description": "Wait for an explicit request before adopting an installed template revision"
+  },
+  "web.routes.tabs.settings.version.rollout_request": {
+    "defaultMessage": "Request this revision",
+    "description": "Select the displayed template revision for the next settings save"
+  },
+  "web.routes.tabs.settings.version.rollout_requested": {
+    "defaultMessage": "Requested revision",
+    "description": "The exact template digest in the current server settings draft"
+  },
+  "web.routes.tabs.settings.version.rollout_unavailable": {
+    "defaultMessage": "No installed template revision is available to request.",
+    "description": "A template revision must be advertised by the selected server before it can be requested"
+  },
+  "web.routes.tabs.settings.version.template_updates": {
+    "defaultMessage": "Template updates",
+    "description": "Policy and requested revision for adopting updates to the server template"
   },
   "web.routes.tabs.settings.version.the_selected_version_s_image_is_ignored": {
     "defaultMessage": "Image override active ({image}) — the selected version's image is ignored until cleared.",

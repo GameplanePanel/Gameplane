@@ -1,5 +1,6 @@
 import { Button, Input } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { selectorFieldLabel } from "@/lib/settingFields";
 import {
   grantKey,
   type Grant,
@@ -157,7 +158,7 @@ export function GrantEditor({
                       if (!next.length) toggleActions([a], false);
                       else if (current) update({...current, selectors:next});
                       else onChange([...grants, {action:a.id, selectors:next}]);
-                    }}>{field}</AccessCheckbox>;
+                    }}>{selectorFieldLabel(intl, a.id, field)}</AccessCheckbox>;
                   })}
                 </div>}
                 {current && !!a.required?.length && (
@@ -189,7 +190,11 @@ export function GrantEditor({
                             : "actionId";
                       return (
                         <div className="grid gap-2 sm:grid-cols-2" key={i}>
-                          <label className="text-xs">
+                          {key === "field" && a.fields?.length && (!s.field || a.fields.includes(s.field)) ? (
+                            <AccessSelect label={intl.formatMessage(m.field)} disabled={disabled}
+                              value={s.field ?? ""} onChange={(field) => changeSelector(i, { field })}
+                              options={a.fields.map(id => ({ id, name: selectorFieldLabel(intl, a.id, id) }))} />
+                          ) : <label className="text-xs">
                             {intl.formatMessage(
                               key === "path"
                                 ? m.path
@@ -204,7 +209,7 @@ export function GrantEditor({
                                 changeSelector(i, { [key]: e.target.value })
                               }
                             />
-                          </label>
+                          </label>}
                           {key === "path" && (
                             <AccessSelect label={intl.formatMessage(m.pathMode)} disabled={disabled}
                               value={s.mode ?? "exact"} onChange={(mode) => changeSelector(i, {mode})}

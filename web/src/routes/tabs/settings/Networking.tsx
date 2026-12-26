@@ -1,4 +1,5 @@
 import { useResourceTarget, serverLink } from "@/lib/resourceTarget";
+import { settingLabels } from "@/lib/settingFields";
 import {
   Input,
   Select,
@@ -73,8 +74,6 @@ export function NetworkingSection({ draft, onChange, onValidityChange, tunnelCon
     if (next.sourceRanges && next.sourceRanges.length) {
       cleaned.sourceRanges = next.sourceRanges;
     }
-    // Not editable here; set through the API or kubectl, and kept so a save
-    // from this form doesn't remove it.
     if (next.loadBalancerClass) cleaned.loadBalancerClass = next.loadBalancerClass;
     if (next.addressPool) cleaned.addressPool = next.addressPool;
     if (next.address) cleaned.address = next.address;
@@ -184,6 +183,19 @@ export function NetworkingSection({ draft, onChange, onValidityChange, tunnelCon
           onChange={(v) => setNet({ ...net, portOverrides: v })}
         />
       </Field>
+
+      {net.expose === "LoadBalancer" && (
+        <Field label={intl.formatMessage(settingLabels.loadBalancerClass)}
+          hint={intl.formatMessage({
+            id: "web.routes.tabs.settings.networking.load_balancer_class_hint",
+            defaultMessage: "Leave blank to use the cluster’s default load balancer.",
+            description: "Explanation of the optional Kubernetes Service class for a load balancer",
+          })}>
+          <Input aria-label={intl.formatMessage(settingLabels.loadBalancerClass)}
+            spellCheck={false} maxLength={317} value={net.loadBalancerClass ?? ""}
+            onChange={event => setNet({...net, loadBalancerClass: event.target.value || undefined})} />
+        </Field>
+      )}
 
       {net.expose === "LoadBalancer" && (
         <Field

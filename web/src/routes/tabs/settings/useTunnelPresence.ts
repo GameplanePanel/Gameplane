@@ -33,7 +33,8 @@ export function useTunnelPresence(target: ResourceTarget, enabled: boolean) {
 export type TunnelControls = ReturnType<typeof useTunnelPresence>;
 
 export function tunnelRecipient(field: string) {
-  return field === "tunnel.provider" || field === "tunnel.frp.serverAddr" || field === "tunnel.frp.serverPort";
+  return field === "tunnel.provider" || field === "tunnel.frp.serverAddr" ||
+    field === "tunnel.frp.serverPort" || field === "tunnel.frp.caCertificate";
 }
 
 function tunnelFields(value?: GameServerTunnel) {
@@ -43,6 +44,7 @@ function tunnelFields(value?: GameServerTunnel) {
     "tunnel.provider": value?.provider,
     "tunnel.frp.serverAddr": value?.frp?.serverAddr,
     "tunnel.frp.serverPort": value?.frp?.serverPort,
+    "tunnel.frp.caCertificate": value?.frp?.caCertificate,
     "tunnel.frp.remotePorts": value?.frp?.remotePorts,
     "tunnel.tailscale.hostname": value?.tailscale?.hostname,
     "tunnel.tailscale.tags": value?.tailscale?.tags,
@@ -59,6 +61,7 @@ function networkingFields(value?: GameServerNetworking): Record<string, unknown>
     ...tunnelFields(value?.tunnel),
     expose: value?.expose, hostname: value?.hostname, sourceRanges: value?.sourceRanges,
     address: value?.address, addressPool: value?.addressPool, portOverrides: value?.portOverrides,
+    loadBalancerClass: value?.loadBalancerClass,
     "dns.publish": value?.dns?.publish, "dns.publicMappings": value?.dns?.publicMappings,
   };
 }

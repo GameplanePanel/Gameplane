@@ -35,6 +35,15 @@ export function mergeDraftOntoLatest(
   const proposed = selectedVersion(draft.spec);
   const current = selectedVersion(latest.spec);
   if (proposed !== before && current !== before && current !== proposed) throw new SettingsConflictError(intl);
+  // A policy and its requested revision form a single choice. Never carry
+  // consent for one digest onto another writer's policy or a newer digest.
+  const rollout = draft.spec.templateRollout;
+  if (!equal(rollout, baseline.spec.templateRollout)) {
+    if (!equal(latest.spec.templateRollout, baseline.spec.templateRollout) && !equal(latest.spec.templateRollout, rollout))
+      throw new SettingsConflictError(intl);
+    if (rollout?.requestedRevision && (baseline.status?.templateRevision?.desired || latest.status?.templateRevision) &&
+      latest.status?.templateRevision?.desired !== rollout.requestedRevision) throw new SettingsConflictError(intl);
+  }
   const out = structuredClone(latest);
   // These maps use absence and an empty object interchangeably. Clearing the
   // last baseline key must still preserve keys another writer added meanwhile.
