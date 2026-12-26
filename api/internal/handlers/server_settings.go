@@ -15,7 +15,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"github.com/go-chi/chi/v5"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kubejson "sigs.k8s.io/json"
 )
@@ -134,6 +133,7 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	includeSettingsRevision(w, r, b)
 	writeJSON(w, resp)
 }
 
@@ -192,7 +192,7 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	live := b.Server.Object
-	if in.UID != string(live.GetUID()) || in.ResourceVersion == "" || in.ResourceVersion != live.GetResourceVersion() {
+	if in.UID != string(live.GetUID()) || !matchesSettingsVersion(r, b, in.ResourceVersion) {
 		http.Error(w, "server changed; refresh the settings", http.StatusConflict)
 		return
 	}
@@ -267,7 +267,7 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 	if !writeSecurityChange(w, r, h.auditor, k, updated, live, reason, http.StatusOK) {
 		return
 	}
-	obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Update(r.Context(), updated, metav1.UpdateOptions{})
+	obj, err := updateServerSettings(r, k, b, updated, live)
 	if err != nil {
 		if reason != "" {
 			writeSecuritySaveFailed(r, h.auditor, name, err)
@@ -286,7 +286,7 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 }
 
 func checkSettingsWrite(w http.ResponseWriter, r *http.Request, k *kube.Client, b access.Binding, desired, prior *unstructured.Unstructured) bool {
-	switch settingsWriteStatus(r.Context(), k, b, desired, prior) {
+	switch settingsWriteStatus(r, k, b, desired, prior) {
 	case http.StatusOK:
 		return true
 	case http.StatusConflict:

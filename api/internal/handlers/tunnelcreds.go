@@ -167,21 +167,62 @@ func (h *tunnelCredsHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 		return
 	}
-	if !patchAuthorizedServer(w, req, k, gs, map[string]any{
-		"spec": map[string]any{
-			"networking": map[string]any{
-				"tunnel": map[string]any{
-					"credentialsSecretRef": map[string]any{
-						"name": secretName,
-					},
-				},
-			},
-		},
-	}) {
+	if !target.patchLink(w, req, saved, map[string]any{"name": secretName}) {
 		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// A conflict after a successful Secret write must never repeat that write.
+// Retry only the link, once, on a verified heartbeat. Recheck the Secret
+// identity and version after the last server read, then check the caller's
+// credential and policy without another round trip to the workload cluster.
+func (t *tunnelAccess) patchLink(w http.ResponseWriter, r *http.Request, secret *corev1.Secret, ref map[string]any) bool {
+	patch := map[string]any{"spec": map[string]any{"networking": map[string]any{
+		"tunnel": map[string]any{"credentialsSecretRef": ref},
+	}}}
+	previous := t.checked
+	if !canConditionServer(previous) {
+		return accountDenied(w, r)
+	}
+	if !t.linkCurrent(r, previous, secret) {
+		httperr.WriteMessage(w, r, messages.New("server.tunnel.secret_not_owned_conflict", nil))
+		return false
+	}
+	err := patchServerVersion(r, t.client, previous, patch)
+	if err == nil {
+		return true
+	}
+	if apierrors.IsConflict(err) && !hasSettingsPrecondition(r) && t.current(r, previous) &&
+		onlyAgentHeartbeatChanged(previous, t.checked) && t.linkCurrent(r, t.checked, secret) {
+		return patchAuthorizedServer(w, r, t.client, t.checked, patch)
+	}
+	httperr.Write(w, r, err)
+	return false
+}
+
+func (t *tunnelAccess) linkCurrent(r *http.Request, server *unstructured.Unstructured, checked *corev1.Secret) bool {
+	if !t.sameSecret(r, server, checked) {
+		return false
+	}
+	rt := access.RuntimeFrom(r.Context())
+	if !accessRuntimeReady(rt) || rt.Registry != t.registry {
+		return false
+	}
+	b := t.binding
+	latest, err := access.ReloadForCaller(r.Context(), rt.Store, b.Snapshot.UserID, b.Server.Target)
+	client, ok := t.registry.Get(b.Server.Target.Cluster)
+	return err == nil && ok && client == t.client && b.Snapshot.SameAuthority(latest) && r.Context().Err() == nil
+}
+
+func (t *tunnelAccess) sameSecret(r *http.Request, server *unstructured.Unstructured, checked *corev1.Secret) bool {
+	name := server.GetName() + "-tunnel-auth"
+	live, err := t.client.Typed.CoreV1().Secrets(server.GetNamespace()).Get(r.Context(), name, metav1.GetOptions{})
+	if checked == nil {
+		return apierrors.IsNotFound(err)
+	}
+	return err == nil && validTunnelSecret(live, server, name) && checked.UID == live.UID && checked.ResourceVersion == live.ResourceVersion
 }
 
 // A scoped client receives only the presence of a usable credential and
@@ -343,15 +384,7 @@ func (h *tunnelCredsHandler) delete(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.tunnel.secret_not_owned_forbidden", nil))
 		return
 	}
-	if !patchAuthorizedServer(w, req, k, gs, map[string]any{
-		"spec": map[string]any{
-			"networking": map[string]any{
-				"tunnel": map[string]any{
-					"credentialsSecretRef": nil,
-				},
-			},
-		},
-	}) {
+	if !target.patchLink(w, req, checkedSecret, nil) {
 		return
 	}
 

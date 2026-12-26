@@ -47,7 +47,7 @@ func currentSecurityOverride(r *http.Request, k *kube.Client, desired, prior *un
 		return forbidden
 	}
 	if prior != nil {
-		switch settingsWriteStatus(ctx, k, b, desired, prior) {
+		switch settingsWriteStatus(r, k, b, desired, prior) {
 		case http.StatusOK:
 			if !pin.Current(rt.Registry, cl) {
 				return forbidden

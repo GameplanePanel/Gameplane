@@ -40,8 +40,18 @@ func sameSettingsAuthority(b, live access.Binding) bool {
 
 func sameSettingsPolicy(b, live access.Binding) bool {
 	return b.Snapshot.SameAuthority(live.Snapshot) &&
-		reflect.DeepEqual(b.Server.ContentTemplate(), live.Server.ContentTemplate()) &&
+		sameSettingsTemplate(b.Server, live.Server) &&
 		sameModInputs(b.Server.Object, live.Server.Object)
+}
+
+func sameSettingsTemplate(a, b access.Server) bool {
+	x, xErr := a.ResolvedTemplate()
+	y, yErr := b.ResolvedTemplate()
+	if xErr != nil || yErr != nil {
+		return xErr != nil && yErr != nil && reflect.DeepEqual(a.ContentTemplate(), b.ContentTemplate())
+	}
+	return x.GetName() == y.GetName() && x.GetUID() == y.GetUID() && x.GetDeletionTimestamp() == nil && y.GetDeletionTimestamp() == nil &&
+		reflect.DeepEqual(x.Object["spec"], y.Object["spec"])
 }
 
 func sameSettingsMetadata(b, live access.Binding) bool {
@@ -49,7 +59,8 @@ func sameSettingsMetadata(b, live access.Binding) bool {
 		reflect.DeepEqual(b.Server.Object.GetLabels(), live.Server.Object.GetLabels())
 }
 
-func settingsWriteStatus(ctx context.Context, k *kube.Client, b access.Binding, desired, prior *unstructured.Unstructured) int {
+func settingsWriteStatus(r *http.Request, k *kube.Client, b access.Binding, desired, prior *unstructured.Unstructured) int {
+	ctx := r.Context()
 	live, ok := refreshedServerBinding(ctx, k, b)
 	if !ok || prior == nil || live.Server.Object.GetResourceVersion() == "" {
 		return http.StatusForbidden
@@ -59,10 +70,11 @@ func settingsWriteStatus(ctx context.Context, k *kube.Client, b access.Binding, 
 	if _, err := auth.WorkloadCredentialRole(ctx, access.RuntimeFrom(ctx).Store.DB); err != nil {
 		return http.StatusForbidden
 	}
-	// The same visible UID may have received controller annotations or status
-	// after the first read. Return the same retryable conflict as Kubernetes,
-	// without rebasing any submitted field onto a new version.
-	if prior.GetResourceVersion() != live.Server.Object.GetResourceVersion() {
+	// Only advance over a verified heartbeat while admission is in flight.
+	// Changes to other status, owner, metadata or spec still conflict.
+	if prior.GetResourceVersion() != live.Server.Object.GetResourceVersion() &&
+		(hasSettingsPrecondition(r) || credentialTemplate(b.Server) == nil || credentialTemplate(live.Server) == nil ||
+			!onlyAgentHeartbeatChanged(prior, live.Server.Object)) {
 		return http.StatusConflict
 	}
 	if !sameSettingsAuthority(b, live) {
@@ -75,6 +87,9 @@ func settingsWriteStatus(ctx context.Context, k *kube.Client, b access.Binding, 
 	}
 	if !reflect.DeepEqual(checked.Object["spec"], desired.Object["spec"]) {
 		return http.StatusForbidden
+	}
+	if desired.GetResourceVersion() != live.Server.Object.GetResourceVersion() {
+		carryServerObservation(desired, live.Server.Object)
 	}
 	return http.StatusOK
 }

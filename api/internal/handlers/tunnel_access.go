@@ -21,6 +21,7 @@ type tunnelAccess struct {
 	registry *kube.Registry
 	client   *kube.Client
 	binding  access.Binding
+	checked  *unstructured.Unstructured
 }
 
 func (h *tunnelCredsHandler) target(w http.ResponseWriter, r *http.Request) (*tunnelAccess, bool) {
@@ -49,7 +50,8 @@ func (h *tunnelCredsHandler) target(w http.ResponseWriter, r *http.Request) (*tu
 		http.NotFound(w, r)
 		return nil, false
 	}
-	if rv := query.Get("resourceVersion"); query.Has("resourceVersion") && (len(query["resourceVersion"]) != 1 || rv != obj.GetResourceVersion()) {
+	if rv := query["resourceVersion"]; (len(rv) != 0 || len(r.Header.Values(settingsRevisionHeader)) != 0) &&
+		(len(rv) != 1 || !matchesSettingsVersion(r, b, rv[0])) {
 		http.Error(w, "server changed; refresh the settings", http.StatusConflict)
 		return nil, false
 	}
@@ -60,14 +62,19 @@ func (h *tunnelCredsHandler) target(w http.ResponseWriter, r *http.Request) (*tu
 // client pin. The template may redirect a Secret without a GameServer edit.
 func (t *tunnelAccess) current(r *http.Request, expected *unstructured.Unstructured) bool {
 	current, ok := currentResourceServer(r, t.registry, t.client, t.binding)
-	if !ok || !sameModInputs(expected, current.Server.Object) ||
-		expected.GetResourceVersion() != "" && r.URL.Query().Has("resourceVersion") && current.Server.Object.GetResourceVersion() != expected.GetResourceVersion() {
+	if !ok || !canConditionServer(current.Server.Object) || !sameModInputs(expected, current.Server.Object) ||
+		expected.GetResourceVersion() != "" && current.Server.Object.GetResourceVersion() != expected.GetResourceVersion() &&
+			(hasSettingsPrecondition(r) || !onlyAgentHeartbeatChanged(expected, current.Server.Object)) {
 		return false
 	}
 	before, live := credentialTemplate(t.binding.Server), credentialTemplate(current.Server)
-	return before != nil && live != nil && before.GetUID() == live.GetUID() &&
-		expected.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation] == current.Server.Object.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation] &&
-		reflect.DeepEqual(before.Object["spec"], live.Object["spec"]) && tunnelAllowed(r.Context(), current, r.Method)
+	if before == nil || live == nil || before.GetUID() != live.GetUID() ||
+		expected.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation] != current.Server.Object.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation] ||
+		!reflect.DeepEqual(before.Object["spec"], live.Object["spec"]) || !tunnelAllowed(r.Context(), current, r.Method) {
+		return false
+	}
+	t.checked = current.Server.Object
+	return true
 }
 
 func tunnelAllowed(ctx context.Context, b access.Binding, method string) bool {

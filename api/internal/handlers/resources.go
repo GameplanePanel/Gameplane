@@ -256,6 +256,9 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 				}
 				projected := projectCurrentServer(req.Context(), live)
 				conflict.include(req.Context(), live, projected)
+				if live.Snapshot.FullBaselineRead() {
+					includeSettingsRevision(w, req, live)
+				}
 				writeJSON(w, projected)
 				return
 			}
@@ -462,11 +465,17 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				http.Error(w, "server update is unavailable", http.StatusForbidden)
 				return
 			}
-			// Controller status updates can race both the caller's read and
-			// admission. Never apply the old body to a different revision.
-			if live.GetResourceVersion() != obj.GetResourceVersion() || live.GetResourceVersion() != bound.Server.Object.GetResourceVersion() {
+			// Validate the reviewed version, then bracket any heartbeat that
+			// raced the body read with the original and current authority.
+			observed := bound.Server.Object
+			if !matchesSettingsVersion(req, bound, obj.GetResourceVersion()) ||
+				live.GetResourceVersion() != observed.GetResourceVersion() && (hasSettingsPrecondition(req) ||
+					credentialTemplate(bound.Server) == nil || credentialTemplate(current.Server) == nil || !onlyAgentHeartbeatChanged(observed, live)) {
 				httperr.WriteMessage(w, req, messages.New(httperr.IDConflictRetry, nil))
 				return
+			}
+			if obj.GetResourceVersion() != live.GetResourceVersion() {
+				carryServerObservation(obj, live)
 			}
 			obj.SetUID(live.GetUID())
 			obj.SetNamespace(ns)
@@ -564,7 +573,11 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			if !writeSecurityChange(w, req, auditor, k, obj, live, changeReason, http.StatusOK) {
 				return
 			}
-			updated, err = k.Dynamic.Resource(gvr).Namespace(ns).Update(req.Context(), obj, metav1.UpdateOptions{})
+			if gvr.Resource == "gameservers" {
+				updated, err = updateServerSettings(req, k, bound, obj, live)
+			} else {
+				updated, err = k.Dynamic.Resource(gvr).Namespace(ns).Update(req.Context(), obj, metav1.UpdateOptions{})
+			}
 			if err != nil && changeReason != "" {
 				writeSecuritySaveFailed(req, auditor, name, err)
 			}
@@ -580,6 +593,9 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				}
 				pruneTunnelProviderOnSpecChange(req.Context(), k, ns, name, live, updated)
 				updated = projectCurrentServer(req.Context(), current)
+				if current.Snapshot.FullBaselineRead() {
+					includeSettingsRevision(w, req, current)
+				}
 			}
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && updated != nil {
