@@ -88,7 +88,7 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 - [x] T032 [P] [US2] **dns PR**: `internal/managerapi/tls.go` accepts the role `dns-hub` from the install CA; `internal/managerclient/client.go` verifies the role `dns-manager`; update `specs.md`.
 - [x] T033 [US2] `charts/gameplane-dns/templates/dns.yaml`, `_helpers.tpl`: hub and managers mount their issued Secrets (`gameplane-pki-dns-hub`, `gameplane-pki-dns-manager-<provider>`). _Chart path changed by spec 058._
 - [x] T034 [P] [US2] Envtest for T028 in `operator/internal/controller/agent_certs_install_envtest_test.go`: names, lifetimes, one Secret per role, owner references, no shared key. _Built as plain tests against a fake client in `install_certs_test.go`, which need no API server._
-- [ ] T035 [US2] Bump the `capture-sidecar` and `dns` pointers after their PRs merge.
+- [x] T035 [US2] Bump the `capture-sidecar` and `dns` pointers. _They point at the heads of capture-sidecar#23 and dns#32, which stay on `master` once those merge._
 
 **Checkpoint**: on a new install every existing mTLS link uses the install CA and checks roles.
 
@@ -164,7 +164,7 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 - [x] T072 [US1] `test/e2e/internal_tls_capture_e2e_test.go`: record traffic between the Pods (a privileged debug Pod per node) during dashboard sign-in, SFTP sign-in, an audit delivery and a telemetry report; search for the password, the cookie, the tokens and an audit field (FR-037, SC-001). _Moved to PR 6._ _Built as part of `TestInternalTLS_InUse`. The telemetry report is not in the recording._
 - [x] T073 [P] [US1] Cases in the `standalone`, `sftp` and `optional-components` buckets for the Compose panel, the SFTP endpoint and the bridge over mTLS. _Moved to PR 6; the existing cases of these buckets already run over the new links._
 - [x] T074 [US1] Measure SC-007 against the baseline of T004 (dashboard, console, 1 GB upload, memory) and write the result into `research.md` R14. More than 5% or 30 MiB stops the PR and goes to the maintainer as a decision card. _Uploads needed more CPU for web: the default limit went from 200m to 500m (R14)._
-- [ ] T075 [US1] Bump the `sftp` and `audit-syslog-bridge` pointers; changelog `changelog/unreleased/<PR>-internal-links-mtls.md`; update `api/specs.md`, `web` notes in `docs/architecture.md`, `telemetry-receiver/specs.md`; open PR 3 with labels `type: feature`, `type: security`, `area: api`, `area: web`, `area: chart`, `area: optional-components`, `area: e2e`.
+- [x] T075 [US1] Bump the `sftp` and `audit-syslog-bridge` pointers (commits of sftp#31 and audit-syslog-bridge#21, on `master` once those merge); changelog `changelog/unreleased/<PR>-internal-links-mtls.md`; update `api/specs.md`, `web` notes in `docs/architecture.md`, `telemetry-receiver/specs.md`; open PR 3 with labels `type: feature`, `type: security`, `area: api`, `area: web`, `area: chart`, `area: optional-components`, `area: e2e`.
 
 **Checkpoint**: no user secret crosses the cluster in clear text. Metrics and the Ingress hop are still plain.
 
@@ -188,7 +188,7 @@ The first release that contains PR 2 is the **transition release**. PR 7 is open
 - [x] T083 [P] [US5] Alerts in `charts/gameplane-monitoring/templates/prometheusrule.yaml` and `monitoring-rules.yaml`: certificate with 14 days left, CA with 180 days left, refused callers rising, parts on an old authority for more than 7 days. Panel "Certificate time left" in `charts/gameplane-monitoring/dashboards/gameplane-overview.json`. _Chart path changed by spec 058._ _Built: the alerts are in `certificate-rules.yaml`, with a promtool test beside the others._
 - [x] T084 [P] [US5] Tests: unit tests next to each metrics server; chart assertions in `charts/tests/check_internal_tls.py`; `monitoring` bucket case that every Gameplane target is `up` and that a scrape without a certificate fails. Existing monitoring tests that scrape over plain HTTP change: sign-off first. _The alerts have their own promtool test, `charts/gameplane-monitoring/tests/certificate-rules.test.yaml`._
 - [x] T085 [US5] `docs/monitoring.md`: the snippet for people who write their own scrape settings (Secret, CA ConfigMap, server names).
-- [ ] T086 [US5] Bump the `tunnel` (and `sftp`, `dns` if changed) pointers; changelog `changelog/unreleased/<PR>-metrics-mtls.md` titled `Breaking:`; open PR 4 with labels `type: feature`, `breaking`, `area: chart`, `area: operator`, `area: api`, `area: agent`.
+- [x] T086 [US5] Bump the `tunnel`, `sftp` and `dns` pointers (heads of tunnel#29, sftp#31 and dns#33, on `master` once those merge); changelog `changelog/unreleased/<PR>-metrics-mtls.md` titled `Breaking:`; open PR 4 with labels `type: feature`, `breaking`, `area: chart`, `area: operator`, `area: api`, `area: agent`.
 
 ### Ingress (PR 5)
 
