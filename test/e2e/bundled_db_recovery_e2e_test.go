@@ -95,9 +95,9 @@ func bundledDBTryDoc(t *testing.T, kubeconfig, name string, env ...string) (stri
 
 // bundledDBAPIReplicas returns the number of panel Pods asked for and the
 // number noted by the restore procedure ("" when there is no note).
-func bundledDBAPIReplicas(ctx context.Context, t *testing.T) (int32, string) {
+func bundledDBAPIReplicas(t *testing.T) (int32, string) {
 	t.Helper()
-	deployment, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
+	deployment, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(t.Context(), "gameplane-api", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get the panel Deployment: %v", err)
 	}
@@ -217,7 +217,7 @@ func bundledDBRestoreByGuide(t *testing.T, kubeconfig, chart string, want int32,
 	bundledDBPanelState(t, bundledDBNamespace, 0)
 	stopped := func(step string) {
 		t.Helper()
-		replicas, noted := bundledDBAPIReplicas(ctx, t)
+		replicas, noted := bundledDBAPIReplicas(t)
 		if replicas != 0 || noted != strconv.Itoa(int(want)) {
 			t.Fatalf("after %s: %d panel Pods asked for (want 0), %q noted (want %d)", step, replicas, noted, want)
 		}
@@ -345,7 +345,7 @@ func bundledDBRestoreByGuide(t *testing.T, kubeconfig, chart string, want int32,
 	stopped("refusing fresh")
 	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-start", "PANEL_CHART="+chart, "VERIFIED_POLICY="+policy)
 	bundledDBPanelState(t, bundledDBNamespace, want)
-	if replicas, noted := bundledDBAPIReplicas(ctx, t); replicas != want || noted != "" {
+	if replicas, noted := bundledDBAPIReplicas(t); replicas != want || noted != "" {
 		t.Fatalf("after the start: %d panel Pods asked for (want %d), note %q left", replicas, want, noted)
 	}
 	// The panel answers, and refuses the sign-in and the token of before.
@@ -551,7 +551,7 @@ func TestBundledDB_Recovery(t *testing.T) {
 	// Keep the original settings including the PostgreSQL major, S3 Secret
 	// reference and normal replica count outside the failed installation.
 	saveValues()
-	replicas, _ := bundledDBAPIReplicas(ctx, t)
+	replicas, _ := bundledDBAPIReplicas(t)
 	if replicas < 1 {
 		t.Fatal("expected a running panel before the recovery drill")
 	}
