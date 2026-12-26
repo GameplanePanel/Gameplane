@@ -71,3 +71,49 @@ it("removes an authorized SFTP key and reloads the remaining credentials",async(
   expect(drawer.queryByText("SHA256:laptop")).toBeNull();
   expect(drawer.queryByRole("button",{name:"Revoke"})).toBeNull();
 });
+
+it("keeps the credential drawer open through revocation and the metadata refresh", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn(), revoked = vi.fn(), read = vi.fn();
+  const createdAt = "2026-02-12T00:00:00Z";
+  const key = { id: 13, name: "desk", type: "ssh-ed25519", fingerprint: "SHA256:desk", createdAt };
+  let finish!: () => void;
+  const refreshing = new Promise<void>(resolve => { finish = resolve; });
+  server.use(
+    http.get("/users/7/sftp", async () => {
+      read();
+      const updated = revoked.mock.calls.length > 0;
+      if (updated) await refreshing;
+      return HttpResponse.json({
+        userId: 7, username: "alex", editable: true, keys: [key],
+        password: updated ? null : { length: 24, createdAt, lastUsedAt: null },
+      });
+    }),
+    http.delete("/users/7/sftp/password", () => {
+      revoked();
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  renderWithQuery(<SftpAccessDrawer userId={7} username="alex" canRemoveKey canRevokePassword onClose={onClose} />);
+  const drawer = within(screen.getByRole("dialog", { name: /SFTP access.*alex/ }));
+  const revoke = await drawer.findByRole("button", { name: "Revoke" });
+  const remove = drawer.getByRole("button", { name: "Remove" });
+  const done = drawer.getByRole("button", { name: "Done" });
+  try {
+    await user.click(revoke);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(revoke).toBeDisabled();
+    expect(remove).toBeDisabled();
+    expect(done).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(revoked).toHaveBeenCalledOnce();
+  } finally {
+    finish();
+  }
+  await waitFor(() => expect(done).toBeEnabled());
+  expect(drawer.queryByRole("button", { name: "Revoke" })).toBeNull();
+  expect(remove).toBeEnabled();
+  await user.keyboard("{Escape}");
+  expect(onClose).toHaveBeenCalledOnce();
+});

@@ -569,11 +569,11 @@ export const createMcpToken = (name: string, expiresInDays: McpTokenLifetimeDays
 export const revokeMcpToken = (id: number) =>
   api<void>(`/users/me/mcp-tokens/${encodeURIComponent(String(id))}`, { method: "DELETE" });
 
-// GET /users/{id}/mcp-tokens (users:read) — another user's tokens.
+// Reading another user's MCP tokens requires userTokens:read or users:read.
 export const listUserMcpTokens = (userId: number) =>
   api<{ items: McpToken[]; editable?: boolean }>(`/users/${encodeURIComponent(String(userId))}/mcp-tokens`);
 
-// DELETE /users/{id}/mcp-tokens/{tokenId} (users:manage) — 204.
+// Revocation also requires userTokens:revoke or users:manage on an editable account.
 export const revokeUserMcpToken = (userId: number, tokenId: number) =>
   api<void>(
     `/users/${encodeURIComponent(String(userId))}/mcp-tokens/${encodeURIComponent(String(tokenId))}`,
@@ -619,7 +619,7 @@ export interface SftpSelf {
   password: SftpPasswordInfo | null;
 }
 
-// GET /users/{id}/sftp (users:manage) — another user's keys and password metadata.
+// GET /users/{id}/sftp returns SSH keys and password metadata for another user.
 export interface SftpAdminView {
   editable?: boolean;
   userId: number;
@@ -670,18 +670,20 @@ export const setSftpLoginName = (loginName: string) =>
     body: { loginName },
   });
 
-// GET /users/{id}/sftp (users:manage)
+// All three operations require userSftp:read. Revocations also require an
+// editable target and the corresponding revoke permission below. users:manage
+// satisfies both permission checks.
 export const getUserSftp = (userId: number) =>
   api<SftpAdminView>(`/users/${encodeURIComponent(String(userId))}/sftp`);
 
-// DELETE /users/{id}/sftp/keys/{keyId} (users:manage) — 204.
+// DELETE /users/{id}/sftp/keys/{keyId} (userSftp:revokeKey) — 204.
 export const removeUserSftpKey = (userId: number, keyId: number) =>
   api<void>(
     `/users/${encodeURIComponent(String(userId))}/sftp/keys/${encodeURIComponent(String(keyId))}`,
     { method: "DELETE" },
   );
 
-// DELETE /users/{id}/sftp/password (users:manage) — 204.
+// DELETE /users/{id}/sftp/password (userSftp:revokePassword) — 204.
 export const revokeUserSftpPassword = (userId: number) =>
   api<void>(`/users/${encodeURIComponent(String(userId))}/sftp/password`, { method: "DELETE" });
 
