@@ -18,7 +18,6 @@ import (
 	"math/big"
 	"net/http"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -146,9 +145,11 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	immutable(clientCert, firstClient.Type, firstClient.Data)
 	// Reauthenticate against the current API on every rollout; a stale
 	// port-forward or cached /players response cannot verify an agent's mTLS.
-	checkWorld := func(issuerSecret, clientSecret string, expectedCA []byte) {
+	// installCA is the Secret of the CA in use; the other two are the names that
+	// api.agentMTLS mounts.
+	checkWorld := func(installCA, issuerSecret, clientSecret string, expectedCA []byte) {
 		t.Helper()
-		now := readUpgradeIdentity(ctx, t, issuerSecret)
+		now := readUpgradeIdentity(ctx, t, installCA)
 		expected := fmt.Sprintf("%x", sha256.Sum256(expectedCA))
 		if now["agent CA fingerprint"] != expected {
 			t.Fatal("active issuer fingerprint differs from staged certificate")
@@ -196,7 +197,8 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 			return resp.StatusCode == http.StatusOK && string(body) == marker, fmt.Sprintf("reading the seeded world through agent mTLS: HTTP %d", resp.StatusCode)
 		})
 	}
-	checkWorld("gameplane-agent-ca", "gameplane-agent-client", firstCA.Data["ca.crt"])
+	// The upgrade before this phase moved the server to the install CA.
+	checkWorld("gameplane-ca", "gameplane-agent-ca", "gameplane-agent-client", currentSecret("gameplane-ca").Data["ca.crt"])
 	app("gameplane-crds", "charts/gameplane/charts/gameplane-crds/crds", nil)
 	syncArgo(t, "gameplane-crds", revision, "crds", false, nil)
 	trust := map[string]any{
@@ -223,7 +225,7 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	helm := map[string]any{"releaseName": "gameplane", "skipCrds": true, "valueFiles": []any{"examples/argocd-values.yaml"}, "valuesObject": values}
 	app(workload, "charts/gameplane", helm)
 	syncArgo(t, workload, revision, "adopt", false, nil)
-	checkWorld(issuer, clientCert, firstCA.Data["ca.crt"])
+	checkWorld(issuer, issuer, clientCert, firstCA.Data["ca.crt"])
 	checkArgoWaker(t, ns, game)
 	// The monitoring add-on is a second Application (spec 058). Argo CD renders
 	// without the cluster, so main.* repeats what the install record holds. The
@@ -272,15 +274,15 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	if _, err := dashboards.Get(ctx, dashboard.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("expected Argo to prune the dashboard: %v", err)
 	}
-	checkWorld(issuer, newClient, firstCA.Data["ca.crt"])
-	replacement, leaf := harvestMTLSPair(ctx, t, filepath.Join("..", "..", "charts", "gameplane"), "argo-rotation-donor")
+	checkWorld(issuer, issuer, newClient, firstCA.Data["ca.crt"])
+	replacement, leaf := newMTLSPair(t)
 	issuer, newClient = "gameplane-external-ca-v2", "gameplane-external-client-v3"
 	immutable(issuer, corev1.SecretTypeOpaque, map[string][]byte{"ca.crt": []byte(replacement.crt), "ca.key": []byte(replacement.key)})
 	immutable(newClient, corev1.SecretTypeTLS, map[string][]byte{"tls.crt": []byte(leaf.crt), "tls.key": []byte(leaf.key)})
 	trust["caSecretRef"] = map[string]any{"name": issuer}
 	trust["clientCertRef"] = map[string]any{"name": newClient}
 	syncArgo(t, workload, revision, "rotate-issuer", true, values)
-	checkWorld(issuer, newClient, []byte(replacement.crt))
+	checkWorld(issuer, issuer, newClient, []byte(replacement.crt))
 	checkArgoWaker(t, ns, game)
 }
 

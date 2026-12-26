@@ -5,10 +5,17 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -16,6 +23,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/yaml"
@@ -434,20 +442,14 @@ func TestHelmInstall_BringYourOwnMTLSCA(t *testing.T) {
 	}
 }
 
-// TestHelmInstall_MTLSClientCertReissuedOnCAChange verifies the fix for a
-// stale-client-certificate bug: switching api.agentMTLS.caSecretRef.name to
-// a different pre-created CA must cause the chart to re-issue the agent
-// client certificate against the new CA, not silently reuse a client
-// certificate signed by the CA that was previously in effect. Agents accept
-// only a client cert signed by their current CA, so reusing the old one
-// would silently break every agent's mTLS handshake with the API/operator.
-// It also checks the opposite: re-rendering with an unchanged CA must
-// reuse the client cert verbatim, so the fix does not regress the "CA
-// stays stable across upgrades" invariant into rotating the client cert on
-// every render.
+// TestHelmInstall_KeepsOldMTLSSecrets verifies what the chart does with the
+// agent CA and client certificate that releases before spec 057 made. It keeps
+// both byte for byte, because servers that have not restarted since still
+// trust and present the old CA, and it never makes new ones: the operator
+// issues every certificate from the install CA.
 // No login required; renders the chart on the host with helm template
 // against real pre-created Secrets in a scratch namespace.
-func TestHelmInstall_MTLSClientCertReissuedOnCAChange(t *testing.T) {
+func TestHelmInstall_KeepsOldMTLSSecrets(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -457,19 +459,18 @@ func TestHelmInstall_MTLSClientCertReissuedOnCAChange(t *testing.T) {
 	}
 	chartPath := filepath.Join(repoRoot, "charts", "gameplane")
 
-	// Harvest two independent CA + client cert pairs by rendering the
-	// default chart against namespaces that hold no pre-existing mTLS
-	// Secrets, so each render mints fresh material.
-	caA, clientA := harvestMTLSPair(ctx, t, chartPath, fmt.Sprintf("e2e-mtls-donor-a-%d", time.Now().UnixNano()))
-	caB, _ := harvestMTLSPair(ctx, t, chartPath, fmt.Sprintf("e2e-mtls-donor-b-%d", time.Now().UnixNano()))
-	if caA.crt == caB.crt {
-		t.Fatal("the two harvested CAs are identical; test setup did not produce independent CAs")
+	// This cluster is a fresh install of the working tree: it holds the
+	// install CA and neither of the old Secrets.
+	secrets := envInstance.K8s.CoreV1().Secrets("gameplane-system")
+	if _, err := secrets.Get(ctx, "gameplane-ca", metav1.GetOptions{}); err != nil {
+		t.Errorf("read the install CA: %v", err)
+	}
+	for _, name := range []string{"gameplane-agent-ca", "gameplane-agent-client"} {
+		if _, err := secrets.Get(ctx, name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Errorf("a fresh install must not hold %s: %v", name, err)
+		}
 	}
 
-	// A scratch namespace holding "pre-existing" mTLS Secrets: a client
-	// cert signed by CA A, installed under the default Secret names (as a
-	// previous `helm install` would have generated), plus CA B pre-created
-	// under a custom name (as if a user brought their own CA).
 	ns := fmt.Sprintf("e2e-mtls-scratch-%d", time.Now().UnixNano())
 	if out, err := envInstance.Kubectl(ctx, "create", "namespace", ns); err != nil {
 		t.Fatalf("create scratch namespace: %v\n%s", err, out)
@@ -477,64 +478,71 @@ func TestHelmInstall_MTLSClientCertReissuedOnCAChange(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = envInstance.Kubectl(context.Background(), "delete", "namespace", ns, "--wait=false")
 	})
-
+	ca, client := newMTLSPair(t)
 	applyTLSSecret(ctx, t, ns, "gameplane-agent-ca", "Opaque",
-		map[string]string{"ca.crt": caA.crt, "ca.key": caA.key}, nil)
+		map[string]string{"ca.crt": ca.crt, "ca.key": ca.key}, nil)
 	applyTLSSecret(ctx, t, ns, "gameplane-agent-client", "kubernetes.io/tls",
-		map[string]string{"tls.crt": clientA.crt, "tls.key": clientA.key}, nil)
+		map[string]string{"tls.crt": client.crt, "tls.key": client.key},
+		map[string]string{"gameplane.local/ca-fingerprint": sha256Hex(ca.crt)})
+
+	out := runHelmTemplate(ctx, t, chartPath, ns)
+	keptCA, keptClient := findSecret(t, out, "gameplane-agent-ca"), findSecret(t, out, "gameplane-agent-client")
+	if string(keptCA.Data["ca.crt"]) != ca.crt || string(keptCA.Data["ca.key"]) != ca.key {
+		t.Error("the upgrade changed the old agent CA")
+	}
+	if string(keptClient.Data["tls.crt"]) != client.crt || string(keptClient.Data["tls.key"]) != client.key {
+		t.Error("the upgrade changed the old client certificate")
+	}
+	if got, want := keptClient.Annotations["gameplane.local/ca-fingerprint"], sha256Hex(ca.crt); got != want {
+		t.Errorf("ca-fingerprint annotation = %q, want %q: a rollback would issue the client certificate again", got, want)
+	}
+
+	// With a CA of the user's own under another name, the client certificate
+	// that is there stays, and the chart issues none for the new CA.
+	custom, _ := newMTLSPair(t)
 	applyTLSSecret(ctx, t, ns, "e2e-custom-ca", "Opaque",
-		map[string]string{"ca.crt": caB.crt, "ca.key": caB.key}, nil)
-
-	// Render with caSecretRef.name pointed at CA B, clientCertRef.name left
-	// at its default. The pre-existing client cert (signed by CA A) must be
-	// re-issued against CA B, not reused.
-	out := runHelmTemplate(ctx, t, chartPath, ns,
-		"--set", "api.agentMTLS.caSecretRef.name=e2e-custom-ca")
-	client := findSecret(t, out, "gameplane-agent-client")
-
-	wantFingerprint := sha256Hex(caB.crt)
-	gotFingerprint := client.Annotations["gameplane.local/ca-fingerprint"]
-	if gotFingerprint != wantFingerprint {
-		t.Errorf("re-issued client Secret's ca-fingerprint annotation = %q, want %q (fingerprint of CA B)",
-			gotFingerprint, wantFingerprint)
+		map[string]string{"ca.crt": custom.crt, "ca.key": custom.key}, nil)
+	out = runHelmTemplate(ctx, t, chartPath, ns, "--set", "api.agentMTLS.caSecretRef.name=e2e-custom-ca")
+	if got := findSecret(t, out, "gameplane-agent-client"); string(got.Data["tls.crt"]) != client.crt {
+		t.Error("the chart replaced the old client certificate after the CA name changed")
 	}
-	if string(client.Data["tls.crt"]) == clientA.crt {
-		t.Error("client Secret was reused unchanged after the CA changed; agents will reject the stale " +
-			"client cert once CA B is in effect")
-	}
-
-	// Re-rendering with the SAME (now-current) CA and the just-issued
-	// client cert (annotated with its matching fingerprint) in place must
-	// reuse it verbatim.
-	newClientCrt := string(client.Data["tls.crt"])
-	newClientKey := string(client.Data["tls.key"])
-	applyTLSSecret(ctx, t, ns, "gameplane-agent-client", "kubernetes.io/tls",
-		map[string]string{"tls.crt": newClientCrt, "tls.key": newClientKey},
-		map[string]string{"gameplane.local/ca-fingerprint": wantFingerprint})
-
-	out2 := runHelmTemplate(ctx, t, chartPath, ns,
-		"--set", "api.agentMTLS.caSecretRef.name=e2e-custom-ca")
-	client2 := findSecret(t, out2, "gameplane-agent-client")
-	if string(client2.Data["tls.crt"]) != newClientCrt {
-		t.Error("client Secret was re-issued again although the CA did not change; expected it to be reused verbatim")
+	if strings.Contains(out, "name: gameplane-agent-ca") {
+		t.Error("the chart rendered the default CA although another one is configured")
 	}
 }
 
-// mtlsPair is a PEM cert + key pair harvested from a rendered mTLS Secret.
+// mtlsPair is a PEM cert + key pair.
 type mtlsPair struct {
 	crt, key string
 }
 
-// harvestMTLSPair renders the default chart against a namespace that holds
-// no pre-existing mTLS Secrets purely to mint an independent CA + agent
-// client cert pair signed by it.
-func harvestMTLSPair(ctx context.Context, t *testing.T, chartPath, ns string) (ca, client mtlsPair) {
+// newMTLSPair makes a CA and a client certificate it signed, as releases
+// before spec 057 did.
+func newMTLSPair(t *testing.T) (ca, client mtlsPair) {
 	t.Helper()
-	out := runHelmTemplate(ctx, t, chartPath, ns)
-	caSecret := findSecret(t, out, "gameplane-agent-ca")
-	clientSecret := findSecret(t, out, "gameplane-agent-client")
-	return mtlsPair{crt: string(caSecret.Data["ca.crt"]), key: string(caSecret.Data["ca.key"])},
-		mtlsPair{crt: string(clientSecret.Data["tls.crt"]), key: string(clientSecret.Data["tls.key"])}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "gameplane-agent-ca"},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca = mtlsPair{
+		crt: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		key: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})),
+	}
+	leaf := renewArgoClient(t, &corev1.Secret{Data: map[string][]byte{"ca.crt": []byte(ca.crt), "ca.key": []byte(ca.key)}})
+	return ca, mtlsPair{crt: string(leaf["tls.crt"]), key: string(leaf["tls.key"])}
 }
 
 // runHelmTemplate renders the working-tree chart's mtls.yaml template
