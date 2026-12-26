@@ -205,43 +205,49 @@ type bundledDBEnded struct {
 	dump                                     string
 }
 
-// bundledDBRestoreByGuide runs steps 3 to 6 of the guide's restore procedure
+// bundledDBRestoreByGuide runs the guide with the exact volume filename or S3 snapshot
 // as they stand there and checks what each step promises: a restore that
 // fails leaves the panel stopped, a second run keeps the number of panel
 // Pods of before, the panel is still stopped when the sign-ins are ended and
 // the accounts reviewed, and nothing that was ended or removed since the
 // backup can be used once the panel runs again.
-func bundledDBRestoreByGuide(t *testing.T, kubeconfig, chart string, want int32, ended bundledDBEnded, failFirst bool) {
+func bundledDBRestoreByGuide(t *testing.T, kubeconfig, chart string, want int32, ended bundledDBEnded, snapshot string) {
 	t.Helper()
 	ctx := t.Context()
 	bundledDBPanelState(t, bundledDBNamespace, 0)
+	restoreJobs := envInstance.K8s.BatchV1().CronJobs(bundledDBNamespace)
+	original, err := restoreJobs.Get(ctx, bundledDBRestoreJob, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	stopped := func(step string) {
 		t.Helper()
 		replicas, noted := bundledDBAPIReplicas(t)
 		if replicas != 0 || noted != strconv.Itoa(int(want)) {
 			t.Fatalf("after %s: %d panel Pods asked for (want 0), %q noted (want %d)", step, replicas, noted, want)
 		}
+		current, err := restoreJobs.Get(ctx, bundledDBRestoreJob, metav1.GetOptions{})
+		if err != nil || original.UID != current.UID || original.Generation != current.Generation {
+			t.Fatalf("after %s: restore instructions changed the Helm CronJob: %v", step, err)
+		}
 		bundledDBPanelState(t, bundledDBNamespace, 0)
 	}
-	if failFirst {
-		// A backup that does not exist: the job fails and the step with it.
-		if _, err := envInstance.Kubectl(ctx, "-n", bundledDBNamespace, "set", "env", "cronjob/"+bundledDBRestoreJob, "--containers=*", "BACKUP=gameplane-19990101T000000Z.dump"); err != nil {
-			t.Fatalf("name a missing backup: %v", err)
+	selection, restored := "s3:"+snapshot, "restored /tmp/s3/backups/"+ended.dump
+	if snapshot == "" {
+		for _, invalid := range []string{"", "s3:latest", "s3:abcd", ended.dump + "\n"} {
+			out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore", "BACKUP="+invalid)
+			if err == nil || !strings.Contains(out, "Expected an exact backup filename") {
+				t.Fatalf("restore accepted an ambiguous selection %q: %v\n%s", invalid, err, out)
+			}
 		}
-		out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore")
+		out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore", "BACKUP=gameplane-19990101T000000Z.dump")
 		if err == nil || !strings.Contains(out, "no backup file") {
 			t.Fatalf("restore of a missing backup: %v\n%s", err, out)
 		}
 		stopped("a failed restore")
-		if _, err := envInstance.Kubectl(ctx, "-n", bundledDBNamespace, "set", "env", "cronjob/"+bundledDBRestoreJob, "--containers=*", "BACKUP="+ended.dump); err != nil {
-			t.Fatalf("name the verified backup: %v", err)
-		}
+		selection, restored = ended.dump, "restored /backups/"+ended.dump
 	}
-	restored := "restored /tmp/s3/backups/" + ended.dump
-	if failFirst {
-		restored = "restored /backups/" + ended.dump
-	}
-	out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore")
+	out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore", "BACKUP="+selection)
 	if err != nil || !strings.Contains(out, restored) {
 		t.Fatalf("expected the original named dump %s to be restored: %v\n%s", ended.dump, err, out)
 	}
@@ -597,13 +603,12 @@ func TestBundledDB_Recovery(t *testing.T) {
 	// The database and its volumes are lost; the backup volume is left.
 	start := time.Now()
 	replace(false)
-	bundledDBRestoreByGuide(t, kubeconfig, chart, replicas, ended, true)
+	bundledDBRestoreByGuide(t, kubeconfig, chart, replicas, ended, "")
 	bundledDBRecovered(t, username, "the backup volume", start)
 
 	// Everything is lost but the S3 copy.
 	start = time.Now()
 	replace(true)
-	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-from-s3", "SNAPSHOT="+snapshot)
-	bundledDBRestoreByGuide(t, kubeconfig, chart, replicas, ended, false)
+	bundledDBRestoreByGuide(t, kubeconfig, chart, replicas, ended, snapshot)
 	bundledDBRecovered(t, username, "S3", start)
 }
