@@ -32,9 +32,25 @@ func ConsoleMode(spec map[string]any) string {
 	}
 }
 
+// The same optional booleans control how a command is presented and
+// confirmed. Arbitrary template values must never enter an approval.
+func validActionFlags(action map[string]any) bool {
+	for _, key := range []string{"confirm", "danger"} {
+		if raw, present := action[key]; present {
+			if _, ok := raw.(bool); !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // ClassifyNamedCommand is shared by approval previews and dispatch. The
 // caller must resolve a unique action ID on the effective template first.
 func ClassifyNamedCommand(spec, action map[string]any) CommandMapping {
+	if !validActionFlags(action) {
+		return CommandMapping{}
+	}
 	// Additional mappings must be handled here, outside the frozen set
 	// used by bindCommand to recognize previously approved semantics.
 	return originalCommandMapping(spec, action)

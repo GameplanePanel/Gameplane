@@ -129,7 +129,7 @@ func TemplateCandidate(identity string, spec map[string]any, image, dataRoot str
 			caps, _ := spec["capabilities"].(map[string]any)
 			switch {
 			case p.Action == "actions.run":
-				meaning["implementation"] = definitionEntry(caps["actions"], "id", p.Selector.ActionID)
+				meaning["implementation"] = actionEntry(caps["actions"], p.Selector.ActionID)
 				cmd, _ := meaning["implementation"].(map[string]any)
 				command = ClassifyNamedCommand(spec, cmd)
 				command.bindCommand(meaning, spec, cmd, a.Required)

@@ -1796,8 +1796,10 @@ String and enum values reject control characters and shell or RCON
 metacharacters. Integers, booleans and enums must match their types.
 If a command template fails to parse, the agent disables that action.
 
-Use `group` to organize buttons, `icon` for a Lucide icon name, `confirm`
-for a confirmation step and `danger` for destructive styling. A parameter's
+Use `group` to organize buttons and `icon` for a Lucide icon name. Set
+`confirm: true` to require confirmation or `danger: true` to style a destructive
+button. Both flags are optional booleans. Quoted values such as `"false"`
+make a selected action unavailable for review and execution. A parameter's
 `currentFrom` can name a live status metric. The dashboard uses an available
 reading until the user edits the value. Without a usable reading it falls
 back to the default. The user needs access to that metric separately.

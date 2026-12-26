@@ -73,7 +73,7 @@ func BundledDefinition(spec map[string]any, image, dataRoot, action string, s Se
 		fields["mods"] = caps["mods"]
 		fields["storage"] = spec["storage"]
 	case action == "actions.run":
-		fields["mapping"] = definitionEntry(caps["actions"], "id", s.ActionID)
+		fields["mapping"] = actionEntry(caps["actions"], s.ActionID)
 	case action == "metrics.view":
 		status, _ := caps["status"].(map[string]any)
 		fields["mapping"] = definitionEntry(status["metrics"], "id", s.Field)
@@ -95,6 +95,14 @@ func BundledDefinition(spec map[string]any, image, dataRoot, action string, s Se
 	}
 	hash := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(hash[:]), nil
+}
+
+func actionEntry(entries any, id string) any {
+	cmd, ok := definitionEntry(entries, "id", id).(map[string]any)
+	if !ok || !validActionFlags(cmd) {
+		return nil
+	}
+	return cmd
 }
 
 func definitionEntry(entries any, key, value string) any {

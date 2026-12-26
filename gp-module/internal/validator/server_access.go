@@ -320,6 +320,14 @@ func templateEntry(root *yaml.Node, collection, key, value string) *yaml.Node {
 // Reject known canonical effects in a named-only proposal. Passing this
 // authoring check never classifies or approves an unfamiliar command.
 func checkCanonicalCommand(n *yaml.Node) error {
+	for _, key := range []string{"confirm", "danger"} {
+		if flag := common.FindNode(n, key); flag != nil {
+			var value bool
+			if flag.Kind != yaml.ScalarNode || flag.ShortTag() != "!!bool" || flag.Decode(&value) != nil {
+				return fmt.Errorf("selected action %s must be a boolean", key)
+			}
+		}
+	}
 	named := true
 	var commands []string
 	if one := common.FindNode(n, "command"); one != nil {
