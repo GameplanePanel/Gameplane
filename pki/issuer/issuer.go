@@ -21,6 +21,9 @@ const (
 	// publishInterval refreshes the public objects even when nothing changed.
 	publishInterval = time.Hour
 	passTimeout     = time.Minute
+	// defaultSettleTime is what a changed Secret gets to reach the running
+	// Pods. The kubelet needs up to two minutes.
+	defaultSettleTime = 5 * time.Minute
 )
 
 // Config says what to issue and for whom.
@@ -35,7 +38,10 @@ type Config struct {
 	Lifetime            time.Duration
 	RenewBefore         time.Duration
 	Interval            time.Duration
-	Log                 *slog.Logger
+	// SettleTime is how long every certificate must have followed a change of
+	// the CA before the next step of a replacement.
+	SettleTime time.Duration
+	Log        *slog.Logger
 	// Now replaces the clock in tests.
 	Now func() time.Time
 }
@@ -51,6 +57,10 @@ type Issuer struct {
 	lastError     string
 	lastPublished map[string]map[string]string
 	publishedAt   time.Time
+
+	// followed is the CA generation all certificates follow, since when.
+	followed      string
+	followedSince time.Time
 
 	mu       sync.Mutex
 	snapshot Snapshot
@@ -86,6 +96,9 @@ func New(cfg Config) (*Issuer, error) {
 	}
 	if cfg.Interval == 0 {
 		cfg.Interval = defaultInterval
+	}
+	if cfg.SettleTime == 0 {
+		cfg.SettleTime = defaultSettleTime
 	}
 	if cfg.SuppliedCANamespace == "" {
 		cfg.SuppliedCANamespace = cfg.Namespace
@@ -157,7 +170,7 @@ func (i *Issuer) Pass(ctx context.Context) error {
 
 	ca, err := i.authority(ctx)
 	if err != nil {
-		return errors.Join(err, i.publish(ctx, nil, err))
+		return errors.Join(err, i.publish(ctx, nil, replacement{}, err))
 	}
 	lists, err := i.cfg.Store.PartLists(ctx)
 	if err != nil {
@@ -184,7 +197,9 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	i.mu.Unlock()
 
 	err = errors.Join(problems...)
-	return errors.Join(err, i.publish(ctx, ca, err))
+	progress, replaceErr := i.replace(ctx, ca, err == nil)
+	err = errors.Join(err, replaceErr)
+	return errors.Join(err, i.publish(ctx, ca, progress, err))
 }
 
 // authority returns the install CA, creating it on a new install.
@@ -223,7 +238,9 @@ func (i *Issuer) createAuthority(ctx context.Context) (*pki.CA, error) {
 		Annotations: map[string]string{ManagedByKey: ManagedByValue},
 	}
 	if i.lastCA != nil {
+		// With the step of a replacement that was running.
 		secret.Data = i.lastCA.Data
+		maps.Copy(secret.Annotations, i.lastCA.Annotations)
 	} else {
 		_, certPEM, keyPEM, err := pki.NewCA(CASecret, i.cfg.Now())
 		if err != nil {
@@ -324,8 +341,9 @@ func (i *Issuer) removeUnlisted(ctx context.Context, parts []Part) error {
 
 // publish writes the public CA and the status, when they changed or an hour
 // passed. ca is nil when there is none to use.
-func (i *Issuer) publish(ctx context.Context, ca *pki.CA, problem error) error {
+func (i *Issuer) publish(ctx context.Context, ca *pki.CA, progress replacement, problem error) error {
 	status := map[string]string{"installCAFingerprint": "", "problem": ""}
+	maps.Copy(status, progress.status())
 	maps.Copy(status, i.Snapshot().status())
 	if problem != nil {
 		status["problem"] = strings.ReplaceAll(problem.Error(), "\n", "; ")

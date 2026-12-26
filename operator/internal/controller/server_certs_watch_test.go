@@ -1,0 +1,125 @@
+package controller
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+
+	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
+	"github.com/GameplanePanel/gameplane/pki"
+	"github.com/GameplanePanel/gameplane/pki/issuer"
+)
+
+func watchedServer(name string) *gameplanev1alpha1.GameServer {
+	return &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Namespace: "games", Name: name, UID: "uid-1"}}
+}
+
+func watchedSecret(t *testing.T, ca *pki.CA, gs *gameplanev1alpha1.GameServer, name string, lifetime time.Duration) *corev1.Secret {
+	t.Helper()
+	m, err := ca.Issue(pki.Request{
+		Identity: pki.Identity{Role: pki.RoleAgent, Namespace: gs.Namespace, Server: gs.Name},
+		DNSNames: []string{"a"}, Serves: true, Lifetime: lifetime,
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: gs.Namespace, Name: name, OwnerReferences: []metav1.OwnerReference{{
+			APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: gs.Name, UID: gs.UID, Controller: ptr.To(true),
+		}}},
+		Data: certificateData(m),
+	}
+}
+
+func watchPass(t *testing.T, ca *corev1.Secret, objects ...client.Object) ([]string, *published) {
+	t.Helper()
+	out := &published{}
+	stale := make(chan event.GenericEvent, 10)
+	reader := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(append(objects, ca)...).Build()
+	w := &serverCertificateWatcher{
+		certificates: &InstallCertificates{Reader: reader, Namespace: ca.Namespace, Name: ca.Name, RenewBefore: time.Hour, Publisher: out},
+		reader:       reader, stale: stale,
+	}
+	if err := w.pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.pass(t.Context()); err != nil || out.count != 1 {
+		t.Fatalf("written %d times, %v; an unchanged state is written once", out.count, err)
+	}
+	close(stale)
+	var woken []string
+	for e := range stale {
+		woken = append(woken, e.Object.GetName())
+	}
+	slices.Sort(woken)
+	return slices.Compact(woken), out
+}
+
+func installCASecret(t *testing.T) (*pki.CA, *corev1.Secret) {
+	t.Helper()
+	ca, certPEM, keyPEM, err := pki.NewCA("install", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ca, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "system", Name: issuer.CASecret},
+		Data:       map[string][]byte{"ca.crt": certPEM, "ca.key": keyPEM},
+	}
+}
+
+func TestServerCertificateWatcher(t *testing.T) {
+	ca, caSecret := installCASecret(t)
+	other, _ := installCASecret(t)
+	gs := watchedServer("a")
+	foreign := watchedSecret(t, other, gs, captureTLSSecretName(gs), 10*time.Hour)
+	foreign.OwnerReferences = nil
+
+	for name, tc := range map[string]struct {
+		secrets []client.Object
+		behind  bool
+	}{
+		"no Secret yet":         {},
+		"current":               {secrets: []client.Object{watchedSecret(t, ca, gs, agentTLSSecretName(gs), 10*time.Hour)}},
+		"not its own Secret":    {secrets: []client.Object{foreign}},
+		"another CA":            {secrets: []client.Object{watchedSecret(t, other, gs, agentTLSSecretName(gs), 10*time.Hour)}, behind: true},
+		"capture on another CA": {secrets: []client.Object{watchedSecret(t, other, gs, captureTLSSecretName(gs), 10*time.Hour)}, behind: true},
+		"tunnel that ends soon": {secrets: []client.Object{watchedSecret(t, ca, gs, tunnelTLSSecretName(gs), 30*time.Minute)}, behind: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			woken, out := watchPass(t, caSecret.DeepCopy(), append(slices.Clone(tc.secrets), gs.DeepCopy())...)
+			if got := len(woken) == 1; got != tc.behind {
+				t.Fatalf("woke %v, want behind=%v", woken, tc.behind)
+			}
+			want, total := ca.Generation(), "0"
+			if tc.behind {
+				want, total = "", "1"
+			}
+			if out.name != issuer.ServerStatus || out.data[issuer.ServerGenerationKey] != want || out.data["behindTotal"] != total {
+				t.Fatalf("published %+v", out)
+			}
+		})
+	}
+}
+
+func TestServerCertificateWatcher_Errors(t *testing.T) {
+	_, caSecret := installCASecret(t)
+	reader := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(caSecret).Build()
+	refused := errors.New("refused")
+	certificates := &InstallCertificates{Reader: reader, Namespace: "system", Name: "absent", Publisher: &published{err: refused}}
+	w := &serverCertificateWatcher{certificates: certificates, reader: reader}
+	if err := w.pass(t.Context()); err == nil {
+		t.Fatal("a missing CA must be an error")
+	}
+	certificates.Name = caSecret.Name
+	if err := w.pass(t.Context()); !errors.Is(err, refused) {
+		t.Fatalf("got %v", err)
+	}
+}

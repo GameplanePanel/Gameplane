@@ -52,6 +52,11 @@ type InstallCertificates struct {
 	Namespace, Name string
 	Lifetime        time.Duration
 	RenewBefore     time.Duration
+	// Publisher writes how far the game servers follow the CA. Without one
+	// they are only looked at when something else wakes their reconcile.
+	Publisher interface {
+		Publish(ctx context.Context, name string, data map[string]string) error
+	}
 }
 
 func (c *InstallCertificates) authority(ctx context.Context) (*pki.CA, error) {

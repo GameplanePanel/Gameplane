@@ -99,6 +99,15 @@ func (s *Store) Publish(ctx context.Context, name string, data map[string]string
 	return translate(err)
 }
 
+// Published reads a ConfigMap of the release namespace.
+func (s *Store) Published(ctx context.Context, name string) (map[string]string, error) {
+	current, err := s.client.CoreV1().ConfigMaps(s.namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, translate(err)
+	}
+	return current.Data, nil
+}
+
 func (s *Store) meta(name string) metav1.ObjectMeta {
 	return metav1.ObjectMeta{
 		Name: name, Namespace: s.namespace,

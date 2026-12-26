@@ -1,0 +1,236 @@
+package issuer
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/GameplanePanel/gameplane/pki"
+)
+
+func annotateCA(t *testing.T, store *memory, value string) {
+	t.Helper()
+	secret, err := store.GetSecret(t.Context(), "system", CASecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret.Annotations[ReplaceKey] = value
+	store.put(secret)
+}
+
+func trusted(t *testing.T, store *memory, name string) int {
+	t.Helper()
+	certs, err := pki.ParseCertificates(store.secrets["system/"+name].Data[pki.CAFile])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(certs)
+}
+
+// wantStep checks the step, how many CAs every part trusts and who signed.
+func wantStep(t *testing.T, store *memory, phase, step string, authorities int, signer string) {
+	t.Helper()
+	status := store.published[Status]
+	if status["phase"] != phase || status["replacementStep"] != step || status["problem"] != "" {
+		t.Fatalf("status %v, want phase %q and step %q", status, phase, step)
+	}
+	for _, name := range []string{"gameplane-pki-api", "gameplane-pki-web"} {
+		if got := trusted(t, store, name); got != authorities {
+			t.Fatalf("%s trusts %d CAs in step %q, want %d", name, got, step, authorities)
+		}
+		if got := store.secrets["system/"+name].Annotations[FingerprintKey]; signer != "" && got != signer {
+			t.Fatalf("%s is signed by %s in step %q, want %s", name, got, step, signer)
+		}
+	}
+}
+
+// Every pass runs in a new issuer, so each step also proves that a restart
+// loses nothing but the waiting time.
+func TestReplaceCA_StepByStep(t *testing.T) {
+	store := newMemory(webParts)
+	i, c := newIssuer(t, store, nil)
+	pass(t, i)
+	wantStep(t, store, PhaseCurrent, "", 1, "")
+	old := store.published[Status]["installCAFingerprint"]
+
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	pass(t, i)
+	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, old)
+
+	// A restart in the middle waits the whole time again.
+	c.now = c.now.Add(defaultSettleTime - time.Second)
+	i, c2 := newIssuer(t, store, nil)
+	c2.now = c.now
+	pass(t, i)
+	c2.now = c2.now.Add(defaultSettleTime - time.Second)
+	pass(t, i)
+	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, old)
+
+	c2.now = c2.now.Add(time.Second)
+	pass(t, i)
+	pass(t, i)
+	next := store.published[Status]["installCAFingerprint"]
+	if next == old {
+		t.Fatal("the old CA still signs")
+	}
+	wantStep(t, store, PhaseRotating, replaceReissue, 2, next)
+	if ca := store.secrets["system/"+CASecret]; len(ca.Data) != 2 {
+		t.Fatalf("the CA Secret keeps %d keys, want the certificate and the key", len(ca.Data))
+	}
+
+	c2.now = c2.now.Add(defaultSettleTime)
+	pass(t, i)
+	pass(t, i)
+	wantStep(t, store, PhaseCurrent, "", 1, next)
+	if _, left := store.secrets["system/"+CASecret].Annotations[ReplaceKey]; left {
+		t.Fatal("the annotation is still there")
+	}
+	writes := store.writes
+	pass(t, i)
+	if store.writes != writes {
+		t.Fatal("a finished replacement still writes")
+	}
+}
+
+func TestReplaceCA_WaitsForGameServers(t *testing.T) {
+	store := newMemory(webParts)
+	store.published[ServerStatus] = map[string]string{ServerGenerationKey: ""}
+	i, c := newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	pass(t, i)
+	c.now = c.now.Add(2 * defaultSettleTime)
+	pass(t, i)
+	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, "")
+
+	// The time counts from when the last server followed.
+	ca := store.secrets["system/"+CASecret]
+	parsed, err := pki.ParseCA(ca.Data[pki.CAFile], ca.Data[CAKeyFile])
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.published[ServerStatus] = map[string]string{ServerGenerationKey: parsed.Generation()}
+	pass(t, i)
+	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, "")
+	c.now = c.now.Add(defaultSettleTime)
+	pass(t, i)
+	pass(t, i)
+	wantStep(t, store, PhaseRotating, replaceReissue, 2, "")
+}
+
+func TestReplaceCA_StartedTwice(t *testing.T) {
+	store := newMemory(webParts)
+	i, _ := newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	key := store.secrets["system/"+CASecret].Data[nextKeyFile]
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	pass(t, i)
+	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, "")
+	if !slices.Equal(key, store.secrets["system/"+CASecret].Data[nextKeyFile]) {
+		t.Fatal("a second start made a third CA")
+	}
+}
+
+func TestReplaceCA_DeletedInBetween(t *testing.T) {
+	store := newMemory(webParts)
+	i, _ := newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	pass(t, i)
+	delete(store.secrets, "system/"+CASecret)
+	pass(t, i)
+	pass(t, i)
+	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, "")
+}
+
+func TestReplaceCA_Refused(t *testing.T) {
+	for name, damage := range map[string]func(*Secret){
+		"unknown value":  func(s *Secret) { s.Annotations[ReplaceKey] = "now" },
+		"next CA absent": func(s *Secret) { s.Annotations[ReplaceKey] = replaceTrustBoth },
+		"next key broken": func(s *Secret) {
+			s.Annotations[ReplaceKey] = replaceTrustBoth
+			s.Data[nextCertFile], s.Data[nextKeyFile] = []byte("x"), []byte("x")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newMemory(webParts)
+			i, c := newIssuer(t, store, nil)
+			pass(t, i)
+			secret, err := store.GetSecret(t.Context(), "system", CASecret)
+			if err != nil {
+				t.Fatal(err)
+			}
+			damage(secret)
+			store.put(secret)
+			c.now = c.now.Add(defaultSettleTime)
+			if err := i.Pass(t.Context()); err == nil || store.published[Status]["problem"] == "" {
+				t.Fatalf("error %v, status %v", err, store.published[Status])
+			}
+			if got := trusted(t, store, "gameplane-pki-api"); got != 1 {
+				t.Fatalf("the parts trust %d CAs after a refused step", got)
+			}
+		})
+	}
+}
+
+// The owner of a supplied CA takes the steps; the issuer only says when each
+// one has reached every part.
+func TestReplaceCA_Supplied(t *testing.T) {
+	store := newMemory(webParts)
+	_, oldCert, oldKey, err := pki.NewCA("mine", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, nextCert, nextKey, err := pki.NewCA("mine", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	supply := func(cert, key []byte) {
+		store.put(&Secret{Namespace: "system", Name: "my-ca", Data: map[string][]byte{pki.CAFile: cert, CAKeyFile: key}})
+	}
+	supply(oldCert, oldKey)
+	i, c := newIssuer(t, store, func(cfg *Config) { cfg.SuppliedCA = "my-ca" })
+	both := slices.Concat(oldCert, nextCert)
+	for _, step := range [][2][]byte{{oldCert, oldKey}, {both, oldKey}, {both, nextKey}, {nextCert, nextKey}} {
+		supply(step[0], step[1])
+		pass(t, i)
+		if store.published[Status]["settled"] != "false" {
+			t.Fatal("settled at once")
+		}
+		c.now = c.now.Add(defaultSettleTime)
+		pass(t, i)
+		if store.published[Status]["settled"] != "true" {
+			t.Fatalf("not settled: %v", store.published[Status])
+		}
+	}
+	wantStep(t, store, PhaseCurrent, "", 1, next.Fingerprint())
+}
+
+// failingStore cannot read what the operator published.
+type failingStore struct {
+	*memory
+	err error
+}
+
+func (f *failingStore) Published(context.Context, string) (map[string]string, error) {
+	return nil, f.err
+}
+
+func TestReplaceCA_UnreadableServerStatus(t *testing.T) {
+	store := &failingStore{memory: newMemory(webParts), err: errors.New("refused")}
+	i, _ := newIssuer(t, store, nil)
+	if err := i.Pass(t.Context()); !errors.Is(err, store.err) {
+		t.Fatalf("got %v", err)
+	}
+	if len(store.secrets) != 3 {
+		t.Fatal("the certificates must be issued anyway")
+	}
+}

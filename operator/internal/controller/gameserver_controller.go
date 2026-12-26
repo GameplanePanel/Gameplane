@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
@@ -869,6 +870,15 @@ func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}
 		b = b.Owns(&gameplanev1alpha1.DNSRecordSet{}).
 			WatchesRawSource(source.Channel(changes, handler.EnqueueRequestsFromMapFunc(r.mapAddonsToGameServers)))
+	}
+	if r.InstallCertificates != nil && r.InstallCertificates.Publisher != nil {
+		stale := make(chan event.GenericEvent)
+		watcher := &serverCertificateWatcher{certificates: r.InstallCertificates, reader: r.Client, stale: stale}
+		// A plain RunnableFunc runs on the leader only, like this controller.
+		if err := mgr.Add(manager.RunnableFunc(watcher.run)); err != nil {
+			return fmt.Errorf("follow the certificates of game servers: %w", err)
+		}
+		b = b.WatchesRawSource(source.Channel(stale, &handler.EnqueueRequestForObject{}))
 	}
 	return b.Complete(r)
 }

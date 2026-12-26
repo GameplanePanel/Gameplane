@@ -98,6 +98,19 @@ func (ca *CA) Bundle() []byte { return bytes.Clone(ca.bundle) }
 // Fingerprint identifies the CA certificate that signs.
 func (ca *CA) Fingerprint() string { return fingerprint(ca.cert) }
 
+// CertPEM returns the certificate that signs, without any other the parts
+// trust beside it.
+func (ca *CA) CertPEM() []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw})
+}
+
+// Generation identifies the CA that signs together with what the parts trust.
+// It changes with every step of a CA replacement.
+func (ca *CA) Generation() string {
+	sum := sha256.Sum256(append(bytes.Clone(ca.cert.Raw), ca.bundle...))
+	return hex.EncodeToString(sum[:])
+}
+
 // NotAfter is the end of the CA's validity.
 func (ca *CA) NotAfter() time.Time { return ca.cert.NotAfter }
 
@@ -208,22 +221,38 @@ const (
 // certificate that already ends with the CA is not renewed again and again:
 // a new one could not last longer.
 func (ca *CA) Current(m Material, r Request, renewBefore time.Duration, now time.Time) (Reason, bool) {
-	pair, err := tls.X509KeyPair(m.Cert, m.Key)
-	if err != nil {
-		return ReasonUnusable, false
-	}
-	leaf := pair.Leaf
-	if leaf.CheckSignatureFrom(ca.cert) != nil || !bytes.Equal(m.CA, ca.bundle) {
-		return ReasonOtherCA, false
+	leaf, reason := ca.fresh(m, renewBefore, now)
+	if leaf == nil {
+		return reason, false
 	}
 	id, err := IdentityOf(leaf)
 	if err != nil || id != r.Identity || !slices.Equal(leaf.DNSNames, r.DNSNames) || !slices.Equal(leaf.ExtKeyUsage, r.usages()) {
 		return ReasonOtherRequest, false
 	}
-	if !now.Before(leaf.NotAfter) || leaf.NotAfter.Sub(now) < renewBefore && leaf.NotAfter.Before(ca.cert.NotAfter) {
-		return ReasonExpiring, false
-	}
 	return "", true
+}
+
+// Fresh reports whether m is of this CA, trusts what the CA says and does not
+// end soon, whatever part it is for.
+func (ca *CA) Fresh(m Material, renewBefore time.Duration, now time.Time) bool {
+	leaf, _ := ca.fresh(m, renewBefore, now)
+	return leaf != nil
+}
+
+// fresh returns the certificate in m, or nil and why it needs a new one.
+func (ca *CA) fresh(m Material, renewBefore time.Duration, now time.Time) (*x509.Certificate, Reason) {
+	pair, err := tls.X509KeyPair(m.Cert, m.Key)
+	if err != nil {
+		return nil, ReasonUnusable
+	}
+	leaf := pair.Leaf
+	if leaf.CheckSignatureFrom(ca.cert) != nil || !bytes.Equal(m.CA, ca.bundle) {
+		return nil, ReasonOtherCA
+	}
+	if !now.Before(leaf.NotAfter) || leaf.NotAfter.Sub(now) < renewBefore && leaf.NotAfter.Before(ca.cert.NotAfter) {
+		return nil, ReasonExpiring
+	}
+	return leaf, ""
 }
 
 // NotAfter returns the end of validity of the first certificate in PEM.

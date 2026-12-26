@@ -54,6 +54,11 @@ rules:
     resources: [configmaps]
     resourceNames: [gameplane-ca-bundle, gameplane-pki-status]
     verbs: [get, update]
+  # Which CA the game servers follow, written by the operator.
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [gameplane-pki-servers]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

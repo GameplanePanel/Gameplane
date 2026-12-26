@@ -81,6 +81,14 @@ func (m *memory) Publish(_ context.Context, name string, data map[string]string)
 	return nil
 }
 
+func (m *memory) Published(_ context.Context, name string) (map[string]string, error) {
+	data, ok := m.published[name]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return data, nil
+}
+
 func (m *memory) names() []string { return slices.Sorted(maps.Keys(m.secrets)) }
 
 type clock struct{ now time.Time }

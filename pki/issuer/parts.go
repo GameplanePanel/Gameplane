@@ -28,6 +28,12 @@ const (
 	// LegacyStatus is the ConfigMap in which the operator says what still
 	// depends on a CA from before the install CA.
 	LegacyStatus = "gameplane-pki-legacy"
+	// ServerStatus is the ConfigMap in which the operator says which CA the
+	// certificates of all game servers follow.
+	ServerStatus = "gameplane-pki-servers"
+	// ServerGenerationKey is its key with the pki.CA generation, empty while
+	// a game server is behind.
+	ServerGenerationKey = "generation"
 	// PartsKey is the data key of a part list.
 	PartsKey = "parts.json"
 
@@ -41,6 +47,9 @@ const (
 	ManagedByValue = "pki"
 	// FingerprintKey holds the fingerprint of the CA that signed.
 	FingerprintKey = "gameplane.local/ca-fingerprint"
+	// ReplaceKey on the generated CA starts its replacement and holds the
+	// step it is at.
+	ReplaceKey = "gameplane.local/replace-ca"
 )
 
 // instances lists the parts that exist more than once in an install and what

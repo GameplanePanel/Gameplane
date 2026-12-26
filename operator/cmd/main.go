@@ -35,6 +35,7 @@ import (
 	"github.com/GameplanePanel/gameplane/operator/internal/secretscope"
 	"github.com/GameplanePanel/gameplane/pki"
 	"github.com/GameplanePanel/gameplane/pki/issuer"
+	"github.com/GameplanePanel/gameplane/pki/kubestore"
 )
 
 var scheme = runtime.NewScheme()
@@ -623,6 +624,12 @@ func main() {
 			Namespace: cmp.Or(pkiCASecretNamespace, pkiNamespace), Name: cmp.Or(pkiCASecret, issuer.CASecret),
 			Lifetime: pkiLifetime, RenewBefore: pkiRenewBefore,
 		}
+		pkiClient, err := kubernetes.NewForConfigAndClient(mgr.GetConfig(), mgr.GetHTTPClient())
+		if err != nil {
+			setupLog.Error(err, "unable to build the client for certificate reports")
+			os.Exit(1)
+		}
+		installCertificates.Publisher = kubestore.New(pkiClient, pkiNamespace)
 	}
 
 	// Read once before anything reconciles: a server must not look as if the DNS

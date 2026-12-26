@@ -26,7 +26,7 @@ func TestStatusCarriesTheEnds(t *testing.T) {
 	}
 
 	// A pass that fails must not hide that the certificates end.
-	if err := i.publish(t.Context(), nil, errors.New("no CA")); err != nil {
+	if err := i.publish(t.Context(), nil, replacement{}, errors.New("no CA")); err != nil {
 		t.Fatal(err)
 	}
 	after, ok, err := ParseStatus(store.published[Status])
