@@ -67,6 +67,19 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 	return rt.resolvePinned(ctx, nil, pin, id, name)
 }
 
+// RefreshLocalRead reuses the verified scope at the end of admission as the
+// opening check for a second read of the same local server. The final scope
+// check is live. Remote clients need a fresh registration check before use.
+func (rt Runtime) RefreshLocalRead(ctx context.Context, pin kube.WorkloadClientPin, prior Target) (Server, error) {
+	if ctx.Err() != nil || auth.StreamTick(ctx) || rt.Registry == nil || !prior.verified() ||
+		prior.Cluster != scope.DefaultCluster || prior.Cluster != rt.Registry.DefaultID() ||
+		prior.Namespace == "*" || !scope.Allowed(prior.Namespace) {
+		return Server{}, db.ErrAccessConflict
+	}
+	id := scope.WorkloadIdentity{Cluster: prior.Cluster, RegistrationUID: prior.RegistrationUID, Namespace: prior.Namespace, NamespaceUID: prior.NamespaceUID}
+	return rt.resolvePinnedUID(ctx, nil, pin, id, prior.Name, prior.UID)
+}
+
 // RefreshIn reloads owner and template inputs under the caller's management
 // transaction. Only the original server, workload and client can be reused.
 // Evaluate the caller's rights on the returned target using this same tx.
@@ -106,6 +119,10 @@ func (rt Runtime) RefreshStream(ctx context.Context, pin kube.WorkloadClientPin,
 }
 
 func (rt Runtime) resolvePinned(ctx context.Context, tx *sql.Tx, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, name string) (Server, error) {
+	return rt.resolvePinnedUID(ctx, tx, pin, id, name, "")
+}
+
+func (rt Runtime) resolvePinnedUID(ctx context.Context, tx *sql.Tx, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, name, expectedUID string) (Server, error) {
 	k := pin.Client()
 	if !pin.Current(rt.Registry, id.Cluster) || k.Dynamic == nil {
 		return Server{}, fmt.Errorf("unavailable registered cluster")
@@ -113,6 +130,9 @@ func (rt Runtime) resolvePinned(ctx context.Context, tx *sql.Tx, pin kube.Worklo
 	obj, err := readLiveServer(ctx, k, id, name)
 	if err != nil {
 		return Server{}, err
+	}
+	if expectedUID != "" && string(obj.GetUID()) != expectedUID {
+		return Server{}, db.ErrAccessConflict
 	}
 	s := rt.resolveObject(ctx, k, id, obj)
 	if tx == nil && auth.StreamTick(ctx) {
