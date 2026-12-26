@@ -78,12 +78,12 @@ export function NetworkingSection({ draft, onChange, onValidityChange, tunnelCon
     if (next.addressPool) cleaned.addressPool = next.addressPool;
     if (next.address) cleaned.address = next.address;
     if (next.tunnel) cleaned.tunnel = next.tunnel;
-    // publish is written only when it is off (absent means on); the public
-    // mappings are not editable here and are kept as they are.
-    if (next.dns && (next.dns.publish === false || (next.dns.publicMappings?.length ?? 0) > 0)) {
+    // Each field has its own grant. Dropping an explicit true or an empty
+    // mapping list would turn an unrelated edit into a DNS change.
+    if (next.dns && (next.dns.publish !== undefined || next.dns.publicMappings !== undefined)) {
       cleaned.dns = {
-        ...(next.dns.publish === false ? { publish: false } : {}),
-        ...(next.dns.publicMappings?.length ? { publicMappings: next.dns.publicMappings } : {}),
+        ...(next.dns.publish !== undefined ? { publish: next.dns.publish } : {}),
+        ...(next.dns.publicMappings !== undefined ? { publicMappings: next.dns.publicMappings } : {}),
       };
     }
     onChange({
