@@ -318,13 +318,14 @@ def main():
         # the panel reads them as files and still holds no Kubernetes token.
         assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"}] + [
             {"name": f"addon-{name}", "mountPath": f"/etc/gameplane/addons/{name}", "readOnly": True} for name in ADDONS
-        ]
+        ] + [{"name": "addon-audit-bridge-token", "mountPath": "/etc/gameplane/addon-secrets/audit-syslog-bridge", "readOnly": True}]
         assert pod["volumes"] == [
             {"name": "data", "persistentVolumeClaim": {"claimName": "gameplane-api-data"}},
             {"name": "panel-key", "persistentVolumeClaim": {"claimName": "gameplane-api-key"}},
         ] + [
             {"name": f"addon-{name}", "configMap": {"name": f"gameplane-addon-{name}", "optional": True}} for name in ADDONS
-        ]
+        ] + [{"name": "addon-audit-bridge-token", "secret": {
+            "secretName": "gameplane-audit-syslog-bridge-token", "optional": True, "items": [{"key": "token", "path": "token"}]}}]
         one(objects, "PersistentVolumeClaim", "gameplane-api-key")
 
     # PostgreSQL needs persistent key custody, but no local database volume.
