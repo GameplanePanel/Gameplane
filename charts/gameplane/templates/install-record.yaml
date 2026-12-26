@@ -23,4 +23,10 @@ data:
   {{- /* Empty unless this install pins a tag: an add-on then runs its own version. */}}
   imageTag: {{ ternary "edge" (.Values.image.tag | default "") (eq (include "gameplane.sourceEdge" .) "true") | quote }}
   podSecurityVersion: {{ .Values.podSecurity.version | default "v1.34" | quote }}
+  {{- /* The bundled panel database (spec 055), for the monitoring add-on: its copies, 0 without one. */}}
+  {{- $bundled := (include "gameplane.database" . | fromJson).bundled }}
+  {{- $database := dict }}
+  {{- if $bundled }}{{ $database = include "gameplane.databaseBundled" . | fromJson }}{{ end }}
+  databaseInstances: {{ ternary $database.instances 0 $bundled | int | quote }}
+  databaseBackup: {{ and $bundled (dig "backup" "enabled" false $database) | quote }}
   clusterID: {{ (.Values.dns | default dict).clusterID | default ((.Values.gateway | default dict).clusterID) | default "" | quote }}

@@ -31,6 +31,10 @@ const (
 	// The release that never had an optional feature on.
 	plainNamespace = "e2e-addons-plain"
 	plainRelease   = "e2e-plain"
+
+	// The release that had monitoring on.
+	splitMonitoringNamespace = "e2e-addons-monitoring"
+	splitMonitoringRelease   = "e2e-monitoring"
 )
 
 // legacyReceiverTemplate is what the main chart rendered for the receiver
@@ -114,8 +118,9 @@ func (p *splitPanel) helm(args ...string) (string, error) {
 	return string(out), err
 }
 
-// legacyChart is a copy of the main chart that still holds the receiver.
-func (p *splitPanel) legacyChart() string {
+// legacyChart is a copy of the main chart with one more template, which
+// stands in for a feature the main chart rendered before the split.
+func (p *splitPanel) legacyChart(template string) string {
 	t := p.t
 	t.Helper()
 	legacy := filepath.Join(t.TempDir(), "gameplane")
@@ -127,8 +132,8 @@ func (p *splitPanel) legacyChart() string {
 	if err := os.Remove(filepath.Join(legacy, "templates", "handover-hook.yaml")); err != nil {
 		t.Fatalf("remove the hand-over step: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(legacy, "templates", "legacy-receiver.yaml"), []byte(legacyReceiverTemplate), 0o600); err != nil {
-		t.Fatalf("write the legacy receiver template: %v", err)
+	if err := os.WriteFile(filepath.Join(legacy, "templates", "legacy-feature.yaml"), []byte(template), 0o600); err != nil {
+		t.Fatalf("write the legacy template: %v", err)
 	}
 	return legacy
 }
@@ -143,7 +148,7 @@ func (p *splitPanel) install(chart string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
-		for _, release := range []string{receiverRelease, p.release} {
+		for _, release := range []string{receiverRelease, monitoringRelease, p.release} {
 			_ = exec.CommandContext(ctx, "helm", "uninstall", release, "--namespace", p.namespace,
 				"--kube-context", envInstance.Context, "--ignore-not-found", "--wait", "--timeout", "2m").Run()
 		}
@@ -211,7 +216,7 @@ func (p *splitPanel) requireAPIAvailable() {
 func TestAddon_UpgradeSplit_TelemetryReceiver(t *testing.T) {
 	t.Parallel()
 	p := newSplitPanel(t, splitNamespace, splitRelease)
-	p.install(p.legacyChart())
+	p.install(p.legacyChart(legacyReceiverTemplate))
 
 	before := p.volume()
 	if before.Annotations["meta.helm.sh/release-name"] != p.release {

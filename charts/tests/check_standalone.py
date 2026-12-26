@@ -5,6 +5,7 @@ import tempfile
 
 import yaml
 
+from check_addon_lib import beside, built
 from check_gateway import CHART, one, render
 
 # The seven add-ons whose presence records the API mounts (spec 058).
@@ -288,13 +289,15 @@ def main():
     # must remain valid without a game-namespace scrape selector.
     values = {
         "operator": {"enabled": False}, "api": {"standalone": True},
-        "serviceMonitors": {"enabled": True}, "prometheusRules": {"enabled": True},
-        "grafanaDashboards": {"enabled": True}, "clusterOps": {"enabled": True},
+        "clusterOps": {"enabled": True},
         "mcpServer": {"enabled": True}, "capture": {"enabled": True},
     }
     for upgrade in (False, True):
         objects = render(values, upgrade=upgrade, include_crds=True)
         assert_crds(objects, set())
+        # Every part of the monitoring add-on is on by default.
+        with built("gameplane-monitoring") as monitoring:
+            objects = beside(monitoring, objects, release="gameplane-monitoring")
         for obj in objects:
             assert obj["kind"] not in {"ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding", "Namespace", "ModuleSource", "NetworkPolicy", "PodMonitor", "PrometheusRule", "Job"}, obj
             assert "operator" not in obj["metadata"]["name"], obj

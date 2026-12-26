@@ -1,0 +1,15 @@
+# Values of the gameplane-monitoring add-on chart. See docs/monitoring.md for
+# node-specific strict NetworkPolicy settings of the main chart and the
+# companion Prometheus resource.
+serviceMonitors:
+  labels:
+    monitoring: gameplane
+  scrapeNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: monitoring
+rules:
+  labels:
+    monitoring: gameplane
+dashboards:
+  labels:
+    grafana_dashboard: "1"

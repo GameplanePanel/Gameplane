@@ -41,7 +41,7 @@ Other values:
   while logging in; more are closed at once. Raise it if many users reach the
   pod from one address, for example behind a load balancer that hides client
   addresses.
-- Metrics: with `serviceMonitors.enabled=true` the chart adds a
+- Metrics: with `sftp.serviceMonitor.enabled=true` the chart adds a
   `gameplane-sftp-metrics` Service (port 9102, in-cluster only) and a
   ServiceMonitor. Without it the SFTP pod serves no metrics outside the pod.
 - `files.maxUploadSize` (default `20Gi`): the largest single file one upload can

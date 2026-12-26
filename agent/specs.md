@@ -196,12 +196,12 @@ While a GameServer is stopped, the operator can run a short-lived `<gs>-files` p
   `--metrics-addr` listener: a scraper never needs the client cert that
   unlocks console/files/RCON on the control mux. `buildAgentContainer`
   (`operator/internal/controller/gameserver_controller.go`) declares this
-  listener's port as a named `metrics` containerPort (9090), and the chart's
-  agent `PodMonitor` targets it by that name rather than a bare
+  listener's port as a named `metrics` containerPort (9090), and the monitoring
+  add-on's agent `PodMonitor` targets it by that name rather than a bare
   `portNumber`, so the scrape works on any Prometheus-Operator CRD version.
   The games-namespace `default-deny-ingress` policy admits this port only
-  when an operator opts in via `serviceMonitors.scrapeNamespaceSelector`
-  (see `charts/gameplane/templates/networkpolicies.yaml`'s
+  when an operator opts in via `serviceMonitors.scrapeNamespaceSelector` of
+  the monitoring add-on (see `charts/gameplane-monitoring/templates/networkpolicies.yaml`'s
   `allow-prometheus-to-agent` policy and `docs/security.md`).
 
 **Protected (all require mTLS cert or bearer token):**

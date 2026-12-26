@@ -217,7 +217,6 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 		"ingress":             map[string]any{"enabled": false},
 		"defaultModuleSource": map[string]any{"enabled": false},
 		"uploadModuleSource":  map[string]any{"enabled": false},
-		"grafanaDashboards":   map[string]any{"enabled": true},
 		"api":                 apiValues,
 	}
 	helm := map[string]any{"releaseName": "gameplane", "skipCrds": true, "valueFiles": []any{"examples/argocd-values.yaml"}, "valuesObject": values}
@@ -225,7 +224,29 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	syncArgo(t, workload, revision, "adopt", false, nil)
 	checkWorld(issuer, clientCert, firstCA.Data["ca.crt"])
 	checkArgoWaker(t, ns, game)
+	// The monitoring add-on is a second Application (spec 058). Argo CD renders
+	// without the cluster, so main.* repeats what the install record holds. The
+	// cluster has no Prometheus Operator: only the dashboards are on.
 	dashboards := envInstance.K8s.CoreV1().ConfigMaps(system)
+	install, err := dashboards.Get(ctx, "gameplane-install", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read the install record: %v", err)
+	}
+	monitoring := map[string]any{
+		"main": map[string]any{
+			"version":         install.Data["version"],
+			"gamesNamespaces": install.Data["gamesNamespaces"],
+			"networkPolicies": install.Data["networkPolicies"] == "true",
+			"apiEnabled":      install.Data["apiEnabled"] == "true",
+			"operatorEnabled": install.Data["operatorEnabled"] == "true",
+			"standalone":      install.Data["standalone"] == "true",
+		},
+		"serviceMonitors": map[string]any{"enabled": false},
+		"rules":           map[string]any{"enabled": false},
+		"dashboards":      map[string]any{"enabled": true},
+	}
+	app(monitoringRelease, "charts/"+monitoringRelease, map[string]any{"releaseName": monitoringRelease, "valuesObject": monitoring})
+	syncArgo(t, monitoringRelease, revision, "install-monitoring", false, nil)
 	dashboard, err := dashboards.Get(ctx, "gameplane-operator-dashboard", metav1.GetOptions{})
 	if err != nil || dashboard.Annotations["argocd.argoproj.io/tracking-id"] == "" {
 		t.Fatalf("expected Argo-owned disposable dashboard before prune: %v", err)
@@ -236,10 +257,11 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	}
 	newClient := "gameplane-external-client-v2"
 	immutable(newClient, corev1.SecretTypeTLS, renewArgoClient(t, firstCA))
-	values["grafanaDashboards"] = map[string]any{"enabled": false}
 	apiValues["storage"] = map[string]any{"existingClaim": "gameplane-api-data"}
 	trust["clientCertRef"] = map[string]any{"name": newClient}
 	syncArgo(t, workload, revision, "prune-and-renew-client", true, values)
+	monitoring["dashboards"] = map[string]any{"enabled": false}
+	syncArgo(t, monitoringRelease, revision, "prune-dashboards", true, monitoring)
 	if _, err := dashboards.Get(ctx, dashboard.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("expected Argo to prune the dashboard: %v", err)
 	}

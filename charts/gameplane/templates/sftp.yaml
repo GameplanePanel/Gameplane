@@ -45,7 +45,8 @@ sftp.serviceTokenSecret must hold the token created there.
 {{- $tokenSecret := include "gameplane.sftpTokenSecret" . }}
 {{- $apiURL := ternary (printf "http://gameplane-api.%s.svc" .Release.Namespace) $sftp.apiURL $local }}
 {{- /* /metrics has no authentication: it listens on the pod address only when a ServiceMonitor scrapes it, and never on the public SFTP Service. */}}
-{{- $metrics := .Values.serviceMonitors.enabled }}
+{{- $monitor := $sftp.serviceMonitor | default dict }}
+{{- $metrics := $monitor.enabled }}
 {{- /* Generated once: lookup returns the live Secret on install and upgrade; offline renders regenerate it. */}}
 {{- if not $sftp.hostKeySecret }}
 {{- $old := lookup "v1" "Secret" .Release.Namespace "gameplane-sftp-host-key" }}
@@ -214,7 +215,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "gameplane.labels" . | nindent 4 }}
-    {{- with .Values.serviceMonitors.labels }}
+    {{- with $monitor.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
@@ -242,8 +243,8 @@ spec:
     - ports:
         - { protocol: TCP, port: {{ int $sftp.port }} }
     {{- if $metrics }}
-    {{- with .Values.serviceMonitors.scrapeNamespaceSelector }}
-    # Prometheus only, on the metrics port (serviceMonitors.scrapeNamespaceSelector).
+    {{- with $monitor.scrapeNamespaceSelector }}
+    # Prometheus only, on the metrics port (sftp.serviceMonitor.scrapeNamespaceSelector).
     - from:
         - namespaceSelector:
             {{- toYaml . | nindent 12 }}
