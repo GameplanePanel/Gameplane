@@ -153,7 +153,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {
 			b, scoped := access.ServerFrom(req.Context())
 			if !scoped {
-				if access.RuntimeFrom(req.Context()) != nil || path == "/players" && req.URL.Query().Has("projection") {
+				if path == "/status" || access.RuntimeFrom(req.Context()) != nil || path == "/players" && req.URL.Query().Has("projection") {
 					http.NotFound(w, req)
 					return
 				}
@@ -173,7 +173,6 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 				return
 			}
 			ctx := req.Context()
-			can := func(id string) bool { return gameOperation(ctx, b, id, "GET", path, sa.Selector{}) }
 			empty := func() { http.Error(w, "operation unavailable", http.StatusForbidden) }
 			if path == "/players" {
 				selected.projectRoster(w, req, b)
@@ -184,7 +183,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 				return
 			}
 			id := map[string]string{"/players/banned": "players.bans", "/players/operators": "players.operators", "/players/whitelist": "allowlist.view"}[path]
-			if id == "" || !can(id) {
+			if id == "" || !gameOperation(ctx, b, id, "GET", path, sa.Selector{}) {
 				empty()
 				return
 			}
@@ -193,20 +192,31 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 				http.Error(w, "listing unavailable", http.StatusBadGateway)
 				return
 			}
+			live, current := refreshGameBinding(ctx, b, "")
+			if !current || !gameOperation(ctx, live, id, "GET", path, sa.Selector{}) {
+				empty()
+				return
+			}
+			// A listing can outlive a detail grant or moderation permission.
+			// Never add fields or issue targets based only on a late grant.
+			can := func(action, method, route string) bool {
+				return gameOperation(ctx, b, action, method, route, sa.Selector{}) &&
+					gameOperation(ctx, live, action, method, route, sa.Selector{})
+			}
+			ident := can("players.identityDetails", "GET", path)
 			if path == "/players/whitelist" {
 				var names []string
 				if json.Unmarshal(buf.body.Bytes(), &names) != nil {
 					http.Error(w, "invalid listing", http.StatusBadGateway)
 					return
 				}
-				ident := can("players.identityDetails")
 				actions := []string{}
-				if gameOperation(ctx, b, "allowlist.remove", "POST", "/players/whitelist/remove", sa.Selector{}) {
+				if can("allowlist.remove", "POST", "/players/whitelist/remove") {
 					actions = append(actions, "allowlist.remove")
 				}
 				entries := make([]rosterEntry, 0, len(names))
 				for i, name := range names {
-					row, _ := projectPlayer(ctx, b, rosterEntry{Name: name}, ident, false, actions)
+					row, _ := projectPlayer(ctx, live, rosterEntry{Name: name}, ident, false, actions)
 					names[i] = row.DisplayName
 					entries = append(entries, row)
 				}
@@ -224,48 +234,17 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 			}
 			out := []rosterEntry{}
 			var actions []string
-			if path == "/players/banned" && gameOperation(ctx, b, "players.unban", "POST", "/players/unban", sa.Selector{}) {
+			banDetails := path == "/players/banned" && can("players.banDetails", "GET", path)
+			if path == "/players/banned" && can("players.unban", "POST", "/players/unban") {
 				actions = []string{"players.unban"}
 			}
 			for _, e := range raw {
-				row, _ := projectPlayer(ctx, b, e, can("players.identityDetails"), can("players.banDetails"), actions)
+				row, _ := projectPlayer(ctx, live, e, ident, banDetails, actions)
 				out = append(out, row)
 			}
 			writeJSON(w, out)
 		}
 	})
-}
-
-func (p *proxy) metricResponse(w http.ResponseWriter, req *http.Request, b access.Binding) {
-	selected := map[string]bool{}
-	for _, id := range b.Server.MetricIDs() {
-		if gameOperation(req.Context(), b, "metrics.view", "GET", "/status", sa.Selector{Field: id}) {
-			selected[id] = true
-		}
-	}
-	if len(selected) == 0 {
-		http.Error(w, "no visible readouts", http.StatusForbidden)
-		return
-	}
-	buf, ok := gameResult(req, p.httpProxy("/status"))
-	type metric struct {
-		ID          string `json:"id"`
-		DisplayName string `json:"displayName,omitempty"`
-		Value       string `json:"value"`
-		Unit        string `json:"unit,omitempty"`
-	}
-	var values []metric
-	if !ok || json.Unmarshal(buf.body.Bytes(), &values) != nil {
-		http.Error(w, "readouts unavailable", http.StatusBadGateway)
-		return
-	}
-	out := []metric{}
-	for _, value := range values {
-		if selected[value.ID] {
-			out = append(out, value)
-		}
-	}
-	writeJSON(w, out)
 }
 
 type moderationRequest struct {

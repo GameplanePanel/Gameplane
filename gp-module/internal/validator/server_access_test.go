@@ -34,6 +34,9 @@ func TestTemplateServerAccess(t *testing.T) {
 		{"protected action", "server.view", "members.invite", "members.invite"},
 		{"extra selector", "actionId: pause-match", "actionId: pause-match, field: image", "selector"},
 		{"unknown command", "actionId: pause-match", "actionId: absent", "absent"},
+		{"boolean flags", "displayName: Pause", "displayName: Pause\n        danger: true\n        confirm: false", ""},
+		{"nested danger", "displayName: Pause", "displayName: Pause\n        danger: {text: private}", "danger must be a boolean"},
+		{"quoted confirmation", "displayName: Pause", "displayName: Pause\n        confirm: 'false'", "confirm must be a boolean"},
 		{"disguised moderation", "mp_pause_match", "kick {{.Params.player}}", "players.kick"},
 		{"viewer write", "baseRole: power-user", "baseRole: viewer", "viewer"},
 		{"unknown base", "baseRole: administrator", "baseRole: admin", "admin"},
@@ -111,6 +114,10 @@ func TestCanonicalCommandsCannotHideInAliasesOrMetrics(t *testing.T) {
 		{"restart alias", "restart {{.Params.seconds}}", false, "power.restart"},
 		{"metric cannot pause", "mp_pause_match", true, "single named action"},
 		{"metric cannot save", "save-all flush", true, "single named action"},
+		{"difficulty setter", "difficulty hard", true, "game action"},
+		{"mixed write", "difficulty; SaveWorld", true, "game action"},
+		{"protected roster", "listplayers", true, "player projection"},
+		{"bare difficulty", "difficulty", true, ""},
 		{"unrelated metric", "status", true, ""},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
@@ -145,6 +152,58 @@ func TestCanonicalCommandsCannotHideInAliasesOrMetrics(t *testing.T) {
 				t.Fatalf("expected %s at permission 0, got %+v", tc.want, findings)
 			}
 		})
+	}
+}
+
+func TestStatusAuthoringChecksUnselectedQueriesAndExactCountExtraction(t *testing.T) {
+	// A dashboard permission is optional, but monitoring can still poll
+	// every readout. Authoring must check even a template with no grants.
+	fragment := `  rcon: {protocol: source, port: 25575}
+  capabilities:
+    status:
+      metrics:
+        - {id: query, displayName: Difficulty, command: difficulty, regex: '(?P<value>.*)'}
+        - {id: count, displayName: Count, command: list, regex: 'There are (?P<value>\d+) of a max'}
+        - {id: write, displayName: Write, command: 'seed; difficulty hard', regex: '(?P<value>.*)'}
+        - {id: roster, displayName: Roster, command: list, regex: '(?P<value>.*)'}
+`
+	report, err := ValidateFiles("srv-test", srvFilesFor("", fragment), ValidateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields []string
+	for _, finding := range report.Findings {
+		if strings.HasPrefix(finding.Field, "spec.capabilities.status.metrics[") && strings.HasSuffix(finding.Field, "].command") && finding.Level == SeverityError {
+			fields = append(fields, finding.Field)
+		}
+	}
+	if strings.Join(fields, ",") != "spec.capabilities.status.metrics[2].command,spec.capabilities.status.metrics[3].command" {
+		t.Fatalf("unexpected read-only checks: %v (%v)", fields, report.Findings)
+	}
+}
+
+func TestMetricPermissionValidationUsesTheEffectiveAdapter(t *testing.T) {
+	for _, tc := range []struct {
+		game, protocol, command, regex string
+		valid                          bool
+	}{
+		{"minecraft-java", "source", "list", `There are (?P<value>\d+) of a max`, true},
+		{"minecraft-java", "source", "list", "(?P<value>.*)", false},
+		{"minecraft-java", "rest", "list", `There are (?P<value>\d+) of a max`, false},
+		{"vintage-story", "source", "stats", "(?P<value>.*)", false},
+		{"other", "rest", "stats", "(?P<value>.*)", true},
+		{"other", "palworld", "settings", "(?P<value>.*)", false},
+		{"palworld", "palworld", "announce hello", "(?P<value>.*)", false},
+	} {
+		spec := map[string]any{
+			"game": tc.game, "rcon": map[string]any{"protocol": tc.protocol},
+			"capabilities": map[string]any{"status": map[string]any{"metrics": []any{map[string]any{"id": "read", "command": tc.command, "regex": tc.regex}}}},
+			"serverAccess": map[string]any{"permissions": []any{map[string]any{"id": "view", "action": "metrics.view", "selector": map[string]any{"field": "read"}}}},
+		}
+		findings, err := ValidateAccessSpec(spec)
+		if err != nil || (len(findings) == 0) != tc.valid || !tc.valid && (len(findings) != 1 || findings[0].Field != "spec.serverAccess.permissions[0]") {
+			t.Errorf("metric %s/%s %q: findings=%+v, err=%v", tc.game, tc.protocol, tc.command, findings, err)
+		}
 	}
 }
 

@@ -3,10 +3,12 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -124,44 +126,120 @@ func TestResources_ManagedTemplate_ModNameFallback(t *testing.T) {
 	}
 }
 
+// Exercise the generic PUT with the current revision and the same write-only
+// reference omission as a client. Check storage, not just the projected reply.
+func tunnelPUT(t *testing.T, k *kube.Client, gs *unstructured.Unstructured) func(map[string]any, int) {
+	t.Helper()
+	r := adminWorkloadRoutes(t, k)
+	ns, name := gs.GetNamespace(), gs.GetName()
+	read := func() (*unstructured.Unstructured, *corev1.Secret) {
+		t.Helper()
+		server, err := k.GetServer(t.Context(), ns, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret, err := k.Typed.CoreV1().Secrets(ns).Get(t.Context(), name+"-tunnel-auth", metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return server, nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return server, secret
+	}
+	return func(tunnel map[string]any, want int) {
+		t.Helper()
+		before, priorSecret := read()
+		body := before.DeepCopy()
+		if tunnel == nil {
+			unstructured.RemoveNestedField(body.Object, "spec", "networking", "tunnel")
+		} else if err := unstructured.SetNestedMap(body.Object, tunnel, "spec", "networking", "tunnel"); err != nil {
+			t.Fatal(err)
+		}
+		unstructured.RemoveNestedField(body.Object, "spec", "networking", "tunnel", "credentialsSecretRef")
+		rr := do(t, r, http.MethodPut, "/servers/"+name, body)
+		if rr.Code != want {
+			t.Fatalf("PUT tunnel %v: got %d %s, want %d", tunnel, rr.Code, rr.Body, want)
+		}
+		after, secret := read()
+		if want == http.StatusForbidden {
+			if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(priorSecret, secret) {
+				t.Fatal("refused tunnel update changed the GameServer or its Secret")
+			}
+			return
+		}
+		saved, found, err := unstructured.NestedMap(after.Object, "spec", "networking", "tunnel")
+		if err != nil || found != (tunnel != nil) || !reflect.DeepEqual(saved, tunnel) {
+			t.Fatalf("stored tunnel = %v, want %v: %v", saved, tunnel, err)
+		}
+		if tunnel == nil || tunnel["provider"] == strAt(before, "spec", "networking", "tunnel", "provider") {
+			if !reflect.DeepEqual(priorSecret, secret) {
+				t.Fatal("disabling or removing a tunnel changed its Secret")
+			}
+		}
+	}
+}
+
+// Legacy tunnels can be enabled without a link. Shutdown must commit before
+// changing providers, and a detached credential cannot enable the new one.
+func switchUnlinkedTunnel(t *testing.T, k *kube.Client, gs *unstructured.Unstructured) {
+	t.Helper()
+	put := tunnelPUT(t, k, gs)
+	on := map[string]any{"enabled": true, "provider": "tailscale"}
+	off := map[string]any{"enabled": false, "provider": "tailscale"}
+	put(on, http.StatusForbidden)
+	put(off, http.StatusForbidden)
+	put(map[string]any{"enabled": false, "provider": "frp"}, http.StatusOK)
+	put(on, http.StatusForbidden)
+	put(off, http.StatusOK)
+	put(on, http.StatusForbidden)
+}
+
+func TestResources_Update_DisabledLinkedTunnel_BlocksSwitchAndRemoval(t *testing.T) {
+	const ref = "test-server-tunnel-auth"
+	gs := tunnelWithReference(t, ref, true)
+	k := fakeKubeClient(gs, redactTemplate(), ownedServerInput("Secret", ref, gs))
+	secret := ownedTunnelAuthSecret(gs.GetNamespace(), gs.GetName(), string(gs.GetUID()), map[string]string{"token": "frp-token"})
+	if _, err := k.Typed.CoreV1().Secrets(gs.GetNamespace()).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	put := tunnelPUT(t, k, gs)
+	disabled := disabledFRP()
+	disabled["credentialsSecretRef"] = map[string]any{"name": ref}
+	put(disabled, http.StatusOK)
+	disabled["provider"] = "tailscale"
+	put(disabled, http.StatusForbidden)
+	put(nil, http.StatusForbidden)
+}
+
 // A provider switch must prune the superseded key from a legacy
 // multi-provider Secret once the spec write succeeds.
 func TestResources_Update_TunnelProviderSwitch_PrunesStaleCredential(t *testing.T) {
 	const ns, name, uid = "gameplane-games", "alpha", "test-uid-1"
 	gs := gameServerWithTunnel(ns, name, uid, "frp")
-	secret := ownedTunnelAuthSecret(ns, name, uid, map[string]string{"token": "frp-token", "authKey": "ts-key"})
+	secret := ownedTunnelAuthSecret(ns, name, uid, map[string]string{
+		"token": "frp-token", "secretKey": "playit-key", "authKey": "ts-key", "other": "preserve",
+	})
 	k := fakeKubeClient(gs, redactTemplate())
 	if _, err := k.Typed.CoreV1().Secrets(ns).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("seed secret: %v", err)
 	}
-	r := adminWorkloadRoutes(t, k)
-
-	body := map[string]any{
-		"apiVersion": "gameplane.local/v1alpha1",
-		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid, "resourceVersion": "1"},
-		"spec": map[string]any{
-			"templateRef": map[string]any{"name": "minecraft"},
-			"networking": map[string]any{
-				"expose": "ClusterIP",
-				"tunnel": map[string]any{"enabled": true, "provider": "tailscale"},
-			},
-		},
-	}
-	rr := do(t, r, "PUT", "/servers/"+name, body)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("put: got %d %s, want 200", rr.Code, rr.Body)
-	}
+	switchUnlinkedTunnel(t, k, gs)
 
 	got, err := k.Typed.CoreV1().Secrets(ns).Get(t.Context(), name+"-tunnel-auth", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get secret: %v", err)
 	}
-	if _, ok := got.Data["token"]; ok {
-		t.Fatalf("frp token still present after provider switch: %v", got.Data)
+	for _, key := range []string{"token", "secretKey"} {
+		if _, ok := got.Data[key]; ok {
+			t.Fatalf("obsolete key %q still present after provider switch", key)
+		}
 	}
 	if string(got.Data["authKey"]) != "ts-key" {
-		t.Fatalf("authKey = %q, want ts-key (new provider's key must survive)", got.Data["authKey"])
+		t.Fatal("provider switch changed the destination authKey")
+	}
+	if string(got.Data["other"]) != "preserve" {
+		t.Fatal("provider switch changed unrelated Secret data")
 	}
 }
 
@@ -204,8 +282,7 @@ func TestResources_Update_TunnelProviderUnchanged_LeavesSecretAlone(t *testing.T
 	}
 }
 
-// Removing the tunnel from the spec is not a provider switch: the stored
-// credential stays, so turning the tunnel back on does not need it re-entered.
+// Removing a disabled, unlinked tunnel leaves its detached credential intact.
 func TestResources_Update_TunnelRemoved_KeepsStoredCredential(t *testing.T) {
 	const ns, name, uid = "gameplane-games", "delta", "test-uid-4"
 	gs := gameServerWithTunnel(ns, name, uid, "frp")
@@ -214,21 +291,10 @@ func TestResources_Update_TunnelRemoved_KeepsStoredCredential(t *testing.T) {
 	if _, err := k.Typed.CoreV1().Secrets(ns).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("seed secret: %v", err)
 	}
-	r := adminWorkloadRoutes(t, k)
-
-	body := map[string]any{
-		"apiVersion": "gameplane.local/v1alpha1",
-		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid, "resourceVersion": "1"},
-		"spec": map[string]any{
-			"templateRef": map[string]any{"name": "minecraft"},
-			"networking":  map[string]any{"expose": "ClusterIP"},
-		},
-	}
-	rr := do(t, r, "PUT", "/servers/"+name, body)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("put: got %d %s, want 200", rr.Code, rr.Body)
-	}
+	put := tunnelPUT(t, k, gs)
+	put(nil, http.StatusForbidden)
+	put(map[string]any{"enabled": false, "provider": "frp"}, http.StatusOK)
+	put(nil, http.StatusOK)
 
 	got, err := k.Typed.CoreV1().Secrets(ns).Get(t.Context(), name+"-tunnel-auth", metav1.GetOptions{})
 	if err != nil {
@@ -245,26 +311,9 @@ func TestResources_Update_TunnelProviderSwitch_MissingSecretNotAnError(t *testin
 	const ns, name, uid = "gameplane-games", "gamma", "test-uid-3"
 	gs := gameServerWithTunnel(ns, name, uid, "frp")
 	k := fakeKubeClient(gs, redactTemplate()) // no tunnel-auth secret seeded
-	r := adminWorkloadRoutes(t, k)
-
-	body := map[string]any{
-		"apiVersion": "gameplane.local/v1alpha1",
-		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid, "resourceVersion": "1"},
-		"spec": map[string]any{
-			"templateRef": map[string]any{"name": "minecraft"},
-			"networking": map[string]any{
-				"expose": "ClusterIP",
-				"tunnel": map[string]any{"enabled": true, "provider": "tailscale"},
-			},
-		},
-	}
-	rr := do(t, r, "PUT", "/servers/"+name, body)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("put: got %d %s, want 200 even with no tunnel-auth secret", rr.Code, rr.Body)
-	}
-	if _, err := k.Typed.CoreV1().Secrets(ns).Get(t.Context(), name+"-tunnel-auth", metav1.GetOptions{}); err == nil {
-		t.Fatal("prune path must not create a tunnel-auth secret that didn't exist")
+	switchUnlinkedTunnel(t, k, gs)
+	if _, err := k.Typed.CoreV1().Secrets(ns).Get(t.Context(), name+"-tunnel-auth", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("prune path must leave the Secret absent, got %v", err)
 	}
 }
 

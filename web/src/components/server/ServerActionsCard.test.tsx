@@ -6,23 +6,32 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { ServerActionsCard } from "./ServerActionsCard";
-import type { GameServer, GameTemplate, ServerActionDecl } from "@/types";
+import { ServerStatusCard } from "./ServerStatusCard";
+import type { ActionRequest } from "@/lib/useServerActionDecisions";
+import type { GameServer, GameServerPhase, GameTemplate, ServerActionDecl } from "@/types";
 
 const fetchMock = vi.fn();
+const previewBatches: ActionRequest[][] = [];
+const blockedMetrics = new Set<string>();
 
 beforeEach(() => {
   scopedControl = true;
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     const url = new URL(path, "https://app.example");
     if (url.pathname.endsWith("/access/preview") && !url.searchParams.has("cluster")) {
-      const body = JSON.parse(String(init?.body)) as { requests: unknown[] };
-      return Promise.resolve(jsonRes(body.requests.map(() => ({status:"permitted"}))));
+      const body = JSON.parse(String(init?.body)) as { requests: ActionRequest[] };
+      previewBatches.push(body.requests);
+      return Promise.resolve(jsonRes(body.requests.map(({ action, selector }) => ({
+        status: action === "metrics.view" && (!selector?.field || blockedMetrics.has(selector.field)) ? "denied" : "permitted",
+      }))));
     }
     return fetchMock(path, init);
   });
 });
 afterEach(() => {
   fetchMock.mockReset();
+  previewBatches.length = 0;
+  blockedMetrics.clear();
   vi.unstubAllGlobals();
 });
 
@@ -76,6 +85,18 @@ function tmpl(actions: ServerActionDecl[], consoleMode?: "pty"): GameTemplate {
       capabilities: { actions },
     },
   };
+}
+
+function overviewCards(game: GameTemplate, phase: GameServerPhase = "Running") {
+  const gs: GameServer = {
+    metadata: { name: "s1" }, spec: { templateRef: { name: game.metadata.name } }, status: { phase },
+  };
+  return <ResourceTargetProvider target={{ name: "s1", uid: "uid-1", namespace: "games", cluster: "local" }}
+    access={{ availableActions: ["actions.run", "metrics.view"], canControl: false, canWrite: false,
+      canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
+    <ServerStatusCard name="s1" tmpl={game} gs={gs} running={phase === "Running"} />
+    <ServerActionsCard name="s1" tmpl={game} gs={gs} />
+  </ResourceTargetProvider>;
 }
 
 describe("ServerActionsCard", () => {
@@ -192,6 +213,12 @@ describe("ServerActionsCard", () => {
       ],
     };
 
+    function difficultyGame() {
+      const game = tmpl([difficultyAction]);
+      game.spec.capabilities!.status = { metrics: [{ id: "difficulty", displayName: "Difficulty" }] };
+      return game;
+    }
+
     // routeStatus layers a /servers/s1/status answer over routeFetch.
     function routeStatus(readings: unknown) {
       const base = fetchMock.getMockImplementation();
@@ -206,7 +233,7 @@ describe("ServerActionsCard", () => {
       const runs: RunCall[] = [];
       routeFetch("operator", runs);
       routeStatus([{ id: "difficulty", value: "Easy" }]);
-      renderWithQuery(<ServerActionsCard name="s1" tmpl={tmpl([difficultyAction])} />);
+      renderWithQuery(<ServerActionsCard name="s1" tmpl={difficultyGame()} />);
       const open = await screen.findByRole("button", { name: /set difficulty/i });
       await waitFor(() => expect(open).not.toBeDisabled());
       fireEvent.click(open);
@@ -224,7 +251,7 @@ describe("ServerActionsCard", () => {
       const runs: RunCall[] = [];
       routeFetch("operator", runs);
       routeStatus([{ id: "difficulty", value: "Easy" }]);
-      renderWithQuery(<ServerActionsCard name="s1" tmpl={tmpl([difficultyAction])} />);
+      renderWithQuery(<ServerActionsCard name="s1" tmpl={difficultyGame()} />);
       const open = await screen.findByRole("button", { name: /set difficulty/i });
       await waitFor(() => expect(open).not.toBeDisabled());
       fireEvent.click(open);
@@ -244,7 +271,7 @@ describe("ServerActionsCard", () => {
       const runs: RunCall[] = [];
       routeFetch("operator", runs);
       routeStatus([{ id: "difficulty", value: "Extreme" }]);
-      renderWithQuery(<ServerActionsCard name="s1" tmpl={tmpl([difficultyAction])} />);
+      renderWithQuery(<ServerActionsCard name="s1" tmpl={difficultyGame()} />);
       await waitFor(() =>
         expect(
           fetchMock.mock.calls.some(([u]) => String(u).includes("/servers/s1/status")),
@@ -258,6 +285,130 @@ describe("ServerActionsCard", () => {
       await waitFor(() =>
         expect(runs).toEqual([{ id: "set-difficulty", params: { level: "normal" } }]),
       );
+    });
+
+    it.each(["undeclared", "blocked"])("skips status and keeps the default when the metric is %s", async reason => {
+      const runs: RunCall[] = [];
+      routeFetch("operator", runs);
+      routeStatus([{ id: "difficulty", value: "Easy" }]);
+      const game = reason === "undeclared" ? tmpl([difficultyAction]) : difficultyGame();
+      if (reason === "blocked") blockedMetrics.add("difficulty");
+      renderWithQuery(<ServerActionsCard name="s1" tmpl={game} />);
+      fireEvent.click(await screen.findByRole("button", { name: /set difficulty/i }));
+      expect(await screen.findByRole("button", { name: /difficulty/i })).toHaveTextContent("normal");
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/servers/s1/status"))).toBe(false);
+      if (reason === "undeclared") expect(previewBatches.flat().some(r => r.action === "metrics.view")).toBe(false);
+      expect(runs).toEqual([]);
+    });
+
+    it.each(["Pending", "Starting", "Stopping", "Stopped", "Suspended", "Failed"] as const)(
+      "disables named commands and skips status when the server is %s", async phase => {
+        const runs: RunCall[] = [];
+        routeFetch("operator", runs);
+        const game = difficultyGame();
+        game.spec.capabilities!.actions!.push({ id: "save", displayName: "Save world" });
+        baseRenderWithQuery(overviewCards(game, phase));
+        const dialog = await screen.findByRole("button", { name: /set difficulty/i });
+        const immediate = screen.getByRole("button", { name: "Save world" });
+        expect(dialog).toBeDisabled();
+        expect(immediate).toBeDisabled();
+        fireEvent.click(dialog);
+        fireEvent.click(immediate);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/servers/s1/status"))).toBe(false);
+        expect(runs).toEqual([]);
+      },
+    );
+
+    it("keeps an unfinished command cancellable but cannot submit while the server restarts", async () => {
+      const runs: RunCall[] = [];
+      routeFetch("operator", runs);
+      const game = tmpl([{ id: "broadcast", displayName: "Broadcast", params: [{ name: "message", type: "string" }] }]);
+      const { client, rerender } = baseRenderWithQuery(overviewCards(game));
+      fireEvent.click(await screen.findByRole("button", { name: "Broadcast" }));
+      const input = await screen.findByRole("textbox", { name: /message/i });
+      fireEvent.change(input, { target: { value: "retained" } });
+      rerender(<QueryClientProvider client={client}>{overviewCards(game, "Stopped")}</QueryClientProvider>);
+      expect(input).toHaveValue("retained");
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+      const run = screen.getByRole("button", { name: "Run" });
+      expect(run).toBeDisabled();
+      fireEvent.click(run);
+      fireEvent.keyDown(input, { key: "Enter" });
+      fireEvent.keyUp(input, { key: "Enter" });
+      expect(runs).toEqual([]);
+      rerender(<QueryClientProvider client={client}>{overviewCards(game)}</QueryClientProvider>);
+      expect(run).toBeEnabled();
+      fireEvent.click(run);
+      await waitFor(() => expect(runs).toEqual([{ id: "broadcast", params: { message: "retained" } }]));
+    });
+
+    it("closes a dialog if a parameter changes along with a withdrawn prefill hint", async () => {
+      const runs: RunCall[] = [];
+      routeFetch("operator", runs);
+      routeStatus([{ id: "difficulty", value: "Easy" }]);
+      const game = difficultyGame();
+      const { client, rerender } = baseRenderWithQuery(overviewCards(game));
+      fireEvent.click(await screen.findByRole("button", { name: /set difficulty/i }));
+      await screen.findByRole("dialog");
+      const changed = structuredClone(game);
+      changed.spec.capabilities!.status!.metrics = [];
+      const param = changed.spec.capabilities!.actions![0].params![0];
+      delete param.currentFrom;
+      param.default = "hard";
+      rerender(<QueryClientProvider client={client}>{overviewCards(changed)}</QueryClientProvider>);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(runs).toEqual([]);
+    });
+
+    it("shares the status read and clears a revoked prefill while keeping an explicit edit to another parameter", async () => {
+      const runs: RunCall[] = [];
+      routeFetch("operator", runs);
+      routeStatus([{ id: "motd", value: "private greeting" }, { id: "mode", value: "live mode" }]);
+      const game = tmpl([{
+        id: "announce", displayName: "Announce",
+        params: [
+          { name: "message", type: "string", currentFrom: "motd", default: "default greeting" },
+          { name: "mode", type: "string", currentFrom: "mode" },
+        ],
+      }]);
+      game.spec.capabilities!.status = { metrics: [
+        { id: "motd", displayName: "Private label" }, { id: "mode", displayName: "Current mode" },
+      ] };
+      const { client, rerender } = baseRenderWithQuery(overviewCards(game));
+      expect(await screen.findByText("private greeting")).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: "Announce" }));
+      const message = await screen.findByRole("textbox", { name: /message/i });
+      const mode = screen.getByRole("textbox", { name: /mode/i });
+      await waitFor(() => expect(message).toHaveValue("private greeting"));
+      expect(mode).toHaveValue("live mode");
+      fireEvent.change(mode, { target: { value: "my edit" } });
+      const statusRequests = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/servers/s1/status"));
+      expect(statusRequests()).toHaveLength(1);
+      expect(previewBatches).toHaveLength(1);
+      expect(previewBatches[0]).toHaveLength(3);
+      expect(previewBatches[0].map(request => request.selector)).toEqual(expect.arrayContaining([
+        { actionId: "announce" }, { field: "motd" }, { field: "mode" },
+      ]));
+
+      blockedMetrics.add("motd");
+      await act(async () => { await client.invalidateQueries({ predicate: query => query.queryKey.includes("decisions") }); });
+      await waitFor(() => expect(statusRequests()).toHaveLength(2));
+      await waitFor(() => expect(message).toHaveValue("default greeting"));
+      expect(mode).toHaveValue("my edit");
+      expect(screen.queryByText("Private label")).toBeNull();
+      expect(screen.queryByText("private greeting")).toBeNull();
+      expect(await screen.findByText("live mode")).toBeInTheDocument();
+
+      // The next effective-template refresh removes the blocked hint too.
+      const narrowed = structuredClone(game);
+      narrowed.spec.capabilities!.status!.metrics!.shift();
+      delete narrowed.spec.capabilities!.actions![0].params![0].currentFrom;
+      rerender(<QueryClientProvider client={client}>{overviewCards(narrowed)}</QueryClientProvider>);
+      expect(screen.getByRole("textbox", { name: /message/i })).toHaveValue("default greeting");
+      expect(screen.getByRole("textbox", { name: /mode/i })).toHaveValue("my edit");
+      fireEvent.click(screen.getByRole("button", { name: "Run" }));
+      await waitFor(() => expect(runs).toEqual([{ id: "announce", params: { message: "default greeting", mode: "my edit" } }]));
     });
   });
 
