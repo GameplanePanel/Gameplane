@@ -18,7 +18,10 @@
 #
 # Profile defaults to "default". The "postgres" profile (spec 013 US5) runs
 # the standard API image against deploy/kind/postgres.yaml using the DSN
-# referenced by the gameplane-postgres Secret.
+# referenced by the gameplane-postgres Secret. The "bundled-db" profile
+# (spec 055) has three workers, installs CloudNativePG through cnpg.sh and lets
+# the chart create the panel database. Every other profile names SQLite, so it
+# stays on SQLite whatever the chart's default is.
 
 set -euo pipefail
 
@@ -32,9 +35,9 @@ kindnet | cilium) ;;
 *) echo "unsupported E2E CNI: ${CNI}" >&2; exit 2 ;;
 esac
 case "${PROFILE}" in
-default | postgres | postgres-ha | two-node | management) ;;
+default | postgres | postgres-ha | two-node | management | bundled-db) ;;
 *)
-    echo "unknown profile '${PROFILE}' (want default, postgres, postgres-ha, two-node or management)" >&2
+    echo "unknown profile '${PROFILE}' (want default, postgres, postgres-ha, two-node, management or bundled-db)" >&2
     exit 2
     ;;
 esac
@@ -44,34 +47,11 @@ CHART_DIR="${REPO}/charts/gameplane"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "missing: $1" >&2; exit 1; }; }
 
-# MetalLB manifest pin. Bumping it is a deliberate edit — never fetch a
-# floating ref, or a CI run silently changes its load-balancer implementation.
-METALLB_VERSION="v0.14.9"
-
 # kind ships no LoadBalancer implementation, so without MetalLB every
 # LoadBalancer Service sits at <pending> forever and the address-pool tests
 # would assert against nothing.
-install_metallb() {
-    if kubectl get namespace metallb-system >/dev/null 2>&1; then
-        echo "MetalLB already installed — skipping"
-        return 0
-    fi
-    echo "installing MetalLB ${METALLB_VERSION}"
-    kubectl apply -f \
-        "https://raw.githubusercontent.com/metallb/metallb/${METALLB_VERSION}/config/manifests/metallb-native.yaml"
-    kubectl wait --namespace metallb-system \
-        --for=condition=Available deployment/controller --timeout=180s
-    # `kubectl wait --selector` exits 1 with "no matching resources found" when
-    # the selector matches nothing *at call time* — it does not poll for the
-    # first match — which under `set -e` aborts the whole bootstrap. Wait for
-    # the DaemonSet to materialise first; rollout status does poll.
-    kubectl rollout status --namespace metallb-system \
-        daemonset/speaker --timeout=180s
-    kubectl wait --namespace metallb-system \
-        --for=condition=Ready pod \
-        --selector=component=speaker \
-        --timeout=180s
-}
+# shellcheck source=deploy/kind/metallb.sh
+. "${HERE}/metallb.sh"
 
 # The two test pools the Track B e2e coverage assigns from. Their ranges MUST
 # be carved from the kind docker bridge subnet: an address outside it is
@@ -204,6 +184,9 @@ up)
         extra_nodes="  - role: worker"
     elif [[ "${PROFILE}" == "management" || "${PROFILE}" == "postgres-ha" ]]; then
         extra_nodes=$'  - role: worker\n  - role: worker'
+    elif [[ "${PROFILE}" == "bundled-db" ]]; then
+        # One worker per copy of the database, so a test can stop one.
+        extra_nodes=$'  - role: worker\n  - role: worker\n  - role: worker'
     fi
     kind create cluster --name "${CLUSTER}" --wait "${kind_wait}" --config - <<EOF
 kind: Cluster
@@ -236,11 +219,13 @@ EOF
 
     if [ "${CNI}" = cilium ]; then
         # Pin the enforcing CNI; kindnet does not implement NetworkPolicy.
+        # Keep policyCIDRMatchMode at its default, as most installs do: node
+        # addresses then match no CIDR rule, so agents and sentinels reach the
+        # API server only through the chart's CiliumNetworkPolicies.
         # https://docs.cilium.io/en/stable/installation/kind/
         helm upgrade --install cilium cilium --repo https://helm.cilium.io/ \
             --version 1.20.3 --namespace kube-system \
             --set image.pullPolicy=IfNotPresent --set ipam.mode=kubernetes \
-            --set policyCIDRMatchMode=nodes \
             --set operator.replicas=1 --wait --timeout 5m
         kubectl wait nodes --all --for=condition=Ready --timeout=120s
     fi
@@ -429,7 +414,7 @@ EOF
     kubectl rollout status --namespace gameplane-system \
         deployment/gameplane-test-fakeoidc --timeout=120s
 
-    DB_SETS=()
+    DB_SETS=(--set api.db.driver=sqlite)
     NETWORK_SETS=()
     if [ "${CNI}" = cilium ]; then
         # Single-node IPv4 fixture: use actual endpoint/source addresses.
@@ -443,6 +428,16 @@ EOF
     fi
     if [[ "${PROFILE}" == postgres || "${PROFILE}" == postgres-ha ]]; then
         DB_SETS=(--set api.db.driver=postgres --set api.db.existingSecret=gameplane-postgres)
+    fi
+    HELM_TIMEOUT=5m
+    if [[ "${PROFILE}" == bundled-db ]]; then
+        # The previous CloudNativePG version: the bucket's drills then also
+        # prove the oldest supported one, and one of them upgrades it.
+        "${HERE}/cnpg.sh" install "$("${HERE}/cnpg.sh" previous-chart)"
+        DB_SETS=(--set api.db.driver=postgres)
+        # The API is ready only after the nodes pulled the PostgreSQL image
+        # and the first copy of the database started.
+        HELM_TIMEOUT=10m
     fi
     if [[ "${PROFILE}" == postgres-ha ]]; then
         kubectl label nodes "${CLUSTER}-worker" "${CLUSTER}-worker2" gameplane-ha=worker
@@ -501,7 +496,7 @@ EOF
         --set "api.telemetry.receiver.enabled=true" \
         ${DB_SETS[@]+"${DB_SETS[@]}"} \
         ${NETWORK_SETS[@]+"${NETWORK_SETS[@]}"} \
-        --wait --timeout 5m
+        --wait --timeout "${HELM_TIMEOUT}"
 
     echo
     echo "✓ cluster ${CLUSTER} ready (image tag ${TAG}, profile ${PROFILE})"

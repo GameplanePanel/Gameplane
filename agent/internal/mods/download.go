@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -102,11 +103,30 @@ func redactURLErr(err error) error {
 	return err
 }
 
+// factorioReleaseID is the hash that ends a mod portal download link.
+var factorioReleaseID = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+
+// isFactorioDownload reports whether u is a mod portal download link,
+// https://mods.factorio.com/download/<mod>/<release id>. The caller chooses
+// both the URL and the provider, so the portal credentials go to no other
+// page: one that echoes its query string would be saved as a "mod" and hand
+// the token to anyone who can read the server's files.
+func isFactorioDownload(u *url.URL) bool {
+	if u.Scheme != "https" || u.User != nil || !strings.EqualFold(u.Host, "mods.factorio.com") {
+		return false
+	}
+	// u.Path is decoded, so an encoded slash or dot segment is seen here too.
+	parts := strings.Split(u.Path, "/")
+	return len(parts) == 4 && parts[0] == "" && parts[1] == "download" &&
+		parts[2] != "" && parts[2] != "." && parts[2] != ".." &&
+		factorioReleaseID.MatchString(parts[3])
+}
+
 // injectModCreds appends username and token query parameters to the URL
 // for providers that have credentials mounted. Missing or unreadable
 // credential files are ignored, and the URL is returned unchanged.
-// Credentials are only injected when provider=="factorio" and the URL
-// hostname is mods.factorio.com or a .factorio.com subdomain.
+// Credentials are only injected when provider=="factorio" and the URL is a
+// mod portal download link (isFactorioDownload).
 func injectModCreds(urlStr, provider string) string {
 	if provider != "factorio" {
 		// Only factorio currently needs credentials.
@@ -119,10 +139,7 @@ func injectModCreds(urlStr, provider string) string {
 		// Should not happen (URL was already validated), but be safe.
 		return urlStr
 	}
-	hostname := strings.ToLower(u.Hostname())
-	// Only inject for factorio.com or *.factorio.com.
-	if u.Scheme != "https" || u.User != nil || u.Port() != "" && u.Port() != "443" ||
-		hostname != "mods.factorio.com" && !strings.HasSuffix(hostname, ".factorio.com") {
+	if !isFactorioDownload(u) {
 		return urlStr
 	}
 
@@ -202,6 +219,9 @@ func newSafeClient(allowed []string) *http.Client {
 		if !hostAllowed(req.URL.Hostname(), allowed) {
 			return errHostNotAllowed
 		}
+		// Go copies Referer onto redirects, and a Factorio download URL
+		// carries the account's username and token in its query string.
+		req.Header.Del("Referer")
 		// Go copies Referer onto redirects, and a Factorio download URL
 		// carries the account's username and token in its query string.
 		req.Header.Del("Referer")

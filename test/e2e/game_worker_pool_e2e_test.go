@@ -61,6 +61,15 @@ func TestGameWorkerPoolAndQuota(t *testing.T) {
 	if gamePod.Spec.NodeName != workers[1] {
 		t.Fatalf("neighbor scheduled outside the two workers: %s", gamePod.Spec.NodeName)
 	}
+	// Minecraft can restart while it starts up. Only later restarts count
+	// against the drill.
+	restartsBefore := map[string]int32{}
+	for _, status := range gamePod.Status.ContainerStatuses {
+		restartsBefore[status.Name] = status.RestartCount
+		if status.RestartCount != 0 {
+			t.Logf("neighbor %s restarted before the drill: %s", status.Name, describeRestart(ctx, gamePod, status))
+		}
+	}
 	sampleNeighborTicks(ctx, t, gameNS, gamePod.Name, "baseline")
 	kubectl := func(args ...string) {
 		t.Helper()
@@ -247,8 +256,22 @@ while True:
 		t.Fatalf("neighbor replaced during isolation drill: %v", err)
 	}
 	for _, status := range after.Status.ContainerStatuses {
-		if status.RestartCount != 0 {
-			t.Fatalf("neighbor %s restarted during isolation drill", status.Name)
+		if before, ok := restartsBefore[status.Name]; !ok || status.RestartCount != before {
+			t.Fatalf("neighbor %s restarted during isolation drill (restarts %d, %d before): %s",
+				status.Name, status.RestartCount, before, describeRestart(ctx, after, status))
 		}
 	}
+}
+
+// describeRestart reports how a container last ended and the end of its log. The Pod is gone by the time CI dumps the cluster.
+func describeRestart(ctx context.Context, pod *corev1.Pod, status corev1.ContainerStatus) string {
+	ended := "no termination recorded"
+	if last := status.LastTerminationState.Terminated; last != nil {
+		ended = fmt.Sprintf("exit %d (%s) at %s %s", last.ExitCode, last.Reason, last.FinishedAt.UTC().Format(time.RFC3339), last.Message)
+	}
+	out, err := envInstance.Kubectl(ctx, "logs", "-n", pod.Namespace, pod.Name, "-c", status.Name, "--previous", "--tail=40")
+	if err != nil {
+		return fmt.Sprintf("%s; previous log unavailable: %v", ended, err)
+	}
+	return fmt.Sprintf("%s; previous log:\n%s", ended, out)
 }

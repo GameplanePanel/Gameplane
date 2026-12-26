@@ -295,6 +295,35 @@ describe("OverviewTab endpoint rendering", () => {
     expect(screen.queryByTitle("Copy")).not.toBeInTheDocument();
   });
 
+  it("shows the NodePort and a hostname hint while the host is unknown", () => {
+    fetchMock.mockImplementation(() => Promise.resolve(jsonRes([])));
+    const server = gs({
+      phase: "Starting",
+      endpoints: [{ name: "game", host: "", serviceAddress: "10.96.0.12", port: 32051 }],
+    });
+    server.spec.networking = { expose: "NodePort" };
+    renderWithQuery(<OverviewTab gs={server} name="s1" />);
+
+    const externalRow = screen.getByText("External Address").parentElement!;
+    expect(within(externalRow).getByText("Port 32051")).toBeInTheDocument();
+    expect(screen.getByText(/Set a hostname in Settings → Networking/)).toBeInTheDocument();
+    expect(screen.queryByText(/10\.96\.0\.12/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { host: "10.96.0.12", serviceAddress: "10.96.0.12", port: 31742 },
+    { host: "", serviceAddress: "10.96.0.12", port: 0 },
+    { host: "play.example.net", serviceAddress: "10.96.0.12", port: 31742 },
+  ])("shows no bare port for $host:$port", (endpoint) => {
+    fetchMock.mockImplementation(() => Promise.resolve(jsonRes([])));
+    const server = gs({ phase: "Starting", endpoints: [{ name: "game", ...endpoint }] });
+    server.spec.networking = { expose: "NodePort" };
+    renderWithQuery(<OverviewTab gs={server} name="s1" />);
+
+    expect(screen.queryByText(/^Port \d/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Set a hostname/)).not.toBeInTheDocument();
+  });
+
   it("copies the tunnel host and forwarded port for a tunneled NodePort server", async () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText");

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -34,6 +35,7 @@ type wipeWorkerState struct {
 	jobs     []*batchv1.Job
 	livePods bool
 	busy     bool
+	legacy   bool
 	token    string
 	server   client.ObjectKey
 	uid      types.UID
@@ -50,13 +52,92 @@ func (s *wipeWorkerState) matches(gs *gameplanev1alpha1.GameServer) bool {
 
 // Preserve uncached orphan detection but avoid repeating it for an unchanged
 // live GameServer. Callers must discard this inventory after the reconcile.
+// A worker from before the UID label existed can only be found by listing
+// every Pod in the namespace. This operator process does that once per
+// namespace and remembers which wipe Jobs had such Pods or could still make
+// one (wipeLegacyScan). A server with none lists its labeled workers only:
+// every wipe Job this operator creates labels its Pods, and a Job that does
+// not is seen by name, so no unlabeled worker can appear unnoticed later. A server with one keeps
+// listing every Pod until a list finds none.
 func (r *GameServerReconciler) loadWipeWorkers(ctx context.Context, gs *gameplanev1alpha1.GameServer, state *wipeWorkerState) error {
 	if state.matches(gs) {
 		return nil
 	}
+	key := client.ObjectKeyFromObject(gs)
+	checked, known := r.wipeLegacyChecked.Load(key)
+	labeledOnly := known && gs.UID != "" && checked == gs.UID
+	scan := r.wipeLegacyScan(gs.Namespace)
+	var seen func([]corev1.Pod)
+	if !known && gs.UID != "" {
+		scan.mu.Lock()
+		if scan.done {
+			labeledOnly = !scan.jobs[gs.Name+"-wipe"]
+			scan.mu.Unlock()
+		} else {
+			// Servers that wait here use the result instead of listing again.
+			defer scan.mu.Unlock()
+			// Jobs first: a Job listed here that makes its Pod later is known.
+			var jobs batchv1.JobList
+			if err := r.wipeReader().List(ctx, &jobs, client.InNamespace(gs.Namespace)); err != nil {
+				return err
+			}
+			seen = func(pods []corev1.Pod) { scan.record(pods, jobs.Items) }
+		}
+	}
 	var err error
-	*state, err = wipeWorkers(ctx, r.wipeReader(), gs)
-	return err
+	*state, err = inventoryWipeWorkers(ctx, r.wipeReader(), gs, labeledOnly, seen)
+	if err != nil {
+		return err
+	}
+	if !state.legacy {
+		r.wipeLegacyChecked.Store(key, gs.UID)
+		return nil
+	}
+	r.wipeLegacyChecked.Delete(key)
+	if seen == nil {
+		// The namespace list may be older than this worker.
+		scan.mu.Lock()
+		defer scan.mu.Unlock()
+	}
+	if scan.done {
+		scan.jobs[gs.Name+"-wipe"] = true
+	}
+	return nil
+}
+
+// namespaceLegacyScan is the result of one list of every Job and Pod in a
+// namespace: the names of the Jobs that can have a Pod without a server UID
+// label, because they control one or because their Pod template has none.
+type namespaceLegacyScan struct {
+	mu   sync.Mutex
+	done bool
+	jobs map[string]bool
+}
+
+func (r *GameServerReconciler) wipeLegacyScan(namespace string) *namespaceLegacyScan {
+	fresh := &namespaceLegacyScan{}
+	stored, _ := r.wipeLegacyScans.LoadOrStore(namespace, fresh)
+	if scan, ok := stored.(*namespaceLegacyScan); ok {
+		return scan
+	}
+	// Only this function stores into the map, so this is not reached.
+	return fresh
+}
+
+// record is called with mu held, with every Pod and Job of the namespace.
+func (s *namespaceLegacyScan) record(pods []corev1.Pod, jobs []batchv1.Job) {
+	s.jobs = map[string]bool{}
+	for i := range jobs {
+		if jobs[i].Spec.Template.Labels[wipeUIDLabel] == "" {
+			s.jobs[jobs[i].Name] = true
+		}
+	}
+	for i := range pods {
+		if owner := metav1.GetControllerOf(&pods[i]); owner != nil && owner.Kind == "Job" && pods[i].Labels[wipeUIDLabel] == "" {
+			s.jobs[owner.Name] = true
+		}
+	}
+	s.done = true
 }
 
 // Direct lifecycle callers get an isolated inventory; the main reconcile passes
@@ -93,7 +174,14 @@ func (r *GameServerReconciler) settledWipeFailure(ctx context.Context, gs *gamep
 // owned Job UID, or conservatively the fixed Job owner name and target PVC.
 // A replacement Job at the same name must not hide old legacy worker pods.
 // Labels never authorize deleting a Job.
-func wipeWorkers(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer) (wipeWorkerState, error) {
+// labeledOnly skips the search for legacy pods. It is ignored while the
+// fixed-name Job creates pods without this server's UID label.
+func wipeWorkers(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, labeledOnly bool) (wipeWorkerState, error) {
+	return inventoryWipeWorkers(ctx, reader, gs, labeledOnly, nil)
+}
+
+// seen, when set, receives the Pods of a list of the whole namespace.
+func inventoryWipeWorkers(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, labeledOnly bool, seen func([]corev1.Pod)) (wipeWorkerState, error) {
 	state := wipeWorkerState{}
 	var job batchv1.Job
 	err := reader.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: gs.Name + "-wipe"}, &job)
@@ -103,6 +191,7 @@ func wipeWorkers(ctx context.Context, reader client.Reader, gs *gameplanev1alpha
 	ownedUIDs := map[types.UID]bool{}
 	if err == nil {
 		state.job = &job
+		state.legacy = job.Spec.Template.Labels[wipeUIDLabel] != string(gs.UID)
 	}
 	if state.job != nil && hasSoleController(&job, gs, "GameServer") {
 		state.jobs = append(state.jobs, &job)
@@ -120,20 +209,27 @@ func wipeWorkers(ctx context.Context, reader client.Reader, gs *gameplanev1alpha
 	// A legacy pod can outlive its Job without carrying a guard or UID label.
 	// Restricting this list by labels (even when the Job is absent) would hide
 	// that writer on operator restart and permit a premature workload start.
-	if err := reader.List(ctx, &pods, client.InNamespace(gs.Namespace)); err != nil {
+	opts := []client.ListOption{client.InNamespace(gs.Namespace)}
+	labeledOnly = labeledOnly && !state.legacy
+	if labeledOnly {
+		opts = append(opts, client.MatchingLabels{wipeUIDLabel: string(gs.UID)})
+	}
+	if err := reader.List(ctx, &pods, opts...); err != nil {
 		return state, err
+	}
+	if seen != nil && !labeledOnly {
+		seen(pods.Items)
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if !liveRestorePod(pod) {
-			continue
-		}
 		owner := metav1.GetControllerOf(pod)
 		owned := gs.UID != "" && pod.Labels[wipeUIDLabel] == string(gs.UID)
-		if owner != nil && owner.Kind == "Job" {
-			owned = owned || ownedUIDs[owner.UID] || (owner.Name == gs.Name+"-wipe" && pod.Labels[wipeUIDLabel] == "" && podMountsRestoreTarget(pod, gs.Name))
+		if !owned && owner != nil && owner.Kind == "Job" {
+			owned = ownedUIDs[owner.UID] || (owner.Name == gs.Name+"-wipe" && pod.Labels[wipeUIDLabel] == "" && podMountsRestoreTarget(pod, gs.Name))
+			// A finished legacy pod counts too: it is live again while terminating.
+			state.legacy = state.legacy || owned
 		}
-		if owned {
+		if owned && liveRestorePod(pod) {
 			state.livePods, state.busy = true, true
 			if state.token == "" {
 				state.token = pod.Labels[wipeTokenLabel]

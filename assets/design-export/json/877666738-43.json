@@ -3,7 +3,7 @@
   "name": "Screen/Invitation setup — Success (Light)",
   "type": "FRAME",
   "x": 1640,
-  "y": 131800,
+  "y": 131942,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#FFFFFF"}],

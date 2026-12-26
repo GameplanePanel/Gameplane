@@ -1112,6 +1112,12 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
+	// SFTP keys and the SFTP password are separate credentials that
+	// session_epoch does not cover.
+	if err := h.sessions.DeleteSFTPCredentials(ctx, tx, id); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httperr.Write(w, req, fmt.Errorf("commit account password reset: %w", err))
 		return

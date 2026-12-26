@@ -212,3 +212,29 @@ func TestRequestTimeout_StreamingRequestOutlivesTimeout(t *testing.T) {
 		t.Fatalf("got %d, want 200 (streaming route must not be cut off at the deadline)", rr.Code)
 	}
 }
+
+// Followed system logs count as streams for the metrics only: the app-wide
+// timeout still ends them.
+func TestIsMetricsStream(t *testing.T) {
+	cases := []struct {
+		name, method, path string
+		want               bool
+	}{
+		{"followed system log", http.MethodGet, "/admin/system-logs/api?follow=true", true},
+		{"system log snapshot", http.MethodGet, "/admin/system-logs/api", false},
+		{"other path", http.MethodGet, "/servers?follow=true", false},
+		{"stream", http.MethodGet, "/events", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
+			if got := isMetricsStream(req); got != tc.want {
+				t.Errorf("isMetricsStream(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
+			}
+		})
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/system-logs/api?follow=true", nil)
+	if isStreamingRequest(req) {
+		t.Error("a followed system log must keep the app-wide timeout")
+	}
+}

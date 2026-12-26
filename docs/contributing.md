@@ -104,7 +104,7 @@ Reopen the container with one of the named profiles (or `full`) and run the targ
 relevant screen, regenerate the export with `hack/design/fig-export.ts` (see
 `assets/design-export/MANIFEST.md`; it renders only the screens that changed, and the
 `design export` workflow commits it on pull requests from branches of this repository), review with the maintainers, *then*
-translate to React. This keeps the 361 designed screens (`assets/design-export/screens.json`) the source of truth and
+translate to React. This keeps the 419 designed screens (`assets/design-export/screens.json`) the source of truth and
 prevents the dashboard from drifting into code-led redesigns.
 
 Backend/operator/API changes do not need a design pass.
@@ -146,6 +146,8 @@ zizmor .github/workflows/ .github/actions/
 ```
 
 `actionlint` catches workflow schema errors and runs `shellcheck` against `run:` bodies. `zizmor` verifies SHA pinning, least-privilege permissions, dangerous triggers, and other security concerns.
+
+The `token expiry` workflow (`hack/check_token_expiry.py`) checks every day when `SCREENSHOT_BOT_PAT` expires. It opens an issue 3 days before, or when the secret is not set or GitHub refuses the token, and closes it once the secret holds a working token (with a later expiry date or none). It cannot read the copy saved as a Dependabot secret. A workflow that needs another GitHub token with an expiry date adds it to that check.
 
 Every job in every workflow must have:
 - An explicit `permissions` block granting only what that job needs (top-level default is `contents: read`; anything more is granted only to the specific job that needs it)
@@ -275,6 +277,10 @@ cluster because it runs `helm upgrade`. It checks that the MCP server, the
 audit-syslog bridge and the tunnel are absent by default, then enables them
 and checks each one. Its fixtures are `test/e2e/fixtures/frps.yaml` and
 `test/e2e/fixtures/syslog-sink.yaml`.
+`TestOptionalComponents_S3AuditDelivery` runs in the same bucket: it points the
+S3 audit sink at an in-cluster MinIO (`test/e2e/fixtures/s3-store.yaml`) and
+checks that audit events arrive, also after a store outage, an API restart and
+a lost bucket.
 
 The `e2e postgres / amd64 (kind)` job runs the API against PostgreSQL. It
 boots the cluster with `./deploy/kind/e2e.sh up "$CLUSTER" e2e postgres`,
@@ -408,8 +414,16 @@ flowchart TD
     V --> TG["oras tag: attach release tags"]
     TG --> CH["chart: helm push, cosign sign, verify"]
     CH --> Q["consumer: qualify-release.yaml as anonymous pull"]
-    Q --> GR["github-release: CHANGELOG section as notes"]
+    Q --> R["report: qualification report from the CI results"]
+    R --> GR["github-release: CHANGELOG section as notes, report attached"]
 ```
+
+After a release, set the version that the upgrade tests start from to that
+release: `FROM_VERSION` in `deploy/kind/upgrade.sh`,
+`defaultUpgradeFromVersion` in `test/e2e/upgrade_e2e_test.go` and, in
+`ci.yaml`, `GAMEPLANE_UPGRADE_FROM` of the arm64 upgrade job and of both
+upgrade steps of the PostgreSQL job. The amd64 upgrade job keeps its older
+version on purpose, to cover old migrations.
 
 Before tagging, fold the files in `changelog/unreleased/` into a
 `## [x.y.z]` section of `CHANGELOG.md` and delete them (keep the folder's
@@ -418,6 +432,36 @@ release notes and falls back to generated notes when it is missing. Write its
 links as absolute URLs to the new tag
 (`https://github.com/GameplanePanel/Gameplane/blob/vX.Y.Z/docs/...`), because
 relative links do not resolve on the release page.
+
+### Qualification report
+
+Every release carries `qualification-report.md` and the same evidence as
+`qualification-report.json`, and its notes end with a short table from it. The
+report says what CI tested for the tagged commit, with which versions, and
+what has no passing result: jobs that failed or never finished, end-to-end tests
+that did not run, the oldest supported Kubernetes version, the upgrade
+from the previous release. `hack/release_report.py` reads all of it from the
+jobs and logs of GitHub Actions. Never edit the report. To close a gap, make CI
+test it.
+
+The report describes the release and does not block it: red CI is
+published as red. Releases are immutable, so a published report cannot be
+corrected later. To get a complete one:
+
+1. Before tagging, run the `release report` workflow on `master`:
+   `gh workflow run release-report.yaml --ref master`. The run's summary page shows the report
+   as it would be now. The published images are missing from it, because they
+   do not exist yet.
+   The long-running stability test is listed as not run unless it ran on that
+   same commit: start it there with
+   `gh workflow run stability.yaml --ref master -f duration=4h` (see
+   [stability](stability.md)); it takes as long as the duration asks for.
+   The same goes for the scalability benchmark, which takes about 40 minutes:
+   `gh workflow run scalability.yaml --ref master`. On `master` it also opens a pull
+   request with its numbers. Both also run by themselves once a month.
+2. Tag once CI has passed on that commit. If CI still runs, the release waits up
+   to 60 minutes for it, then reports it as not finished. A later push to `master`
+   cancels the CI run of the tagged commit, and the report then says so.
 
 Signing is **mandatory and fail-closed**: if `COSIGN_PRIVATE_KEY` is not
 configured, the release job fails before anything is pushed. A one-time key
@@ -446,9 +490,9 @@ full list of packages is in [`install.md`](install.md).
 
 ## Community Visibility & Outreach
 
-[External Directory Submissions](../specs/done_012-docs-refresh-and-outreach/outreach.md)
+[Outreach tracker](../specs/done_012-docs-refresh-and-outreach/outreach.md)
 
-The project maintains a tracked list of external directory submissions
-(AlternativeTo, Awesome-Selfhosted, Awesome-Kubernetes) to grow
-visibility and discoverability. See the outreach tracker for submission
-status and history.
+The tracker lists the directories Gameplane was submitted to, the communities
+where it can be talked about with their posting and AI rules, and the facts to
+use in a post. Read it before posting about Gameplane: some places ban
+AI-written text or AI-assisted projects.

@@ -149,6 +149,9 @@ type BackupReconciler struct {
 	// the deprecated client-go record.EventRecorder that
 	// Manager.GetEventRecorderFor returns.
 	EventRecorder recorder.EventRecorder
+	// RepositoryGate keeps two Jobs from preparing one repository at once. It
+	// must be the instance the RestoreReconciler uses; nil disables the wait.
+	RepositoryGate *RepositoryGate
 }
 
 // defaultSnapshotScrapeGracePeriod bounds how long, after the restic Job
@@ -258,7 +261,7 @@ func (r *BackupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	return requeueOnConflict(r.reconcile(ctx, req))
 }
 
-func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reconcileErr error) {
 	var b gameplanev1alpha1.Backup
 	if err := r.Get(ctx, req.NamespacedName, &b); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -266,6 +269,12 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 	if !b.DeletionTimestamp.IsZero() {
 		return r.finalizeDelete(ctx, &b)
+	}
+	// Decided on the status as read, so only a persisted result lets the Job go.
+	if backupResultRecorded(&b) {
+		defer func() {
+			reconcileErr = errors.Join(reconcileErr, expireFinishedJob(ctx, r.Client, backupJobName(b.Name), &b))
+		}()
 	}
 	if b.Annotations[backupCopyAbortAnnotation] != "" {
 		return r.abortResticCopy(ctx, &b, b.Annotations[backupCopyAbortAnnotation])
@@ -639,9 +648,10 @@ func (r *BackupReconciler) mirrorJobStatus(
 	case gameplanev1alpha1.BackupPhaseFailed:
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = "JobFailed"
-		cond.Message = "backup job reported Failed"
+		// The Job and its logs expire soon after this, so keep the evidence here.
+		cond.Message = r.backupJobFailure(ctx, job)
 		if b.Status.Message == "" {
-			b.Status.Message = "backup job reported Failed"
+			b.Status.Message = cond.Message
 			dirty = true
 		}
 	default:
@@ -1096,6 +1106,11 @@ func (r *BackupReconciler) readResticSummary(ctx context.Context, b *gameplanev1
 	return ParseResticSummary(rc)
 }
 
+// backupJobFailure keeps the worker failure evidence that is lost with the Job.
+func (r *BackupReconciler) backupJobFailure(ctx context.Context, job *batchv1.Job) string {
+	return jobFailureSummary(ctx, r.backupAPIReader(), job, "backup job reported Failed")
+}
+
 // fail writes a terminal Failed phase + message + condition to the
 // Backup. Mirrors RestoreReconciler.fail so the two controllers
 // produce identical user-visible signals.
@@ -1155,13 +1170,22 @@ func volumeSnapshotsAvailable(rm meta.RESTMapper) bool {
 	return err == nil
 }
 
+// resticInitScript creates the repository when it cannot be opened. A plain
+// fallback covers storage that reports a missing bucket as another error than
+// a missing repository; `restic init` itself refuses a repository that exists.
+// Both errors stay visible in the container log. A wrong password (exit 12)
+// never means a missing repository, so it ends the container with that code,
+// which the Backup status keeps, instead of the plain 1 of a refused init.
+const resticInitScript = "restic cat config --no-lock >/dev/null || { [ $? -ne 12 ] || exit 12; restic init; }"
+
 // buildBackupPodSpec produces the pod for a single restic backup.
 //
 // Layout:
 //   - initContainer "restic-init": idempotently prepares the repo so a
 //     first-ever Backup against an empty bucket succeeds. `restic cat
 //     config` returns 0 if the repo exists; otherwise we run `restic
-//     init` to create it.
+//     init` to create it. RepositoryGate keeps two Jobs from doing this at
+//     once.
 //   - container "restic": runs the actual `restic backup --json` with
 //     spec.tags appended to the default "gameplane" tag.
 //
@@ -1182,13 +1206,13 @@ func (r *BackupReconciler) buildBackupPodSpec(b *gameplanev1alpha1.Backup, tmpl 
 	spec := corev1.PodSpec{
 		SecurityContext: buildBackupPodSecurityContext(tmpl, appliedFSGroup...),
 		InitContainers: []corev1.Container{{
-			Name:      "restic-init",
+			Name:      repositoryInitContainer,
 			Image:     resticImageOrDefault(r.ResticImage),
 			Resources: auxiliaryResources(r.BackupResources, "100m", "128Mi"),
 			Command:   []string{"/bin/sh", "-c"},
 			// `cat config` is the canonical "does the repo exist" probe;
 			// `init` is idempotent against an empty target.
-			Args: []string{"restic cat config --no-lock >/dev/null 2>&1 || restic init"},
+			Args: []string{resticInitScript},
 			Env:  env,
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: "cache", MountPath: "/tmp"},

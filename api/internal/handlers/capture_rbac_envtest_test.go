@@ -18,6 +18,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -163,13 +164,7 @@ func TestCaptureRBAC_OwnerWithoutCapturesManage_403(t *testing.T) {
 // distinct here.
 func newBrokenAuditStore(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite", "file:capturebroken?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate store: %v", err)
-	}
+	store := dbtest.Open(t.Context(), t, "file:capturebroken?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
 	if err := store.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
 	}

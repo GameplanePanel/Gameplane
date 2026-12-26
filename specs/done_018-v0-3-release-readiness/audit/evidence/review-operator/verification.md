@@ -198,7 +198,7 @@ C-operator-03 and C-operator-07 share one code site, the converged early return 
 
 ### C-operator-13
 
-**Location:** `operator/internal/controller/gameserver_controller.go:871-876`, `:911-923`; claims at `operator/api/v1alpha1/gameserver_types.go:336-339`, `specs/002-nuclear-option-ip-pool/contracts/address-pool-api.md:54`, `specs/002-nuclear-option-ip-pool/data-model.md:63`.
+**Location:** `operator/internal/controller/gameserver_controller.go:871-876`, `:911-923`; claims at `operator/api/v1alpha1/gameserver_types.go:336-339`, `specs/done_002-nuclear-option-ip-pool/contracts/address-pool-api.md:54`, `specs/done_002-nuclear-option-ip-pool/data-model.md:63`.
 
 **Repro / observation**
 1. With `--address-manager=metallb`, set `expose: LoadBalancer` and `address: "not-an-ip"`. The CRD admits it (only `MaxLength=45`).

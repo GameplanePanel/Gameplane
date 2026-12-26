@@ -5,7 +5,9 @@ README comparison table. Each product has a section below. Entries are organized
 by row (dimension a–i) and include the source URL, date checked, and what was
 verified.
 
-**Last Updated**: 2026-10-08
+**Last Updated**: 2026-12-22
+
+**Versions checked on 2026-12-22**: Pterodactyl Panel 2.0.0 (2026-12-09), Wings 1.13.6; CubeCoders AMP 2.8.0.12 and AMP 3.0.5 beta (2026-12-11); Agones 1.63.0 (2026-12-16); Gameplane v0.6.4 (2026-12-22).
 
 ---
 
@@ -19,91 +21,90 @@ verified.
 ### Row (a): Deployment/runtime model
 
 **Source ID**: G-a  
-**Evidence**: docs/standalone-panel.md; deploy/standalone/compose.yaml; api/cmd/management.go; operator/api/v1alpha1/gameserver_types.go
-
-**Checked on**: 2026-10-08 (source review)
-
-**What was verified**: The default install combines the panel and operator on Kubernetes. The standalone Compose deployment runs the API and dashboard without a local Kubernetes cluster; games still use GameServer CRDs and an operator on registered Kubernetes clusters. The README identifies Gameplane as a pre-v1 release. Standalone setup requires a checkout or release containing this feature.
-
+**Cell**: Combined Kubernetes install or standalone panel on Docker Compose; game workloads use Kubernetes CRDs and a controller-runtime operator, from k3s to multi-node clusters. (PRE-V1)  
+**Evidence**: README.md:13-14, 16; docs/standalone-panel.md; deploy/standalone/compose.yaml; api/cmd/management.go; operator/api/v1alpha1/gameserver_types.go  
+**Checked on**: 2026-12-22  
+**What was verified**: The default install combines the panel and operator on Kubernetes. The standalone Compose deployment runs the API and dashboard without a local Kubernetes cluster; games still use GameServer CRDs and an operator on registered Kubernetes clusters. The README identifies Gameplane as a pre-v1 release.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane
 
 <a id="gameplane-row-b"></a>
 ### Row (b): Scaling & auto-sleep
 
 **Source ID**: G-b  
-**Evidence**: operator/api/v1alpha1/gameserver_types.go:230, 409–455 (`IdleSpec`); CLAUDE.md § Repository Map (`gameproto/`, `sentinel/`)  
-**Checked on**: 2026-09-26 (re-verified)  
-**What was verified**: GameServer CRD specifies `spec.idle` (line 230, `IdleSpec` at lines 409–455) with configurable wake windows, manual wake, and the WakeOnConnect boolean flag (line 454) for sentinel-based wake on join. Minecraft/Terraria protocol support documented in sentinel and gameproto modules.  
+**Cell**: Opt-in idle auto-sleep with cron wake windows, a manual wake button or wake-on-connect. Minecraft and Terraria joins are protocol-parsed; other games wake on traffic, and UDP games drop the first connection. (optional)  
+**Evidence**: operator/api/v1alpha1/gameserver_types.go:252 (`Idle`), 431 (`IdleSpec`), 476 (`WakeOnConnect`); FEATURES.md:137-142; sentinel/main.go:749-758  
+**Checked on**: 2026-12-22  
+**What was verified**: Idle sleep is opt-in through `spec.idle`, with cron `wakeWindows`, a manual wake from the dashboard or the wake verb, and `wakeOnConnect`. Minecraft server-list pings are answered without waking and Terraria joins wake through the Terraria parser; other games wake on traffic: generic TCP connections are held until the game is up or the deadline passes, UDP packets are dropped and the client retries.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/operator/api/v1alpha1
 
 <a id="gameplane-row-c"></a>
 ### Row (c): Inbound connectivity (NAT traversal, relay)
 
 **Source ID**: G-c  
-**Evidence**: CLAUDE.md § Repository Map (`tunnel/`); operator/api/v1alpha1/gameserver_types.go:626, 690–717  
-**Checked on**: 2026-09-26 (re-verified)  
-**What was verified**: Tunnel is documented in CLAUDE.md repo map as "Relay client supervisor (frp, Tailscale, playit)". Relay is configured per-GameServer via `spec.networking.tunnel.enabled` (GameServerTunnel), not a Helm value; the chart's tunnel settings are `operator.tunnelImages` (charts/gameplane/values.yaml:208) and `operator.tunnelResources` (charts/gameplane/values.yaml:156).  
-**Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/tunnel
+**Cell**: Optional frp, Tailscale or playit.gg relays in a separate tunnel pod per server, plus optional DNS records (Cloudflare, OVH, Hetzner, RFC 2136 or a hosted zone). Playit mappings are user-managed. (optional; disabled by default)  
+**Evidence**: operator/api/v1alpha1/gameserver_types.go:648, 712 (`GameServerTunnel`); docs/tunnels.md:32; charts/gameplane/values.yaml:156, 208, 965-966; operator/api/v1alpha1/dnszone_types.go:21; docs/dns.md; CHANGELOG.md:569-572  
+**Checked on**: 2026-12-22  
+**What was verified**: Each tunnel provider (frp, Tailscale, playit) runs its relay client in a separate tunnel pod, configured per GameServer; the chart's tunnel settings are `operator.tunnelImages` and `operator.tunnelResources`. The optional DNS layer is off by default (`dns.enabled: false`) and publishes records through Cloudflare, OVH, Hetzner, RFC 2136 or a hosted zone manager. playit port mappings are managed by the user in the playit account.  
+**Last-known URL**: https://github.com/GameplanePanel/Gameplane/blob/master/docs/tunnels.md
 
 <a id="gameplane-row-d"></a>
 ### Row (d): Backup and restore
 
 **Source ID**: G-d  
-**Evidence**: operator/api/v1alpha1/backup_types.go:283; CLAUDE.md architecture section  
-**Checked on**: 2026-09-02  
-**What was verified**: Backup CRD type defined with support for Restic snapshots to S3-compatible storage; BackupSchedule CRD supports cron-scheduled backups; one-click restore via Restore CRD.  
+**Cell**: Scheduled or on-demand restic backups (S3-compatible, B2, Azure Blob, SFTP) or CSI snapshots; one-click restore with a safety backup by default; restic backups download as .tar.gz/.zip and archives can be uploaded to restore.  
+**Evidence**: operator/api/v1alpha1/backup_types.go:283; operator/api/v1alpha1/backupexport_types.go; FEATURES.md:79, 85; docs/operator-operations.md:359-390; CHANGELOG.md:361-377; charts/gameplane/values.yaml:907-908  
+**Checked on**: 2026-12-22  
+**What was verified**: Restic repositories can be S3-compatible storage, Backblaze B2, Azure Blob Storage or `sftp:`; backups run on demand or on a BackupSchedule cron. CSI volume-snapshot backups need a snapshot class (off by default), cannot be downloaded, and restore into a new server. Restores take a safety backup first by default (`backups.preRestoreRecoveryPoint.enabled`); an uploaded-archive restore with no backup repository or destination runs without one. Finished restic backups download as `.tar.gz` or `.zip`, and an archive can be uploaded to restore a server.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/operator/api/v1alpha1
 
 <a id="gameplane-row-e"></a>
 ### Row (e): Access control & authentication
 
 **Source ID**: G-e  
-**Evidence**: api/internal/db/migrations/sqlite/003_roles.sql:39–51  
-**Checked on**: 2026-09-02  
-**What was verified**: Three built-in roles defined: admin (full access), operator (servers/backups/templates), viewer (read-only). Local argon2id authentication and OIDC support documented in api module.  
-**Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/api/internal/auth
+**Cell**: Local argon2id or OIDC (Keycloak, Authentik, Google, Okta, Entra ID) with group-to-role rules; admin, operator, viewer and custom roles, bound cluster-wide or per namespace. No built-in 2FA.  
+**Evidence**: docs/security.md:221-240; docs/oidc.md:49-283; api/internal/handlers/roles.go:204, 309; api/internal/db/migrations/sqlite/003_roles.sql:39-51 (seed)  
+**Checked on**: 2026-12-22  
+**What was verified**: Local argon2id accounts or OIDC, with provider guides for Keycloak, Authentik, Google, Okta and Entra ID and ordered group-to-role rules. `admin`, `operator` and `viewer` are built in (only `admin` is uneditable; built-in roles cannot be deleted), custom roles are supported, and roles bind cluster-wide or per namespace. "No built-in 2FA" rests on absence: no TOTP, WebAuthn or passkey code or documentation was found in the API, dashboard or docs.  
+**Last-known URL**: https://github.com/GameplanePanel/Gameplane/blob/master/docs/security.md
 
 <a id="gameplane-row-f"></a>
 ### Row (f): Game template distribution
 
 **Source ID**: G-f  
-**Evidence**: docs/module-authoring.md § Verifying and pinning bundles (lines 442–524); CLAUDE.md § Repository Map (`modules/`)  
-**Checked on**: 2026-09-26 (re-verified)  
-**What was verified**: OCI bundles via ModuleSource CRD supporting git/http/oci/local/upload sources; cosign signature verification documented at lines 442–524; 30 ready-to-use templates in gameplane-module repository.  
+**Cell**: OCI, git, HTTP, local or upload module sources; cosign verification for OCI (on by default for the official catalog). 35 official templates: 34 games plus Minecraft Proxy.  
+**Evidence**: operator/api/v1alpha1/modulesource_types.go:40, 74-79; charts/gameplane/values.yaml:1101-1141, 1151-1152; FEATURES.md:96; docs/module-authoring.md § Verifying and pinning bundles (lines 442-524)  
+**Checked on**: 2026-12-22  
+**What was verified**: ModuleSource types are oci, git, http, local and upload. Cosign verification applies to OCI sources only and is on by default for the official catalog. The chart's default source lists 35 module names: 34 games plus Minecraft Proxy.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/modules
 
 <a id="gameplane-row-g"></a>
 ### Row (g): Multi-tenancy & multi-cluster
 
-**Source ID**: G-g
-
-**Evidence**: operator/api/v1alpha1/cluster_types.go; api/internal/controlplane/store.go; api/internal/gateway/server.go; api/internal/handlers/capture_remote.go; api/internal/handlers/mod_target.go; docs/standalone-panel.md; docs/architecture.md
-
-**Checked on**: 2026-10-08 (source review)
-
-**What was verified**: Combined mode stores remote registrations in Cluster CRDs; standalone mode stores them in SQL and encrypts their credentials. User grants remain central and identify the remote cluster and namespace. Pod logs and PTY attach use registered Kubernetes clients. An optional private gateway routes agent operations to UID-aware agents and provides capture downloads/cleanup bound to server and capture identity. Modpack and ID-list configuration use the selected Kubernetes client and template. Direct Kubernetes connectivity and matching component versions remain required. Cluster health reports Kubernetes connectivity, not gateway health.
-
+**Source ID**: G-g  
+**Cell**: Namespace-based tenancy with per-namespace roles (not a sandbox against hostile code); central users across remote clusters (Cluster CRDs or SQL), remote logs and PTY, optional private gateway for agent operations. (gateway optional)  
+**Evidence**: operator/api/v1alpha1/cluster_types.go; api/internal/controlplane/store.go; api/internal/gateway/server.go; api/internal/handlers/capture_remote.go; api/internal/handlers/mod_target.go; docs/standalone-panel.md; docs/architecture.md; docs/hardened-multi-tenant.md:14-17, 23-27; README.md:135-145  
+**Checked on**: 2026-12-22  
+**What was verified**: Tenancy is isolation by Kubernetes namespace (network policy, resource quota, role bindings); a game container is not a sandbox against hostile code. Combined mode stores remote registrations in Cluster CRDs; standalone mode stores them in SQL with encrypted credentials. Users and authorization stay central. Pod logs and PTY attach use the selected cluster's Kubernetes API, and an optional private gateway routes agent operations. Direct Kubernetes connectivity and matching component versions remain required.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/operator/api/v1alpha1
 
 <a id="gameplane-row-h"></a>
 ### Row (h): Licensing
 
 **Source ID**: G-h  
-**Evidence**: LICENSE:1  
-**Checked on**: 2026-09-02  
-**What was verified**: LICENSE file header confirms GNU AFFERO GENERAL PUBLIC LICENSE, Version 3.  
+**Cell**: GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later).  
+**Evidence**: LICENSE:1-3; README.md:357  
+**Checked on**: 2026-12-22  
+**What was verified**: The LICENSE file is the GNU Affero General Public License, Version 3; the README states AGPL-3.0-or-later.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/blob/master/LICENSE
 
 <a id="gameplane-row-i"></a>
 ### Row (i): Target operator scope (self-hosted vs. managed SaaS)
 
 **Source ID**: G-i  
-**Evidence**: docs/standalone-panel.md; deploy/standalone/compose.yaml; api/cmd/management.go; README.md § Installation
-
-**Checked on**: 2026-10-08 (source review)
-
-**What was verified**: The panel can run on a Docker host or Kubernetes. Game workloads require Kubernetes, including k3s, kubeadm, or managed services. These are self-hosted deployments; no managed SaaS offering is documented.
-
+**Cell**: Self-hosted only; panel runs on Docker Compose or Kubernetes, while games require Kubernetes (k3s, kubeadm, managed services); no managed SaaS offering.  
+**Evidence**: docs/standalone-panel.md; deploy/standalone/compose.yaml; api/cmd/management.go; README.md:236-238 (§ Installation)  
+**Checked on**: 2026-12-22  
+**What was verified**: The panel can run on a Docker host or Kubernetes. Game workloads require Kubernetes, including k3s, kubeadm or managed services. These are self-hosted deployments; "no managed SaaS offering" rests on none being documented.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane
 
 ---
@@ -111,92 +112,98 @@ verified.
 ## Pterodactyl
 
 **License**: MIT  
-**Documentation Root**: https://pterodactyl.io/  
+**Documentation Root**: https://docs.pterodactyl.io/v2  
 **Repository**: https://github.com/pterodactyl/panel; https://github.com/pterodactyl/wings
 
 <a id="pterodactyl-row-a"></a>
 ### Row (a): Deployment/runtime model
 
 **Source ID**: P-a  
-**URL**: https://pterodactyl.io/panel/1.0/getting_started.html; https://pterodactyl.io/project/introduction.html  
-**Checked on**: 2026-09-02  
-**What was verified**: Documentation states Panel is designed for self-hosted deployment on your own web server with multiple dependencies (web server, PHP, MySQL/MariaDB, Redis, systemd worker). Wings is "the next generation server control plane" written in Go, managing Docker containers. Panel and Wings are separate repositories working together: Panel is the user-facing management interface; Wings is the backend control system.  
-**Last-known URL**: https://pterodactyl.io/ (docs root)
+**Cell**: Self-hosted Panel (PHP, MariaDB/MySQL, Redis; native or Docker image); Wings on each node runs game servers in Docker containers.  
+**URL**: https://docs.pterodactyl.io/v2/panel/requirements; https://docs.pterodactyl.io/v2/panel/docker; https://docs.pterodactyl.io/v2/project/how-it-works  
+**Checked on**: 2026-12-22  
+**What was verified**: The Panel needs PHP 8.3 or 8.4, MariaDB or MySQL, and Redis, and can be installed natively or from a Docker image. Wings on each node runs game servers in Docker containers.  
+**Last-known URL**: https://docs.pterodactyl.io/v2/project/how-it-works
 
 <a id="pterodactyl-row-b"></a>
 ### Row (b): Scaling & auto-sleep
 
 **Source ID**: P-b  
-**URL**: https://pterodactyl.io/community/config/nodes/add_node.html; https://pterodactyl.io/community/tutorials/artisan.html  
-**Checked on**: 2026-09-02  
-**What was verified**: Node documentation shows Pterodactyl supports multiple nodes with configurable total memory/disk and overallocation percentages. Artisan CLI includes `p:server:bulk-power` command for start/stop/kill/restart across servers/nodes. Search results describe cron-based scheduling for power actions and automatic restarts, but no dedicated idle/auto-sleep feature is documented. Schedules fire tasks at defined cron intervals.  
-**Last-known URL**: https://pterodactyl.io/panel/1.0/ (panel docs entry)  
-**Hunt**: Attempted https://pterodactyl.io/panel/1.0/scaling.html (returned 404 on 2026-09-02); scaling information sourced from node management and architecture docs.
+**Cell**: Multi-node support with cron-based power scheduling; no dedicated idle/auto-sleep feature.  
+**URL**: https://docs.pterodactyl.io/llms-full.txt; https://github.com/pterodactyl/panel/blob/v2.0.0/app/Models/Task.php  
+**Checked on**: 2026-12-22  
+**What was verified**: Schedules support cron-style timing with power, command and backup actions. No sleep or idle feature appears in the 2.0 documentation (this rests on its absence).  
+**Last-known URL**: https://docs.pterodactyl.io/llms-full.txt
 
 <a id="pterodactyl-row-c"></a>
 ### Row (c): Inbound connectivity (NAT traversal, relay)
 
 **Source ID**: P-c  
-**URL**: https://pterodactyl.io/wings/1.0/installing.html  
-**Checked on**: 2026-09-02  
-**What was verified**: Wings documentation discusses NAT considerations (internal IP used for systems behind NAT, localhost refers to container not node). Minecraft documentation mentions proxy server setup. Rathole (a reverse proxy for NAT traversal written in Rust) is listed as an available egg in eggs.pterodactyl.io but is not an integrated feature—users must deploy and configure it themselves. No integrated relay sidecars (frp, Tailscale, playit) found in official documentation.  
-**Last-known URL**: https://pterodactyl.io/wings/1.0/ (wings docs root)
+**Cell**: No integrated relay sidecars; manual proxy/port forwarding configuration required.  
+**URL**: https://docs.pterodactyl.io/v2/project/how-it-works; https://docs.pterodactyl.io/v2/panel/troubleshooting  
+**Checked on**: 2026-12-22  
+**What was verified**: Players connect directly to nodes on the assigned ports, and ports must be forwarded to Wings behind a firewall. No integrated relay is documented.  
+**Last-known URL**: https://docs.pterodactyl.io/v2/project/how-it-works
 
 <a id="pterodactyl-row-d"></a>
 ### Row (d): Backup and restore
 
 **Source ID**: P-d  
-**URL**: https://pterodactyl.io/panel/1.0/additional_configuration.html  
-**Checked on**: 2026-09-02  
-**What was verified**: Panel documentation states Pterodactyl allows users to create server backups. Two storage drivers are supported: Wings (local, default: `APP_BACKUP_DRIVER=wings`) and S3-compatible (AWS S3 or compatible). Multipart upload is supported for S3. Users can create backups on-demand and via cron-based schedules. Existing backups remain accessible after switching storage methods (if S3 credentials are retained). Restore is performed through the panel interface.  
-**Last-known URL**: https://pterodactyl.io/panel/1.0/ (panel docs root)
+**Cell**: Wings (local, default) or S3-compatible backup drivers; cron scheduling and on-demand backups.  
+**URL**: https://docs.pterodactyl.io/v2/panel/additional-configuration; https://docs.pterodactyl.io/v2/extensions/reference  
+**Checked on**: 2026-12-22  
+**What was verified**: Wings stores backups on each node by default, with Amazon S3 or S3-compatible storage as the alternative; restore is a panel permission (`backup.restore`).  
+**Last-known URL**: https://docs.pterodactyl.io/v2/panel/additional-configuration
 
 <a id="pterodactyl-row-e"></a>
 ### Row (e): Access control & authentication
 
 **Source ID**: P-e  
-**URL**: https://pterodactyl.io/panel/1.0/additional_configuration.html; https://pterodactyl.io/community/tutorials/artisan.html  
-**Checked on**: 2026-09-02  
-**What was verified**: Panel documentation shows 2FA toggle to require 2FA for all accounts or admin-only; can be disabled via Artisan CLI (`p:user:disable2fa`). APP_KEY is used as encryption key for API keys and other secure data. Artisan CLI includes user creation and deletion commands. Subusers are referenced in search results but no dedicated permissions documentation page was located on pterodactyl.io. Custom roles or granular permission system not documented.  
-**Last-known URL**: https://pterodactyl.io/panel/1.0/ (panel docs root)  
-**Hunt**: Searches for "Pterodactyl subusers permissions" and "Pterodactyl 2FA API keys" did not return dedicated authentication documentation pages; user management via Artisan CLI is documented; panel UI permission features not explicitly detailed.
+**Cell**: Per-server subusers with granular permissions, plus root administrators; two-factor by authenticator app or security key, optionally required for admins or all users; passkey sign-in. Single sign-on through WHMCS; no generic OIDC provider documented.  
+**URL**: https://docs.pterodactyl.io/v2/extensions/reference; https://docs.pterodactyl.io/v2/panel/additional-configuration; https://github.com/pterodactyl/panel/blob/v2.0.0/app/Http/Middleware/RequireTwoFactorAuthentication.php; https://docs.pterodactyl.io/llms-full.txt  
+**Checked on**: 2026-12-22  
+**What was verified**: The permission table covers per-server subuser permissions (console, subusers, files, backups and more). Two-factor can be required for nobody, admins or all users. The Admin API documents passkey sign-in, security keys as a second factor, and sign-in through WHMCS using an OpenID Connect credential. No generic OIDC provider setting appears in the documentation (this rests on its absence).  
+**Last-known URL**: https://docs.pterodactyl.io/v2/panel/additional-configuration
 
 <a id="pterodactyl-row-f"></a>
 ### Row (f): Game template distribution
 
 **Source ID**: P-f  
-**URL**: https://pterodactyl.io/project/terms.html; https://eggs.pterodactyl.io/; https://pterodactyl.io/community/config/eggs/creating_a_custom_egg.html  
-**Checked on**: 2026-09-02  
-**What was verified**: Terminology documentation defines Nest as "usually used for a specific game or service (Minecraft, Teamspeak, Terraria)" containing many eggs; Egg as "configuration of a specific type of game (Vanilla, Spigot, Bungeecord for Minecraft)". Yolks is "curated collection of core docker images." eggs.pterodactyl.io repository hosts community eggs for games, apps, and programming languages (Minecraft Fabric, Terraria, Minetest, Hytale, etc.). Documentation includes guide for creating custom eggs (valid docker image + start command).  
-**Last-known URL**: https://eggs.pterodactyl.io/ (eggs repository)
+**Cell**: Eggs grouped by tags; community catalog (eggs.pterodactyl.io) importable from the Panel, plus custom eggs.  
+**URL**: https://docs.pterodactyl.io/v2/upgrading/changes-from-v1; https://docs.pterodactyl.io/v2/guides/egg-creation/creating-custom-egg  
+**Checked on**: 2026-12-22  
+**What was verified**: Eggs are grouped with tags instead of nests; "Browse Catalog" imports eggs from the community catalog, and custom eggs can be created.  
+**Last-known URL**: https://docs.pterodactyl.io/v2/guides/egg-creation/creating-custom-egg
 
 <a id="pterodactyl-row-g"></a>
 ### Row (g): Multi-tenancy & multi-cluster
 
 **Source ID**: P-g  
-**URL**: https://pterodactyl.io/community/config/nodes/add_node.html; https://pterodactyl.io/project/terms.html  
-**Checked on**: 2026-09-02  
-**What was verified**: Terminology defines Node as "physical machine running Wings instance"; Servers are "created on nodes, you can have multiple servers per node." Node configuration guide shows adding nodes to a Panel through admin interface with FQDN, daemon port, resource allocation. Documentation describes single Panel managing multiple nodes but does not document remote cluster functionality or cross-node console/log streaming. Architecture suggests single-panel, multi-node within one administrative domain.  
-**Last-known URL**: https://pterodactyl.io/panel/1.0/ (panel docs root)  
-**Hunt**: Attempted https://pterodactyl.io/panel/1.0/architecture.html (returned 404 on 2026-09-02); multi-node information available from node management and terminology docs.
+**Cell**: One Panel manages many, possibly remote, nodes, with per-server users and subusers; consoles and files connect to each node's Wings. No multi-cluster concept documented.  
+**URL**: https://docs.pterodactyl.io/v2/project/how-it-works  
+**Checked on**: 2026-12-22  
+**What was verified**: One Panel manages nodes that can be remote, and users' browsers connect to nodes directly. No multi-cluster concept is documented (this rests on its absence).  
+**Last-known URL**: https://docs.pterodactyl.io/v2/project/how-it-works
 
 <a id="pterodactyl-row-h"></a>
 ### Row (h): Licensing
 
 **Source ID**: P-h  
-**URL**: https://github.com/pterodactyl/panel; https://github.com/pterodactyl/wings  
-**Checked on**: 2026-09-02  
-**What was verified**: Panel repository states "Code released under the MIT License." Wings documentation confirms "operates under an MIT license." MIT is a permissive open-source license allowing significant freedom to use, modify, and distribute software with license and copyright notice included.  
-**Last-known URL**: https://github.com/pterodactyl/panel (MIT license in repository)
+**Cell**: MIT License (Panel and Wings).  
+**URL**: https://github.com/pterodactyl/panel/blob/v2.0.0/LICENSE.md; https://github.com/pterodactyl/wings/blob/v1.13.6/LICENSE; https://docs.pterodactyl.io/v2/project/about  
+**Checked on**: 2026-12-22  
+**What was verified**: Panel and Wings are MIT licensed.  
+**Last-known URL**: https://github.com/pterodactyl/panel/blob/v2.0.0/LICENSE.md
 
 <a id="pterodactyl-row-i"></a>
 ### Row (i): Target operator scope (self-hosted vs. managed SaaS)
 
 **Source ID**: P-i  
-**URL**: https://pterodactyl.io/panel/1.0/getting_started.html; https://pterodactyl.io/wings/1.0/installing.html  
-**Checked on**: 2026-09-02  
-**What was verified**: Panel documentation states "Pterodactyl Panel is designed to run on your own web server. You will need to have root access to your server in order to run and use this panel." Wings documentation lists supported systems (Ubuntu, RHEL/Rocky, Debian) and explicitly states Windows is unsupported; requires a Linux system capable of running Docker containers. No managed hosting offering is mentioned or linked in official documentation.  
-**Last-known URL**: https://pterodactyl.io/ (docs root)
+**Cell**: Self-hosted only; requires Linux system capable of running Docker containers.  
+**URL**: https://docs.pterodactyl.io/v2/panel/requirements; https://docs.pterodactyl.io/v2/wings/installing  
+**Checked on**: 2026-12-22  
+**What was verified**: The Panel installs on Ubuntu, Debian or from a Docker image; Wings requires Docker and does not run on Windows. No hosted version is documented (absence of evidence).  
+**Last-known URL**: https://docs.pterodactyl.io/v2/wings/installing
 
 ---
 
@@ -210,82 +217,91 @@ verified.
 ### Row (a): Deployment/runtime model
 
 **Source ID**: C-a  
-**URL**: https://cubecoders.com/AMPInstall, https://discourse.cubecoders.com/t/end-of-support-announcements-for-linux-and-windows-versions/3620  
-**Checked on**: 2026-09-02  
-**What was verified**: Official CubeCoders pages confirm AMP is a web-based control panel supporting Windows (native) and Linux (Debian 10+, x86_64/aarch64) deployment. Installation pages document platform support.  
-**Last-known URL**: https://cubecoders.com/AMP
+**Cell**: Web-based control panel for Windows and Linux; game servers run natively or in Docker/Podman containers.  
+**URL**: https://discourse.cubecoders.com/t/3620; https://discourse.cubecoders.com/t/40953; https://discourse.cubecoders.com/t/43880  
+**Checked on**: 2026-12-22  
+**What was verified**: Forum notices and 2.8 release notes cover Windows and Linux and running servers natively or in Docker/Podman containers. No current minimum distribution version was found. cubecoders.com product pages render only with JavaScript and were not usable.  
+**Last-known URL**: https://discourse.cubecoders.com/t/40953
 
 <a id="cubecoders-row-b"></a>
 ### Row (b): Scaling & auto-sleep
 
 **Source ID**: C-b  
-**URL**: https://discourse.cubecoders.com/t/instance-automatic-sleep/10790, https://discourse.cubecoders.com/t/multiple-worker-amp-servers/12437  
-**Checked on**: 2026-09-02  
-**What was verified**: Official CubeCoders support forum confirms AMP has "Instance Automatic Sleep" feature (topic 10790). Multi-server architecture documented in forum discussions (topic 12437) showing controller managing instances on multiple physical servers.  
-**Last-known URL**: https://www.cubecoders.com/AMP
+**Cell**: Sleep mode that wakes on player join (temporarily disabled for generic templates since 2.8.0.10); multi-server management through a controller (Professional and above). No autoscaling documented.  
+**URL**: https://discourse.cubecoders.com/t/40953; https://discourse.cubecoders.com/t/2247; https://discourse.cubecoders.com/t/2245  
+**Checked on**: 2026-12-22  
+**What was verified**: The 2.8.0.10 notes (posted 2026-10-15, last edited 2026-10-28) state sleep mode is temporarily disabled for all generic templates; later notes up to 2.8.0.12 do not say it is back, so its current status is unconfirmed. Multi-server management needs Professional or higher. No autoscaling is documented (absence).  
+**Last-known URL**: https://discourse.cubecoders.com/t/40953
 
 <a id="cubecoders-row-c"></a>
 ### Row (c): Inbound connectivity (NAT traversal, relay)
 
 **Source ID**: C-c  
-**URL**: https://discourse.cubecoders.com/t/port-forwarding/27899; https://discourse.cubecoders.com/t/how-to-connect-to-amp-remotely/3731  
-**Checked on**: 2026-09-02  
-**What was verified**: not publicly documented (checked 2026-09-02). Support forums contain discussions of manual port forwarding and remote connectivity setup; no official documentation found stating whether AMP includes built-in relay tunnels or automatic port mapping features.  
-**Last-known URL**: https://www.cubecoders.com/AMP
+**Cell**: AMP 2 has offered optional UPnP port forwarding since 2.3.3 (beta, Windows only). The AMP 3 beta adds public entry nodes that forward ports to servers through WireGuard tunnels.  
+**URL**: https://discourse.cubecoders.com/t/1018; https://discourse.cubecoders.com/t/1266; https://discourse.cubecoders.com/t/43679; https://discourse.cubecoders.com/t/43802; https://discourse.cubecoders.com/t/43842; https://discourse.cubecoders.com/t/43450; https://discourse.cubecoders.com/t/43917  
+**Checked on**: 2026-12-22  
+**What was verified**: UPnP port forwarding (beta, Windows only) rests on 2022 sources (2.3.3 notes and a staff reply). The AMP 3 beta notes describe public entry nodes that forward ports through WireGuard tunnels; The WireGuard entry-node description is combined from several AMP 3 beta release notes. AMP 3 is a beta, first opened by invitation key, with no final release.  
+**Last-known URL**: https://discourse.cubecoders.com/t/43679
 
 <a id="cubecoders-row-d"></a>
 ### Row (d): Backup and restore
 
 **Source ID**: C-d  
-**URL**: https://discourse.cubecoders.com/t/how-do-i-do-a-backup-and-restore-with-amp/11937  
-**Checked on**: 2026-09-02  
-**What was verified**: not publicly documented (checked 2026-09-02). Discourse topic 11937 ("how do I do a backup and restore with AMP") is a user question that received no staff reply and auto-closed 30 days after posting ("This topic was automatically closed 30 days after the last reply. New replies are no longer allowed."); topic 2865 discusses restoring backups across server configurations but is likewise not an official CubeCoders statement. Per the user-question-thread sourcing rule, this falls back to the standard "not publicly documented" text — no official documentation confirms backup/restore as a supported feature.  
-**Last-known URL**: https://www.cubecoders.com/AMP
+**Cell**: Built-in manual and scheduled backups with restore, and optional S3-compatible storage; the AMP 3 beta uses per-server snapshots.  
+**URL**: https://discourse.cubecoders.com/t/40953; https://discourse.cubecoders.com/t/25278; https://discourse.cubecoders.com/t/2865; https://discourse.cubecoders.com/t/43679; https://discourse.cubecoders.com/t/41039  
+**Checked on**: 2026-12-22  
+**What was verified**: The 2.8 notes show the Backups tab, a scheduled backup task and S3 storage; the AMP 3 beta notes describe taking, restoring and deleting snapshots. Restore in AMP 2 is weakly sourced: a 2022-2023 forum topic (2865) in which a user describes the restore screen and staff mention the local backup manifest, not a manual.  
+**Last-known URL**: https://discourse.cubecoders.com/t/40953
 
 <a id="cubecoders-row-e"></a>
 ### Row (e): Access control & authentication
 
 **Source ID**: C-e  
-**URL**: https://discourse.cubecoders.com/t/editions-comparison-sheet/2247, https://discourse.cubecoders.com/t/managing-user-permissions-in-amp/2301  
-**Checked on**: 2026-09-02  
-**What was verified**: Official editions comparison (topic 2247) states Advanced Edition includes "OIDC single-sign-on" and unlimited panel users. Managing permissions documentation (topic 2301) confirms role-based access control system. Search results indicate OIDC support is a distinguishing feature (first mainstream panel to support it per first search).  
-**Last-known URL**: https://www.cubecoders.com/AMP
+**Cell**: Role-based access control; two-factor sign-in; OIDC single sign-on in Advanced and Enterprise editions (AMP 3 is announced to include it in all editions).  
+**URL**: https://discourse.cubecoders.com/t/2247; https://discourse.cubecoders.com/t/43143; https://discourse.cubecoders.com/t/43450; https://discourse.cubecoders.com/t/2301; https://discourse.cubecoders.com/t/1018; https://discourse.cubecoders.com/t/40953  
+**Checked on**: 2026-12-22  
+**What was verified**: The editions sheet lists OIDC for Advanced and Enterprise; a 2026-09-21 post announces OIDC across all tiers in AMP 3, and it was incomplete or absent in the first AMP 3 beta. Role-based permissions are documented. Two-factor sign-in is mentioned in the 2.3.3 and 2.8.0.4 release notes.  
+**Last-known URL**: https://discourse.cubecoders.com/t/2247
 
 <a id="cubecoders-row-f"></a>
 ### Row (f): Game template distribution
 
 **Source ID**: C-f  
-**URL**: https://discourse.cubecoders.com/t/server-templates/4109, https://discourse.cubecoders.com/t/export-amp-template/23661  
-**Checked on**: 2026-09-02  
-**What was verified**: Support forum discussions confirm AMP has server templates for dozens of games (Rust, Minecraft, Arma Reforger, Satisfactory, Assetto Corsa, and others) built on a Generic module framework. CubeCoders staff (Greelan, topic 23661) state that built-in modules such as the default Rust module are "closed source" with "no 'template'" to export; Greelan separately maintains an open-source, Carbon-enabled Rust template in a public repository (`Greelan/AMPTemplates:dev`) that users can add through AMP's configuration system. Built-in templates are therefore not exportable — only separately hosted, community-contributed templates are.  
-**Last-known URL**: https://www.cubecoders.com/AMP
+**Cell**: Generic-module templates from CubeCoders' public AMPTemplates repository (community contributions by pull request) and other repositories.  
+**URL**: https://github.com/CubeCoders/AMPTemplates; https://discourse.cubecoders.com/t/41039  
+**Checked on**: 2026-12-22  
+**What was verified**: The AMPTemplates repository is where the community shares Generic Module templates; AMP 3 uses existing AMP 2 templates.  
+**Last-known URL**: https://github.com/CubeCoders/AMPTemplates
 
 <a id="cubecoders-row-g"></a>
 ### Row (g): Multi-tenancy & multi-cluster
 
 **Source ID**: C-g  
-**URL**: https://discourse.cubecoders.com/t/multi-tenant-hosting-per-user-instance-limits-resource-quotas-in-amp/40891, https://discourse.cubecoders.com/t/multiple-worker-amp-servers/12437  
-**Checked on**: 2026-09-02  
-**What was verified**: CubeCoders staff (Mike, discourse topic 40891, June 2026) explicitly state: "AMP 2 doesn't support the kind of multi-tenancy you describe, that is something that's coming to AMP 3." Controller architecture supports managing instances across separate physical servers (topic 12437), but per-user instance visibility/isolation is not a built-in AMP 2 capability — shared-usage deployments are described as typically relying on external billing/access providers (e.g. WHMCS) rather than a native multi-tenancy feature. No mention of cross-cluster console/log streaming found.  
-**Last-known URL**: https://www.cubecoders.com/AMP
+**Cell**: Multi-server management via a controller; AMP 2 has no per-user multi-tenancy (staff said it is coming in AMP 3, now in beta).  
+**URL**: https://discourse.cubecoders.com/t/40891; https://discourse.cubecoders.com/t/41039  
+**Checked on**: 2026-12-22  
+**What was verified**: CubeCoders staff (Mike, 2026-06-19) state AMP 2 does not support that kind of multi-tenancy and that it is coming to AMP 3. No AMP 3 beta note says it has shipped.  
+**Last-known URL**: https://discourse.cubecoders.com/t/40891
 
 <a id="cubecoders-row-h"></a>
 ### Row (h): Licensing
 
 **Source ID**: C-h  
-**URL**: https://discourse.cubecoders.com/t/editions-comparison-sheet/2247  
-**Checked on**: 2026-09-02  
-**What was verified**: Official editions comparison topic (2247) confirms pricing in GBP and USD for four tiers (Standard/Professional/Advanced/Enterprise) with corresponding instance limits; licenses are issued per-instance. https://cubecoders.com/AMPTermsOfSale was independently re-fetched on 2026-09-02 and renders no text content (JS-only page; shows only "CubeCoders" and "Loading..."), so it cannot serve as a source per the licensing-cell sourcing rule — the word "subscription" is not asserted anywhere in this row.  
-**Last-known URL**: https://www.cubecoders.com/
+**Cell**: Proprietary; per-instance tiers (Standard/Professional/Advanced/Enterprise).  
+**URL**: https://discourse.cubecoders.com/t/2247; https://discourse.cubecoders.com/t/43143  
+**Checked on**: 2026-12-22  
+**What was verified**: The editions sheet lists Standard, Professional, Advanced and Enterprise with instance limits; licences are per instance. The cubecoders.com terms page renders only with JavaScript and was not used.  
+**Last-known URL**: https://discourse.cubecoders.com/t/2247
 
 <a id="cubecoders-row-i"></a>
 ### Row (i): Target operator scope (self-hosted vs. managed SaaS)
 
 **Source ID**: C-i  
-**URL**: https://cubecoders.com/AMPInstall, https://discourse.cubecoders.com/t/end-of-support-announcements-for-linux-and-windows-versions/3620  
-**Checked on**: 2026-09-02  
-**What was verified**: Official installation documentation confirms AMP is self-installed on user hardware (Windows or Linux). Support forums document installation requirements and platform prerequisites. No official reference to a managed/hosted SaaS version found.  
-**Last-known URL**: https://www.cubecoders.com/AMP
+**Cell**: Self-installed on user hardware (Windows or Linux); no managed SaaS version.  
+**URL**: https://discourse.cubecoders.com/t/2245; https://discourse.cubecoders.com/t/2247; https://discourse.cubecoders.com/t/43802  
+**Checked on**: 2026-12-22  
+**What was verified**: AMP is installed on the user's own hardware; Enterprise is aimed at hosting companies that sell servers running AMP. "No managed SaaS version" rests on absence of evidence.  
+**Last-known URL**: https://discourse.cubecoders.com/t/2245
 
 ---
 
@@ -299,79 +315,88 @@ verified.
 ### Row (a): Deployment/runtime model
 
 **Source ID**: A-a  
-**URL**: https://agones.dev/site/docs/reference/fleet/  
-**Checked on**: 2026-09-02  
-**What was verified**: Agones is built as a Kubernetes-native library extending Kubernetes with GameServer and Fleet CRDs. Installation documentation confirms deployment across GKE (Google Kubernetes Engine), EKS (Amazon Elastic Kubernetes Service), AKS (Azure Kubernetes Service), and OKE (Oracle Kubernetes Engine), as well as on-premises and local clusters.  
-**Last-known URL**: https://agones.dev/site/docs/reference/fleet/
+**Cell**: Kubernetes-native library extending K8s with GameServer/Fleet CRDs.  
+**URL**: https://agones.dev/site/docs/overview/  
+**Checked on**: 2026-12-22  
+**What was verified**: Agones describes itself as a library for hosting, running and scaling dedicated game servers on Kubernetes.  
+**Last-known URL**: https://agones.dev/site/docs/overview/
 
 <a id="agones-row-b"></a>
 ### Row (b): Scaling & auto-sleep
 
 **Source ID**: A-b  
-**URL**: https://agones.dev/site/docs/advanced/scheduling-and-autoscaling/  
-**Checked on**: 2026-09-02  
-**What was verified**: Agones provides fleet autoscaling through buffer-based strategy (maintaining ready server pools) and webhook-driven strategy (custom autoscaling logic). Advanced feature (Beta) includes CounterPolicy and SchedulePolicy for prioritization during allocation. GameServer state documentation shows states (Ready, Allocated, Reserved, Unhealthy) but no idle or sleep state. Scale-down removes servers from the cluster rather than suspending them.  
-**Last-known URL**: https://agones.dev/site/docs/advanced/scheduling-and-autoscaling/
+**Cell**: Fleet autoscaling via buffer, counter/list, schedule/chain, webhook (can scale a Fleet to zero) and Wasm (alpha) policies; no per-server idle/sleep state.  
+**URL**: https://agones.dev/site/docs/reference/fleetautoscaler/  
+**Checked on**: 2026-12-22  
+**What was verified**: Policy types include buffer, counter/list, schedule, chain, webhook and Wasm (marked Alpha). The page says webhook autoscalers can scale a Fleet to 0 replicas. No per-GameServer sleep or idle state was found (absence).  
+**Last-known URL**: https://agones.dev/site/docs/reference/fleetautoscaler/
 
 <a id="agones-row-c"></a>
 ### Row (c): Inbound connectivity (NAT traversal, relay)
 
 **Source ID**: A-c  
+**Cell**: No relay or NAT traversal features documented.  
 **URL**: https://agones.dev/site/docs/reference/gameserver/  
-**Checked on**: 2026-09-02  
-**What was verified**: GameServer Specification defines port policies: Dynamic (random free hostPort), Static (user-defined port), and Passthrough (containerPort equals hostPort). HostPort routing is implemented via iptables/ipvs kernel routing. No relay or NAT traversal features are documented in the official Agones documentation across Overview, Guides, Advanced topics, or Reference sections.  
+**Checked on**: 2026-12-22  
+**What was verified**: Port policies are Dynamic, Static, Passthrough and None; no relay or NAT traversal feature is documented.  
 **Last-known URL**: https://agones.dev/site/docs/reference/gameserver/
 
 <a id="agones-row-d"></a>
 ### Row (d): Backup and restore
 
 **Source ID**: A-d  
-**URL**: source URL unavailable (checked 2026-09-02)  
-**Checked on**: 2026-09-02  
-**What was verified**: Agones documentation covers Installation, Getting Started, Guides (SDKs, health checking, metrics), Integration Patterns, Advanced Topics (scheduling, multi-cluster allocation, allocator service), and Reference (CRDs). No documentation section addresses game server backup, snapshots, or restore capabilities. Agones manages GameServer lifecycle (Ready, Allocated, Reserved, Unhealthy, Terminating states) but does not provide persistent state backup or recovery mechanisms. Not applicable: Agones is a Kubernetes operator library orchestrating ephemeral game server instances; persistent state management (if needed) is the responsibility of the game server application and its own storage integration.  
-**Last-known URL**: none
+**Cell**: not applicable (Agones is a Kubernetes operator library)  
+**URL**: https://agones.dev/site/docs/overview/; https://agones.dev/site/sitemap.xml  
+**Checked on**: 2026-12-22  
+**What was verified**: No backup or restore feature appears in the documentation index. Not applicable: Agones is a Kubernetes operator library.  
+**Last-known URL**: https://agones.dev/site/docs/overview/
 
 <a id="agones-row-e"></a>
 ### Row (e): Access control & authentication
 
 **Source ID**: A-e  
+**Cell**: not applicable (Agones is a Kubernetes operator library)  
 **URL**: https://agones.dev/site/docs/advanced/allocator-service/  
-**Checked on**: 2026-09-02  
-**What was verified**: Agones provides no dashboard or user management system. The allocator service (gRPC and REST API for external game server allocation) uses mutual TLS (mTLS) certificate-based authentication between clusters, not user dashboard authentication. Kubernetes RBAC controls API access to GameServer and Fleet CRDs for cluster operators. Not applicable: Agones is a Kubernetes operator library; access control is achieved through Kubernetes RBAC and infrastructure credentials (certificates, keys), not user authentication.  
+**Checked on**: 2026-12-22  
+**What was verified**: Agones has no user accounts; API access is through mTLS and Kubernetes. Not applicable.  
 **Last-known URL**: https://agones.dev/site/docs/advanced/allocator-service/
 
 <a id="agones-row-f"></a>
 ### Row (f): Game template distribution
 
 **Source ID**: A-f  
-**URL**: source URL unavailable (checked 2026-09-02)  
-**Checked on**: 2026-09-02  
-**What was verified**: Agones documentation covers GameServer/Fleet CRD specifications, client SDKs for game server lifecycle management, deployment on various cloud providers and on-premises, fleet management, autoscaling, multi-cluster allocation, health checking, metrics, and high availability. No module system, template distribution mechanism, or game template registry exists. Agones operates at the infrastructure layer (orchestrating containerized game server instances) and does not provide a game template or module distribution system. Not applicable: Agones is a Kubernetes operator library, not a control panel with game distribution features.  
-**Last-known URL**: none
+**Cell**: not applicable (Agones is a Kubernetes operator library)  
+**URL**: https://agones.dev/site/docs/overview/; https://agones.dev/site/sitemap.xml  
+**Checked on**: 2026-12-22  
+**What was verified**: No game template distribution system appears in the documentation. Not applicable.  
+**Last-known URL**: https://agones.dev/site/docs/overview/
 
 <a id="agones-row-g"></a>
 ### Row (g): Multi-tenancy & multi-cluster
 
 **Source ID**: A-g  
-**URL**: https://agones.dev/site/docs/advanced/multi-cluster-allocation/  
-**Checked on**: 2026-09-02  
-**What was verified**: Agones supports multi-cluster allocation using GameServerAllocationPolicy CRD which defines redirect rules and cluster priorities. Game servers are allocated from clusters with the lowest priority number; if unavailable, allocation routes to the next-lowest priority cluster. Clusters communicate via the agones-allocator service (gRPC and REST) authenticated with mutual TLS certificates and encryption (Kubernetes secrets store `allocator-tls`, `allocator-client-ca`, and optional `allocator-tls-ca`). Modern recommendation (per documentation) is to use a Service Mesh (Istio, Linkerd) for more powerful multi-cluster routing.  
+**Cell**: Multi-cluster allocation via GameServerAllocationPolicy; allocator service with mTLS authentication.  
+**URL**: https://agones.dev/site/docs/advanced/multi-cluster-allocation/; https://agones.dev/site/docs/advanced/allocator-service/  
+**Checked on**: 2026-12-22  
+**What was verified**: Multi-cluster allocation uses GameServerAllocationPolicy and the allocator service with mTLS; the docs now recommend a service mesh for multi-cluster routing.  
 **Last-known URL**: https://agones.dev/site/docs/advanced/multi-cluster-allocation/
 
 <a id="agones-row-h"></a>
 ### Row (h): Licensing
 
 **Source ID**: A-h  
-**URL**: https://github.com/agones-dev/agones  
-**Checked on**: 2026-09-02  
-**What was verified**: Agones GitHub repository confirms Apache 2.0 license (SPDX: Apache-2.0). Verified on official repository at github.com/agones-dev/agones; license file and README confirm this permissive open-source license.  
-**Last-known URL**: https://github.com/agones-dev/agones
+**Cell**: Apache License 2.0.  
+**URL**: https://github.com/agones-dev/agones/blob/main/LICENSE  
+**Checked on**: 2026-12-22  
+**What was verified**: The LICENSE file is Apache License 2.0.  
+**Last-known URL**: https://github.com/agones-dev/agones/blob/main/LICENSE
 
 <a id="agones-row-i"></a>
 ### Row (i): Target operator scope (self-hosted vs. managed SaaS)
 
 **Source ID**: A-i  
-**URL**: https://agones.dev/site/docs/installation/  
-**Checked on**: 2026-09-02  
-**What was verified**: Agones installation documentation explicitly states: "Agones is built with both cloud and on-premises infrastructure in mind, and can run anywhere Kubernetes can run — in the cloud, on premise, on your local machine or anywhere else." Supported deployment targets: GKE (via direct creation and Terraform), EKS, AKS, OKE, Minikube (local development), and bare Kubernetes. No managed SaaS offering or hosted control plane documented. Agones is self-hosted operator software only.  
-**Last-known URL**: https://agones.dev/site/docs/installation/
+**Cell**: Self-hosted operator software; runs anywhere Kubernetes can run.  
+**URL**: https://agones.dev/site/docs/overview/  
+**Checked on**: 2026-12-22  
+**What was verified**: The overview says to run Agones anywhere Kubernetes can run. No managed offering from the project is documented (absence).  
+**Last-known URL**: https://agones.dev/site/docs/overview/

@@ -6,6 +6,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -131,7 +132,7 @@ func (r *GameServerReconciler) reconcileExtraPVCs(
 				if sc != nil {
 					pvc.Spec.StorageClassName = sc
 				} else if r.DefaultStorageClassName != "" {
-					pvc.Spec.StorageClassName = &r.DefaultStorageClassName
+					pvc.Spec.StorageClassName = ptr.To(r.DefaultStorageClassName)
 				}
 			}
 			return nil

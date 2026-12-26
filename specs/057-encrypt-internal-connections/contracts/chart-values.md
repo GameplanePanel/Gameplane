@@ -1,0 +1,49 @@
+# Contract: chart values
+
+No value is needed for a default install or upgrade (SC-004).
+
+## Added
+
+| Value | Default | Meaning |
+|---|---|---|
+| `pki.caSecretRef.name` | `""` | A Secret with `ca.crt` and `ca.key` to use as the install CA. Empty: the issuer creates `gameplane-ca` |
+| `pki.certificateLifetime` | `2160h` | Lifetime of part and per-server certificates. Minimum `1h`, used by the renewal tests |
+| `pki.renewBefore` | `720h` | Time left at which a certificate is renewed. Must be at most half the lifetime |
+| `pki.resources` | small | Resources of `gameplane-pki`, which exists only in a chart without an operator |
+| `serviceMonitors.tlsSecret` | `gameplane-monitoring-tls` | The Secret the chart's `ServiceMonitor` objects present. Read-only name, documented for people who write their own |
+
+There is no value that turns mTLS off, keeps a plain port, or skips a caller check (FR-003).
+
+## Changed
+
+| Value | Change |
+|---|---|
+| `api.agentMTLS.caSecretRef.name` | Alias of `pki.caSecretRef.name`. A non-default name keeps working and makes that CA the install CA. Setting both to different names fails the render |
+| `api.agentMTLS.clientCertRef.name` | Read only in the transition release, as the old client certificate. Removed in the closing release |
+| `gateway.agentClientSecret`, `gateway.agentCASecret` | Read only in the transition release. The gateway's own certificate replaces them |
+| `ingress.annotations` | The chart adds `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"` to its three Ingress objects. A user value for the same key wins |
+| `argoCD.enabled` | No longer requires external CA and client Secrets, and no longer refuses `dns.enabled` |
+| `sftp.apiURL` | Unchanged for a remote panel. Empty still means the API of the same cluster, now over mTLS |
+
+## Removed in the closing release
+
+`api.agentMTLS.clientCertRef`, `gateway.agentClientSecret`, `gateway.agentCASecret`, the old Service port entries, and the templates that render `gameplane-agent-ca`, `gameplane-agent-client`, `gameplane-dns-ca` and the old DNS Secrets. Helm deletes those Secrets when their templates disappear, which removes the old private keys.
+
+A Secret the user created themselves (supplied CA, supplied client certificate) is never deleted by the chart. The upgrade notes say to delete a supplied client certificate by hand.
+
+## Objects the chart writes for the issuer
+
+| Object | Content |
+|---|---|
+| ConfigMap `gameplane-pki-parts` | One entry per enabled control-plane part: role, Secret name, DNS names, whether it serves, calls, or both |
+| Role and RoleBinding `gameplane-pki` | For the issuer: read `gameplane-ca`; create Secrets; update and delete only the Secret names in the part list; write `gameplane-pki-status` and `gameplane-ca-bundle` |
+| Deployment `gameplane-pki` | Only when the chart installs no operator |
+| Job `gameplane-pki-preflight` | Closing release only; `pre-upgrade` hook and Argo CD `PreSync` |
+
+## Render rules
+
+| Case | Result |
+|---|---|
+| Render without cluster access | Same output every time: no certificate or key is in any template |
+| `pki.caSecretRef.name` names a Secret that is missing or lacks a key | The issuer reports it in its status and logs and issues nothing; Pods wait. A render against a live cluster fails with the Secret's name |
+| `pki.renewBefore` larger than half of `pki.certificateLifetime` | Render fails |

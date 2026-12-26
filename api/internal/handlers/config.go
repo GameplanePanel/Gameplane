@@ -896,9 +896,6 @@ func validateProviderMapping(i int, p *authProvider) error {
 		}
 		p.DefaultRole = role
 	}
-	if p.DefaultRole != "" && p.RoleMappings == nil && p.RoleRules == nil {
-		return fmt.Errorf("providers[%d].defaultRole requires roleMappings or roleRules", i)
-	}
 	if err := validateRoleRules(fmt.Sprintf("providers[%d].roleRules", i), p.RoleRules); err != nil {
 		return err
 	}

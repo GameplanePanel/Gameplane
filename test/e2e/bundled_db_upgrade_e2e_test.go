@@ -1,0 +1,458 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+const (
+	// bundledDBVersionNamespace holds the release of the version test, a
+	// panel with its own database on the older PostgreSQL major version.
+	bundledDBVersionNamespace = "e2e-db-version"
+	bundledDBVersionRelease   = "e2e-db-version"
+	// bundledDBOtherImage is another image of PostgreSQL 18 than the chart's:
+	// moving to it and back is what a patch update of the chart does.
+	bundledDBOtherImage = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie"
+)
+
+// bundledDBSetImage sets the image of the main release's database and waits
+// until every copy runs it and the database is healthy again.
+func bundledDBSetImage(t *testing.T, image string) {
+	t.Helper()
+	ctx := t.Context()
+	patch := `{"spec":{"imageName":"` + image + `"}}`
+	if _, err := envInstance.Dyn.Resource(cnpgClusters).Namespace(bundledDBNamespace).Patch(ctx, bundledDBName, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+		t.Fatalf("set the database image to %s: %v", image, err)
+	}
+	envInstance.Eventually(t, 10*time.Minute, func() (bool, string) {
+		pods := bundledDBPods(t, bundledDBNamespace)
+		for _, pod := range pods {
+			if pod.Spec.Containers[0].Image != image {
+				return false, pod.Name + " still runs " + pod.Spec.Containers[0].Image
+			}
+		}
+		return len(pods) == 3, "not three database Pods"
+	})
+	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
+}
+
+// TestBundledDB_ImageUpdate replaces the image of the three copies by another
+// one of the same PostgreSQL major version, and back, while users are
+// created: CloudNativePG updates the copies one by one and then switches the
+// main copy over. No confirmed user may be lost (spec 055 US6, FR-025).
+func TestBundledDB_ImageUpdate(t *testing.T) {
+	requireBundledDB(t)
+	ctx := t.Context()
+	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
+	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
+	admin := envInstance.APIClient(t, adminUsername, adminPassword)
+	defer admin.Close()
+	stable := bundledDBServiceClient(t, admin)
+
+	cluster, err := bundledDBGet(ctx, bundledDBNamespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, _, _ := unstructured.NestedString(cluster.Object, "spec", "imageName")
+	if !strings.Contains(pinned, ":18.") {
+		t.Fatalf("the database runs %s; this test needs PostgreSQL 18", pinned)
+	}
+
+	const prefix = "bdb-image"
+	writer := startBundledDBWriter(t, stable, prefix)
+	writer.waitForWrites(t, 5, time.Minute)
+	writer.resetLongest()
+	for _, image := range []string{bundledDBOtherImage, pinned} {
+		bundledDBSetImage(t, image)
+		writer.waitForWrites(t, 5, 2*time.Minute)
+		t.Logf("image %s: writes stopped for at most %s", image, writer.resetLongest().Round(time.Second))
+	}
+	writer.verifyStored(t, prefix)
+}
+
+// TestBundledDB_PostgresVersion moves a database from PostgreSQL 17 to 18
+// (spec 055 US6, FR-024 and FR-026). The version changes only on request: an
+// upgrade that names no version keeps it, and a render that cannot see the
+// cluster and carries the chart's newer default is refused by the admission
+// policy. After the move the data is the same, a later upgrade stays on 18, a
+// lower version stops the upgrade, and the way back is a new database on 17
+// with the backup taken before the move.
+func TestBundledDB_PostgresVersion(t *testing.T) {
+	requireBundledDB(t)
+	ctx := t.Context()
+	const ns = bundledDBVersionNamespace
+	tag := envInstance.Tag
+	if tag == "" {
+		tag = "e2e"
+	}
+	chart, err := findRepoRel("charts/gameplane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := []string{bundledDBVersionRelease, chart, "--namespace", ns, "--kube-context", envInstance.Context,
+		"--set", "image.registry=gameplane-test,image.tag=" + tag + ",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
+		"--set", "api.db.driver=postgres"}
+	helm := func(verb string, more ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "helm", append(append([]string{verb}, base...), more...)...).CombinedOutput()
+		return string(out), err
+	}
+	mustHelm := func(verb string, more ...string) string {
+		t.Helper()
+		out, err := helm(verb, more...)
+		if err != nil {
+			t.Fatalf("helm %s %v: %v: %s", verb, more, err, out)
+		}
+		return out
+	}
+	t.Cleanup(func() {
+		if t.Failed() && os.Getenv("GITHUB_ACTIONS") == "true" {
+			return // kept for the workflow's failure dump
+		}
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+		defer cancel()
+		_ = exec.CommandContext(cctx, "helm", "uninstall", bundledDBVersionRelease, "--namespace", ns,
+			"--kube-context", envInstance.Context, "--wait", "--timeout", "2m").Run()
+		_ = envInstance.K8s.CoreV1().Namespaces().Delete(cctx, ns, metav1.DeleteOptions{})
+	})
+	clusters := envInstance.Dyn.Resource(cnpgClusters).Namespace(ns)
+	state := func() (image, major, requested, primary string) {
+		t.Helper()
+		cluster, err := clusters.Get(ctx, bundledDBName, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get the database: %v", err)
+		}
+		image, _, _ = unstructured.NestedString(cluster.Object, "spec", "imageName")
+		primary, _, _ = unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+		annotations := cluster.GetAnnotations()
+		return image, annotations["gameplane.local/postgres-major"], annotations["gameplane.local/requested-major"], primary
+	}
+	query := func(sql string) string {
+		t.Helper()
+		var out string
+		envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
+			_, _, _, primary := state()
+			var err error
+			out, err = bundledDBQuery(ctx, ns, primary, sql)
+			return err == nil, "query on " + primary + ": " + out
+		})
+		return out
+	}
+	const users = "SELECT md5(string_agg(username || ':' || pw_hash || ':' || role, ',' ORDER BY id)) FROM users"
+
+	// A database on PostgreSQL 17, with an administrator and a backup.
+	mustHelm("install", "--create-namespace", "--set", "api.db.bundled.postgresVersion=17", "--wait", "--timeout", "10m")
+	bundledDBWaitHealthy(t, ns, 3, 5*time.Minute)
+	if out, err := envInstance.KubectlWithStdin(ctx, recoveryRandom(t)+"\n",
+		"exec", "-i", "-n", ns, "deploy/gameplane-api", "-c", "api", "--",
+		"/api", "bootstrap-admin", "--username=admin", "--password-stdin", "--force"); err != nil {
+		t.Fatalf("bootstrap the administrator: %v: %s", err, out)
+	}
+	before := query(users)
+	if version := query("SHOW server_version_num"); !strings.HasPrefix(version, "17") {
+		t.Fatalf("server_version_num = %s, want PostgreSQL 17", version)
+	}
+	preMove := bundledDBBackupNow(t, ns)
+
+	// An upgrade that names no version keeps 17, though the chart's default is 18.
+	mustHelm("upgrade", "--wait", "--timeout", "10m")
+	if image, major, requested, _ := state(); !strings.Contains(image, ":17.") || major != "17" || requested != "" {
+		t.Fatalf("after an upgrade without a version: image %s, major %q, requested %q", image, major, requested)
+	}
+	// A render that cannot see the cluster carries the default, 18, without
+	// the mark that somebody asked for it. Applying it is refused.
+	offline := filepath.Join(t.TempDir(), "database.yaml")
+	rendered := mustHelm("template", "--api-versions", "postgresql.cnpg.io/v1", "--api-versions", "postgresql.cnpg.io/v1/DatabaseRole",
+		"--set-string", "api.accessResetCheckpoint=fresh", "--show-only", "templates/database.yaml")
+	if !strings.Contains(rendered, ":18.") {
+		t.Fatalf("the offline render does not carry PostgreSQL 18:\n%s", rendered)
+	}
+	if err := os.WriteFile(offline, []byte(rendered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := envInstance.Kubectl(ctx, "apply", "-f", offline); err == nil || !strings.Contains(out, "only when api.db.bundled.postgresVersion asks for it") {
+		t.Fatalf("an offline render with another major version was not refused: %v: %s", err, out)
+	}
+	if image, _, _, _ := state(); !strings.Contains(image, ":17.") {
+		t.Fatalf("the refused render changed the image to %s", image)
+	}
+
+	// The move, on request.
+	start := time.Now()
+	mustHelm("upgrade", "--set", "api.db.bundled.postgresVersion=18", "--timeout", "10m")
+	envInstance.Eventually(t, 10*time.Minute, func() (bool, string) {
+		_, _, _, primary := state()
+		version, err := bundledDBQuery(ctx, ns, primary, "SHOW server_version_num")
+		return err == nil && strings.HasPrefix(version, "18"), "server_version_num: " + version
+	})
+	t.Logf("PostgreSQL 18 answers %s after the upgrade started", time.Since(start).Round(time.Second))
+	bundledDBWaitHealthy(t, ns, 3, 10*time.Minute)
+	t.Logf("three copies back %s after the upgrade started", time.Since(start).Round(time.Second))
+	if after := query(users); after != before {
+		t.Fatalf("users differ after the move: %s, before %s", after, before)
+	}
+	query("ANALYZE")
+	bundledDBScaleAPI(t, ns, 1)
+
+	// A later upgrade without the value stays on 18, and a lower one stops.
+	mustHelm("upgrade", "--wait", "--timeout", "10m")
+	if image, major, requested, _ := state(); !strings.Contains(image, ":18.") || major != "18" || requested != "" {
+		t.Fatalf("after a later upgrade without a version: image %s, major %q, requested %q", image, major, requested)
+	}
+	if out, err := helm("upgrade", "--set", "api.db.bundled.postgresVersion=17"); err == nil || !strings.Contains(out, "PostgreSQL cannot go back") {
+		t.Fatalf("an upgrade to a lower version was not stopped: %v: %s", err, out)
+	}
+
+	// The way back: delete the database on purpose, create one on 17 and
+	// restore the backup taken before the move.
+	if err := clusters.Delete(ctx, bundledDBName, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	claims := envInstance.K8s.CoreV1().PersistentVolumeClaims(ns)
+	envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
+		if _, err := clusters.Get(ctx, bundledDBName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			return false, "the database is still there"
+		}
+		if err := claims.DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: "cnpg.io/cluster=" + bundledDBName}); err != nil {
+			return false, err.Error()
+		}
+		left, err := claims.List(ctx, metav1.ListOptions{LabelSelector: "cnpg.io/cluster=" + bundledDBName})
+		return err == nil && len(left.Items) == 0, "database volumes are still there"
+	})
+	mustHelm("upgrade", "--set", "api.db.bundled.postgresVersion=17", "--timeout", "10m")
+	bundledDBWaitHealthy(t, ns, 3, 10*time.Minute)
+	bundledDBScaleAPI(t, ns, 0)
+	// The backup from before the move by name: a nightly one written during
+	// the test would be newer.
+	named := func(spec *batchv1.JobSpec) {
+		for i := range spec.Template.Spec.Containers {
+			for j := range spec.Template.Spec.Containers[i].Env {
+				if spec.Template.Spec.Containers[i].Env[j].Name == "BACKUP" {
+					spec.Template.Spec.Containers[i].Env[j].Value = preMove
+				}
+			}
+		}
+	}
+	if ok, logs := bundledDBJob(t, ns, bundledDBRestoreJob, "bundled-db-restore-now", named); !ok || !strings.Contains(logs, "restored /backups/"+preMove) {
+		t.Fatalf("restore on the way back failed:\n%s", logs)
+	}
+	bundledDBScaleAPI(t, ns, 1)
+	if version := query("SHOW server_version_num"); !strings.HasPrefix(version, "17") {
+		t.Fatalf("server_version_num after the way back = %s, want PostgreSQL 17", version)
+	}
+	if after := query(users); after != before {
+		t.Fatalf("users differ after the way back: %s, before %s", after, before)
+	}
+}
+
+// TestBundledDB_CloudNativePGUpgrade upgrades CloudNativePG from the previous
+// supported version, which the bundled-db profile installs, to the version
+// the project pins, while users are created. CloudNativePG then restarts the
+// copies one by one. No confirmed user may be lost (spec 055 US6, FR-025).
+func TestBundledDB_CloudNativePGUpgrade(t *testing.T) {
+	requireBundledDB(t)
+	ctx := t.Context()
+	script, err := findRepoRel("deploy/kind/cnpg.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(env []string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("cnpg.sh %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	pinned := run(nil, "version")
+	operator := func() *appsv1.Deployment {
+		t.Helper()
+		deployments, err := envInstance.K8s.AppsV1().Deployments("cnpg-system").List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=cloudnative-pg"})
+		if err != nil || len(deployments.Items) != 1 {
+			t.Fatalf("CloudNativePG Deployment: %v (found %d)", err, len(deployments.Items))
+		}
+		return &deployments.Items[0]
+	}
+	if image := operator().Spec.Template.Spec.Containers[0].Image; strings.HasSuffix(image, ":"+pinned) {
+		t.Skipf("CloudNativePG already runs %s: this cluster was not started on the previous version", pinned)
+	}
+
+	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
+	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
+	admin := envInstance.APIClient(t, adminUsername, adminPassword)
+	defer admin.Close()
+	stable := bundledDBServiceClient(t, admin)
+	const prefix = "bdb-operator"
+	writer := startBundledDBWriter(t, stable, prefix)
+	writer.waitForWrites(t, 5, time.Minute)
+	writer.resetLongest()
+
+	run([]string{"KUBECONFIG=" + bundledDBKubeconfig(t)}, "install")
+	if image := operator().Spec.Template.Spec.Containers[0].Image; !strings.HasSuffix(image, ":"+pinned) {
+		t.Fatalf("CloudNativePG runs %s after the upgrade, want %s", image, pinned)
+	}
+	// Every copy is replaced under the new version. CloudNativePG updates the
+	// cnpg.io/operatorVersion annotation on the old Pods before it replaces
+	// them, so look at the image its init container runs instead.
+	envInstance.Eventually(t, 15*time.Minute, func() (bool, string) {
+		pods := bundledDBPods(t, bundledDBNamespace)
+		for _, pod := range pods {
+			if image := bundledDBBootstrapImage(pod); !strings.HasSuffix(image, ":"+pinned) {
+				return false, fmt.Sprintf("%s was started by CloudNativePG image %q, want %s", pod.Name, image, pinned)
+			}
+		}
+		return len(pods) == 3, "not three database Pods"
+	})
+	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
+	writer.waitForWrites(t, 5, 2*time.Minute)
+	t.Logf("CloudNativePG upgrade: writes stopped for at most %s", writer.resetLongest().Round(time.Second))
+	writer.verifyStored(t, prefix)
+}
+
+// bundledDBBootstrapImage returns the CloudNativePG image that started a
+// database Pod, or "" when the Pod has no such init container.
+func bundledDBBootstrapImage(pod corev1.Pod) string {
+	for _, c := range pod.Spec.InitContainers {
+		if c.Name == "bootstrap-controller" {
+			return c.Image
+		}
+	}
+	return ""
+}
+
+// TestBundledDB_RenewedCA replaces the database's certificate authority while
+// the panel runs, as CloudNativePG does on its own about every 90 days, and
+// then closes every connection the panel holds. The panel must open new,
+// verified connections without a restart (spec 055 FR-006, quickstart 9).
+//
+// It stands in this file, after TestBundledDB_CloudNativePGUpgrade, because
+// tests run in the order of the source: deleting the Secret gives the
+// authority a new key, and only CloudNativePG 1.31 issues the server
+// certificate again for it. Version 1.30, which the cluster starts on, looks
+// at the expiry date alone; that is enough for its own renewal, where the
+// authority keeps its key.
+func TestBundledDB_RenewedCA(t *testing.T) {
+	requireBundledDB(t)
+	ctx := t.Context()
+	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
+	// The test before this one replaced every copy. The panel's readiness
+	// check asks the database, so the test starts when the panel reaches it.
+	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
+		api, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		return api.Status.ReadyReplicas > 0 && api.Status.ReadyReplicas == api.Status.Replicas, fmt.Sprintf("API: %d of %d Pods ready", api.Status.ReadyReplicas, api.Status.Replicas)
+	})
+	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
+	admin := envInstance.APIClient(t, adminUsername, adminPassword)
+	defer admin.Close()
+	stable := bundledDBServiceClient(t, admin)
+	podName, podUID, restarts := bundledDBAPIPod(t)
+
+	secrets := envInstance.K8s.CoreV1().Secrets(bundledDBNamespace)
+	old, err := secrets.Get(ctx, bundledDBName+"-ca", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get CA Secret: %v", err)
+	}
+	oldCA := string(old.Data["ca.crt"])
+	// CloudNativePG creates a new CA when the Secret is gone, and signs a new
+	// server certificate with it.
+	if err := secrets.Delete(ctx, bundledDBName+"-ca", metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete CA Secret: %v", err)
+	}
+	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
+		current, err := secrets.Get(ctx, bundledDBName+"-ca", metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return false, "CA Secret not created again yet"
+		}
+		if err != nil {
+			return false, err.Error()
+		}
+		return len(current.Data["ca.crt"]) > 0 && string(current.Data["ca.crt"]) != oldCA, "CA Secret still holds the old CA"
+	})
+	// The server must present a certificate of the new CA before the panel's
+	// connections are closed, or the check below proves nothing.
+	newCA, err := secrets.Get(ctx, bundledDBName+"-ca", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caFile := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(caFile, newCA.Data["ca.crt"], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
+		server, err := secrets.Get(ctx, bundledDBName+"-server", metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		certFile := filepath.Join(t.TempDir(), "server.crt")
+		if err := os.WriteFile(certFile, server.Data["tls.crt"], 0o600); err != nil {
+			return false, err.Error()
+		}
+		verified, err := exec.CommandContext(ctx, "openssl", "verify", "-CAfile", caFile, certFile).CombinedOutput()
+		return err == nil, "server certificate is not signed by the new CA yet: " + string(verified)
+	})
+	// Each copy loads the new server certificate. CloudNativePG 1.31 restarts
+	// the copies for it, with another copy as the main one afterwards, so the
+	// main copy is looked up each time below.
+	time.Sleep(30 * time.Second)
+	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 10*time.Minute)
+
+	// Close every connection of the panel, again and again, until a request
+	// that needed a new connection succeeds. The kubelet takes about a minute
+	// to update the CA file in the API Pod; until then new connections fail,
+	// and that is the fail-closed half of verify-full.
+	envInstance.Eventually(t, 6*time.Minute, func() (bool, string) {
+		cluster, err := bundledDBGet(ctx, bundledDBNamespace)
+		if err != nil {
+			return false, err.Error()
+		}
+		primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+		if primary == "" {
+			return false, "the database has no main copy"
+		}
+		out, err := bundledDBQuery(ctx, bundledDBNamespace, primary,
+			"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = 'gameplane' AND pid <> pg_backend_pid()")
+		if err != nil {
+			return false, fmt.Sprintf("close panel connections: %v: %s", err, out)
+		}
+		time.Sleep(2 * time.Second)
+		ok, why := haStatus(ctx, stable, "/users/me", http.StatusOK)
+		if !ok {
+			return false, "after closing " + out + " connections: " + why
+		}
+		// A new connection exists, and it is encrypted.
+		fresh, err := bundledDBQuery(ctx, bundledDBNamespace, primary,
+			"SELECT count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid) WHERE a.usename = 'gameplane' AND s.ssl")
+		return err == nil && fresh != "0" && fresh != "", "no encrypted panel connection yet: " + fresh
+	})
+
+	nowName, nowUID, nowRestarts := bundledDBAPIPod(t)
+	if nowName != podName || nowUID != podUID || nowRestarts != restarts {
+		t.Fatalf("the API Pod was replaced or restarted: %s/%s/%d, was %s/%s/%d", nowName, nowUID, nowRestarts, podName, podUID, restarts)
+	}
+	_, _, id := envInstance.CreateUser(t, stable, "viewer", "bdb-renewed-ca")
+	if id == "" {
+		t.Fatal("no write after the CA was replaced")
+	}
+	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
+}

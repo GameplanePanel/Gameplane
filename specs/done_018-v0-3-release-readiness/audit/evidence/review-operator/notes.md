@@ -2,7 +2,7 @@
 
 - **Date**: 2026-09-24
 - **Reviewer tier**: opus (verification pending)
-- **Checked against**: `operator/specs.md`, `docs/architecture.md` (operator sections: "Data flow examples", "Module system", "Multi-cluster", "Security boundaries"), `docs/tunnels.md` (frp/playit sections), `specs/done_003-network-capture-sidecar/` (spec.md FR-003/FR-007, contracts/capture-sidecar.md), `specs/002-nuclear-option-ip-pool/` (contracts/address-pool-api.md, data-model.md), CRD Go doc comments in `operator/api/v1alpha1/`
+- **Checked against**: `operator/specs.md`, `docs/architecture.md` (operator sections: "Data flow examples", "Module system", "Multi-cluster", "Security boundaries"), `docs/tunnels.md` (frp/playit sections), `specs/done_003-network-capture-sidecar/` (spec.md FR-003/FR-007, contracts/capture-sidecar.md), `specs/done_002-nuclear-option-ip-pool/` (contracts/address-pool-api.md, data-model.md), CRD Go doc comments in `operator/api/v1alpha1/`
 
 held candidates: 10 (see OD-019)
 
@@ -188,7 +188,7 @@ No test or lint suite was run.
   1. Set `expose: LoadBalancer`, `address: "not-an-ip"` (45 characters or fewer, so the CRD accepts it) on a `metallb` or `cilium` cluster.
   2. The value is written as-is into `metallb.io/loadBalancerIPs` or `lbipam.cilium.io/ips`. The operator's only `net.ParseIP` is in playit host validation (`gameserver_status.go:1321`).
   3. The condition reads `AssignmentPending` (or whatever the address manager emits), not an operator-side format error.
-- **Expected**: `gameserver_types.go:337-339`: "The operator parses the value during reconciliation and reports a bad one through the AddressAssignment condition instead." `specs/002-nuclear-option-ip-pool/contracts/address-pool-api.md:54`: "invalid formats are reported as status conditions".
+- **Expected**: `gameserver_types.go:337-339`: "The operator parses the value during reconciliation and reports a bad one through the AddressAssignment condition instead." `specs/done_002-nuclear-option-ip-pool/contracts/address-pool-api.md:54`: "invalid formats are reported as status conditions".
 - **Actual**: No format check exists.
 
 ### C-operator-14: An invalid wake window is documented as a failed condition, but is only a reason string, and `idleOutcome.err` is dead

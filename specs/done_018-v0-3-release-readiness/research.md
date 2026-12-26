@@ -104,7 +104,7 @@ Phase 0 of the plan. On 2026-09-23 four read-only scouts gathered facts on the f
   - Closed issues: #414, #377, #376, #375, #373 (live E2E `/shares` proxy rule), #306 (dump redaction).
   - Merged fix PRs: #416 (console WS 403 on non-default ports), #411, #410, #409, #396, #350 (security audit fixes), #327.
   - Every finding in `SECURITY_AUDIT.md`.
-  - `specs/002-nuclear-option-ip-pool`: Nuclear Option UDP 7777 isn't bound; traffic goes through Steam networking.
+  - `specs/done_002-nuclear-option-ip-pool`: Nuclear Option UDP 7777 isn't bound; traffic goes through Steam networking.
   - `specs/012-docs-refresh-and-outreach/OPEN-DECISIONS.md` OD-8: OIDC Helm role mappings are documented but still sit under CHANGELOG "Unreleased".
   - `specs/done_015-top-steam-game-modules/OPEN-DECISIONS.md`: RCON protocol-correctness questions (Factorio, Project Zomboid, `cli`, `rest`).
   - Doc drift: the CLAUDE.md repo map omits `gp-module`; `docs/install.md` has no rollback procedure.

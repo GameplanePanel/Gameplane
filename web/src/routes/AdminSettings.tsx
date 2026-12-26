@@ -669,17 +669,18 @@ function AddProviderForm({
   const [clientSecret, setClientSecret] = useState("");
   const [scopes, setScopes] = useState("");
   const [groupsClaim, setGroupsClaim] = useState("");
-  // Spec 034: ordered group → role rules and the fallback ("" = viewer).
+  // Spec 034: ordered group → role rules and the fallback ("" = viewer with
+  // rules, refuse without).
   const [rules, setRules] = useState<AuthRoleRule[]>([]);
   const [fallback, setFallback] = useState("");
   const [confirmingAdmin, setConfirmingAdmin] = useState<string>();
 
-  // Trimmed as saved. No rules means mapping off, so neither roleRules nor
-  // defaultRole is sent (the API refuses defaultRole without rules).
+  // Trimmed as saved. No rules means mapping off, so roleRules is not sent;
+  // the fallback then decides whether a new user may sign in at all.
   const cleanRules = rules.map((r) => ({ group: r.group.trim(), role: r.role }));
   const hasRules = cleanRules.length > 0;
   const adminList = adminGroups(cleanRules);
-  const adminFallback = hasRules && fallback === "admin";
+  const adminFallback = fallback === "admin";
   const review = JSON.stringify([name, kind, issuer, clientID, groupsClaim, cleanRules, fallback, roles.version]);
 
   // Presets prefill what they can: Google is a real OIDC issuer;
@@ -699,7 +700,7 @@ function AddProviderForm({
   const nameOk =
     dns.test(name) && name !== "helm" && name.length <= maxProviderName && !existing.has(name);
   const valid = nameOk && isCredentialURL(issuer) && clientID.trim() !== "" && clientSecret !== ""
-    && !rulesInvalid(rules, hasRules ? fallback : "", roles.names, roles.loaded);
+    && !rulesInvalid(rules, fallback, roles.names, roles.loaded);
   if (confirmingAdmin && (!valid || confirmingAdmin !== review)) setConfirmingAdmin(undefined);
 
   // The clientSecret is written by the section's Save, just before the
@@ -720,7 +721,7 @@ function AddProviderForm({
         ...(scopeList.length > 0 ? { scopes: scopeList } : {}),
         ...(claim ? { groupsClaim: claim } : {}),
         ...(hasRules ? { roleRules: cleanRules } : {}),
-        ...(hasRules && fallback ? { defaultRole: fallback } : {}),
+        ...(fallback ? { defaultRole: fallback } : {}),
       },
       clientSecret,
     );
@@ -831,7 +832,6 @@ function AddProviderForm({
           onFallbackChange={setFallback}
           roleNames={roles.names}
           rolesLoaded={roles.loaded}
-          fallbackDisabled={!hasRules}
         />
       </div>
       <div className="flex justify-end gap-2 pt-1">
@@ -1968,7 +1968,7 @@ function HelmOIDCProviderCard({ provider }: { provider: OIDCHelmProvider }) {
         </div>
         <div className="flex items-center justify-between py-2">
           <span className="text-xs text-muted">{fallbackRoleLabel(intl)}</span>
-          <RolePill role={fallbackLabel(intl, provider.defaultRole)} />
+          <RolePill role={fallbackLabel(intl, provider.defaultRole, rules.length > 0)} />
         </div>
         <div className="space-y-2.5 pt-2">
           <div className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.helm_rules", defaultMessage: "Helm rules", description: "Admin settings: label above the ordered role rules seeded from Helm values; keep it short" })}</div>
@@ -2086,7 +2086,7 @@ function RoleRuleOverrideCard({
           />
           <div className="flex items-center justify-between py-1">
             <span className="text-xs text-muted">{fallbackRoleLabel(intl)}</span>
-            <RolePill role={fallbackLabel(intl, fallback)} />
+            <RolePill role={fallbackLabel(intl, fallback, rules.length > 0)} />
           </div>
         </div>
       )}

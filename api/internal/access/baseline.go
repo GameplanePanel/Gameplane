@@ -137,6 +137,11 @@ func baselineKey(r Request) string {
 	if r.Operation.Name == "GET /servers/{name}:tunnel-credentials" && r.Selector.Field != "tunnel.credentials" {
 		return ""
 	}
+	// A public mapping points the server's DNS records at an address typed by
+	// hand. Broad write access never covered it, so it needs its own grant.
+	if r.Action == "settings.networking.edit" && r.Selector.Field == "dns.publicMappings" {
+		return ""
+	}
 	return historical[routeAction{r.Operation, r.Action}]
 }
 

@@ -20,8 +20,11 @@ installation, with an operator and a local game cluster.
 
 For an offline Helm renderer, see the [Argo CD delivery guide](argocd.md). For Flux, see the [Flux CD delivery guide](flux.md).
 
-For a single machine at home, the [homelab install](homelab.md) is the short
-path. For hosting other people's servers, read
+For an install that other people depend on, follow the
+[production install](production.md): it goes from an empty cluster to a checked,
+monitored and backed-up panel. For a single machine at home, the
+[homelab install](homelab.md) is the short path. For hosting other people's
+servers, read
 [hardened multi-tenant hosting](hardened-multi-tenant.md) as well. Supported
 versions are listed in [version compatibility](compatibility.md).
 
@@ -30,13 +33,18 @@ versions are listed in [version compatibility](compatibility.md).
 - Kubernetes 1.30+ with ValidatingAdmissionPolicy and PodSecurity admission enabled
 - Helm 3.13+
 - A default StorageClass (any RWO CSI driver works)
-- Optional: an ingress controller (nginx-ingress by default) + cert-manager for TLS
+- Optional: CloudNativePG 1.30 or newer, when the chart should create the
+  panel's PostgreSQL database. See [Database](#database)
+- Optional: an ingress controller and cert-manager for TLS. The chart's
+  annotations are written for ingress-nginx, which its project retired in March
+  2026. See [ingress controller](production.md#ingress-controller) for a
+  maintained one that reads the same annotations
 
 ## One-shot install
 
 The chart and its images are published to the GitHub Container Registry (GHCR)
 as OCI artifacts — no `helm repo add` needed. Install a tagged release straight
-from the registry (replace `<version>` with a release, e.g. `0.6.3`):
+from the registry (replace `<version>` with a release, e.g. `0.6.4`):
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -173,6 +181,154 @@ If a user with that name already exists, pass `--force` to rotate the
 password, promote them to `admin`, and end their existing sessions.
 
 Open `https://<ingress.host>` and log in.
+
+## Database
+
+The panel keeps its users, roles, sessions, settings and audit log in one
+database. `api.db.driver` chooses it at install time:
+
+| Setting | Where the data lives | Status |
+|---|---|---|
+| `api.db.driver=sqlite` (default) | One file on a volume next to the API | Production-tested |
+| `api.db.driver=postgres` and nothing else | A PostgreSQL database the chart creates, with 3 copies, run by CloudNativePG | Experimental |
+| `api.db.driver=postgres` with `api.db.existingSecret` or `api.db.dsn` | Your own PostgreSQL server | Experimental |
+
+Choose before the first install. No tool moves the data of an existing panel
+from SQLite to PostgreSQL, and an upgrade never changes the database of an
+existing install.
+
+### Bundled PostgreSQL database
+
+The chart does not install CloudNativePG. Install it first, once per cluster:
+
+```sh
+helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version 0.30.0 \
+  --namespace cnpg-system --create-namespace --wait
+```
+
+That chart version installs CloudNativePG 1.31.0, the version the project
+tests with. CloudNativePG 1.30 and newer are supported. The chart never
+installs, upgrades or removes CloudNativePG: you keep it up to date. Each
+CloudNativePG release supports a range of Kubernetes versions, listed in its
+[supported releases](https://cloudnative-pg.io/documentation/current/supported_releases/).
+On a Kubernetes version that no supported CloudNativePG release covers, such
+as 1.30, use SQLite or your own PostgreSQL server.
+
+Then install Gameplane with the bundled database:
+
+```sh
+helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+  --namespace gameplane-system --create-namespace \
+  --set api.db.driver=postgres
+```
+
+If CloudNativePG is missing or older than 1.30, the install stops before it
+creates anything and tells you so. It never falls back to SQLite on its own.
+
+What you get in the release namespace:
+
+- A CloudNativePG `Cluster` named `gameplane-db` with 3 copies of the
+  database, each on its own volume, and on its own node when the cluster has
+  3 schedulable nodes. With fewer nodes the copies share nodes and the install
+  notes say so.
+- A change is confirmed only after a second copy has it (`synchronous`,
+  `any 1`, required). When the main copy or its node is lost, another copy
+  takes over without losing a confirmed change. With two of three copies gone
+  the panel cannot save changes until one is back.
+- The API connects over TLS and checks the database's certificate
+  (`sslmode=verify-full`) against the CA that CloudNativePG keeps in the
+  Secret `gameplane-db-ca`. CloudNativePG renews that CA on its own, and the
+  API picks the new one up without a restart.
+- A NetworkPolicy `gameplane-db` that lets only the API, the other copies and
+  CloudNativePG reach the database, on clusters whose network plugin enforces
+  NetworkPolicy.
+
+Settings, all under `api.db.bundled`:
+
+| Value | Default | Meaning |
+|---|---|---|
+| `instances` | `3` | Copies of the database. `1` for a single-node homelab: no failover, and no second copy confirms a change. `2`: a second copy confirms when it is there. |
+| `postgresVersion` | `""` | PostgreSQL major version, `17` or `18`. Empty uses the chart's default for a new database and keeps the version of an existing one. |
+| `storage.size` | `4Gi` | Volume size per copy. |
+| `storage.storageClassName` | `""` | StorageClass of the volumes; empty uses the cluster default. |
+| `resources` | small requests | Requests and limits per copy. |
+| `nodeSelector`, `tolerations` | none | Where the copies may run. |
+| `operatorNamespace` | `cnpg-system` | Namespace CloudNativePG runs in. Where NetworkPolicy is enforced, only its Pods there may reach the database besides the panel, so set it when CloudNativePG is installed elsewhere. |
+
+`api.postgresHA.enabled` (more than one API replica) works with the bundled
+database as it does with your own server.
+
+The bundled database is backed up every day to a volume of its own in the same
+cluster, and files older than 7 days are removed. **A lost cluster loses these
+backups too**: set `backup.s3.existingSecret` to also send each one to
+S3-compatible storage. Taking a backup by hand, the S3 Secret and the restore
+procedure are in [panel recovery](panel-recovery.md#bundled-database-backup-and-restore).
+
+| Value under `api.db.bundled.backup` | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | `false` removes the backup and restore jobs; back the database up yourself. |
+| `schedule` | `17 3 * * *` | When the daily backup runs (cron, cluster time zone). |
+| `keepDays` | `7` | Backups older than this are removed, never the newest. |
+| `storage.size` | `2Gi` | Size of the backup volume. |
+| `storage.storageClassName` | `""` | StorageClass of the backup volume; empty uses the cluster default. |
+| `s3.existingSecret` | `""` | Secret of a restic repository that also receives every backup. |
+
+With `serviceMonitors.enabled` and `prometheusRules.enabled` the chart also
+scrapes the copies and ships three alerts for the database, described in
+[monitoring](monitoring.md#gameplanedatabasecopiesmissing).
+
+### Upgrading the bundled database
+
+**A new image of the same PostgreSQL version** comes with a chart upgrade.
+CloudNativePG replaces the copies one by one and then switches the main copy
+over; with three copies the panel does not save changes for a few seconds. With
+one copy the database restarts once.
+
+**A new PostgreSQL major version** comes only when you ask for it. A chart
+upgrade keeps the version the database runs, whatever the chart's default for
+new databases is. A render that cannot see the cluster (`helm template`,
+Argo CD) cannot know that version, so an admission policy refuses a change of
+major version that `postgresVersion` did not ask for: set
+`api.db.bundled.postgresVersion` to the running version in such a setup. To move:
+
+1. [Take a backup by hand](panel-recovery.md#what-is-backed-up-and-where) and
+   check that it completed.
+2. Set `api.db.bundled.postgresVersion` to the new version and upgrade. The
+   database is stopped while it moves, about two minutes for a small panel,
+   and the panel is away for that time. Game servers keep running.
+3. PostgreSQL does not carry its planner statistics over. Rebuild them:
+
+   ```sh
+   kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+     psql -d gameplane -c "ANALYZE"
+   ```
+
+PostgreSQL cannot go back to a lower major version, and the chart stops an
+upgrade that asks for one. If the move fails before the new version runs, set
+the old version again. After that, the way back is a new database: delete the
+`Cluster` and its volumes as in [Removing the bundled database](#removing-the-bundled-database),
+upgrade with the old version set, and [restore](panel-recovery.md#restore) the
+backup of step 1. A backup made on the new version cannot be read by the old one.
+
+**CloudNativePG itself** is upgraded with its own Helm command, the one from
+the install with a newer `--version`. It then restarts the copies of every
+database it runs, one by one, the main copy last after a switchover; a single
+copy restarts once. Upgrade it one minor version at a time, and before a
+Gameplane upgrade whose notes ask for a newer one.
+
+### Removing the bundled database
+
+`helm uninstall` keeps the `Cluster`, its volumes and its Secrets, so that an
+uninstall never deletes the panel's data. A later install under the same
+release name and namespace uses them again. To delete the database on
+purpose, after the uninstall:
+
+```sh
+kubectl -n gameplane-system delete clusters.postgresql.cnpg.io gameplane-db
+```
+
+CloudNativePG then deletes the copies and their volumes. This cannot be
+undone.
 
 ## Upgrading native API credentials
 
@@ -331,7 +487,7 @@ Top-level knobs (see `values.yaml` for the full list):
   GameServer enters Pending with a `PVCProvisioningFailed` condition (visible in
   the dashboard); no pod starts until resolved. Example:
   `--set operator.gameDataStorage.storageClassName=fast-nvme`
-- `api.db.driver` — `sqlite` (default, production-tested) or `postgres` (experimental). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The CI `api (postgres)` job and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
+- `api.db.driver` — `sqlite` (default, production-tested) or `postgres` (experimental). With `postgres` and neither `api.db.existingSecret` nor a PostgreSQL `api.db.dsn`, the chart creates the database itself (`api.db.bundled.*`, see [Database](#database)). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The CI `api (postgres)` job and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
 - `api.db.dsn` — connection string; SQLite default persists to a PVC
 - `api.db.existingSecret` and `api.db.secretKey` — name of a pre-provisioned Secret in the release namespace and the key holding the complete DSN (default key `dsn`). A Secret reference takes precedence over the literal DSN for both the API and `bootstrap-admin`. A missing Secret or key prevents the API container from starting.
 - `api.storage.existingClaim` — pre-existing PVC for the API's SQLite database (default `""`). PostgreSQL standalone deployments create no local database PVC or mount. The chart annotates `gameplane-api-data` with `helm.sh/resource-policy: keep` so switching to an existing claim preserves the previous PVC.
@@ -374,13 +530,13 @@ Top-level knobs (see `values.yaml` for the full list):
       user's IdP groups don't match any `roleMappings` entry (default `""`).
       Accepted values: `""` (treat as `"viewer"`), `"deny"` (reject login), or the
       name of any role, built-in or custom (checked at sign-in; a missing role
-      refuses the login). Meaningful only when role mappings
-      are configured. Example: `--set api.oidc.defaultRole=viewer`
+      refuses the login). With no role mappings or rules, `""` refuses new
+      users, and a role name is given to every account of the provider. Example: `--set api.oidc.defaultRole=viewer`
   **Backward compatibility**: Group-based mapping is active whenever at least
   one `roleMappings` list is non-empty or an admin has set a mapping override
   in the dashboard, whatever `groupsClaim` says. With neither, mapping is off:
-  new OIDC users get `viewer`, existing users' roles are never re-evaluated,
-  and existing OIDC setups continue unchanged
+  new OIDC users are refused unless `defaultRole` names a role, and existing
+  users keep signing in with the role they have
 - `ingress.host` — dashboard hostname
 - `ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size` —
   defaults to `512m`, matching the dashboard nginx and API mod-upload
@@ -415,6 +571,8 @@ Top-level knobs (see `values.yaml` for the full list):
   - `networkPolicies.gameIngress` — control ingress to game pods from external sources (players)
     - `gameIngress.enabled` — toggle player-ingress allowance (default `true`)
     - `gameIngress.fromCIDRs` — CIDRs from which player traffic is allowed (default `[0.0.0.0/0]`)
+    - `gameIngress.peerSelectors` — gateway Pods in the cluster that forward players, by namespace and Pod label (default none). Needed on [Cilium](networking.md#cilium)
+  - `networkPolicies.ciliumPolicies` — add CiliumNetworkPolicies for the Kubernetes API server: `auto` (default, when the cluster has them), `always` or `never`
   - `networkPolicies.apiServerCIDRs` — CIDRs allowed for agent heartbeat to kube-apiserver (defaults to all RFC1918 and link-local addresses plus the `kubernetes` Service endpoints detected at install/upgrade time, on TCP 443/6443; offline renders such as `helm template` or Argo CD cannot detect endpoints, so set this when the API endpoint is public; customize to narrow to specific API endpoint(s))
   - `networkPolicies.gameEgress` — control public-internet egress for game pods (downloads, mod registries)
     - `gameEgress.enabled` — toggle public-egress allowance (default `true`)
@@ -423,6 +581,7 @@ Top-level knobs (see `values.yaml` for the full list):
   - `networkPolicies.backupEgress` — control egress from Backup/Restore restic Job pods to their configured repository
     - `backupEgress.enabled` — toggle backup/restore-egress allowance (default `true`)
     - `backupEgress.ports` — TCP ports for repository connections (default 443, 22); unlike `gameEgress` there is no private-range exclusion, since the destination is an admin-configured repository Secret rather than an attacker-influenced URL, and is often itself private
+    - `backupEgress.peerSelectors` — repository Pods in the cluster, by namespace and Pod label (default none). Needed on [Cilium](networking.md#cilium)
 - `clusterOps.enabled` — credential-minting cluster operations (Add node, Download kubeconfig) in the dashboard's Cluster page (default off; grants powerful kube-system + CSR-approval RBAC)
   - `clusterOps.externalAddress` — external (node-routable) API server address, e.g. `1.2.3.4:6443` or `https://k8s.example.com:6443`, used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; leave empty only when the in-cluster address is itself reachable from outside the cluster
 - `mcpServer.enabled` — optional strictly read-only MCP (Model Context Protocol) server [optional] for AI assistants to read cluster state and propose fixes (default off); see [mcp-server/README.md](https://github.com/GameplanePanel/mcp/blob/master/README.md)
@@ -543,8 +702,8 @@ Prometheus-Operator stack (e.g. kube-prometheus-stack):
   `api.telemetry.receiver.dashboard.ingressFrom` peers) leave the
   `PodMonitor` and `ServiceMonitor` targets unreachable even though they
   render.
-- `prometheusRules.enabled` — a `PrometheusRule` of operator alerts.
-- `grafanaDashboards.enabled` — a Grafana dashboard `ConfigMap` the Grafana
+- `prometheusRules.enabled` — `PrometheusRule` objects with the alerts below.
+- `grafanaDashboards.enabled` — the Grafana dashboards as `ConfigMap`s the Grafana
   sidecar auto-imports (relabel via `grafanaDashboards.labels` if your sidecar
   watches a different label).
 
@@ -563,6 +722,8 @@ objects up.
 Every phase is always present (0 when empty). With 2+ operator replicas each
 replica reports the same cache-derived counts, so aggregate with
 `max by (phase) (...)` (the bundled dashboard and alerts already do).
+Per-server, restore, schedule, cluster and API request metrics are listed in
+[Platform metrics](monitoring.md#platform-metrics).
 
 **Agent per-server metrics** (scraped over plain HTTP from the named `metrics` port, 9090, in each game pod when
 `serviceMonitors.enabled: true`):
@@ -593,7 +754,7 @@ quantile_over_time(0.95, gameplane_agent_disk_used_bytes[7d])
 
 ### Alerts
 
-With the operator enabled, `prometheusRules.enabled` ships the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`):
+With the operator enabled, `prometheusRules.enabled` ships the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`). The platform alerts (API down, API errors, stale backup schedules, failed restores, full disks and more) and what to do about each are in [monitoring.md](monitoring.md#alerts):
 
 - `GameplaneOperatorReconcileErrors` — a controller failing reconciles for 10m.
 - `GameplaneOperatorWorkqueueBacklog` — a workqueue over 50 items for 15m.
@@ -640,9 +801,11 @@ available scope to resume the review.
   or one it cannot parse. Older events with later IDs can therefore stay longer.
   See [audit log integrity](security.md#audit-log-integrity) before investigating a stalled sweep.
 - `api.audit.retentionKeepUndelivered` — set `true` so retention never deletes
-  an event the audit webhook has not delivered yet, however old. A long
-  receiver outage then grows the audit table instead of losing events; they
-  are counted as `retained`. Off by default; no effect without a webhook.
+  an event the audit webhook or the S3 sink has not delivered yet, however old.
+  A long outage then grows the audit table instead of losing events; they are
+  counted as `retained`. An event the webhook skipped after a `400` or `413`
+  answer counts as handled by the webhook. Off by default; no effect without a
+  webhook or S3 sink.
 - `api.audit.stdout` — also emit each event as a structured JSON log line, for a
   cluster log aggregator (Loki/ELK/CloudWatch) scraping the pod's stdout.
 - `api.audit.webhook.url` — POST each event as JSON to an HTTPS receiver (a log
@@ -651,12 +814,17 @@ available scope to resume the review.
   `api.trustedCA.configMapName`). Events are
   delivered in order from the audit table and retried until the receiver
   accepts them, so an outage or an API restart delays events instead of
-  losing them. An event can arrive twice after a restart: each carries its
-  row `id` and `hash` (also sent as the `Idempotency-Key` header) so the
+  losing them. An event answered with `400` or `413` is skipped and counted as
+  `rejected` only once the receiver accepts a later event; while it refuses
+  everything, events wait and are retried. A `301`, `302` or `303` redirect also
+  counts as a failed try, so fix the webhook URL. An event can arrive twice after
+  a restart: each carries its row `id` and `hash` (also sent as the `Idempotency-Key` header) so the
   receiver can drop repeats. Watch
-  `gameplane_audit_webhook_events_total{result="sent|failed|dropped|retained"}` on
+  `gameplane_audit_webhook_events_total{result="sent|failed|rejected|dropped|retained"}` on
   `/metrics`: a growing `failed` count means the receiver is refusing or
-  unreachable and events are waiting, `dropped` counts events that
+  unreachable and events are waiting, `rejected` counts single events skipped
+  after a `400` or `413` answer while others were accepted (a receiver that
+  refuses everything shows as growing `failed` instead), `dropped` counts events that
   `api.audit.retentionDays` removed before the receiver took them, and
   `retained` counts events a retention sweep kept for the receiver because
   `api.audit.retentionKeepUndelivered` is on.
@@ -680,11 +848,37 @@ available scope to resume the review.
   ```
 
 - `api.audit.s3.*` — native S3-compatible sink for batching audit events as
-  NDJSON objects. Events are buffered in memory and flushed when ANY of three
-  thresholds are hit: 100 events, 1 MiB, or 5 seconds. Upload uses S3 `PutObject`
-  with retries (immediate/+2s/+8s); watch `gameplane_audit_s3_events_total`
-  for delivery health. Works with AWS S3, MinIO, Backblaze, Wasabi, or any
-  S3-compatible endpoint.
+  NDJSON objects. Events are read in order from the audit table and uploaded
+  when ANY of three thresholds are hit: 100 events, 1 MiB, or 5 seconds. They
+  wait in the table until S3 accepted them, so an API restart, an S3 outage,
+  wrong credentials or a missing bucket delay events instead of losing them. A
+  failed upload (S3 `PutObject`) is retried with a pause that grows from 1 to 30
+  seconds, and later events wait behind it. Turning the sink on for the first time does not
+  upload the history already stored: delivery starts with the first event
+  recorded after it was enabled. A sink that was on before and is turned on
+  again continues where it stopped, so it also uploads the events recorded
+  while it was off that are still stored. With several API replicas only one uploads at a time. On
+  shutdown the API makes one last upload attempt of about 2 seconds, and what is
+  left goes out after the next start. Two kinds of event can still miss S3: an event
+  whose database write failed, which is sent from memory with 3 tries, and an
+  event that `api.audit.retentionDays` removes before S3 took it while
+  `api.audit.retentionKeepUndelivered` is off.
+
+  Objects are named
+  `<prefix>/<YYYY>/<MM>/<DD>/<HHMMSS>-<firstID>-<lastID>-<count>.ndjson`, with the date
+  and time (UTC) of the first event in the object, the audit row ids of its
+  first and last event, and the number of events in it.
+  Delivery is at-least-once: uploading the same batch again overwrites the same
+  object, but after a crash the same events can appear in two objects. Each line
+  carries the row `id` and `hash` so a consumer can drop repeats.
+
+  Watch `gameplane_audit_s3_events_total` on `/metrics` for delivery health: a
+  growing `failed` count means uploads are failing and stored events are
+  waiting, `dropped` counts lost events: those that `api.audit.retentionDays`
+  removed before S3 took them, and those without a database row that S3
+  refused, and `retained` counts events a retention sweep kept because
+  `api.audit.retentionKeepUndelivered` is on. Works with AWS S3, MinIO,
+  Backblaze, Wasabi, or any S3-compatible endpoint.
   - `api.audit.s3.endpoint` — S3 endpoint `host:port` (e.g.,
     `minio:9000` for a local MinIO, `s3.amazonaws.com` for AWS). The API
     always connects over https with verified TLS; for a private CA, set
@@ -1087,6 +1281,11 @@ as well as in the hook doubled its packaged size. So `crds.autoApply`
 (enabled by default) ships a **pre-install/pre-upgrade hook Job** that runs
 `kubectl apply --server-side --field-manager=helm` over
 `charts/gameplane/crd-manifests/` on every `helm install` and `helm upgrade`.
+That copy keeps only the first sentence of each field description, to keep
+the chart small enough to embed in a k3s `HelmChart`: `kubectl explain` then
+shows a one-sentence text for each field. The separately published
+`gameplane-crds` chart keeps the full descriptions, and applying it
+afterwards brings them back.
 The `Cluster` CRD, and every other Gameplane CRD, stays in step with the chart
 automatically. **No manual `kubectl apply` step is needed.** Every install
 and upgrade pulls the hook's `kubectl` image, so mirror
@@ -1169,6 +1368,11 @@ helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
 CRDs are brought up to date automatically by the chart's pre-install/pre-upgrade hook —
 see [Helm CRD caveat](#helm-crd-caveat).
 
+**Running game servers restart once after an upgrade.** Each release brings a new
+agent image, and the agent runs in every game Pod. The world on the volume is
+kept. Servers whose GameTemplate pins `spec.agent.image` keep their agent and
+restart only when something else in their Pod changes.
+
 **A caution on `--reuse-values`:** it replays your previous values *and skips
 the new chart's defaults*, so any value key introduced since your last upgrade
 arrives unset rather than defaulted. If an upgrade fails with a nil/missing
@@ -1218,11 +1422,14 @@ and `TAG` set to the published tag, run
 consumer, which uses the tagged publisher's component list and reports chart and image digests
 in its Actions summary. Omit `published_release` to run the ordinary full CI suite.
 
-See `test/e2e/upgrade_e2e_test.go`. What this does **not** yet cover: upgrades
-that skip several releases at once. The `postgres-availability` bucket tests a
+See `test/e2e/upgrade_e2e_test.go`. The amd64 CI job starts from
+v0.3.0 instead of the previous release, so one jump over several <!-- doc-versions: historical -->
+releases is covered. Other jumps are not tested: upgrade one release at a time.
+
+The `postgres-upgrade` bucket upgrades a populated PostgreSQL install from the
+previous published release, on amd64. The `postgres-availability` bucket tests a
 PostgreSQL combined-install deployment-strategy change and outage recovery
-using the working-tree chart. It does not test an upgrade from a previous
-release. Postgres remains an experimental driver (see [`roadmap.md`](roadmap.md)).
+using the working-tree chart. Postgres remains an experimental driver (see [`roadmap.md`](roadmap.md)).
 Take a backup before upgrading production either way.
 
 ### SQLite database adoption (Kestrel → Gameplane)

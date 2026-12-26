@@ -147,7 +147,7 @@ The command enables local sign-in while preserving the other providers and Helm 
 
 For a malformed row, first inspect the error and take a database backup. Only if the stored configuration needs replacement, add `--archive-invalid-auth` to `--enable-local-login`. The command preserves the original value and timestamp in the private SQL config entry `authRecoveryArchive-<sha256>` and replaces the row with local-only settings. Reconfigure and test the intended providers after recovery. Helm-supplied providers remain installation settings.
 
-To create a recovery administrator, add `--username recovery-admin --password-stdin`, use `kubectl exec -i` and supply the password from a private file. Prefer a new username. The command rejects a pending invitation even with `--force`. For an existing account, `--force` replaces its password, lifts suspension, sets a manual primary `admin` role and invalidates earlier sessions and tokens. Pass `--display-name` and `--email` to retain those values. They otherwise default to the username and an empty address. The provider change, optional archive and administrator update commit together. A failure leaves all three unchanged.
+To create a recovery administrator, add `--username recovery-admin --password-stdin`, use `kubectl exec -i` and supply the password from a private file. Prefer a new username. The command rejects a pending invitation even with `--force`. For an existing account, `--force` replaces its password, lifts suspension, sets a manual primary `admin` role, invalidates earlier sessions and tokens, and deletes the account's SFTP keys and SFTP password, as a dashboard password reset does. Pass `--display-name` and `--email` to retain those values. They otherwise default to the username and an empty address. The provider change, optional archive and administrator update commit together. A failure leaves all three unchanged.
 
 ### Client IP extraction from forwarded headers
 
@@ -237,7 +237,7 @@ Gameplane separates panel administration, workload scope and server access. The 
 - **Workload roles** grant infrastructure duties and optional server roles on an exact registration or namespace. Manage them through `/scope-roles` and `/scope-bindings`. The API verifies registration and namespace UIDs. Replacing an object under the same name requires a new preview and explicit rebind. A primary administrator can revoke an assignment while its cluster is offline.
 - **Enforcement** combines the caller's live permissions with the credential's limits. Mutations require the applicable view and write permissions on the same target. Unknown routes fail closed. The `/events` stream filters each object and rechecks access while idle, including registration and namespace identity. Control-plane logs require primary panel administration. The API checks the opening credential before returning even the pod name and while streaming. A remote cluster selector cannot open the home panel's logs.
 - **Account changes** protect the last usable primary administrator and user manager from manual removal or demotion. See [SSO role decisions](oidc.md#audit-log-reasons) for verified identity-provider changes. Only a primary administrator can grant protected authority or manage sign-in providers.
-- **Password reset** replaces an existing password and advances the session epoch. Pending accounts need invitation setup to establish their first password. Deleting the inviter leaves the pending account in place. A primary administrator can review its access and renew the invitation.
+- **Password reset** replaces an existing password, advances the session epoch and deletes the account's SFTP keys and SFTP password. The user adds their keys again. Pending accounts need invitation setup to establish their first password. Deleting the inviter leaves the pending account in place. A primary administrator can review its access and renew the invitation.
 - **Account removal** deletes the account's sign-in links, sessions, tokens, preferences and assignments, and revokes its share links. A later OIDC sign-in with that identity goes through new-user provisioning. Pending reset reviews close as `account-deleted`. Existing decisions and the original evidence remain available for audit.
 
 ### Per-server access
@@ -368,6 +368,19 @@ separate nodes or separate clusters.
 
 ## NetworkPolicies
 
+The bundled panel database (`api.db.driver=postgres` without a connection of
+your own, [Database](install.md#database)) gets its own policy, `gameplane-db`,
+in the release namespace. Only the API Pods reach PostgreSQL (port 5432). The
+copies reach each other for replication, and CloudNativePG's own Pods reach
+the copies' PostgreSQL and status ports (5432, 8000), in whatever namespace
+CloudNativePG runs. With `serviceMonitors.enabled`, the namespaces selected by
+`serviceMonitors.scrapeNamespaceSelector` reach the metrics port (9187). The
+API verifies the database's certificate (`sslmode=verify-full`) against the CA
+in the Secret `gameplane-db-ca` and connects with the password CloudNativePG
+generated in the Secret `gameplane-db-app`. The chart never reads or copies
+that password, and the database's superuser has no password and no network
+login. The database Pods pass the restricted Pod security profile.
+
 ### Tenant network profile
 
 Pre-provision a dedicated namespace per tenant and apply the cluster's restricted
@@ -440,6 +453,12 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   endpoint, plus the `kubernetes` Service ClusterIPs and endpoint addresses
   the chart detects at install/upgrade time (as /32 or /128). Customize via
   `networkPolicies.apiServerCIDRs` to narrow to specific API server addresses.
+- `allow-games-to-apiserver-cilium` — on Cilium only
+  (`networkPolicies.ciliumPolicies`), a CiliumNetworkPolicy that allows game and
+  sentinel pods the `kube-apiserver` entity on TCP 443 and 6443, because Cilium
+  does not match a node's address against a CIDR. Playit relays, the DNS hub and
+  managers and the remote gateway get the same. See
+  [Cilium](networking.md#cilium).
 - `allow-api-to-agent` — allows the API and operator pods (in the
   control-plane namespace) to reach every game pod's agent on TCP port 8090.
   The API proxies console/files/logs/players; the operator calls `/quiesce`
@@ -453,7 +472,8 @@ When `networkPolicies.enabled=true` (default) the chart applies:
 - `<gameserver-name>-game-ingress` — created by the **operator** for each
   GameServer, allows external traffic to reach only the advertised ports
   declared in the GameTemplate. Selects traffic from `networkPolicies.gameIngress.fromCIDRs`
-  (default `0.0.0.0/0`, the internet) to only the container ports marked
+  (default `0.0.0.0/0`, the internet) and from the Pods in
+  `networkPolicies.gameIngress.peerSelectors` (default none) to only the container ports marked
   `Advertise: true` at their declared protocol (UDP preserved). This policy
   does not itself open RCON or the agent's port 8090.
 - `<gameserver-name>-probes` — created by the **operator** for each
@@ -1241,10 +1261,13 @@ Because delivery is push-based and decoupled from the request path, an
 attacker who compromises the database after the fact cannot retroactively
 alter what was already shipped to those destinations. The audit webhook
 delivers from a saved position in the audit table and retries until the
-receiver accepts each event, so a receiver outage or an API restart delays
-events instead of dropping them, unless audit retention (`api.audit.retentionDays`, off by default) deletes an undelivered event first. `api.audit.retentionKeepUndelivered: true` prevents that only while a durable webhook is active; with the webhook unconfigured or disabled, retention can still delete such events. An event can be delivered twice; drop
-repeats on the receiver with the `id` and `hash` fields. The S3 sink and
-stdout stay best-effort. Treat the hash chain
+receiver accepts each event (except one it answers with `400` or `413` while it accepts later events, which
+is logged, counted as `rejected` and skipped), so a receiver outage or an API restart delays
+events instead of dropping them, unless audit retention (`api.audit.retentionDays`, off by default) deletes an undelivered event first. `api.audit.retentionKeepUndelivered: true` prevents that only while a durable webhook or S3 sink is active; with a sink unconfigured or disabled, retention can still delete events it has not delivered. An event can be delivered twice; drop
+repeats on the receiver with the `id` and `hash` fields. The S3 sink delivers
+from its own saved position in the same way, retries until S3 accepts each
+upload, and its lines carry the same `id` and `hash` fields. Stdout stays
+best-effort, as does an event whose database write failed. Treat the hash chain
 as tamper-*evidence* for common-case tampering and corruption, and the
 external sinks as the actual tamper-*proof* trail.
 
@@ -1341,6 +1364,10 @@ justification comments:
 - **design-export.yaml**: the `export` job runs at 90 minutes (no inline justification comment yet).
 - **qualify-release.yaml**: the `consumer` job runs at 50 minutes (no inline justification comment yet).
 - **race-weekly.yaml**: the `race` job runs at 45 minutes (no inline justification comment yet).
+- **stability.yaml**: the `soak` job runs at 355 minutes. It runs once a month and by hand, never on a
+  pull request, and its load phase alone lasts as long as the `duration` input asks for, by default 4 hours.
+- **scalability.yaml**: the `bench` job runs at 75 minutes. It runs once a month and by hand, and measures three
+  fleet sizes of about 8 minutes each after 8 minutes of setup.
 
 ### Diagnostics redaction and secret confinement
 
@@ -1871,7 +1898,8 @@ On each OIDC login, Gameplane:
 3. Takes the role of the first rule whose group the user is in. Any role may be named,
    built-in or custom. Groups are matched exactly and case-sensitively.
 4. If no rule matches, uses the provider's fallback `defaultRole` (`""` for viewer,
-   `deny` to refuse the sign-in, or any role name).
+   `deny` to refuse the sign-in, or any role name). A provider with no rules refuses
+   new users unless `defaultRole` names a role; existing users keep their role.
 5. Looks up the user's stored role source (`sso`, `sso_pending` or `manual`) and applies
    the result as described below.
 

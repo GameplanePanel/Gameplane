@@ -198,6 +198,7 @@ jobs:
               # from these; an edit to either must re-run it.
               - 'operator/config/crd/**'
               - 'hack/sync-chart-crds.sh'
+              - 'hack/chart_crd_descriptions.py'
             # Compose builds only API, its local module dependencies, and web.
             # Deployment prose and unrelated Go/chart changes need no smoke VM.
             standalone:
@@ -271,6 +272,7 @@ jobs:
               - '**/go.sum'
               - 'Makefile'
               - 'hack/sync-chart-crds.sh'
+              - 'hack/chart_crd_descriptions.py'
               - 'operator/config/**'
               - 'charts/gameplane/charts/gameplane-crds/**'
               - 'charts/gameplane/crd-manifests/**'
@@ -298,6 +300,10 @@ jobs:
               - 'hack/test_check_changed_coverage.py'
               - 'hack/move_parity.py'
               - 'hack/test_move_parity.py'
+              - 'hack/release_report.py'
+              - 'hack/test_release_report.py'
+              - 'hack/scalability_docs.py'
+              - 'hack/test_scalability_docs.py'
               - 'hack/check-ci-report-coverage.sh'
               - 'hack/test-check-ci-report-coverage.sh'
               - 'hack/testdata/check-ci-report-coverage/**'
@@ -972,7 +978,7 @@ jobs:
         # Keep sudo scoped to this compiled regression, never the general suite.
         run: |
           go test -c -o "$RUNNER_TEMP/agent-files.test" ./internal/files
-          sudo "$RUNNER_TEMP/agent-files.test" -test.run='^(TestFileAccessAcrossUIDs|TestNewEntriesSharedAcrossUIDs)$' -test.v -test.timeout=2m
+          sudo "$RUNNER_TEMP/agent-files.test" -test.run='^(TestFileAccessAcrossUIDs|TestNewEntriesSharedAcrossUIDs|TestHandOverInterruptedAcrossUIDs)$' -test.v -test.timeout=2m
       - name: setup-envtest binary cache
         if: (matrix.module == 'operator' || matrix.module == 'api') && env.GO_PACKAGES != ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1262,10 +1268,14 @@ jobs:
           fi
       - name: evaluate monitoring rules
         run: bash charts/gameplane/tests/monitoring-rules.sh
+      - name: check Grafana dashboards
+        run: bash charts/gameplane/tests/dashboards.sh
       - name: check MCP server RBAC scope
         run: bash charts/gameplane/tests/mcp-server-rbac.sh
       - name: check SFTP endpoint renders
         run: bash charts/gameplane/tests/sftp.sh
+      - name: check SFTP offline renders with external Secrets
+        run: bash charts/gameplane/tests/sftp-external-secrets.sh
 
   standalone-compose:
     name: standalone Compose smoke
@@ -1346,12 +1356,16 @@ jobs:
         run: python3 charts/tests/check_standalone.py
       - name: strict network profile and sentinel policy selectors
         run: python3 charts/tests/check_network_isolation.py
+      - name: Cilium API server policies and in-cluster peers
+        run: python3 charts/tests/check_cilium.py
       - name: workload security chart contract
         run: python3 charts/tests/check_workload_security.py
       - name: auxiliary resources and management placement chart renders
         run: python3 charts/tests/check_workloads.py
       - name: operator Secret namespace permissions and cache configuration
         run: python3 charts/tests/check_operator_secrets.py
+      - name: panel database choice and bundled PostgreSQL chart contract
+        run: python3 charts/tests/check_database.py
       - name: sanity-check rendered manifests
         run: |
           grep -q 'kind: Deployment' /tmp/rendered.yaml
@@ -1695,7 +1709,9 @@ jobs:
         # The CRD-apply hook serves CRDs from crd-manifests/ (crds/ isn't
         # readable by Helm .Files). make manifests keeps both in sync; guard
         # against a drift that would apply stale CRDs on upgrade.
-        run: diff -r charts/gameplane/charts/gameplane-crds/crds charts/gameplane/crd-manifests
+        # crd-manifests/ is the same set with each field description cut to
+        # its first sentence, so the two are compared as data.
+        run: python3 hack/chart_crd_descriptions.py check charts/gameplane/charts/gameplane-crds/crds charts/gameplane/crd-manifests
       - name: chart CRDs carry the current bundle-hash stamp (F-218)
         # Every chart CRD carries gameplane.local/crd-bundle-sha256, the hash
         # of the whole generated CRD set, which records which set a live CRD
@@ -1850,9 +1866,10 @@ jobs:
 
   # The api's PostgreSQL backend (--db-driver=postgres) is compiled only
   # with -tags postgres, so the `go` matrix and `lint` never build it. This
-  # job builds and vets api with the tag and runs database and standalone
-  # management storage tests against a real PostgreSQL service; these tests skip
-  # unless GAMEPLANE_TEST_POSTGRES_DSN is set. The server keeps the image's
+  # job builds and vets api with the tag and runs the whole API suite, envtest
+  # included, against a real PostgreSQL service. Tests that open their store
+  # through internal/db/dbtest use PostgreSQL when GAMEPLANE_TEST_POSTGRES_DSN is
+  # set; tests that only make sense on PostgreSQL skip without it. The server keeps the image's
   # default (non-C) locale on purpose: TestPostgres_TextOrderingIsByteWise
   # checks the migrations' COLLATE "C" columns sort byte-wise regardless.
   # The name must not start with "go (" or the report's `go` matcher would
@@ -1862,14 +1879,14 @@ jobs:
     needs: [changes]
     if: (contains(fromJSON(needs.changes.outputs.modules), 'api')) || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'api-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     services:
       postgres:
         # Docker Hub mirror: service images are pulled before any step, with the
         # runner's Docker Hub login.
-        image: mirror.gcr.io/library/postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+        image: mirror.gcr.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
         env:
           # Throwaway CI-only server reachable only from this job's runner.
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -1883,6 +1900,9 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Some API tests read the official game templates.
+      - name: init modules submodule
+        run: git submodule update --init modules
       - uses: ./.github/actions/go-cache
         with:
           key-suffix: api-postgres
@@ -1904,15 +1924,21 @@ jobs:
       - name: go vet -tags postgres
         working-directory: api
         run: go vet -tags postgres ./...
-      - name: test database and standalone management storage against PostgreSQL
+      - name: envtest assets cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/kubebuilder-envtest
+          key: envtest-1.36.2-${{ runner.os }}-${{ runner.arch }}
+      - name: test the whole API against PostgreSQL
         working-directory: api
         env:
           GAMEPLANE_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/gameplane_test?sslmode=disable
           GAMEPLANE_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          go test -tags postgres -count=1 ./internal/db/... ./internal/controlplane/... ./cmd
-          go test -tags postgres -v -count=1 ./internal/db -run '^Test(SQLite|Postgres)AccessCutover$'
-          go test -tags postgres -v -count=1 ./internal/handlers ./internal/audit -run '^TestPostgres'
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
+          KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
+          export KUBEBUILDER_ASSETS
+          go test -tags postgres,envtest -count=1 -timeout 15m ./...
 
   # ---------------------------------------------------------------------
   # kind e2e — one job per suite, each with its own throwaway cluster on
@@ -1979,8 +2005,8 @@ jobs:
         # wide; the api buckets stay within the login limiter's budget).
         # The arm64 job below uses the same steps/settings except for the
         # wake-hostport, network-isolation, management-placement,
-        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes and dns buckets, which run once on amd64.
-        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns]
+        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns and bundled-db buckets, which run once on amd64.
+        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, bundled-db, bundled-db-single]
         arch: [amd64]
         include:
           - bucket: monitoring
@@ -2064,6 +2090,14 @@ jobs:
             parallel: 4 # the record-manager drill, the Minecraft SRV join and up to three provider tests share one fixture
             test_timeout: 30m # helm enable, BIND fixture, a 2-minute manager outage, a zone manager restart and a Minecraft boot (spec 046)
             job_timeout: 75 # Boots a kind cluster, installs the chart, runs the bucket's suite.
+          - bucket: bundled-db
+            parallel: 1 # the drills stop database copies and whole workers, one after another
+            test_timeout: 100m # failover drills, a replaced certificate authority, backup and restore, two recoveries, a PostgreSQL major version move, a CloudNativePG upgrade and a standalone panel (spec 055)
+            job_timeout: 130 # Boots a four-node kind cluster, installs CloudNativePG and the chart with the bundled database.
+          - bucket: bundled-db-single
+            parallel: 1
+            test_timeout: 30m # one copy, a drain and three copies of the bundled database on the cluster's only node (spec 055)
+            job_timeout: 60 # Boots a kind cluster, installs the chart and CloudNativePG, runs the bucket's suite.
     env:
       CLUSTER: gameplane-e2e
       CTX: kind-gameplane-e2e
@@ -2125,11 +2159,16 @@ jobs:
         if: env.RUN_REGEX != '' || env.TAIL_REGEX != ''
         env:
           GAMEPLANE_E2E_CNI: ${{ (matrix.bucket == 'network-isolation' || matrix.bucket == 'monitoring') && 'cilium' || 'kindnet' }}
-          GAMEPLANE_E2E_PROFILE: ${{ matrix.bucket == 'wake-hostport' && 'two-node' || (matrix.bucket == 'management-placement' || matrix.bucket == 'backup-preparation') && 'management' || 'default' }}
+          GAMEPLANE_E2E_PROFILE: ${{ matrix.bucket == 'wake-hostport' && 'two-node' || (matrix.bucket == 'management-placement' || matrix.bucket == 'backup-preparation') && 'management' || matrix.bucket == 'bundled-db' && 'bundled-db' || 'default' }}
         run: ./deploy/kind/e2e.sh up "$CLUSTER" e2e "$GAMEPLANE_E2E_PROFILE"
       - name: install real monitoring fixture
         if: (matrix.bucket == 'monitoring' || matrix.bucket == 'network-isolation') && env.RUN_REGEX != ''
         run: bash deploy/kind/monitoring.sh
+      - name: install CloudNativePG for the database tests on a default cluster
+        if: (matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db-single') && env.RUN_REGEX != ''
+        run: |
+          kubectl config use-context "$CTX"
+          bash deploy/kind/cnpg.sh install
       - name: run go e2e (${{ matrix.bucket }})
         if: env.RUN_REGEX != ''
         env:
@@ -2137,6 +2176,9 @@ jobs:
           E2E_BUCKET: ${{ matrix.bucket }}
           # dns bucket (spec 046): the Minecraft SRV join boots a real server, and the
           # cloud provider tests run only when their secrets reach this job.
+          # bundled-db bucket (spec 055): its drills stop database copies and workers,
+          # so they run only where this is set.
+          GAMEPLANE_E2E_BUNDLED_DB: ${{ (matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && '1' || '' }}
           GAMEPLANE_E2E_GAME_BOT: ${{ matrix.bucket == 'dns' && '1' || '' }}
           GAMEPLANE_E2E_GAMES: ${{ matrix.bucket == 'dns' && 'minecraft-java' || '' }}
           DNS_E2E_CLOUDFLARE_ZONE: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_CLOUDFLARE_ZONE || '' }}
@@ -2181,7 +2223,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'standalone' && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:
@@ -2201,7 +2243,7 @@ jobs:
         # (operator does zero logins and is wait-dominated, so it runs
         # wide; the api buckets stay within the login limiter's budget).
         # Mirrors e2e-go's steps and per-bucket settings.
-        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads]
+        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, bundled-db-single]
         arch: [arm64]
         include:
           - bucket: operator
@@ -2241,6 +2283,10 @@ jobs:
             parallel: 1
             test_timeout: 25m # Includes real projected-token rotation and node capture cleanup.
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
+          - bucket: bundled-db-single
+            parallel: 1
+            test_timeout: 30m # one copy, a drain and three copies of the bundled database on the cluster's only node (spec 055)
+            job_timeout: 60 # Boots a kind cluster, installs the chart and CloudNativePG, runs the bucket's suite.
     env:
       CLUSTER: gameplane-e2e
       CTX: kind-gameplane-e2e
@@ -2428,7 +2474,7 @@ jobs:
       CTX: kind-gameplane-upgrade
       # The release to upgrade FROM. Bump at release time to the previous
       # published version. deploy/kind/upgrade.sh carries the same default.
-      GAMEPLANE_UPGRADE_FROM: 0.5.0
+      GAMEPLANE_UPGRADE_FROM: 0.6.4
     steps: *e2e-upgrade-steps
 
   e2e-web-live:
@@ -2569,10 +2615,11 @@ jobs:
           install_only: true
       - name: load images
         uses: ./.github/actions/e2e-images
-      - name: free runner disk for Garry's Mod image
-        if: matrix.test == 'TestGameServer_GarrysModBot_Query'
-        # The pre-baked game image exhausts the standard runner while containerd
-        # unpacks it. These unused SDKs and the already-loaded archive share
+      - name: free runner disk for the Garry's Mod image and Project Zomboid files
+        if: contains(fromJSON('["TestGameServer_GarrysModBot_Query", "TestGameServer_ProjectZomboidBot_Joined"]'), matrix.test)
+        # The pre-baked Garry's Mod image exhausts the standard runner while
+        # containerd unpacks it, and the Project Zomboid server downloads about
+        # 7 GB from Steam when it starts. These unused SDKs and the already-loaded archive share
         # the node's host filesystem. Keep the real game/protocol test intact.
         run: |
           df -h /
@@ -2584,6 +2631,8 @@ jobs:
       - name: run go e2e (game bot)
         env:
           GAMEPLANE_E2E_WAKE_REPORTS: ${{ runner.temp }}/wake-burst-reports
+          # Project Zomboid is not in the default game scope, so name it.
+          GAMEPLANE_E2E_GAMES: ${{ matrix.test == 'TestGameServer_ProjectZomboidBot_Joined' && 'project-zomboid' || '' }}
         # Blocking. The bot runs as a Job inside the cluster and dials the game
         # Service directly, removing the `kubectl port-forward` hop this job's
         # flakiness was once blamed on. (That blame turned out to be wrong: the
@@ -2696,7 +2745,7 @@ jobs:
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 105 # Sequential singleton/PITR and isolated multi-worker failover drills.
+    timeout-minutes: 120 # Sequential singleton/PITR, published upgrade and isolated multi-worker failover drills.
     permissions:
       contents: read
     env:
@@ -2779,9 +2828,32 @@ jobs:
           context: ${{ env.CTX }}
           namespaces: "gameplane-system,gameplane-games"
           include-previous-logs: "true"
-      - name: replace the PITR cluster with an isolated HA cluster
+      - name: replace the PITR cluster with the previous release on PostgreSQL
+        env:
+          # The previous published version, as in the arm64 e2e upgrade job.
+          GAMEPLANE_UPGRADE_FROM: 0.6.4
+          GAMEPLANE_UPGRADE_DB: postgres
         run: |
           ./deploy/kind/e2e.sh down "$CLUSTER"
+          ./deploy/kind/upgrade.sh up gameplane-postgres-upgrade e2e
+      - name: run go e2e (postgres-upgrade)
+        env:
+          GAMEPLANE_UPGRADE_FROM: 0.6.4
+        run: |
+          RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-upgrade)"
+          cd test/e2e
+          GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=gameplane-postgres-upgrade \
+            go test -tags=e2e -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
+      - name: dump the upgrade cluster on failure
+        if: failure()
+        uses: ./.github/actions/dump-cluster-state
+        with:
+          context: kind-gameplane-postgres-upgrade
+          namespaces: "gameplane-system,gameplane-games"
+          include-previous-logs: "true"
+      - name: replace the upgrade cluster with an isolated HA cluster
+        run: |
+          ./deploy/kind/upgrade.sh down gameplane-postgres-upgrade
           ./deploy/kind/e2e.sh up gameplane-postgres-ha e2e postgres-ha
       - name: run go e2e (postgres-ha)
         run: |
@@ -3159,8 +3231,8 @@ jobs:
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
               'api-postgres': (n) => n === 'api (postgres)',
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
-              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes) \//.test(n) && n.includes('/ amd64 '),
-              'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads) \//.test(n) && n.includes('/ arm64 '),
+              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|bundled-db|bundled-db-single) \//.test(n) && n.includes('/ amd64 '),
+              'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|bundled-db-single) \//.test(n) && n.includes('/ arm64 '),
               'e2e-multicluster': (n) => n.startsWith('e2e multicluster /') && n.includes('/ amd64 '),
               'e2e-multicluster-arm64': (n) => n.startsWith('e2e multicluster /') && n.includes('/ arm64 '),
               'e2e-upgrade': (n) => n.startsWith('e2e upgrade /') && n.includes('/ amd64 '),
@@ -3312,8 +3384,8 @@ jobs:
             const bucketSet = new Set();
             for (const j of apiJobs) {
               const n = j.name || '';
-              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes) \//);
-              const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes'].includes(m[1]);
+              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|bundled-db|bundled-db-single) \//);
+              const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes', 'bundled-db', 'bundled-db-single'].includes(m[1]);
               if (m && !executionGated) bucketSet.add(m[1]);
               // Partial selection can complete these legs without running
               // their drills. Count completed execution, including failure.
@@ -3328,6 +3400,8 @@ jobs:
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');
                 const pitr = j.steps.find((s) => s.name === 'run go e2e (postgres-pitr)');
                 if (pitr && pitr.conclusion === 'success') bucketSet.add('postgres-pitr');
+                const pgUpgrade = j.steps.find((s) => s.name === 'run go e2e (postgres-upgrade)');
+                if (pgUpgrade && pgUpgrade.conclusion === 'success') bucketSet.add('postgres-upgrade');
                 const ha = j.steps.find((s) => s.name === 'run go e2e (postgres-ha)');
                 if (ha && ha.conclusion === 'success') bucketSet.add('postgres-ha');
               }

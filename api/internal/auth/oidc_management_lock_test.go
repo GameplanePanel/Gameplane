@@ -3,6 +3,8 @@ package auth
 import (
 	"testing"
 	"time"
+
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 func TestOIDCProfileFailureStillCommitsRoleSync(t *testing.T) {
@@ -14,10 +16,7 @@ func TestOIDCProfileFailureStillCommitsRoleSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB.ExecContext(ctx, `CREATE TRIGGER reject_link_email BEFORE UPDATE OF email ON oidc_links
-		BEGIN SELECT RAISE(ABORT, 'profile update failed'); END`); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.RejectWrites(t.Context(), t, store, "UPDATE OF email", "oidc_links", "", "profile update failed")
 	got, outcome, err := o.resolveOrLinkUser(ctx, "test", "subject", "new@example.com", "New", "admin", "admins", true)
 	if err != nil {
 		t.Fatal(err)

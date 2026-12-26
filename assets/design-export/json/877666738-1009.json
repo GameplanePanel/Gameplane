@@ -3,7 +3,7 @@
   "name": "Screen/Server Detail — Backups (paused schedule)",
   "type": "FRAME",
   "x": 3280,
-  "y": 134020,
+  "y": 134162,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

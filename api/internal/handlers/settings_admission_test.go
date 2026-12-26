@@ -262,6 +262,9 @@ func TestNetworkingInputsMatchPublishedTemplatePorts(t *testing.T) {
 		f := resourceDefaultsFixture(t)
 		_ = unstructured.SetNestedMap(f.src.Object, map[string]any{"provider": "tailscale", "enabled": false}, "spec", "networking", "tunnel")
 		f.persistSource(t)
+		if _, ok := fields["dns.publicMappings"]; ok {
+			f.grantPublicMappings(t)
+		}
 		update := sectionData{UID: "server-uid", ResourceVersion: "37", Fields: fields}
 		if rr := doWithUser(t, f.router, "PUT", "/servers/arena/settings/networking", update, f.u); rr.Code != 200 {
 			t.Fatalf("networking fields %v returned %d %s", fields, rr.Code, rr.Body)

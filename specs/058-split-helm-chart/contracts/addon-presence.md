@@ -1,0 +1,48 @@
+# Contract: presence records and the install record (spec 058)
+
+## The presence record
+
+One ConfigMap per installed add-on, in the control-plane namespace, rendered by the add-on chart.
+
+- Name: `gameplane-addon-<name>`, where `<name>` is one of `dns`, `sftp`, `mcp-server`, `audit-syslog-bridge`, `telemetry-receiver`, `monitoring`, `node-diagnostics`.
+- Label: `gameplane.local/addon: <name>`.
+- Data, all strings:
+
+| Key | In | Meaning |
+|---|---|---|
+| `version` | all | The add-on chart's version |
+| `schema` | all | `1`. A reader ignores a record whose schema it does not know and reports the add-on as "unreadable" |
+| `publicAddress`, `port`, `hostKeySecret`, `local` | `sftp` | What the API shows on the SFTP cards; `local` is `true` when the endpoint logs in to this cluster's API with the local service token |
+| `webhookURL` | `audit-syslog-bridge` | Where the API posts audit events |
+| `ingestURL` | `telemetry-receiver` | Where the API sends reports when no other endpoint is set |
+| `namespace`, `storageClass` | `node-diagnostics` | What the operator needs for node captures |
+
+`dns`, `mcp-server` and `monitoring` carry no key of their own: for DNS, being present is the switch.
+
+## Readers
+
+- The API reads all seven; the operator reads `dns` and `node-diagnostics`. Each has `get` on those ConfigMap names only.
+- A reader checks every 30 seconds and applies a change without a restart. A record that appears, changes or disappears takes effect within 2 minutes (FR-008).
+- A failed read keeps the last known state and is logged; it never turns a feature off.
+- An admin setting that already overrides a bundled part keeps winning: `api.audit.webhook.url` over the bridge's `webhookURL`, `api.telemetry.endpoint` over the receiver's `ingestURL`, as the main chart does today.
+- A remote cluster with the operator and no API: the operator reads the records of that cluster.
+
+## API route
+
+`GET /api/v1/admin/addons`, admin only. Returns, for each of the seven names: `installed`, `version`, `state` (`ok`, `behind`, `ahead`, `unreadable`) and the install command for the ones not installed. Nothing about add-ons is shown before sign-in (rule 3).
+
+## The install record
+
+One ConfigMap, `gameplane-install`, in the control-plane namespace, rendered by the main chart.
+
+| Key | Meaning | Add-on value for offline renders |
+|---|---|---|
+| `version` | Main chart version | `main.version` |
+| `gamesNamespaces` | Comma-separated game namespaces | `main.gamesNamespaces` |
+| `networkPolicies` | `true` or `false` | `main.networkPolicies` |
+| `apiEnabled`, `operatorEnabled`, `standalone` | The shape of the install | `main.apiEnabled`, `main.operatorEnabled`, `main.standalone` |
+| `imageRegistry`, `imageTag` | Defaults for add-on images | `image.registry`, `image.tag` |
+| `podSecurityVersion` | Pinned admission version | `main.podSecurityVersion` |
+| `clusterID` | Cluster identity when the main install knows one | `clusterID` in `gameplane-dns` |
+
+The record holds no secret. It is read by add-on charts at render time and by nothing at run time.

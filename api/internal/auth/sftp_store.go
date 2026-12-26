@@ -386,6 +386,22 @@ func (s *SessionStore) RevokeSFTPSessions(ctx context.Context, ex db.Execer, use
 	return nil
 }
 
+// DeleteSFTPCredentials deletes userID's SFTP keys and SFTP password and revokes their SFTP
+// sessions through ex. An account password reset calls it in its own transaction, so a key
+// planted by whoever held the account does not outlive the reset.
+func (s *SessionStore) DeleteSFTPCredentials(ctx context.Context, ex db.Execer, userID int64) error {
+	if _, err := ex.ExecContext(ctx, `DELETE FROM sftp_ssh_keys WHERE user_id = ?`, userID); err != nil {
+		return fmt.Errorf("delete sftp credentials: keys: %w", err)
+	}
+	if _, err := ex.ExecContext(ctx, `DELETE FROM sftp_passwords WHERE user_id = ?`, userID); err != nil {
+		return fmt.Errorf("delete sftp credentials: password: %w", err)
+	}
+	if err := s.RevokeSFTPSessions(ctx, ex, userID, ""); err != nil {
+		return fmt.Errorf("delete sftp credentials: %w", err)
+	}
+	return nil
+}
+
 // TouchSFTPCredential writes last_used_at on the key row or password row at most once a minute
 // per credential (in-process sync.Map like mcpLastTouch, mcptokens.go:79). Errors are logged only.
 func (s *SessionStore) TouchSFTPCredential(ctx context.Context, userID int64, credential string) {

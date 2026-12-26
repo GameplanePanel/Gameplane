@@ -51,6 +51,22 @@ flowchart TD
 
 Games keep running while the panel is down.
 
+### Bundled PostgreSQL database
+
+With `api.db.driver=postgres` and no connection of your own, the panel's
+database is the CloudNativePG `Cluster` `gameplane-db` in the release
+namespace ([Database](install.md#database)). Start with
+`kubectl -n gameplane-system get clusters.postgresql.cnpg.io gameplane-db` and
+`kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db`.
+
+| What you see | Cause and fix |
+| --- | --- |
+| The install stops with "The panel database needs CloudNativePG 1.30 or newer" | CloudNativePG is missing or too old. Install it first ([Database](install.md#database)), or set `api.db.driver=sqlite`. Nothing was created. |
+| Database Pods stay Pending | Their volumes could not be bound, or no node has room. `kubectl -n gameplane-system get pvc -l cnpg.io/cluster=gameplane-db`, then check the StorageClass (`api.db.bundled.storage.storageClassName`) and the Pod events. |
+| The `Cluster` exists but nothing happens to it, and no Pod is created or repaired | CloudNativePG is not running. `kubectl -n cnpg-system get pods`. The copies that run keep serving the panel, but a lost copy is not replaced until CloudNativePG is back. |
+| The panel reads but cannot save, and requests that change something time out | Two of three copies are gone, so no second copy can confirm a change. Bring one back: check the Pods, their nodes and their volumes. Saving works again on its own, and no confirmed change was lost. |
+| The API log says the certificate of the database is signed by an unknown authority, for more than two minutes | The API reads the CA from the Secret `gameplane-db-ca`, and the kubelet updates the mounted file within about a minute of a change. If it stays wrong, check that the Secret exists and restart the API Pod. |
+
 ## Cannot sign in
 
 | What you see | Cause and fix |
@@ -103,6 +119,9 @@ at the bottom. The same events are on the server's **Events** tab.
 4. Phase `Failed` with a message on the server's Overview: the message names
    the object the operator could not create.
    `kubectl -n gameplane-games get gameserver <server> -o jsonpath='{.status.conditions}'`.
+5. To correct a setting, change it on the server. A server that has not become
+   ready restarts with the new setting on its own; you do not need to delete
+   the pod.
 
 ## Players cannot connect
 
@@ -120,6 +139,10 @@ at the bottom. The same events are on the server's **Events** tab.
 6. A sleeping server that does not wake when a player connects: see
    [wake qualification](wake-qualification.md).
 
+On Cilium, players who arrive through a gateway Pod in the cluster are refused
+until `networkPolicies.gameIngress.peerSelectors` names it. See
+[Cilium](networking.md#cilium).
+
 `kubectl port-forward` skips NetworkPolicy, so a connection that works through
 it does not prove that players can connect.
 
@@ -132,7 +155,8 @@ The dashboard reaches a server through its agent sidecar.
 2. The status is stale or the server looks offline while the game runs: the
    agent reports its heartbeat to the Kubernetes API server. If the API server
    has a public address and the chart was rendered offline (`helm template`,
-   Argo CD), set `networkPolicies.apiServerCIDRs`.
+   Argo CD), set `networkPolicies.apiServerCIDRs`. On Cilium, check
+   [the API server policies](networking.md#api-server).
 3. The console connects and shows nothing: the game has no RCON or console
    protocol configured, or its RCON password changed. See the module's README.
 4. On a registered remote cluster, files and console need the gateway. See
@@ -150,7 +174,7 @@ Open the backup in the dashboard, or
 | Repository Secret not found, or missing key | The Secret named in `repoRef` needs the keys `repo` and `password`, in the server's namespace. An `sftp:` repository also needs `ssh-privatekey` and `known_hosts`. |
 | `Access Denied`, `no credentials` or `AuthorizationFailure` from S3, B2 or Azure | The destination has no provider credentials, or the wrong ones. Save it again in the dashboard with the access key (S3), application key (B2) or account key (Azure); they are stored as `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, `B2_ACCOUNT_ID`/`B2_ACCOUNT_KEY` or `AZURE_ACCOUNT_NAME`/`AZURE_ACCOUNT_KEY`. |
 | `gameplane ssh: ... knownhosts: key mismatch` or `has no entry` | The SFTP server's host key is not the one in the destination's known hosts. Check the server's fingerprint, then save the destination again with the right `known_hosts` line. |
-| The Job runs and times out connecting | Backup Pods may only reach the ports in `networkPolicies.backupEgress` (443 and 22 by default). Add your repository's port. |
+| The Job runs and times out connecting | Backup Pods may only reach the ports in `networkPolicies.backupEgress` (443 and 22 by default). Add your repository's port. If the repository runs in the cluster and you use Cilium, also set `peerSelectors`. See [Cilium](networking.md#cilium). |
 | `permission denied` on a file | The backup worker cannot read a file that only the game's user may read. Check the ownership of the server's files. |
 | Job Pod Pending | No capacity or no quota for the worker. See [backup resources](production-placement.md#overrides-and-upgrades). |
 | Backup succeeded but `Consistency` is False | The copy was taken while the game wrote to several volumes. See [backup consistency](operator-operations.md#backup-consistency-and-volume-coverage). |
@@ -181,7 +205,7 @@ Who may run which operation at the same time is described in
 | A message that starts with "First upgrade at api.replicas=1" or "Wait for the HA-capable PostgreSQL singleton rollout" | PostgreSQL high availability is enabled in two steps. See [API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability). |
 | "api requires api.replicas=1 unless native PostgreSQL HA is enabled" | More than one API replica needs `api.postgresHA.enabled`. |
 | The CRD apply hook Job fails | The cluster cannot pull `crds.autoApply.image`, or the hook cannot be scheduled. See [Helm CRD caveat](install.md#helm-crd-caveat). |
-| Game Pods restart after the upgrade | A change to the generated Pod template rolls each server once. The release notes say when this happens. |
+| Game Pods restart after the upgrade | Expected, once per server, when the agent image changed: each release brings a new one, and the agent runs in every game Pod. If you pin the agent image (`operator.agentImage`, or `spec.agent.image` in the GameTemplate) and did not change it, or if a server keeps restarting, look for another cause: see [server fails or crashes](#server-fails-or-crashes). |
 
 ## Asking for help
 

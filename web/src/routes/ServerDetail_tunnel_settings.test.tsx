@@ -248,4 +248,21 @@ describe("NetworkingSection tunnel configuration", () => {
     fireEvent.change(screen.getAllByPlaceholderText("game")[0],{target:{value:""}});
     expect(save).toBeDisabled();
   });
+
+  it("keeps the frp CA certificate when another frp setting is edited", async () => {
+    const caCertificate = "-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----\n";
+    const {user,save,settings} = await openNetworking({provider:"frp",enabled:false,
+      frp:{serverAddr:"old.example.com",serverPort:7000,caCertificate,remotePorts:[{name:"game",remotePort:25565}]}});
+    const address = await screen.findByDisplayValue("old.example.com");
+    await waitFor(() => expect(address).toBeEnabled());
+    fireEvent.change(address,{target:{value:"new.example.com"}});
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await waitFor(() => expect(settings[0]?.spec.networking?.tunnel?.frp).toEqual({
+      serverAddr:"new.example.com",
+      serverPort:7000,
+      caCertificate,
+      remotePorts:[{name:"game",remotePort:25565}],
+    }));
+  });
 });

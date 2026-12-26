@@ -691,7 +691,7 @@ describe("AdminSettingsPage", () => {
     const heading = await screen.findByText("Helm-seeded OIDC provider");
     const helmCard = heading.closest<HTMLElement>('[data-slot="card"]')!;
     expect(
-      within(helmCard).getByText("No rules. SSO users get viewer and their role is never changed at sign-in."),
+      within(helmCard).getByText("No rules. New SSO users get the fallback role, if one is set. Existing users keep their role."),
     ).toBeInTheDocument();
   });
 
@@ -937,7 +937,7 @@ describe("AdminSettingsPage", () => {
 
     // The effective rule list is empty: the empty-state line shows.
     expect(
-      screen.getAllByText("No rules. SSO users get viewer and their role is never changed at sign-in.").length,
+      screen.getAllByText("No rules. New SSO users get the fallback role, if one is set. Existing users keep their role.").length,
     ).toBeGreaterThan(0);
     // `viewer: []` replaces the Helm viewer groups: the effective list has no gameplane-members rule.
     expect(screen.queryByRole("textbox", { name: "Rule 1 group" })).not.toBeInTheDocument();

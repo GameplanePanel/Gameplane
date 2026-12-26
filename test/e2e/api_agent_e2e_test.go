@@ -61,7 +61,14 @@ func requireAgentReady(t *testing.T, ns, gsName string) {
 // request can race that chain and see a 502.
 func waitAgentReachable(t *testing.T, cli *APIClient, gs string) {
 	t.Helper()
-	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
+	waitAgentReachableWithin(t, cli, gs, 30*time.Second)
+}
+
+// waitAgentReachableWithin is waitAgentReachable with its own deadline. The
+// endpoint also needs the game's RCON to answer, which can take longer.
+func waitAgentReachableWithin(t *testing.T, cli *APIClient, gs string, timeout time.Duration) {
+	t.Helper()
+	envInstance.Eventually(t, timeout, func() (bool, string) {
 		resp, body, err := cli.Get("/servers/" + gs + "/players")
 		if err != nil {
 			return false, "GET /players: " + err.Error()

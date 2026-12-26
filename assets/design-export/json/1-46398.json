@@ -4,7 +4,7 @@
   "name": "Screen/Clusters — SFTP (remote-lab) — Token limit",
   "type": "FRAME",
   "x": 34950,
-  "y": 76774,
+  "y": 76916,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

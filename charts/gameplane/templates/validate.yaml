@@ -12,8 +12,8 @@
 {{- end }}
 {{- end }}
 {{- $backup := $network.backupEgress | default (dict "enabled" true) }}
-{{- if and $backup.enabled (or (not $backup.ports) (not $backup.toCIDRs)) }}
-{{- fail "networkPolicies.tenantIsolation requires explicit backupEgress.toCIDRs and ports, or backupEgress.enabled=false" }}
+{{- if and $backup.enabled (or (not $backup.ports) (not (or $backup.toCIDRs $backup.peerSelectors))) }}
+{{- fail "networkPolicies.tenantIsolation requires explicit backupEgress.toCIDRs or peerSelectors, and ports, or backupEgress.enabled=false" }}
 {{- end }}
 {{- range $backup.toCIDRs }}
 {{- if hasSuffix "/0" (toString .) }}
@@ -132,8 +132,9 @@
 {{- fail "api.postgresHA.enabled must be a boolean" }}
 {{- end }}
 {{- if $ha.enabled }}
-{{- if not (and $nativeAPI (eq .Values.api.db.driver "postgres") .Values.api.db.existingSecret) }}
-{{- fail "api.postgresHA.enabled requires native API mode, api.db.driver=postgres and api.db.existingSecret" }}
+{{- $haDB := include "gameplane.database" . | fromJson }}
+{{- if not (and $nativeAPI (eq $haDB.driver "postgres") $haDB.secret) }}
+{{- fail "api.postgresHA.enabled requires native API mode, api.db.driver=postgres and either api.db.existingSecret or the bundled database" }}
 {{- end }}
 {{- if not (and (regexMatch "^[1-9][0-9]*$" (toString .Values.api.replicas)) (ge (int64 .Values.api.replicas) 2)) }}
 {{- fail "api.postgresHA.enabled requires at least two integer api.replicas" }}

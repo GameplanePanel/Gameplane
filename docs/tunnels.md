@@ -159,7 +159,52 @@ spec:
             remotePort: 25565
 ```
 
-#### 3. Provide the credential
+#### 3. Check the frp server's identity (recommended)
+
+The connection to `frps` is encrypted, but by default the tunnel accepts any
+certificate, because `frps` makes a new random one at every start. Someone who
+can redirect the connection, for example by changing the DNS record of
+`serverAddr`, could then pose as your server and read or change game traffic.
+To prevent this, give `frps` its own certificate and tell Gameplane to trust
+only that one.
+
+On the VPS, create a certificate for the address you use as `serverAddr`:
+
+```bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -days 3650 -subj "/CN=frp.example.com" \
+  -addext "subjectAltName=DNS:frp.example.com" \
+  -keyout frps.key -out frps.crt
+```
+
+If `serverAddr` is an IP address, use `subjectAltName=IP:203.0.113.10`. Put both
+files in `/etc/frp/`, readable by the user that runs `frps`, add these lines to
+`frps.toml` above any `[section]`, and restart `frps`:
+
+```toml
+transport.tls.certFile = "/etc/frp/frps.crt"
+transport.tls.keyFile = "/etc/frp/frps.key"
+```
+
+Then add the content of `frps.crt` to the GameServer. Never copy `frps.key`
+there. The dashboard has no field for it yet, but keeps the value when you
+change other tunnel settings.
+
+```yaml
+      frp:
+        serverAddr: frp.example.com
+        caCertificate: |
+          -----BEGIN CERTIFICATE-----
+          ...
+          -----END CERTIFICATE-----
+```
+
+If your certificate comes from a certificate authority, use the CA's certificate
+instead. From then on the tunnel connects only to a server whose certificate is
+signed by it and names `serverAddr`. If you pin your own tunnel image with
+`operator.tunnelImages.frp`, update it too: an older image ignores this setting.
+
+#### 4. Provide the credential
 
 [Save the frp token and enable the tunnel](#save-the-provider-and-credentials). The credential request body is `{"provider":"frp","values":{"token":"<frps-token>"}}`. Once the tunnel is ready, players connect to `frp.example.com:25565`.
 
@@ -385,6 +430,9 @@ If you want to avoid reconnects on wake, consider:
    kubectl -n gameplane-games logs -f <tunnel-pod-name>
    ```
    Look for connection errors, auth failures, or provider-specific errors.
+   With `frp.caCertificate` set, `session shutdown` at login usually means that
+   the server's certificate was refused: it is not signed by that CA, does not
+   name `serverAddr`, or has expired.
 
 3. **Check ownership and key names without printing credential values.** Replace the example names with your server and Secret.
    ```bash
@@ -485,6 +533,9 @@ changes.
   or playit.gg) not to inspect or modify player connections. For production
   use, frp (self-hosted) gives you full control; Tailscale and playit are
   third-party services whose privacy policies should be reviewed before use.
+- **frp server identity.** The tunnel checks the certificate of your frp server
+  only when `frp.caCertificate` is set. See
+  [Check the frp server's identity](#3-check-the-frp-servers-identity-recommended).
 - **Tailscale is invite-only.** Tailscale tunnels expose servers only to devices
   already on your tailnet, so they do not introduce new attack surface to the
   public internet.

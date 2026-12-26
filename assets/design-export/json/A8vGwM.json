@@ -6,7 +6,7 @@
   "x": 1640,
   "y": 55362,
   "width": 1440,
-  "height": 1620,
+  "height": 1762,
   "fills": [{"type": "SOLID", "color": "#121114"}],
   "layout": {
     "mode": "HORIZONTAL",
@@ -26,7 +26,7 @@
       "x": 0,
       "y": 0,
       "width": 260,
-      "height": 1620,
+      "height": 1762,
       "component": "Gameplane/App Sidebar",
       "componentId": "1:234",
       "fills": [{"type": "SOLID", "color": "#17151A"}],
@@ -69,7 +69,7 @@
       "x": 260,
       "y": 0,
       "width": 1180,
-      "height": 1620,
+      "height": 1762,
       "fills": [{"type": "SOLID", "color": "#121114"}],
       "layout": {
         "mode": "VERTICAL",
@@ -115,7 +115,7 @@
           "x": 0,
           "y": 64,
           "width": 1180,
-          "height": 1556,
+          "height": 1698,
           "fills": [{"type": "SOLID", "color": "#121114"}],
           "layout": {
             "mode": "VERTICAL",
@@ -192,7 +192,7 @@
               "x": 24,
               "y": 198,
               "width": 1132,
-              "height": 1334,
+              "height": 1476,
               "layout": {
                 "mode": "HORIZONTAL",
                 "gap": 0,
@@ -211,7 +211,7 @@
                   "x": 0,
                   "y": 0,
                   "width": 224,
-                  "height": 1334,
+                  "height": 1476,
                   "component": "Gameplane/Server Settings Sub Nav",
                   "componentId": "1:1289",
                   "fills": [{"type": "SOLID", "color": "#17151A"}],
@@ -251,7 +251,7 @@
                   "x": 224,
                   "y": 0,
                   "width": 908,
-                  "height": 1334,
+                  "height": 1476,
                   "layout": {
                     "mode": "VERTICAL",
                     "gap": 0,
@@ -270,7 +270,7 @@
                       "x": 0,
                       "y": 0,
                       "width": 908,
-                      "height": 1334,
+                      "height": 1476,
                       "layout": {
                         "mode": "VERTICAL",
                         "gap": 0,
@@ -289,7 +289,7 @@
                           "x": 0,
                           "y": 0,
                           "width": 908,
-                          "height": 1239,
+                          "height": 1381,
                           "layout": {
                             "mode": "VERTICAL",
                             "gap": 24,
@@ -414,7 +414,7 @@
                             },
                             {
                               "id": "1:10777",
-                              "name": "Field Termination grace period",
+                              "name": "Field Stop command timeout",
                               "type": "FRAME",
                               "x": 24,
                               "y": 118,
@@ -453,10 +453,10 @@
                                       "type": "TEXT",
                                       "x": 0,
                                       "y": 0,
-                                      "width": 158,
+                                      "width": 151,
                                       "height": 18,
                                       "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                                      "text": "Termination grace period",
+                                      "text": "Stop command timeout",
                                       "font": ["Geist", 400, 14],
                                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
                                     },
@@ -541,11 +541,132 @@
                               ]
                             },
                             {
+                              "name": "Field Shutdown grace period",
+                              "type": "FRAME",
+                              "x": 24,
+                              "y": 260,
+                              "width": 860,
+                              "height": 118,
+                              "layout": {
+                                "mode": "HORIZONTAL",
+                                "gap": 16,
+                                "padding": [0, 0, 0, 0],
+                                "primary": "MIN",
+                                "counter": "MIN",
+                                "sizing": ["FIXED", "HUG"]
+                              },
+                              "layoutAlignSelf": "STRETCH",
+                              "children": [
+                                {
+                                  "name": "lbl",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 200,
+                                  "height": 118,
+                                  "layout": {
+                                    "mode": "VERTICAL",
+                                    "gap": 4,
+                                    "padding": [0, 0, 0, 0],
+                                    "primary": "MIN",
+                                    "counter": "MIN",
+                                    "sizing": ["HUG", "FIXED"]
+                                  },
+                                  "children": [
+                                    {
+                                      "name": "t",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 149,
+                                      "height": 18,
+                                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                      "text": "Shutdown grace period",
+                                      "font": ["Geist", 400, 14],
+                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                    },
+                                    {
+                                      "name": "h",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": 22,
+                                      "width": 200,
+                                      "height": 96,
+                                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                      "text": "Seconds the game gets to save and exit before Kubernetes kills it, including when its node is drained. Range 1–600; empty uses the template’s value, or 30. Applies at the next start.",
+                                      "font": ["Geist", 400, 12],
+                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "ctrl",
+                                  "type": "FRAME",
+                                  "x": 216,
+                                  "y": 0,
+                                  "width": 644,
+                                  "height": 36,
+                                  "layout": {
+                                    "mode": "HORIZONTAL",
+                                    "gap": 10,
+                                    "padding": [0, 0, 0, 0],
+                                    "primary": "MIN",
+                                    "counter": "CENTER",
+                                    "sizing": ["FIXED", "HUG"]
+                                  },
+                                  "layoutGrow": 1,
+                                  "children": [
+                                    {
+                                      "name": "Input",
+                                      "type": "INSTANCE",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 128,
+                                      "height": 36,
+                                      "component": "Gameplane/Input",
+                                      "componentId": "1:706",
+                                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                      "strokeWeight": 1,
+                                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                                      "cornerRadius": 12,
+                                      "layout": {
+                                        "mode": "HORIZONTAL",
+                                        "gap": 0,
+                                        "padding": [8, 12, 8, 12],
+                                        "primary": "MIN",
+                                        "counter": "CENTER",
+                                        "sizing": ["FIXED", "FIXED"]
+                                      },
+                                      "variables": {
+                                        "cornerRadius": "radius/xl",
+                                        "fills/0/color": "field/background",
+                                        "strokes/0/color": "field/border"
+                                      },
+                                      "texts": ["120"]
+                                    },
+                                    {
+                                      "name": "unit",
+                                      "type": "TEXT",
+                                      "x": 138,
+                                      "y": 10,
+                                      "width": 47,
+                                      "height": 16,
+                                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                      "text": "seconds",
+                                      "font": ["Geist", 400, 12],
+                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
                               "id": "1:10784",
                               "name": "Field Health probes",
                               "type": "FRAME",
                               "x": 24,
-                              "y": 260,
+                              "y": 402,
                               "width": 860,
                               "height": 518,
                               "layout": {
@@ -1974,7 +2095,7 @@
                               "name": "Field Idle auto-sleep",
                               "type": "FRAME",
                               "x": 24,
-                              "y": 802,
+                              "y": 944,
                               "width": 860,
                               "height": 413,
                               "layout": {
@@ -2646,7 +2767,7 @@
                           "name": "Form Footer",
                           "type": "FRAME",
                           "x": 0,
-                          "y": 1239,
+                          "y": 1381,
                           "width": 908,
                           "height": 56,
                           "strokes": [{"type": "SOLID", "color": "#2C2932"}],

@@ -2,8 +2,9 @@
 SFTP endpoint for game server files (spec 040). Off by default. The pod holds no game
 volumes: every login and file operation goes to the Gameplane API as the signed-in user.
 
-Local mode (default): the API seeds gameplane-sftp-service-token at startup.
-The chart creates that Secret unless the operator manages it outside Helm.
+Local mode (default): the panel's own cluster. The API seeds a service token at startup, from
+a Secret the chart generates or from sftp.serviceTokenSecret, and the pod talks to the
+in-cluster API Service.
 Remote mode (sftp.apiURL set): this cluster runs only the SFTP pod against a central panel;
 sftp.serviceTokenSecret must hold the token created there.
 */ -}}
@@ -40,8 +41,8 @@ sftp.serviceTokenSecret must hold the token created there.
 {{- fail "sftp.loadBalancerIP applies only to serviceType LoadBalancer" }}
 {{- end }}
 {{- $hostKeySecret := $sftp.hostKeySecret | default "gameplane-sftp-host-key" }}
-{{- /* Keep the reserved local Secret name even when GitOps supplies it. */}}
-{{- $tokenSecret := ternary "gameplane-sftp-service-token" $sftp.serviceTokenSecret $local }}
+{{- /* The API seeds the same Secret in local mode (api.yaml). Remote mode always names its own, checked above. */}}
+{{- $tokenSecret := include "gameplane.sftpTokenSecret" . }}
 {{- $apiURL := ternary (printf "http://gameplane-api.%s.svc" .Release.Namespace) $sftp.apiURL $local }}
 {{- /* /metrics has no authentication: it listens on the pod address only when a ServiceMonitor scrapes it, and never on the public SFTP Service. */}}
 {{- $metrics := .Values.serviceMonitors.enabled }}
@@ -61,7 +62,7 @@ type: Opaque
 data:
   host_key: {{ dig "data" "host_key" "" ($old | default dict) | default (genPrivateKey "ed25519" | b64enc) }}
 {{- end }}
-{{- if and $local (not $sftp.useExistingLocalServiceToken) }}
+{{- if and $local (not $sftp.useExistingLocalServiceToken) (not $sftp.serviceTokenSecret) }}
 {{- $old := lookup "v1" "Secret" .Release.Namespace "gameplane-sftp-service-token" }}
 ---
 # Local service token for the API's SFTP login path. The API seeds it at startup
@@ -220,7 +221,7 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-sftp-metrics }
   endpoints:
-    - { port: metrics, interval: 30s, path: /metrics }
+    - { port: metrics, interval: 30s, path: /metrics, relabelings: [{ targetLabel: gameplane_component, replacement: sftp }] }
 {{- end }}
 {{- if .Values.networkPolicies.enabled }}
 ---

@@ -3,7 +3,7 @@
   "name": "Screen/Invitation setup — Invalid link (Light)",
   "type": "FRAME",
   "x": 3280,
-  "y": 131800,
+  "y": 131942,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#FFFFFF"}],

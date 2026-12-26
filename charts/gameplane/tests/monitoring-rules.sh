@@ -27,3 +27,62 @@ chmod 755 "$scratch"
 chmod 644 "$scratch/rules.yaml" "$scratch/tests.yaml"
 docker run --rm --volume "$scratch:/work:ro" --workdir /work --entrypoint /bin/promtool \
   prom/prometheus:v3.13.4 test rules tests.yaml
+
+# Control-plane alerts, rendered with every optional component enabled.
+helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+  -f docs/examples/monitoring/gameplane-values.yaml --set 'operator.gameNamespaces={tenant-b,gameplane-games}' \
+  --set sftp.enabled=true --set dns.enabled=true --set dns.clusterID=test \
+  --set dns.managers.cloudflare.enabled=true > "$scratch/platform.yaml"
+python3 - "$scratch" <<'PY'
+import pathlib,sys,yaml
+root=pathlib.Path(sys.argv[1])
+groups=[g for d in yaml.safe_load_all((root/'platform.yaml').read_text())
+        if d and d.get('kind')=='PrometheusRule' and d['metadata']['name'] in ('gameplane-platform','gameplane-workloads')
+        for g in d['spec']['groups']]
+assert groups, 'gameplane-platform rule not rendered'
+(root/'platform-rules.yaml').write_text(yaml.safe_dump({'groups':groups}))
+PY
+cp charts/gameplane/tests/platform-rules.test.yaml "$scratch/platform-tests.yaml"
+chmod 644 "$scratch/platform-rules.yaml" "$scratch/platform-tests.yaml"
+docker run --rm --volume "$scratch:/work:ro" --workdir /work --entrypoint /bin/promtool \
+  prom/prometheus:v3.13.4 test rules platform-tests.yaml
+
+# Alerts of the bundled panel database (spec 055), rendered for a standalone
+# panel, which gets no other rule: with three copies (the default), with two,
+# and with one, which has no copy that could confirm.
+for copies in 3 2 1; do
+  helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+    -f docs/examples/monitoring/gameplane-values.yaml --set api.standalone=true --set operator.enabled=false \
+    --set api.db.driver=postgres --set api.db.bundled.instances="$copies" --api-versions postgresql.cnpg.io/v1 \
+    --api-versions postgresql.cnpg.io/v1/DatabaseRole > "$scratch/database.yaml"
+  python3 - "$scratch" "$copies" <<'PY'
+import pathlib,sys,yaml
+root,copies=pathlib.Path(sys.argv[1]),int(sys.argv[2])
+docs=[d for d in yaml.safe_load_all((root/'database.yaml').read_text()) if d]
+rules=[d for d in docs if d.get('kind')=='PrometheusRule']
+assert [d['metadata']['name'] for d in rules]==['gameplane-database'], [d['metadata']['name'] for d in rules]
+monitors=[d['metadata']['name'] for d in docs if d.get('kind')=='PodMonitor']
+assert monitors==['gameplane-db'], monitors
+alerts=[r['alert'] for g in rules[0]['spec']['groups'] for r in g['rules']]
+want=['GameplaneDatabaseCopiesMissing','GameplaneDatabaseNoConfirmingCopy','GameplaneDatabaseBackupStale']
+if copies==1: want.remove('GameplaneDatabaseNoConfirmingCopy')
+assert alerts==want, alerts
+# The metric of the alert comes from a query that the database is told to run.
+cluster=[d for d in docs if d.get('kind')=='Cluster' and d['apiVersion'].startswith('postgresql.cnpg.io/')][0]
+queries=[d for d in docs if d.get('kind')=='ConfigMap' and d['metadata']['name']=='gameplane-db-monitoring']
+if copies==1:
+    assert not queries and 'monitoring' not in cluster['spec'], (queries, cluster['spec'].get('monitoring'))
+else:
+    assert cluster['spec']['monitoring']['customQueriesConfigMap']==[{'name':'gameplane-db-monitoring','key':'queries'}]
+    query=yaml.safe_load(queries[0]['data']['queries'])['gameplane_replication']
+    assert query['primary'] is True and list(query['metrics'][0])==['confirming'], query
+    assert queries[0]['metadata']['labels']['cnpg.io/reload']=='', queries[0]['metadata']['labels']
+name='database-rules.yaml' if copies==3 else 'database-rules-%d.yaml' % copies
+(root/name).write_text(yaml.safe_dump({'groups':rules[0]['spec']['groups']}))
+PY
+done
+cp charts/gameplane/tests/database-rules.test.yaml "$scratch/database-tests.yaml"
+cp charts/gameplane/tests/database-rules-2.test.yaml "$scratch/database-tests-2.yaml"
+chmod 644 "$scratch"/database-rules*.yaml "$scratch"/database-tests*.yaml
+docker run --rm --volume "$scratch:/work:ro" --workdir /work --entrypoint /bin/promtool \
+  prom/prometheus:v3.13.4 test rules database-tests.yaml database-tests-2.yaml

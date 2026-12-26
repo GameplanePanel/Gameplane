@@ -275,7 +275,7 @@ jobs:
       # A run that stops or is superseded before this step leaves only an
       # untagged digest behind.
       - name: install oras
-        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
       - name: attach edge tags to the signed digest
         env:
           IMAGE: ${{ steps.image.outputs.name }}
@@ -298,11 +298,20 @@ jobs:
           done
           oras tag "${IMAGE}@${DIGEST}" "${tags[@]}"
           for t in "${tags[@]}"; do
-            got="$(oras resolve "${IMAGE}:${t}")"
-            if [ "$got" != "$DIGEST" ]; then
-              echo "::error::${IMAGE}:${t} resolves to ${got}, not the signed digest ${DIGEST}"
-              exit 1
-            fi
+            # GHCR can answer "not found" or the previous digest for a moment
+            # after it accepts a tag, so give each tag a few tries.
+            for attempt in 1 2 3 4 5; do
+              got="$(oras resolve "${IMAGE}:${t}" || true)"
+              if [ "$got" = "$DIGEST" ]; then
+                break
+              fi
+              if [ "$attempt" = 5 ]; then
+                echo "::error::${IMAGE}:${t} resolves to ${got:-nothing}, not the signed digest ${DIGEST}"
+                exit 1
+              fi
+              echo "::warning::${IMAGE}:${t} resolves to ${got:-nothing} (attempt ${attempt}/5); retrying"
+              sleep $((attempt * 5))
+            done
           done
       # Surface the verification key (job summary + artifact) so publishing or
       # rotating the repo's signing/cosign.pub never requires handling the private key

@@ -558,6 +558,9 @@ spec:
             {{- range .Values.networkPolicies.gameIngress.fromCIDRs }}
             - --game-ingress-from-cidr={{ . }}
             {{- end }}
+            {{- range include "gameplane.peerSelectors" (dict "key" "gameIngress" "peers" .Values.networkPolicies.gameIngress.peerSelectors) | fromJsonArray }}
+            - {{ printf "--game-ingress-from-selector=%s" (toJson .) | quote }}
+            {{- end }}
             {{- else }}
             - --game-ingress-policy=false
             {{- end }}

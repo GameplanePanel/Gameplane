@@ -344,6 +344,40 @@ func TestDiskUsageUnreadableSubtree(t *testing.T) {
 	}
 }
 
+func TestRootOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		st   unix.Stat_t
+		want bool
+	}{
+		{"made by mkfs", unix.Stat_t{Uid: 0, Mode: unix.S_IFDIR | 0o700}, true},
+		{"owned by the game", unix.Stat_t{Uid: 1000, Mode: unix.S_IFDIR}, false},
+		{"root but shared", unix.Stat_t{Uid: 0, Mode: unix.S_IFDIR | 0o710}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rootOnly(&tc.st); got != tc.want {
+				t.Fatalf("rootOnly = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A lost+found that the filesystem did not make hides data like any other folder.
+func TestDiskUsageOwnUnreadableLostAndFound(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory mode checks")
+	}
+	root := t.TempDir()
+	lost := filepath.Join(root, "lost+found")
+	if err := os.Mkdir(lost, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(lost, 0o700) })
+	if _, err := volumeUsage(t.Context(), root, 100); !errors.Is(err, unix.EACCES) {
+		t.Fatalf("own lost+found error = %v, want EACCES", err)
+	}
+}
+
 func TestDiskAttributesFromPinnedDirectory(t *testing.T) {
 	dir, err := os.Open(t.TempDir())
 	if err != nil {

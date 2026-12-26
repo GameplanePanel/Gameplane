@@ -55,10 +55,11 @@ The chart also creates a Secret named `gameplane-sftp-host-key` with the SSH
 host key. It is created once and kept when you uninstall, so clients do not
 see a changed key after an upgrade. To bring your own key, set
 `sftp.hostKeySecret` to a Secret with a `host_key` entry in PEM format.
-For GitOps or offline renders (`helm template`, Argo CD), supply the host key
-and [manage the local service token](#local-service-token) outside Helm.
-Offline renders cannot look up existing Secrets and generate new values on
-each render by default.
+The service token the SFTP pod uses to talk to the API works the same way: the
+chart creates `gameplane-sftp-service-token` once, unless `sftp.serviceTokenSecret`
+names a Secret of yours. With Argo CD or `helm template`, make both Secrets
+yourself, as described in [Argo CD and offline renders](#argo-cd-and-offline-renders).
+To replace the token later, see [Local service token](#local-service-token).
 
 Check that the pod is running:
 
@@ -69,24 +70,59 @@ kubectl -n gameplane get deploy gameplane-sftp
 With `sftp.enabled` false (the default), the chart creates none of the SFTP
 objects, and the profile page has no SFTP section.
 
+### Argo CD and offline renders
+
+Argo CD and `helm template` cannot look up the Secrets already in the cluster,
+so the chart would generate a new host key and a new service token on every
+render. Each sync would then change the host key clients have pinned, and
+logins would fail because the API and the SFTP pod hold different tokens. Create
+both Secrets once, in the release namespace, before you turn SFTP on:
+
+```sh
+umask 077
+ssh-keygen -t ed25519 -N '' -C gameplane-sftp -f sftp_host_key
+printf 'gpsftps_%s' "$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')" > sftp_token
+kubectl -n gameplane-system create secret generic sftp-host-key-v1 \
+  --from-file=host_key=sftp_host_key
+kubectl -n gameplane-system create secret generic sftp-service-token-v1 \
+  --from-file=token=sftp_token
+rm sftp_host_key sftp_host_key.pub sftp_token
+```
+
+Then name them in the values:
+
+```yaml
+sftp:
+  enabled: true
+  hostKeySecret: sftp-host-key-v1
+  serviceTokenSecret: sftp-service-token-v1
+```
+
+The token must be `gpsftps_` followed by exactly 43 characters, with no newline
+at the end; the API ignores any other value and logs
+`seed sftp service token`. To move an existing install without changing its host
+key, copy the `host_key` value of `gameplane-sftp-host-key` into your Secret
+instead of making a new key.
+
+If your secret manager should fill the default name instead, leave
+`sftp.serviceTokenSecret` empty, set `sftp.useExistingLocalServiceToken=true`
+and provide `gameplane-sftp-service-token` yourself, before either pod starts.
+
 ## Local service token
 
-The API and SFTP pods use the `token` key in `gameplane-sftp-service-token`
-in the release namespace. The chart creates this Secret by default. Set
-`sftp.useExistingLocalServiceToken=true` to supply that same Secret through
-your secret manager. Provision it before starting either pod. Retain the
-Secret when switching management tools. Keep `sftp.apiURL` empty.
-`sftp.serviceTokenSecret` applies only to [remote clusters](#remote-clusters).
+The API and the SFTP pod read the `token` key of the same Secret:
+`sftp.serviceTokenSecret` when it is set, otherwise
+`gameplane-sftp-service-token`. Keep `sftp.apiURL` empty on the panel's own
+cluster; [remote clusters](#remote-clusters) use a token made in the central
+panel instead. Never put a token in Git or Helm values.
 
-For a new credential, generate 32 random bytes, encode them as unpadded
-base64url (43 characters) and prefix the result with `gpsftps_`. Store the
-value without a trailing newline. Never put it in Git or Helm values.
-
-To rotate, update the Secret and restart all API replicas, then restart
-the SFTP pods. A new seed revokes the previous seed and ends its sessions.
-Verify a login with a scoped account. If the registration already has two
-active administrator-issued tokens, revoke an unused token before retrying
-the rollout. Check the API log if the new credential cannot log in.
+To rotate, create a Secret with a new name and change
+`sftp.serviceTokenSecret`, which restarts the pods that read it. If you keep
+the same Secret, update it, restart all API replicas, then restart the SFTP
+pods. A new seed revokes the previous seed and ends its sessions. Verify a
+login with a scoped account. If the registration already has two active
+administrator-issued tokens, revoke an unused token before retrying the
+rollout. Check the API log if the new credential cannot log in.
 
 A revoked token stays revoked across restarts, including after it leaves
 the 30-day history. For a rollback, retain the current Secret or generate
@@ -440,6 +476,10 @@ deleting a user closes their open SFTP sessions. This happens within about 60
 seconds. New logins with the revoked credential fail straight away.
 
 Admins do this from the user's row in **Users**, with `users:manage`.
+
+Resetting a user's dashboard password, there or with `bootstrap-admin --force`,
+also removes all of their SFTP keys and their SFTP password. The user adds their
+keys again on their profile.
 
 ## Troubleshooting
 

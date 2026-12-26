@@ -29,7 +29,7 @@ describe("normalizeAuthForSave", () => {
 
   it("keeps an old-form provider with no groups and a deny fallback in the old form", () => {
     // roleMappings: {} keeps mapping on, so deny still refuses unmatched
-    // users; roleRules: [] would turn mapping off and admit them as viewers.
+    // users; roleRules: [] would turn mapping off and keep existing users' roles.
     const provider: AuthProvider = { ...corp, roleMappings: {}, defaultRole: "deny" };
     const out = normalizeAuthForSave({ providers: [provider] });
     expect(out.providers[0]).toEqual(provider);
@@ -61,13 +61,13 @@ describe("role review", () => {
     expect(rulesInvalid([], "deny", [], false)).toBe(false);
   });
 
-  it("recognizes a newly active admin fallback and ignores it when mapping is off", () => {
+  it("recognizes a newly active admin fallback, with or without rules", () => {
     const stored: AuthCfg = { providers: [] };
     const draft: AuthCfg = { providers: [], helmOverride: { roleRules: [{group:"ops",role:"viewer"}], defaultRole:"admin" } };
     expect(addsAdminFallback(draft,stored,helm)).toBe(true);
     expect(addsAdminFallback(draft,draft,helm)).toBe(false);
     expect(addsAdminFallback(draft,stored,{...helm,defaultRole:"admin"})).toBe(false);
-    expect(addsAdminFallback({providers:[],helmOverride:{roleRules:[],defaultRole:"admin"}},stored,helm)).toBe(false);
+    expect(addsAdminFallback({providers:[],helmOverride:{roleRules:[],defaultRole:"admin"}},stored,helm)).toBe(true);
   });
 
   it("recognizes a newly exposed admin fallback on reset or removal of a viewer rule", () => {

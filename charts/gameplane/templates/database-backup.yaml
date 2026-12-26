@@ -1,0 +1,162 @@
+{{- /*
+Backups of the bundled panel database (spec 055): a dump every day on a volume
+of its own, optionally sent to S3 with restic, and a suspended CronJob that
+holds the restore. No job has a Kubernetes token. The steps are in
+files/db-backup.sh and files/db-restore.sh, each after files/db-lock.sh.
+*/ -}}
+{{- define "gameplane.databaseJob" -}}
+{{- $b := .b -}}
+{{- $s3 := $b.backup.s3Secret -}}
+{{- $steps := list "all" -}}
+{{- if eq .job "restore" -}}
+{{- $steps = ternary (list "fetch" "restore") (list "restore") (ne $s3 "") -}}
+{{- else if $s3 -}}
+{{- /* The dump and the cleanup of the volume first: they must not wait for S3. */ -}}
+{{- $steps = list "all" "s3" -}}
+{{- end -}}
+backoffLimit: {{ ternary 0 2 (eq .job "restore") }}
+activeDeadlineSeconds: 3600
+template:
+  metadata:
+    labels:
+      app.kubernetes.io/name: gameplane-db-{{ ternary "restore" "backup" (eq .job "restore") }}
+      {{- include "gameplane.labels" .root | nindent 6 }}
+  spec:
+    restartPolicy: Never
+    automountServiceAccountToken: false
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 26
+      runAsGroup: 26
+      fsGroup: 26
+      seccompProfile: { type: RuntimeDefault }
+    {{- with $b.nodeSelector }}
+    nodeSelector: {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $b.tolerations }}
+    tolerations: {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- range $i, $step := $steps }}
+    {{- $restic := has $step (list "s3" "fetch") }}
+    {{- if eq $i 0 }}
+    {{ ternary "containers" "initContainers" (eq (len $steps) 1) }}:
+    {{- else if eq (add $i 1) (len $steps) }}
+    containers:
+    {{- end }}
+      - name: {{ $step }}
+        image: {{ ternary $.root.Values.operator.resticImage $.image $restic | quote }}
+        command: [sh, -ceu]
+        args:
+          - {{ printf "%s\n%s" ($.root.Files.Get "files/db-lock.sh") ($.root.Files.Get (printf "files/db-%s.sh" (ternary "restore" "backup" (eq $.job "restore")))) | quote }}
+        env:
+          - { name: STEP, value: {{ $step }} }
+          - { name: KEEP_DAYS, value: {{ $b.backup.keepDays | quote }} }
+          # Names the job to its second try, which sends the dump of the first.
+          - { name: JOB, valueFrom: { fieldRef: { fieldPath: "metadata.labels['batch.kubernetes.io/controller-uid']" } } }
+          {{- if eq $.job "restore" }}
+          - { name: BACKUP, value: "" }
+          {{- end }}
+          {{- if $restic }}
+          - { name: RESTIC_CACHE_DIR, value: /tmp/restic }
+          {{- else }}
+          - { name: DSN, valueFrom: { secretKeyRef: { name: gameplane-db-app, key: uri } } }
+          - { name: PGSSLMODE, value: verify-full }
+          - { name: PGSSLROOTCERT, value: /ca/ca.crt }
+          - { name: WAIT, value: {{ ternary "300" "0" (eq $.job "first-backup") | quote }} }
+          {{- end }}
+        {{- if $restic }}
+        envFrom:
+          - secretRef: { name: {{ $s3 | quote }} }
+        {{- end }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: [ALL] }
+        resources:
+          requests: { cpu: 10m, memory: 64Mi }
+          limits: { memory: 512Mi }
+        volumeMounts:
+          - { name: backups, mountPath: /backups }
+          - { name: tmp, mountPath: /tmp }
+          {{- if $restic }}
+          - { name: s3, mountPath: /s3, readOnly: true }
+          {{- else }}
+          - { name: ca, mountPath: /ca, readOnly: true }
+          {{- end }}
+    {{- end }}
+    volumes:
+      - name: backups
+        persistentVolumeClaim: { claimName: gameplane-db-backups }
+      - name: tmp
+        emptyDir: {}
+      - name: ca
+        secret:
+          secretName: gameplane-db-ca
+          items: [{ key: ca.crt, path: ca.crt }]
+      {{- with $s3 }}
+      # For an S3 server with a private CA: a key ca.crt in the Secret, and
+      # RESTIC_CACERT=/s3/ca.crt.
+      - name: s3
+        secret: { secretName: {{ . | quote }} }
+      {{- end }}
+{{- end -}}
+{{- $db := include "gameplane.database" . | fromJson }}
+{{- $b := include "gameplane.databaseBundled" . | fromJson }}
+{{- if and $db.bundled $b.backup.enabled }}
+{{- if and $b.backup.s3Secret (not .Values.operator.resticImage) }}
+{{- fail "api.db.bundled.backup.s3.existingSecret needs operator.resticImage, the image that sends the backup" }}
+{{- end }}
+{{- $image := index (include "gameplane.databaseImages" . | fromJson) (include "gameplane.databaseMajor" .) }}
+{{- $ctx := dict "root" . "b" $b "image" $image }}
+{{- $jobs := list "backup" "restore" }}
+{{- /* Most storage classes create a volume only when a Pod first uses it, so
+       a new install would wait for the first night with its claim pending.
+       One backup runs at once instead. A Job cannot change, so it is rendered
+       only until the claim exists, and an offline render has none. */ -}}
+{{- if and (eq (include "gameplane.liveCluster" .) "true") (not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "gameplane-db-backups")) }}
+{{- $jobs = append $jobs "first-backup" }}
+{{- end }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gameplane-db-backups
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    {{- if (.Values.argoCD | default dict).enabled }}
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    {{- end }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $b.backup.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $b.backup.size | quote }}
+{{- range $job := $jobs }}
+---
+apiVersion: batch/v1
+kind: {{ ternary "Job" "CronJob" (eq $job "first-backup") }}
+metadata:
+  name: gameplane-db-{{ $job }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+spec:
+  {{- if eq $job "first-backup" }}
+  {{- include "gameplane.databaseJob" (merge (dict "job" $job) $ctx) | nindent 2 }}
+  {{- else }}
+  {{- /* The restore never runs by itself: an administrator creates a job
+         from it. */}}
+  schedule: {{ ternary "0 0 1 1 *" $b.backup.schedule (eq $job "restore") | quote }}
+  suspend: {{ eq $job "restore" }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      {{- include "gameplane.databaseJob" (merge (dict "job" $job) $ctx) | nindent 6 }}
+  {{- end }}
+{{- end }}
+{{- end }}

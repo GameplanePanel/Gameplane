@@ -120,7 +120,7 @@ For a replaced server, an existing Block can still hold a matching restriction f
 
 When automating a scope-role or binding change, confirm with the same account and the token from that preview within 15 minutes. A verified new server can join under the reviewed inheritance rule. A changed namespace or server identity, a change in the reviewed rights, or an expired token requires a fresh preview. Treat an unknown inventory count as unresolved. The role library reports stored direct assignments separately from the current workloads it could verify.
 
-**Check the [local SFTP Secret](../sftp.md#local-service-token) before the first restart.** An older API could discard a revocation after 30 days. The upgrade cannot recover a discarded record. Rotate any local token whose status you cannot verify and prevent rollback to older Secrets. Use `sftp.useExistingLocalServiceToken=true` for a Secret managed outside Helm. Verify a scoped login after the rollout.
+**Check the [local SFTP Secret](../sftp.md#local-service-token) before the first restart.** An older API could discard a revocation after 30 days. The upgrade cannot recover a discarded record. Rotate any local token whose status you cannot verify and prevent rollback to older Secrets. For a Secret managed outside Helm, set `sftp.serviceTokenSecret` to its name, or `sftp.useExistingLocalServiceToken=true` to keep the default name. Verify a scoped login after the rollout.
 
 **Re-enroll each remote SFTP endpoint before reopening.** Only the local chart-seeded token is rebound automatically. Existing remote tokens and endpoint records lack a registration UID. Upgrading the daemon alone leaves those credentials unusable.
 

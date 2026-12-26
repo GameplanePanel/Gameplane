@@ -182,7 +182,7 @@ jobs:
       # leg that fails in the resolve loop has already published its tags, so
       # inspect the image's tags before re-running the failed jobs.
       - name: install oras
-        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
       - name: attach release tags to the signed digest
         env:
           IMAGE: ${{ steps.image.outputs.name }}
@@ -205,11 +205,20 @@ jobs:
           done
           oras tag "${IMAGE}@${DIGEST}" "${tags[@]}"
           for t in "${tags[@]}"; do
-            got="$(oras resolve "${IMAGE}:${t}")"
-            if [ "$got" != "$DIGEST" ]; then
-              echo "::error::${IMAGE}:${t} resolves to ${got}, not the signed digest ${DIGEST}"
-              exit 1
-            fi
+            # GHCR can answer "not found" or the previous digest for a moment
+            # after it accepts a tag, so give each tag a few tries.
+            for attempt in 1 2 3 4 5; do
+              got="$(oras resolve "${IMAGE}:${t}" || true)"
+              if [ "$got" = "$DIGEST" ]; then
+                break
+              fi
+              if [ "$attempt" = 5 ]; then
+                echo "::error::${IMAGE}:${t} resolves to ${got:-nothing}, not the signed digest ${DIGEST}"
+                exit 1
+              fi
+              echo "::warning::${IMAGE}:${t} resolves to ${got:-nothing} (attempt ${attempt}/5); retrying"
+              sleep $((attempt * 5))
+            done
           done
       # One line per component for the image-digests.yaml release asset: the
       # digest that was signed and that every release tag above resolves to.
@@ -288,8 +297,23 @@ jobs:
           for chart in gameplane gameplane-crds; do
             # `helm push` prints "Digest: sha256:…" for the pushed chart manifest;
             # capture it so the signature covers the immutable digest, not a tag.
-            out="$(helm push "dist/${chart}-${GITHUB_REF_NAME#v}.tgz" "oci://ghcr.io/${owner_lc}/charts" 2>&1)"
-            printf '%s\n' "$out"
+            # GHCR sometimes refuses a push for a few minutes: retry, and always
+            # print helm's output so a failure shows the registry's answer.
+            pushed=false
+            for attempt in 1 2 3 4 5; do
+              if out="$(helm push "dist/${chart}-${GITHUB_REF_NAME#v}.tgz" "oci://ghcr.io/${owner_lc}/charts" 2>&1)"; then
+                pushed=true
+                printf '%s\n' "$out"
+                break
+              fi
+              printf '%s\n' "$out"
+              echo "::warning::helm push attempt ${attempt} for ${chart} failed"
+              if [ "$attempt" -lt 5 ]; then sleep $((attempt * 15)); fi
+            done
+            if [ "$pushed" != true ]; then
+              echo "::error::helm push failed for ${chart} after 5 attempts"
+              exit 1
+            fi
             digest="$(printf '%s\n' "$out" | sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | head -n1)"
             if [ -z "$digest" ]; then
               echo "::error::could not parse the pushed ${chart} chart digest from helm push output"
@@ -340,6 +364,18 @@ jobs:
     with:
       release_tag: ${{ github.ref_name }}
 
+  # What CI tested for this commit, and what it did not. The release is immutable
+  # once published, so the report has to exist before the next job.
+  report:
+    name: report
+    needs: consumer
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-report.yaml
+    with:
+      release: ${{ github.ref_name }}
+
   # Publish the GitHub Release page for the tag, with the matching CHANGELOG
   # section as the notes. beta.3's page was created by hand and beta.4's was
   # forgotten entirely — this makes the page part of the release, not a
@@ -350,7 +386,7 @@ jobs:
     timeout-minutes: 15 # applied by extension per D-A, pending maintainer confirmation
     permissions:
       contents: write
-    needs: consumer
+    needs: report
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: extract changelog section
@@ -396,6 +432,10 @@ jobs:
             exit 1
           fi
           cat image-digests.yaml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualification-report
+          path: qualification
       - name: create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -410,16 +450,21 @@ jobs:
           case "$GITHUB_REF_NAME" in
             *-*) args+=(--prerelease) ;;
           esac
+          # The short qualification table closes the changelog section, or opens
+          # the generated notes (gh puts given notes before generated ones).
           if [ -f notes.md ]; then
+            printf '\n' >> notes.md
+            cat qualification/summary.md >> notes.md
             args+=(--notes-file notes.md)
           else
-            args+=(--generate-notes)
+            args+=(--generate-notes --notes-file qualification/summary.md)
           fi
           # Ship the signature-verification key with the release once it is
           # committed in the repo.
           assets=()
           if [ -f signing/cosign.pub ]; then assets=(signing/cosign.pub); fi
           assets+=(image-digests.yaml)
+          assets+=(qualification/qualification-report.md qualification/qualification-report.json)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             "${args[@]}" "${assets[@]}"
 
@@ -449,7 +494,7 @@ jobs:
             exit 1
           fi
       - name: install oras
-        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
       - name: install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:

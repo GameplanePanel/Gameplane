@@ -43,13 +43,13 @@ const (
 	DefaultAuditPageSize = 100
 )
 
-// webhookEvents counts audit-event webhook deliveries by outcome. A "dropped"
-// or "failed" delta is operationally important — it means the external audit
-// mirror has a gap — so it's surfaced at /metrics (default registry, served by
-// promhttp).
+// webhookEvents counts audit-event webhook deliveries by outcome. A "dropped",
+// "failed" or "rejected" delta is operationally important — it means the
+// external audit mirror has a gap — so it's surfaced at /metrics (default
+// registry, served by promhttp).
 var webhookEvents = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "gameplane_audit_webhook_events_total",
-	Help: "Audit-event webhook deliveries by result (sent, failed, dropped, retained).",
+	Help: "Audit-event webhook deliveries by result (sent, failed, rejected, dropped, retained).",
 }, []string{"result"})
 
 // Auditor records every API call into a tamper-evident log chain.
@@ -59,13 +59,15 @@ type Auditor struct {
 	webhook *WebhookSink // outbound HTTP push sink; nil disables it
 	s3      *S3Sink      // S3 batch sink; nil disables it
 
-	// keepUndelivered stops retention from pruning rows the durable webhook
-	// has not delivered yet (see WithRetentionKeepUndelivered).
+	// keepUndelivered stops retention from pruning rows a durable sink
+	// has not handled yet (see WithRetentionKeepUndelivered).
 	keepUndelivered bool
 
 	// admitted bounds all chain writers, including the one holding chain.
 	admitted chan struct{}
 	chain    chan struct{}
+
+	late lateWrites // request events waiting for a turn to be written
 }
 
 // Option configures an Auditor.
@@ -81,9 +83,10 @@ func WithStdoutSink(logger *slog.Logger) Option {
 }
 
 // WithRetentionKeepUndelivered makes retention keep every row the durable
-// webhook has not delivered, however old: a long receiver outage then grows
-// the audit table instead of losing events. It has no effect without a
-// durable webhook sink. Off by default.
+// webhook or S3 sink has not delivered, however old: a long outage of either
+// then grows the audit table instead of losing events. A row the webhook
+// receiver refused for good (see deliveryRejected) counts as handled and can be
+// pruned. It has no effect without a durable sink. Off by default.
 func WithRetentionKeepUndelivered(keep bool) Option {
 	return func(a *Auditor) { a.keepUndelivered = keep }
 }
@@ -97,7 +100,8 @@ func WithWebhookSink(s *WebhookSink) Option {
 
 // WithS3Sink batches each audited event into NDJSON objects written to an
 // S3-compatible endpoint. A nil sink leaves it disabled (the default). The
-// sink's worker must be started (sink.Start) by the caller; see NewS3Sink.
+// sink's worker must be started (sink.Start) by the caller; see NewDurableS3Sink
+// and NewS3Sink.
 func WithS3Sink(s *S3Sink) Option {
 	return func(a *Auditor) { a.s3 = s }
 }
@@ -115,10 +119,10 @@ const webhookBuffer = 1024
 //
 // A sink built with NewDurableWebhookSink (what the API runs) reads committed
 // audit rows from a saved position and retries until the endpoint accepts
-// them; see webhook_delivery.go. A sink built with NewWebhookSink alone has no
-// store: it ships events from a bounded in-memory buffer, once, best-effort.
-// The durable sink keeps that buffer only for an event whose database write
-// failed, which has no row to deliver from.
+// them or refuses them for good; see webhook_delivery.go. A sink built with
+// NewWebhookSink alone has no store: it ships events from a bounded in-memory
+// buffer, once, best-effort. The durable sink keeps that buffer only for an
+// event whose database write failed, which has no row to deliver from.
 type WebhookSink struct {
 	url    string
 	auth   string // optional Authorization header value; "" omits the header
@@ -132,6 +136,11 @@ type WebhookSink struct {
 	holder string
 	wake   chan struct{}
 	tuning webhookTuning
+
+	// Owned by the delivery worker, never touched by another goroutine.
+	refusing bool   // the endpoint refused every row of the last pass
+	lastSent string // chain hash of the newest row the endpoint accepted
+	unstored *Event // rowless event waiting for its next attempt
 }
 
 // NewWebhookSink returns a sink that POSTs audit events as JSON to url.
@@ -141,9 +150,24 @@ func NewWebhookSink(url, authHeader string) *WebhookSink {
 	return &WebhookSink{
 		url:    url,
 		auth:   authHeader,
-		client: &http.Client{Timeout: 5 * time.Second},
+		client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: keepPOST},
 		ch:     make(chan Event, webhookBuffer),
 	}
+}
+
+// keepPOST follows only the redirects that repeat the POST (307, 308). The
+// client turns a redirected POST into a GET without a body on 301, 302 and
+// 303: the page behind it, such as a login form, can answer 200 to that GET
+// and the event would count as sent. Such an answer is returned as it is, so
+// it counts as a failed attempt.
+func keepPOST(req *http.Request, via []*http.Request) error {
+	if req.Method != http.MethodPost {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 // RequireHTTPS refuses a webhook URL that is not https and makes every
@@ -196,6 +220,10 @@ func (s *WebhookSink) Start(ctx context.Context) {
 func (s *WebhookSink) drain(ctx context.Context) {
 	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
+	if s.unstored != nil {
+		s.post(drainCtx, *s.unstored)
+		s.unstored = nil
+	}
 	for {
 		select {
 		case e := <-s.ch:
@@ -219,15 +247,33 @@ func (s *WebhookSink) drain(ctx context.Context) {
 // shutdown path. Re-apply ctx's own deadline (if any) to the detached
 // context so drain's bound still holds; the normal Start path has no
 // deadline on ctx, so this is a no-op there.
-func (s *WebhookSink) post(ctx context.Context, e Event) {
-	s.deliver(ctx, e, "")
+func (s *WebhookSink) post(ctx context.Context, e Event) deliveryResult {
+	result := s.deliver(ctx, e, "")
+	if result == deliveryRejected {
+		webhookEvents.WithLabelValues("rejected").Inc()
+		slog.Error("audit webhook refused an event that has no stored row; skipping it")
+	}
+	return result
 }
 
-// deliver makes one delivery attempt and reports whether the endpoint
-// accepted the event. hash is the stored row's chain hash; with a non-empty
-// hash the payload carries the row id and hash so a receiver can drop a
-// repeated delivery.
-func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) bool {
+// deliveryResult is the outcome of one delivery attempt.
+type deliveryResult int
+
+const (
+	// deliveryRetry means the attempt failed in a way a later one may not.
+	deliveryRetry deliveryResult = iota
+	// deliverySent means the endpoint accepted the event.
+	deliverySent
+	// deliveryRejected means the endpoint answered 400 or 413. Either it can
+	// never accept this event, or it is misconfigured and refuses all of them;
+	// deliverPending tells the two apart. The caller counts this outcome.
+	deliveryRejected
+)
+
+// deliver makes one delivery attempt and reports its outcome. hash is the
+// stored row's chain hash; with a non-empty hash the payload carries the row
+// id and hash so a receiver can drop a repeated delivery.
+func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) deliveryResult {
 	reqCtx := context.WithoutCancel(ctx)
 	if dl, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
@@ -245,13 +291,13 @@ func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) bool {
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook marshal failed", "err", err)
-		return false
+		return deliveryRetry
 	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, s.url, bytes.NewReader(body))
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook build request failed", "err", err)
-		return false
+		return deliveryRetry
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if hash != "" {
@@ -264,17 +310,21 @@ func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) bool {
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook post failed", "err", redactURLErr(err))
-		return false
+		return deliveryRetry
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge {
+		slog.Warn("audit webhook refused event", "status", resp.StatusCode, "id", e.ID)
+		return deliveryRejected
+	}
 	if resp.StatusCode >= 300 {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook non-2xx", "status", resp.StatusCode, "id", e.ID)
-		return false
+		return deliveryRetry
 	}
 	webhookEvents.WithLabelValues("sent").Inc()
-	return true
+	return deliverySent
 }
 
 // redactURLErr drops the request URL from an HTTP client error so a token in
@@ -435,20 +485,15 @@ func computeHash(prevHash string, e Event) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// insertChained appends one row to audit_events, chaining it to the
+// insertChainedEvent appends one row to audit_events, chaining it to the
 // previous row's hash so a later DB-level UPDATE or DELETE against
 // audit_events is detectable via Verify. It also upserts audit.head (see
 // headConfigKey) in the same transaction, so the newest-row anchor Verify
 // checks against is never out of sync with what was actually committed.
 //
 // chainTransaction bounds local waiters and serializes PostgreSQL writers across API replicas.
-func (a *Auditor) insertChained(ctx context.Context, ts, actor, method, path, target, reason string, status int, ip string) error {
-	return a.insertChainedEvent(ctx, Event{TS: ts, Actor: actor, Method: method, Path: path, Target: target, Status: status, IP: ip, Reason: reason})
-}
-
-// insertChainedEvent is insertChained for a fully populated Event (including Source).
 func (a *Auditor) insertChainedEvent(ctx context.Context, e Event) error {
-	return a.chainTransaction(ctx, "insert", 2*time.Second, func(ctx context.Context, tx *sql.Tx) error {
+	return a.chainTransaction(ctx, "insert", insertBudget, func(ctx context.Context, tx *sql.Tx) error {
 		return a.appendEvent(ctx, tx, e)
 	})
 }
@@ -538,12 +583,24 @@ func (a *Auditor) appendEvent(ctx context.Context, tx *sql.Tx, e Event) error {
 		return fmt.Errorf("write audit head: %w", err)
 	}
 	if a.webhook.durable() {
-		if err := ensureWebhookCursorTx(ctx, tx, newID); err != nil {
+		if err := webhookPosition.ensureTx(ctx, tx, newID); err != nil {
+			return err
+		}
+	}
+	if a.s3.durable() {
+		if err := s3Position.ensureTx(ctx, tx, newID); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// notifySinks hands a recorded event to the webhook and S3 sinks. Call it once
+// per event, when it is known whether its row was stored.
+func (a *Auditor) notifySinks(e Event, stored bool) {
+	a.notifyWebhook(e, stored)
+	a.notifyS3(e, stored)
 }
 
 // notifyWebhook hands a recorded event to the webhook sink. A durable sink
@@ -559,6 +616,18 @@ func (a *Auditor) notifyWebhook(e Event, stored bool) {
 		return
 	}
 	a.webhook.Enqueue(e)
+}
+
+// notifyS3 is notifyWebhook for the S3 sink.
+func (a *Auditor) notifyS3(e Event, stored bool) {
+	if a.s3 == nil {
+		return
+	}
+	if stored && a.s3.durable() {
+		a.s3.Wake()
+		return
+	}
+	a.s3.Enqueue(e)
 }
 
 // previousHash returns the hash to chain the next insert from: the current
@@ -861,97 +930,109 @@ func Middleware(a *Auditor) func(http.Handler) http.Handler {
 			ctx = context.WithValue(ctx, unroutedKey{}, unrouted)
 			req = req.WithContext(ctx)
 			rw := &responseRecorder{ResponseWriter: w, status: 200}
+			// Record the request even when the handler panics: it may have
+			// changed something before that. The panic is not recovered here,
+			// so it reaches the Recoverer outside with its stack intact.
+			completed := false
+			defer func() {
+				if !completed {
+					rw.status = http.StatusInternalServerError
+				}
+				a.recordRequest(req, holder, rw.status, recorded.Load(), unrouted.Load())
+			}()
 			next.ServeHTTP(rw, req)
-			if !shouldLog(req) || recorded.Load() {
-				return
-			}
-			// Requests the router did not route (404/405 from NotFound or
-			// MethodNotAllowed, at the root or in a mounted subrouter) carry
-			// attacker-chosen paths and no business action; skip them so a
-			// flood of unknown paths cannot fill the audit table. An
-			// unauthenticated request under an authenticated group is
-			// answered 401 by Authenticate before routing and is still
-			// recorded as an anonymous attempt.
-			if unrouted.Load() {
-				return
-			}
-			actor := "anonymous"
-			if name := holder.Name(); name != "" {
-				actor = name
-			} else if u := auth.UserFromContext(ctx); u != nil && u.Username != "" {
-				// Fallback for callers that put the user directly on this
-				// context instead of via the actor holder. In the normal
-				// chain Authenticate fills the holder, so this never overrides
-				// it; in production the authenticated user lives on a child
-				// context the audit middleware can't see, so this stays nil.
-				actor = u.Username
-			}
-			// source is "sftp" for requests authenticated by an SFTP session (spec 040).
-			// A handler may record a more specific target (SFTP file routes name the
-			// cluster, namespace, server and paths); dashboard rows keep the ?name= query.
-			source := holder.Source()
-			target := req.URL.Query().Get("name")
-			if t := holder.Target(); t != "" {
-				target = t
-			}
-			// Stamp once so the DB row, stdout line, and webhook payload all
-			// agree on the event time.
-			ts := time.Now().UTC().Format(time.RFC3339)
-
-			// Extract the client IP from context (set by ClientIPFromXFF middleware).
-			// Fall back to the host portion of RemoteAddr if not set, so audit
-			// records stay consistent when the middleware is absent (e.g., in tests).
-			clientIP := middleware.GetClientIP(ctx)
-			if clientIP == "" {
-				// Fallback: extract host from RemoteAddr. net.SplitHostPort handles
-				// both IPv4:port and [IPv6]:port forms correctly; for bare addresses
-				// (no port), it returns an error and we use the original.
-				host, _, err := net.SplitHostPort(req.RemoteAddr)
-				if err != nil {
-					// No port separator found, use the whole RemoteAddr as the client IP.
-					clientIP = req.RemoteAddr
-				} else {
-					clientIP = host
-				}
-			}
-
-			// Redact share link tokens from the path for audit logging.
-			// Share tokens are credentials; record the request structure without the token.
-			path := truncateUTF8(redactShareToken(req.URL.Path), maxAuditPathBytes)
-			target = truncateUTF8(target, maxAuditTargetBytes)
-
-			// The handler has already run. Keep its audit attempt on client
-			// disconnect, but never extend the request's original deadline.
-			writeCtx := context.WithoutCancel(ctx)
-			if deadline, ok := ctx.Deadline(); ok {
-				var cancel context.CancelFunc
-				writeCtx, cancel = context.WithDeadline(writeCtx, deadline)
-				defer cancel()
-			}
-			ev := Event{
-				TS: ts, Actor: actor, Method: req.Method, Path: path,
-				Target: target, Status: rw.status, IP: clientIP, Source: source,
-			}
-			var insertErr error
-			if source == "" {
-				insertErr = a.insertChained(writeCtx, ts, actor, req.Method, path, target, "", rw.status, clientIP)
-			} else {
-				insertErr = a.insertChainedEvent(writeCtx, ev)
-			}
-			if a.sink != nil {
-				attrs := []any{
-					"actor", actor, "method", req.Method, "path", path,
-					"target", target, "status", rw.status, "ip", clientIP}
-				if source != "" {
-					attrs = append(attrs, "source", source)
-				}
-				a.sink.Info("audit", attrs...)
-			}
-			a.notifyWebhook(ev, insertErr == nil)
-			if a.s3 != nil {
-				a.s3.Enqueue(ev)
-			}
+			completed = true
 		})
+	}
+}
+
+// recordRequest writes the generic audit row of one finished request and hands
+// the event to the external sinks. recorded and unrouted are the flags set by
+// MarkRecorded and MarkUnrouted.
+func (a *Auditor) recordRequest(req *http.Request, holder *auth.ActorHolder, status int, recorded, unrouted bool) {
+	ctx := req.Context()
+	if !shouldLog(req) || recorded {
+		return
+	}
+	// Requests the router did not route (404/405 from NotFound or
+	// MethodNotAllowed, at the root or in a mounted subrouter) carry
+	// attacker-chosen paths and no business action; skip them so a
+	// flood of unknown paths cannot fill the audit table. An
+	// unauthenticated request under an authenticated group is
+	// answered 401 by Authenticate before routing and is still
+	// recorded as an anonymous attempt.
+	if unrouted {
+		return
+	}
+	actor := "anonymous"
+	if name := holder.Name(); name != "" {
+		actor = name
+	} else if u := auth.UserFromContext(ctx); u != nil && u.Username != "" {
+		// Fallback for callers that put the user directly on this
+		// context instead of via the actor holder. In the normal
+		// chain Authenticate fills the holder, so this never overrides
+		// it; in production the authenticated user lives on a child
+		// context the audit middleware can't see, so this stays nil.
+		actor = u.Username
+	}
+	// source is "sftp" for requests authenticated by an SFTP session (spec 040).
+	// A handler may record a more specific target (SFTP file routes name the
+	// cluster, namespace, server and paths); dashboard rows keep the ?name= query.
+	source := holder.Source()
+	target := req.URL.Query().Get("name")
+	if t := holder.Target(); t != "" {
+		target = t
+	}
+	// Stamp once so the DB row, stdout line, and webhook payload all
+	// agree on the event time.
+	ts := time.Now().UTC().Format(time.RFC3339)
+
+	// Extract the client IP from context (set by ClientIPFromXFF middleware).
+	// Fall back to the host portion of RemoteAddr if not set, so audit
+	// records stay consistent when the middleware is absent (e.g., in tests).
+	clientIP := middleware.GetClientIP(ctx)
+	if clientIP == "" {
+		// Fallback: extract host from RemoteAddr. net.SplitHostPort handles
+		// both IPv4:port and [IPv6]:port forms correctly; for bare addresses
+		// (no port), it returns an error and we use the original.
+		host, _, err := net.SplitHostPort(req.RemoteAddr)
+		if err != nil {
+			// No port separator found, use the whole RemoteAddr as the client IP.
+			clientIP = req.RemoteAddr
+		} else {
+			clientIP = host
+		}
+	}
+
+	// Redact share link tokens from the path for audit logging.
+	// Share tokens are credentials; record the request structure without the token.
+	path := truncateUTF8(redactShareToken(req.URL.Path), maxAuditPathBytes)
+	target = truncateUTF8(target, maxAuditTargetBytes)
+
+	// The handler has already run. Keep its audit attempt on client
+	// disconnect, but never extend the request's original deadline.
+	writeCtx := context.WithoutCancel(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		writeCtx, cancel = context.WithDeadline(writeCtx, deadline)
+		defer cancel()
+	}
+	ev := Event{
+		TS: ts, Actor: actor, Method: req.Method, Path: path,
+		Target: target, Status: status, IP: clientIP, Source: source,
+	}
+	outcome := a.insertOrDefer(writeCtx, ev)
+	if a.sink != nil {
+		attrs := []any{
+			"actor", actor, "method", req.Method, "path", path,
+			"target", target, "status", status, "ip", clientIP}
+		if source != "" {
+			attrs = append(attrs, "source", source)
+		}
+		a.sink.Info("audit", attrs...)
+	}
+	if outcome != writeDeferred {
+		a.notifySinks(ev, outcome == writeStored)
 	}
 }
 
@@ -1044,10 +1125,7 @@ func (a *Auditor) deliverCommitted(ev Event) {
 		}
 		a.sink.Info("audit", attrs...)
 	}
-	a.notifyWebhook(ev, true)
-	if a.s3 != nil {
-		a.s3.Enqueue(ev)
-	}
+	a.notifySinks(ev, true)
 }
 
 func shouldLog(req *http.Request) bool {
@@ -1139,6 +1217,8 @@ type Event struct {
 	Reason string `json:"reason,omitempty"`
 	// Source is the request source: "sftp" for SFTP endpoint requests, empty for dashboard requests.
 	Source string `json:"source,omitempty"`
+	// attribution is the verified scope of an event that waits for a late write.
+	attribution Attribution
 }
 
 // Page returns the most recent events, oldest-first within the page.
@@ -1180,25 +1260,56 @@ func (a *Auditor) Page(req *http.Request, limit int, before int64) ([]Event, err
 // or uncertain timestamp retains that event and every later ID for review.
 func (a *Auditor) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	var prefix retentionPrefix
-	keep := a.keepUndelivered && a.webhook.durable()
 	err := a.chainTransaction(ctx, "prune", 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
-		prefix, err = a.purgeExpired(ctx, tx, cutoff, keep)
+		prefix, err = a.purgeExpired(ctx, tx, cutoff)
 		return err
 	})
 	if err != nil {
 		return 0, err
 	}
-	if prefix.pending > 0 {
-		if keep {
-			webhookEvents.WithLabelValues("retained").Add(float64(prefix.pending))
-			slog.Warn("audit retention kept events the webhook has not delivered", "events", prefix.pending)
-		} else {
-			webhookEvents.WithLabelValues("dropped").Add(float64(prefix.pending))
-			slog.Warn("audit retention removed events the webhook had not delivered", "events", prefix.pending)
-		}
+	for _, s := range prefix.sinks {
+		s.reportUndelivered(a.keepUndelivered)
 	}
 	return prefix.count, nil
+}
+
+// retentionSink is what a retention sweep needs to know about a durable sink.
+type retentionSink struct {
+	position deliveryPosition
+	events   *prometheus.CounterVec
+	// delivered is the id of the last row the sink is done with.
+	delivered int64
+	// undelivered counts the rows past the cutoff the sink still had to deliver.
+	undelivered int64
+}
+
+func (a *Auditor) durableSinks() []retentionSink {
+	var sinks []retentionSink
+	if a.webhook.durable() {
+		sinks = append(sinks, retentionSink{position: webhookPosition, events: webhookEvents})
+	}
+	if a.s3.durable() {
+		sinks = append(sinks, retentionSink{position: s3Position, events: s3Events})
+	}
+	return sinks
+}
+
+// reportUndelivered counts and logs what a sweep did with the rows the sink
+// had not delivered.
+func (s retentionSink) reportUndelivered(kept bool) {
+	switch {
+	case s.undelivered == 0:
+	case kept:
+		// The policy holds these rows until the sink takes them.
+		s.events.WithLabelValues("retained").Add(float64(s.undelivered))
+		slog.Warn("audit retention kept events the "+s.position.name+" has not delivered", "events", s.undelivered)
+	default:
+		// Retention outran an endpoint that stayed down for the whole
+		// window: these rows are gone before the sink took them.
+		s.events.WithLabelValues("dropped").Add(float64(s.undelivered))
+		slog.Warn("audit retention removed events the "+s.position.name+" had not delivered", "events", s.undelivered)
+	}
 }
 
 // RunRetention periodically prunes audit events older than the retention

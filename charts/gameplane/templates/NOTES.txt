@@ -41,6 +41,11 @@ See docs/monitoring.md and docs/examples/monitoring for a complete configuration
 External scrape policies are selected: this setting opens no network access.
 Ensure your policies allow the scraper to agent TCP 9090 and tunnel TCP 8091.
 {{- end }}
+{{- if and (include "gameplane.database" . | fromJson).bundled (ne (include "gameplane.databaseScraped" .) "true") }}
+The metrics of the panel database are not collected, and its "copies missing"
+alerts are off: name the namespace of Prometheus in
+serviceMonitors.scrapeNamespaceSelector to open them to it.
+{{- end }}
 {{- end }}
 {{- if .Values.api.standalone }}
 
@@ -72,4 +77,49 @@ scrape the receiver.
 WARNING: api.telemetry.receiver.persistence.enabled is false. The bundled
 telemetry receiver stores its aggregates in an emptyDir, so all of them are
 lost whenever its pod restarts.
+{{- end }}
+{{- $db := include "gameplane.database" . | fromJson }}
+{{- if $db.bundled }}
+{{- $b := include "gameplane.databaseBundled" . | fromJson }}
+
+Panel database: PostgreSQL with {{ $b.instances }} {{ ternary "copy" "copies" (eq (int $b.instances) 1) }}, run by CloudNativePG as
+"clusters.postgresql.cnpg.io/gameplane-db" (api.db.driver=postgres).
+It is kept when you uninstall. Watch it start with:
+  kubectl -n {{ .Release.Namespace }} get clusters.postgresql.cnpg.io gameplane-db
+If it stays in "Setting up primary", its volumes cannot be created: check
+  kubectl -n {{ .Release.Namespace }} get pvc,events
+and docs/troubleshooting.md.
+{{- if $b.backup.enabled }}
+It is backed up every day to the volume "gameplane-db-backups"{{ if $b.backup.s3Secret }} and to S3{{ else }}, in this
+cluster only: a lost cluster loses these backups too. Set
+api.db.bundled.backup.s3.existingSecret to also send them to S3{{ end }}.
+Restore: docs/panel-recovery.md.
+{{- else }}
+Its backups are off (api.db.bundled.backup.enabled=false): back it up yourself.
+{{- end }}
+{{- $nodes := 0 }}
+{{- range (dig "items" (list) (lookup "v1" "Node" "" "" | default dict)) }}
+{{- $blocked := dig "spec" "unschedulable" false . }}
+{{- /* A taint that keeps Pods away blocks the machine unless a toleration of the database covers it. */}}
+{{- range $taint := (dig "spec" "taints" (list) .) }}
+{{- if has $taint.effect (list "NoSchedule" "NoExecute") }}
+{{- $tolerated := false }}
+{{- range $t := $b.tolerations }}
+{{- $exists := eq ($t.operator | default "Equal") "Exists" }}
+{{- $key := or (and $exists (not $t.key)) (and (eq ($t.key | default "") $taint.key) (or $exists (eq ($t.value | default "") ($taint.value | default "")))) }}
+{{- if and $key (or (not $t.effect) (eq $t.effect $taint.effect)) }}{{- $tolerated = true }}{{- end }}
+{{- end }}
+{{- if not $tolerated }}{{- $blocked = true }}{{- end }}
+{{- end }}
+{{- end }}
+{{- $labels := dig "metadata" "labels" (dict) . }}
+{{- range $k, $v := $b.nodeSelector }}{{- if ne (get $labels $k | toString) (toString $v) }}{{- $blocked = true }}{{- end }}{{- end }}
+{{- if not $blocked }}{{- $nodes = add1 $nodes }}{{- end }}
+{{- end }}
+{{- if and (gt $nodes 0) (lt $nodes (int $b.instances)) }}
+
+WARNING: this cluster has {{ $nodes }} machine(s) that can run the database and
+{{ $b.instances }} copies were asked for, so copies share a machine and do not survive
+its loss. On a single machine set api.db.bundled.instances=1 to save memory.
+{{- end }}
 {{- end }}

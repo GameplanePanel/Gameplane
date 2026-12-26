@@ -167,6 +167,7 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
                       tunnel: {
                         ...tunnel,
                         frp: {
+                          ...tunnel.frp,
                           serverAddr: e.target.value,
                           serverPort: tunnel.frp?.serverPort,
                           remotePorts: tunnel.frp?.remotePorts ?? [],
@@ -189,6 +190,7 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
                       tunnel: {
                         ...tunnel,
                         frp: {
+                          ...tunnel.frp,
                           serverAddr: tunnel.frp?.serverAddr ?? "",
                           serverPort: e.target.value ? Number(e.target.value) : undefined,
                           remotePorts: tunnel.frp?.remotePorts ?? [],
@@ -212,6 +214,7 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
                         tunnel: {
                           ...tunnel,
                           frp: {
+                            ...tunnel.frp,
                             serverAddr: tunnel.frp?.serverAddr ?? "",
                             serverPort: tunnel.frp?.serverPort,
                             remotePorts: v,

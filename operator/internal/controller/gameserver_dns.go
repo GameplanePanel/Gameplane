@@ -102,6 +102,7 @@ func desiredDNSRecords(
 		order = append(order, p.Name)
 		protocols[p.Name] = p.Protocol
 		pub := resolveDNSPortPublication(gs, p, endpoints, svc, nodeIPs)
+		pub.ips = canonicalDNSAddresses(pub.ips)
 		pubs[p.Name] = pub
 		if len(pub.ips) == 0 && pub.hostAddr == "" {
 			addReason(pub.why)
@@ -289,6 +290,20 @@ func resolveDNSPortPublication(
 		return pub
 	}
 	return pub
+}
+
+// canonicalDNSAddresses returns ips in their one canonical spelling. An address
+// typed by hand can be written in several ways: "::ffff:192.0.2.1" is the IPv4
+// address 192.0.2.1 but not a valid A record value, and an IPv6 address with
+// leading zeros never equals the value a DNS provider returns for it.
+func canonicalDNSAddresses(ips []string) []string {
+	var out []string
+	for _, ip := range ips {
+		if parsed := net.ParseIP(ip); parsed != nil {
+			out = append(out, parsed.String())
+		}
+	}
+	return out
 }
 
 // dnsAddressRecordType returns the address record type for an IP: A for

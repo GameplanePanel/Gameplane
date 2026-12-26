@@ -463,6 +463,8 @@ export interface GameTemplate {
     // false means no password Secret is minted (e.g. Nuclear Option's loopback port).
     rcon?: { protocol?: string; port?: number; authentication?: boolean; passwordEnv?: string; passwordSecretRef?: SecretKeyRef };
     probes?: ProbeSet;
+    // Default pod shutdown time for this game, in seconds (1–600).
+    terminationGracePeriodSeconds?: number;
     capabilities?: GameCapabilities;
     configSchema?: Array<{
       name: string;
@@ -546,6 +548,7 @@ export interface RemotePortMapping {
 export interface FrpTunnelSpec {
   serverAddr: string;
   serverPort?: number;
+  caCertificate?: string;
   remotePorts: RemotePortMapping[];
 }
 
@@ -751,6 +754,10 @@ export interface GameServer {
     // over RCON before scaling the pod down (soft-stop). Range 0–600,
     // default 30. No effect when the template declares no stop sequence.
     stopGracePeriodSeconds?: number;
+    // Seconds Kubernetes waits after SIGTERM before killing the game pod, on
+    // every kind of stop. Range 1–600; overrides the template's value, and
+    // unset on both means the Kubernetes default of 30. Applies at next start.
+    terminationGracePeriodSeconds?: number;
     image?: string;
     // Selects a GameTemplate.spec.versions[].id (image + per-loader mod
     // volume). Omit to use the template's default version.

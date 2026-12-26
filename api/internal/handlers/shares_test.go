@@ -84,13 +84,10 @@ func shareTestClient(objects ...runtime.Object) *kube.Client {
 // created_by / the owner-id annotation can reference a real user.
 func insertShareTestUser(t *testing.T, store *db.Store, username string) int64 {
 	t.Helper()
-	res, err := store.DB.ExecContext(t.Context(), `INSERT INTO users(username, role) VALUES (?, ?)`, username, assignedServersOnly)
-	if err != nil {
+	var id int64
+	if err := store.DB.QueryRowContext(t.Context(),
+		`INSERT INTO users(username, role) VALUES (?, ?) RETURNING id`, username, assignedServersOnly).Scan(&id); err != nil {
 		t.Fatalf("insert user: %v", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("last insert id: %v", err)
 	}
 	pgBind(t, store, id, assignedServersOnly)
 	return id

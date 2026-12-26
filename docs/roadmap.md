@@ -2,19 +2,246 @@
 
 ## Current release
 
-- **Version:** `v0.6.3` (pre-v1), released 2026-12-15. See the [changelog](../CHANGELOG.md).
-- **Status as of 2026-11-10:** The CRDs, operator, API, agent, and dashboard are
-  feature-complete for the v1 scope and stabilized for external testing, but the
-  project is not yet recommended for unattended production. This page tracks what
-  stands between v0.4 and a v1 GA release.
+- **Version:** `v0.6.4` (pre-v1), released 2026-12-22. See the [changelog](../CHANGELOG.md).
 - **What works today:** see [`README.md`](../README.md) and [`architecture.md`](architecture.md).
+- **Status:** The CRDs, operator, API, agent and dashboard work end to end and are being stabilized for v1. The project is not yet recommended for unattended production.
 
-It is a living document: items move out of it as they ship, and anything
-discovered along the way gets added.
+What is being worked on comes first, then what is planned, then what has
+shipped, newest first. An item moves to the shipped list as soon as a release
+contains it.
+
+---
+
+## In progress
+
+- **Per-server access and finer permissions** ([#1063](https://github.com/GameplanePanel/Gameplane/issues/1063), [PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)): server roles that give each person exactly the actions they need on one server, invitations, and blocks. It replaces today's access model, so upgrading will need an access reset. It is in testing as the v0.7.0 beta pre-releases. <!-- doc-versions: historical -->
+- **Production monitoring** ([PR #1362](https://github.com/GameplanePanel/Gameplane/pull/1362)): alerts for the API, operator, backups and game servers, and Grafana dashboards for the whole install ([monitoring guide](monitoring.md)). Merged; ships in the next release.
+- **Disaster recovery drills** ([PR #1363](https://github.com/GameplanePanel/Gameplane/pull/1363)): a repeatable drill that destroys a cluster and rebuilds it from the [runbook](disaster-recovery.md), with the backup fixes it led to. Merged; ships in the next release.
+- **Tested capacity figures:** a 100-game tier under worker loss, cold starts and backup load ([#975](https://github.com/GameplanePanel/Gameplane/issues/975)), and packet loss and latency on relay routes ([#976](https://github.com/GameplanePanel/Gameplane/issues/976)). Until they are done, [the sizing guide](sizing.md) gives defaults and a method, not a tested number of servers. How the panel itself copes with many servers is measured on the [scalability page](scalability.md).
+- **Code cleanup for v1** ([spec 028](../specs/028-split-big-packages/spec.md)): splitting the largest packages and files, with no change in behaviour. The tooling is merged; the moves have not started.
+
+---
+
+## Blocking v1
+
+v1 waits for these:
+
+- **Per-server access.** The new access model has to land before v1, because
+  existing installs must reset access when they upgrade to it
+  ([PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)).
+- **Reliable backup recovery.** [PR #1363](https://github.com/GameplanePanel/Gameplane/pull/1363) (merged, not yet
+  released) fixed the bugs the recovery drills found. Two gaps stay open: restores can fail on
+  storage that ignores `fsGroup`, such as the k3s default `local-path`, for
+  the official modules that do not name the user their game runs as; and
+  nothing checks a backup repository for damage.
+- **HTTPS only for the remaining outside addresses.** Backup repositories and
+  module and theme sources can still be set to plain HTTP. This follows
+  per-server access.
+
+---
+
+## Planned
+
+### New features
+
+These have a written spec and no code yet. None of them blocks v1.
+
+- **Choose the storage of a server** ([spec 052](../specs/052-storage-pool-choice/spec.md)): pick the StorageClass, for example SSD or HDD, from a dropdown when you create a server.
+- **Pickers filled from the cluster** ([spec 053](../specs/053-cluster-pickers/spec.md)): address pools, Secrets and namespaces become dropdowns with the names that exist, and you can still type one.
+- **Module addons** ([spec 054](../specs/054-module-addons/spec.md)): a game module can bring its own screens to each server. Rust comes first, with a rich player list, chat log, timed bans, scheduled commands and a live map; a smaller one for Minecraft Java follows.
+- **Safer restore of servers with several volumes** ([spec 048](../specs/048-safe-multivolume-restore/spec.md)): when restoring an uploaded archive fails partway, the server's old data is put back.
+- **Import Pterodactyl eggs** ([spec 056](../specs/056-egg-import/spec.md)): a panel admin gives Gameplane a Pterodactyl or Pelican egg and gets a normal game template, with the install step, config-line changes and stop methods eggs rely on.
+- **Shared code repositories** ([spec 051](../specs/051-shared-code-repos/spec.md)): one copy of the CRD types and small helpers that the split components repeat today. It starts after per-server access is merged.
+
+### Production-readiness hardening (planned)
+
+Wanted for v1, but not blocking it:
+
+- **A rehearsed whole-cluster rebuild.** The
+  [disaster recovery runbook](disaster-recovery.md) and the
+  [panel recovery guide](panel-recovery.md) exist, and an e2e test
+  backs up, wipes and restores a server on every run that covers backups. The
+  whole-cluster drill is merged and ships in the next release, see above.
+- **Sizing guidance from real workloads**, which waits on the capacity tests
+  above.
+
+### PostgreSQL: production readiness (experimental)
+
+SQLite is the only production-tested driver. The Postgres driver works end to
+end (#518) and is compiled into the published API image (the `postgres` build
+tag is on by default in `api/Dockerfile`), so `api.db.driver=postgres` needs no
+custom build. Migrations 001–012 have hand-written Postgres equivalents
+(`api/internal/db/migrations/postgres/`), every later migration is one portable
+file both drivers run (`migrations/common/`), the Postgres connection rewrites
+`?` placeholders to `$n`, and runtime timestamps are generated in Go.
+
+Running more than one API replica on PostgreSQL is implemented as an explicit
+opt-in, `api.postgresHA.enabled`. The chart accepts it only for a combined
+(native API) install with `api.db.driver=postgres`, a Secret-backed DSN
+(`api.db.existingSecret`) and at least two `api.replicas`, and only after the
+HA-capable image has completed a rollout as a single replica. Every other API
+configuration is refused unless `api.replicas` is 1: SQLite, a standalone
+panel, and PostgreSQL without the opt-in. User management is serialized with a
+PostgreSQL advisory lock, audit inserts take a table lock so the hash chain has
+one writer at a time, and one replica is elected for the background workers.
+The steps are in
+[API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability),
+and the runtime behavior in
+[active-active API state](panel-recovery.md#active-active-api-state).
+
+What CI covers today: the `api (postgres)` job runs the tests of
+`api/internal/db`, `api/internal/controlplane` and `api/cmd` against a real
+PostgreSQL server, and the `e2e-postgres` job runs the auth,
+roles and RBAC e2e buckets on it, plus four PostgreSQL buckets:
+`postgres-upgrade` (an upgrade of a populated install from the previous published
+release) and, on the working-tree chart, `postgres-availability` (a deployment-strategy change and
+outage recovery), `postgres-pitr` (point-in-time recovery to a named WAL
+restore point) and `postgres-ha` (a two-replica rolling upgrade, session
+revocation on either replica, worker election after a replica is lost, loss of
+one worker node and a PostgreSQL outage).
+
+It stays **experimental** until the rest lands:
+
+- the handler, auth and audit test suites run against Postgres, not only the
+  packages and the e2e buckets above;
+- the high-availability mode is qualified beyond the CI fixture: database
+  failover on a real PostgreSQL platform and a longer run under load. Known
+  limits of the current design: a crash between reserving and delivering a
+  notification can lose it, and a retried delivery can reach the receiver
+  twice;
+- more than one API replica for a standalone panel, which is qualified with
+  one process only.
+
+### Users page: service accounts and identity-provider tabs (v1.1)
+
+The Users page has two placeholder tabs (`web/src/routes/Users.tsx`,
+`ServiceAccountsTab` and `IdpTab`). **Service accounts** (machine-to-machine
+API tokens) don't exist yet and are tracked for v1.1. **Identity providers**
+has no controls of its own: OIDC providers are already managed under Admin
+Settings → Authentication (see [OIDC provider setup](oidc.md)), or through
+the `api.oidc.*` Helm values. The tab's own UI is tracked for v1.1.
+
+### Security hardening (after v1)
+
+Two known limits are documented today and stay as they are for v1. Both come
+from the 2026-11-30 external review and are tracked here for the releases
+after v1.
+
+- **Separate the game process from the agent.** A game container and its
+  agent run in one Pod with a shared process namespace, which the agent's
+  metrics collection relies on. Only the agent holds a Kubernetes token, but
+  a compromised game process can still reach the agent through `/proc`,
+  matching user IDs and shared files, so the Pod is one trust boundary (see
+  [Pod security](security.md#pod-security)). The work is a metrics design
+  that does not need the shared process namespace, so the two containers can
+  be separated, and an optional sandboxed runtime or dedicated nodes for
+  servers that do not trust each other. It needs its own spec.
+- **Keyed audit chain.** The audit hash chain is unkeyed, so an attacker who
+  can write to the database can rebuild it. Chaining with an HMAC key held
+  outside the database, in a Secret the API reads and never writes, would
+  close that gap (see [Audit log integrity](security.md#audit-log-integrity)).
+  Until then the external sinks (stdout, webhook, S3) are the tamper-proof
+  record.
+
+### Out of scope for v1
+
+- **A hosted/managed Gameplane (not planned).** The project targets self-hosted clusters, from
+  a single-node k3s homelab to multi-node production.
+
+---
+
+## Game server join protocol coverage
+
+Every Gameplane-shipped game module now has a recorded, verified coverage
+status for its join-protocol E2E testing. See [`docs/game-coverage.md`](game-coverage.md) for the
+canonical per-module status:
+
+- **5 modules** have real join coverage in CI (`minecraft-java`, `minecraft-bedrock`, `terraria`, `tmodloader`, `project-zomboid`).
+- **27 modules** are blocked on undocumented or partially-documented
+  wire-protocol formats, each with a named unblocking artifact (packet capture,
+  reverse-engineering session, or anti-cheat analysis). They are candidates for
+  future protocol work once documentation becomes available. Captures of a
+  real client joining are collected in
+  [#1419](https://github.com/GameplanePanel/Gameplane/issues/1419).
+- **3 modules** are permanently out-of-scope-by-design due to architectural
+  constraints (`valheim` routes through Steam Datagram Relay;
+  `dayz` requires BattlEye anti-cheat validation before join completion;
+  `minecraft-proxy` only forwards logins to a backend server, so it has no join test of its own).
+
+Total: 35 modules.
 
 ---
 
 ## Shipped releases
+
+### Shipped in v0.6.4 (2026-12-22) <!-- doc-versions: historical -->
+
+- SFTP behaves like OpenSSH's server: `chmod`, file times, links and dotfiles work, and `chown` works where the cluster allows it.
+- Files uploaded over SFTP or in the Files tab can be written by the game.
+- A game module, or a single server, can set how long the game gets to save when its pod shuts down.
+- Fixes for DNS, packet capture, the audit webhook and CurseForge modpacks on custom Minecraft versions.
+
+Full list: [changelog](../CHANGELOG.md).
+
+### Shipped in v0.6.3 (2026-12-15) <!-- doc-versions: historical -->
+
+- Custom game version: type a version that is not in the list, such as Minecraft 1.7.10, and pick a loader (spec 050).
+- Refreshed official modules, including Factorio 2.1.
+
+Full list: [changelog](../CHANGELOG.md).
+
+### Shipped in v0.6.2 (2026-12-14) <!-- doc-versions: historical -->
+
+- Role and access changes no longer sign the user out.
+- 21 more read-only tools in the MCP server.
+- Tunnel relay fixes and dependency security updates.
+
+Full list: [changelog](../CHANGELOG.md).
+
+### Shipped in v0.6.1 (2026-12-08) <!-- doc-versions: historical -->
+
+- Backup archive uploads larger than 512 MiB work through the dashboard.
+- Any modpack version can be installed with All loaders, on the closest server version.
+- Faster SFTP removes, and fixes for the theme catalog and DNS zone status.
+
+Full list: [changelog](../CHANGELOG.md).
+
+### Shipped in v0.6.0 (2026-12-03) <!-- doc-versions: historical -->
+
+- Theme marketplace with 33 official themes (spec 043).
+- Download a backup as an archive, and restore from an uploaded archive (spec 041).
+- DNS records for servers at Cloudflare, OVH, Hetzner or an RFC 2136 server, or in a zone Gameplane hosts itself (spec 046, off by default).
+- A safety backup before each restore overwrites a server (spec 049).
+- HTTPS is required for OIDC issuers, notification sinks, remote clusters and similar outside addresses, and official modules and themes are signature-checked by default.
+
+Full list: [changelog](../CHANGELOG.md).
+
+### Shipped in v0.5.0 (2026-11-25) <!-- doc-versions: historical -->
+
+- SFTP access to game server files (spec 040, off by default).
+- CurseForge and FTB modpacks next to Modrinth, each pinned to a version (spec 035).
+- SSO group role rules (spec 034) and personal MCP tokens (spec 037).
+- Per-server security overrides with defaults from the module (spec 030).
+
+Full list: [changelog](../CHANGELOG.md).
+
+### Shipped in v0.4.3 (2026-11-21) <!-- doc-versions: historical -->
+
+- Includes v0.4.2, which was tagged but never published as a release. <!-- doc-versions: historical -->
+- Port pools for servers behind one public address (spec 036), and a choice of load-balancer implementation per server.
+- Player counts from the Steam server query, for games without a console that lists players.
+- The CRDs are also published as their own Helm chart.
+
+Full list: [changelog](../CHANGELOG.md).
+
+### Shipped in v0.4.1 (2026-11-17) <!-- doc-versions: historical -->
+
+- Server file manager with folders, editor tabs, autosave and ZIP downloads.
+- Earlier log history in the Logs tab.
+- More than one API replica on PostgreSQL, and point-in-time recovery (experimental).
+- Placement and resource limits for game workers, and optional network isolation between tenants.
+
+Full list: [changelog](../CHANGELOG.md).
 
 ### Shipped in v0.4.0 <!-- doc-versions: historical -->
 
@@ -32,7 +259,7 @@ discovered along the way gets added.
 - Removed: the Hell Let Loose module is withdrawn from the official catalog ([changelog](../CHANGELOG.md)).
 - Upgrade-note behaviour changes: telemetry is on by default for new installs after a first-login notice; installs with a saved basic toggle start sending to the default receiver after upgrade; an empty `api.telemetry.endpoint` means the project default receiver; the receiver `/metrics` moved to `:8081` and needs the dashboard token; the bundled receiver stores data on a PVC by default; receiver `DASHBOARD_TOKEN` must be at least 32 characters ([changelog](../CHANGELOG.md)).
 - Breaking: selected-cluster module and template grants need a cluster-wide grant for remote catalogs ([changelog](../CHANGELOG.md)).
-- Language selection and community language packs (spec 019): dashboard language per account with an admin instance default, shared language packs, and a per-destination notification language ([changelog](../CHANGELOG.md)). Follow-ups are listed under In progress.
+- Language selection and community language packs (spec 019): dashboard language per account with an admin instance default, shared language packs, and a per-destination notification language ([changelog](../CHANGELOG.md)).
 - Feature catalog: [FEATURES.md](../FEATURES.md) lists every capability with its maturity and default, mirrored on the website and kept in step by `make check-features-sync` (spec 024, PR #703).
 
 ### Shipped in v0.3.0 <!-- doc-versions: historical -->
@@ -140,7 +367,9 @@ one. Note the caveat's own docs were stale and are corrected: the chart's
 while, but [`install.md`](install.md#helm-crd-caveat) still told users to run
 `kubectl apply` by hand.
 
-Not yet covered: upgrades skipping several releases at once, and Postgres [experimental].
+The amd64 job starts from v0.3.0, the arm64 job from the previous release. Not <!-- doc-versions: historical -->
+yet covered: any other jump over several releases. PostgreSQL [experimental] has
+its own upgrade test, the `postgres-upgrade` bucket.
 
 #### Idle auto-sleep (backend PR #180, dashboard PR #182) (shipped v0.2.0-beta.8) <!-- doc-versions: historical -->
 
@@ -218,7 +447,7 @@ it on a genuine connection attempt. Opt-in per server via `spec.idle.wakeOnConne
 - Costs one small pod per sleeping server, which is why it is opt-in.
 
 **Honest limitations:** Only Minecraft and Terraria get real parsing; tModLoader
-also declares the Terraria parser. The other 27 of the 30 catalog modules use the
+also declares the Terraria parser. The other 32 of the 35 catalog modules use the
 `generic` default (they hold no connection to parse), and hostport is asymmetric as described.
 
 #### Read-only MCP server (PR #105) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
@@ -258,167 +487,5 @@ Eight games also gained a real `spec.versions` list, so a floating tag now
 survives only where drift is the user's explicit, labelled choice. The
 module repo's `validate.py` enforces the rule (`spec.image` and any
 `default: true` entry are an error if unpinned, with a `# gameplane:floating`
-opt-out), and a monthly workflow refreshes the pins. Authoring rules live in
+opt-out), and a weekly workflow refreshes the pins. Authoring rules live in
 [Pinning images by digest](module-authoring.md#pinning-images-by-digest).
-
----
-
-## In progress
-
-Status as of 2026-11-11. Task counts come from each spec's `tasks.md`.
-
-- **Spec 002, Nuclear Option module and load-balancer IP pool override** (`specs/002-nuclear-option-ip-pool/`): 136 of 143 tasks done. Blocked: the server does not bind UDP 7777, so no join client can be built until a real-client packet capture documents the handshake (maintainer decision, 2026-10-11). Unblocked by: that packet capture. The join test, its bucket and the coverage row wait on it.
-- **Spec 009, code scanning remediation and Dependabot** (`specs/done_009-remediate-security-dependabot/`): done. All 82 tasks complete; TypeScript 7 landed in PR #902 (superseding PR #272), then archived.
-- **Spec 013, expand test coverage** (`specs/done_013-expand-test-coverage/`): done. All 62 tasks complete; archived.
-- **Spec 019, app localization and community language packs** (`specs/done_019-localization-language-packs/`): done. All 105 tasks complete; shipped in v0.4.0 (PR #668), with the French pack in PR #745 and the Weblate setup in PR #849, then archived. <!-- doc-versions: historical -->
-- **Spec 021, edit game configuration from server Settings** (`specs/done_021-settings-game-config/`): done. All 24 tasks complete; merged in PR #568 and PR #652, then archived.
-- **Spec 022, default telemetry destination, extended telemetry and telemetry dashboard** (`specs/done_022-default-telemetry-dashboard/`): done. All 126 tasks complete, including the 2026-10-14 version-trend amendment (Phase 11 of its `tasks.md`); archived.
-- **Spec 023, change-based test selection** (`specs/done_023-change-based-test-selection/`): done. All 52 tasks complete; T052 recorded that the runner-minutes target (SC-002) was missed and that selection caused no missed failures (SC-004); archived.
-- **Spec 025, standalone panel and API** (`specs/done_025-standalone-panel/`, see [standalone panel](standalone-panel.md)): done. All 57 tasks complete; merged in PR #630, with the standalone Helm E2E test (`TestStandalone_HelmPanelLifecycle`, `standalone` bucket) in PR #1052, then archived. The folder was renumbered from `023-standalone-panel` and written after the fact; remaining known gaps are listed in the spec.
-
----
-
-## Blocking v1
-
-Nothing hard-blocks v1 anymore. What stands between v0.4 and a v1 GA is the
-production-readiness hardening below — tracked items, not code gaps.
-
----
-
-## Wanted for v1, not blocking
-
-### Production-readiness hardening (planned)
-
-- A documented backup/restore **drill**. The runbook now exists:
-  [`disaster-recovery.md`](disaster-recovery.md) covers one server, the panel
-  database, the backup repository and a whole-cluster rebuild, and
-  [`panel-recovery.md`](panel-recovery.md) covers the panel in depth. The test
-  half was already done: `TestRestore_RoundTrip`
-  (`test/e2e/restore_e2e_test.go`) writes a marker into a server's PVC, backs
-  it up, wipes it, restores, and asserts the bytes came back, against the real
-  in-cluster restic-server that `ensureResticRepo` provisions. Still open: a
-  whole-cluster rebuild has not been rehearsed end to end by CI or on a real
-  install.
-- Resource-limit guidance sized from real workloads rather than defaults.
-  [`sizing.md`](sizing.md) collects the defaults, the CI fixture results and a
-  method. Tested figures for a large fleet wait on #975 and #976.
-
-### Postgres driver: production readiness (experimental)
-
-SQLite is the only production-tested driver. The Postgres driver works end to
-end (#518) and is compiled into the published API image (the `postgres` build
-tag is on by default in `api/Dockerfile`), so `api.db.driver=postgres` needs no
-custom build. Migrations 001–012 have hand-written Postgres equivalents
-(`api/internal/db/migrations/postgres/`), every later migration is one portable
-file both drivers run (`migrations/common/`), the Postgres connection rewrites
-`?` placeholders to `$n`, and runtime timestamps are generated in Go.
-
-Running more than one API replica on PostgreSQL is implemented as an explicit
-opt-in, `api.postgresHA.enabled`. The chart accepts it only for a combined
-(native API) install with `api.db.driver=postgres`, a Secret-backed DSN
-(`api.db.existingSecret`) and at least two `api.replicas`, and only after the
-HA-capable image has completed a rollout as a single replica. Every other API
-configuration is refused unless `api.replicas` is 1: SQLite, a standalone
-panel, and PostgreSQL without the opt-in. User management is serialized with a
-PostgreSQL advisory lock, audit inserts take a table lock so the hash chain has
-one writer at a time, and one replica is elected for the background workers.
-The steps are in
-[API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability),
-and the runtime behavior in
-[active-active API state](panel-recovery.md#active-active-api-state).
-
-What CI covers today: the `api (postgres)` job runs `api/internal/db`'s tests
-against a real PostgreSQL server, and the `e2e-postgres` job runs the auth,
-roles and RBAC e2e buckets on it, plus three PostgreSQL buckets on the
-working-tree chart: `postgres-availability` (a deployment-strategy change and
-outage recovery), `postgres-pitr` (point-in-time recovery to a named WAL
-restore point) and `postgres-ha` (a two-replica rolling upgrade, session
-revocation on either replica, worker election after a replica is lost, loss of
-one worker node and a PostgreSQL outage).
-
-It stays **experimental** until the rest lands:
-
-- the handler, auth and audit test suites run against Postgres, not only the
-  database package and the e2e buckets above;
-- an upgrade of a PostgreSQL install from a previous published release is
-  tested (the PostgreSQL buckets use the working-tree chart only);
-- the high-availability mode is qualified beyond the CI fixture: database
-  failover on a real PostgreSQL platform and a longer run under load. Known
-  limits of the current design: a crash between reserving and delivering a
-  notification can lose it, and a retried delivery can reach the receiver
-  twice;
-- more than one API replica for a standalone panel, which is qualified with
-  one process only.
-
----
-
-## Known gaps tracked for completion
-
-### Users page: service accounts and identity-provider tabs (planned, v1.1)
-
-The Users page has two placeholder tabs (`web/src/routes/Users.tsx`,
-`ServiceAccountsTab` and `IdpTab`). **Service accounts** (machine-to-machine
-API tokens) don't exist yet and are tracked for v1.1. **Identity providers**
-has no controls of its own: OIDC providers are already managed under Admin
-Settings → Authentication (see [OIDC provider setup](oidc.md)), or through
-the `api.oidc.*` Helm values. The tab's own UI is tracked for v1.1.
-
-### Security hardening after v1 (planned)
-
-Two known limits are documented today and stay as they are for v1. Both come
-from the 2026-11-30 external review and are tracked here for the releases
-after v1.
-
-- **Separate the game process from the agent.** A game container and its
-  agent run in one Pod with a shared process namespace, which the agent's
-  metrics collection relies on. Only the agent holds a Kubernetes token, but
-  a compromised game process can still reach the agent through `/proc`,
-  matching user IDs and shared files, so the Pod is one trust boundary (see
-  [Pod security](security.md#pod-security)). The work is a metrics design
-  that does not need the shared process namespace, so the two containers can
-  be separated, and an optional sandboxed runtime or dedicated nodes for
-  servers that do not trust each other. It needs its own spec.
-- **Keyed audit chain.** The audit hash chain is unkeyed, so an attacker who
-  can write to the database can rebuild it. Chaining with an HMAC key held
-  outside the database, in a Secret the API reads and never writes, would
-  close that gap (see [Audit log integrity](security.md#audit-log-integrity)).
-  Until then the external sinks (stdout, webhook, S3) are the tamper-proof
-  record.
-
-### Game module template specifications (planned)
-
-Constitution IV requires a `specs.md` file per game module documenting the
-template's authoring and configuration — the game module itself, not its
-join-protocol wire format. Those specification files belong in the
-`GameplanePanel/module` submodule repo (e.g., `modules/minecraft-java/specs.md`),
-are tracked there in the module repository rather than in this main repo, and
-are a known incomplete item for v1. As of 2026-11-28, 28 of the 30 modules have
-a `specs.md`; `enshrouded` and `v-rising` do not yet. See the
-module submodule's project board for status.
-
----
-
-## Out of scope for v1
-
-- **A hosted/managed Gameplane (not planned).** The project targets self-hosted clusters, from
-  a single-node k3s homelab to multi-node production.
-
----
-
-## Game server join protocol coverage
-
-Every Gameplane-shipped game module now has a recorded, verified coverage
-status for its join-protocol E2E testing. See [`docs/game-coverage.md`](game-coverage.md) for the
-canonical per-module status:
-
-- **2 modules** have real join coverage in CI (`minecraft-java`, `terraria`).
-- **25 modules** are blocked on undocumented or partially-documented
-  wire-protocol formats, each with a named unblocking artifact (packet capture,
-  reverse-engineering session, or anti-cheat analysis). They are candidates for
-  future protocol work once documentation becomes available.
-- **3 modules** are permanently out-of-scope-by-design due to architectural
-  constraints (`valheim` routes through Steam Datagram Relay;
-  `dayz` requires BattlEye anti-cheat validation before join completion;
-  `minecraft-proxy` only forwards logins to a backend server, so it has no join test of its own).
-
-Total: 30 modules.

@@ -20,6 +20,7 @@ FIX="hack/testdata/check-doc-versions"
 
 # Export overrides for the doc-version checker
 export DOC_VERSIONS_CHART="$FIX/Chart.yaml"
+export DOC_VERSIONS_CNPG="$FIX/cnpg.sh"
 
 passed=0
 failed=0
@@ -52,7 +53,8 @@ for f in "$FIX"/fail/*.md; do
 	out=$(DOC_VERSIONS_FILES="$FIX/fail/$basename_f" hack/check-doc-versions.sh 2>&1 || true)
 
 	# Extract stale version strings from the output
-	got=$(printf '%s\n' "$out" | sed -n "s|^✗ $FIX/fail/$basename_f:\([0-9]*\): \([^ ]*\) (current appVersion is .*)$|\1: \2|p")
+	got=$(printf '%s\n' "$out" | sed -n -e "s|^✗ $FIX/fail/$basename_f:\([0-9]*\): \([^ ]*\) (current appVersion is .*)$|\1: \2|p" \
+		-e "s|^✗ $FIX/fail/$basename_f:\([0-9]*\): \(CloudNativePG [^ ]*\) (.* installs .*)$|\1: \2|p")
 
 	expected=$(cat "$expected_file")
 

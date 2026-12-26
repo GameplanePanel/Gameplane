@@ -1,0 +1,240 @@
+{{- if and .Values.prometheusRules.enabled (not .Values.api.standalone) }}
+{{- $ns := .Release.Namespace }}
+{{- $api := eq (include "gameplane.apiEnabled" .) "true" }}
+{{- $operator := eq (include "gameplane.operatorEnabled" .) "true" }}
+{{- $sftp := and (.Values.sftp | default dict).enabled .Values.serviceMonitors.enabled }}
+{{- $dns := and (eq (include "gameplane.dnsEnabled" .) "true") .Values.serviceMonitors.enabled }}
+{{- if or $api $operator $sftp $dns }}
+# Control-plane, backup and game-server alerts. Runbooks: docs/monitoring.md.
+# "(x unless x offset W) > 0" also catches a counter's first event, which
+# increase() cannot see.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gameplane-platform
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRules.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+{{- if $api }}
+    - name: gameplane.api
+      rules:
+{{- if .Values.serviceMonitors.enabled }}
+        - alert: GameplaneAPIDown
+          expr: |
+            absent(up{namespace="{{ $ns }}",gameplane_component="api"} == 1)
+          for: 5m
+          labels: { severity: critical, namespace: {{ $ns | quote }} }
+          annotations:
+            summary: Gameplane API has no healthy metrics target
+            description: Check the gameplane-api pods and logs, then the ServiceMonitor and NetworkPolicy in Prometheus targets.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneapidown
+{{- end }}
+        - alert: GameplaneAPIErrorRate
+          expr: |
+            sum by (namespace) (rate(gameplane_api_http_requests_total{code=~"5.."}[5m]))
+              / sum by (namespace) (rate(gameplane_api_http_requests_total{code!="101"}[5m])) > 0.05
+            and sum by (namespace) (rate(gameplane_api_http_requests_total{code=~"5.."}[5m])) >= 0.05
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: Gameplane API is returning 5xx responses
+            description: More than 5% of requests fail. Check the gameplane-api logs and group gameplane_api_http_requests_total by route.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneapierrorrate
+        - alert: GameplaneAPISlow
+          expr: |
+            histogram_quantile(0.99, sum by (namespace, le) (rate(gameplane_api_http_request_duration_seconds_bucket[5m]))) > 2.5
+            and sum by (namespace) (rate(gameplane_api_http_request_duration_seconds_count[5m])) >= 0.1
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: Gameplane API p99 latency is above 2.5s
+            description: Check which routes are slow on the API dashboard, then database waits and Kubernetes API latency.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneapislow
+        - alert: GameplaneDatabaseBusy
+          expr: |
+            max by (namespace) (rate(go_sql_wait_duration_seconds_total{db_name="gameplane"}[5m])) > 1
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: Gameplane API requests are waiting for a database connection
+            description: On average more than one request waits. Check for slow storage or heavy queries; SQLite has one connection.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasebusy
+        - alert: GameplaneAuditWriteFailed
+          expr: |
+            sum by (namespace, result) ((gameplane_audit_store_operations_total{operation="insert",result=~"failed|timeout|rejected"} unless gameplane_audit_store_operations_total{operation="insert",result=~"failed|timeout|rejected"} offset 10m) > 0 or increase(gameplane_audit_store_operations_total{operation="insert",result=~"failed|timeout|rejected"}[10m]) > 0)
+          labels: { severity: critical }
+          annotations:
+            summary: Gameplane could not write an audit record
+            description: Actions ran without an audit record. Check the database, its disk space and the gameplane-api logs.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditwritefailed
+        - alert: GameplaneAuditDeliveryFailed
+          expr: |
+            sum by (namespace, sink, result) (label_replace(((gameplane_audit_webhook_events_total{result=~"rejected|dropped"} unless gameplane_audit_webhook_events_total{result=~"rejected|dropped"} offset 15m) > 0 or increase(gameplane_audit_webhook_events_total{result=~"rejected|dropped"}[15m]) > 0), "sink", "webhook", "", ""))
+            or
+            sum by (namespace, sink, result) (label_replace(((gameplane_audit_s3_events_total{result="dropped"} unless gameplane_audit_s3_events_total{result="dropped"} offset 15m) > 0 or increase(gameplane_audit_s3_events_total{result="dropped"}[15m]) > 0), "sink", "s3", "", ""))
+          labels: { severity: warning }
+          annotations:
+            summary: Audit events were lost by the {{`{{ $labels.sink }}`}} sink
+            description: The external audit copy has a gap. The database has the events unless audit retention removed them. Check the receiver and the gameplane-api logs.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed
+        # The webhook and S3 sinks retry "failed" deliveries, so only a sustained failure alerts.
+        - alert: GameplaneAuditDeliveryFailed
+          expr: |
+            sum by (namespace, sink) (label_replace(increase(gameplane_audit_webhook_events_total{result="failed"}[5m]), "sink", "webhook", "", "") or label_replace(increase(gameplane_audit_s3_events_total{result="failed"}[5m]), "sink", "s3", "", "")) > 0
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: Audit {{`{{ $labels.sink }}`}} deliveries keep failing
+            description: The {{`{{ $labels.sink }}`}} has refused or missed every retry for 15 minutes. Check the receiver URL, credentials and network.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed
+        - alert: GameplaneNotificationFailed
+          expr: |
+            sum by (namespace, kind) ((gameplane_notify_deliveries_total{result=~"failed|dropped"} unless gameplane_notify_deliveries_total{result=~"failed|dropped"} offset 15m) > 0 or increase(gameplane_notify_deliveries_total{result=~"failed|dropped"}[15m]) > 0)
+          labels: { severity: warning }
+          annotations:
+            summary: Gameplane notifications are not delivered ({{`{{ $labels.kind }}`}})
+            description: Check the sink settings and its Secret, send a test from the dashboard, and read the gameplane-api logs.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanenotificationfailed
+        - alert: GameplaneLoginFailures
+          expr: |
+            sum by (namespace) (increase(gameplane_api_http_requests_total{method="POST",route="/auth/login",code="401"}[10m])) > 30
+          labels: { severity: warning }
+          annotations:
+            summary: Many failed Gameplane logins
+            description: Possible password guessing. Check the audit log for source addresses and block them at the ingress.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneloginfailures
+{{- end }}
+{{- if $operator }}
+{{- $games := join "|" (include "gameplane.operatorGameNamespaces" . | fromJsonArray) }}
+    - name: gameplane.platform
+      rules:
+{{- if .Values.serviceMonitors.enabled }}
+        - alert: GameplaneOperatorDown
+          expr: |
+            absent(up{namespace="{{ $ns }}",gameplane_component="operator"} == 1)
+          for: 5m
+          labels: { severity: critical, namespace: {{ $ns | quote }} }
+          annotations:
+            summary: Gameplane operator has no healthy metrics target
+            description: Check the gameplane-operator pods and logs, then the ServiceMonitor and NetworkPolicy in Prometheus targets.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneoperatordown
+{{- end }}
+        - alert: GameplaneOperatorNoLeader
+          expr: |
+            max by (namespace) (leader_election_master_status{namespace="{{ $ns }}",gameplane_component="operator"}) == 0
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: No Gameplane operator replica holds the leader lease
+            description: Nothing is reconciled. Check the operator logs and the Lease in the release namespace.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneoperatornoleader
+        - alert: GameplaneKubernetesAPIErrors
+          expr: |
+            sum by (namespace) (rate(rest_client_requests_total{gameplane_component="operator",code=~"5..|429|<error>"}[5m]))
+              / sum by (namespace) (rate(rest_client_requests_total{gameplane_component="operator"}[5m])) > 0.05
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: Operator requests to the Kubernetes API are failing
+            description: More than 5% fail or are throttled. Check API server health, then the operator logs.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanekubernetesapierrors
+        - alert: GameplaneGameServerStuck
+          expr: |
+            max by (server_namespace, server, phase) (gameplane_gameserver_phase{phase=~"Pending|Starting|Stopping"}) == 1
+          for: 30m
+          labels: { severity: warning }
+          annotations:
+            summary: GameServer {{`{{ $labels.server_namespace }}`}}/{{`{{ $labels.server }}`}} is stuck in {{`{{ $labels.phase }}`}}
+            description: Check the GameServer conditions, its pod events and volume, and the operator logs.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanegameserverstuck
+        - alert: GameplaneRestoreFailed
+          expr: |
+            time() - max by (server_namespace, server) (gameplane_restore_last_failure_timestamp_seconds) < 900
+          labels: { severity: warning }
+          annotations:
+            summary: A restore of {{`{{ $labels.server_namespace }}`}}/{{`{{ $labels.server }}`}} failed
+            description: Run kubectl get restores -A, then read status.message of the failed Restore. Its events and Job logs are kept only for a short time.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanerestorefailed
+        - alert: GameplaneBackupScheduleStale
+          expr: |
+            max by (server_namespace, schedule, server) (gameplane_backup_schedule_last_run_succeeded) == 0
+            unless max by (server_namespace, schedule, server) (gameplane_backup_schedule_suspended) == 1
+          for: 6h
+          labels: { severity: warning }
+          annotations:
+            summary: Backup schedule {{`{{ $labels.server_namespace }}`}}/{{`{{ $labels.schedule }}`}} has not succeeded since its last run
+            description: Read status.message of the latest Backup of this schedule, then check the repository credentials, space and network. Its Job logs are already deleted.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanebackupschedulestale
+        - alert: GameplaneBackupScheduleOverdue
+          expr: |
+            (time() - max by (server_namespace, schedule, server) (gameplane_backup_schedule_next_run_timestamp_seconds) > 900)
+            unless max by (server_namespace, schedule, server) (gameplane_backup_schedule_suspended) == 1
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: Backup schedule {{`{{ $labels.server_namespace }}`}}/{{`{{ $labels.schedule }}`}} is overdue
+            description: The next run is more than 15 minutes late. Check the operator logs and the BackupSchedule status.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanebackupscheduleoverdue
+        - alert: GameplaneClusterUnhealthy
+          expr: |
+            max by (namespace) (gameplane_clusters{phase="Unhealthy"}) > 0
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: A registered Gameplane cluster is unhealthy
+            description: Run kubectl get clusters.gameplane.local -A and check the cluster's conditions, kubeconfig and network.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneclusterunhealthy
+        # The agent knows a capacity only on CephFS; the kubelet does for most CSI volumes.
+        - alert: GameplaneDiskNearlyFull
+          expr: |
+            (
+              max by (namespace, server) (
+                gameplane_agent_disk_used_bytes{namespace=~"{{ $games }}"}
+                / (gameplane_agent_disk_total_bytes{namespace=~"{{ $games }}"} > 0)
+              )
+              or
+              max by (namespace, server) (label_replace(
+                kubelet_volume_stats_used_bytes{namespace=~"{{ $games }}",persistentvolumeclaim=~".+-data"}
+                / (kubelet_volume_stats_capacity_bytes{namespace=~"{{ $games }}",persistentvolumeclaim=~".+-data"} > 0),
+                "server", "$1", "persistentvolumeclaim", "(.+)-data"))
+            ) > 0.9
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: Game volume of {{`{{ $labels.namespace }}`}}/{{`{{ $labels.server }}`}} is over 90% full
+            description: Delete old files or worlds, or grow the PersistentVolumeClaim.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedisknearlyfull
+{{- end }}
+{{- if $sftp }}
+    - name: gameplane.sftp
+      rules:
+        - alert: GameplaneSFTPDown
+          expr: |
+            absent(up{namespace="{{ $ns }}",gameplane_component="sftp"} == 1)
+          for: 5m
+          labels: { severity: warning, namespace: {{ $ns | quote }} }
+          annotations:
+            summary: Gameplane SFTP endpoint has no healthy metrics target
+            description: Check the gameplane-sftp pods and logs, then Prometheus targets and NetworkPolicy.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanesftpdown
+{{- end }}
+{{- if $dns }}
+    - name: gameplane.dns
+      rules:
+        - alert: GameplaneDNSHubDown
+          expr: |
+            absent(up{namespace="{{ $ns }}",gameplane_component="dns-hub"} == 1)
+          for: 5m
+          labels: { severity: warning, namespace: {{ $ns | quote }} }
+          annotations:
+            summary: Gameplane DNS hub has no healthy metrics target
+            description: Check the gameplane-dns-hub pods and logs, its TLS Secret, and Prometheus targets.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanednshubdown
+{{- end }}
+{{- end }}
+{{- end }}

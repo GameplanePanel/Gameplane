@@ -1,0 +1,83 @@
+# Contract: certificate identities
+
+## The install CA
+
+| Item | Value |
+|---|---|
+| Secret | `gameplane-ca` in the release namespace, keys `ca.crt` and `ca.key` |
+| Created by | The issuer, when the Secret is missing and no CA was supplied |
+| Supplied CA | `pki.caSecretRef.name` (alias: `api.agentMTLS.caSecretRef.name`). Must hold `ca.crt` and `ca.key`. Never replaced by the issuer |
+| Key | ECDSA P-256 for a generated CA. A supplied CA may be RSA or ECDSA |
+| Lifetime | 10 years for a generated CA |
+| Readable by | The issuer's ServiceAccount and cluster administrators only |
+| Public copy | ConfigMap `gameplane-ca-bundle`, key `ca.crt`, for Ingress controllers and Prometheus setups that verify Gameplane's certificates |
+
+One CA per cluster (OD-1). A central panel never shares its CA with a remote cluster.
+
+## Names
+
+Every certificate carries exactly one URI in its subject alternative names.
+
+```text
+Control-plane part:  spiffe://gameplane.internal/ns/<release namespace>/part/<role>
+Per-server part:     spiffe://gameplane.internal/ns/<server namespace>/server/<server>/part/<role>
+```
+
+A receiver compares the role, and for per-server parts a caller compares the namespace and server with the one it meant to reach (FR-008). A certificate with no URI, more than one, or one that does not parse is refused.
+
+| Role | Holder | Secret | Used as |
+|---|---|---|---|
+| `operator` | Operator | `gameplane-operator-tls` | client, metrics server |
+| `api` | API | `gameplane-api-tls` | server, client, metrics server |
+| `web` | Web (nginx) | `gameplane-web-tls` | server to the Ingress controller, client to the API |
+| `sftp` | SFTP endpoint | `gameplane-sftp-tls` | client, metrics server |
+| `audit-bridge` | Syslog bridge | `gameplane-audit-syslog-bridge-tls` | server |
+| `telemetry-receiver` | Telemetry receiver | `gameplane-telemetry-receiver-tls` | server, metrics server |
+| `dns-hub` | DNS hub | `gameplane-dns-hub-tls` | client, metrics server |
+| `dns-manager` | Each DNS manager | `gameplane-dns-<provider>-tls` | server |
+| `gateway` | Gateway | `gameplane-gateway-agent-tls` | client to agents. Its server certificate for the central API stays the user's Secret |
+| `monitoring` | Prometheus | `gameplane-monitoring-tls` | client |
+| `agent` | Agent of one server | `<server>-agent-tls` | server, metrics server |
+| `capture` | Capture sidecar of one server, diagnostic capture Pod | as today | server |
+| `archive-worker` | Archive worker, file Pod of a stopped server | as today | server |
+| `tunnel` | Tunnel of one server | `<server>-tunnel-tls` | metrics server |
+
+Server certificates also carry the DNS names their callers use, as today. Per-server certificates that serve metrics carry one fixed extra DNS name per role (`agent.metrics.gameplane.internal`, `tunnel.metrics.gameplane.internal`), so that one scrape setting can verify all of them.
+
+## Secret layout
+
+Every Secret a part mounts has the keys `tls.crt`, `tls.key` and `ca.crt`, type `kubernetes.io/tls`. `ca.crt` is the list of authorities that part trusts at that moment. No part mounts `ca.key`.
+
+| Annotation | Meaning |
+|---|---|
+| `gameplane.local/managed-by: pki` | The issuer owns this Secret and will restore it |
+| `gameplane.local/ca-fingerprint` | SHA-256 of the CA that signed `tls.crt` |
+| `gameplane.local/authority` | `install`, or `legacy` while a per-server Secret is still on an old authority |
+
+## Lifetimes
+
+| Item | Value |
+|---|---|
+| Part and per-server certificates | 90 days, key ECDSA P-256, a new key at every renewal |
+| Renewal | When 30 days are left |
+| Check interval | At least once an hour, and at once when a managed Secret changes or disappears |
+| Alert | 14 days left on any certificate, 180 days left on the CA |
+| Clock tolerance | Valid from one hour before issue |
+
+## Loading
+
+- Go parts read certificate, key and authorities again for each new handshake, from one generation of the mounted Secret. Broken new material refuses new handshakes; it never falls back to old trust or to plain HTTP.
+- nginx is reloaded by a watcher when its files change. Open connections finish on the old workers.
+- A part without a usable certificate does not start, and its message names the missing file.
+- TLS 1.3 on every connection of the install CA. TLS session tickets are off on Go servers.
+
+## Metrics
+
+| Metric | Exported by | Labels |
+|---|---|---|
+| `gameplane_pki_certificate_not_after_seconds` | issuer | `role`, `namespace`, `server` |
+| `gameplane_pki_ca_not_after_seconds` | issuer | `authority` |
+| `gameplane_pki_legacy_dependents` | issuer | `role` |
+| `gameplane_tls_refused_callers_total` | every Go receiver | `reason` (`no_certificate`, `unknown_authority`, `role_not_allowed`, `wrong_target`) |
+
+A refused caller is logged with the URI or common name of its certificate and nothing else from it (FR-020).

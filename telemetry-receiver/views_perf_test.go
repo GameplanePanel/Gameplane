@@ -10,7 +10,8 @@ import (
 
 // TestBuildViewsOverAYearOfAggregatesIsFast seeds 365 days at 10,000 reports
 // per day as aggregates and asserts that the heaviest range builds in under
-// three seconds (SC-010).
+// three seconds (SC-010). The race detector slows the build several times over,
+// so a race run checks the result but not the time.
 func TestBuildViewsOverAYearOfAggregatesIsFast(t *testing.T) {
 	st := openTestStore(t.Context(), t, config{activityExpiryDays: 90})
 	ctx := context.Background()
@@ -79,7 +80,7 @@ func TestBuildViewsOverAYearOfAggregatesIsFast(t *testing.T) {
 	if v.Empty || v.Basic == nil || v.Extended == nil {
 		t.Fatalf("BuildViews returned %+v, want populated basic and extended blocks", v)
 	}
-	if elapsed > 3*time.Second {
+	if !raceEnabled && elapsed > 3*time.Second {
 		t.Fatalf("BuildViews(365) took %v, want under 3s (SC-010)", elapsed)
 	}
 }

@@ -30,10 +30,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -191,6 +193,12 @@ type GameServerReconciler struct {
 	portPoolMu       sync.Mutex
 	poolRolloutWaits sync.Map
 
+	// wipeLegacyChecked holds, by server key, the UID of each server that has
+	// no wipe worker without a UID label left (see loadWipeWorkers).
+	wipeLegacyChecked sync.Map
+	// wipeLegacyScans holds one *namespaceLegacyScan per namespace.
+	wipeLegacyScans sync.Map
+
 	// MetalLBNamespace is the namespace MetalLB's IPAddressPool custom
 	// resources (metallb.io/v1beta1, namespaced) live in. Used only when
 	// AddressManager == "metallb" and a pool was requested: reconcileStatus
@@ -218,6 +226,12 @@ type GameServerReconciler struct {
 	// ["0.0.0.0/0"] (games are meant to be publicly reachable) when not
 	// supplied. Each entry is validated as a CIDR at operator startup.
 	GameIngressFromCIDRs []string
+
+	// GameIngressFromSelectors are the in-cluster peers (a gateway or proxy
+	// that forwards players) admitted to the same ports. Some CNIs, Cilium
+	// among them, never match a pod against an ipBlock, so CIDRs cannot
+	// admit these. Set from the repeatable --game-ingress-from-selector flag.
+	GameIngressFromSelectors []networkingv1.NetworkPolicyPeer
 
 	// ProbeIngressPolicyEnabled controls whether the operator reconciles the
 	// per-GameServer `<gs>-probes` NetworkPolicy admitting kubelet probes to
@@ -337,6 +351,9 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	var gs gameplanev1alpha1.GameServer
 	if err := r.Get(ctx, req.NamespacedName, &gs); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.wipeLegacyChecked.Delete(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	// A child resource the apiserver rejects as invalid (422) fails the same
@@ -803,9 +820,16 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
+// gameServerWorkers is how many GameServers are reconciled at once. One server
+// is never reconciled twice at the same time. Reconciler fields are shared by
+// all workers: do not put a pointer to one in an object that is sent to the
+// API server, because decoding the response writes through it.
+const gameServerWorkers = 8
+
 // SetupWithManager configures the controller manager to watch GameServer and its owned resources.
 func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	b := ctrl.NewControllerManagedBy(mgr).
+		WithOptions(controller.Options{MaxConcurrentReconciles: gameServerWorkers}).
 		For(&gameplanev1alpha1.GameServer{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&appsv1.Deployment{}).
@@ -923,7 +947,7 @@ func (r *GameServerReconciler) reconcilePVC(
 			} else if tmpl.Spec.Storage.StorageClassName != nil {
 				pvc.Spec.StorageClassName = tmpl.Spec.Storage.StorageClassName
 			} else if r.DefaultStorageClassName != "" {
-				pvc.Spec.StorageClassName = &r.DefaultStorageClassName
+				pvc.Spec.StorageClassName = ptr.To(r.DefaultStorageClassName)
 			}
 			// Seed the volume from a CSI VolumeSnapshot when requested
 			// (this is how volume-snapshot Restores stand up a new server).
@@ -1552,12 +1576,13 @@ func (r *GameServerReconciler) reconcileNetworkPolicy(
 		return r.deleteIfControlledBy(ctx, gs, np)
 	}
 
-	from := make([]networkingv1.NetworkPolicyPeer, 0, len(r.GameIngressFromCIDRs))
+	from := make([]networkingv1.NetworkPolicyPeer, 0, len(r.GameIngressFromCIDRs)+len(r.GameIngressFromSelectors))
 	for _, cidr := range r.GameIngressFromCIDRs {
 		from = append(from, networkingv1.NetworkPolicyPeer{
 			IPBlock: &networkingv1.IPBlock{CIDR: cidr},
 		})
 	}
+	from = append(from, r.GameIngressFromSelectors...)
 
 	err := r.reconcileServerChild(ctx, gs, np, func() error {
 		np.Spec.PodSelector = metav1.LabelSelector{
@@ -1947,6 +1972,20 @@ func (r *GameServerReconciler) clearStopAnnotation(ctx context.Context, gs *game
 	}
 	delete(gs.Annotations, stopRequestedAtAnnotation)
 	return r.Update(ctx, gs)
+}
+
+// gameTerminationGracePeriod resolves how long Kubernetes lets the game pod
+// shut down after SIGTERM: the server's own value, then the template's. Nil
+// leaves the Kubernetes default (30s) in place.
+func gameTerminationGracePeriod(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) *int64 {
+	seconds := gs.Spec.TerminationGracePeriodSeconds
+	if seconds == nil {
+		seconds = tmpl.Spec.TerminationGracePeriodSeconds
+	}
+	if seconds == nil {
+		return nil
+	}
+	return ptrTo(*seconds)
 }
 
 // reconcileStatefulSet ensures the workload StatefulSet matches the desired server spec.
@@ -2395,6 +2434,13 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		} else {
 			ss.Spec.Template.Spec.EnableServiceLinks = priorTemplate.EnableServiceLinks
 		}
+		// The shutdown time follows the same rule: a running pod keeps the one
+		// it was started with, so saving a new value never restarts the game.
+		if securityRefresh {
+			ss.Spec.Template.Spec.TerminationGracePeriodSeconds = gameTerminationGracePeriod(gs, tmpl)
+		} else {
+			ss.Spec.Template.Spec.TerminationGracePeriodSeconds = priorTemplate.TerminationGracePeriodSeconds
+		}
 		if r.RestrictedWorkloads && ss.Spec.Template.Spec.SecurityContext == nil {
 			// Restricted mode requires a pod security context (applyWorkloadSecurity
 			// sets its restricted fields on it). Validation refuses a restricted
@@ -2428,6 +2474,7 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		}
 		applyAgentChown(&ss.Spec.Template.Spec, r.RestrictedWorkloads)
 		applyAgentOwnerMove(&ss.Spec.Template.Spec, priorTemplate, securityRefresh)
+		applyAgentOwnerMoveInit(&ss.Spec.Template.Spec, priorTemplate, securityRefresh)
 		// Default to the per-GameServer SA so the agent's heartbeat can
 		// patch gameservers/status (see reconcileAgentRBAC); an explicit
 		// spec.serviceAccountName still wins.

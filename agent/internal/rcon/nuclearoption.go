@@ -1,7 +1,7 @@
 // nuclearoption.go implements the Nuclear Option dedicated server's remote-command
 // protocol (length-prefixed JSON over TCP).
 //
-// Protocol reference: specs/002-nuclear-option-ip-pool/contracts/nuclear-option-remote-command.md
+// Protocol reference: specs/done_002-nuclear-option-ip-pool/contracts/nuclear-option-remote-command.md
 //
 // Wire format (TCP):
 //

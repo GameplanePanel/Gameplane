@@ -327,6 +327,9 @@ func (r *GameServerReconciler) reconcileTunnel(
 				{Name: "BACKING_SERVICE_DNS", Value: backingServiceDNS},
 				{Name: "BACKING_SERVICE_PORT", Value: buildFrpRemotePortsConfig(tunnel.Frp, tmpl, relayBackingPorts(tmpl, gs))},
 			}
+			if tunnel.Frp.CACertificate != "" {
+				envVars = append(envVars, corev1.EnvVar{Name: "FRP_CA_CERTIFICATE", Value: tunnel.Frp.CACertificate})
+			}
 
 		case "tailscale":
 			if tunnel.Tailscale == nil {

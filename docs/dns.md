@@ -391,6 +391,13 @@ Use `publicMappings` when a router or edge forwards a public address and port
 to the server. It is the only source for a NAT edge, because Gameplane has no
 other way to learn the public port.
 
+A mapping points the server's DNS records at an address typed by hand, so
+being able to edit servers in general is not enough to add, change or remove
+one. An admin can, and so can a user who holds `settings.networking.edit` for
+the `dns.publicMappings` field on that server. Other users can still save the
+rest of the server with its mappings unchanged. Only an admin can create a
+server that already has mappings.
+
 ```yaml
 apiVersion: gameplane.local/v1alpha1
 kind: GameServer
@@ -465,7 +472,7 @@ overwrites or removes the rest:
 | An A or AAAA record without a marker already has the wanted values | Leaves it and shows it as **Present (not owned by Gameplane)**. It still publishes the SRV records. |
 | The marker names another server | **Not published: name owned by server X**. The first owner keeps the name. |
 | The marker names another cluster | Leaves it. The record is not Gameplane's for this cluster. |
-| A second server wants an SRV record under a hostname another server owns | Allowed only when its own address is the address the hostname already points to. Otherwise **Not published: play.example.com points to server X's address**. |
+| A second server wants an SRV record under a hostname another server owns | Allowed only when both servers are in the same namespace and its own address is the address the hostname already points to. Otherwise **Not published: name owned by server X** (another namespace or cluster) or **Not published: play.example.com points to server X's address**. Hosted zones follow the same rule. |
 
 When the server that owns a shared address record is deleted or stops
 publishing, and another server with the same address still has SRV records
@@ -589,11 +596,13 @@ with reason `Pending` otherwise.
 | Not published: not reachable from outside | The server is `ClusterIP`, or uses a private tunnel. Change the expose mode or add a mapping. |
 | Not published: load balancer has no address | The load balancer has not assigned an address yet. |
 | Not published: record exists and is not owned by Gameplane | Another tool or a person made the record. See [ExternalDNS](#externaldns). |
-| Not published: name owned by server `<X>` | Two servers want the same hostname. Give one a different hostname. |
+| Not published: name owned by server `<X>` | Two servers want the same hostname. Give one a different hostname. An SRV record shows this when the hostname belongs to a server of another namespace. |
+| Not published: `<value>` is not a valid address for an A record | The address does not fit the record type. Correct it. Other records of the zone are not affected. |
+| Not published: name is set by an admin record | An admin record of the hosted zone has this name. A server's SRV record is published under it only when the admin record holds the server's address. |
 | Not published: `<host>` points to server `<X>`'s address | The shared hostname resolves to another server's address. |
 | Not published: no address record for `<host>` | The SRV record has no address record to point at. |
 | Pending: could not read existing records: `<error>` | The provider read failed. Nothing is changed until it succeeds. |
-| Pending: provider not accepting changes since `<time>` | The provider rejects changes or rate limits. The change stays queued and is retried with backoff up to 5 minutes. |
+| Pending: provider not accepting changes since `<time>` | The provider rejects changes or rate limits. The change stays queued and is retried after 5 seconds, then with a doubling wait of up to 5 minutes. A provider that refuses one record holds back only that record. |
 | Pending: zone is paused | The zone is paused. Resume it. |
 
 ## Disconnect a zone

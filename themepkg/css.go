@@ -27,13 +27,19 @@ func cssLine(css string, idx int) int {
 	return strings.Count(css[:idx], "\n") + 1
 }
 
+// isStrayControl reports an ASCII control character other than the ones CSS
+// treats as white space (tab, line feed, form feed, carriage return).
+func isStrayControl(r rune) bool {
+	return r < ' ' && r != '\t' && r != '\n' && r != '\f' && r != '\r'
+}
+
 // SanitizeCSS applies the spec 016 FR-013 custom CSS rules to a stylesheet.
 // It reports the first rule the stylesheet breaks and returns ok=true (with
 // a zero Problem) when the CSS is acceptable. It rejects oversized payloads,
 // @import rules, external url() references (absolute http(s) or
 // protocol-relative, remote fonts included) while allowing inline data: URIs,
 // unbalanced braces, anything smuggling HTML <style>/<script> delimiters, CSS
-// escapes, and any other absolute or protocol-relative reference
+// escapes, stray control characters, and any other absolute or protocol-relative reference
 // (image-set, src()).
 func SanitizeCSS(css string) (Problem, bool) {
 	if len(css) > MaxCSSBytes {
@@ -80,6 +86,15 @@ func SanitizeCSS(css string) (Problem, bool) {
 		return Problem{
 			Rule:   RuleCSSRemote,
 			Detail: "CSS escapes (\\) are not allowed",
+			Line:   cssLine(css, idx),
+		}, false
+	}
+	// URL parsing also drops control characters in front of a reference, so
+	// url("\x01//host/x") would fetch. A stylesheet needs none of them.
+	if idx := strings.IndexFunc(css, isStrayControl); idx >= 0 {
+		return Problem{
+			Rule:   RuleCSSRemote,
+			Detail: "control characters are not allowed",
 			Line:   cssLine(css, idx),
 		}, false
 	}

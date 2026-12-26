@@ -10,6 +10,211 @@ Changes that are not released yet live in
 They are folded into this file when a version is released; see
 [`docs/contributing.md`](docs/contributing.md#changelog-entries).
 
+## [0.6.4] — 2026-12-22
+
+A pre-v1 patch release with every fix merged since v0.6.3: more time for games
+to save on shutdown, SFTP that works like OpenSSH's `sftp-server`, uploads the
+game can write to, settings that reach a crashing server, CurseForge modpacks
+on custom Minecraft versions, and fixes for DNS, packet capture, the audit
+webhook and the MCP server. Running game servers restart once during the
+upgrade. The one breaking upgrade note only affects installs that set
+`defaultModuleSource.type: git`.
+
+### Upgrade Notes
+
+- **Game servers restart once:** the agent sidecar in every game pod changes,
+  so running game servers restart once after the operator upgrade. Upgrade at
+  a time when players can be disconnected (PR #1315).
+- **Dotfiles are now visible:** files such as `.env` now show in the dashboard
+  Files tab and over SFTP, and anyone with file access to the server can read,
+  write, rename and delete them. Before upgrading, check that no server folder
+  holds a dotfile its file users must not see. Gameplane's own files (names
+  starting with `.gameplane`, and the temporary names of writes in progress)
+  stay hidden and refused (PR #1322).
+- **The audit webhook skips events the receiver refuses:** when the receiver
+  answers `400` or `413`, the API logs an error, skips that event and sends the
+  next one instead of retrying forever. A receiver that answers `400` to
+  everything now has every event skipped, so watch the new `rejected` value of
+  `gameplane_audit_webhook_events_total`; see
+  [Audit log](https://github.com/GameplanePanel/Gameplane/blob/v0.6.4/docs/install.md#audit-log)
+  (PR #1345).
+- **Breaking: default git module source moves to the v0.6.4 module tag:** the
+  chart's `defaultModuleSource.git.ref` now points at the module repository's
+  `v0.6.4` tag instead of `v0.6.3`. This only affects installs that set
+  `defaultModuleSource.type: git`; the default `oci` source is unaffected. A
+  git source serves one version per module, so these modules change version:
+  7-days-to-die 2.1.1, ark-survival-evolved 2.0.4, beammp 1.0.2,
+  enshrouded 1.1.1, euro-truck-simulator-2 1.0.2, farming-simulator-25 1.0.2,
+  fivem 1.0.2, left-4-dead-2 1.0.1, minecraft-java 2.16.2,
+  mount-and-blade-2-bannerlord 1.1.3, nuclear-option 1.1.3, palworld 1.5.1,
+  squad 1.1.3, the-isle 1.1.3 and valheim 2.4.2.
+  After the chart upgrade an installed Module of these games shows `Failed`
+  with `VersionUnavailable` until you repin it to the new version, which
+  clears it. Repinning first does not help, because the old ref does not serve
+  the new version. If you set `defaultModuleSource.git.ref` yourself, change it
+  to `v0.6.4` in the same upgrade. Repin right after `helm upgrade`, or move to
+  the `oci` source.
+- **Pinned images and digests:** `--reuse-values` keeps any image `tag` or
+  `image.digests` map you set for an earlier release, and those images then
+  stay on the old release. Update or remove the pins, and pass this release's
+  `image-digests.yaml` if you pin digests; see
+  [Upgrading](https://github.com/GameplanePanel/Gameplane/blob/v0.6.4/docs/install.md#upgrading).
+
+### Added
+
+- **More time for a game to save when its pod shuts down:** a game module can
+  now set how long its game gets to save and exit after Kubernetes asks it to
+  stop (`terminationGracePeriodSeconds` in the template, 1 to 600 seconds),
+  and each server can override it under Settings → Lifecycle → **Shutdown
+  grace period**. Unlike the stop command, it also covers node drains and
+  evictions. Valheim now gets 120 seconds and Enshrouded 90 seconds; all other
+  games keep 30. A change applies at the server's next start. The old
+  "Termination grace period" setting is now called **Stop command timeout**,
+  which is what it always controlled; its value and field
+  (`stopGracePeriodSeconds`) are unchanged. See
+  [Shutdown time](https://github.com/GameplanePanel/Gameplane/blob/v0.6.4/docs/module-authoring.md#shutdown-time)
+  (PR #1354).
+- **SFTP works like OpenSSH's `sftp-server`:** `chmod`, file times (`put -p`,
+  `get -p`, sync tools) and truncate take effect, writes work anywhere in a
+  file, and `df`, server-side `cp`, `fsync`, `cd ~` and owner names in `ls -l`
+  work. `ln -s`, `ln` and `readlink` are supported, and links always resolve
+  inside the server's folder, so they can never reach another server or the
+  node. A request the API refuses as invalid shows "Bad message" instead of
+  "Permission denied". Setuid, setgid and sticky bits cannot be set, and files
+  owned by the game's user cannot be changed with `chmod` or `touch`. See
+  [SFTP access](https://github.com/GameplanePanel/Gameplane/blob/v0.6.4/docs/sftp.md)
+  (PR #1322).
+- **SFTP `chown` and `chgrp`:** SFTP `ls -l` shows real owners, and
+  `chown`/`chgrp` (one entry at a time) can set the game's uid and gid when
+  the game pod is not under Restricted admission and its template sets
+  `runAsUser`; the agent sidecar gets the `CHOWN` capability for that. Under
+  Restricted admission (the default) chown is refused as unsupported. See
+  [SFTP owners and chown](https://github.com/GameplanePanel/Gameplane/blob/v0.6.4/docs/sftp.md#owners-and-chown)
+  (PR #1315).
+- **SFTP log says why a session closed:** the `ssh session closed` line gives
+  the reason (idle timeout, revoked, not confirmed or refused by the API,
+  server shutdown, client closed) and how long the session lasted. A client
+  that sits at the prompt longer than `sftp.idleTimeout` (default 15m) is
+  closed; a shorter client keepalive, such as
+  `sftp -o ServerAliveInterval=60`, keeps it open (PR #1324).
+
+### Changed
+
+- **The file agent has its own user:** it now runs as uid 643143 instead of
+  65532. Where SFTP `chown` is available
+  (`podSecurity.enforceRestricted=false`), it hands files owned by an agent to
+  the game's user at each start, and moves files to the new user when you
+  change a server's user. Servers that are running switch to the new user the
+  next time they are stopped and started (PR #1329).
+- **The game waits for its file owner move:** after a server's user id changes,
+  an init container moves all files of the former user before the game starts.
+  A move that fails holds the game back and is retried (PR #1341).
+- **Dashboard image on Debian:** the web image is now built on
+  `nginxinc/nginx-unprivileged:1.31` (Debian trixie) instead of Alpine. It
+  runs as the same user (uid 101) on the same port (8080), so no chart or
+  values change is needed. The image is somewhat larger (PR #1320).
+- **Fewer DNS provider calls:** provider managers reuse a zone's credentials
+  for one minute and its record list for five seconds for reads, which cuts
+  provider API calls by about a third. A credentials Secret edited in place is
+  picked up within a minute; to apply it sooner, run a zone test, see
+  [DNS API](https://github.com/GameplanePanel/Gameplane/blob/v0.6.4/docs/dns.md#api)
+  (PR #1305).
+- **MCP server limits:** each tool call ends after 2 minutes, and each
+  Kubernetes request in break-glass mode after 30 seconds. `list_pods` and
+  `list_gameplane_resources` return at most 500 items and say when they cut a
+  list; narrow it with `cluster`, `namespace` or `labelSelector` (PR #1321).
+- **Official modules updated (module v0.6.4):** image pins are refreshed for 13
+  modules. 12 of them get a patch version: modules that follow the latest
+  version pick up the new images, and modules pinned to a version get them once
+  you update the pin. Counter-Strike 2 keeps its version, so its new image
+  reaches existing installs with its next version bump. Left 4 Dead 2 1.0.1 no longer
+  declares a separate `query` port, a second unadvertised 27015/UDP entry:
+  players and the server browser see no change, but a port override named
+  `query` on such a server no longer applies (PR #1323, PR #1346).
+- **For module authors:** `validate.py --pin` (`make module-pin` and the weekly
+  refresh) now bumps the patch version of each module whose image pin moved,
+  `build.sh push --name` fails for a module folder that does not exist, and
+  `validate.py` fails on `gp-module validate` findings it cannot match to a
+  folder (PR #1346).
+
+### Fixed
+
+- **Uploads are writable by the game:** files and folders created over SFTP or
+  in the Files tab now join the game's filesystem group with group write, so
+  the game can save into an uploaded world or config (PR #1315).
+- **Deleting a stopped server's world no longer fails with 403:** Minecraft
+  1.20.3 and later saves some files readable only by its own user, so deleting
+  `world/` was refused. Each start of a stopped server's file access now gives
+  the game's filesystem group read and write on every entry again (on volumes
+  where Kubernetes applies `fsGroup`, so not `hostPath`), and a refused delete
+  names the path that blocked it (PR #1329).
+- **Corrected settings reach a server that crashes on startup:** when you
+  change a setting on a server that crashes or hangs before it becomes ready,
+  or is still on its first start, the operator now restarts it with the new
+  setting. Before, it could keep the old one until someone deleted its pod.
+  Ready servers are not affected (PR #1351).
+- **CurseForge modpacks install on custom Minecraft versions:** some mods with
+  a file ID of 10,000,000 or more got a `403 Forbidden` and the server
+  restarted in a loop. The custom version images now carry the fixed installer
+  (minecraft-java 2.16.2). Servers on a custom version restart with the new
+  image when the module updates, or once you request it if they use the
+  `OnRequest`
+  [rollout policy](https://github.com/GameplanePanel/Gameplane/blob/v0.6.4/docs/template-rollouts.md).
+  A server with its own `spec.image` keeps that image until you change or
+  remove it (PR #1352).
+- **Packet captures:** a stop that arrives while the capture file is still
+  being closed no longer completes the capture right away with a half-written
+  file: the operator asks again every 2 seconds for up to 2 minutes, and
+  completes it with a `SidecarStopFailed` condition only if the file is still
+  not closed by then. A sidecar that shuts down
+  waits until the file is closed. Node captures no longer fail with "target
+  container identity changed" when a probe or exec process in the target
+  container exits, and a capture that fails to start removes its half-written
+  file (PR #1309, PR #1310, PR #1311, PR #1347).
+- **DNS hub and hosted zones:** the hub no longer pushes a zone with a repeated
+  serial when two syncs race, polls all DNS managers at the same time with a
+  10-second limit each, and retries a failed recovery on every later health
+  answer without holding up other zones. A removed record is no longer served,
+  and a zone no longer gets stuck after a lost answer from the zone manager. A
+  zone deleted and created again under the same name gets its own write test
+  and never reuses the old zone's credentials. The zone manager serves zone
+  transfers right after it starts, signs truncated and REFUSED replies, and
+  keeps backslashes in TXT records (PR #1305, PR #1309, PR #1347).
+- **DNS providers:** the Hetzner and RFC 2136 managers refuse record names
+  outside their zone, and the Cloudflare, OVH and RFC 2136 managers fail a zone
+  read that holds a TTL above 2147483647 seconds. OVH applies SRV targets and
+  TTL-only changes correctly (PR #1305, PR #1347).
+- **Audit syslog bridge:** each forwarded event gets 10 seconds in total to
+  reach the syslog server, also over TLS; past that the bridge answers 502. A
+  record too large for one UDP datagram is answered with `413` instead of `502`
+  and is no longer retried, so it no longer blocks later events (PR #1309,
+  PR #1311, PR #1345).
+- **MCP server answers:** in per-user mode, `labelSelector` now applies in
+  `list_gameplane_resources` and in `list_pods` with `server`, and a namespace
+  you may see but not read is skipped and named instead of failing the whole
+  list. In break-glass mode lists follow the Kubernetes continue token, so
+  nothing is missed on a short page. A cancelled cross-cluster list returns an
+  error instead of an empty list. `list_events` refuses a `fieldSelector`
+  together with `server` and says when only 100 of a namespace's events came
+  back. `get_pod_logs` with `previous=true` on the API or operator pod is
+  refused, because the panel only serves their current logs. `propose_fix` no
+  longer blames netguard for image pull failures or matches "oom" inside other
+  words (PR #1321, PR #1347).
+
+### Security
+
+- **Dashboard image without the vulnerable BusyBox:** the move to Debian
+  removes CVE-2026-38754 and four later BusyBox CVEs that Alpine has not fixed
+  on arm64. Debian security updates are applied when the image is built
+  (PR #1317, PR #1320).
+- **Git over ssh is checked at connect time:** module and theme sources cloned
+  over git ssh now have the server address checked when they connect, not only
+  when the name is looked up (PR #1341).
+- **Dependency updates:** the agent, API, operator and SFTP endpoint now use
+  `golang.org/x/crypto` v0.62.0, and the API and operator use go-git v5.19.5
+  and cosign v3.1.7. The dashboard's npm packages are refreshed (PR #1333,
+  PR #1336, PR #1338, PR #1340).
+
 ## [0.6.3] — 2026-12-15
 
 A pre-v1 release that adds custom game versions (spec 050) and refreshes
@@ -2855,6 +3060,7 @@ testing. Not yet recommended for unattended production workloads — see
   runner (retry + longer readiness window), eliminating a cascade of flaky
   API e2e failures.
 
+[0.6.4]: https://github.com/GameplanePanel/gameplane/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/GameplanePanel/gameplane/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/GameplanePanel/gameplane/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/GameplanePanel/gameplane/compare/v0.6.0...v0.6.1

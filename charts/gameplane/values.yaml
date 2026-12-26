@@ -317,6 +317,44 @@ api:
     # For postgres, provision the full connection string there. The release API includes both drivers.
     existingSecret: ""
     secretKey: dsn
+    # driver: postgres with no existingSecret and no PostgreSQL dsn makes the
+    # chart create the panel database itself: the Cluster gameplane-db, run by
+    # CloudNativePG 1.30 or newer, which must be installed first. It is kept
+    # on uninstall. See docs/install.md#database.
+    bundled:
+      # Copies of the database, each on its own machine when there are enough.
+      # 3 survive the loss of one machine. 1 fits a single machine and relies
+      # on backups.
+      instances: 3
+      # PostgreSQL major version. Empty keeps the version of an existing
+      # database and gives a new one the chart's default (18).
+      postgresVersion: ""
+      storage:
+        size: 4Gi
+        storageClassName: ""
+      resources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 512Mi }
+      nodeSelector: {}
+      tolerations: []
+      # Namespace CloudNativePG runs in. Only its Pods there, the panel and the
+      # copies themselves may reach the database.
+      operatorNamespace: cnpg-system
+      # A dump of the database every day, on its own volume in this cluster,
+      # and files older than keepDays removed. A lost cluster loses these
+      # backups too: name a Secret under s3 to also send each one to
+      # S3-compatible storage with restic. Its keys are RESTIC_REPOSITORY,
+      # RESTIC_PASSWORD, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. The
+      # Secret is also mounted at /s3, for a private CA (RESTIC_CACERT).
+      backup:
+        enabled: true
+        schedule: "17 3 * * *"
+        keepDays: 7
+        storage:
+          size: 2Gi
+          storageClassName: ""
+        s3:
+          existingSecret: ""
 
   # Standalone encryption keys use separate storage configured under panelKey.
   panelKey:
@@ -350,11 +388,13 @@ api:
   # timestamp also protects every later event. See docs/security.md.
   audit:
     retentionDays: 0
-    # When true, retentionDays never deletes an event the webhook below has
-    # not delivered yet, however old: a long receiver outage grows the audit
+    # When true, retentionDays never deletes an event the webhook or S3 sink
+    # has not delivered yet, however old: a long outage grows the audit
     # table instead of losing events (counted as "retained", not "dropped").
     # For installs whose compliance rules require every event to reach the
-    # receiver. No effect without webhook.url or syslogBridge.
+    # receiver. An event the webhook skipped after a 400 or 413 answer counts
+    # as handled. No effect without webhook.url,
+    # syslogBridge or s3.
     retentionKeepUndelivered: false
     # When true, the API also emits each audit event as a structured JSON
     # line on stdout, so a cluster log aggregator (Loki/ELK/CloudWatch) can
@@ -364,6 +404,8 @@ api:
     # Outbound webhook push sink. When url is set, the API POSTs each audit
     # event as JSON to it, in order, and retries until the receiver accepts
     # it: an outage or an API restart delays events, it does not lose them.
+    # An event answered with 400 or 413 is skipped and counted as "rejected"
+    # once the receiver accepts a later event.
     # Delivery never blocks a request. An event can arrive twice after a
     # restart, so each one carries its row "id" and "hash" (also sent as the
     # Idempotency-Key header) for the receiver to drop repeats. Events removed
@@ -417,9 +459,9 @@ api:
         resources: {}
     # Native S3-compatible audit sink. When endpoint and bucket are set, the API
     # batches audit events as NDJSON and uploads them to S3 (or MinIO, Backblaze,
-    # etc.). Best-effort delivery: events always land in the database regardless,
-    # and S3 acts as an external mirror. Batching thresholds: 100 events, 1 MiB,
-    # or 5 seconds (whichever comes first). Retries 3 times on transient errors.
+    # etc.). Events wait in the database until S3 accepts them; failed uploads
+    # are retried. Delivery is at-least-once. Batching thresholds: 100 events,
+    # 1 MiB, or 5 seconds (whichever comes first).
     s3:
       endpoint: ""        # S3-compatible endpoint host:port (e.g., "minio:9000" or "s3.amazonaws.com")
       bucket: ""          # S3 bucket name (required when endpoint is set)
@@ -586,11 +628,12 @@ api:
     # if empty or omitted. Examples: "groups", "roles", "membership",
     # "department".
     groupsClaim: ""
-    # Fallback when no group rule matches (only meaningful when roleRules or
-    # roleMappings is set). Helm-only for this value unless an admin sets a
-    # dashboard override. "" = viewer, "deny" = reject the login (no user
-    # created or updated), or the name of any role, built-in or custom. The
-    # role is looked up at sign-in; a missing role refuses the login.
+    # Fallback when no group rule matches. Helm-only for this value unless an
+    # admin sets a dashboard override. "" = viewer, "deny" = reject the login
+    # (no user created or updated), or the name of any role, built-in or
+    # custom. The role is looked up at sign-in; a missing role refuses the
+    # login. With no roleRules and no roleMappings, "" and "deny" refuse new
+    # users, and a role name is given to EVERY account of the provider.
     defaultRole: ""
     # Ordered group-to-role rules for the synthetic "helm" provider. The first
     # rule whose group the user is in decides the role. Group names are
@@ -608,8 +651,9 @@ api:
     # Group-to-role mapping, seeded at install/upgrade time. Defines which
     # IdP groups map to which dashboard roles for the synthetic "helm"
     # provider. If omitted/empty, role mapping is disabled (new OIDC users
-    # get "viewer", existing roles never re-evaluated) unless an admin has
-    # set a DB override for a role via the dashboard, which takes precedence.
+    # are refused unless defaultRole names a role, existing roles are never
+    # re-evaluated) unless an admin has set a DB override for a role via the
+    # dashboard, which takes precedence.
     roleMappings:
       # Array of IdP groups that seed the "admin" dashboard role. A DB
       # override (dashboard-managed) takes precedence over this value once
@@ -744,6 +788,12 @@ networkPolicies:
   # egress. Requires strict endpoints, per-server probes, and explicit backup
   # destinations. See the tenant network profile in docs/security.md.
   tenantIsolation: false
+  # Cilium does not match node addresses against a CIDR rule, so where the
+  # kube-apiserver runs on a node, apiServerCIDRs alone admit nothing there.
+  # auto adds CiliumNetworkPolicies for the API server when the cluster has
+  # that resource type; always or never decide it yourself (an offline render
+  # cannot detect it). See "Cilium" in docs/networking.md.
+  ciliumPolicies: auto
   # CIDRs that hold kubelet source IPs for liveness/readiness probes.
   # If unset, the chart falls back to RFC1918 + link-local ranges,
   # which cover most clusters without opening the public internet.
@@ -822,6 +872,13 @@ networkPolicies:
     # to any IPv4 address on the configured ports. Tenant isolation requires
     # a nonempty list (or backupEgress.enabled=false and administrator policies).
     toCIDRs: []
+    # Repositories that run as pods in this cluster, by label, on the ports
+    # below. Cilium needs this: it never matches a pod against a CIDR. Each
+    # entry needs a namespaceSelector and a podSelector, both not empty:
+    #   - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: garage } }
+    #     podSelector: { matchLabels: { app.kubernetes.io/name: garage } }
+    # The port is the pod's own port, not the Service's.
+    peerSelectors: []
     # Ports opened for restic repository connections. Defaults cover
     # HTTPS-based backends (S3, B2, REST-over-TLS, Swift, Azure, GCS)
     # and SFTP. Add your repository's port if it uses neither, e.g. a
@@ -849,6 +906,11 @@ networkPolicies:
     enabled: true
     fromCIDRs:
       - 0.0.0.0/0
+    # Gateways or proxies that run as pods in this cluster and forward players
+    # (mc-router, Traefik, frps). They reach the same ports as fromCIDRs.
+    # Cilium needs this: it never matches a pod against a CIDR. Same form as
+    # backupEgress.peerSelectors.
+    peerSelectors: []
     # Ports the wake sentinel (allow-sentinel-ingress) accepts while a
     # server is asleep and the sentinel is holding its advertised ports.
     # Unlike the operator's per-GameServer <gs>-game-ingress policy — which
@@ -948,14 +1010,15 @@ sftp:
   loadBalancerIP: ""
   # Address shown to users in the profile (host or host:port). Empty = unknown.
   publicAddress: ""
-  # Local mode only. Set true for offline renders and pre-create the Secret
-  # gameplane-sftp-service-token (key `token`) in the release namespace.
-  # The API and daemon use this reserved name in both local modes.
+  # The panel's own cluster only: true => the chart does not create gameplane-sftp-service-token, and you
+  # supply that Secret (key `token`) in the release namespace. To use a name of your own, set serviceTokenSecret.
   useExistingLocalServiceToken: false
-  # Remote clusters: central API URL (https:// only), optional CA bundle Secret (key ca.crt) and an existing Secret
-  # with key `token` holding the service token created in the central panel.
+  # Remote clusters: central API URL (https:// only) and optional CA bundle Secret (key ca.crt).
   apiURL: ""
   apiCASecret: ""
+  # Existing Secret with the service token in key `token`. Remote clusters (required): the token created in
+  # the central panel. The panel's own cluster: a token you make; empty => chart generates one once.
+  # Offline renders (helm template, Argo CD) must set this and hostKeySecret: see docs/sftp.md.
   serviceTokenSecret: ""
   # Existing Secret with a `host_key` PEM; empty => chart generates one once (kept on uninstall).
   hostKeySecret: ""
@@ -1049,7 +1112,7 @@ serviceMonitors:
   # Explicit escape for independently managed scrape ingress policies. This
   # does not open any ports; you must install and verify those policies.
   externallyManagedPolicy: false
-  enabled: false   # when true, creates ServiceMonitors for operator/api/telemetry-receiver and a PodMonitor for agent sidecars on their separate plain metrics port 9090 (the control port 8090 stays mTLS-only)
+  enabled: false   # when true, creates ServiceMonitors for operator/api/telemetry-receiver (and sftp/dns-hub when enabled) and a PodMonitor for agent sidecars on their separate plain metrics port 9090 (the control port 8090 stays mTLS-only)
   labels: {}       # additional labels applied to ServiceMonitor/PodMonitor objects for Prometheus selector matching
   # Namespace selector (standard Kubernetes namespaceSelector label match
   # expressions/labels) identifying the namespace your Prometheus runs in.
@@ -1066,11 +1129,10 @@ serviceMonitors:
   # `{matchLabels: {kubernetes.io/metadata.name: monitoring}}`.
   scrapeNamespaceSelector: {}
 
-# PrometheusRule (alerts) for the operator, off by default like serviceMonitors.
-# Alerts use only the operator's own metrics — controller-runtime internals plus
-# the gameplane_* fleet gauges (scraped by the operator ServiceMonitor above) —
-# so they are portable across Prometheus setups with no install-specific
-# job/relabel assumptions. `labels` are added to the rule so a Prometheus
+# PrometheusRule (alerts), off by default like serviceMonitors. Covers the API,
+# operator, backups, game servers, relays and workloads; some alerts need
+# kube-state-metrics or cAdvisor, and the *Down alerts need serviceMonitors.
+# See docs/monitoring.md. `labels` are added to each rule so a Prometheus
 # Operator ruleSelector can pick it up.
 prometheusRules:
   enabled: false
@@ -1119,7 +1181,7 @@ defaultModuleSource:
     # own cluster). Bump this ref only in lockstep with a chart release that
     # was actually tested against the matching module-repo tag. Set to
     # "master" explicitly if you want the bleeding edge instead.
-    ref: v0.6.3
+    ref: v0.6.4
     subPath: ""           # module directories live at the repo root
   oci:
     url: ghcr.io/gameplanepanel/gameplane-modules
@@ -1132,6 +1194,8 @@ defaultModuleSource:
       - ark-survival-evolved
       - arma-reforger
       - beammp
+      - conan-exiles
+      - core-keeper
       - cs2
       - dayz
       - dont-starve-together
@@ -1142,6 +1206,7 @@ defaultModuleSource:
       - fivem
       - garrys-mod
       - left-4-dead-2
+      - minecraft-bedrock
       - minecraft-java
       - minecraft-proxy
       - mount-and-blade-2-bannerlord
@@ -1155,7 +1220,9 @@ defaultModuleSource:
       - terraria
       - the-isle
       - tmodloader
+      - unturned
       - valheim
+      - vintage-story
       - v-rising
     # Reference to a kubernetes.io/dockerconfigjson Secret in the operator
     # namespace for private registries. Leave empty for public registries.

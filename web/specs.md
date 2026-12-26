@@ -1,8 +1,8 @@
 # web — Specification
 
-**Status:** pre-v1 (v0.6.3)  
+**Status:** pre-v1 (v0.6.4)  
 **Module / package:** @gameplane/web  
-**Build:** Vite 8.4 + React 19.3 + TypeScript 7.0 (strict)
+**Build:** Vite 8.4 + React 19.3 + TypeScript 7.1 (strict)
 
 ## Purpose
 
@@ -51,6 +51,8 @@ These are CRD/API contracts; no new rollout controls or visual flow are defined.
 **API-only:** The dashboard never speaks directly to the operator or agent. All reads/writes flow through the Kubernetes API server and the REST/WebSocket API gateway (`api/`).
 
 **Internal readiness:** Dashboard nginx returns 404 for `/readyz` and everything under it (`/readyz/postgres-ha`), including query strings and normalized paths, before SPA routing or API proxying. Kubelet probes reach the API directly; public traffic cannot consume its database readiness slot. The nginx proxy smoke test checks rejection against a live upstream and confirms ordinary proxying still works.
+
+**Download links:** nginx picks the SPA shell or the API by the `Accept` header, and browsers may ask for `text/html` when a link starts a download. `/servers/{name}/files/download`, `/servers/{name}/logs/download` and `/backups/{name}:download` therefore always go to the API (`$force_proxy` in `nginx.conf.template`).
 
 **Browser hardening:** nginx sends the SPA shell with a build-generated `Content-Security-Policy` (`cspHeader` in `vite.config.ts`: inline boot scripts allowed only by hash, no third-party script, style or font hosts), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer` and HSTS. Fonts (Geist, JetBrains Mono) are bundled from `@fontsource/*`, so no page, the login page included, loads a third-party stylesheet or tells a font CDN who visits. nginx runs with `server_tokens off`, so neither its `Server` header nor its own error pages carry a version. Production builds drop `public/mockServiceWorker.js` (`dropMockWorker` in `vite.config.ts`); only the E2E mock mode and the website demo build serve it.
 
@@ -416,7 +418,7 @@ Slice 2b of the HeroUI rebuild covers the Mods, Modpacks, Backups and Settings t
 
 ### Settings Sub-Sections (T101–T111)
 
-The [Settings sections](#serverdetail-settings-sub-sections) cover the full and restricted editors. HeroUI inputs share validation across sections. In Lifecycle settings, “Wake on connect” writes `spec.idle.wakeOnConnect`. A server can enable it only when an advertised port can wake the game. An existing setting can still be turned off.
+The [Settings sections](#serverdetail-settings-sub-sections) cover the full and restricted editors. HeroUI inputs share validation across sections. Lifecycle settings hold the stop command timeout (`spec.stopGracePeriodSeconds`) and the shutdown grace period (`spec.terminationGracePeriodSeconds`; the placeholder shows the template's value, or 30). There, “Wake on connect” writes `spec.idle.wakeOnConnect`. A server can enable it only when an advertised port can wake the game. An existing setting can still be turned off.
 
 ### New Components (T112–T115)
 
@@ -757,7 +759,7 @@ vitest.config.ts            # Coverage gates (lines 92 / functions 76 / branches
 playwright.config.ts        # Mock + live test modes, serial execution (login state is shared)
 eslint.config.js            # JavaScript, React Hooks and FormatJS rules
 .oxlintrc.json              # React and TypeScript rules, including type-aware promise checks
-package.json                # @gameplane/web v0.6.3; dev: vite, npm scripts for build/test/lint
+package.json                # @gameplane/web v0.6.4; dev: vite, npm scripts for build/test/lint
 ```
 
 ## Access management (spec 039)
@@ -1267,31 +1269,31 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `react@19.3.1` — React library
 - `react-dom@19.3.1` — DOM renderer
 - `@tanstack/react-router@1.171.0` — file-based routing (via tree.tsx)
-- `@tanstack/react-query@5.108.7` — data fetching, caching, invalidation
-- `@tanstack/react-virtual@3.14.34` — virtualized lists for large tables
+- `@tanstack/react-query@5.108.8` — data fetching, caching, invalidation
+- `@tanstack/react-virtual@3.15.3` — virtualized lists for large tables
 - `@heroui/react@3.2.9` — component library (Button, Card, Modal, Table, Tabs, etc.); underlies every atom in `web/src/components/ui/`
 - `@heroui/styles` — HeroUI's semantic token / theme layer, mapped to Gameplane brand tokens (see `specs/done_014-heroui-web-rebuild/contracts/theme-tokens.md`)
 - `clsx@2.1.1` — conditional classNames
 - `tailwind-merge@3.7.3` — Tailwind class conflict resolution
 - `tailwindcss@^4.3.3` — utility-first CSS framework
-- `lucide-react@^1.91.0` — SVG icon library
+- `lucide-react@^1.94.0` — SVG icon library
 - `@monaco-editor/react@^4.7.0` — code editor (lazy-loaded, file/config edit tabs)
 - `@xterm/xterm@^6.0.0` — terminal emulator (Console tab)
 - `@xterm/addon-fit@^0.11.0` — xterm fit-to-container addon
 
 **Dev:**
-- `typescript@7.0.2` — strict type checking
-- `vite@^8.4.2` — build + dev server
+- `typescript@^7.1.2` — strict type checking
+- `vite@^8.4.4` — build + dev server
 - `@vitejs/plugin-react@^6.3.1` — React JSX transform + fast refresh
 - `vitest@^5.0.0` — unit test runner (Jest-like API, Vite-integrated)
 - `@vitest/coverage-v8@^5.1.2` — V8 coverage reporter
 - `@testing-library/react@16.3.3` — component test utilities
 - `@testing-library/jest-dom@8.0.0` — DOM matchers
 - `@testing-library/user-event@14.6.15` — user interaction simulation
-- `msw@^3.0.10` — Mock Service Worker for request interception (e2e mock mode)
+- `msw@^3.0.11` — Mock Service Worker for request interception (e2e mock mode)
 - `vitest-websocket-mock@0.8.0` — WebSocket mock for unit tests
-- `@playwright/test@^1.66.0` — browser e2e testing (mock + live modes)
-- `jsdom@^31.2.0` — DOM implementation for unit tests
+- `@playwright/test@^1.66.1` — browser e2e testing (mock + live modes)
+- `jsdom@^31.3.0` — DOM implementation for unit tests
 - `eslint@10.17.0` and `@babel/eslint-parser` — lint JavaScript, TypeScript and TSX
 - `eslint-plugin-react-hooks@7.1.1` — React Hooks and compiler diagnostics
 - `oxlint` and `oxlint-tsgolint` — React rules and type-aware TypeScript linting
