@@ -302,6 +302,14 @@ check-dev-load-images: ## Verify `dev-load` loads every image `images` builds
 check-old-chart-settings: ## Verify no doc names a setting that moved to an add-on chart (spec 058)
 	hack/check-old-chart-settings.sh
 
+.PHONY: check-internal-tls
+check-internal-tls: ## Verify no connection inside an install is plain HTTP (spec 057)
+	hack/check-internal-tls.sh
+
+.PHONY: test-check-internal-tls
+test-check-internal-tls: ## Verify what the plain HTTP check finds (CI only)
+	python3 -m unittest discover -s hack -p 'test_check_internal_tls.py' -v
+
 .PHONY: check-chart-size
 check-chart-size: ## Verify every packaged chart fits its size budget (spec 058; needs helm)
 	hack/check-chart-size.sh
@@ -328,7 +336,7 @@ test-up-registry: ## Run the fixture tests for deploy/kind/up.sh's registry/cont
 	hack/test-up-registry.sh
 
 .PHONY: lint
-lint: check-doc-versions check-links check-features-sync check-specs check-telemetry-catalog check-i18n check-dev-load-images check-coverage-gaps check-devcontainers check-chart-size check-old-chart-settings test-up-registry lint-go lint-web ## Run all linters
+lint: check-doc-versions check-links check-features-sync check-specs check-telemetry-catalog check-i18n check-dev-load-images check-coverage-gaps check-devcontainers check-chart-size check-old-chart-settings check-internal-tls test-up-registry lint-go lint-web ## Run all linters
 
 .PHONY: lint-go
 lint-go: ## Run golangci-lint across all modules

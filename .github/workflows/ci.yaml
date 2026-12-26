@@ -359,6 +359,11 @@ jobs:
               - 'FEATURES.md'
               - 'hack/check-links.sh'
               - 'hack/check-old-chart-settings.sh'
+              # Go changes start this job through `lint`, charts run the check in `chart render`.
+              - 'hack/check-internal-tls.sh'
+              - 'hack/test_check_internal_tls.py'
+              - 'web/nginx.conf.template'
+              - 'deploy/standalone/compose.yaml'
               - 'hack/check-doc-versions.sh'
               - 'hack/test-check-doc-versions.sh'
               - 'hack/testdata/check-doc-versions/**'
@@ -694,6 +699,10 @@ jobs:
         run: make check-links
       - name: check old chart settings
         run: make check-old-chart-settings
+      - name: check that no internal connection is plain HTTP
+        run: make check-internal-tls
+      - name: test the plain connection check
+        run: make test-check-internal-tls
       - name: check documentation versions
         run: make check-doc-versions
       - name: test documentation version checker
@@ -1376,6 +1385,8 @@ jobs:
           done
       - name: packaged chart sizes stay under the embed limit
         run: hack/check-chart-size.sh
+      - name: no chart names a plain HTTP address
+        run: hack/check-internal-tls.sh
       - name: add-on library chart renders
         run: python3 charts/tests/check_addon_lib.py
       - name: install record chart renders
