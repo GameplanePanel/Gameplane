@@ -2424,6 +2424,8 @@ export interface paths {
                             availableActions?: string[];
                             /** @description The complete settings representation is available for this caller. */
                             fullSettings?: boolean;
+                            /** @description Pod history and replay may include setup and init containers. Requires logs.history and full baseline read on this UID. */
+                            canViewSetupLogs?: boolean;
                             /** @description The current server image override can be set or cleared in full Settings. */
                             canOverrideImage?: boolean;
                             power?: ("start" | "stop" | "restart" | "wake")[];

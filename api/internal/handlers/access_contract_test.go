@@ -113,6 +113,13 @@ func TestServerAccessOpenAPI(t *testing.T) {
 			}
 		}
 	})
+	t.Run("pod replay scope", func(t *testing.T) {
+		response := contractAt(t, paths, "/servers/{name}/access", "get", "responses", "200", "content", "application/json")
+		field := contractAt(t, response, "schema", "properties", "canViewSetupLogs")
+		if field["type"] != "boolean" {
+			t.Fatal("missing setup log visibility on server access")
+		}
+	})
 	t.Run("target parameters", func(t *testing.T) {
 		parameter := regexp.MustCompile(`\{([^{}]+)\}`)
 		for route := range paths {

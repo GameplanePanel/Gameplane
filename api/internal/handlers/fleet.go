@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -752,6 +753,7 @@ type serverAccessView struct {
 	Permissions      []string        `json:"permissions"`
 	AvailableActions []string        `json:"availableActions"`
 	FullSettings     bool            `json:"fullSettings"`
+	CanViewSetupLogs bool            `json:"canViewSetupLogs"`
 	CanOverrideImage bool            `json:"canOverrideImage"`
 	Capture          captureControls `json:"capture"`
 }
@@ -768,6 +770,8 @@ func projectServerAccess(req *http.Request, k *kube.Client, live *auth.User, b s
 		FullSettings:      b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"),
 		Capture:           workloadCaptureControls(req.Context(), k, live, b),
 	}
+	// A Block can withdraw setup output without removing game history.
+	access.CanViewSetupLogs = b.Snapshot.FullBaselineRead() && slices.Contains(access.AvailableActions, "logs.history")
 	access.CanOverrideImage = access.FullSettings && isPanelSession(req.Context()) && live.Can("*", true, t.Cluster, t.Namespace) && contentSelectionSafe(b, sa.PackAlias|sa.IDAlias)
 	if _, mcp := auth.MCPTokenFromContext(req.Context()); mcp {
 		access.FullSettings, access.CanWrite, access.CanDelete = false, false, false

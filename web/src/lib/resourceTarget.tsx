@@ -15,6 +15,7 @@ export interface ServerAccess {
   capture?: { read: boolean; enabled?: boolean; enable: boolean; disable: boolean; start: boolean; editRetention?: boolean };
   availableActions?: string[];
   fullSettings?: boolean;
+  canViewSetupLogs?: boolean;
   canOverrideImage?: boolean;
   canViewMembers?: boolean;
   canWrite: boolean;

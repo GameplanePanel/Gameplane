@@ -2144,6 +2144,7 @@ paths:
                     type: "array"
                     items: { type: "string" }
                   fullSettings: { type: "boolean", description: "The complete settings representation is available for this caller." }
+                  canViewSetupLogs: { type: "boolean", description: "Pod history and replay may include setup and init containers. Requires logs.history and full baseline read on this UID." }
                   canOverrideImage: { type: "boolean", description: "The current server image override can be set or cleared in full Settings." }
                   power: { type: "array", items: { type: "string", enum: ["start", "stop", "restart", "wake"] } }
                   capture:
