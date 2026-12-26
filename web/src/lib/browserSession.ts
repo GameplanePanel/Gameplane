@@ -27,15 +27,52 @@ export function csrfHeaders(): Record<string, string> {
   return { "X-Gameplane-CSRF": boundToken ?? readToken() };
 }
 
+// A successful in-tab login can rebind the document while an earlier request
+// is still in flight. Compare the original binding as well as the cookie.
+export function watchSession() {
+  const original = boundToken;
+  return () => original !== boundToken || sessionChanged();
+}
+
+const responseChanged = new WeakMap<Response, () => boolean>();
+
+// fetch resolves at the headers. Recheck at the end of the body as well,
+// including error bodies and slow archive, profile and credential downloads.
+export async function sessionBody<T>(response: Response, body: Promise<T>): Promise<T> {
+  const changed = responseChanged.get(response);
+  const value = await body;
+  if (changed?.()) throw new DOMException("Session changed", "AbortError");
+  return value;
+}
+
+export function createSessionDownload() {
+  const changed = watchSession();
+  return (url: string) => {
+    if (changed()) return false;
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "";
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+    }
+    return true;
+  };
+}
+
 // Keep both ordinary queries and raw responses in the original session.
 // The server independently checks the header against the authenticated cookie.
 export async function sessionFetch(path: string, init?: RequestInit) {
   if (sessionChanged()) throw new DOMException("Session changed", "AbortError");
-  const original = boundToken;
+  const changed = watchSession();
   const response = await fetch(path, init);
-  if (boundToken !== original || sessionChanged()) {
+  if (changed()) {
     void response.body?.cancel().catch(() => {});
     throw new DOMException("Session changed", "AbortError");
   }
+  responseChanged.set(response, changed);
   return response;
 }

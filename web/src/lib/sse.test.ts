@@ -91,19 +91,23 @@ describe("openEventStream with EventSource", () => {
     FakeEventSource.instances = [];
   });
 
-  it("stops accepting frames if EventSource reconnects under another session", () => {
+  it.each([false, true])("ignores frames and errors after a session change (rebound=%s)", rebound => {
     vi.stubGlobal("EventSource", FakeEventSource);
     document.cookie = "gameplane_csrf=original; Path=/";
     bindBrowserSession();
     const onEvent = vi.fn();
-    const dispose = openEventStream({ onEvent });
+    const onError = vi.fn();
+    const dispose = openEventStream({ onEvent, onError });
     try {
       const source = FakeEventSource.instances[0];
       const frame = { data: JSON.stringify({ kind: "servers", eventType: "ADDED", object: {} }) };
       source.onmessage?.(frame);
       expect(onEvent).toHaveBeenCalledTimes(1);
       document.cookie = "gameplane_csrf=next; Path=/";
+      if (rebound) bindBrowserSession();
       source.onmessage?.(frame);
+      source.onerror?.();
+      expect(onError).not.toHaveBeenCalled();
       expect(onEvent).toHaveBeenCalledTimes(1);
       expect(source.closed).toBe(true);
     } finally {
@@ -283,6 +287,13 @@ describe("openEventStream with EventSource", () => {
     expect(onReconnect).toHaveBeenCalledTimes(1);
     const es2 = FakeEventSource.instances[1];
     expect(es2.closed).toBe(false);
+    const frame = { data: JSON.stringify({ kind: "servers", eventType: "ADDED", object: {} }) };
+    es1.onmessage?.(frame);
+    es1.onerror?.();
+    expect(events).toEqual([]);
+    expect(es2.closed).toBe(false);
+    es2.onmessage?.(frame);
+    expect(events).toHaveLength(1);
 
     dispose();
     vi.unstubAllGlobals();
