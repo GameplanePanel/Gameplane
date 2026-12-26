@@ -187,7 +187,7 @@ After the stack merges: T113 to T116.
 - [x] T094 [P] [US3] `web/src/routes/*.test.tsx` for the section: absent, installed, behind, unreadable, copy command, non-admin sees nothing. Demo data in `web/src/demo/`.
 - [x] T095 [US4] The "behind" state shows the add-on's upgrade command (FR-026).
 - [x] T096 Browser smoke test of the section on a kind cluster with one add-on installed and one behind (Chrome, at `sonnet`), screenshots to the project file `notes/058/smoke/`. *(The real API on a kind cluster with the MCP server add-on at the panel's version and the SFTP add-on one patch behind; Playwright instead of Chrome.)*
-- [ ] T097 Open PR 7 on the stack, labels `type: feature`, `area: web`.
+- [x] T097 Open PR 7 on the stack, labels `type: feature`, `area: web`.
 
 ## Phase 9: Docs, guides and the other repositories (PR 8)
 
