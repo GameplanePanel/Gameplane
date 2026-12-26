@@ -38,7 +38,8 @@ type bridgeTarget struct {
 // current returns the add-on's address and token, or no receiver. The record
 // is a ConfigMap, not a setting of this process, so its address counts only
 // when it is the bridge's own Service in this namespace: nothing else may get
-// events, or the token, over plain http. The bridge refuses every event
+// events or the token. An add-on from before the move to mTLS names a plain
+// address and gets nothing either: its events wait until it is upgraded. The bridge refuses every event
 // without a token, so an add-on whose token is not there yet does not count
 // either.
 func (b *bridgeTarget) current() audit.WebhookTarget {
