@@ -1,0 +1,105 @@
+{{- /*
+The hand-over step for Argo CD (spec 058, contracts/handover.md). Argo CD
+renders offline and never as an upgrade, so handover-hook.yaml renders nothing
+there, and pruning would delete an add-on's data as soon as its feature leaves
+this chart. This Job runs before each sync instead. It finds the objects by
+name, leaves out what the add-on already owns, and tells Argo CD to keep the
+rest and that they no longer belong to this Application. An absent object is
+not an error. It only annotates; it never deletes.
+*/ -}}
+{{- if (.Values.argoCD | default dict).enabled }}
+{{- $name := printf "%s-handover" .Release.Name }}
+{{- $clusterName := printf "%s-%s-handover" .Release.Name .Release.Namespace }}
+{{- $hook := dict "argocd.argoproj.io/hook" "PreSync" "argocd.argoproj.io/hook-delete-policy" "BeforeHookCreation,HookSucceeded" }}
+{{- $setup := merge (dict "argocd.argoproj.io/sync-wave" "-10") $hook }}
+{{- $list := .Files.Get "files/handover.list" | replace "$controlPlaneNamespace" (include "gameplane.operatorClusterCredentialsNamespace" .) | replace "$diagnosticsNamespace" "gameplane-diagnostics" }}
+{{- $resources := dict "PersistentVolumeClaim" "persistentvolumeclaims" "Secret" "secrets" "ConfigMap" "configmaps" "Service" "services" "Namespace" "namespaces" }}
+{{- $names := dict }}
+{{- $containers := list }}
+{{- range $line := splitList "\n" $list }}
+{{- $line = trim $line }}
+{{- if and $line (not (hasPrefix "#" $line)) }}
+{{- $fields := regexSplit "\\s+" $line -1 }}
+{{- $resource := get $resources (index $fields 0) | required (printf "files/handover.list: %q cannot be handed over" $line) }}
+{{- $object := index $fields 1 }}
+{{- $_ := set $names $resource (append (get $names $resource | default list) $object) }}
+{{- $containers = append $containers (dict
+      "name" (printf "handover-%d" (len $containers))
+      "image" $.Values.crds.autoApply.image
+      "imagePullPolicy" ($.Values.crds.autoApply.pullPolicy | default "IfNotPresent")
+      "command" (list "kubectl")
+      "args" (list "annotate" "--overwrite" (printf "--namespace=%s" $.Release.Namespace) $resource
+        (printf "--field-selector=metadata.name=%s" $object)
+        (printf "--selector=app.kubernetes.io/instance notin (%s)" (index $fields 2))
+        "argocd.argoproj.io/sync-options=Prune=false"
+        "argocd.argoproj.io/tracking-id-")
+      "resources" (dict "requests" (dict "cpu" "10m" "memory" "32Mi"))
+      "securityContext" (dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")))) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations: {{- toYaml $setup | nindent 4 }}
+{{- range $kind := list "Role" "ClusterRole" }}
+{{- $namespaced := eq $kind "Role" }}
+{{- $roleName := ternary $name $clusterName $namespaced }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}
+metadata:
+  name: {{ $roleName }}
+  {{- if $namespaced }}
+  namespace: {{ $.Release.Namespace }}
+  {{- end }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+  annotations: {{- toYaml $setup | nindent 4 }}
+{{- $rules := list }}
+{{- range $resource, $objects := $names }}
+{{- if eq $namespaced (ne $resource "namespaces") }}
+{{- $rules = append $rules (dict "apiGroups" (list "") "resources" (list $resource) "resourceNames" $objects "verbs" (list "get" "list" "patch")) }}
+{{- end }}
+{{- end }}
+rules: {{- toYaml $rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}Binding
+metadata:
+  name: {{ $roleName }}
+  {{- if $namespaced }}
+  namespace: {{ $.Release.Namespace }}
+  {{- end }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+  annotations: {{- toYaml $setup | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: {{ $kind }}, name: {{ $roleName }} }
+subjects:
+  - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ $.Release.Namespace }} }
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations: {{- toYaml (merge (dict "argocd.argoproj.io/sync-wave" "-8") $hook) | nindent 4 }}
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gameplane-handover
+        {{- include "gameplane.labels" . | nindent 8 }}
+    spec:
+      {{- include "gameplane.placement" .Values.crds.autoApply | nindent 6 }}
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers: {{- toYaml $containers | nindent 8 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
