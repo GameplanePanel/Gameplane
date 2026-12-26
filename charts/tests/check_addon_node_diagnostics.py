@@ -22,6 +22,8 @@ def main():
             "version": "0.6.4", "schema": "1", "namespace": "captures", "storageClass": "fast"}
         namespace = one(objects, "Namespace", "captures")["metadata"]
         assert namespace["labels"]["pod-security.kubernetes.io/enforce-version"] == "v1.35"
+        # The Argo CD hand-over skips what the add-on owns, which it reads from this label.
+        assert namespace["labels"]["app.kubernetes.io/instance"] == NAME
         # Uninstalling removes the privileged namespace with everything in it.
         assert "helm.sh/resource-policy" not in namespace.get("annotations", {})
         assert {obj["metadata"].get("namespace") for obj in objects if obj["kind"] in ("Role", "RoleBinding", "ResourceQuota")} == {"captures"}
