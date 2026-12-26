@@ -219,3 +219,98 @@ func TestInventoryReadsSignedProofOncePerPage(t *testing.T) {
 		}
 	}
 }
+
+func TestNamespaceDiscoverySkipsUnassignedTemplates(t *testing.T) {
+	ns := scope.DefaultNamespace
+	withAllowedNamespaces(t, []string{ns})
+	store, reg := newTestStore(t), bindingTestRegistry()
+	k, _ := reg.Get("remote")
+	rt := &access.Runtime{Store: store, Registry: reg}
+	caller := &auth.User{ID: seedUser(t, store, "discovery-member", assignedServersOnly, "")}
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_memberships
+		(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+		VALUES(?,'remote',?,'arena','remote-generation',?,'arena-uid','[{"action":"server.view"}]')`,
+		caller.ID, ns, "uid-"+ns); err != nil {
+		t.Fatal(err)
+	}
+
+	arena := fleetObject("GameServer", ns, "arena", "arena-uid")
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(t.Context(), arena, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+	typed := k.Typed.(*kubefake.Clientset)
+	dyn.PrependReactor("list", "gameservers", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		opts := action.(interface{ GetListOptions() metav1.ListOptions }).GetListOptions()
+		page := &unstructured.UnstructuredList{}
+		switch opts.Continue {
+		case "":
+			// Both live and pinned templates are private on the first page.
+			for i := range 200 {
+				name := fmt.Sprintf("hidden-%d", i)
+				row := fleetObject("GameServer", ns, name, name+"-uid")
+				row.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": "private"}}
+				if i%2 != 0 {
+					row.SetAnnotations(map[string]string{kube.EffectiveTemplateRevisionAnnotation: strings.Repeat("a", 64)})
+				}
+				page.Items = append(page.Items, *row)
+			}
+			page.SetContinue("second")
+		case "second":
+			page.Items = []unstructured.Unstructured{*arena}
+		default:
+			return true, nil, fmt.Errorf("unexpected gameserver continuation %q", opts.Continue)
+		}
+		return true, page, nil
+	})
+	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		listNamespacesHandler(reg)(w, r.WithContext(access.WithRuntime(r.Context(), rt)))
+	})
+	check := func(assigned bool) {
+		t.Helper()
+		dyn.ClearActions()
+		typed.ClearActions()
+		rr := doNamespaces(t, router, caller, "cluster=remote")
+		if rr.Code != http.StatusOK {
+			t.Fatalf("assigned=%v: namespace discovery status %d", assigned, rr.Code)
+		}
+		got := decodeNamespaces(t, rr)
+		wantGets := 0
+		if assigned {
+			wantGets = 2
+			if len(got) != 1 || got[0] != ns {
+				t.Fatalf("assigned namespace list = %#v, want only %q", got, ns)
+			}
+		} else if got == nil || len(got) != 0 {
+			t.Fatalf("namespace list after revocation = %#v, want []", got)
+		}
+
+		lists, gets := 0, 0
+		for _, action := range append(dyn.Actions(), typed.Actions()...) {
+			resource := action.GetResource().Resource
+			if action.GetVerb() == "list" && resource == "gameservers" {
+				lists++
+			}
+			if action.GetVerb() != "get" {
+				continue
+			}
+			switch resource {
+			case "gametemplates", "configmaps":
+				t.Errorf("assigned=%v: unexpected %s GET", assigned, resource)
+			case "gameservers":
+				gets++
+				if name := action.(clienttesting.GetAction).GetName(); name != "arena" || action.GetNamespace() != ns {
+					t.Errorf("assigned=%v: unexpected GameServer GET %s/%s", assigned, action.GetNamespace(), name)
+				}
+			}
+		}
+		if lists != 2 || gets != wantGets {
+			t.Fatalf("assigned=%v: got %d GameServer lists and %d gets, want 2 lists and %d gets", assigned, lists, gets, wantGets)
+		}
+	}
+	check(true)
+	if _, err := store.DB.ExecContext(t.Context(), "DELETE FROM server_access_memberships WHERE user_id=?", caller.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}

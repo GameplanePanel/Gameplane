@@ -190,14 +190,19 @@ func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.Wo
 	return s
 }
 
+func listedTarget(id scope.WorkloadIdentity, obj *unstructured.Unstructured) Target {
+	target := Target{Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: string(obj.GetUID())}
+	owner, err := strconv.ParseInt(obj.GetAnnotations()["gameplane.local/owner-id"], 10, 64)
+	if err == nil && owner > 0 {
+		target.OwnerID = owner
+	}
+	return target
+}
+
 // The second result reports whether all referenced origin and history
 // evidence was available. A verified server can still have baseline access.
 func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj, tmpl *unstructured.Unstructured, proofs *kube.AccessTemplatePage) (Server, bool) {
-	s := Server{Target: Target{Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: string(obj.GetUID())}, Object: obj}
-	owner, err := strconv.ParseInt(obj.GetAnnotations()["gameplane.local/owner-id"], 10, 64)
-	if err == nil && owner > 0 {
-		s.Target.OwnerID = owner
-	}
+	s := Server{Target: listedTarget(id, obj), Object: obj}
 	if tmpl == nil {
 		return s, true
 	}
@@ -366,7 +371,7 @@ func (rt Runtime) findVisibleServer(ctx context.Context, actor int64, cluster, n
 		return Target{}
 	}
 	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(namespace)
-	opts := metav1.ListOptions{Limit: 200}
+	opts := metav1.ListOptions{Limit: policyBatchSize}
 	visited := make(map[string]bool)
 	for {
 		list, err := servers.List(ctx, opts)
@@ -378,9 +383,16 @@ func (rt Runtime) findVisibleServer(ctx context.Context, actor int64, cluster, n
 		if err != nil || again != id || !ok || current != k {
 			return Target{}
 		}
+		candidates, err := rt.discoveryCandidates(ctx, actor, id, list.Items)
+		if err != nil {
+			return Target{}
+		}
 		for i := range list.Items {
 			obj := &list.Items[i]
-			if obj.GetName() == "" || obj.GetUID() == "" || obj.GetNamespace() != namespace || obj.GetDeletionTimestamp() != nil {
+			if !discoveryServer(obj, namespace) {
+				continue
+			}
+			if candidates != nil && !candidates[string(obj.GetUID())] {
 				continue
 			}
 			listed := rt.resolveObject(ctx, k, id, obj)
