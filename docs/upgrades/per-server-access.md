@@ -132,7 +132,7 @@ dump and checkpoint after activation.
 
    A dry run can inspect an empty audit table. Activation on either database requires a positive event ID and its 64-character SHA-256 hash. For an installation created before audit chaining, check the newest event and the `audit.head` entry in `config`. If only older unhashed events remain, or the log is new or fully pruned, first verify the existing audit chain on the trusted installation. Before fencing, sign in through the chain-aware panel with a local account or perform another audited action. Confirm that the latest event matches `lastID` and `hash` in `audit.head`. If evidence disagrees, investigate before proceeding. Never edit audit rows to supply missing evidence.
 
-5. An early inventory is optional and advisory. The `gameplane-api` service account shipped in v0.6.2 and v0.6.4 lacks named `get` on Namespaces. The new CLI needs it on `kube-system` for the local cluster identity and on each managed game namespace for its UID. Missing reads can produce `unknown: true` with no listed servers even on a healthy cluster. Check the live permissions and treat those scopes as unverified. The maintenance chart supplies the local reads before the authoritative inventory. Keep reports private.
+5. An early inventory is optional and advisory. The `gameplane-api` service account shipped in v0.6.2 to v0.6.5 lacks named `get` on Namespaces. The new CLI needs it on `kube-system` for the local cluster identity and on each managed game namespace for its UID. Missing reads can produce `unknown: true` with no listed servers even on a healthy cluster. Check the live permissions and treat those scopes as unverified. The maintenance chart supplies the local reads before the authoritative inventory. Keep reports private.
 
 ```sh
 umask 077
@@ -141,7 +141,7 @@ umask 077
 
 **Verify recovery after session expiry before taking the cutover backup.** The backup must contain an enabled local login provider, a working password for a built-in primary administrator, and that account's `local/*` primary binding. For an OIDC-only installation, use the **currently deployed release** to prepare a local recovery account before the fence. Its `bootstrap-admin` command supports `--enable-local-login`, `--username` and `--password-stdin`. Record the credential in the operator's protected recovery store. On an existing pre-reset database, the upgraded bootstrap command is fenced until activation. [Local administrator recovery](../security.md#lockout-guard-and-break-glass)
 
-For a Helm installation, this example runs the **deployed** command on the trusted installation. Set `ns` to the release namespace and choose an unused recovery name. Back up the sign-in settings first. In v0.6.2 and v0.6.4, enabling local login commits separately from creating the administrator. If creation fails, inspect the provider state before retrying.
+For a Helm installation, this example runs the **deployed** command on the trusted installation. Set `ns` to the release namespace and choose an unused recovery name. Back up the sign-in settings first. In v0.6.2 to v0.6.5, enabling local login commits separately from creating the administrator. If creation fails, inspect the provider state before retrying.
 
 ```sh
 kubectl -n "${ns:?set the release namespace}" exec -i deploy/gameplane-api -- \
