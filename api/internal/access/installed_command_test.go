@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -140,10 +141,10 @@ func TestInstalledCommandRechecksModuleController(t *testing.T) {
 	tmpl.SetName("cs2")
 	tmpl.SetUID("t")
 	tmpl.SetOwnerReferences([]metav1.OwnerReference{owner})
-	if installedModuleUID(tmpl) != "m" || !srv.SameCommand(tmpl, "pause") {
+	if kube.InstalledModuleUID(tmpl) != "m" || !srv.SameCommand(tmpl, "pause") {
 		t.Fatal("matching installed Module command was rejected")
 	}
-	if installedModuleUID(nil) != "" || srv.SameCommand(nil, "pause") {
+	if kube.InstalledModuleUID(nil) != "" || srv.SameCommand(nil, "pause") {
 		t.Fatal("missing template retained installation authority")
 	}
 	editedOwner := func(edit func(*metav1.OwnerReference)) func(*unstructured.Unstructured) {
@@ -176,7 +177,7 @@ func TestInstalledCommandRechecksModuleController(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			current := tmpl.DeepCopy()
 			tc.edit(current)
-			if got := installedModuleUID(current); got != tc.module {
+			if got := kube.InstalledModuleUID(current); got != tc.module {
 				t.Errorf("installed Module UID %q, want %q", got, tc.module)
 			}
 			if srv.SameCommand(current, "pause") {

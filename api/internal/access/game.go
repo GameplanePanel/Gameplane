@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -18,7 +19,7 @@ func (s Server) consoleMode() string {
 func (s Server) SameCommand(tmpl *unstructured.Unstructured, id string) bool {
 	if tmpl == nil || tmpl.GetDeletionTimestamp() != nil ||
 		s.templateUID != "" && string(tmpl.GetUID()) != s.templateUID ||
-		s.moduleUID != "" && installedModuleUID(tmpl) != s.moduleUID {
+		s.moduleUID != "" && kube.InstalledModuleUID(tmpl) != s.moduleUID {
 		return false
 	}
 	spec, ok, err := unstructured.NestedMap(tmpl.Object, "spec")
@@ -157,9 +158,19 @@ func (s *Server) installedCommands() bool {
 		s.Candidate.Identity != "" && s.Candidate.Identity == s.Target.Template
 }
 
+func (s Snapshot) individualQuickAction(sel sa.Selector) bool {
+	_, found := s.approved[sa.QuickActionID(sel.ActionID)]
+	return found && !sa.ReviewedCommand(sel)
+}
+
 func (s Snapshot) reviewedCommand(sel sa.Selector) bool {
 	if sa.ReviewedCommand(sel) {
 		return true
+	}
+	if s.individualQuickAction(sel) {
+		// An optional quick action must not install a Players-tab fallback
+		// for everyone with the corresponding moderation permission.
+		return len(s.sources(Request{Action: "actions.run", Selector: sel, Operation: Projection("actions.run")})) != 0
 	}
 	for _, p := range s.approved {
 		if p.grant.Action != "actions.run" {

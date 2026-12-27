@@ -100,7 +100,7 @@ func TestVintageStoryStatsRechecksApprovalAndCountBeforeDisclosure(t *testing.T)
 	}
 	const query = `{"id":"server-stats","definition":"client-supplied"}`
 	call(query, 403, 0)
-	approveGameCommands(ctx, t, rt, c)
+	publishGameCommands(ctx, t, rt, c, access.PublicationChange{Operation: "approve"})
 	call(`{"id":"server-stats","params":{"player":"Alex"}}`, 400, 0)
 	call(query, 200, 1)
 	call(query, 502, 2)
@@ -124,13 +124,13 @@ func TestVintageStoryStatsRechecksApprovalAndCountBeforeDisclosure(t *testing.T)
 	call(query, 403, 4)
 }
 
-func approveGameCommands(ctx context.Context, t *testing.T, rt *access.Runtime, c sa.Candidate) {
+func publishGameCommands(ctx context.Context, t *testing.T, rt *access.Runtime, c sa.Candidate, change access.PublicationChange) {
 	t.Helper()
 	before, err := access.ReadPublication(ctx, rt.Store.DB, c.Identity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := before.Propose(c, access.PublicationChange{Operation: "approve"}, 1)
+	after, err := before.Propose(c, change, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,6 +54,7 @@ func TestInstalledGameActions(t *testing.T) {
 	for _, key := range []string{"palworld/announce-restart", "rust/announce-restart", "v-rising/announce-restart", "v-rising/cancel-shutdown"} {
 		checks[key] = "power.restart"
 	}
+	requiredChoices := map[string]bool{"cs2/pause-match": true, "cs2/restart-round": true, "ark-survival-evolved/save-world": true}
 	games, checked := 0, 0
 	sawNonConsole := false
 	for _, path := range paths {
@@ -64,6 +65,15 @@ func TestInstalledGameActions(t *testing.T) {
 			continue
 		}
 		games++
+		assignable := map[string]bool{}
+		for _, d := range srv.Candidate.AllPermissions() {
+			if d.Action == "actions.run" {
+				if d.Definition == "" || srv.Target.Definitions[d.ID] != d.Definition || d.Meaning["classified"] != true {
+					t.Errorf("%s: incomplete action proposal %q", game, d.ID)
+				}
+				assignable[d.Selector.ActionID] = true
+			}
+		}
 		admin := Snapshot{Target: srv.Target, enabled: true, PrimaryAdmin: true, UserID: 1}
 		console := Snapshot{Target: srv.Target, enabled: true, UserID: 2,
 			allows: []assignment{{grants: []sa.Grant{{Action: "server.view"}, {Action: "logs.live"}, {Action: "console.send"}}}},
@@ -77,6 +87,9 @@ func TestInstalledGameActions(t *testing.T) {
 		for _, id := range ids {
 			key := game + "/" + id
 			checked++
+			if requiredChoices[key] && assignable[id] {
+				delete(requiredChoices, key)
+			}
 			req := srv.Request("actions.run", sa.Selector{ActionID: id}, Projection("actions.run"))
 			// Farming Simulator declares consoleMode none. Its installed save
 			// remains classified for administrators without a console shortcut.
@@ -86,6 +99,9 @@ func TestInstalledGameActions(t *testing.T) {
 			}
 			effects := "server.view actions.run " + checks[key]
 			if extra, ok := native[key]; ok {
+				if assignable[id] {
+					t.Errorf("%s: unverified native command offered for delegation", key)
+				}
 				asBroad(key, req, false, false, "")
 				effects += " " + extra
 				delete(native, key)
@@ -94,6 +110,9 @@ func TestInstalledGameActions(t *testing.T) {
 			asAdmin(key, req, true, shortcut, effects)
 			asConsole(key, req, shortcut, shortcut, effects+" console.send logs.live")
 		}
+	}
+	if len(requiredChoices) > 0 {
+		t.Errorf("missing individual controls: %v", requiredChoices)
 	}
 	if len(paths) < 35 || games < 26 || checked < 124 || !sawNonConsole || len(native) != 0 || len(checks) != 0 {
 		t.Fatalf("found %d modules, checked %d games and %d actions, saw non-console save %v, missing native %v and required %v", len(paths), games, checked, sawNonConsole, native, checks)

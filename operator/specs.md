@@ -300,6 +300,15 @@ the [cold-wake qualification drill](../docs/wake-qualification.md).
 - Complete template Name/spec content is SHA256-addressed in immutable owned
   ConfigMaps (900 KiB maximum). The effective annotation is authoritative; status
   is reconstructible. A missing/foreign/mutable/corrupt pin fails closed.
+- The operator tracks each declared permission and each delegable quick action
+  in the effective revision. A template controlled solely by a named Module
+  with a UID can supply `quick:<action-id>` permissions even without
+  `spec.serverAccess`. A manual copy gets no generated permissions. A primary
+  administrator must publish each quick action before it can be delegated.
+  When a definition changes or disappears, the operator records its departure
+  in an immutable server-owned ConfigMap and publishes the history reference
+  with the revision. Rolling back cannot revive that earlier approval.
+  Unchanged actions keep their existing history.
 - All GameServer config, version/image, init, storage, agent, networking and
   workload calculations use the effective snapshot. Restic backup resolves the
   pin after shared ownership, restore resolves its owned target pin, and default

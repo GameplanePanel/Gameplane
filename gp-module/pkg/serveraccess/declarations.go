@@ -38,6 +38,7 @@ type DeclaredRole struct {
 type Candidate struct {
 	Identity                string                 `json:"identity"`
 	Permissions             []PermissionDefinition `json:"permissions"`
+	QuickActions            []PermissionDefinition `json:"quickActions,omitempty"`
 	BaseRoleAdditions       []BaseContribution     `json:"baseRoleAdditions"`
 	BaseRoleRecommendations []BaseContribution     `json:"baseRoleRecommendations"`
 	Roles                   []DeclaredRole         `json:"roles"`
@@ -105,6 +106,13 @@ func TemplateCandidate(identity string, spec map[string]any, image, dataRoot str
 		return c, fmt.Errorf("decode declarations: %w", err)
 	}
 	c.Identity = identity
+	// The installed-action proposals come exclusively from the verified
+	// installation. A serverAccess declaration cannot supply them.
+	c.QuickActions = nil
+	return describePermissions(c, spec, image, dataRoot)
+}
+
+func describePermissions(c Candidate, spec map[string]any, image, dataRoot string) (Candidate, error) {
 	controls, validControls := ModConfigurationAliases(spec)
 	for i := range c.Permissions {
 		p := &c.Permissions[i]

@@ -6,10 +6,11 @@ import (
 )
 
 var (
-	moduleVerb     = regexp.MustCompile(`^[/#!]?[A-Za-z][A-Za-z0-9_-]*([.:][A-Za-z][A-Za-z0-9_-]*)?$`)
-	moduleName     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	moduleLiteral  = regexp.MustCompile(`^[-A-Za-z0-9_.:/]+$`)
-	moduleArgument = regexp.MustCompile(`^\{\{\.Params\.([A-Za-z_][A-Za-z0-9_]*)\}\}(\.0)?$`)
+	moduleVerb      = regexp.MustCompile(`^[/#!]?[A-Za-z][A-Za-z0-9_-]*([.:][A-Za-z][A-Za-z0-9_-]*)?$`)
+	moduleName      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	moduleLiteral   = regexp.MustCompile(`^[-A-Za-z0-9_.:/]+$`)
+	moduleArgument  = regexp.MustCompile(`^` + moduleParameter.String() + `(\.0)?$`)
+	moduleParameter = regexp.MustCompile(`\{\{\.Params\.([A-Za-z_][A-Za-z0-9_]*)\}\}`)
 )
 
 // moduleCommand recognizes a limited syntax for installed game actions. A

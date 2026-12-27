@@ -287,6 +287,11 @@ The API checks the credential, placement, UID, `server.view`, effective
 command definition, parameters and transport. Explicit Blocks on the
 action or its effects still apply. See [module actions](../docs/module-authoring.md#actions).
 
+The API and agent both reject undeclared argument names with HTTP 400.
+For delegated moderation the panel resolves a verified target before
+validating the final game arguments. A missing, malformed or negative
+RCON acknowledgement returns HTTP 502 without exposing game output.
+
 - **Console shortcuts** require `console.send` and `logs.live` on an
   interactive console. They cover all valid actions from a verified
   installed Module without a separate `actions.run` grant or a roster
@@ -300,6 +305,21 @@ action or its effects still apply. See [module actions](../docs/module-authoring
   selector and its dependencies. Manual templates still require review.
   The preview reports the resolved transport, classification and unconditional
   prerequisites. Delegated Kick and Ban also check a fresh roster at dispatch.
+
+On verified Module installations, `candidate.quickActions` lists eligible
+additional permissions separately from the template declarations. Each
+`quick:<action-id>` is a local permission ID for `actions.run` bound to the
+exact `selector.actionId` and effective definition. It introduces no new
+permission key or CRD field. An explicit permission for the same action
+supersedes the suggestion. Manual templates need explicit declarations.
+
+Only actions that pass delegation checks for commands and parameters qualify.
+Console-only commands, native lists and moderation without a verified target
+stay out of the suggestions. Approving a declaration set neither publishes
+nor grants these permissions. A primary panel admin uses `publish-permission`
+with the individual ID. The published permission can then be assigned to a
+custom role or server member. Changed semantics require `reapprove`. A
+rollback alone cannot reactivate a suspended grant.
 
 The API sends a definition digest to the agent's `/scoped/actions/run`
 for RCON. Stdin uses pod attach on the selected cluster. After receiving

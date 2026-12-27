@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -27,9 +28,11 @@ type shortcutRoute struct {
 	post func(payload string, status int, raw string)
 }
 
-func newShortcutRoute(t *testing.T, spec map[string]any, stdin stdinWriter) shortcutRoute {
+const consoleShortcutGrants = `[{"action":"server.view"},{"action":"console.send"},{"action":"logs.live"}]`
+
+func newShortcutRoute(t *testing.T, spec map[string]any, stdin stdinWriter, grants string) shortcutRoute {
 	t.Helper()
-	ctx, store, k, reg := newGameRouteFixture(t, spec, `[{"action":"server.view"},{"action":"console.send"},{"action":"logs.live"}]`)
+	ctx, store, k, reg := newGameRouteFixture(t, spec, grants)
 	templates := k.Dynamic.Resource(kube.GVRs["templates"])
 	tmpl, err := templates.Get(ctx, "tmplx", metav1.GetOptions{})
 	if err != nil {
@@ -69,7 +72,6 @@ func newShortcutRoute(t *testing.T, spec map[string]any, stdin stdinWriter) shor
 
 func unturnedShortcut(t *testing.T, stdin *fakeStdinWriter) shortcutRoute {
 	t.Helper()
-	const ns = scope.DefaultNamespace
 	f := newShortcutRoute(t, map[string]any{
 		"game": "unturned", "image": "image", "consoleMode": "pty",
 		"capabilities": map[string]any{"actions": []any{
@@ -86,20 +88,26 @@ func unturnedShortcut(t *testing.T, stdin *fakeStdinWriter) shortcutRoute {
 		"serverAccess": map[string]any{"permissions": []any{
 			map[string]any{"id": "save", "action": "actions.run", "selector": map[string]any{"actionId": "save-world"}},
 		}},
-	}, stdin)
+	}, stdin, consoleShortcutGrants)
+	installShortcutPod(t, f.p.k)
+	return f
+}
+
+func installShortcutPod(t *testing.T, k *kube.Client) {
+	t.Helper()
+	const ns = scope.DefaultNamespace
 	ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
 		Name: "alpha", Namespace: ns, UID: "ss-uid",
 		OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "alpha", UID: "gs-uid", Controller: boolPtr(true),
 		}},
 	}}
-	if _, err := f.p.k.Typed.AppsV1().StatefulSets(ns).Create(t.Context(), ss, metav1.CreateOptions{}); err != nil {
+	if _, err := k.Typed.AppsV1().StatefulSets(ns).Create(t.Context(), ss, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.p.k.Typed.CoreV1().Pods(ns).Create(t.Context(), newPod("alpha-0", nil, false), metav1.CreateOptions{}); err != nil {
+	if _, err := k.Typed.CoreV1().Pods(ns).Create(t.Context(), newPod("alpha-0", nil, false), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	return f
 }
 
 func TestConsoleShortcutPTY(t *testing.T) {
@@ -161,6 +169,17 @@ func TestConsoleShortcutPTY(t *testing.T) {
 	check(`{"id":"list-players","consoleShortcut":true}`, 403, "")
 }
 
+func assignOnlyGameCommand(ctx context.Context, t *testing.T, rt *access.Runtime, ref sa.PermissionReference) {
+	t.Helper()
+	grants, err := json.Marshal([]sa.Grant{{Action: "server.view"}, {Action: "actions.run", TemplatePermission: &ref}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Store.DB.ExecContext(ctx, "UPDATE server_access_memberships SET grants=? WHERE user_id=42", string(grants)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestConsoleShortcutDowngradeToNamedCommand(t *testing.T) {
 	ctx := t.Context()
 	stdin := &fakeStdinWriter{output: "private terminal reply"}
@@ -170,17 +189,9 @@ func TestConsoleShortcutDowngradeToNamedCommand(t *testing.T) {
 		t.Fatalf("resolve Save permission: %+v, %v", server.Candidate, err)
 	}
 	c := server.Candidate
-	approveGameCommands(ctx, t, f.rt, c)
-	grants, err := json.Marshal([]sa.Grant{{Action: "server.view"}, {
-		Action: "actions.run", TemplatePermission: &sa.PermissionReference{Template: c.Identity, ID: "save", Definition: c.Permissions[0].Definition},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	publishGameCommands(ctx, t, f.rt, c, access.PublicationChange{Operation: "approve"})
 	stdin.afterWrite = func() {
-		if _, err := f.rt.Store.DB.ExecContext(ctx, "UPDATE server_access_memberships SET grants=? WHERE user_id=42", string(grants)); err != nil {
-			t.Fatal(err)
-		}
+		assignOnlyGameCommand(ctx, t, f.rt, sa.PermissionReference{Template: c.Identity, ID: "save", Definition: c.Permissions[0].Definition})
 	}
 	const save = `{"id":"save-world","consoleShortcut":true}`
 	f.post(save, 403, "")
@@ -194,11 +205,50 @@ func TestConsoleShortcutDowngradeToNamedCommand(t *testing.T) {
 	}
 }
 
+func TestIndividuallyPublishedQuickActionRequiresAssignment(t *testing.T) {
+	ctx := t.Context()
+	stdin := &fakeStdinWriter{output: "private console output"}
+	f := newShortcutRoute(t, map[string]any{
+		"game": "unturned", "image": "image", "consoleMode": "pty",
+		"capabilities": map[string]any{"actions": []any{
+			map[string]any{"id": "save-world", "transport": "stdin", "command": "Save"},
+			map[string]any{"id": "set-day", "transport": "stdin", "command": "Day"},
+		}},
+	}, stdin, `[{"action":"server.view"}]`)
+	installShortcutPod(t, f.p.k)
+	server, err := f.rt.Resolve(ctx, scope.DefaultCluster, scope.DefaultNamespace, "alpha")
+	c := server.Candidate
+	if err != nil || len(c.Permissions) != 0 || len(c.QuickActions) != 2 {
+		t.Fatalf("expected two generated choices, got %+v, %v", c, err)
+	}
+	const save = `{"id":"save-world","consoleShortcut":true}`
+	const sibling = `{"id":"set-day"}`
+	const id = "quick:save-world"
+	f.post(save, 403, "")
+	publishGameCommands(ctx, t, f.rt, c, access.PublicationChange{Operation: "publish-permission", ID: id})
+	published, err := access.ReadPublication(ctx, f.rt.Store.DB, c.Identity)
+	definition := published.Permissions[id].Definition
+	if err != nil || len(published.Permissions) != 1 || definition == "" {
+		t.Fatalf("expected only %s to be published: %+v, %v", id, published.Permissions, err)
+	}
+	f.post(save, 403, "")
+	assignOnlyGameCommand(ctx, t, f.rt, sa.PermissionReference{Template: c.Identity, ID: id, Definition: definition})
+	f.post(sibling, 403, "")
+	f.post(`{"id":"save-world","params":{"target":"unexpected"}}`, 400, "")
+	if stdin.called {
+		t.Fatal("an unassigned command reached the terminal")
+	}
+	f.post(save, 200, "")
+	if !stdin.called || stdin.capture || len(stdin.lines) != 1 || stdin.lines[0] != "Save" {
+		t.Fatal("expected only the assigned Save command without console capture")
+	}
+}
+
 func TestConsoleShortcutRCON(t *testing.T) {
 	f := newShortcutRoute(t, map[string]any{
 		"game": "vintage-story", "image": "image", "rcon": map[string]any{"protocol": "source"},
 		"capabilities": map[string]any{"actions": []any{map[string]any{"id": "list-players", "command": "list clients"}}},
-	}, panicStdinWriter{t: t})
+	}, panicStdinWriter{t: t}, consoleShortcutGrants)
 	var calls atomic.Int32
 	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body actionRunReq

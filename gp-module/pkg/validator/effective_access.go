@@ -7,6 +7,16 @@ import (
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
+// EffectiveTemplateAccess adds individual review choices only after the
+// caller has verified a controlling Module and the effective template.
+func EffectiveTemplateAccess(identity string, spec map[string]any, image, root string, installed bool) (sa.Candidate, bool) {
+	candidate, reviewable := EffectiveAccess(identity, spec, image, root)
+	if !installed || !reviewable {
+		return candidate, reviewable
+	}
+	return candidate.WithInstalledQuickActions(spec, image, root), true
+}
+
 // EffectiveAccess returns individually verified meanings for dispatch. Only a
 // complete declaration can be proposed for approval. A removed implementation
 // during a rollout must not disable unrelated, previously reviewed controls.

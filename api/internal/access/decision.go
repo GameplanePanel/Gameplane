@@ -245,8 +245,12 @@ func (s Snapshot) sources(r Request) []Source {
 	if s.PrimaryAdmin {
 		out = append(out, Source{Kind: "primary-admin", ID: "admin"})
 	}
+	individual := r.Action == "actions.run" && s.individualQuickAction(r.Selector)
 	for _, a := range s.allows {
 		for _, g := range a.grants {
+			if individual && (g.TemplatePermission == nil || g.TemplatePermission.ID != sa.QuickActionID(r.Selector.ActionID)) {
+				continue
+			}
 			if g.Action == r.Action && s.covers(g, r.Selector) {
 				source := a.source
 				if ref := g.TemplatePermission; ref != nil {
@@ -259,6 +263,11 @@ func (s Snapshot) sources(r Request) []Source {
 		}
 	}
 	key := baselineKey(r)
+	// Publishing a new optional command must not expand a fleet writer's
+	// historical rights. Only a selected grant supplies this named action.
+	if individual {
+		key = ""
+	}
 	for _, f := range s.fleet {
 		if f.key == key && key != "" {
 			out = append(out, f.source)

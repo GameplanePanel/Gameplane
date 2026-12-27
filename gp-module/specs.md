@@ -129,18 +129,29 @@ keep their existing hashes. A newly recognized gameplay verb binds its
 transport and effects to the definition, so a previously unavailable
 command needs fresh approval for delegation. The preview lists its
 classification and unconditional prerequisites. See the [command grammar
-and examples](../docs/module-authoring.md#actions). A primary panel admin
-can use supported actions of an installed Module without publishing those
-permissions. The API checks the selected action and canonical effects
-on every dispatch. The exact `/kick`, `/ban` and `/unban` forms still
-require independent player permissions, views and a current target.
-Metrics and command sequences cannot stand in for moderation.
+and examples](../docs/module-authoring.md#actions).
 
-The Vintage Story `server-stats` mapping accepts
-only the argument-free `stats` command over Source RCON. It also requires
-`players.count`. Only the anonymous count reaches the caller. Review a
-new command's parameters, effects and output before adding a mapping.
-Unrecognized commands stay unavailable even to the panel administrator.
+`EffectiveTemplateAccess` includes `quickActions` only for a verified
+installed Module with a reviewable declaration set. Each eligible action
+without an explicit permission gets its own `quick:<actionId>` choice.
+The colon separates these IDs from module declarations. An individual
+approval binds the action, parameters, runtime and effects. Only a
+separate assignment grants that choice. The operator tracks both
+declared and optional definitions through changes and rollback.
+
+For delegation, the exact `/kick`, `/ban` and `/unban` forms require
+independent player permissions, views and a current target. Metrics
+and command sequences cannot stand in for moderation. Vintage Story's
+`server-stats` mapping accepts only the argument-free `stats` command
+over Source RCON. It also requires `players.count`. Only the anonymous
+count reaches a delegated caller.
+
+A user with full console access on that server may run installed
+shortcuts and see the game's live replies, including native lists and
+moderation without structured roster support. `ConsoleEffects` checks
+known effects for Blocks. It never supplies a delegation mapping.
+Primary panel admins can also use supported actions on installed
+Modules without an interactive console.
 
 Showing existing prerequisites and inferred transports preserves prior
 approvals. Review changes to command IDs, implementations, parameters,

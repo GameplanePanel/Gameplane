@@ -232,10 +232,24 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 	p.predecessors = maps.Clone(p.predecessors)
 	available := map[string]sa.PermissionDefinition{}
 	for _, d := range c.Permissions {
-		if _, duplicate := available[d.ID]; duplicate {
+		if _, duplicate := available[d.ID]; duplicate || strings.Contains(d.ID, ":") {
 			return p, db.ErrAccessChange
 		}
 		available[d.ID] = d
+	}
+	// An extra installed action is never part of a module's approval set,
+	// base additions, recommendations or optional role declarations.
+	if change.Operation == "publish-permission" || change.Operation == "reapprove" {
+		for _, d := range c.QuickActions {
+			if d.ID != change.ID {
+				continue
+			}
+			if _, duplicate := available[d.ID]; duplicate || d.Action != "actions.run" ||
+				d.ID != sa.QuickActionID(d.Selector.ActionID) || d.Meaning["classified"] != true {
+				return p, db.ErrAccessChange
+			}
+			available[d.ID] = d
+		}
 	}
 	publish := func(id string) error {
 		d, ok := available[id]
