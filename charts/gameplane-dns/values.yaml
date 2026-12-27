@@ -20,6 +20,7 @@ image:
   pullPolicy: IfNotPresent
   # Pin images by digest: {dns-hub: "sha256:...", dns-manager: "sha256:..."}.
   digests: {}
+  # Empty = the pull secrets of the main install.
   pullSecrets: []
 
 # Stable identity of this cluster, written into the ownership marker of every record it
