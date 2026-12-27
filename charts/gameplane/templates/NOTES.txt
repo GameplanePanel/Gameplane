@@ -42,6 +42,12 @@ operator.enabled=false excludes bundled native CRDs. Standalone mode also
 skips the CRD apply hook and its RBAC; no --skip-crds argument is required.
 {{- end }}
 {{- $db := include "gameplane.database" . | fromJson }}
+{{- if eq $db.reason "sqlite-kept" }}
+
+Panel database: SQLite, kept because this install already has one. New
+installs use PostgreSQL. To make the choice explicit, set
+  api.db.driver=sqlite
+{{- end }}
 {{- if $db.bundled }}
 {{- $b := include "gameplane.databaseBundled" . | fromJson }}
 
