@@ -340,8 +340,10 @@ returns `{"ok":true}` only while the caller still has access.
 The optional `raw` string for a console shortcut can contain player
 identifiers and ban details from RCON. A PTY shortcut captures up to
 64 KiB from the start of the live output, including concurrent lines.
-Capture ends about one second after the commands drain. Later lines
-remain on the live console.
+After the command bytes drain, the API holds the terminal input open for
+about one second so the game can reply before the session detaches.
+Later lines remain on the live console. A cancelled request or failed
+attach ends the capture early.
 
 For delegated actions, `raw` is limited to `Saved the game` for a recognized
 `save-all flush` reply or `Players online: N / M` for Vintage Story's
