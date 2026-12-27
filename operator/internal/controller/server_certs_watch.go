@@ -112,7 +112,7 @@ func (w *serverCertificateWatcher) follows(ctx context.Context, ca *pki.CA, gs *
 			continue
 		}
 		m := pki.Material{Cert: sec.Data[corev1.TLSCertKey], Key: sec.Data[corev1.TLSPrivateKeyKey], CA: sec.Data["ca.crt"]}
-		if !ca.Fresh(m, w.certificates.RenewBefore, time.Now()) {
+		if !ca.Fresh(m, w.certificates.Lifetime, w.certificates.RenewBefore, time.Now()) {
 			return false, nil
 		}
 	}

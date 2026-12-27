@@ -2275,6 +2275,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		securityRefresh := ss.ResourceVersion == "" || profileChange ||
 			(ss.Spec.Replicas != nil && *ss.Spec.Replicas == 0 && actualReplicas > 0)
 		priorTemplate := ss.Spec.Template.Spec.DeepCopy()
+		// What spec 057 adds to the Pod reaches a running game at its next
+		// start, or with a new agent image, which replaces the Pod anyway. Its
+		// agent works on without it.
+		keepsOldPod := !securityRefresh && predatesInstallCA(priorTemplate, agentImageForTemplate(tmpl, r.AgentImage))
 		priorSecurityApplied := ss.Spec.Template.Annotations[securityAppliedAnnotation]
 		desiredSecurity := resolveGameSecurity(tmpl, gs)
 		// Pod-level filesystem group and change policy the pod spec renders with.
@@ -2374,7 +2378,11 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			},
 			captureVolume(),
 		}
-		volumes = append(volumes, r.captureCertificateVolume(gs)...)
+		if keepsOldPod {
+			keepAgentPorts(ss.Spec.Template.Spec.Containers, priorTemplate.Containers)
+		} else {
+			volumes = append(volumes, r.captureCertificateVolume(gs)...)
+		}
 		// Extra volumes (spec.storage.extra / template's), one PVC each,
 		// mounted only on the game container (see buildGameContainer) — not
 		// nested under the data volume, and never on the agent (see

@@ -156,6 +156,7 @@ def check_lifetimes():
     for values, failure in (
         ({"certificateLifetime": "2h", "renewBefore": "61m"}, "at most half"),
         ({"certificateLifetime": "30m", "renewBefore": "1m"}, "at least 1h"),
+        ({"certificateLifetime": "1h", "renewBefore": "599s"}, "at least 10m"),
         ({"certificateLifetime": "90 days"}, "whole number of hours"),
     ):
         render({"pki": values}, failure=failure)
