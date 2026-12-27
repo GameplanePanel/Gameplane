@@ -46,7 +46,7 @@ func applyBusyboxResource(t *testing.T, resources dynamic.ResourceInterface, obj
 	if err != nil {
 		t.Fatalf("create %s %s: %v", obj.GetKind(), obj.GetName(), err)
 	}
-	cleanupCreatedCR(t, resources, obj.GetName(), created.GetUID())
+	cleanupCreatedCR(t.Context(), t, resources, obj.GetName(), created.GetUID())
 }
 
 func applyBusyboxTemplate(t *testing.T, tmplName string) {
@@ -156,7 +156,7 @@ func createBackupAt(t *testing.T, env *Env, ns, name, gsName, repoSecretName, re
 	if err != nil {
 		t.Fatalf("create backup %s/%s: %v", ns, name, err)
 	}
-	cleanupCreatedCR(t, backups, name, created.GetUID())
+	cleanupCreatedCR(ctx, t, backups, name, created.GetUID())
 	return created
 }
 
@@ -169,19 +169,19 @@ func trackCreatedResource(t *testing.T, resources dynamic.ResourceInterface, ns,
 		obj.UID == "" || obj.DeletionTimestamp != nil {
 		t.Fatalf("missing or mismatched creation receipt for %s/%s: %v", ns, name, err)
 	}
-	cleanupCreatedCR(t, resources, name, obj.UID)
+	cleanupCreatedCR(t.Context(), t, resources, name, obj.UID)
 	return obj.UID
 }
 
 // cleanupCreatedCR cannot delete a same-name successor, including after
 // a test has already deleted the original through the public API.
-func cleanupCreatedCR(t *testing.T, resources dynamic.ResourceInterface, name string, uid types.UID) {
+func cleanupCreatedCR(parent context.Context, t *testing.T, resources dynamic.ResourceInterface, name string, uid types.UID) {
 	t.Helper()
 	if uid == "" {
 		t.Fatalf("created %s without a UID", name)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 		defer cancel()
 		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
 		if err := resources.Delete(ctx, name, opts); err != nil && !apierrors.IsNotFound(err) {
@@ -212,7 +212,7 @@ func createRestoreContext(ctx context.Context, t *testing.T, ns, name, gsName, b
 	if err != nil {
 		t.Fatalf("create restore %s/%s: %v", ns, name, err)
 	}
-	cleanupCreatedCR(t, restores, name, created.GetUID())
+	cleanupCreatedCR(ctx, t, restores, name, created.GetUID())
 	return created
 }
 

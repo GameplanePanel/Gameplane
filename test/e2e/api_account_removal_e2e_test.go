@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -17,9 +18,9 @@ import (
 
 // publicShareGet resolves a share token anonymously and returns the status
 // and body.
-func publicShareGet(t *testing.T, apiBase, token string) (int, []byte) {
+func publicShareGet(ctx context.Context, t *testing.T, apiBase, token string) (int, []byte) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, apiBase+"/shares/"+token, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/shares/"+token, nil)
 	if err != nil {
 		t.Fatalf("build anonymous share request (URL withheld): %T", err)
 	}
@@ -83,7 +84,7 @@ func TestAPI_AccountRemoval_RevokesSharesAndAllowsSSOReprovision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create template %s: %v", tmplName, err)
 	}
-	cleanupCreatedCR(t, templates, tmplName, tmpl.GetUID())
+	cleanupCreatedCR(ctx, t, templates, tmplName, tmpl.GetUID())
 
 	gsName := "e2e-acct-rm-gs-" + suffix
 	gs := &unstructured.Unstructured{Object: map[string]any{
@@ -105,7 +106,7 @@ func TestAPI_AccountRemoval_RevokesSharesAndAllowsSSOReprovision(t *testing.T) {
 		t.Fatalf("create gameserver %s/%s: %v", ns, gsName, err)
 	}
 	uid := createdServer.GetUID()
-	cleanupCreatedCR(t, servers, gsName, uid)
+	cleanupCreatedCR(ctx, t, servers, gsName, uid)
 	// A share must see one verified object version. Finish the controller's
 	// initial pin and status updates before issuing or exercising the token.
 	waitForAccessTemplate(t, ns, gsName, tmplName, uid)
@@ -124,7 +125,7 @@ func TestAPI_AccountRemoval_RevokesSharesAndAllowsSSOReprovision(t *testing.T) {
 	if err := json.Unmarshal(body, &created); err != nil || created.Token == "" {
 		t.Fatal("missing or malformed share token")
 	}
-	status, view := publicShareGet(t, apiBase, created.Token)
+	status, view := publicShareGet(ctx, t, apiBase, created.Token)
 	if status != http.StatusOK {
 		t.Fatalf("GET /shares/<token> before account removal: status=%d, want 200", status)
 	}
@@ -149,7 +150,7 @@ func TestAPI_AccountRemoval_RevokesSharesAndAllowsSSOReprovision(t *testing.T) {
 	// The share link stops resolving, with the uniform not-found body.
 	requireRevoked := func(stage string) {
 		t.Helper()
-		status, b := publicShareGet(t, apiBase, created.Token)
+		status, b := publicShareGet(ctx, t, apiBase, created.Token)
 		if status != http.StatusNotFound || !bytes.Equal(b, []byte(`{"error":"not found"}`+"\n")) {
 			t.Errorf("GET /shares/<token> after %s: status=%d, want the uniform 404", stage, status)
 		}
