@@ -82,6 +82,8 @@ For delegation, a module can propose its own game commands through `actions.run`
 
 **Individual quick actions.** Alongside `candidate.permissions`, `candidate.quickActions` lists the eligible actions of a verified installed Module that have no explicit `actions.run` declaration. `quick:<actionId>` is reserved for these additional choices. For example, `quick:save-world` selects only `save-world` on the reviewed template. Check the command and parameters in the installed template. The review exposes the action ID, transport, prerequisites, danger flag and definition fingerprint. It omits command text and private runtime inputs. Manual templates cannot supply these choices.
 
+If a module declares a permission for a previously suggested action, the declaration replaces the suggestion on that template revision. Keep the permission IDs distinct. An existing selection of `quick:<actionId>` cannot authorize the new ID, even when both definitions have the same fingerprint. Review and assign the new permission separately. Evaluate independent sources and Blocks as usual.
+
 Publish or reapprove one choice by its exact ID. Only an assignment of that permission can grant the additional control. Publishing it cannot extend `servers:write`, ownership, a bundled role, a recommendation, a template role or the Players tab. Preserve independent console and existing reviewed permissions. Check the template identity, action ID and effective definition on every grant. A changed command requires review, and withdrawal or replacement by an explicit declaration suspends the old choice. A rollback alone cannot reactivate it.
 
 A status metric cannot expose a raw roster, a settings dump or the result

@@ -1773,8 +1773,14 @@ using the `save-world` action, which runs `SaveWorld`.
 
 To name the permission yourself or include it in a role proposal,
 [declare it explicitly](#server-permissions-specserveraccess). Your
-permissions for that action replace the suggestion. Manual templates
-always need a declaration. This Minecraft Java example offers two
+permissions for that action replace the suggestion. Tell administrators
+which IDs changed. For example, CS2 1.3.0 names `pause-match` as `pause`.
+A grant of `quick:pause-match` cannot supply `pause`, even when both use
+the same command. Review the declared permission, then update any custom
+roles or memberships that should retain it. Check other sources of access
+and any Blocks before confirming.
+
+Manual templates always need a declaration. This Minecraft Java example offers two
 independent permissions on a template with working RCON.
 
 ```yaml
