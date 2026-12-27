@@ -56,7 +56,27 @@ type FileSource struct {
 // Load reads every file of one mount from one generation of it. Kubernetes
 // swaps the "..data" link when a Secret changes; following it once per folder
 // keeps a certificate of one generation from meeting the key of the next.
-func (f FileSource) Load() (Material, error) {
+func (f FileSource) Load() (Material, error) { return retryMissing(f.read) }
+
+// loadAttempts is more than a change of the files can use up: each one needs
+// a new generation between finding the folder and reading its last file.
+const loadAttempts = 5
+
+// retryMissing reads again when a file is not there. The writer removes the
+// old generation right after it switches to the new one, which can be while
+// somebody still reads the old one.
+func retryMissing(read func() (Material, error)) (Material, error) {
+	var m Material
+	var err error
+	for range loadAttempts {
+		if m, err = read(); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+	}
+	return m, err
+}
+
+func (f FileSource) read() (Material, error) {
 	generations := map[string]string{}
 	var m Material
 	for _, file := range []struct {

@@ -268,6 +268,18 @@ func (r *GameServerReconciler) captureCertificateVolume(gs *gameplanev1alpha1.Ga
 	}}}
 }
 
+// predatesInstallCA reports whether a game Pod was made by a release before
+// the install CA and has the agent image it would get now, as with a pinned
+// one: then nothing else replaces the Pod at the upgrade.
+func predatesInstallCA(prior *corev1.PodSpec, agentImage string) bool {
+	if slices.ContainsFunc(prior.Volumes, func(v corev1.Volume) bool { return v.Name == captureTLSVolume }) {
+		return false
+	}
+	return slices.ContainsFunc(prior.Containers, func(c corev1.Container) bool {
+		return c.Name == "agent" && c.Image == agentImage
+	})
+}
+
 // withCaptureCertificate mounts the sidecar's own certificate where the Pod
 // has it. A Pod started by an older release shares the agent's, as before.
 func withCaptureCertificate(pod *corev1.Pod, container corev1.EphemeralContainer) corev1.EphemeralContainer {

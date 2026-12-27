@@ -7,8 +7,8 @@ No value is needed for a default install or upgrade (SC-004).
 | Value | Default | Meaning |
 |---|---|---|
 | `pki.caSecretRef.name` | `""` | A Secret with `ca.crt` and `ca.key` to use as the install CA. Empty: the issuer creates `gameplane-ca` |
-| `pki.certificateLifetime` | `2160h` | Lifetime of part and per-server certificates. Minimum `1h`, used by the renewal tests |
-| `pki.renewBefore` | `720h` | Time left at which a certificate is renewed. Must be at most half the lifetime |
+| `pki.certificateLifetime` | `2160h` | Lifetime of part and per-server certificates. Minimum `1h`, used by the renewal tests. A shorter value also replaces the certificates that are valid for longer |
+| `pki.renewBefore` | `720h` | Time left at which a certificate is renewed. At least `10m`, the time a new one needs to reach every Pod, and at most half the lifetime |
 | `pki.resources`, `pki.nodeSelector`, `pki.tolerations`, `pki.affinity`, `pki.topologySpreadConstraints`, `pki.priorityClassName` | small, empty | Resources and placement of the Pod `gameplane-pki` |
 | `serviceMonitors.tlsSecret`, in `gameplane-monitoring` (spec 058) | `gameplane-pki-monitoring` | The Secret the chart's `ServiceMonitor` objects present. Read-only name, documented for people who write their own |
 
@@ -47,4 +47,4 @@ A Secret the user created themselves (supplied CA, supplied client certificate) 
 | Render without cluster access | Same output every time: no certificate or key is in any template |
 | `pki.caSecretRef.name` names a Secret that is missing or lacks a key | The issuer reports it in its status and logs and issues nothing; Pods wait. A render against a live cluster fails with the Secret's name |
 | A lifetime that is not a whole number of hours, minutes or seconds | Render fails |
-| `pki.renewBefore` larger than half of `pki.certificateLifetime` | Render fails |
+| `pki.renewBefore` below `10m` or larger than half of `pki.certificateLifetime` | Render fails |
