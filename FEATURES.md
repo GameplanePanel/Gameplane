@@ -33,7 +33,7 @@ See [docs/roadmap.md](docs/roadmap.md) for what is planned and in progress.
 |---|---|---|---|---|
 | Live console stream for PTY-mode games | stable | on | Attaches the browser to the container stdin and stdout through the pod attach API for templates with consoleMode pty. | [install](docs/install.md#pod-logs-and-pty-console-permissions) |
 | Container startup output stream | beta | on | Streams the game container stdout through the pod log API before the game log file exists. | [install](docs/install.md#pod-logs-and-pty-console-permissions) |
-| Run template quick actions | stable | on | Runs template-defined admin actions such as save, broadcast, time, weather and reload from buttons. | [module-authoring](docs/module-authoring.md#actions) |
+| Run template quick actions | stable | on | Full console users can run installed quick actions and see live replies. Narrower roles can run individually reviewed commands. | [module-authoring](docs/module-authoring.md#actions) |
 | Validate action input and run actions on PTY-only games | beta | on | Validates action parameters against the template schema and escapes them before they reach the game console, and runs actions on PTY-console games by writing lines to the container stdin. | [dependencies](docs/dependencies.md#gameaction) |
 | Live game log tail | stable | on | The agent streams the game log over a WebSocket. With live access alone, reading starts at the end of the file, including after rotation. | [architecture](docs/architecture.md#tail-logs) |
 | Replay and download the full game log | beta | on | Access to stored history and permission to download the full log are checked separately. A live stream grants neither. | [architecture](docs/architecture.md#tail-logs) |
