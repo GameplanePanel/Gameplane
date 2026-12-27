@@ -7,7 +7,7 @@ import { useInstallation } from "@/lib/useInstallation";
 import { policyRead, refusedPolicyRead, usePolicyAdmin, useRoleLibrary } from "./policyQueries";
 import { matchesBlock, sameBlock, type BlockOperation, type BlockReview, type BlockRow, type Rule } from "./blockReview";
 import { useScopePreview } from "./useScopePreview";
-import { validSelectors } from "./policySelectors";
+import { publishedCommand, validSelectors } from "./policySelectors";
 import { serverRoleLabels } from "./ServerRoleChoices";
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import type { MemberOptions } from "./ServerMembers";
@@ -327,6 +327,7 @@ function BlockForm({
                 single
                 disabled={locked}
                 actions={library.data.actions}
+                templateGrants={library.data.templateGrants?.filter(publishedCommand)}
                 grants={grants}
                 onChange={(next) => setGrants(next.slice(-1))}
               />

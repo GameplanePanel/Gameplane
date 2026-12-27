@@ -82,6 +82,38 @@ it("creates an account Block for the reviewed path and immutable target", async 
   expect(await screen.findByRole("heading", {name: "Blocks"})).toBeInTheDocument();
 });
 
+it("blocks only a selected quick action and never sends an empty action selector", async () => {
+  const user = userEvent.setup(), saved = vi.fn();
+  const selector = {actionId:"save-world",template:"installed",definition:"current"};
+  const command = { action:"actions.run", selectors:[selector],
+    templatePermission:{id:"quick:save-world",template:"installed",definition:"current"} };
+  const after = {...rule, action:command.action, selectors:command.selectors};
+  const incomplete = { ...command, selectors:[], templatePermission:{...command.templatePermission,id:"quick:bad"} };
+  server.use(
+    http.get("/access/blocks", () => HttpResponse.json([{...rule,editable:true}])),
+    http.get("/access/roles", () => HttpResponse.json({roles:[],actions:[...actions,{id:"actions.run",selectorKind:"action"}],
+      templateGrants:[command,incomplete]})),
+    http.get("/servers/survival/access/members/options",()=>HttpResponse.json({uid:rule.serverUid,roles:[]})),
+    http.post("/access/blocks/no-stop/preview", () => HttpResponse.json({preview:"one-command",
+      impact:{before:rule,after,partial:false,future:false,targets:[]}})),
+    http.put("/access/blocks/no-stop", async ({request}) => {
+      saved(await request.json());
+      return new HttpResponse(null,{status:204});
+    }),
+  );
+  renderWithQuery(<Blocks target={scope}/>);
+  await user.click(await screen.findByRole("button",{name:"Edit"}));
+  await user.type(await screen.findByLabelText("Find an action"), "quick:");
+  expect(screen.queryByRole("checkbox",{name:/quick:bad/})).toBeNull();
+  await user.click(screen.getByRole("checkbox",{name:/save-world · installed \/ quick:save-world/}));
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  await user.click(await screen.findByRole("button",{name:"Confirm change"}));
+  await waitFor(()=>expect(saved).toHaveBeenCalledWith({operation:"edit",preview:"one-command",rule:{
+    id:rule.id,cluster:rule.cluster,namespace:rule.namespace,server:rule.server,subjectUser:rule.subjectUser,
+    action:command.action,selectors:[selector],
+  }}));
+});
+
 it.each(["Rebind", "Remove", "Edit"] as const)("requires a fresh preview to %s a Block and hides siblings", async (label) => {
   const user = userEvent.setup();
   const saved = vi.fn();

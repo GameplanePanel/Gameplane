@@ -176,6 +176,111 @@ const previewRole = {
   matchingServers:[], installations:[{cluster:"eu",template:"cs2-league",uid:"eu-uid"}], affectedServerCount:0, partial:false, future:true,
 };
 
+const quick = {
+  id:"quick:announce",action:"actions.run",selector:{actionId:"announce"},definition:"reviewed-announcement",
+  command:"private command",params:[{name:"private parameter"}],
+  meaning:{classified:true,transport:"rcon",requires:["server.view"],implementation:{command:"private command"}},
+};
+const optional = {
+  identity:candidate.identity,permissions:[],roles:[],baseRoleAdditions:[],baseRoleRecommendations:[],
+  quickActions:[quick,{...quick,id:"quick:save",selector:{actionId:"save"},definition:"reviewed-save"}],
+};
+const exact = {actionId:"announce",template:candidate.identity,definition:quick.definition};
+const publication = {
+  ...policy,lastDecision:"publish-permission",
+  permissions:{[quick.id]:{definition:quick.definition,epoch:2,grant:{action:"actions.run",selectors:[exact]}}},
+};
+
+it.each([
+  ["publish-permission","Publish permission","Enable permission"],
+  ["reapprove","Reapprove permission","Renew permission approval"],
+])("previews and confirms only the selected installed action for %s", async (operation, open, confirm) => {
+  inventory();
+  const user = userEvent.setup(), preview = vi.fn(), save = vi.fn();
+  const selection = {operation,id:quick.id};
+  const prior = operation === "publish-permission" ? policy : {
+    ...policy,permissions:{[quick.id]:{epoch:1,definition:"old",grant:{action:"actions.run",selectors:[{...exact,definition:"old"}]}}},
+  };
+  const after = {...publication,lastDecision:operation};
+  let saved = false;
+  server.use(
+    http.get(path, () => HttpResponse.json({candidate:optional,policy:saved ? after : prior,templateUid:"eu-uid"})),
+    http.post(path+"/preview", async ({request}) => {
+      expect(new URL(request.url).searchParams.get("expectedTemplateUid")).toBe("eu-uid");
+      preview(await request.json());
+      return HttpResponse.json({...previewRole,candidate:optional,selection,before:prior,after,preview:"checked-quick"});
+    }),
+    http.put(path, async ({request}) => {
+      expect(new URL(request.url).searchParams.get("expectedTemplateUid")).toBe("eu-uid");
+      save(await request.json());
+      saved = true;
+      return new HttpResponse(null,{status:204});
+    }),
+  );
+  const {container} = renderWithQuery(<TemplateReview location={{cluster:"eu",template:"cs2-league"}}/>);
+  const command = {name:"Run named commands · announce"};
+  const choice = within(await screen.findByRole("group",command));
+  await user.click(choice.getByRole("button",{name:open}));
+  const impact = within(await screen.findByRole("region",{name:"Review changes"}));
+  expect(preview.mock.calls).toEqual([[selection]]);
+  expect(save).not.toHaveBeenCalled();
+  expect(impact.getByText("Uses RCON.")).toBeVisible();
+  expect(impact.getByText(/View server/)).toBeVisible();
+  await user.click(impact.getByText("Compare all permissions before and after"));
+  expect(impact.getAllByText("Optional quick actions").length).toBeGreaterThan(0);
+  await user.click(impact.getByText("Technical details"));
+  expect(impact.getByText(/"epoch": 2/)).toHaveTextContent(quick.definition);
+  expect(container).not.toHaveTextContent(/private command|private parameter/);
+  await user.click(screen.getByRole("button",{name:confirm}));
+  expect(await screen.findByText("1 of 2 quick actions approved")).toBeVisible();
+  expect(save.mock.calls).toEqual([[{...selection,preview:"checked-quick"}]]);
+  expect(within(screen.getByRole("group",command)).getByText("Approved")).toBeVisible();
+  const remaining = within(screen.getByRole("group",{name:"Run named commands · save"}));
+  expect(remaining.getByRole("button",{name:"Publish permission"})).toBeEnabled();
+});
+
+it("refuses a bulk preview that also enables an optional quick action", async () => {
+  inventory();
+  const mixed = {...candidate,quickActions:[quick]};
+  const after = {...previewRole.after,permissions:{...previewRole.after.permissions,...publication.permissions}};
+  const save = vi.fn();
+  server.use(
+    http.get(path, () => HttpResponse.json({...initial,candidate:mixed})),
+    http.post(path+"/preview", () => HttpResponse.json({...previewRole,candidate:mixed,after})),
+    http.put(path, () => { save(); return new HttpResponse(null,{status:204}); }),
+  );
+  renderWithQuery(<TemplateReview location={{cluster:"eu",template:"cs2-league"}}/>);
+  await userEvent.click(await screen.findByRole("button",{name:"Review changes"}));
+  await screen.findByText(/Access changed while you were reviewing/);
+  expect(screen.queryByRole("button",{name:"Enable template access"})).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["a broad grant",[]],
+  ["another command",[{...exact,actionId:"save"}]],
+  ["another installation",[{...exact,template:"other"}]],
+  ["another revision",[{...exact,definition:"changed"}]],
+  ["an additional selector",[exact,{...exact,actionId:"save"}]],
+])("refuses a quick action preview granting %s", async (_label, selectors) => {
+  inventory();
+  const save = vi.fn();
+  const after = {...publication,permissions:{[quick.id]:{definition:quick.definition,epoch:2,grant:{action:"actions.run",selectors}}}};
+  server.use(
+    http.get(path, () => HttpResponse.json({...initial,candidate:optional})),
+    http.post(path+"/preview", () => HttpResponse.json({
+      ...previewRole,candidate:optional,selection:{operation:"publish-permission",id:quick.id},after,
+    })),
+    http.put(path, () => { save(); return new HttpResponse(null,{status:204}); }),
+  );
+  renderWithQuery(<TemplateReview location={{cluster:"eu",template:"cs2-league"}}/>);
+  const choice = within(await screen.findByRole("group",{name:"Run named commands · announce"}));
+  await userEvent.click(choice.getByRole("button",{name:"Publish permission"}));
+  await screen.findByText(/Access changed while you were reviewing/);
+  expect(screen.queryByRole("button",{name:"Enable permission"})).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
 it.each([
   ["another installation", {templateUid:"replacement"}],
   ["an unexpected running server", {serverUid:"other"}],

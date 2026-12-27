@@ -12,7 +12,7 @@ import { Clusters, Namespaces, Servers, Templates } from "@/lib/endpoints";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 
-import { TemplateAccessDecision, type Proposal } from "./TemplateAccessDecision";
+import { TemplateAccessDecision, isQuickPermission, quickApprovalMatches, reviewCandidate, type Policy, type Proposal } from "./TemplateAccessDecision";
 import { TemplateImpact, confirmation } from "./TemplateImpact";
 import { policyRead, refusedPolicyRead, usePolicyAdmin } from "./policyQueries";
 import { distinctNames, matchesInstallation, matchesPublication, templatePath, type Installation, type TemplateImpactData, type TemplateSelection } from "./templatePublication";
@@ -24,6 +24,8 @@ const browserCopy = defineMessages({
   installed: {id:"web.access.template_browse_installed",defaultMessage:"Installed game templates",description:"List of templates installed in the selected cluster"},
   offersRoles: {id:"web.access.template_browse_offers_roles",defaultMessage:"{count, plural, one {Offers the {names} role} other {Offers # roles, including {names}}}",description:"Named roles declared by this installed game template, regardless of their publication status"},
   offersPermissions: {id:"web.access.template_browse_offers_permissions",defaultMessage:"{count, plural, one {Offers one game permission} other {Offers # game permissions}}",description:"Number of permissions declared by a template that offers no named roles"},
+  actions: {id:"web.access.template_browse_actions",defaultMessage:"{count, plural, one {# quick action declared} other {# quick actions declared}}. Open to check which you can publish individually.",description:"Count of declared actions before the protected review identifies eligible choices"},
+  reviewActions: {id:"web.access.template_browse_review_actions",defaultMessage:"Review actions",description:"Open an installed game with quick actions and no declared roles or permissions"},
   open: {id:"web.access.template_browse_open",defaultMessage:"View roles",description:"Open one installed game's roles"},
   back: {id:"web.access.template_browse_back",defaultMessage:"Back to games",description:"Return to installed game templates in this cluster"},
   noClusters: {id:"web.access.template_browse_no_clusters",defaultMessage:"No clusters are available to browse.",description:"There are no readable cluster registrations"},
@@ -101,6 +103,7 @@ function TemplateBrowser({location, onNavigate, reviewerId}: BrowserProps & {rev
           const label = gameName(id,template.spec.displayName || id);
           const roles = template.spec.serverAccess?.roles ?? [];
           const permissions = template.spec.serverAccess?.permissions ?? [];
+          const actions = template.spec.capabilities?.actions?.length ?? 0;
           const summary = roles.length ? intl.formatMessage(browseLabels.offersRoles,{
             count:roles.length, names:intl.formatList(roles.slice(0,2).map(role => role.displayName)),
           }) : permissions.length ? intl.formatMessage(browseLabels.offersPermissions,{count:permissions.length}) : template.spec.description;
@@ -111,8 +114,9 @@ function TemplateBrowser({location, onNavigate, reviewerId}: BrowserProps & {rev
               <span className="min-w-0 flex-1">
                 <strong className="block wrap-anywhere text-sm font-semibold">{label}</strong>
                 {summary && <span className="line-clamp-2 wrap-anywhere text-xs text-muted">{summary}</span>}
+                {actions > 0 && <span className="block wrap-anywhere text-xs text-muted">{intl.formatMessage(browseLabels.actions,{count:actions})}</span>}
               </span>
-              <span className="text-sm font-medium text-accent">{intl.formatMessage(browseLabels.open)}</span><ChevronRight aria-hidden size={16} className="shrink-0 text-accent"/>
+              <span className="text-sm font-medium text-accent">{intl.formatMessage(actions && !roles.length && !permissions.length ? browseLabels.reviewActions : browseLabels.open)}</span><ChevronRight aria-hidden size={16} className="shrink-0 text-accent"/>
             </button>
           </li>;
         })}</ul> : <p role="status" className="py-2 text-sm text-muted">{intl.formatMessage(browseLabels.empty,{cluster:cluster.name})}</p>}
@@ -197,6 +201,19 @@ function ReviewProposal({label, installation, reviewerId}: {label:string; instal
   </>;
 }
 
+// A quick action can only publish the exact command on this installation.
+// Reject broad, additional or mismatched selectors before confirmation.
+function matchesDecision(data: TemplateSelection, proposal: Proposal, review: TemplateImpactData) {
+  if (!matchesPublication(data,proposal,review)) return false;
+  if (!["approve","publish-permission","reapprove"].includes(proposal.operation)) return true;
+  const otherChoices = (policy: Policy) => Object.fromEntries(Object.entries(policy.permissions ?? {})
+    .filter(([id]) => isQuickPermission(id) && id !== proposal.id));
+  if (hashKey([otherChoices(review.before)]) !== hashKey([otherChoices(review.after)])) return false;
+  if (!proposal.id || !isQuickPermission(proposal.id)) return true;
+  const choice = reviewCandidate(data.candidate).quickActions?.find(d => d.id === proposal.id);
+  return !!choice && quickApprovalMatches(data.candidate.identity,choice,review.after.permissions?.[proposal.id]);
+}
+
 // The key above binds the entire interaction to the reviewed revision. A
 // delayed result can never become the confirmation for a newer declaration.
 function PublicationDecision({data, installation, label, setSaved}: {
@@ -208,7 +225,7 @@ function PublicationDecision({data, installation, label, setSaved}: {
   const preview = useMutation({
     mutationFn:(body:Proposal) => api<TemplateImpactData>(templatePath(installation,data.templateUid,true), {method:"POST",cluster:"local",body}),
     onSuccess:(review, proposal) => {
-      if (!matchesPublication(data,proposal,review)) return refresh();
+      if (!matchesDecision(data,proposal,review)) return refresh();
     },
     onError:() => refresh(),
   });
@@ -233,7 +250,7 @@ function PublicationDecision({data, installation, label, setSaved}: {
   const busy = preview.isPending || save.isPending;
   const error = save.error ?? preview.error;
   if (refusedPolicyRead(error)) return <ErrorCard message={error!.message} onRetry={() => {preview.reset(); save.reset(); void refresh();}}/>;
-  const current = !error && preview.data && matchesPublication(data,selected,preview.data) ? preview.data : undefined;
+  const current = !error && preview.data && matchesDecision(data,selected,preview.data) ? preview.data : undefined;
   const retryMessage = (error instanceof APIError && error.status === 409) || (preview.isSuccess && !error && !current) ? intl.formatMessage({
     id:"web.access.template_impact.stale",defaultMessage:"Access changed while you were reviewing it. Refresh the preview to see the latest changes.",description:"A fresh impact review is required after a conflicting change",
   }) : error?.message;
