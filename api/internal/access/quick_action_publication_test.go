@@ -25,6 +25,10 @@ func TestQuickActionPublicationRequiresIndividualReview(t *testing.T) {
 		t.Fatalf("bulk approval included optional controls: %+v, %v", p, err)
 	}
 	change := PublicationChange{Operation: "publish-permission", ID: choice.ID}
+	renew := PublicationChange{Operation: "reapprove", ID: choice.ID}
+	if _, err := p.Propose(c, renew, 2); err == nil {
+		t.Fatal("reapproved an unpublished quick action")
+	}
 	for _, alter := range []func(*sa.Candidate){
 		func(c *sa.Candidate) { c.Identity = "other" },
 		func(c *sa.Candidate) { c.QuickActions = nil },
@@ -44,6 +48,17 @@ func TestQuickActionPublicationRequiresIndividualReview(t *testing.T) {
 	if err != nil || len(p.Permissions) != 1 || p.Permissions[choice.ID].Definition != choice.Definition {
 		t.Fatalf("single publication: %+v, %v", p, err)
 	}
+	if _, err := p.Propose(c, change, 3); err == nil {
+		t.Fatal("published an existing quick action without explicit reapproval")
+	}
+	for _, epoch := range []int64{1, 2} {
+		if _, err := p.Propose(c, renew, epoch); err == nil {
+			t.Errorf("accepted stale reapproval epoch %d", epoch)
+		}
+	}
+	if next, err := p.Propose(c, renew, 3); err != nil || next.Permissions[choice.ID].Epoch != 3 {
+		t.Fatalf("same-definition reapproval after a rollback: %+v, %v", next, err)
+	}
 	for _, operation := range []string{"approve", "reject"} {
 		next, err := p.Propose(c, PublicationChange{Operation: operation}, 3)
 		if err != nil || next.Permissions[choice.ID].Epoch != 2 {
@@ -60,7 +75,10 @@ func TestQuickActionPublicationRequiresIndividualReview(t *testing.T) {
 	}
 	srv.commandEntry("pause")["command"] = "mp_unpause_match"
 	changed := quickCandidate(t, srv)
-	reviewed, err := p.Propose(changed, PublicationChange{Operation: "reapprove", ID: choice.ID}, 4)
+	if _, err := p.Propose(changed, change, 4); err == nil {
+		t.Fatal("published a changed command over a prior approval")
+	}
+	reviewed, err := p.Propose(changed, renew, 4)
 	if err != nil || reviewed.Permissions[choice.ID].Definition == choice.Definition || reviewed.Permissions[choice.ID].Epoch != 4 {
 		t.Fatalf("reapproval did not pin the new command: %+v, %v", reviewed, err)
 	}

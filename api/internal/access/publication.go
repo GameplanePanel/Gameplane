@@ -244,6 +244,10 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 			if d.ID != change.ID {
 				continue
 			}
+			previous, published := p.Permissions[d.ID]
+			if published != (change.Operation == "reapprove") || published && epoch <= previous.Epoch {
+				return p, db.ErrAccessChange
+			}
 			if _, duplicate := available[d.ID]; duplicate || d.Action != "actions.run" ||
 				d.ID != sa.QuickActionID(d.Selector.ActionID) || d.Meaning["classified"] != true {
 				return p, db.ErrAccessChange

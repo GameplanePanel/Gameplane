@@ -287,7 +287,8 @@ The API checks the credential, placement, UID, `server.view`, effective
 command definition, parameters and transport. Explicit Blocks on the
 action or its effects still apply. See [module actions](../docs/module-authoring.md#actions).
 
-The API and agent both reject undeclared argument names with HTTP 400.
+The API and agent reject duplicate keys, null values and undeclared or
+non-string arguments with HTTP 400. Omit arguments to use their defaults.
 For delegated moderation the panel resolves a verified target before
 validating the final game arguments. A missing, malformed or negative
 RCON acknowledgement returns HTTP 502 without exposing game output.
@@ -317,9 +318,10 @@ Only actions that pass delegation checks for commands and parameters qualify.
 Console-only commands, native lists and moderation without a verified target
 stay out of the suggestions. Approving a declaration set neither publishes
 nor grants these permissions. A primary panel admin uses `publish-permission`
-with the individual ID. The published permission can then be assigned to a
-custom role or server member. Changed semantics require `reapprove`. A
-rollback alone cannot reactivate a suspended grant.
+with an unpublished ID. The published permission can then be assigned to a
+custom role or server member. For an existing approval use `reapprove`,
+including after a rollback to the same definition. Each reapproval advances
+the approval epoch. Preview and save both reject the wrong operation.
 
 The API sends a definition digest to the agent's `/scoped/actions/run`
 for RCON. Stdin uses pod attach on the selected cluster. After receiving
