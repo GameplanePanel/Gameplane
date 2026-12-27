@@ -37,7 +37,7 @@ SYS=gameplane-system
 GAMES=gameplane-games
 SERVER=dr-world
 
-for tool in docker kind kubectl helm jq curl openssl; do
+for tool in docker kind kubectl helm jq curl openssl sha256sum cmp; do
     command -v "${tool}" >/dev/null 2>&1 || { echo "missing: ${tool}" >&2; exit 1; }
 done
 
@@ -99,10 +99,81 @@ cluster_up() {
 }
 
 install_panel() {
-    local args=(--namespace "${SYS}" --create-namespace -f "${OUTSIDE}/values.yaml" --wait --timeout 5m)
+    local args=(--namespace "${SYS}" --create-namespace -f "${OUTSIDE}/values.yaml" --timeout 5m)
+    # A WaitForFirstConsumer claim needs the copy Pod while the API is held at zero.
+    if [[ " $* " != *" api.accessMaintenance=true "* ]]; then args+=(--wait); fi
     [ -z "${DR_CHART_VERSION:-}" ] || args+=(--version "${DR_CHART_VERSION}")
     [ -z "${DR_VALUES:-}" ] || args+=(-f "${DR_VALUES}")
-    helm upgrade --install gameplane "${CHART}" "${args[@]}" >/dev/null
+    helm upgrade --install gameplane "${CHART}" "${args[@]}" "$@" >/dev/null
+}
+
+inspect_panel() { # dry-run, checkpoint or verify-recovery
+    local overrides image
+    case "$1" in
+      dry-run|checkpoint|verify-recovery) ;;
+      *) return 2 ;;
+    esac
+    # Copy only the settings needed to inspect the fenced API's SQLite volume.
+    overrides=$(kubectl -n "${SYS}" get deployment gameplane-api -o json | jq -ce --arg op "$1" '
+      select(.spec.replicas == 0 and .metadata.annotations["gameplane.local/access-reset-protocol"] == "pending")
+      | .spec.template.spec
+      | select(.serviceAccountName == "gameplane-api")
+      | (.containers[] | select(.name == "api")) as $api
+      | select([$api.env[] | select(.name == "GAMEPLANE_DB_DRIVER") | .value] == ["sqlite"])
+      | [.volumes[] | select(.name == "data" and .persistentVolumeClaim)] as $data
+      | [$api.volumeMounts[] | select(.name == "data" and .mountPath == "/data")] as $mounts
+      | select(($data | length) == 1 and ($mounts | length) == 1)
+      | {spec: {
+          serviceAccountName, securityContext, restartPolicy: "Never", volumes: $data,
+          containers: [($api | {
+            name: "panel-inspect", image, imagePullPolicy, securityContext, stdin: true, stdinOnce: true,
+            command: (["/api", "access-reset", $op, "--local-admin=drill"] + [.args[]? | select(. == "--remote-clusters=false")]),
+            env: [.env[] | select(.name | IN("GAMEPLANE_NAMESPACE", "GAMEPLANE_CREDENTIALS_NAMESPACE",
+              "GAMEPLANE_EXTRA_NAMESPACES", "GAMEPLANE_DB_DRIVER", "GAMEPLANE_DB_DSN"))],
+            volumeMounts: $mounts
+          })]
+        }}
+      | if $op == "verify-recovery" then
+          .spec.volumes += [{name: "evidence", secret: {secretName: "panel-dr-evidence",
+            items: [{key: "checkpoint.json", path: "checkpoint.json"}]}}]
+          | .spec.containers[0].volumeMounts += [{name: "evidence", mountPath: "/evidence", readOnly: true}]
+          | .spec.containers[0].command += ["--checkpoint-file=/evidence/checkpoint.json"]
+        else . end
+    ') || return 1
+    image=$(jq -er '.spec.containers[0].image' <<<"${overrides}") || return 1
+    printf '%s' "${PASSWORD}" | kubectl -n "${SYS}" run panel-inspect -i --rm --quiet --pod-running-timeout=300s --restart=Never \
+      --image="${image}" --override-type=merge --overrides="${overrides}" | jq -ce .
+}
+
+hold_panel() {
+    install_panel --set api.accessMaintenance=true --set-string api.accessResetCheckpoint= "$@"
+    run_block check-fence
+}
+
+verify_panel() {
+    kubectl -n "${SYS}" create secret generic panel-dr-evidence --from-file="checkpoint.json=$1" >/dev/null
+    inspect_panel verify-recovery >"${WORK}/verified.json"
+    kubectl -n "${SYS}" delete secret panel-dr-evidence >/dev/null
+    cmp "$1" "${WORK}/verified.json"
+}
+
+# The only account is the synthetic local admin. This drill has never issued a
+# session or assigned a server. Check the live UIDs separately from the dump.
+inspect_inventory() {
+    inspect_panel dry-run | jq -e --arg server "${SERVER}" --arg ns "${GAMES}" \
+        --arg registration "$(kubectl get ns kube-system -o jsonpath='{.metadata.uid}')" \
+        --arg namespace "$(kubectl get ns "${GAMES}" -o jsonpath='{.metadata.uid}')" \
+        --arg uid "$(kubectl -n "${GAMES}" get gameserver "${SERVER}" -o jsonpath='{.metadata.uid}')" '
+            select((.people | length) == 1 and .people[0].username == "drill"
+                and .people[0].primaryRole == "admin" and .people[0].hasPrimaryBinding
+                and (.scopes | length) == 1 and (.items | length) == 0)
+            | .scopes[0] as $s
+            | select($s.cluster == "local" and $s.namespace == $ns and $s.unknown == false
+                and $s.registrationUid == $registration and $s.namespaceUid == $namespace
+                and ($s.servers | length) == 1 and $s.servers[0].name == $server
+                and $s.servers[0].uid == $uid and $s.servers[0].ownerId == null
+                and $s.servers[0].collaborators == null)
+            | {auditId, auditHash, people, scopes}'
 }
 
 wait_phase() { # kind, name, phase
@@ -234,9 +305,32 @@ spec:
   quiesce: false
 EOF
 wait_phase backup dr-backup Succeeded
+kubectl -n "${SYS}" scale deployment/gameplane-api --replicas=0
+hold_panel
 run_block export-secrets
 run_block export-objects
+inspect_inventory >"${OUTSIDE}/original.json"
+inspect_panel checkpoint >"${OUTSIDE}/checkpoint.json"
+export PANEL_CLAIM=gameplane-api-data
+run_block copy-pod
 run_block backup-panel
+read -r PANEL_SHA256 PANEL_ARCHIVE < "${OUTSIDE}"/panel-data-*.tar.sha256
+export PANEL_SHA256 PANEL_ARCHIVE
+verify_panel "${OUTSIDE}/checkpoint.json"
+
+STAGE=replace-volume
+original_uid=$(kubectl -n "${SYS}" get pvc "${PANEL_CLAIM}" -o jsonpath='{.metadata.uid}')
+run_block recovery-claim
+export PANEL_CLAIM=gameplane-api-recovery
+hold_panel --set-string "api.storage.existingClaim=${PANEL_CLAIM}"
+test "$(kubectl -n "${SYS}" get pvc gameplane-api-data -o jsonpath='{.metadata.uid}')" = "${original_uid}"
+run_block copy-pod
+if PANEL_SHA256=invalid run_block restore-panel; then
+    echo "restore accepted a mismatched archive digest" >&2
+    exit 1
+fi
+run_block restore-panel
+verify_panel "${OUTSIDE}/checkpoint.json"
 
 STAGE=lose
 log "deleting the whole cluster"
@@ -246,24 +340,36 @@ kind delete cluster --name "${OLD}"
 STAGE=rebuild
 cluster_up "${NEW}"
 mark clusterReady
-install_panel
+hold_panel
 mark panelInstalled
 run_block restore-secrets
-panel_tar="$(basename "$(ls "${OUTSIDE}"/panel-data-*.tar)")"
-log "runbook: restore-panel"
-# The helper Pod comes from the backup block: "start the panel-db-copy Pod as
-# shown above".
-runbook restore-panel | sed "s/panel-data-<timestamp>.tar/${panel_tar}/" >"${WORK}/restore-panel.sh"
-runbook backup-panel | sed -n '/apply -f - <</,/pod\/panel-db-copy --timeout/p' >"${WORK}/helper.sh"
-awk -v helper="${WORK}/helper.sh" '
-    /^# start the panel-db-copy Pod/ { while ((getline line < helper) > 0) print line; next }
-    { print }' "${WORK}/restore-panel.sh" >"${WORK}/restore-panel-full.sh"
-(cd "${OUTSIDE}" && bash -euo pipefail "${WORK}/restore-panel-full.sh")
+export PANEL_CLAIM=gameplane-api-data
+run_block copy-pod
+run_block restore-panel
 mark panelDatabaseRestored
 template
 run_block restore-objects
 run_block restore-backups
-kubectl -n "${SYS}" scale deployment gameplane-api --replicas=1
+# The verified archive is unchanged. The portable export creates new
+# registration, namespace and server identities, so reject the old proof.
+inspect_inventory >"${WORK}/recovered.json"
+jq -e --slurpfile old "${OUTSIDE}/original.json" '
+    def stable: del(.scopes[0].registrationUid, .scopes[0].namespaceUid, .scopes[0].servers[0].uid);
+    .scopes[0].registrationUid != $old[0].scopes[0].registrationUid and
+    .scopes[0].namespaceUid != $old[0].scopes[0].namespaceUid and
+    .scopes[0].servers[0].uid != $old[0].scopes[0].servers[0].uid and
+    (stable == ($old[0] | stable))' "${WORK}/recovered.json" >/dev/null
+kubectl -n "${SYS}" create secret generic panel-dr-evidence --from-file="checkpoint.json=${OUTSIDE}/checkpoint.json"
+if inspect_panel verify-recovery >"${WORK}/unexpected.json" 2>"${WORK}/mismatch.log"; then
+    echo "old checkpoint accepted on a replacement cluster" >&2
+    exit 1
+fi
+grep -q 'recovered access or audit position differs' "${WORK}/mismatch.log"
+kubectl -n "${SYS}" delete secret panel-dr-evidence
+inspect_panel checkpoint >"${OUTSIDE}/replacement.json"
+verify_panel "${OUTSIDE}/replacement.json"
+policy=$(jq -er 'select(.version == 2) | .policy | select(test("^[0-9a-f]{64}$"))' "${WORK}/verified.json")
+install_panel --set api.accessMaintenance=false --set-string "api.accessResetCheckpoint=${policy}"
 kubectl -n "${SYS}" rollout status deployment/gameplane-api --timeout=120s
 login_works
 mark panelServing

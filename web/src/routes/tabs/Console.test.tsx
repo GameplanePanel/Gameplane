@@ -128,13 +128,15 @@ afterEach(() => {
 
 const target = {name:"alpha",cluster:"local",namespace:"games",uid:"alpha-uid"};
 const consoleRights = ["console.send","logs.live","logs.history","logs.download"];
-function consoleFor(actions = consoleRights, current = target) {
+function consoleFor(actions = consoleRights, current = target, setup?: boolean) {
   return <ResourceTargetProvider target={current} access={{
-    availableActions:actions, canWrite:true, canControl:true, canConsole:true,
+    availableActions:actions, canViewSetupLogs:setup, canWrite:true, canControl:true, canConsole:true,
     canDelete:false, isOwner:false, isCollaborator:false,
   }}><ConsoleTab name="alpha" ns="games" /></ResourceTargetProvider>;
 }
-async function renderConsole(mode: "rcon" | "pty", {open = true, waitForHistory = true} = {}) {
+async function renderConsole(mode: "rcon" | "pty", {
+  open = true, waitForHistory = true, setup,
+}: { open?: boolean; waitForHistory?: boolean; setup?: boolean } = {}) {
   server.use(
     http.post("/servers/alpha/access/preview", async ({request}) => {
       const {expectedUid,requests} = await request.json() as {expectedUid:string; requests:{ action:string }[]};
@@ -155,7 +157,7 @@ async function renderConsole(mode: "rcon" | "pty", {open = true, waitForHistory 
       ),
     ),
   );
-  const utils = renderWithQuery(consoleFor());
+  const utils = renderWithQuery(consoleFor(consoleRights, target, setup));
   const path = (mode === "pty" ? "/ws/servers/alpha/console-pty" : "/ws/servers/alpha/console") + "?namespace=games&expectedUID=alpha-uid";
   await waitFor(() => expect(mocks.wsCalls.map((c) => c.path)).toContain(path));
   const call = mocks.wsCalls.find((c) => c.path === path);
@@ -263,6 +265,32 @@ describe("ConsoleTab", () => {
     release();
     await waitFor(() => expect(term.write.mock.calls).toEqual([["pod snapshot\r\n"], ["live output"]]));
     expect(screen.getByRole("heading", {name: "Recent pod output"})).toBeVisible();
+  });
+
+  it.each([true, undefined])("replaces terminal history on setup withdrawal with prior hint %s", async (setup) => {
+    let calls = 0;
+    server.use(http.get("/servers/alpha/logs/pod/history", () =>
+      HttpResponse.json({text: ++calls === 1 ? "install snapshot" : "game snapshot"})));
+    const {term, client, rerender} = await renderConsole("pty", {setup});
+    expect(term.write).toHaveBeenCalledWith("install snapshot\r\n");
+    rerender(<QueryClientProvider client={client}>{consoleFor(consoleRights, target, false)}</QueryClientProvider>);
+    await waitFor(() => expect(mocks.terms.at(-1)?.write).toHaveBeenCalledWith("game snapshot\r\n"));
+    expect(term.dispose).toHaveBeenCalledOnce();
+    expect(mocks.terms.at(-1)).not.toBe(term);
+    expect(mocks.terms.at(-1)?.write).not.toHaveBeenCalledWith("install snapshot\r\n");
+    expect(calls).toBe(2);
+  });
+
+  it("keeps the game-only RCON connection and unsent draft on a setup-only change", async () => {
+    const {term, client, rerender} = await renderConsole("rcon", {setup:true});
+    const input = screen.getByPlaceholderText(/Type a command/);
+    await userEvent.type(input, "draft");
+    const calls = mocks.wsCalls.length;
+    rerender(<QueryClientProvider client={client}>{consoleFor(consoleRights, target, false)}</QueryClientProvider>);
+    expect(screen.getByPlaceholderText(/Type a command/)).toHaveValue("draft");
+    expect(term.dispose).not.toHaveBeenCalled();
+    expect(mocks.wsCalls).toHaveLength(calls);
+    expect(mocks.wsHandle.send).not.toHaveBeenCalled();
   });
 
   it("shows live pod output in a read-only terminal without opening a command socket", async () => {

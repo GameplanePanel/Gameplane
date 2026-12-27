@@ -7,7 +7,7 @@ import { useInstallation } from "@/lib/useInstallation";
 import { policyRead, refusedPolicyRead, usePolicyAdmin, useRoleLibrary } from "./policyQueries";
 import { matchesBlock, sameBlock, type BlockOperation, type BlockReview, type BlockRow, type Rule } from "./blockReview";
 import { useScopePreview } from "./useScopePreview";
-import { validSelectors } from "./policySelectors";
+import { publishedCommand, validSelectors } from "./policySelectors";
 import { serverRoleLabels } from "./ServerRoleChoices";
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import type { MemberOptions } from "./ServerMembers";
@@ -18,6 +18,7 @@ import { ErrorCard } from "@/components/ui/ErrorCard";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import {
   type Grant,
+  grantOptionKey,
   policyServerKey,
 } from "@/lib/serverAccess";
 import { GrantEditor } from "./GrantEditor";
@@ -150,6 +151,18 @@ function BlockList({target, admin}: {target?:Target; admin:User}) {
     </Card>
   );
 }
+
+// A saved Block has no permission reference. Check a named option only for
+// one unambiguous match, leaving the original selectors intact for preview.
+function savedBlockChoice(grants: Grant[], commands: Grant[]) {
+  const [saved] = grants;
+  const selector = saved?.selectors?.[0];
+  if (saved?.action !== "actions.run" || saved.selectors?.length !== 1 || !selector || Object.keys(selector).length !== 3) return grants;
+  const key = grantOptionKey(saved);
+  const matches = commands.filter(({action, selectors}) => grantOptionKey({action, selectors}) === key);
+  return matches.length === 1 ? matches : grants;
+}
+
 function BlockForm({
   rule,
   operation,
@@ -181,9 +194,9 @@ function BlockForm({
     [person, setPerson] = useState(!canLookup && rule?.subjectUser ? String(rule.subjectUser) : ""),
     [selectedId, setSelectedId] = useState(rule?.subjectUser),
     [role, setRole] = useState(rule?.subjectRole ?? "");
-  const [grants, setGrants] = useState<Grant[]>(
-    rule ? [{ action: rule.action, selectors: rule.selectors }] : [],
-  );
+  const [editedGrants, setEditedGrants] = useState<Grant[]>();
+  const grants = editedGrants ?? (rule ? [{ action: rule.action, selectors: rule.selectors }] : []);
+  const commands = library.data?.templateGrants?.filter(publishedCommand) ?? [];
   const [selectedUid,setSelectedUid] = useState(target?.uid);
   const update = operation === "create" || operation === "edit";
   const chooseTarget = operation === "create";
@@ -327,8 +340,9 @@ function BlockForm({
                 single
                 disabled={locked}
                 actions={library.data.actions}
-                grants={grants}
-                onChange={(next) => setGrants(next.slice(-1))}
+                templateGrants={commands}
+                grants={editedGrants ?? savedBlockChoice(grants, commands)}
+                onChange={(next) => setEditedGrants(next.slice(-1))}
               />
             </div>
           )}

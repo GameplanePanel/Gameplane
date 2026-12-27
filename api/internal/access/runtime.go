@@ -38,7 +38,10 @@ type Server struct {
 	templateSpec     map[string]any
 	metrics          func() map[string]metricBinding
 	templateUID      string
+	moduleUID        string
 	image, dataRoot  string
+	// Set only on a private copy used for a single publication review.
+	reviewCommands map[sa.Selector]sa.Selector
 }
 
 // ResolvedTemplate returns the catalog or pinned revision used for this
@@ -190,14 +193,19 @@ func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.Wo
 	return s
 }
 
+func listedTarget(id scope.WorkloadIdentity, obj *unstructured.Unstructured) Target {
+	target := Target{Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: string(obj.GetUID())}
+	owner, err := strconv.ParseInt(obj.GetAnnotations()["gameplane.local/owner-id"], 10, 64)
+	if err == nil && owner > 0 {
+		target.OwnerID = owner
+	}
+	return target
+}
+
 // The second result reports whether all referenced origin and history
 // evidence was available. A verified server can still have baseline access.
 func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj, tmpl *unstructured.Unstructured, proofs *kube.AccessTemplatePage) (Server, bool) {
-	s := Server{Target: Target{Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: string(obj.GetUID())}, Object: obj}
-	owner, err := strconv.ParseInt(obj.GetAnnotations()["gameplane.local/owner-id"], 10, 64)
-	if err == nil && owner > 0 {
-		s.Target.OwnerID = owner
-	}
+	s := Server{Target: listedTarget(id, obj), Object: obj}
 	if tmpl == nil {
 		return s, true
 	}
@@ -228,8 +236,10 @@ func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadI
 	}
 	if def.Reviewable && len(unverified) == 0 {
 		s.Candidate = def.Candidate
+		s.moduleUID = kube.InstalledModuleUID(tmpl)
 	}
 	s.Target.Template, s.Target.Definitions, s.Target.TemplateRoles = def.Identity, def.Definitions, def.TemplateRoles
+	s.Target.effectivePermissions = def.AllPermissions()
 	s.Target.Departures = markers
 	s.Target.Unverified = unverified
 	return s, len(unverified) == 0
@@ -303,9 +313,8 @@ func (rt Runtime) installedTemplate(ctx context.Context, cluster, template, expe
 	if tmpl == nil || tmpl.GetUID() == "" || tmpl.GetName() != template || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil || expectedUID != "" && string(tmpl.GetUID()) != expectedUID {
 		return kube.AccessTemplate{}, TemplateSelection{}, db.ErrAccessConflict
 	}
-	spec, _, _ := unstructured.NestedMap(tmpl.Object, "spec")
-	image, path := effectiveRuntime(&unstructured.Unstructured{Object: map[string]any{}}, spec)
-	def, err := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, identity.RegistrationUID, tmpl, image, path)
+	proofs := kube.NewAccessTemplatePage(k, rt.OperatorNamespace, identity.RegistrationUID)
+	def, err := resolveInstallation(ctx, proofs, tmpl)
 	if err != nil {
 		// An installation that claims an unverifiable origin must be reviewed
 		// again once its proof and admitted template agree.
@@ -366,7 +375,7 @@ func (rt Runtime) findVisibleServer(ctx context.Context, actor int64, cluster, n
 		return Target{}
 	}
 	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(namespace)
-	opts := metav1.ListOptions{Limit: 200}
+	opts := metav1.ListOptions{Limit: policyBatchSize}
 	visited := make(map[string]bool)
 	for {
 		list, err := servers.List(ctx, opts)
@@ -378,9 +387,16 @@ func (rt Runtime) findVisibleServer(ctx context.Context, actor int64, cluster, n
 		if err != nil || again != id || !ok || current != k {
 			return Target{}
 		}
+		candidates, err := rt.discoveryCandidates(ctx, actor, id, list.Items)
+		if err != nil {
+			return Target{}
+		}
 		for i := range list.Items {
 			obj := &list.Items[i]
-			if obj.GetName() == "" || obj.GetUID() == "" || obj.GetNamespace() != namespace || obj.GetDeletionTimestamp() != nil {
+			if !discoveryServer(obj, namespace) {
+				continue
+			}
+			if candidates != nil && !candidates[string(obj.GetUID())] {
 				continue
 			}
 			listed := rt.resolveObject(ctx, k, id, obj)
@@ -432,6 +448,11 @@ func effectiveRuntime(obj *unstructured.Unstructured, spec map[string]any) (stri
 // Clients cannot override provenance or supply their own definition digest.
 func (s Server) Request(action string, selector sa.Selector, operation sa.Operation) Request {
 	selector.Template, selector.Definition = "", ""
+	if action == "actions.run" && s.reviewCommands != nil {
+		if reviewed, ok := s.reviewCommands[selector]; ok {
+			return Request{Action: action, Selector: reviewed, Operation: operation}
+		}
+	}
 	a, _ := sa.Lookup(action)
 	if s.Target.Template != "" && a.SelectorKind != sa.NoSelector {
 		digest, err := sa.BundledDefinition(s.templateSpec, s.image, s.dataRoot, action, selector)

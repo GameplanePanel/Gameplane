@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GameplanePanel/gameplane/agent/internal/filepublish"
 	"golang.org/x/sys/unix"
 )
 
@@ -439,11 +440,8 @@ const (
 	storeExisting
 )
 
-// storeFile fills, applies access metadata, syncs and closes a temporary file
-// in dirFD before committing it. Create uses RENAME_NOREPLACE to atomically
-// refuse any existing entry, including a symlink or concurrent creator.
-// Replace keeps the existing access-preserving renameat behavior. Failures
-// remove only the temporary entry; no unsupported no-replace fallback exists.
+// Fill, apply access metadata and sync in the pinned destination directory.
+// An exclusive create cannot overwrite any entry, even a dangling symlink.
 func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mode storeMode, fill func(io.Writer) error) error {
 	var access fileAccess
 	var err error
@@ -452,8 +450,7 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 		if (h.operation == "upload" || h.operation == "stream" || h.operation == "editopen") && !h.allowed(p, "upload") {
 			return os.ErrPermission
 		}
-		// Probe through this directory descriptor. Absence is committed only
-		// with RENAME_NOREPLACE, including the ordinary write and stream routes.
+		// The final publication still enforces absence after this early probe.
 		var st unix.Stat_t
 		err = unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		switch {
@@ -506,9 +503,15 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 	if err != nil {
 		return err
 	}
+	var staged fileAccess
 	abort := func(cause error) error {
+		if !staged.exists {
+			staged.exists = unix.Fstat(int(tmp.Fd()), &staged.stat) == nil
+		}
 		_ = tmp.Close()
-		_ = unix.Unlinkat(dirFD, tmpName, 0)
+		if staged.exists {
+			filepublish.Discard(dirFD, tmpName, &staged.stat)
+		}
 		return cause
 	}
 	if err = fill(tmp); err != nil {
@@ -532,26 +535,21 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 	}
 	// The game shares this directory. Do not publish a name it substituted
 	// for our temporary file, or an inode with a second, unreviewed name.
-	staged := fileAccess{exists: true}
-	if h.policy != nil {
-		if err = unix.Fstat(int(tmp.Fd()), &staged.stat); err != nil {
-			return abort(fmt.Errorf("stat staged file: %w", err))
-		}
+	if err = unix.Fstat(int(tmp.Fd()), &staged.stat); err != nil {
+		return abort(fmt.Errorf("stat staged file: %w", err))
 	}
+	staged.exists = true
 	if err = tmp.Close(); err != nil {
 		return abort(fmt.Errorf("close %q: %w", name, err))
 	}
 	h.fire("commit", parents, name)
-	if h.policy != nil {
-		if !h.currentParent(dirFD, parents) || staged.stat.Nlink != 1 || !staged.unchanged(dirFD, tmpName, false) {
-			return abort(os.ErrPermission)
-		}
-		if err := h.ctx.Err(); err != nil {
+	if h.policy != nil || mode == storeCreate {
+		if err := h.checkStaged(dirFD, parents, tmpName, staged); err != nil {
 			return abort(err)
 		}
 	}
 	if mode == storeCreate {
-		if err = unix.Renameat2(dirFD, tmpName, dirFD, name, unix.RENAME_NOREPLACE); err != nil {
+		if err = h.publishNew(dirFD, parents, tmpName, name, staged); err != nil {
 			if errors.Is(err, unix.EEXIST) {
 				return abort(errFileExists)
 			}
@@ -566,6 +564,39 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 		return abort(fmt.Errorf("rename %q: %w", name, err))
 	}
 	return nil
+}
+
+func (h *handler) checkStaged(dirFD int, parents []string, tmpName string, staged fileAccess) error {
+	if h.ctx != nil && h.ctx.Err() != nil {
+		return h.ctx.Err()
+	}
+	if staged.stat.Nlink != 1 || !staged.unchanged(dirFD, tmpName, false) ||
+		h.policy != nil && !h.currentParent(dirFD, parents) {
+		return os.ErrPermission
+	}
+	if h.ctx != nil {
+		return h.ctx.Err()
+	}
+	return nil
+}
+
+func (h *handler) publishNew(dirFD int, parents []string, tmpName, name string, staged fileAccess) error {
+	rename := h.volume().renameat2
+	if rename == nil {
+		rename = unix.Renameat2
+	}
+	err := rename(dirFD, tmpName, dirFD, name, unix.RENAME_NOREPLACE)
+	if !filepublish.Unsupported(err) {
+		return err
+	}
+	// Some network volumes refuse flagged renames. Link only the pinned
+	// upload. The kernel still rejects a name claimed during the transfer.
+	return filepublish.Link(dirFD, tmpName, name, func(st *unix.Stat_t) error {
+		if st.Dev != staged.stat.Dev || st.Ino != staged.stat.Ino || st.Ctim != staged.stat.Ctim {
+			return os.ErrPermission
+		}
+		return h.checkStaged(dirFD, parents, tmpName, staged)
+	})
 }
 
 // A long-running transfer keeps a descriptor even if the game moves its

@@ -153,17 +153,17 @@ func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 			}
 			saved.SetUID("restore-id")
 			op := recoveryOp("GET", "/fleet/restores")
-			if _, ok := projectRecovery(ctx, rt, user.ID, "local", ns, "restores", saved, op); ok {
+			if _, ok := projectRecoveryRow(ctx, rt, user.ID, "local", ns, "restores", saved, op, nil); ok {
 				t.Fatal("unauthenticated context exposed a restore by actor ID alone")
 			}
 			viewer := auth.WithUser(ctx, user)
-			row, ok := projectRecovery(viewer, rt, user.ID, "local", ns, "restores", saved, op)
+			row, ok := projectRecoveryRow(viewer, rt, user.ID, "local", ns, "restores", saved, op, nil)
 			if !ok || strAt(row, "accessTarget", "uid") != string(gs.GetUID()) || strAt(row, "spec", "serverRef", "name") != "" || len(row.GetAnnotations()) != 0 {
 				t.Fatalf("unsafe CSI source projection %v %v", ok, row)
 			}
 			ann[access.RecoveryBackupUID] = "replaced-backup"
 			saved.SetAnnotations(ann)
-			if _, ok := projectRecovery(viewer, rt, user.ID, "local", ns, "restores", saved, op); ok {
+			if _, ok := projectRecoveryRow(viewer, rt, user.ID, "local", ns, "restores", saved, op, nil); ok {
 				t.Fatal("CSI projection followed a replaced backup")
 			}
 		})
