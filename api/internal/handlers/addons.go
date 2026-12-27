@@ -49,7 +49,23 @@ func addonInstallCommand(n addon.Name, version, namespace string) string {
 	if namespace != "" {
 		command += " -n " + namespace
 	}
-	return command
+	return command + addonRequiredSettings(n)
+}
+
+// addonRequiredSettings are the settings a chart does not install without. The
+// values to fill in stand in angle brackets without quotes: a shell refuses a
+// command that still has them, so none is installed with a placeholder.
+func addonRequiredSettings(n addon.Name) string {
+	switch n {
+	case addon.DNS:
+		return " --set managers.<provider>.enabled=true"
+	case addon.AuditSyslogBridge:
+		return " --set syslog.addr=<collector-host:port>"
+	case addon.Monitoring:
+		return ` --set-string 'serviceMonitors.scrapeNamespaceSelector.matchLabels.kubernetes\.io/metadata\.name'=<prometheus-namespace>`
+	case addon.SFTP, addon.MCPServer, addon.TelemetryReceiver, addon.NodeDiagnostics:
+	}
+	return ""
 }
 
 // MountAddons exposes which add-ons are installed at GET /admin/addons.
