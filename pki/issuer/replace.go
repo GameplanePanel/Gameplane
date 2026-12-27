@@ -21,6 +21,8 @@ const (
 	replaceTrustBoth = "trust-both"
 	// replaceReissue: the new CA signs, the old one is still trusted.
 	replaceReissue = "reissue"
+	// replaceFinish: every part gets to trust the new CA alone.
+	replaceFinish = "finish"
 )
 
 // The CA that will sign next, in the CA Secret during replaceTrustBoth.
@@ -33,6 +35,8 @@ const (
 const (
 	PhaseCurrent  = "current"
 	PhaseRotating = "rotating"
+	// PhaseUnknown: the CA could not be read since the issuer started.
+	PhaseUnknown = "unknown"
 )
 
 // replacement is how far a change of the CA has come.
@@ -41,11 +45,16 @@ type replacement struct {
 	step string
 	// settled is true once every part has used the present CA long enough.
 	settled bool
+	// unknown is true while nobody could tell whether one runs.
+	unknown bool
 }
 
 func (r replacement) status() map[string]string {
 	phase := PhaseCurrent
-	if r.step != "" {
+	switch {
+	case r.unknown:
+		phase = PhaseUnknown
+	case r.step != "":
 		phase = PhaseRotating
 	}
 	return map[string]string{"phase": phase, "replacementStep": r.step, "settled": strconv.FormatBool(r.settled)}
@@ -55,16 +64,20 @@ func (r replacement) status() map[string]string {
 // part has followed the last one. All its state is in the CA Secret, and each
 // step is one write, so a restart in between continues where it stopped and
 // any step can last as long as it needs. A supplied CA is never written: its
-// owner takes the same steps and reads settled between them.
-func (i *Issuer) replace(ctx context.Context, ca *pki.CA, healthy bool) (replacement, error) {
+// owner takes the same steps and reads settled between them. servers says
+// whether the install has an operator, which must confirm for game servers.
+func (i *Issuer) replace(ctx context.Context, ca *pki.CA, healthy, servers bool) (replacement, error) {
 	step := ""
 	if i.cfg.SuppliedCA == "" {
 		step = i.lastCA.Annotations[ReplaceKey]
 	}
-	settled, err := i.settled(ctx, ca, healthy)
+	followed, settled, err := i.settled(ctx, ca, healthy, servers)
 	if err != nil || i.cfg.SuppliedCA != "" {
 		return replacement{step: step, settled: settled}, err
 	}
+	// A CA that has ended signs nothing, so waiting for its certificates would
+	// never end. No part accepts another by now: the new CA signs at once.
+	expired := !i.cfg.Now().Before(ca.NotAfter())
 	var next string
 	data := maps.Clone(i.lastCA.Data)
 	switch {
@@ -79,7 +92,7 @@ func (i *Issuer) replace(ctx context.Context, ca *pki.CA, healthy bool) (replace
 			// What is trusted already stays: a part may still use it.
 			data[pki.CAFile] = bytes.Join([][]byte{data[pki.CAFile], certPEM}, nil)
 		}
-	case step == replaceTrustBoth && settled:
+	case step == replaceTrustBoth && (settled || expired):
 		if len(data[nextKeyFile]) == 0 {
 			return replacement{step: step}, fmt.Errorf("%s holds no %s, set its annotation %s to %q again", CASecret, nextKeyFile, ReplaceKey, ReplaceStart)
 		}
@@ -88,9 +101,13 @@ func (i *Issuer) replace(ctx context.Context, ca *pki.CA, healthy bool) (replace
 		delete(data, nextCertFile)
 		delete(data, nextKeyFile)
 	case step == replaceReissue && settled:
-		next = ""
+		next = replaceFinish
 		data[pki.CAFile] = ca.CertPEM()
-	case step == "" || step == replaceTrustBoth || step == replaceReissue:
+	case step == replaceFinish && followed:
+		next = ""
+	case step == "" && expired:
+		return replacement{}, fmt.Errorf("%s has ended, set its annotation %s to %q to get a new CA", CASecret, ReplaceKey, ReplaceStart)
+	case step == "" || step == replaceTrustBoth || step == replaceReissue || step == replaceFinish:
 		return replacement{step: step, settled: settled}, nil
 	default:
 		return replacement{step: step}, fmt.Errorf("%s has the annotation %s=%q, want %q", CASecret, ReplaceKey, step, ReplaceStart)
@@ -114,17 +131,20 @@ func (i *Issuer) replace(ctx context.Context, ca *pki.CA, healthy bool) (replace
 	return replacement{step: next}, nil
 }
 
-// settled reports whether every certificate has followed ca for SettleTime.
-// The time is kept in memory only: after a restart it is waited for again.
-func (i *Issuer) settled(ctx context.Context, ca *pki.CA, healthy bool) (bool, error) {
+// settled reports whether every certificate follows ca, and whether it has for
+// SettleTime. The time is kept in memory only: after a restart it is waited for
+// again.
+func (i *Issuer) settled(ctx context.Context, ca *pki.CA, healthy, operator bool) (followed, settled bool, err error) {
 	generation := ca.Generation()
 	if healthy {
 		servers, err := i.cfg.Store.Published(ctx, ServerStatus)
 		switch {
 		case errors.Is(err, ErrNotFound):
-			// No operator, so no game servers of this install.
+			// Without an operator the install has no game servers. With one,
+			// nobody has said yet what they follow.
+			healthy = !operator
 		case err != nil:
-			return false, fmt.Errorf("read %s: %w", ServerStatus, err)
+			return false, false, fmt.Errorf("read %s: %w", ServerStatus, err)
 		default:
 			healthy = servers[ServerGenerationKey] == generation
 		}
@@ -132,10 +152,10 @@ func (i *Issuer) settled(ctx context.Context, ca *pki.CA, healthy bool) (bool, e
 	now := i.cfg.Now()
 	if !healthy {
 		i.followed = ""
-		return false, nil
+		return false, false, nil
 	}
 	if i.followed != generation {
 		i.followed, i.followedSince = generation, now
 	}
-	return now.Sub(i.followedSince) >= i.cfg.SettleTime, nil
+	return true, now.Sub(i.followedSince) >= i.cfg.SettleTime, nil
 }

@@ -10,6 +10,7 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -127,5 +128,69 @@ func TestDiagnosticCertificateIsRenewedWhileItsFilesAreKept(t *testing.T) {
 	r.InstallCertificates.RenewBefore = time.Hour
 	if issued() == first {
 		t.Fatal("a certificate that ends soon was kept")
+	}
+}
+
+// A server that is refused before its children are reconciled must not hold up
+// a replacement of the CA for the whole install.
+func TestRefusedServerFollowsTheInstallCA(t *testing.T) {
+	r, gs := moveReconciler(t, &askedAgent{})
+	if err := r.reconcileServerCertificates(t.Context(), gs); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcileTunnelCertificate(t.Context(), gs); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"srv-agent-tls", "srv-capture-tls", "srv-tunnel-tls"}
+	before := map[string]string{}
+	for _, name := range names {
+		before[name] = serverSecret(t, r, name).ResourceVersion
+	}
+	if err := r.followInstallCA(t.Context(), gs); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if serverSecret(t, r, name).ResourceVersion != before[name] {
+			t.Errorf("%s was written although it is current", name)
+		}
+	}
+
+	ca, certPEM, keyPEM, err := pki.NewCA("gameplane-ca", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority := serverSecret(t, r, "gameplane-ca")
+	authority.Data = map[string][]byte{"ca.crt": certPEM, "ca.key": keyPEM}
+	if err := r.Update(t.Context(), authority); err != nil {
+		t.Fatal(err)
+	}
+	// The template does not exist, so the pass ends before any child.
+	gs.Spec.TemplateRef.Name = "absent"
+	if err := r.Update(t.Context(), gs); err != nil {
+		t.Fatal(err)
+	}
+	_, reconcileErr := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(gs)})
+	for i, role := range []pki.Role{pki.RoleAgent, pki.RoleCapture, pki.RoleTunnel} {
+		sec := serverSecret(t, r, names[i])
+		assertInstallCertificate(t, sec, role)
+		if sec.Annotations[caFingerprintAnnotation] != ca.Fingerprint() {
+			t.Errorf("%s stays on the old CA (the pass ended with %v)", names[i], reconcileErr)
+		}
+	}
+}
+
+func TestFollowInstallCACreatesNothing(t *testing.T) {
+	r, gs := moveReconciler(t, &askedAgent{})
+	if err := r.followInstallCA(t.Context(), gs); err != nil {
+		t.Fatal(err)
+	}
+	var secrets corev1.SecretList
+	if err := r.List(t.Context(), &secrets, client.InNamespace("ns")); err != nil {
+		t.Fatal(err)
+	}
+	for _, sec := range secrets.Items {
+		if sec.Name != "agent-ca" && sec.Name != "gameplane-ca" {
+			t.Errorf("made %s", sec.Name)
+		}
 	}
 }

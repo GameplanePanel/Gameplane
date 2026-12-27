@@ -142,8 +142,12 @@ func (r *GameServerReconciler) reconcileServerCertificates(ctx context.Context, 
 	if legacy {
 		return r.reconcileAgentTLS(ctx, gs)
 	}
-	return r.reconcileServerCertificate(ctx, gs, ca, agentTLSSecretName(gs), pki.RoleAgent,
-		append(slices.Clone(dnsNames), metricsDNSName(pki.RoleAgent)))
+	return r.reconcileServerCertificate(ctx, gs, ca, agentTLSSecretName(gs), pki.RoleAgent, agentCertificateNames(gs))
+}
+
+// agentCertificateNames are the DNS names in the certificate of an agent.
+func agentCertificateNames(gs *gameplanev1alpha1.GameServer) []string {
+	return append(slices.Clone(agentDNSNames(gs)), metricsDNSName(pki.RoleAgent))
 }
 
 // staysOnAgentCA reports whether the server's agent must keep a certificate

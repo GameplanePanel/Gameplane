@@ -376,6 +376,9 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			logger.Error(err, "record rejected resource on GameServer status")
 		}
 	}()
+	if err := r.followInstallCA(ctx, &gs); err != nil {
+		logger.Error(err, "follow the install CA")
+	}
 	// Check the name before creating any child resource.
 	if err := validateServerName(gs.Name); err != nil {
 		return ctrl.Result{}, r.setPhase(ctx, &gs, err.Error())

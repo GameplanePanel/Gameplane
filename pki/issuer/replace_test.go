@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,5 +233,115 @@ func TestReplaceCA_UnreadableServerStatus(t *testing.T) {
 	}
 	if len(store.secrets) != 3 {
 		t.Fatal("the certificates must be issued anyway")
+	}
+}
+
+// Game servers follow the last change too before the replacement is over.
+func TestReplaceCA_EndsWhenTheOldCAIsGoneEverywhere(t *testing.T) {
+	store := newMemory(webParts)
+	i, c := newIssuer(t, store, nil)
+	pass(t, i)
+	follow := func() {
+		t.Helper()
+		secret := store.secrets["system/"+CASecret]
+		ca, err := pki.ParseCA(secret.Data[pki.CAFile], secret.Data[CAKeyFile])
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.published[ServerStatus] = map[string]string{ServerGenerationKey: ca.Generation()}
+	}
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	for _, step := range []string{replaceTrustBoth, replaceReissue} {
+		pass(t, i)
+		wantStep(t, store, PhaseRotating, step, 2, "")
+		follow()
+		pass(t, i)
+		c.now = c.now.Add(defaultSettleTime)
+		pass(t, i)
+	}
+	pass(t, i)
+	wantStep(t, store, PhaseRotating, replaceFinish, 1, "")
+
+	follow()
+	pass(t, i)
+	wantStep(t, store, PhaseCurrent, "", 1, "")
+	if got := store.published[CABundle][pki.CAFile]; got != string(store.secrets["system/"+CASecret].Data[pki.CAFile]) {
+		t.Fatal("the end is reported with the old bundle")
+	}
+}
+
+// With an operator, a missing report is not a report of no servers.
+func TestReplaceCA_WaitsForTheOperator(t *testing.T) {
+	store := newMemory(webParts)
+	store.lists["operator"] = []byte(`[{"role":"operator","serves":true,"calls":true,"dnsNames":["operator"]}]`)
+	i, c := newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	pass(t, i)
+	c.now = c.now.Add(2 * defaultSettleTime)
+	pass(t, i)
+	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, "")
+}
+
+func TestReplaceCA_UnreadableCAKeepsTheStep(t *testing.T) {
+	refused := errors.New("refused")
+	fresh := newMemory(webParts)
+	fresh.failGet[CASecret] = refused
+	i, _ := newIssuer(t, fresh, nil)
+	if err := i.Pass(t.Context()); !errors.Is(err, refused) || fresh.published[Status]["phase"] != PhaseUnknown {
+		t.Fatalf("error %v, status %v", err, fresh.published[Status])
+	}
+
+	store := newMemory(webParts)
+	i, _ = newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	pass(t, i)
+	certificates := store.published[Status][certificatesKey]
+	store.failGet[CASecret] = refused
+	restarted, _ := newIssuer(t, store, nil)
+	for name, issuer := range map[string]*Issuer{"running": i, "restarted": restarted} {
+		if err := issuer.Pass(t.Context()); !errors.Is(err, refused) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := store.published[Status]
+		if got["phase"] != PhaseRotating || got["replacementStep"] != replaceTrustBoth || got[certificatesKey] != certificates {
+			t.Fatalf("%s: status %v", name, got)
+		}
+	}
+}
+
+// A CA that has ended cannot take the first step, so the new one signs at once.
+func TestReplaceCA_AfterItsEnd(t *testing.T) {
+	for _, step := range []string{"", replaceTrustBoth} {
+		t.Run("ended in step "+step, func(t *testing.T) {
+			store := newMemory(webParts)
+			i, c := newIssuer(t, store, nil)
+			pass(t, i)
+			end := i.Snapshot().CANotAfter
+			if step != "" {
+				c.now = end.Add(-time.Hour)
+				annotateCA(t, store, ReplaceStart)
+				pass(t, i)
+			}
+			c.now = end.Add(time.Hour)
+			if step == "" {
+				if err := i.Pass(t.Context()); err == nil || !strings.Contains(store.published[Status]["problem"], ReplaceKey) {
+					t.Fatalf("the status does not say what to do: %v, %v", err, store.published[Status])
+				}
+				annotateCA(t, store, ReplaceStart)
+			}
+			for range 3 {
+				_ = i.Pass(t.Context()) // Fails until the new CA signs.
+			}
+			wantStep(t, store, PhaseRotating, replaceReissue, 2, store.published[Status]["installCAFingerprint"])
+			c.now = c.now.Add(defaultSettleTime)
+			pass(t, i)
+			pass(t, i)
+			wantStep(t, store, PhaseCurrent, "", 1, "")
+		})
 	}
 }

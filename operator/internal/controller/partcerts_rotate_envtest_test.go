@@ -102,6 +102,11 @@ func TestReplaceCA_AgainstTheAPIServer(t *testing.T) {
 	follow(generation())
 	eventually(t, step("reissue"))
 	follow(generation())
+	eventually(t, step("finish"))
+	if got := status()["phase"]; got != issuer.PhaseRotating {
+		t.Fatalf("phase %s while the game servers still trust the old CA", got)
+	}
+	follow(generation())
 	eventually(t, step(""))
 
 	after := status()

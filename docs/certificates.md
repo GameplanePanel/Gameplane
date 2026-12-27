@@ -62,10 +62,11 @@ The issuer does the rest and takes about 12 minutes:
 |---|---|
 | `trust-both` | Every part also trusts the new CA. The old one still signs |
 | `reissue` | Every part gets a certificate of the new CA. The old one is still trusted |
+| `finish` | Every part gets to trust the new CA alone |
 | empty again | The old CA is gone, and so is every certificate it signed |
 
-Between two steps the issuer waits until every certificate has followed, plus
-five minutes for the files to reach the Pods. Wait for the start, then the end:
+After each step the issuer waits until every certificate has followed, and after
+the first two also five minutes for the files to reach the Pods. Wait for the start, then the end:
 
 ```sh
 kubectl -n gameplane-system wait --for=jsonpath='{.data.phase}'=rotating configmap/gameplane-pki-status --timeout=2m
@@ -78,7 +79,13 @@ Then look at `installCAFingerprint` in `gameplane-pki-status`: it is a new one.
   issuer restarts it waits five more minutes and goes on.
 - **It does not go on.** `gameplane-pki-servers` lists the servers that are
   behind under `behind`, and `problem` in `gameplane-pki-status` says what else
-  is wrong. Nothing breaks while it waits: both CAs are trusted.
+  is wrong. Nothing breaks while it waits: both CAs are trusted. It also waits
+  while `gameplane-pki-servers` is missing, which the operator writes: look at
+  whether the operator runs.
+- **The CA has already ended.** Then no part accepts another, and `problem` says
+  so. The same command repairs it: the issuer leaves out the first step, and the
+  parts work again when their new files arrive, within about two minutes. The
+  rest of the replacement follows as usual.
 - **Archive downloads and uploads.** A running backup export or restore upload
   keeps its certificate for as long as it runs. A connection that opens to it
   after the second step fails. Start the export or upload again, or replace the
@@ -111,7 +118,8 @@ kubectl -n gameplane-system wait --for=jsonpath='{.data.settled}'=true configmap
 With Argo CD or Flux each step is one commit to wherever your Secret comes from.
 Changing `pki.caSecretRef.name` to another Secret works too, but it skips the
 steps: calls between parts fail for up to two minutes, until every Pod has its
-new files.
+new files. When your CA has already ended, there is nothing left to keep working:
+put the new certificate and key in at once.
 
 ## Docker Compose panel
 

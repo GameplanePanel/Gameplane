@@ -65,6 +65,11 @@ type Issuer struct {
 	followed      string
 	followedSince time.Time
 
+	// progress is what the last pass that read the CA said about a
+	// replacement, or the pass of an issuer before this one.
+	progress   replacement
+	remembered bool
+
 	mu       sync.Mutex
 	snapshot Snapshot
 }
@@ -112,7 +117,7 @@ func New(cfg Config) (*Issuer, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Issuer{cfg: cfg}, nil
+	return &Issuer{cfg: cfg, progress: replacement{unknown: true}}, nil
 }
 
 // CheckLifetimes reports whether a lifetime and a renewal time fit together.
@@ -171,9 +176,10 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, passTimeout)
 	defer cancel()
 
+	i.remember(ctx)
 	ca, err := i.authority(ctx)
 	if err != nil {
-		return errors.Join(err, i.publish(ctx, nil, replacement{}, err))
+		return errors.Join(err, i.publish(ctx, nil, i.progress, err))
 	}
 	lists, err := i.cfg.Store.PartLists(ctx)
 	if err != nil {
@@ -207,9 +213,37 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	i.mu.Unlock()
 
 	err = errors.Join(problems...)
-	progress, replaceErr := i.replace(ctx, ca, err == nil)
+	operator := slices.ContainsFunc(parts, func(p Part) bool { return p.Role == pki.RoleOperator })
+	progress, replaceErr := i.replace(ctx, ca, err == nil, operator)
+	i.progress = progress
 	err = errors.Join(err, replaceErr)
 	return errors.Join(err, i.publish(ctx, ca, progress, err))
+}
+
+// remember takes over what the issuer before this one published. A restart
+// while the CA cannot be read must neither end a replacement in the status nor
+// drop the ends of the certificates.
+func (i *Issuer) remember(ctx context.Context) {
+	if i.remembered {
+		return
+	}
+	status, err := i.cfg.Store.Published(ctx, Status)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return // The next pass asks again.
+	}
+	i.remembered = true
+	if phase := status["phase"]; phase == PhaseCurrent || phase == PhaseRotating {
+		i.progress = replacement{step: status["replacementStep"]}
+	}
+	seen, ok, err := ParseStatus(status)
+	if err != nil {
+		i.cfg.Log.Warn("cannot read the last status", "error", err)
+	}
+	if ok {
+		i.mu.Lock()
+		i.snapshot = seen
+		i.mu.Unlock()
+	}
 }
 
 // authority returns the install CA, creating it on a new install.
