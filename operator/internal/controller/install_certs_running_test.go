@@ -165,6 +165,9 @@ func TestRefusedServerFollowsTheInstallCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The template does not exist, so the pass ends before any child.
+	if err := r.Get(t.Context(), client.ObjectKeyFromObject(gs), gs); err != nil {
+		t.Fatal(err)
+	}
 	gs.Spec.TemplateRef.Name = "absent"
 	if err := r.Update(t.Context(), gs); err != nil {
 		t.Fatal(err)
