@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -104,7 +106,7 @@ func policyInventory(ctx context.Context, rt *access.Runtime, identity string) (
 		for _, ns := range scope.AllowedNamespaces {
 			id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
 			if err != nil {
-				partial = true
+				partial = partial || !errors.Is(err, kube.ErrWorkloadNamespaceAbsent)
 				continue
 			}
 			servers, incomplete := rt.ReviewServers(ctx, id)

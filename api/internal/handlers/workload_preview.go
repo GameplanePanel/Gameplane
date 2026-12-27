@@ -3,14 +3,15 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
@@ -67,7 +68,7 @@ func inspectScope(ctx context.Context, target scope.WorkloadIdentity) scopeInven
 	for _, ns := range namespaces {
 		live, err := rt.Registry.ResolveWorkloadScope(ctx, target.Cluster, ns)
 		if err != nil || !target.Covers(live) {
-			if target.Namespace != "*" || !apierrors.IsNotFound(err) {
+			if target.Namespace != "*" || !errors.Is(err, kube.ErrWorkloadNamespaceAbsent) {
 				inventory.partial = true
 			}
 			continue

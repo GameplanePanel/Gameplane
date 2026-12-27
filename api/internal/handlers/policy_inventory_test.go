@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -127,9 +128,63 @@ func TestMatchingInstallationsVerifiesTheListedTemplates(t *testing.T) {
 	if _, err := templates.Create(ctx, forged, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	f.dynamic.ClearActions()
+	f.typed.ClearActions()
 	got, partial = matchingInstallations(ctx, f.rt, publicationIdentity)
 	if !partial || len(got) != 1 || got[0] != want {
 		t.Fatalf("copied proof returned %+v, partial=%v, want only %+v and partial", got, partial, want)
+	}
+	if got := f.calls()["get configmaps"]; got != 1 {
+		t.Fatalf("the same proof required %d reads, want one verified separately for each UID", got)
+	}
+}
+
+func TestReviewInventoryDistinguishesNamespaceAbsence(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		missing string
+		offline bool
+		partial bool
+		count   int
+	}{
+		{"optional namespace", "optional", false, false, 1},
+		{"registration", metav1.NamespaceSystem, false, true, 0},
+		{"transport", "optional", true, true, 1},
+		{"generic 404", "optional", true, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPolicyInventoryFixture(t)
+			withAllowedNamespaces(t, []string{scope.DefaultNamespace, "optional"})
+			ctx := access.WithRuntime(t.Context(), f.rt)
+			if tc.offline {
+				f.typed.PrependReactor("get", "namespaces", func(a ktesting.Action) (bool, runtime.Object, error) {
+					if a.(ktesting.GetAction).GetName() == tc.missing {
+						if tc.name == "generic 404" {
+							return true, nil, &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReasonNotFound, Code: 404}}
+						}
+						return true, nil, apierrors.NewServiceUnavailable("offline")
+					}
+					return false, nil, nil
+				})
+			} else if tc.missing == metav1.NamespaceSystem {
+				if err := f.typed.CoreV1().Namespaces().Delete(ctx, tc.missing, metav1.DeleteOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, partial := policyInventory(ctx, f.rt, publicationIdentity)
+			if partial != tc.partial || len(got) != tc.count {
+				t.Fatalf("template review got %d servers, partial=%v", len(got), partial)
+			}
+			scopeID := scope.WorkloadIdentity{Cluster: "local", RegistrationUID: "reg-local", Namespace: "*"}
+			coverage := inspectScope(ctx, scopeID)
+			if coverage.partial != tc.partial || len(coverage.servers) != tc.count {
+				t.Fatalf("workload review got %d servers, partial=%v", len(coverage.servers), coverage.partial)
+			}
+			scopeID.Namespace, scopeID.NamespaceUID = "optional", "former"
+			if exact := inspectScope(ctx, scopeID); !exact.partial || len(exact.servers) != 0 {
+				t.Fatalf("the exact old namespace remained usable: %d servers, partial=%v", len(exact.servers), exact.partial)
+			}
+		})
 	}
 }
 

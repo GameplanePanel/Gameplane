@@ -743,6 +743,8 @@ An inventory page reads each signed module's proof ConfigMap once from the selec
 
 Impact previews for server roles, GameTemplate permissions, workload scopes and namespace Blocks verify the listed server UIDs against a fresh snapshot. A single server can use a point read. Template reviews include installed templates with no servers. A replacement UID never inherits a row from the first scan. Incomplete pages, changed scopes and missing evidence make coverage partial. Read sharing ends with that scan. A confirmation repeats the checks before writing.
 
+For a cluster-wide review, a confirmed missing workload namespace contributes no servers. The response must identify that namespace by name on the verified cluster. A missing registration, a generic gateway 404 or an unreachable cluster leaves coverage partial. A review of a specific namespace still requires its original UID.
+
 **Network captures**
 
 The API resolves the actual server or node capture backend before authorizing the request. Each backend has independent read, enable, disable, start, stop, download and delete duties. Each mutation requires the matching backend's metadata view. Node diagnostic opt-in and opt-out also require the existing cluster-wide administrative guard. `captures:manage` retains its historical effects. Feature gates, UID checks, retention and synchronous audit apply to every permitted request.
