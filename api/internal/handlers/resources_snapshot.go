@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -41,6 +42,10 @@ func writeServerValidationError(w http.ResponseWriter, req *http.Request, err er
 	if errors.Is(err, errSnapshotSourceUnavailable) || errors.Is(err, errCustomVersionTemplateUnavailable) ||
 		errors.Is(err, errProbeTemplateUnavailable) {
 		code = http.StatusServiceUnavailable
+	}
+	if errors.Is(err, errDNSZonesUnavailable) {
+		slog.WarnContext(req.Context(), "server save refused: DNS zones unreadable", "err", err)
+		code, err = http.StatusServiceUnavailable, errDNSZonesUnavailable
 	}
 	httperr.WriteCode(w, req, code, err)
 }

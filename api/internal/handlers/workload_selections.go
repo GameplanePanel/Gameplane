@@ -40,12 +40,12 @@ func readTargetSelections(ctx context.Context, q db.Reader, role string) (map[st
 
 func validateWorkloadSelections(role workloadRole) error {
 	for key := range role.Selections {
-		if (key != "templates:use" && key != "destinations:use" && key != "servers:security") || !slices.Contains(role.Permissions, key) {
+		if !panelWorkloadChoice(key) || !slices.Contains(role.Permissions, key) {
 			return errScopeEligibility
 		}
 	}
 	for _, key := range role.Permissions {
-		if key == "templates:use" || key == "destinations:use" || key == "servers:security" {
+		if panelWorkloadChoice(key) {
 			def, _ := rbac.LookupFleetPermission(key)
 			if key == "servers:security" && len(role.Selections[key]) == 0 {
 				return errScopeEligibility
@@ -77,7 +77,7 @@ func (h *userHandler) targetOptions(ctx context.Context, u *auth.User, id scope.
 	}
 	reg, _ := h.clusters.(*kube.Registry)
 	for _, key := range keys {
-		if key != "templates:use" && key != "destinations:use" && key != "servers:security" {
+		if !panelWorkloadChoice(key) {
 			continue
 		}
 		allowed, err := read(ctx, h.db.DB, u.ID, id, key)
@@ -98,7 +98,7 @@ func (h *userHandler) targetOptions(ctx context.Context, u *auth.User, id scope.
 			continue
 		}
 		k, ok := reg.Get(id.Cluster)
-		if !ok || k == nil || k.Typed == nil || key == "templates:use" && k.Dynamic == nil {
+		if !ok || k == nil || k.Typed == nil || (key == "templates:use" || key == dnsPublishKey) && k.Dynamic == nil {
 			return nil, errScopeChanged
 		}
 		if key == "templates:use" {
@@ -116,6 +116,19 @@ func (h *userHandler) targetOptions(ctx context.Context, u *auth.User, id scope.
 						name = v.GetName()
 					}
 					out[key] = append(out[key], fleetTargetOption{ID: string(v.GetUID()), Name: name})
+				}
+			}
+			continue
+		}
+		if key == dnsPublishKey {
+			zones, err := listDNSZones(ctx, k)
+			if err != nil {
+				return nil, err
+			}
+			for i := range zones {
+				zone := strAt(&zones[i], "spec", "zone")
+				if uid := string(zones[i].GetUID()); grant(uid) && zone != "" && zones[i].GetDeletionTimestamp() == nil {
+					out[key] = append(out[key], fleetTargetOption{ID: uid, Name: zone})
 				}
 			}
 			continue
