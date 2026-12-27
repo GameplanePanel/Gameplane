@@ -180,7 +180,7 @@ cat >"${OUTSIDE}/values.yaml" <<'EOF'
 ingress: { enabled: false }
 web: { enabled: false }
 defaultModuleSource: { enabled: false }
-api: { telemetry: { enabled: false } }
+api: { telemetry: { enabled: false }, db: { driver: sqlite } }
 EOF
 
 STAGE=build

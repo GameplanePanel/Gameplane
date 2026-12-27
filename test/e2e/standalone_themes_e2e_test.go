@@ -110,7 +110,7 @@ func installStandaloneThemesPanel(t *testing.T) {
 	})
 	cmd := exec.CommandContext(t.Context(), "helm", "install", standaloneThemesRelease, chart,
 		"--namespace", standaloneThemesNamespace, "--kube-context", envInstance.Context, "--create-namespace",
-		"--set", "image.registry=gameplane-test,image.tag="+tag+",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
+		"--set", "image.registry=gameplane-test,image.tag="+tag+",operator.enabled=false,api.standalone=true,api.db.driver=sqlite,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
 		"--wait", "--timeout", "5m")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("install standalone themes panel: %v: %s", err, out)

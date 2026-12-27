@@ -8,7 +8,7 @@ helm dependency build charts/gameplane-monitoring > /dev/null
 helm dependency build charts/gameplane-dns > /dev/null
 helm dependency build charts/gameplane-sftp > /dev/null
 # The add-on takes the shape of the install from a render of the main chart.
-helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
   --set 'operator.gameNamespaces={tenant-b,gameplane-games}' > "$scratch/main.yaml"
 python3 charts/tests/install_values.py < "$scratch/main.yaml" > "$scratch/install.yaml"
 helm template gameplane-monitoring charts/gameplane-monitoring -f "$scratch/install.yaml" \
@@ -42,7 +42,7 @@ docker run --rm --volume "$scratch:/work:ro" --workdir /work --entrypoint /bin/p
 
 # Control-plane alerts, rendered with every optional component enabled. SFTP
 # and DNS bring the rules of their own targets.
-helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
   --set 'operator.gameNamespaces={tenant-b,gameplane-games}' > "$scratch/platform.yaml"
 python3 charts/tests/install_values.py < "$scratch/platform.yaml" > "$scratch/platform-install.yaml"
 printf -- '---\n' >> "$scratch/platform.yaml"

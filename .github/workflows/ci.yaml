@@ -1273,7 +1273,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm lint charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh
+      - run: helm lint charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite
       # Add-on charts (spec 058): each brings charts/<name>/ci/lint-values.yaml,
       # the main.* values that stand in for the install record without a cluster.
       - name: helm lint add-on charts
@@ -1375,7 +1375,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh > /tmp/rendered.yaml
+      - run: helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite > /tmp/rendered.yaml
       - name: check source chart image selection
         run: python3 charts/tests/check_source_chart.py
       # Add-on charts (spec 058) vendor gameplane-lib; the render steps below
@@ -1441,7 +1441,7 @@ jobs:
           grep -q 'kind: NetworkPolicy' /tmp/rendered.yaml
       - name: backup/restore Job egress policy renders (F-215)
         run: |
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
             --show-only templates/networkpolicies.yaml > /tmp/netpol.yaml
           grep -q 'name: allow-backup-restore-egress' /tmp/netpol.yaml
           awk '/name: allow-backup-restore-egress/,/^---$/' /tmp/netpol.yaml \
@@ -1532,7 +1532,7 @@ jobs:
                 --set api.oidc.redirectURL=https://gameplane.example/auth/oidc/callback)
           rules='api.oidc.roleRules=[{"group":"sys-admin","role":"admin"},{"group":"gameplane login only, staff","role":"login-only"}]'
           # Old form only: the per-role flags exactly as before, no rules flag.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh "${oidc[@]}" \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite "${oidc[@]}" \
             --set-json 'api.oidc.roleMappings={"admin":["gp-admins"],"operator":["gp-ops","gp-sre"],"viewer":["gp-view"]}' \
             --show-only templates/api.yaml > /tmp/api-oidc-old.yaml
           grep -qF -- '- "--oidc-role-mapping-admin=gp-admins"' /tmp/api-oidc-old.yaml
@@ -1543,7 +1543,7 @@ jobs:
             exit 1
           fi
           # New form: exactly one JSON flag, in list order, and no per-role flags.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh "${oidc[@]}" \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite "${oidc[@]}" \
             --set-json "$rules" \
             --show-only templates/api.yaml > /tmp/api-oidc-rules.yaml
           if [ "$(grep -c -- '--oidc-role-rules=' /tmp/api-oidc-rules.yaml)" -ne 1 ]; then
@@ -1556,7 +1556,7 @@ jobs:
             exit 1
           fi
           # Both forms: the render fails and names both keys (OD-1).
-          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh "${oidc[@]}" \
+          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite "${oidc[@]}" \
             --set-json "$rules" \
             --set-json 'api.oidc.roleMappings={"admin":["gp-admins"]}' > /tmp/api-oidc-both.txt 2>&1; then
             echo "::error::api.oidc.roleRules together with api.oidc.roleMappings unexpectedly rendered"
@@ -1571,12 +1571,12 @@ jobs:
         # it and refuses the setting that used to turn it on.
         run: |
           # api.telemetry.enabled=false is the hard off switch.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
             --set api.telemetry.enabled=false \
             --show-only templates/api.yaml > /tmp/api-telemetry-off.yaml
           grep -q -- '--telemetry-disabled' /tmp/api-telemetry-off.yaml
           # The old receiver setting stops the render and names the add-on.
-          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
                --set api.telemetry.receiver.enabled=true > /dev/null 2> /tmp/api-telemetry-bundled.err; then
             echo "::error::api.telemetry.receiver.enabled=true rendered; the receiver is an add-on chart"
             exit 1
@@ -1588,7 +1588,7 @@ jobs:
           awk '/name: gameplane-addon-telemetry-receiver/,/^---$/' /tmp/telemetry-receiver-addon.yaml \
             | grep -q 'ingestURL: "https://gameplane-telemetry-receiver.gameplane-system.svc:8443/ingest"'
           # A custom endpoint is used as-is and is never marked bundled.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
             --set api.telemetry.endpoint=https://telemetry.example.com/ingest \
             --show-only templates/api.yaml > /tmp/api-telemetry-custom.yaml
           grep -q -- '--telemetry-endpoint=https://telemetry.example.com/ingest' /tmp/api-telemetry-custom.yaml
@@ -1598,7 +1598,7 @@ jobs:
           fi
           # Defaults render no endpoint (the API falls back to the receiver
           # add-on when one is installed, else to its compiled-in default).
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
             --show-only templates/api.yaml > /tmp/api-telemetry-default.yaml
           if grep -q -- '--telemetry-endpoint' /tmp/api-telemetry-default.yaml; then
             echo "::error::default values rendered a --telemetry-endpoint"
@@ -1688,7 +1688,7 @@ jobs:
         # release could install but never upgrade.
         run: |
           helm template gp charts/gameplane --set-string image.tag=dev --namespace gpns --is-upgrade \
-            --set-string api.accessResetCheckpoint=fresh > /tmp/rendered-gp.yaml
+            --set-string api.accessResetCheckpoint=fresh,api.db.driver=sqlite > /tmp/rendered-gp.yaml
           python3 - <<'PY'
           import sys, yaml
           docs = list(yaml.safe_load_all(open('/tmp/rendered-gp.yaml')))
@@ -1698,7 +1698,7 @@ jobs:
                    and d.get('metadata', {}).get('name', '').endswith('-strategy-migrate')]
           if not roles:
               sys.exit("::error::no strategy-migrate Role rendered with --is-upgrade "
-                        "(api.db.driver=sqlite is the chart default)")
+                        "(the render sets api.db.driver=sqlite)")
           resource_names = {n for rule in roles[0].get('rules', [])
                              for n in rule.get('resourceNames', [])}
           if not resource_names & deploy_names:
@@ -1719,7 +1719,7 @@ jobs:
           trap 'cp /tmp/values.yaml.orig charts/gameplane/values.yaml' EXIT
           cp charts/gameplane/values.yaml /tmp/values.yaml.orig
           cp charts/gameplane/testdata/upgrade-from-v0.2.0-beta.8-values.yaml charts/gameplane/values.yaml
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --include-crds > /tmp/rendered-reuse-values.yaml
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite --include-crds > /tmp/rendered-reuse-values.yaml
           python3 - <<'PY'
           import yaml
           docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-reuse-values.yaml')) if d]
@@ -1739,7 +1739,7 @@ jobs:
           PY
           # Spec 058: the receiver is an add-on chart. Over beta.8's values the
           # old setting, once true, stops the upgrade and names the add-on.
-          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
                --values charts/gameplane/testdata/upgrade-from-v0.2.0-beta.8-values.yaml \
                --set api.telemetry.receiver.enabled=true > /dev/null 2> /tmp/reuse-values-receiver.err; then
             echo "::error::beta.8 values with api.telemetry.receiver.enabled=true rendered"
@@ -1796,7 +1796,7 @@ jobs:
         # The release workflows check the root key against the signing secret;
         # this checks the chart's copy against the root key.
         run: |
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
             --set defaultModuleSource.oci.verify.enabled=true \
             --show-only templates/module-cosign-key.yaml > /tmp/keysecret.yaml
           # The rendered Secret carries the key under stringData/data; pull the
@@ -1829,7 +1829,7 @@ jobs:
               raise SystemExit("could not find the Keycloak 'Or in values.yaml' example in docs/oidc.md")
           print(m.group(1))
           PY
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
             -f /tmp/oidc-example-values.yaml \
             --show-only templates/api.yaml > /tmp/rendered-oidc.yaml
           grep -q 'GAMEPLANE_OIDC_CLIENT_SECRET' /tmp/rendered-oidc.yaml
@@ -2182,7 +2182,7 @@ jobs:
             job_timeout: 130 # Boots a four-node kind cluster, installs CloudNativePG and the chart with the bundled database.
           - bucket: bundled-db-single
             parallel: 1
-            test_timeout: 30m # one copy, a drain and three copies of the bundled database on the cluster's only node (spec 055)
+            test_timeout: 45m # one copy, a drain and three copies of the bundled database on the cluster's only node, then the choice of the database and two panels that name none (spec 055)
             job_timeout: 60 # Boots a kind cluster, installs the chart and CloudNativePG, runs the bucket's suite.
           - bucket: internal-tls
             parallel: 1
@@ -2226,6 +2226,7 @@ jobs:
           helm upgrade --install gameplane ./charts/gameplane --kube-context "kind-$cluster" \
             --namespace gameplane-system --create-namespace \
             --set-string image.registry=gameplane-test --set-string image.tag=e2e \
+            --set api.db.driver=sqlite \
             --set web.replicas=0
           # The telemetry receiver is an add-on chart (spec 058), installed
           # from the same checkout after the main chart.
@@ -2319,7 +2320,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || matrix.bucket == 'addons' && 'gameplane-system,gameplane-games,e2e-addons-split,e2e-addons-plain,e2e-addons-monitoring,e2e-addons-version,gameplane-diagnostics' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,e2e-db-new,e2e-db-kept,e2e-db-own-server,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || matrix.bucket == 'addons' && 'gameplane-system,gameplane-games,e2e-addons-split,e2e-addons-plain,e2e-addons-monitoring,e2e-addons-version,gameplane-diagnostics' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:
@@ -2381,7 +2382,7 @@ jobs:
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: bundled-db-single
             parallel: 1
-            test_timeout: 30m # one copy, a drain and three copies of the bundled database on the cluster's only node (spec 055)
+            test_timeout: 45m # one copy, a drain and three copies of the bundled database on the cluster's only node, then the choice of the database and two panels that name none (spec 055)
             job_timeout: 60 # Boots a kind cluster, installs the chart and CloudNativePG, runs the bucket's suite.
     env:
       CLUSTER: gameplane-e2e
@@ -2537,7 +2538,7 @@ jobs:
       - name: run go e2e (upgrade)
         env:
           GAMEPLANE_E2E_ARGOCD: ${{ matrix.arch == 'amd64' && '1' || '' }}
-          UPGRADE_TEST_TIMEOUT: ${{ matrix.arch == 'amd64' && '55m' || '35m' }}
+          UPGRADE_TEST_TIMEOUT: 55m
         run: |
           RUN_REGEX="$(./test/e2e/buckets.sh regex upgrade)"
           cd test/e2e && \
@@ -2558,7 +2559,7 @@ jobs:
     needs: [changes, build-images-arm64]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-upgrade == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-upgrade-arm64')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    timeout-minutes: 60 # Same, plus a chart upgrade across versions.
+    timeout-minutes: 80 # Same, plus a chart upgrade across versions and one of a panel that names no database (spec 055).
     permissions:
       contents: read
     strategy:

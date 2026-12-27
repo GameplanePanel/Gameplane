@@ -7,7 +7,7 @@ trap 'rm -rf "$scratch"' EXIT
 helm dependency build charts/gameplane-sftp > /dev/null
 main() { # main <out> [helm --set args...]: the main chart alone
   local out="$1"; shift
-  helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --namespace gameplane-system "$@" > "$out"
+  helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite --namespace gameplane-system "$@" > "$out"
 }
 render() { # render <out> [helm --set args...]: the main chart in $install with the SFTP add-on beside it
   local out="$1"; shift

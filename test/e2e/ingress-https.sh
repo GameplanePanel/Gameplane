@@ -30,7 +30,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
 # render prints the chart's Ingresses, with the given extra values.
 render() {
   helm template gameplane charts/gameplane --namespace gameplane-system \
-    --set-string image.tag=test,api.accessResetCheckpoint=fresh \
+    --set-string image.tag=test,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
     --set ingress.host="${host}" --set ingress.tls=false \
     --show-only templates/ingress.yaml "$@"
 }

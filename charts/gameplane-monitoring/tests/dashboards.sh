@@ -7,7 +7,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 helm dependency build charts/gameplane-monitoring > /dev/null
 # The add-on takes the shape of the install from a render of the main chart.
-helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
   --set 'operator.gameNamespaces={tenant-b,gameplane-games}' > "$scratch/main.yaml"
 python3 charts/tests/install_values.py < "$scratch/main.yaml" > "$scratch/install.yaml"
 helm template gameplane-monitoring charts/gameplane-monitoring -f "$scratch/install.yaml" \

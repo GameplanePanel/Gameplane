@@ -116,6 +116,7 @@ func TestGameWorkerPoolAndQuota(t *testing.T) {
 	rendered, err := exec.CommandContext(ctx, "helm", "template", ns, chart, "-n", "gameplane-system", "-f", path,
 		"--set-string", "image.tag="+e.Tag,
 		"--set-string", "api.accessResetCheckpoint=fresh",
+		"--set", "api.db.driver=sqlite",
 		"--show-only", "templates/game-worker-admission.yaml", "--show-only", "templates/tenant-quotas.yaml").CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm: %v: %s", err, rendered)

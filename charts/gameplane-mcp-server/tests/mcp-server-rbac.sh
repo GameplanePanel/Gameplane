@@ -6,7 +6,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 # The MCP server is an add-on chart (spec 058): the main chart describes the
 # install, and the add-on renders beside it.
-helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --namespace gameplane-system \
+helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite --namespace gameplane-system \
   --set 'operator.gameNamespaces={tenant-b}' > "$scratch/main.yaml"
 python3 charts/tests/install_values.py < "$scratch/main.yaml" > "$scratch/values.yaml"
 cp -R charts "$scratch/charts"
@@ -15,7 +15,7 @@ helm template gameplane-mcp-server "$scratch/charts/gameplane-mcp-server" --name
   --values "$scratch/values.yaml" > "$scratch/addon.yaml"
 { cat "$scratch/main.yaml"; echo '---'; cat "$scratch/addon.yaml"; } > "$scratch/enabled.yaml"
 # Not installed: only the main chart.
-helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --namespace gameplane-system \
+helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite --namespace gameplane-system \
   > "$scratch/disabled.yaml"
 python3 - "$scratch" <<'PY'
 import pathlib,sys,yaml
