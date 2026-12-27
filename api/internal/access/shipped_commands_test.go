@@ -55,7 +55,7 @@ func TestInstalledGameActions(t *testing.T) {
 		checks[key] = "power.restart"
 	}
 	requiredChoices := map[string]bool{"cs2/pause-match": true, "cs2/restart-round": true, "ark-survival-evolved/save-world": true}
-	games, checked := 0, 0
+	games, checked, reviewed := 0, 0, 0
 	sawNonConsole := false
 	for _, path := range paths {
 		game := filepath.Base(filepath.Dir(path))
@@ -71,6 +71,13 @@ func TestInstalledGameActions(t *testing.T) {
 				if d.Definition == "" || srv.Target.Definitions[d.ID] != d.Definition || d.Meaning["classified"] != true {
 					t.Errorf("%s: incomplete action proposal %q", game, d.ID)
 				}
+				if assignable[d.Selector.ActionID] && d.ID == sa.QuickActionID(d.Selector.ActionID) {
+					t.Errorf("%s: extra suggestion for an already named command %q", game, d.Selector.ActionID)
+				}
+				if !assignable[d.Selector.ActionID] {
+					reviewed++
+				}
+				checkShippedSelection(t, game, srv, d)
 				assignable[d.Selector.ActionID] = true
 			}
 		}
@@ -114,8 +121,61 @@ func TestInstalledGameActions(t *testing.T) {
 	if len(requiredChoices) > 0 {
 		t.Errorf("missing individual controls: %v", requiredChoices)
 	}
+	// The current catalog has 90 delegable buttons. The other 34 are the
+	// native exceptions above, four console controls and four restart
+	// commands that cannot be declared as narrow actions.
+	if reviewed < 90 {
+		t.Errorf("only %d of %d installed actions offered for individual review", reviewed, checked)
+	}
 	if len(paths) < 35 || games < 26 || checked < 124 || !sawNonConsole || len(native) != 0 || len(checks) != 0 {
 		t.Fatalf("found %d modules, checked %d games and %d actions, saw non-console save %v, missing native %v and required %v", len(paths), games, checked, sawNonConsole, native, checks)
+	}
+}
+
+// Follow every individual choice through publication, qualification and
+// dispatch. Supply its other required views, never a console or fleet grant.
+func checkShippedSelection(t *testing.T, game string, srv Server, d sa.PermissionDefinition) {
+	t.Helper()
+	id := d.Selector.ActionID
+	key := game + "/" + id
+	change := PublicationChange{Operation: "publish-permission", ID: d.ID}
+	policy, err := emptyPublication(srv.Target.Template).Propose(srv.Candidate, change, 1)
+	if err != nil || len(policy.Permissions) != 1 {
+		t.Fatalf("%s: could not publish only %s: %v", key, d.ID, err)
+	}
+	effect, supported := srv.NamedCommand(id)
+	if !supported || effect == "console.send" {
+		t.Fatalf("%s: offered a console-only command for delegation", key)
+	}
+	needed := []sa.Grant{{Action: "server.view"}}
+	if effect != "" {
+		needed = append(needed, sa.Grant{Action: effect})
+		a, _ := sa.Lookup(effect)
+		for _, dep := range a.Required {
+			if dep != "server.view" {
+				needed = append(needed, sa.Grant{Action: dep})
+			}
+		}
+	}
+	published := policy.Permissions[d.ID].Grant
+	ref := sa.PermissionReference{Template: srv.Target.Template, ID: d.ID, Definition: d.Definition}
+	published.TemplatePermission = &ref
+	member := Snapshot{Target: srv.Target, enabled: true, UserID: 4, allows: []assignment{{grants: needed}}}
+	member.applyTemplate(map[string]approved{d.ID: {definition: d.Definition, grant: published}}, nil)
+	gates := srv.Gates(auth.WithUser(t.Context(), &auth.User{ID: member.UserID}))
+	request := srv.Request(d.Action, d.Selector, Projection(d.Action))
+	if member.Decide(request, gates).Status == Permitted {
+		t.Fatalf("%s: publishing a permission granted access", key)
+	}
+	member.allows = append(member.allows, assignment{grants: []sa.Grant{{Action: d.Action, TemplatePermission: &ref}}})
+	member.applyTemplate(member.approved, nil)
+	decision := member.Decide(request, gates)
+	if decision.Status != Permitted || decision.ConsoleShortcut || len(decision.Grants) != 1 || decision.Grants[0].Permission != d.ID {
+		t.Fatalf("%s: exact selection did not authorize the named command: %+v", key, decision)
+	}
+	member.blocks = []block{{action: d.Action, selectors: published.Selectors}}
+	if blocked := member.Decide(request, gates); blocked.Status != Denied || len(blocked.Blocks) != 1 {
+		t.Fatalf("%s: exact selector Block did not hold: %+v", key, blocked)
 	}
 }
 
