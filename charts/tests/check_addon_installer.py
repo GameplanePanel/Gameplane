@@ -43,7 +43,8 @@ def check_rights(rules):
     needed = set()
     for name, values in ADDONS.items():
         with built(name) as chart:
-            objects = render_addon(chart, base(main=main_values(captureEnabled=True, ciliumPolicies="always"), **values), release=name)
+            objects = render_addon(chart, base(main=main_values(captureEnabled=True, ciliumPolicies="always",
+                                                                    controlPlaneNamespace="gameplane-system-credentials"), **values), release=name)
         for obj in objects:
             group = obj["apiVersion"].rpartition("/")[0]
             needed.add((group, resource(obj["kind"])))

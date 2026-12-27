@@ -42,7 +42,7 @@ func TestKeys(t *testing.T) {
 		DNS:               {"version", "schema"},
 		MCPServer:         {"version", "schema"},
 		Monitoring:        {"version", "schema"},
-		SFTP:              {"version", "schema", "publicAddress", "port", "hostKeySecret", "serviceTokenSecret", "local"},
+		SFTP:              {"version", "schema", "publicAddress", "port", "hostKeySecret", "serviceTokenSecret", "local", "nodePortService"},
 		AuditSyslogBridge: {"version", "schema", "webhookURL"},
 		TelemetryReceiver: {"version", "schema", "ingestURL"},
 		NodeDiagnostics:   {"version", "schema", "namespace", "storageClass"},
