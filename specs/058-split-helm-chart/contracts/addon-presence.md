@@ -32,7 +32,7 @@ One ConfigMap per installed add-on, in the control-plane namespace, rendered by 
 
 ## API route
 
-`GET /api/v1/admin/addons`, admin only. Returns, for each of the seven names: `installed`, `version`, `state` (`ok`, `behind`, `ahead`, `unreadable`) and the install command for the ones not installed. A panel built without a release version (`dev`, `edge`) cannot compare versions and reports a readable record as `ok`. Nothing about add-ons is shown before sign-in (rule 3).
+`GET /api/v1/admin/addons`, admin only. Returns, for each of the seven names: `installed`, `version`, `state` (`ok`, `behind`, `ahead`, `unreadable`) and the install command for the ones not installed. A setting the chart cannot install without stands in the command as a placeholder in angle brackets, unquoted, so a shell refuses the command until it is filled in. A panel built without a release version (`dev`, `edge`) cannot compare versions and reports a readable record as `ok`. Nothing about add-ons is shown before sign-in (rule 3).
 
 ## The install record
 
@@ -45,6 +45,7 @@ One ConfigMap, `gameplane-install`, in the control-plane namespace, rendered by 
 | `networkPolicies` | `true` or `false` | `main.networkPolicies` |
 | `apiEnabled`, `operatorEnabled`, `standalone` | The shape of the install | `main.apiEnabled`, `main.operatorEnabled`, `main.standalone` |
 | `imageRegistry`, `imageTag` | Defaults for add-on images | `image.registry`, `image.tag` |
+| `imagePullSecrets` | Comma-separated names of the pull secrets an add-on without its own uses | `image.pullSecrets` |
 | `podSecurityVersion` | Pinned admission version | `main.podSecurityVersion` |
 | `controlPlaneNamespace` | Namespace of the shared cluster credentials; the DNS Secret namespaces are named after it | `main.controlPlaneNamespace` |
 | `apiServerCIDRs`, `kubeletCIDRs`, `privateCIDRs`, `ciliumPolicies` | The main chart's network policy settings, so an add-on's own policies match them | `main.` plus the same name |

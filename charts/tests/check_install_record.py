@@ -9,7 +9,7 @@ from check_gateway import one, render
 
 KEYS = {
     "version", "gamesNamespaces", "networkPolicies", "apiEnabled", "operatorEnabled", "standalone",
-    "imageRegistry", "imageTag", "podSecurityVersion", "clusterID", "databaseInstances", "databaseBackup",
+    "imageRegistry", "imageTag", "imagePullSecrets", "podSecurityVersion", "clusterID", "databaseInstances", "databaseBackup",
     "controlPlaneNamespace", "apiServerCIDRs", "kubeletCIDRs", "privateCIDRs", "ciliumPolicies",
 }
 ADDONS = ["dns", "sftp", "mcp-server", "audit-syslog-bridge", "telemetry-receiver", "monitoring", "node-diagnostics"]
@@ -49,6 +49,7 @@ def main():
     assert data["networkPolicies"] == "true"
     assert data["imageRegistry"] == "ghcr.io/gameplanepanel/gameplane"
     assert data["imageTag"] == "dev", "an install that pins a tag passes it on to its add-ons"
+    assert data["imagePullSecrets"] == ""
     assert data["podSecurityVersion"] == "v1.34"
     assert data["clusterID"] == ""
     assert data["controlPlaneNamespace"] == "gameplane-system-credentials"
@@ -72,6 +73,7 @@ def main():
     assert custom["apiServerCIDRs"] == "192.0.2.1/32,2001:db8::1/128"
     assert (custom["kubeletCIDRs"], custom["ciliumPolicies"]) == ("192.0.2.0/24", "never")
     assert custom["imageRegistry"] == "mirror.example/gameplane"
+    assert custom["imagePullSecrets"] == "mirror,spare"
     assert custom["podSecurityVersion"] == "v1.33"
 
     standalone_objects = render({"api": {"standalone": True}, "operator": {"enabled": False}})
