@@ -15,7 +15,7 @@ export function useSettingsRead<T>(target: ResourceTarget, queryKey: QueryKey, p
     refetchOnMount: "always",
     retry: false,
     refetchInterval: 10_000,
-    queryFn: ({ signal }) => api<T>(path, { cluster: target.cluster, signal }),
+    queryFn: ({ signal }) => api<T>(path, { cluster: target.cluster, signal, captureSettingsRevision: true }),
   });
   return {
     active,

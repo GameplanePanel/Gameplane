@@ -22,7 +22,7 @@ func TestHostnameEditorDistinguishesConflictFromDenial(t *testing.T) {
 		change string
 		want   int
 	}{
-		{"unchanged", http.StatusOK}, {"metadata", http.StatusConflict}, {"status", http.StatusConflict},
+		{"unchanged", http.StatusOK}, {"heartbeat", http.StatusOK}, {"metadata", http.StatusConflict}, {"status", http.StatusConflict},
 		{"mixed", http.StatusForbidden}, {"replacement", http.StatusForbidden}, {"revoked", http.StatusForbidden}, {"session", http.StatusForbidden},
 	} {
 		t.Run(tc.change, func(t *testing.T) {
@@ -57,9 +57,11 @@ func TestHostnameEditorDistinguishesConflictFromDenial(t *testing.T) {
 					if err := blockContentAction(ctx, rt, actor.ID, "settings.networking.edit"); err != nil {
 						t.Fatal(err)
 					}
-				case "metadata", "status", "replacement":
+				case "metadata", "status", "replacement", "heartbeat":
 					gs.SetResourceVersion("38")
 					switch tc.change {
+					case "heartbeat":
+						gs.Object["status"] = map[string]any{"agent": map[string]any{"lastHeartbeat": "2026-01-01T00:00:01Z"}}
 					case "metadata":
 						gs.SetAnnotations(map[string]string{"gameplane.local/template-baseline": "observed"})
 					case "status":
@@ -80,6 +82,9 @@ func TestHostnameEditorDistinguishesConflictFromDenial(t *testing.T) {
 			stored, err := k.GetServer(ctx, gs.GetNamespace(), gs.GetName())
 			if err != nil || (strAt(stored, "spec", "networking", "hostname") == hostname) != (tc.want == 200) || strAt(stored, "spec", "networking", "expose") != "" {
 				t.Fatalf("unexpected write after %s: %v %v", tc.change, stored, err)
+			}
+			if tc.change == "heartbeat" && (stored.GetResourceVersion() != "38" || strAt(stored, "status", "agent", "lastHeartbeat") != "2026-01-01T00:00:01Z") {
+				t.Fatal("scoped edit discarded the agent observation")
 			}
 			if tc.want != http.StatusConflict {
 				return

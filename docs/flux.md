@@ -106,7 +106,7 @@ Preserve the installed database driver, storage, connection Secret and key,
 TLS settings and any bundled PostgreSQL version in the workload HelmRelease.
 The empty `values: {}` example above is for a new installation.
 
-For the first upgrade to per-server access, including from v0.6.2 and v0.6.4,
+For the first upgrade to per-server access, including from v0.6.2 to v0.6.5,
 follow the [fenced cutover](upgrades/per-server-access.md). Use two separately
 reviewed workload revisions. Suspend automatic reconciliation before changing
 versions and prevent automatic rollback across the access boundary.

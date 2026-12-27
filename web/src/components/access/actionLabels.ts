@@ -1,6 +1,7 @@
 import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
 import { type Grant, describeGrant } from "@/lib/serverAccess";
 import { selectorFieldLabel } from "@/lib/settingFields";
+import { publishedCommand } from "./policySelectors";
 
 // Display names for the ordinary actions in gp-module/pkg/serveraccess/catalog.go.
 // Keep an unfamiliar ID visible when a newer server adds an action.
@@ -103,6 +104,13 @@ export function actionLabel(intl: IntlShape, id: string): string {
 }
 
 export function grantLabel(intl: IntlShape, grant: Grant): string {
+  const ref = grant.templatePermission;
+  const command = publishedCommand(grant);
+  if (ref && command) {
+    // Lead with the actual command choice. Show the revision once so an
+    // older selection remains distinguishable from a new publication.
+    return [actionLabel(intl, grant.action), command.actionId, [ref.template, ref.id, ref.definition].join(" / ")].join(" · ");
+  }
   return describeGrant({
     ...grant,
     action: actionLabel(intl, grant.action),

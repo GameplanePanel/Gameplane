@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -99,25 +100,7 @@ func TestVintageStoryStatsRechecksApprovalAndCountBeforeDisclosure(t *testing.T)
 	}
 	const query = `{"id":"server-stats","definition":"client-supplied"}`
 	call(query, 403, 0)
-	before, err := access.ReadPublication(ctx, store.DB, c.Identity)
-	if err != nil {
-		t.Fatal(err)
-	}
-	after, err := before.Propose(c, access.PublicationChange{Operation: "approve"}, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := store.BeginUserManagement(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := access.SavePublication(ctx, tx, after); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	publishGameCommands(ctx, t, rt, c, access.PublicationChange{Operation: "approve"})
 	call(`{"id":"server-stats","params":{"player":"Alex"}}`, 400, 0)
 	call(query, 200, 1)
 	call(query, 502, 2)
@@ -139,4 +122,27 @@ func TestVintageStoryStatsRechecksApprovalAndCountBeforeDisclosure(t *testing.T)
 		t.Fatal(err)
 	}
 	call(query, 403, 4)
+}
+
+func publishGameCommands(ctx context.Context, t *testing.T, rt *access.Runtime, c sa.Candidate, change access.PublicationChange) {
+	t.Helper()
+	before, err := access.ReadPublication(ctx, rt.Store.DB, c.Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := before.Propose(c, change, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := rt.Store.BeginUserManagement(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := access.SavePublication(ctx, tx, after); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 }

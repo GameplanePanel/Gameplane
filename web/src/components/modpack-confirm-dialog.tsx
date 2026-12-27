@@ -3,7 +3,6 @@ import {
   Alert,
   Button,
   Checkbox,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -132,8 +131,10 @@ export function ModpackConfirmDialog({
     : intl.formatMessage({ id: "web.components.modpack_confirm_dialog.backup_unavailable", defaultMessage: "A backup is unavailable for this change.", description: "The backup option cannot be used for the selected modpack change" });
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!pending} isKeyboardDismissDisabled={pending}>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!pending} isKeyboardDismissDisabled={pending}
+    >
         <ModalContainer>
           <ModalDialog className="w-[480px] max-w-full">
             <ModalHeader>
@@ -228,7 +229,6 @@ export function ModpackConfirmDialog({
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

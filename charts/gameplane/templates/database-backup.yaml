@@ -59,6 +59,12 @@ template:
           - { name: KEEP_DAYS, value: {{ $b.backup.keepDays | quote }} }
           # Names the job to its second try, which sends the dump of the first.
           - { name: JOB, valueFrom: { fieldRef: { fieldPath: "metadata.labels['batch.kubernetes.io/controller-uid']" } } }
+          {{- if eq $.job "first-backup" }}
+          - { name: FIRST, value: "true" }
+          {{- else if eq $step "s3" }}
+          {{- /* Override FIRST from envFrom so daily backups report failures. */}}
+          - { name: FIRST, value: "false" }
+          {{- end }}
           {{- if eq $.job "restore" }}
           - { name: BACKUP, value: "" }
           {{- end }}
@@ -68,7 +74,7 @@ template:
           - { name: DSN, valueFrom: { secretKeyRef: { name: gameplane-db-app, key: uri } } }
           - { name: PGSSLMODE, value: verify-full }
           - { name: PGSSLROOTCERT, value: /ca/ca.crt }
-          - { name: WAIT, value: {{ ternary "300" "0" (eq $.job "first-backup") | quote }} }
+          - { name: WAIT, value: "300" }
           {{- end }}
         {{- if $restic }}
         envFrom:
