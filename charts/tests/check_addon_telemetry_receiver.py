@@ -51,10 +51,11 @@ def check_default(chart):
     # A configured pull policy does not apply to the moving edge tag.
     never = one(render(chart, image={"registry": "registry.example/gameplane", "pullPolicy": "Never"}), "Deployment", NAME)
     assert never["spec"]["template"]["spec"]["containers"][0]["imagePullPolicy"] == "Always", never
-    assert receiver["ports"] == [{"name": "mtls", "containerPort": 8443}, {"name": "health", "containerPort": 8081}]
+    assert receiver["ports"] == [{"name": "mtls", "containerPort": 8443}, {"name": "health", "containerPort": 8081}, {"name": "metrics", "containerPort": 9090}]
     env = {item["name"]: item.get("value") for item in receiver["env"]}
     assert env == {
         "PKI_DIR": "/etc/gameplane/pki", "LISTEN_ADDR": ":8443", "DASHBOARD_LISTEN_ADDR": ":8444", "HEALTH_ADDR": ":8081",
+        "METRICS_ADDR": ":9090",
         "DATA_DIR": "/data", "PUBLIC_SUMMARY": "false", "RETENTION_DAYS": "730",
         "ACTIVITY_EXPIRY_DAYS": "90", "INGEST_SOURCE_DAILY_LIMIT": "20", "INGEST_POW": "false",
         "INGEST_POW_TARGET_PER_MIN": "60", "INGEST_POW_MIN_BITS": "0", "INGEST_POW_MAX_BITS": "22",
@@ -65,8 +66,11 @@ def check_default(chart):
 
     service = one(objects, "Service", NAME)["spec"]
     assert service["selector"] == {"app.kubernetes.io/name": NAME}
-    # The second port reaches only Pods from before spec 057, during an upgrade.
-    assert service["ports"] == [{"name": "mtls", "port": 8443, "targetPort": "mtls"}, {"name": "http", "port": 8080, "targetPort": "http"}]
+    # The last port reaches only Pods from before spec 057, during an upgrade.
+    assert service["ports"] == [
+        {"name": "mtls", "port": 8443, "targetPort": "mtls"}, {"name": "metrics", "port": 9090, "targetPort": "metrics"},
+        {"name": "http", "port": 8080, "targetPort": "http"},
+    ]
 
     # Only the API may post reports; the node reaches the health check only.
     policy = one(objects, "NetworkPolicy", NAME)["spec"]
