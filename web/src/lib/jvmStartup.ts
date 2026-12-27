@@ -1,23 +1,60 @@
 import type { IntlShape } from "react-intl";
 
-import type { GameServer, GameTemplate } from "@/types";
+import type { GameServer, GameTemplate, JVMDecl } from "@/types";
 import { activeVersion } from "./capabilities";
 import { memQuantityBytes } from "./quantity";
 import { credentialEnvironment } from "./configCredentials";
 import { CONFIG_REDACTED_MARKER, validateConfig, type ConfigError, type ConfigField } from "./validation";
 
-const heapNames = ["INIT_MEMORY", "MAX_MEMORY"] as const;
-type HeapName = (typeof heapNames)[number];
+const heapKinds = ["initial", "maximum"] as const;
+type HeapKind = (typeof heapKinds)[number];
+
+// The itzg/minecraft-server launcher, for Minecraft Java modules older than
+// spec.jvm. It holds only for that image and its own start command.
+const itzgJvm: JVMDecl = {
+  initialHeapEnv: "INIT_MEMORY",
+  maximumHeapEnv: "MAX_MEMORY",
+  heapEnv: "MEMORY",
+  defaultHeap: "1G",
+  optionEnvs: ["JVM_OPTS", "JVM_XX_OPTS", "USE_AIKAR_FLAGS"],
+};
+
+function jvmDeclaration(template: GameTemplate | undefined): JVMDecl | undefined {
+  return template?.spec.jvm ?? (template?.spec.game === "minecraft-java" ? itzgJvm : undefined);
+}
+
+// The repository an image reference names, without its tag or digest.
+function imageRepository(image: string): string {
+  return image
+    .replace(/@.*$/, "")
+    .replace(/:[^:/]*$/, "")
+    .replace(/^(?:index\.)?docker\.io\//, "")
+    .replace(/^library\//, "");
+}
+
+// A server can run an image of its own. The declaration describes only the
+// images the module ships.
+function launcherKnown(template: GameTemplate, server: GameServer): boolean {
+  const own = server.spec.image;
+  if (!template.spec.jvm) {
+    const image = own || activeVersion(template, server)?.image || template.spec.image;
+    return imageRepository(image) === "itzg/minecraft-server" && !template.spec.command?.length;
+  }
+  if (!own) return true;
+  const repository = imageRepository(own);
+  return [template.spec.image, ...(template.spec.versions ?? []).map((v) => v.image)]
+    .some((shipped) => !!shipped && imageRepository(shipped) === repository);
+}
 
 function configEnvName(field: ConfigField): string {
   return field.envName || field.name;
 }
 
-export function isJvmField(field: ConfigField): boolean {
+function isJvmField(field: ConfigField, jvm: JVMDecl): boolean {
   if (field.target === "file" || field.contentControl) return false;
   const name = configEnvName(field);
-  if (name === "USE_AIKAR_FLAGS") return field.type === "bool";
-  return field.type === "string" && ["INIT_MEMORY", "MAX_MEMORY", "JVM_OPTS", "JVM_XX_OPTS"].includes(name);
+  if (name === jvm.initialHeapEnv || name === jvm.maximumHeapEnv) return field.type === "string";
+  return !!jvm.optionEnvs?.includes(name) && field.type !== "password";
 }
 
 interface Heap {
@@ -26,8 +63,8 @@ interface Heap {
   invalid?: boolean;
 }
 
-function parseHeap(name: HeapName, value: string, limit: number): Heap {
-  const initial = name === "INIT_MEMORY";
+function parseHeap(kind: HeapKind, value: string, limit: number): Heap {
+  const initial = kind === "initial";
   const percentage = /^(\d+(?:\.\d+)?)\s*%$/.exec(value);
   if (percentage && Number(percentage[1]) <= 100) {
     return {
@@ -44,27 +81,26 @@ function parseHeap(name: HeapName, value: string, limit: number): Heap {
 }
 
 export function jvmStartup(template: GameTemplate | undefined, server: GameServer, intl: IntlShape) {
-  const fields = template?.spec.game === "minecraft-java" ? (template.spec.configSchema ?? []).filter(isJvmField) : [];
+  const jvm = jvmDeclaration(template);
+  const fields = jvm ? (template?.spec.configSchema ?? []).filter((f) => isJvmField(f, jvm)) : [];
   const version = activeVersion(template, server);
-  const image = server.spec.image || version?.image || template?.spec.image || "";
-  const itzg = /^(?:(?:docker\.io|index\.docker\.io)\/)?itzg\/minecraft-server(?=[:@]|$)/.test(image);
   const limit = memQuantityBytes(server.spec.resources?.limits?.memory ?? template?.spec.resources?.limits?.memory);
   const flags: string[] = [];
   const errors: ConfigError[] = [];
-  const heaps: Partial<Record<HeapName, Heap>> = {};
-  if (!itzg || template?.spec.command?.length || !fields.some((f) => heapNames.some((name) => configEnvName(f) === name))) {
-    return { fields, flags, errors };
-  }
+  const heaps: Partial<Record<HeapKind, Heap>> = {};
+  if (!template || !jvm || !launcherKnown(template, server)) return { fields, flags, errors };
+  const heapEnvs = { initial: jvm.initialHeapEnv, maximum: jvm.maximumHeapEnv };
+  if (!fields.some((f) => heapKinds.some((kind) => configEnvName(f) === heapEnvs[kind]))) return { fields, flags, errors };
 
   // Resolve the operator's environment layers before applying the launcher's
-  // MEMORY fallback. null means a valueFrom or expansion is unknown here.
-  const base = [...(template?.spec.env ?? []), ...(version?.env ?? [])];
-  const secrets = template && credentialEnvironment(template);
-  const envField = (name: string) => template?.spec.configSchema?.find((f) => f.target !== "file" && configEnvName(f) === name);
+  // fallback. null means a valueFrom or expansion is unknown here.
+  const base = [...(template.spec.env ?? []), ...(version?.env ?? [])];
+  const secrets = credentialEnvironment(template);
+  const envField = (name: string) => template.spec.configSchema?.find((f) => f.target !== "file" && configEnvName(f) === name);
   const resolveEnv = (name: string, fallback: string | null): string | null => {
     const supplied = [...(server.spec.env ?? [])].reverse().find((e) => e.name === name);
     const field = envField(name);
-    if (field?.contentControl || secrets?.has(name)) return null;
+    if (field?.contentControl || secrets.has(name)) return null;
     let configured = field ? server.spec.config?.[field.name] ?? field.default ?? "" : "";
     if (!configured && field?.autoFromMemoryLimit) {
       const mib = Math.floor(limit * field.autoFromMemoryLimit.percent / 100 / 1024 ** 2);
@@ -77,25 +113,25 @@ export function jvmStartup(template: GameTemplate | undefined, server: GameServe
     const value = env.value ?? "";
     return value === CONFIG_REDACTED_MARKER || value.includes("$(") ? null : value;
   };
-  const memory = resolveEnv("MEMORY", "1G");
-  const values = { INIT_MEMORY: resolveEnv("INIT_MEMORY", memory), MAX_MEMORY: resolveEnv("MAX_MEMORY", memory) };
-  for (const name of heapNames) {
-    const other = name === "INIT_MEMORY" ? values.MAX_MEMORY : values.INIT_MEMORY;
-    const value = values[name] === "" && other ? memory : values[name];
+  const heapFallback = jvm.heapEnv ? resolveEnv(jvm.heapEnv, jvm.defaultHeap ?? "") : jvm.defaultHeap ?? "";
+  const values = { initial: resolveEnv(heapEnvs.initial, heapFallback), maximum: resolveEnv(heapEnvs.maximum, heapFallback) };
+  for (const kind of heapKinds) {
+    const other = kind === "initial" ? values.maximum : values.initial;
+    const value = values[kind] === "" && other ? heapFallback : values[kind];
     if (!value) continue;
-    const heap = parseHeap(name, value, limit);
-    heaps[name] = heap;
+    const heap = parseHeap(kind, value, limit);
+    heaps[kind] = heap;
     if (heap.flag) flags.push(heap.flag);
     if (heap.invalid) {
       const text = intl.formatMessage({ id: "web.jvm.heap_format", defaultMessage: "Enter a JVM heap size such as 512M or 2G, or a percentage from 0% to 100%.", description: "Settings: invalid Minecraft Java heap value" });
-      errors.push({ name: envField(name)?.name ?? name, text, message: text });
+      errors.push({ name: envField(heapEnvs[kind])?.name ?? heapEnvs[kind], text, message: text });
     }
   }
-  const initial = heaps.INIT_MEMORY?.bytes;
-  const maximum = heaps.MAX_MEMORY?.bytes;
+  const initial = heaps.initial?.bytes;
+  const maximum = heaps.maximum?.bytes;
   if (initial !== undefined && maximum !== undefined && initial > maximum) {
     const text = intl.formatMessage({ id: "web.jvm.heap_order", defaultMessage: "The initial heap exceeds the maximum heap. Lower the initial heap or raise the maximum.", description: "Settings: the independently resolved initial Java heap is larger than the maximum heap" });
-    errors.push({ name: (envField("INIT_MEMORY") ?? envField("MAX_MEMORY"))!.name, text, message: text });
+    errors.push({ name: (envField(heapEnvs.initial) ?? envField(heapEnvs.maximum))!.name, text, message: text });
   }
   return { fields, flags, errors };
 }

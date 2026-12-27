@@ -15147,10 +15147,6 @@
     "defaultMessage": "Installing a modpack either pins it on the server (and restarts) or adds all of its mods, depending on the registry.",
     "description": "Modpacks tab: hint under the modpacks heading saying an install either pins the modpack and restarts the server, or adds all its mods, depending on the registry"
   },
-  "web.routes.tabs.modpacks.minecraft_version": {
-    "defaultMessage": "Minecraft {version}",
-    "description": "Modpacks: label for the server's Minecraft version in the active modpack card; {version} is the version number"
-  },
   "web.routes.tabs.modpacks.none": {
     "defaultMessage": "No modpack is active.",
     "description": "Read-only modpack state when the registry is unavailable to the viewer"

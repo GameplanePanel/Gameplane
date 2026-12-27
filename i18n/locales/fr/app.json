@@ -15015,9 +15015,6 @@
   "web.logs.history.older": {
     "defaultMessage": "Charger les lignes précédentes"
   },
-  "web.routes.tabs.modpacks.minecraft_version": {
-    "defaultMessage": "Minecraft {version}"
-  },
   "web.routes.tabs.modpacks.none": {
     "defaultMessage": "Aucun modpack actif.",
     "description": "Read-only modpack state when the registry is unavailable to the viewer"
