@@ -5,6 +5,11 @@ operator:
 api:
   enabled: true
   standalone: true
+  db:
+    # The bundled PostgreSQL database; install CloudNativePG first
+    # (docs/install.md#database). A panel that already keeps its data in SQLite
+    # must set sqlite here: this value is followed even when a volume exists.
+    driver: postgres
 crds:
   autoApply:
     enabled: false
