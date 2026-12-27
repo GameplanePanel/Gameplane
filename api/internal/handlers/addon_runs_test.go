@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,8 +12,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/addon"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -139,7 +144,7 @@ func TestAddonRuns_Install(t *testing.T) {
 		t.Fatalf("request = %+v, values %v, %v", req, values, err)
 	}
 	events := p.audited(t)
-	if len(events) != 1 || events[0].Actor != "admin" || events[0].Target != "sftp" || events[0].Reason != "install gameplane-sftp 0.8.0" {
+	if len(events) != 1 || events[0].Actor != "admin" || events[0].Target != "sftp" || events[0].Reason != "install gameplane-sftp 0.8.0 asked for, run "+req.ID {
 		t.Fatalf("audit = %+v", events)
 	}
 
@@ -213,6 +218,15 @@ func TestAddonRuns_States(t *testing.T) {
 	helm := addon.Observed{Installed: true, Version: "0.7.0", Manager: addon.ManagerHelm, Deployed: true}
 	current := addon.Observed{Installed: true, Version: addonTestVersion, Manager: addon.ManagerHelm, Deployed: true}
 	broken := addon.Observed{Installed: true, Version: addonTestVersion, Manager: addon.ManagerHelm}
+	deployed := func(ago time.Duration) addon.Observed {
+		at := addonTestTime.Add(-ago)
+		seen := helm
+		seen.DeployedAt = &at
+		return seen
+	}
+	repaired, older := deployed(time.Minute), deployed(2*time.Hour)
+	settled, missing := broken, current
+	settled.Settled, missing.Settled, missing.RecordMissing = true, true, true
 	tests := []struct {
 		name    string
 		status  addon.Status
@@ -233,6 +247,10 @@ func TestAddonRuns_States(t *testing.T) {
 		{name: "failed before anything was made", run: new(run(addon.ActionInstall, addon.RunFailed, time.Hour, "no")), action: addon.ActionInstall, state: addon.RunFailed},
 		{name: "failed half done", status: record(addonTestVersion, addon.StateOK), seen: broken, run: new(run(addon.ActionInstall, addon.RunFailed, time.Hour, "not ready")), action: addon.ActionInstall, state: addon.RunFailed},
 		{name: "failed, put right by hand", status: record(addonTestVersion, addon.StateOK), seen: current, run: new(run(addon.ActionUpgrade, addon.RunFailed, time.Hour, "not ready"))},
+		{name: "failed, put right by hand before a panel upgrade", status: record("0.7.0", addon.StateBehind), seen: repaired, run: new(run(addon.ActionUpgrade, addon.RunFailed, time.Hour, "not ready")), action: addon.ActionUpgrade},
+		{name: "failed after the last good one", status: record("0.7.0", addon.StateBehind), seen: older, run: new(run(addon.ActionUpgrade, addon.RunFailed, time.Hour, "not ready")), action: addon.ActionUpgrade, state: addon.RunFailed},
+		{name: "failed with settings to keep", status: record(addonTestVersion, addon.StateOK), seen: settled, run: new(run(addon.ActionInstall, addon.RunFailed, time.Hour, "not ready")), action: addon.ActionUpgrade, state: addon.RunFailed},
+		{name: "record gone", seen: missing, action: addon.ActionUpgrade},
 		{name: "failed by hand", status: record(addonTestVersion, addon.StateOK), seen: broken, action: addon.ActionUpgrade},
 	}
 	for _, tt := range tests {
@@ -258,6 +276,119 @@ func TestAddonRuns_States(t *testing.T) {
 	}
 }
 
+// An add-on that Helm has without its record is not offered as a new install.
+func TestAddonRuns_RecordMissing(t *testing.T) {
+	seen := addon.Observed{Installed: true, Version: addonTestVersion, Manager: addon.ManagerHelm, Deployed: true, Settled: true, RecordMissing: true}
+	p := newAddonPanel(t, nil, map[addon.Name]addon.Observed{addon.SFTP: seen}, nil, addonTestTime)
+	_, entries := p.list(t)
+	got := entries["sftp"]
+	if !got.Installed || got.State != string(addon.StateUnreadable) || got.Version != addonTestVersion || got.InstallCommand != "" || !strings.HasPrefix(got.UpgradeCommand, "helm upgrade ") {
+		t.Fatalf("sftp = %+v", got)
+	}
+	if rec := p.post(t, "sftp", `{"action":"install"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("install = %d: %s", rec.Code, rec.Body)
+	}
+	if rec := p.post(t, "sftp", `{"action":"upgrade"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("upgrade = %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// A quick second try replaces the result of the first one in the installer's
+// status, so the result is recorded before the second try is asked for.
+func TestAddonRuns_RetryRecordsTheResultFirst(t *testing.T) {
+	finished := addonTestTime.Add(-time.Second)
+	p := newAddonPanel(t, nil, nil, map[addon.Name]addon.Run{
+		addon.SFTP: {ID: addonTestRunID, Action: addon.ActionInstall, Version: addonTestVersion, State: addon.RunFailed, RequestedBy: "admin", FinishedAt: &finished, Error: "not ready"},
+	}, addonTestTime)
+	if rec := p.post(t, "sftp", `{"action":"install"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("second try = %d: %s", rec.Code, rec.Body)
+	}
+	if err := p.installer.recordResults(t.Context(), map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	failed, asked := 0, 0
+	for _, event := range p.audited(t) {
+		if strings.Contains(event.Reason, "failed, run "+addonTestRunID) {
+			failed++
+		}
+		if strings.Contains(event.Reason, "asked for, run ") {
+			asked++
+		}
+	}
+	if failed != 1 || asked != 1 {
+		t.Fatalf("%d result rows and %d request rows, want 1 and 1: %+v", failed, asked, p.audited(t))
+	}
+}
+
+// The row of a request that was not handed on is followed by one that says so.
+func TestAddonRuns_NotHandedOnIsAudited(t *testing.T) {
+	configMaps := schema.GroupResource{Resource: "configmaps"}
+	for name, tt := range map[string]struct {
+		err     error
+		code    int
+		outcome string
+	}{
+		"asked at the same time": {apierrors.NewConflict(configMaps, addon.RequestConfigMap, errors.New("changed")), http.StatusConflict, "not started"},
+		"Kubernetes away":        {errors.New("connection refused"), http.StatusInternalServerError, "not confirmed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newAddonPanel(t, nil, nil, nil, addonTestTime)
+			p.installer.Kube.(*fake.Clientset).PrependReactor("update", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, tt.err
+			})
+			if rec := p.post(t, "sftp", `{"action":"install"}`); rec.Code != tt.code {
+				t.Fatalf("install = %d: %s", rec.Code, rec.Body)
+			}
+			events := p.audited(t)
+			if len(events) != 2 {
+				t.Fatalf("audit = %+v", events)
+			}
+			var asked, refused audit.Event
+			for _, event := range events {
+				if event.Status == http.StatusAccepted {
+					asked = event
+				} else {
+					refused = event
+				}
+			}
+			_, id, _ := strings.Cut(asked.Reason, "asked for, run ")
+			if id == "" || refused.Status != tt.code || refused.Reason != "install gameplane-sftp 0.8.0 "+tt.outcome+", run "+id {
+				t.Fatalf("audit = %+v", events)
+			}
+		})
+	}
+}
+
+// Every address the form takes is one the SFTP pages can show.
+func TestAddonRuns_SFTPAddress(t *testing.T) {
+	for address, want := range map[string]string{
+		"2001:db8::1": "[2001:db8::1]", "[2001:db8::1]": "[2001:db8::1]", "[2001:db8::1]:2222": "[2001:db8::1]:2222",
+		"192.0.2.1": "192.0.2.1", "sftp.example.org:2222": "sftp.example.org:2222",
+		"999.1.1.1": "", "a..b": "", "-a.example.org": "", "ab--c.example.org": "", "[192.0.2.1]": "",
+	} {
+		p := newAddonPanel(t, nil, nil, nil, addonTestTime)
+		body, err := json.Marshal(map[string]any{"action": "install", "settings": map[string]string{"publicAddress": address}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := p.post(t, "sftp", string(body))
+		if want == "" {
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%q = %d, want a refusal", address, rec.Code)
+			}
+			continue
+		}
+		cm, err := p.installer.Kube.CoreV1().ConfigMaps(addonTestNamespace).Get(t.Context(), addon.RequestConfigMap, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, values, err := addon.DecodeRequest(addon.SFTP, cm.Data["sftp"])
+		if rec.Code != http.StatusAccepted || err != nil || values["publicAddress"] != want || !validSFTPAddress(want) {
+			t.Errorf("%q = %d, %v, %v; want %q", address, rec.Code, values, err, want)
+		}
+	}
+}
+
 func TestAddonRuns_ResultsAuditedOnce(t *testing.T) {
 	finished := addonTestTime.Add(-time.Minute)
 	p := newAddonPanel(t, nil, nil, map[addon.Name]addon.Run{
@@ -278,11 +409,11 @@ func TestAddonRuns_ResultsAuditedOnce(t *testing.T) {
 	for _, event := range events {
 		switch event.Target {
 		case "dns":
-			if event.Status != http.StatusOK || event.Reason != "upgrade gameplane-dns 0.8.0 succeeded" {
+			if event.Status != http.StatusOK || event.Reason != "upgrade gameplane-dns 0.8.0 succeeded, run "+strings.Repeat("a", 32) {
 				t.Errorf("dns = %+v", event)
 			}
 		case "sftp":
-			if event.Status != http.StatusInternalServerError || !strings.HasPrefix(event.Reason, "install gameplane-sftp 0.8.0 failed: not ready") || len(event.Reason) > maxAuditedReason {
+			if event.Status != http.StatusInternalServerError || !strings.HasPrefix(event.Reason, "install gameplane-sftp 0.8.0 failed, run "+addonTestRunID+": not ready") || len(event.Reason) > maxAuditedReason {
 				t.Errorf("sftp = %+v", event)
 			}
 		default:

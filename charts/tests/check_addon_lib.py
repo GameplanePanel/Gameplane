@@ -140,6 +140,9 @@ def check_images(chart):
     assert container(render(chart, pinned))["image"] == f"registry.example/gameplane/sample@{DIGEST}"
     render(chart, base(image={"registry": "registry.example/gameplane", "digests": {"sample": "sha256:abc"}}),
            failure="image.digests.sample must be sha256:<64 hex characters>")
+    assert "imagePullSecrets" not in one(render(chart, base()), "Deployment", "gameplane-sample")["spec"]["template"]["spec"]
+    private = base(image={"registry": "registry.example/gameplane", "pullSecrets": [{"name": "own"}]})
+    assert one(render(chart, private), "Deployment", "gameplane-sample")["spec"]["template"]["spec"]["imagePullSecrets"] == [{"name": "own"}]
     override = base(imageOverride="mirror.example/custom:1", image={"registry": "", "digests": {"sample": DIGEST}})
     assert container(render(chart, override))["image"] == "mirror.example/custom:1"
     render(chart, {"main": main_values()}, failure="image.registry is required for a render without a cluster")

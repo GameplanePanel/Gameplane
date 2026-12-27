@@ -76,7 +76,7 @@ func askAddonRun(ctx context.Context, t *testing.T, cli *APIClient, name, action
 
 // helmRelease reads the deployed chart version and the user values of a
 // release with the helm command, as someone at a terminal would.
-func helmRelease(ctx context.Context, t *testing.T, p *splitPanel, name string) (chart, values string) {
+func helmRelease(t *testing.T, p *splitPanel, name string) (chart, values string) {
 	t.Helper()
 	out, err := p.helm("list", "--deployed", "--filter", "^"+name+"$", "-o", "json")
 	if err != nil {
@@ -133,7 +133,7 @@ func TestAddon_PanelInstall(t *testing.T) {
 	if out, err := p.helm("upgrade", receiverRelease, older, "--reuse-values", "--wait", "--timeout", "5m"); err != nil {
 		t.Fatalf("put the receiver one version behind: %v\n%s", err, out)
 	}
-	_, receiverValues := helmRelease(ctx, t, p, receiverRelease)
+	_, receiverValues := helmRelease(t, p, receiverRelease)
 
 	setInstaller := func(ctx context.Context, on bool) {
 		out, err := addonHelm(ctx, "upgrade", "gameplane", p.chart, "--namespace", addonsNamespace, "--reuse-values",
@@ -161,9 +161,9 @@ func TestAddon_PanelInstall(t *testing.T) {
 			fmt.Sprintf("add-ons = %+v, want SFTP to install and the receiver to upgrade to %s", list, current)
 	})
 
+	username, password, _ := envInstance.CreateUser(t, cli, "operator", "e2e-addons-operator")
+	other := envInstance.APIClient(t, username, password)
 	t.Run("refusals", func(t *testing.T) {
-		username, password, _ := envInstance.CreateUser(t, cli, "operator", "e2e-addons-operator")
-		other := envInstance.APIClient(t, username, password)
 		if status, body := askAddonRun(ctx, t, other, "sftp", "install", nil); status != http.StatusForbidden {
 			t.Fatalf("install by another user: status %d body %s, want 403", status, body)
 		}
@@ -228,7 +228,7 @@ func TestAddon_PanelInstall(t *testing.T) {
 
 	for _, c := range cases {
 		release := "gameplane-" + c.name
-		chart, values := helmRelease(ctx, t, p, release)
+		chart, values := helmRelease(t, p, release)
 		if chart != release+"-"+current {
 			t.Fatalf("%s runs chart %s, want version %s", release, chart, current)
 		}

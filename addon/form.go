@@ -70,7 +70,9 @@ var forms = map[Name][]setting{
 	},
 	SFTP: {
 		{key: SettingServiceType, check: oneOf("ClusterIP", "LoadBalancer", "NodePort"), apply: at("serviceType")},
-		{key: SettingPublicAddress, check: checkAddress(false), apply: at("publicAddress")},
+		{key: SettingPublicAddress, check: checkAddress(false), apply: func(v map[string]any, a string) {
+			setValue(v, BracketIPv6(a), "publicAddress")
+		}},
 	},
 	MCPServer: {},
 	AuditSyslogBridge: {
@@ -187,7 +189,7 @@ func checkAddress(needPort bool) func(string) string {
 		reason = "must be host:port"
 	}
 	return func(a string) string {
-		if !needPort && validHost(a) {
+		if !needPort && (validHost(a) || isBracketedIPv6(a)) {
 			return ""
 		}
 		host, port, err := net.SplitHostPort(a)
@@ -202,5 +204,27 @@ func checkAddress(needPort bool) func(string) string {
 }
 
 func validHost(host string) bool {
-	return hostPattern.MatchString(host) || net.ParseIP(host) != nil
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	// Digits and dots that are no IPv4 address are no name either.
+	return hostPattern.MatchString(host) && strings.Trim(host, "0123456789.") != "" &&
+		!slices.ContainsFunc(strings.Split(host, "."), func(label string) bool {
+			return label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-'
+		})
+}
+
+func isIPv6(a string) bool { return strings.Contains(a, ":") && net.ParseIP(a) != nil }
+
+func isBracketedIPv6(a string) bool {
+	return strings.HasPrefix(a, "[") && strings.HasSuffix(a, "]") && isIPv6(a[1:len(a)-1])
+}
+
+// BracketIPv6 writes a bare IPv6 address in brackets, the one form in which a
+// port can follow it. Everything else stays as it is.
+func BracketIPv6(a string) string {
+	if isIPv6(a) {
+		return "[" + a + "]"
+	}
+	return a
 }

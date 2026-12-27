@@ -189,7 +189,7 @@ func (i *Installer) carryOut(ctx context.Context, n addon.Name, run addon.Run, v
 			return
 		}
 		logger.Info("add-on run started", "attempt", run.Attempts)
-		err = i.apply(ctx, n, run.Action, values, resumed)
+		err = i.apply(ctx, n, run, values, resumed)
 	}
 	if ctx.Err() != nil {
 		logger.Info("add-on run interrupted, it goes on at the next start")
@@ -213,26 +213,26 @@ func (i *Installer) carryOut(ctx context.Context, n addon.Name, run addon.Run, v
 	}
 }
 
-func (i *Installer) apply(ctx context.Context, n addon.Name, action addon.Action, values map[string]any, resumed bool) error {
+func (i *Installer) apply(ctx context.Context, n addon.Name, run addon.Run, values map[string]any, resumed bool) error {
 	checkCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	seen, latest, err := i.observe(checkCtx, n)
 	if err != nil {
 		return err
 	}
-	if err := i.allowed(action, seen, latest, resumed); err != nil {
+	if err := i.allowed(run.Action, seen, resumed); err != nil {
 		return err
 	}
-	if err := i.releaseLock(checkCtx, latest, resumed); err != nil {
+	if err := i.releaseLock(checkCtx, latest); err != nil {
 		return err
 	}
-	return i.Helm.Apply(ctx, n, action, values)
+	return i.Helm.Apply(ctx, n, run.Action, fmt.Sprintf("%s-%d", run.ID, run.Attempts), values)
 }
 
 // allowed refuses what the panel must not do to an add-on as it is now.
-func (i *Installer) allowed(action addon.Action, seen addon.Observed, latest release, resumed bool) error {
+func (i *Installer) allowed(action addon.Action, seen addon.Observed, resumed bool) error {
 	if !seen.Installed {
-		if action == addon.ActionUpgrade && (latest.status == "" || latest.status == helmUninstalled) {
+		if action == addon.ActionUpgrade {
 			return errors.New("the add-on is not installed")
 		}
 		return nil
@@ -249,7 +249,8 @@ func (i *Installer) allowed(action addon.Action, seen addon.Observed, latest rel
 	if addon.State(seen.Version, i.Version) == addon.StateAhead {
 		return fmt.Errorf("the add-on is at version %s, newer than the panel (%s)", seen.Version, i.Version)
 	}
-	if action == addon.ActionInstall && seen.Deployed && !resumed {
+	// An install starts from the defaults, so it would drop the settings.
+	if action == addon.ActionInstall && seen.Settled && !resumed {
 		return errors.New("the add-on is already installed")
 	}
 	return nil
