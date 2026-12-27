@@ -6,7 +6,7 @@ Default column: **on** (enabled by the chart or the product), **off** (opt-in, s
 
 Notification rows take effect once a notification sink is configured.
 
-Status date: 2026-12-22 (v0.6.4, pre-v1).
+Status date: 2026-12-27 (v0.6.5, pre-v1).
 
 See [docs/roadmap.md](docs/roadmap.md) for what is planned and in progress.
 
@@ -20,7 +20,7 @@ See [docs/roadmap.md](docs/roadmap.md) for what is planned and in progress.
 | Clone a server into a new GameServer | stable | on | Copies the spec of a server into a new GameServer. | [README](README.md#features) |
 | Switch game version on a running server | stable | on | Changes the template version of an existing server so the operator rolls it out. | [module-authoring](docs/module-authoring.md) |
 | Delete a server | stable | on | Deletes a GameServer and its owned child objects. | [README](README.md#features) |
-| Hand off server ownership and manage collaborators | beta | on | Owners and authorized delegates assign server roles within their own access. Only the owner or a primary panel administrator can delegate membership management. A new owner must have an active account that can sign in. | [security](docs/security.md#per-server-access) |
+| Hand off server ownership and delegate server roles | beta | on | Owners and authorized delegates assign server roles within their own access. Only the owner or a primary panel administrator can delegate membership management. A new owner must have an active account that can sign in. | [security](docs/security.md#per-server-access) |
 | Graceful stop with the game's native shutdown sequence | beta | on | Runs the template stop sequence over RCON, telnet or stdin before the pod scales to zero so world saves finish. | [architecture](docs/architecture.md#sleep-an-idle-server) |
 | Wipe world data with typed confirmation | beta | on | Wiping data requires server visibility and either ownership or primary panel administration. The operator suspends the server, clears world data and resumes it. | [architecture](docs/architecture.md) |
 | Browse and filter the server list across namespaces | beta | on | The Servers page lists servers from every namespace the viewer may read and filters them with All, Running and Stopped tabs. | [unified-dashboard](docs/unified-dashboard.md) |

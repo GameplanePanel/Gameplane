@@ -157,7 +157,10 @@ func TestQuickActionDeclarationDoesNotAdoptPriorGrant(t *testing.T) {
 	}
 	check := func(want string) Snapshot {
 		t.Helper()
-		s := f.snap(srv.Target)
+		s, err := Load(ctx, f.replica, alex, srv.Target)
+		if err != nil {
+			t.Fatal(err)
+		}
 		got := s.Decide(req, srv.Gates(ctx))
 		if want == "" {
 			if got.Status == Permitted || len(got.Grants) != 0 {

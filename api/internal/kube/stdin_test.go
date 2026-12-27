@@ -49,6 +49,34 @@ func TestWriteStdinLines_UnreachableErrors(t *testing.T) {
 	}
 }
 
+// An attached TTY can disconnect as soon as client-go closes remote stdin.
+func terminalInput(t *testing.T, r io.Reader, want string, keepOpen bool) <-chan struct{} {
+	t.Helper()
+	input, err := io.ReadAll(io.LimitReader(r, int64(len(want))))
+	if err != nil || string(input) != want {
+		t.Fatalf("stdin %q, err %v, want %q", input, err, want)
+	}
+	eof := make(chan struct{})
+	go func() {
+		defer close(eof)
+		if extra, err := io.ReadAll(r); err != nil || len(extra) != 0 {
+			t.Errorf("unexpected trailing stdin %q, err %v", extra, err)
+		}
+	}()
+	synctest.Wait()
+	select {
+	case <-eof:
+		if keepOpen {
+			t.Fatal("terminal detached before the reply window")
+		}
+	default:
+		if !keepOpen {
+			t.Fatal("discarding output should not hold stdin open")
+		}
+	}
+	return eof
+}
+
 func TestStreamStdinLinesReply(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -62,10 +90,10 @@ func TestStreamStdinLinesReply(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				stream := func(ctx context.Context, opts remotecommand.StreamOptions) error {
-					input, err := io.ReadAll(opts.Stdin)
-					if err != nil || string(input) != "say hi\nlist\n" || !opts.Tty {
-						t.Fatalf("stdin %q, TTY %t, err %v", input, opts.Tty, err)
+					if !opts.Tty {
+						t.Fatal("command was sent without a terminal")
 					}
+					eof := terminalInput(t, opts.Stdin, "say hi\nlist\n", tc.capture)
 					if _, err := io.WriteString(opts.Stdout, "ready\n"); err != nil {
 						return err
 					}
@@ -77,6 +105,7 @@ func TestStreamStdinLinesReply(t *testing.T) {
 						<-ctx.Done()
 					case <-ctx.Done():
 					}
+					<-eof
 					return ctx.Err()
 				}
 				start := time.Now()
@@ -93,19 +122,35 @@ func TestStreamStdinLinesReply(t *testing.T) {
 }
 
 func TestStreamStdinLinesFailureDiscardsReply(t *testing.T) {
-	failure := errors.New("attach failed")
-	stream := func(_ context.Context, opts remotecommand.StreamOptions) error {
-		if _, err := io.Copy(io.Discard, opts.Stdin); err != nil {
-			return err
-		}
-		if _, err := io.WriteString(opts.Stdout, "private console output"); err != nil {
-			return err
-		}
-		return failure
-	}
-	got, err := streamStdinLines(t.Context(), "ns", "pod", []string{"list"}, true, stream)
-	if !errors.Is(err, failure) || got != "" {
-		t.Fatalf("failed attach returned %d bytes and error %v", len(got), err)
+	for _, failure := range []error{errors.New("attach failed"), context.Canceled} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var eof <-chan struct{}
+				stream := func(streamCtx context.Context, opts remotecommand.StreamOptions) error {
+					eof = terminalInput(t, opts.Stdin, "list\n", true)
+					if _, err := io.WriteString(opts.Stdout, "private console output"); err != nil {
+						return err
+					}
+					if errors.Is(failure, context.Canceled) {
+						cancel()
+						<-eof
+						return streamCtx.Err()
+					}
+					return failure
+				}
+				start := time.Now()
+				got, err := streamStdinLines(ctx, "ns", "pod", []string{"list"}, true, stream)
+				if !errors.Is(err, failure) || got != "" {
+					t.Fatalf("failed attach returned %d bytes and error %v", len(got), err)
+				}
+				<-eof
+				if elapsed := time.Since(start); elapsed != 0 {
+					t.Fatalf("failed stream held stdin open for %v", elapsed)
+				}
+			})
+		})
 	}
 }
 

@@ -19,11 +19,14 @@ ROOT = Path(__file__).resolve().parents[2]
 CHARTS = ROOT / "charts"
 SAMPLE = Path("tests") / "testdata" / "addon-sample"
 DIGEST = "sha256:" + "a" * 64
+# Every chart carries the version of the main chart (check_chart_versions).
+VERSION = yaml.safe_load((CHARTS / "gameplane" / "Chart.yaml").read_text(encoding="utf-8"))["version"]
+MAJOR, MINOR = (int(part) for part in VERSION.split(".")[:2])
 
 
 def main_values(**overrides):
     main = {
-        "version": "0.6.4", "gamesNamespaces": "gameplane-games,more-games", "networkPolicies": True,
+        "version": VERSION, "gamesNamespaces": "gameplane-games,more-games", "networkPolicies": True,
         "apiEnabled": True, "operatorEnabled": True, "standalone": False,
     }
     main.update(overrides)
@@ -77,12 +80,12 @@ def check_presence(chart):
     assert record["metadata"]["labels"]["app.kubernetes.io/managed-by"] == "Helm"
     # Every value is a string: the readers decode a map of strings.
     assert record["data"] == {
-        "version": "0.6.4", "schema": "1", "port": "2222", "local": "true", "publicAddress": "sftp.example.org",
+        "version": VERSION, "schema": "1", "port": "2222", "local": "true", "publicAddress": "sftp.example.org",
     }, record["data"]
     assert "helm.sh/resource-policy" not in record["metadata"].get("annotations", {}), "the record must go with helm uninstall"
 
     plain = one(render(chart, base()), "ConfigMap", "gameplane-addon-sample")
-    assert plain["data"] == {"version": "0.6.4", "schema": "1"}, plain["data"]
+    assert plain["data"] == {"version": VERSION, "schema": "1"}, plain["data"]
 
     render(chart, base(presence={"version": "9.9.9"}), failure='key "version" is set by the library')
     render(chart, base(presence={"schema": "2"}), failure='key "schema" is set by the library')
@@ -100,7 +103,7 @@ def check_install_values(chart):
 def check_preflight(chart):
     render(chart, base(), release="sftp",
            failure='gameplane-sample must be installed under the release name "gameplane-sample", not "sftp"')
-    render(chart, base(), release="sftp", failure="Run: helm install gameplane-sample oci://ghcr.io/gameplanepanel/charts/gameplane-sample --version 0.6.4")
+    render(chart, base(), release="sftp", failure=f"Run: helm install gameplane-sample oci://ghcr.io/gameplanepanel/charts/gameplane-sample --version {VERSION}")
 
     # Without a cluster nothing describes the main install: every missing value is named at once.
     render(chart, {"image": {"registry": "registry.example/gameplane"}}, failure=(
@@ -114,12 +117,12 @@ def check_preflight(chart):
     # A boolean given as text is not a boolean.
     render(chart, base(main=main_values(apiEnabled="yes")), failure="these values must describe it: main.apiEnabled.")
 
-    render(chart, base(main=main_values(version="0.7.0")), failure="an add-on must have the same minor version as the main chart")
-    render(chart, base(main=main_values(version="1.6.3")), failure='which is at version "1.6.3"')
+    render(chart, base(main=main_values(version=f"{MAJOR}.{MINOR + 1}.0")), failure="an add-on must have the same minor version as the main chart")
+    render(chart, base(main=main_values(version=f"{MAJOR + 1}.{MINOR}.3")), failure=f'which is at version "{MAJOR + 1}.{MINOR}.3"')
     render(chart, base(main=main_values(version="edge")), failure="an add-on must have the same minor version as the main chart")
     # Patch versions and a leading v do not matter.
-    render(chart, base(main=main_values(version="0.6.9")))
-    render(chart, base(main=main_values(version="v0.6.0")))
+    render(chart, base(main=main_values(version=f"{MAJOR}.{MINOR}.9")))
+    render(chart, base(main=main_values(version=f"v{MAJOR}.{MINOR}.0")))
 
     render(chart, base(main=main_values(apiEnabled=False), requires=["apiEnabled"]), failure="needs the Gameplane API")
     render(chart, base(main=main_values(operatorEnabled=False), requires=["operatorEnabled"]), failure="needs the Gameplane operator")
@@ -131,7 +134,7 @@ def check_preflight(chart):
 
 
 def check_images(chart):
-    assert container(render(chart, base()))["image"] == "registry.example/gameplane/sample:0.6.4"
+    assert container(render(chart, base()))["image"] == f"registry.example/gameplane/sample:{VERSION}"
     assert container(render(chart, base()))["imagePullPolicy"] == "IfNotPresent"
     tagged = base(image={"registry": "registry.example/gameplane", "tag": "dev", "pullPolicy": "Never"})
     assert container(render(chart, tagged))["image"] == "registry.example/gameplane/sample:dev"

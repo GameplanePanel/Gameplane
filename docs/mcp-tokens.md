@@ -6,9 +6,9 @@ Gameplane MCP server, which runs on your own computer.
 
 A token is read-only. It never sees more than you can see yourself.
 
-You do not need `kubectl`, Kubernetes access or the `mcpServer.enabled` Helm
-value for this. That value turns on the separate cluster debugging mode, which
-is described in [mcp-server](security.md#mcp-server-optional).
+You do not need `kubectl`, Kubernetes access or the [add-on](addons.md)
+`gameplane-mcp-server` for this. That add-on is the separate cluster debugging
+mode, which is described in [mcp-server](security.md#mcp-server-optional).
 
 ## Create a token
 

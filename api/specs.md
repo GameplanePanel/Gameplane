@@ -1,6 +1,6 @@
 # api — Specification
 
-**Status:** pre-v1 (v0.6.4)  
+**Status:** pre-v1 (v0.6.5)  
 **Module / package:** github.com/GameplanePanel/gameplane/api
 
 ## Purpose
@@ -145,8 +145,8 @@ HTTP metrics (`internal/httpmetrics`, mounted before every other middleware): `g
 - `/auth/oidc/{provider}/callback` — GET: IdP token exchange (rate-limited)
 - `/auth/oidc/start` (legacy) — GET: single helm-provider start
 - `/auth/oidc/callback` (legacy) — GET: single helm-provider callback
-- `/healthz` — GET: liveness probe
-- `/readyz` — GET: database readiness, a `PingContext` with a two-second deadline. At most one ping runs at once; concurrent probes return a generic 503 without queueing more database work. Success returns `ok`; unavailable or busy returns only `not ready`. Requests carrying an `X-Forwarded-For` or `Forwarded` header (anything that came through a proxy or ingress) get 404, so public traffic cannot take the slot; kubelet probes send neither. With PostgreSQL, `/readyz/postgres-ha` answers the same way; the staged HA rollout uses it as a capability check. The chart probes every five seconds with a three-second timeout; three consecutive failed probes remove readiness, tolerating brief SQLite connection contention. `/healthz` remains independent of the database, so outages do not trigger liveness restarts.
+- `/healthz` — GET: the process answers. Served on the health port for the kubelet, and on the main listener for monitoring that asks the panel's public address
+- `/readyz` — GET, on the health port only: database readiness, a `PingContext` with a two-second deadline. At most one ping runs at once; concurrent probes return a generic 503 without queueing more database work. Success returns `ok`; unavailable or busy returns only `not ok`. Requests carrying an `X-Forwarded-For` or `Forwarded` header (anything that came through a proxy or ingress) get 404, so public traffic cannot take the slot; kubelet probes send neither. With PostgreSQL, `/readyz/postgres-ha` answers the same way; the staged HA rollout uses it as a capability check. The chart probes every five seconds with a three-second timeout; three consecutive failed probes remove readiness, tolerating brief SQLite connection contention. `/healthz` remains independent of the database, so outages do not trigger liveness restarts.
 
 **Protected (authenticated + RBAC):**
 - All six `/fleet/*` reads share a per-authenticated-user token bucket: 60 requests/minute sustained, burst 10. Exhausted requests receive 429 with `Retry-After: 1` before cluster discovery or resource listing. Sessions and routes share the account's budget; users behind the same IP do not. The SQLite API keeps the budget in memory. PostgreSQL replicas share the same account budget.
@@ -349,8 +349,10 @@ returns `{"ok":true}` only while the caller still has access.
 The optional `raw` string for a console shortcut can contain player
 identifiers and ban details from RCON. A PTY shortcut captures up to
 64 KiB from the start of the live output, including concurrent lines.
-Capture ends about one second after the commands drain. Later lines
-remain on the live console.
+After the command bytes drain, the API holds the terminal input open for
+about one second so the game can reply before the session detaches.
+Later lines remain on the live console. A cancelled request or failed
+attach ends the capture early.
 
 For delegated actions, `raw` is limited to `Saved the game` for a recognized
 `save-all flush` reply or `Players online: N / M` for Vintage Story's

@@ -37,9 +37,8 @@ reserves about 0.2 CPU cores and 200 MiB, and each of the three database copies
 0.1 cores and 128 MiB. The games decide the rest. Work out the
 node count with [a first estimate](sizing.md#a-first-estimate) and keep room for
 the largest server to start on another node. In a benchmark with chart defaults
-v0.6.4 kept up with 100 running servers and fell behind at 250. The next release
-keeps up with 500, and with 1000 if you raise the limits of the operator and the
-API. Read [scalability](scalability.md) if you plan for more than 500.
+the panel keeps up with 500 running servers, and with 1000 if you raise the
+limits of the operator and the API. Read [scalability](scalability.md) if you plan for more than 500.
 
 ## 1. Prepare the cluster
 
@@ -325,7 +324,7 @@ check the chart's signature with
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```sh
-VERSION=0.6.4
+VERSION=0.6.5
 curl -fsSLO "https://github.com/GameplanePanel/Gameplane/releases/download/v$VERSION/image-digests.yaml"
 curl -fsSLo gameplane-cosign.pub \
   "https://raw.githubusercontent.com/GameplanePanel/Gameplane/v$VERSION/signing/cosign.pub"
@@ -466,7 +465,7 @@ kind of loss.
    release brings a new version of the agent that runs next to every game. Only
    servers with a pinned agent image can keep running.
 5. Download and verify the new `image-digests.yaml`. If your panel still uses
-   the old access model, including v0.6.2 and v0.6.4, follow the
+   the old access model, including v0.6.2 to v0.6.5, follow the
    [fenced cutover](upgrades/per-server-access.md) through activation and
    verification. Keep the API at zero during maintenance. For an already
    activated, running panel use the [routine Helm upgrade](install.md#upgrading).
@@ -479,23 +478,10 @@ Use `-f` with your files, not `--reuse-values`. That option skips the defaults
 of settings that the new release adds. More: [upgrading](install.md#upgrading)
 and [what is tested](compatibility.md#upgrades).
 
-## Not in v0.6.4 yet
-
-These changes are merged and arrive with the next release. Until then, v0.6.4
-behaves differently from the linked pages:
-
-| Change | In v0.6.4 |
-| --- | --- |
-| Alerts such as `GameplaneAPIDown`, `GameplaneRestoreFailed` and `GameplaneBackupScheduleStale`, and the Overview, API, Game Servers and Backups dashboards | You get the Operator and Workloads dashboards and the alerts listed under [other alerts](monitoring.md#other-alerts). The setup in step 6 works and adds the rest after the upgrade. Until then, watch the panel's address with a check of your own. |
-| The panel keeps up with 500 running servers | It falls behind somewhere between 100 and 250, and a larger CPU limit does not help. |
-| A new backup repository is prepared by one job at a time | Two first backups that start together can break a new repository. Run one backup by hand and wait for it, then add schedules. |
-| Finished backup and restore jobs are deleted after 10 minutes | An old job can keep a deleted server's volume in use. Delete the job by hand. |
-| A world uploaded as an archive is restored as the server's own user | The restored server can fail with "permission denied" on storage such as k3s `local-path`. |
-
 ## What is not proven yet
 
 - **Upgrades of external PostgreSQL installations** run in CI from v0.6.2 and
-  v0.6.4 on amd64. Other starting versions need separate qualification.
+  v0.6.5 on amd64. Other starting versions need separate qualification.
 - **How many real games a node can run** has not been measured. The figures in
   [scalability](scalability.md) use simulated games and describe the panel only.
   Test your own mix: [qualify your own tier](sizing.md#qualify-your-own-tier).

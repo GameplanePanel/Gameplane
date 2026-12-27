@@ -2581,7 +2581,7 @@ jobs:
         arch: [arm64]
         # Keep 0.6.2 for the access cutover. Advance the second entry with
         # deploy/kind/upgrade.sh when the previous published release changes.
-        upgrade_from: ["0.6.2", "0.6.4"]
+        upgrade_from: ["0.6.2", "0.6.5"]
     env:
       CLUSTER: gameplane-upgrade
       CTX: kind-gameplane-upgrade
@@ -2971,7 +2971,7 @@ jobs:
         if: "!cancelled() && steps.pg_reset.outcome == 'success'"
         env:
           # Advance with the second entry of the arm64 upgrade matrix.
-          GAMEPLANE_UPGRADE_FROM: 0.6.4
+          GAMEPLANE_UPGRADE_FROM: 0.6.5
         run: *published-postgres-upgrade
       - name: dump the previous release PostgreSQL upgrade cluster on failure
         if: failure() && steps.pg_previous.outcome == 'failure'

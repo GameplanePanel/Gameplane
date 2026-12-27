@@ -67,7 +67,7 @@ To use a CA of your own, create a Secret with `ca.crt` and `ca.key` in the relea
 
 If you install the SFTP add-on `gameplane-sftp`, also create the SFTP host key and service token Secrets yourself and set its `hostKeySecret` and `serviceTokenSecret`. Otherwise every render generates new ones, and SFTP logins stop working after a sync. [SFTP with Argo CD and offline renders](sftp.md#argo-cd-and-offline-renders) has the commands.
 
-The [DNS record managers](dns.md) cannot run under this profile: the chart refuses `dns.enabled` with `argoCD.enabled`, because every offline render would generate new DNS certificates.
+Do not let Argo CD manage the [DNS add-on](dns.md) `gameplane-dns`: it renders the chart without a cluster, so every sync would generate new DNS certificates and restart every DNS Pod. Install it with `helm install` instead.
 
 Carry the installation's `nativeRBAC` settings, additional game namespaces, and credentials namespace into the workload Application. For a single-cluster panel where GitOps owns catalogs, configure the reduced Kubernetes permissions described in the [native RBAC guide](native-rbac.md).
 

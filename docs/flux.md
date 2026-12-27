@@ -112,7 +112,7 @@ that names no driver stays on SQLite. Write `api.db.driver: sqlite` down anyway.
 Do it for certain before you [go back to an older chart](install.md#going-back-to-an-older-chart)
 or restore on a new cluster.
 
-For the first upgrade to per-server access, including from v0.6.2 and v0.6.4,
+For the first upgrade to per-server access, including from v0.6.2 to v0.6.5,
 follow the [fenced cutover](upgrades/per-server-access.md). Use two separately
 reviewed workload revisions. Suspend automatic reconciliation before changing
 versions and prevent automatic rollback across the access boundary.

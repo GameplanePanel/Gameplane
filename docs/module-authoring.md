@@ -1782,7 +1782,7 @@ using the `save-world` action, which runs `SaveWorld`.
 To name the permission yourself or include it in a role proposal,
 [declare it explicitly](#server-permissions-specserveraccess). Your
 permissions for that action replace the suggestion. Tell administrators
-which IDs changed. For example, CS2 1.3.0 names `pause-match` as `pause`.
+which IDs changed. For example, [CS2 1.3.0](https://github.com/GameplanePanel/module/blob/34bbf560d585c6b2441c63fc0f3f31bead319520/cs2/README.md#match-referee-access) names `pause-match` as `pause` and `unpause-match` as `resume`.
 A grant of `quick:pause-match` cannot supply `pause`, even when both use
 the same command. Review the declared permission, then update any custom
 roles or memberships that should retain it. Check other sources of access
@@ -1915,7 +1915,7 @@ verified installation, such as Farming Simulator 25's `save-world`.
 For delegation, only the matching verified Team Fortress 2 `broadcast`
 definition has a bundled review. It still needs a grant. The
 [panel checks](../api/internal/access/shipped_commands_test.go) cover
-every action in the [module revision reviewed for the cutover](https://github.com/GameplanePanel/module/tree/3e3197ec30f73cb1a4b0da52f16c971614872e9c).
+every action in the [module revision reviewed for the cutover](https://github.com/GameplanePanel/module/tree/34bbf560d585c6b2441c63fc0f3f31bead319520).
 
 #### Status
 

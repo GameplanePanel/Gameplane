@@ -46,7 +46,7 @@ versions are listed in [version compatibility](compatibility.md).
 
 The chart and its images are published to the GitHub Container Registry (GHCR)
 as OCI artifacts — no `helm repo add` needed. Install a tagged release straight
-from the registry (replace `<version>` with a release, e.g. `0.6.4`).
+from the registry (replace `<version>` with a release, e.g. `0.6.5`).
 CloudNativePG comes first, once per cluster, because it runs the panel's
 [database](#database):
 
@@ -745,8 +745,8 @@ Top-level knobs (see `values.yaml` for the full list):
     the capture volume); captures stop automatically when the size limit is reached.
   - `capture.image` — sidecar container image (defaults to `{image.registry}/capture-sidecar:{image.tag}`).
 
-  With Restricted game pods (the default), captures also need
-  `capture.nodeDiagnostics.enabled` and a per-server opt-in. See
+  With Restricted game pods (the default), captures also need the
+  [add-on](addons.md) `gameplane-node-diagnostics` and a per-server opt-in. See
   [Network capture](network-capture.md).
 
 ## Observability
@@ -1435,7 +1435,7 @@ credential's identity; they do not create Gameplane user grants.
 ## Upgrading
 
 **Crossing from the old access model?** Follow the [fenced upgrade procedure](upgrades/per-server-access.md)
-before using a routine upgrade command. This includes v0.6.2 and v0.6.4. <!-- doc-versions: historical -->
+before using a routine upgrade command. This includes v0.6.2, v0.6.4 and v0.6.5. <!-- doc-versions: historical -->
 Use the same database values for the maintenance release and the verified
 restart. A pending or scaled-to-zero API needs the checkpoint from the
 trusted, activated database before it can reopen. Never use `fresh` to reopen it.
@@ -1492,8 +1492,8 @@ upgrades to the chart under review. The starting points differ by database.
 | Database | Published starting versions | Runner |
 | --- | --- | --- |
 | SQLite | v0.3.0 <!-- doc-versions: historical --> | amd64 |
-| SQLite | v0.6.2 and v0.6.4 <!-- doc-versions: historical --> | arm64 |
-| External PostgreSQL | v0.6.2 and v0.6.4 <!-- doc-versions: historical --> | amd64 |
+| SQLite | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | arm64 |
+| External PostgreSQL | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | amd64 |
 
 Both [SQLite](../test/e2e/upgrade_e2e_test.go) and [PostgreSQL](../test/e2e/postgres_upgrade_e2e_test.go)
 exercise the [fenced reset](../test/e2e/upgrade_access_reset_test.go) with

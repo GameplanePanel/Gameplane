@@ -100,6 +100,11 @@ func streamStdinLines(ctx context.Context, ns, pod string, lines []string, captu
 	grace := stdinFlushGrace
 	var reply *stdinReply
 	if capture {
+		// client-go closes remote stdin when the copy hits EOF. A TTY
+		// can detach at that point, before the game prints its reply.
+		// Signal the drain immediately but keep stdin open until the
+		// reply window closes or the request ends.
+		stdin.release = streamCtx.Done()
 		reply = &stdinReply{}
 		stdout = reply
 		grace = stdinReplyGrace
@@ -127,6 +132,11 @@ func streamStdinLines(ctx context.Context, ns, pod string, lines []string, captu
 	if err := stdinResult(drained, err, ns, pod); err != nil || reply == nil {
 		return "", err
 	}
+	// The reply timer cancels only streamCtx. If the caller also
+	// cancelled the request, discard any partial output.
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("capture reply from pod %s/%s: %w", ns, pod, err)
+	}
 	return reply.String(), nil
 }
 
@@ -149,13 +159,13 @@ func stdinResult(drained <-chan struct{}, err error, ns, pod string) error {
 	}
 }
 
-// notifyOnEOF wraps a reader and closes drained the first time the underlying
-// reader reports EOF — i.e. once remotecommand has consumed all the stdin
-// bytes we intend to write. Reads after EOF keep returning EOF; drained is
-// closed exactly once.
+// notifyOnEOF signals that the command bytes have been consumed once.
+// A reply capture can hold the final EOF until release. A stream error
+// also releases the reader through streamStdinLines' deferred cancel.
 type notifyOnEOF struct {
 	r       io.Reader
 	drained chan struct{}
+	release <-chan struct{}
 	done    bool
 }
 
@@ -164,6 +174,9 @@ func (n *notifyOnEOF) Read(p []byte) (int, error) {
 	if errors.Is(err, io.EOF) && !n.done {
 		n.done = true
 		close(n.drained)
+		if n.release != nil {
+			<-n.release
+		}
 	}
 	return nr, err
 }

@@ -1,8 +1,8 @@
 # Dependency report
 
 This is a component-by-component inventory of Gameplane's third-party
-dependencies and why each one is there. It covers all 16 Go modules that
-share `go.work` (`netguard`, `gameaction`, `gameproto`, `gameversion`, `addon`, `telemetryschema`, `themepkg`,
+dependencies and why each one is there. It covers all 17 Go modules that
+share `go.work` (`netguard`, `gameaction`, `gameproto`, `gameversion`, `addon`, `pki`, `telemetryschema`, `themepkg`,
 `bundlefetch`, `i18n`, `operator`, `api`, `agent`, `telemetry-receiver` [optional], `sentinel` [optional],
 `gp-module`, `test/e2e`), the split component submodules `mcp-server` [optional],
 `audit-syslog-bridge` [optional], `tunnel` [optional], `capture-sidecar` [optional], `dns` [optional] and `sftp` [optional]
@@ -449,7 +449,7 @@ Lives in the `GameplanePanel/dns` submodule; Dependabot runs there.
 ### web
 
 React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
-`0.6.4`, matching the repo version):
+`0.6.5`, matching the repo version):
 
 **Framework / core**
 - `react` `^19.3.1`, `react-dom` `^19.3.1` — base UI framework, rendered via `createRoot` in `src/main.tsx`, used throughout every component.
