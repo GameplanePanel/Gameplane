@@ -43,8 +43,30 @@ def check_operator_migration():
         assert not any(obj["kind"] == "Job" for obj in render(values, upgrade=True, release=release, chart=chart))
 
 
+def check_oidc_auto_redirect():
+    """api.oidc.autoRedirect=false must reach the API; a missing key keeps the API default (on)."""
+    def flags(oidc, upgrade=False):
+        api = one(render({"api": {"oidc": oidc}}, upgrade=upgrade), "Deployment", "gameplane-api")
+        args = api["spec"]["template"]["spec"]["containers"][0]["args"]
+        return [arg for arg in args if arg.startswith("--oidc-auto-redirect")]
+
+    helm_provider = {"enabled": True, "issuer": "https://idp.example", "clientID": "gameplane",
+                     "redirectURL": "https://gameplane.example/auth/oidc/callback"}
+    # The setting also covers dashboard-managed providers, so it must not
+    # depend on api.oidc.enabled.
+    for oidc in ({}, helm_provider):
+        assert flags(oidc) == []
+        assert flags({**oidc, "autoRedirect": True}) == []
+        assert flags({**oidc, "autoRedirect": False}) == ["--oidc-auto-redirect=false"]
+        assert flags({**oidc, "autoRedirect": "false"}) == ["--oidc-auto-redirect=false"]
+        # null drops the key, as after `helm upgrade --reuse-values` from a
+        # release that did not have it.
+        assert flags({**oidc, "autoRedirect": None}, upgrade=True) == []
+
+
 def main():
     check_operator_migration()
+    check_oidc_auto_redirect()
     defaults = render()
     assert one(defaults, "Deployment", "gameplane-operator")["spec"]["strategy"]["type"] == "RollingUpdate"
     assert not any(obj["kind"] == "PodDisruptionBudget" for obj in defaults)
