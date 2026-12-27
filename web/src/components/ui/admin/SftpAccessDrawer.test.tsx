@@ -114,12 +114,16 @@ it("keeps the credential drawer open through revocation and the metadata refresh
   } finally {
     finish();
   }
-  await waitFor(() => expect(done).toBeEnabled());
-  expect(drawer.queryByRole("button", { name: "Revoke" })).toBeNull();
-  expect(remove).toBeEnabled();
-  expect(done).toHaveFocus();
+  await waitFor(() => {
+    expect(drawer.getByText("Not set.")).toBeVisible();
+    expect(drawer.queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(remove).toBeEnabled();
+    expect(done).toBeEnabled();
+    expect(done).toHaveFocus();
+  });
+  expect(onClose).not.toHaveBeenCalled();
   await user.keyboard("{Escape}");
-  expect(onClose).toHaveBeenCalledOnce();
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 });
 
 it("separates cached editability across operators and still supports ID-only lookups", async () => {
