@@ -1675,6 +1675,8 @@ export interface LoginProvider {
 
 export interface LoginProvidersResp {
   providers: LoginProvider[];
+  /** Install-wide setting: skip the login page when one SSO provider is the only method; absent on older APIs. */
+  autoRedirect?: boolean;
 }
 
 export interface LoginResponse {

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   Archive,
   Code,
@@ -22,6 +22,7 @@ import { APIError } from "@/lib/api";
 import { bindBrowserSession } from "@/lib/browserSession";
 import { Auth } from "@/lib/endpoints";
 import { enforceUnauthenticatedTheme } from "@/lib/enforceUnauthenticatedTheme";
+import { autoRedirectToSSO } from "@/lib/ssoRedirect";
 import { SAFE_MODE_SESSION_KEY } from "@/lib/useThemePreferences";
 import { CompactLanguagePicker } from "@/components/settings/CompactLanguagePicker";
 import { AcceptMemberInvitation } from "@/components/access/AcceptMemberInvitation";
@@ -35,6 +36,9 @@ export function LoginPage() {
   const intl = useOptionalIntl();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  // Set by the sign-out links: redirecting then would sign the user straight
+  // back in, because the identity provider's own session is still open.
+  const signedOut = useSearch({ from: "/login" })["signed-out"] === true;
   const [u, setU] = useState("");
   const [p, setP] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -61,7 +65,10 @@ export function LoginPage() {
     let active = true;
     void Auth.providers()
       .then((r) => {
-        if (active) setProviders(r.providers);
+        if (!active) return;
+        setProviders(r.providers);
+        // An invited person sets a password on this page first.
+        if (!signedOut && !invitation) autoRedirectToSSO(r);
       })
       .catch(() => {
         /* local-only fallback — leave providers null */
@@ -69,7 +76,7 @@ export function LoginPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [signedOut, invitation]);
 
   // Shared by the form submit and the safe-mode link below the form: the
   // same credentials flow, but the safe-mode variant plants the session

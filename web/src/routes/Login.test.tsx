@@ -1,8 +1,10 @@
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, screen, fireEvent, waitFor } from "@testing-library/react";
 import { useNavigate } from "@tanstack/react-router";
 import { QueryClient } from "@tanstack/react-query";
 import { renderWithQuery } from "@/test/render";
+import { resetSSORedirectForTests } from "@/lib/ssoRedirect";
 import { LoginPage } from "./Login";
 
 vi.mock("@tanstack/react-router", async () => {
@@ -10,22 +12,26 @@ vi.mock("@tanstack/react-router", async () => {
   return {
     ...actual,
     useNavigate: vi.fn(),
+    useSearch: () => search,
   };
 });
 
 const fetchMock = vi.fn();
 const assignMock = vi.fn();
+const replaceMock = vi.fn();
 const navigateMock = vi.fn().mockResolvedValue(undefined);
 
 // The login page fetches /auth/providers on mount; route fetches by URL
 // so a single mock serves both the providers probe and the login POST.
 let providers: Array<{ name?: string; kind: string; label: string }>;
+let autoRedirect: boolean | undefined;
 let loginResponse: () => Response;
+let search: { "signed-out"?: true } = {};
 
 function router(url: RequestInfo | URL): Promise<Response> {
   const u = String(url);
   if (u.includes("/auth/providers")) {
-    return Promise.resolve(new Response(JSON.stringify({ providers }), { status: 200 }));
+    return Promise.resolve(new Response(JSON.stringify({ providers, autoRedirect }), { status: 200 }));
   }
   if (u.includes("/auth/login")) {
     return Promise.resolve(loginResponse());
@@ -37,6 +43,9 @@ function router(url: RequestInfo | URL): Promise<Response> {
 }
 
 beforeEach(() => {
+  resetSSORedirectForTests();
+  search = {};
+  autoRedirect = undefined;
   providers = [{ kind: "local", label: "Local account" }];
   loginResponse = () =>
     new Response(
@@ -52,6 +61,7 @@ beforeEach(() => {
   const documentLocation = document.location;
   vi.stubGlobal("location", {
     assign: assignMock,
+    replace: replaceMock,
     get hash() { return documentLocation.hash; },
     get pathname() { return documentLocation.pathname; },
     get search() { return documentLocation.search; },
@@ -62,8 +72,10 @@ beforeEach(() => {
 afterEach(() => {
   fetchMock.mockReset();
   assignMock.mockReset();
+  replaceMock.mockReset();
   navigateMock.mockReset();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 async function renderWithLoginMethods() {
@@ -265,5 +277,97 @@ describe("LoginPage", () => {
     expect(container.textContent).toContain("Scale from single-node k3s to multi-node bare metal or cloud.");
     expect(container.textContent).toContain("Backups, auto-restart, rolling upgrades, RBAC. Production-grade defaults.");
     expect(container.textContent).toContain("kubectl get gameservers");
+  });
+});
+
+describe("LoginPage automatic SSO redirect", () => {
+  const local = { name: "local", kind: "local", label: "Local account" };
+  const corp = { name: "corp", kind: "oidc", label: "Acme SSO" };
+  const helm = { name: "helm", kind: "oidc", label: "Helm SSO" };
+
+  beforeEach(() => {
+    providers = [corp];
+    autoRedirect = true;
+  });
+
+  it("goes to the only SSO provider and keeps its button on screen", async () => {
+    renderWithQuery(<LoginPage />);
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/auth/oidc/corp/start"));
+    expect(screen.getByRole("button", { name: /Continue with Acme SSO/i })).toBeEnabled();
+    expect(assignMock).not.toHaveBeenCalled();
+  });
+
+  it("uses the legacy start path for the Helm provider", async () => {
+    providers = [helm];
+    renderWithQuery(<LoginPage />);
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/auth/oidc/start"));
+  });
+
+  it("redirects once when StrictMode runs the effect twice", async () => {
+    renderWithQuery(
+      <StrictMode>
+        <LoginPage />
+      </StrictMode>,
+    );
+    await screen.findByRole("button", { name: /Continue with Acme SSO/i });
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]).includes("/auth/providers"))).toHaveLength(2);
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not redirect again when the page mounts a second time in one page load", async () => {
+    const first = renderWithQuery(<LoginPage />);
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledTimes(1));
+    first.unmount();
+    renderWithQuery(<LoginPage />);
+    await screen.findByRole("button", { name: /Continue with Acme SSO/i });
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { name: "the install opted out", setup: () => { autoRedirect = false; } },
+    { name: "an older API omits the field", setup: () => { autoRedirect = undefined; } },
+    { name: "the user just signed out", setup: () => { search = { "signed-out": true }; } },
+    { name: "two SSO providers are enabled", setup: () => { providers = [corp, helm]; } },
+    { name: "local accounts are enabled too", setup: () => { providers = [local, corp]; } },
+    { name: "it is the demo build", setup: () => { vi.stubEnv("VITE_DEMO", "true"); } },
+  ])("stays on the page when $name", async ({ setup }) => {
+    setup();
+    renderWithQuery(<LoginPage />);
+    expect(await screen.findByRole("button", { name: /Continue with Acme SSO/i })).toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(assignMock).not.toHaveBeenCalled();
+  });
+
+  it("lets an invited person set a password before redirecting", async () => {
+    const originalURL = document.location.href;
+    window.history.replaceState({}, "", "/login#invite=opaque-token");
+    try {
+      renderWithQuery(<LoginPage />);
+
+      expect(await screen.findByRole("heading", { name: "Set up your Gameplane account" })).toBeInTheDocument();
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(replaceMock).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState({}, "", originalURL);
+    }
+  });
+
+  it("stays on the page when local accounts are the only method", async () => {
+    providers = [local];
+    renderWithQuery(<LoginPage />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(await screen.findByRole("button", { name: /sign in/i })).toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("stays on the page when the providers fetch fails", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) =>
+      String(url).includes("/auth/providers") ? Promise.reject(new Error("network down")) : router(url),
+    );
+    renderWithQuery(<LoginPage />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(await screen.findByRole("button", { name: /sign in/i })).toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
   });
 });
