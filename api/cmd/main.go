@@ -385,10 +385,16 @@ func main() {
 	// Reports go to the telemetry receiver add-on while it is installed and
 	// no endpoint is set (spec 058): its record names the address.
 	telemetryCurrent := telemetry.Follow(telemetryDest, cfg.namespace, func() string {
-		if status := addons.Get(addon.TelemetryReceiver); status.Usable() && status.Record.Telemetry != nil {
+		status := addons.Get(addon.TelemetryReceiver)
+		switch {
+		case !status.Installed:
+			return ""
+		case !status.Usable() || status.Record.Telemetry == nil || status.Record.Telemetry.IngestURL == "":
+			// Installed, at an address nobody can tell: reports wait.
+			return "unreadable"
+		default:
 			return status.Record.Telemetry.IngestURL
 		}
-		return ""
 	})
 	// SFTP add-on (spec 040, spec 058): its record names the endpoint's address
 	// and Secrets. The name of the host key Secret stays reserved also when it
