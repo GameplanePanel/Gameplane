@@ -392,6 +392,10 @@ func coversInheritedGrant(available []inheritedRole, roleID string, grant server
 						// Conditional authority cannot supply an independent grant.
 						return false
 					}
+				} else if grant.TemplatePermission != nil && (grant.Action == "actions.run" || grant.Action == "metrics.view") {
+					// An unqualified selector cannot authorize a reviewed
+					// command or metric on future installations.
+					return false
 				}
 				return have.Covers(want)
 			})

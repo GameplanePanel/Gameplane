@@ -173,7 +173,7 @@ func checkShippedSelection(t *testing.T, game string, srv Server, d sa.Permissio
 	if decision.Status != Permitted || decision.ConsoleShortcut || len(decision.Grants) != 1 || decision.Grants[0].Permission != d.ID {
 		t.Fatalf("%s: exact selection did not authorize the named command: %+v", key, decision)
 	}
-	checkDirectHandoff(t, member, published, needed)
+	checkDirectHandoff(t, member, published, needed, gates)
 	member.blocks = []block{{action: d.Action, selectors: published.Selectors}}
 	if blocked := member.Decide(request, gates); blocked.Status != Denied || len(blocked.Blocks) != 1 {
 		t.Fatalf("%s: exact selector Block did not hold: %+v", key, blocked)

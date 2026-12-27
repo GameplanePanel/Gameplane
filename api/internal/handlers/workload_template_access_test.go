@@ -245,6 +245,27 @@ func TestScopeDelegationChecksNamedCommandEffectsBeforeServersExist(t *testing.T
 	}
 }
 
+func TestBareSelectorCannotSupplyAReviewedScopeGrant(t *testing.T) {
+	for action, selector := range map[string]sa.Selector{
+		"actions.run":  {ActionID: "kick-player"},
+		"metrics.view": {Field: "online"},
+	} {
+		ref := &sa.PermissionReference{Template: "game", ID: "local", Definition: "reviewed"}
+		selector.Template, selector.Definition = ref.Template, ref.Definition
+		held := sa.Grant{Action: action, Selectors: []sa.Selector{selector}}
+		want := held
+		want.TemplatePermission = ref
+		available := []inheritedRole{{ID: "staff", Grants: []sa.Grant{{Action: "server.view"}, held}}}
+		if coversInheritedGrant(available, "requested", want, "", false) {
+			t.Fatalf("bare %s supplied reviewed authority", action)
+		}
+		available[0].Grants[1] = want
+		if !coversInheritedGrant(available, "requested", want, "", false) {
+			t.Fatalf("rejected an exact %s grant", action)
+		}
+	}
+}
+
 func TestScopeTransferRequiresTheCompleteViewAndRole(t *testing.T) {
 	kick := inheritedRole{ID: "kick", Grants: []sa.Grant{{Action: "players.kick"}}}
 	view := inheritedRole{ID: "views", Grants: []sa.Grant{{Action: "server.view"}, {Action: "players.roster"}}}

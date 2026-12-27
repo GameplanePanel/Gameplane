@@ -242,7 +242,7 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 		}
 		if operation == "" {
 			if !actor.PrimaryAdmin {
-				changes = access.DelegatePreview(actor, changes)
+				changes = access.DelegatePreview(actor, changes, gates)
 			}
 			result := map[string]any{"uid": t.UID, "before": before, "after": body.DirectAssignment, "decisions": changes, "preview": token}
 			if body.NewAccount != nil {

@@ -36,11 +36,17 @@ func effectChecks(required []string) ([]sa.Grant, bool) {
 		return nil, false
 	}
 	var checks []sa.Grant
-	for _, id := range required {
+	for i, id := range required {
+		if slices.Contains(required[:i], id) {
+			return nil, false
+		}
 		if id == "server.view" {
 			continue
 		}
-		if a, ok := sa.Lookup(id); !ok || a.SelectorKind != sa.NoSelector {
+		a, ok := sa.Lookup(id)
+		if !ok || a.SelectorKind != sa.NoSelector || slices.ContainsFunc(a.Required, func(view string) bool {
+			return !slices.Contains(required, view)
+		}) {
 			return nil, false
 		}
 		checks = append(checks, sa.Grant{Action: id})

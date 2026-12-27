@@ -202,7 +202,8 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 	}
 	viewsPartial := incomplete
 	for _, sub := range subjects {
-		changes, err := sub.before.Changes(ctx, tx, sub.server.Gates(ctx))
+		gates := sub.server.Gates(ctx)
+		changes, err := sub.before.Changes(ctx, tx, gates)
 		if err != nil {
 			return impact, err
 		}
@@ -231,8 +232,8 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 			continue
 		}
 		if !actor.user.IsPrimaryAdmin() {
-			target.Decisions = access.DelegatePreview(sub.reviewer, target.Decisions)
-			views = access.DelegatePreview(sub.reviewer, views)
+			target.Decisions = access.DelegatePreview(sub.reviewer, target.Decisions, gates)
+			views = access.DelegatePreview(sub.reviewer, views, gates)
 		}
 		if len(views) > 0 {
 			row := &impact.Coverage[rowByUID[sub.server.Target.UID]]

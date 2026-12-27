@@ -99,8 +99,6 @@ func PreparePublicationImpact(ctx context.Context, q db.Reader, target Target, p
 		assignments, err := loadAssignments(ctx, q, subject, target, policyChange{previewReactivation: true})
 		if err != nil {
 			return nil, fmt.Errorf("preview publication assignments: %w", err)
-		} else if len(p.requirements) == 0 {
-			p.requirements = nil
 		}
 		before, after := assignments.withTemplate(current), assignments.withTemplate(proposed)
 		return Preview(before, after, PreviewRequests(before, after, gates), gates), nil
@@ -406,6 +404,9 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 	case "reject":
 	default:
 		return p, db.ErrAccessChange
+	}
+	if len(p.requirements) == 0 {
+		p.requirements = nil
 	}
 	p.LastDecision = change.Operation
 	return p, nil

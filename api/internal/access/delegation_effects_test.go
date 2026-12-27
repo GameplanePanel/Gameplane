@@ -5,19 +5,49 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
-func checkDirectHandoff(t *testing.T, actor Snapshot, selection sa.Grant, needed []sa.Grant) {
+func checkDirectHandoff(t *testing.T, actor Snapshot, selection sa.Grant, needed []sa.Grant, gates Gates) {
 	t.Helper()
 	change := []sa.Grant{selection}
+	live := actor.approved[selection.TemplatePermission.ID].grant
+	r := Request{Action: live.Action, Operation: Projection(live.Action), Selector: live.Selectors[0]}
+	if r.Action == "actions.run" {
+		r = gates.server.Request(live.Action, r.Selector, r.Operation)
+	}
+	decision := actor.Decide(r, gates)
+	if decision.Status != Permitted || len(decision.Grants) != 1 || decision.Grants[0].Permission != selection.TemplatePermission.ID {
+		t.Fatalf("missing effective permission: %+v", decision)
+	}
+	changes := []Change{{Before: Decision{Request: r, Status: Denied}, After: decision}}
 	check := func(label string, s Snapshot, want bool) {
 		t.Helper()
 		if s.CanTransfer(change) != want || s.CanRemove(change) != want {
 			t.Fatalf("%s %s: expected handoff and removal allowed=%v", selection.TemplatePermission.ID, label, want)
 		}
+		preview := DelegatePreview(s, changes, gates)
+		if (len(preview) == 1) != want {
+			t.Fatalf("%s %s: preview visibility disagrees with handoff: %+v", selection.TemplatePermission.ID, label, preview)
+		}
+		if want {
+			d := preview[0].After
+			if d.Status != Permitted || len(d.Needed) != 0 || len(d.Grants) != 1 || d.Grants[0] != (Source{Kind: decision.Grants[0].Kind}) {
+				t.Fatalf("incomplete or unredacted delegated preview: %+v", d)
+			}
+		}
 	}
 	check("all prerequisites", actor, true)
+	bare := actor
+	live.TemplatePermission = nil
+	bare.allows = []assignment{{grants: append(slices.Clone(needed), live)}}
+	check("bare selector quoting the published digest", bare, false)
+	stale := changes[0]
+	stale.After.Request.Selector.Definition = "another-definition"
+	if preview := DelegatePreview(actor, []Change{stale}, gates); len(preview) != 0 {
+		t.Fatalf("disclosed a different implementation: %+v", preview)
+	}
 	for _, dep := range needed {
 		held := actor
 		held.blocks = []block{{action: dep.Action}}
@@ -64,7 +94,9 @@ func TestDelegatingMetricUsesLiveDefinitionAndStoredScopeReview(t *testing.T) {
 	p.requirements = nil
 	f.saveMapping(p, live)
 	f.direct(live, "", append(slices.Clone(needed), choice)...)
-	checkDirectHandoff(t, f.snap(live), choice, needed)
+	srv := Server{Target: live, templateSpec: spec, image: "image", dataRoot: "/data"}
+	gates := srv.Gates(auth.WithUser(ctx, &auth.User{ID: alex}))
+	checkDirectHandoff(t, f.snap(live), choice, needed, gates)
 	scopeChecks := func(want bool) {
 		t.Helper()
 		var policy ScopeTemplates
@@ -84,7 +116,7 @@ func TestDelegatingMetricUsesLiveDefinitionAndStoredScopeReview(t *testing.T) {
 	}
 	f.saveMapping(refreshed, live)
 	scopeChecks(true)
-	checkDirectHandoff(t, f.snap(live), choice, needed)
+	checkDirectHandoff(t, f.snap(live), choice, needed, gates)
 }
 
 func TestStoredScopeRequirementsRejectInvalidAuthority(t *testing.T) {
@@ -100,6 +132,8 @@ func TestStoredScopeRequirementsRejectInvalidAuthority(t *testing.T) {
 		{id: {"players.kick"}},
 		{id: {"server.view", "unknown"}},
 		{id: {"server.view", "files.write"}},
+		{id: {"server.view", "players.kick"}},
+		{id: {"server.view", "players.roster", "players.roster"}},
 	} {
 		data, err := json.Marshal(storedPublication{Publication: p, Requirements: invalid})
 		if err != nil {

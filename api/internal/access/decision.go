@@ -243,6 +243,13 @@ func requestSelector(a sa.Action, s sa.Selector, template string) bool {
 }
 
 func (s Snapshot) sources(r Request) []Source {
+	return s.sourcesFor(r, nil)
+}
+
+// A conditional handoff may use an independent fleet or owner source.
+// For selected commands and metrics, a stored selector cannot substitute
+// for the reviewed grant just because it quotes the permission digest.
+func (s Snapshot) sourcesFor(r Request, selected *sa.PermissionReference) []Source {
 	var out []Source
 	if s.PrimaryAdmin {
 		out = append(out, Source{Kind: "primary-admin", ID: "admin"})
@@ -250,6 +257,9 @@ func (s Snapshot) sources(r Request) []Source {
 	individual := r.Action == "actions.run" && s.individualQuickAction(r.Selector)
 	for _, a := range s.allows {
 		for _, g := range a.grants {
+			if selected != nil && (g.TemplatePermission == nil || *g.TemplatePermission != *selected) {
+				continue
+			}
 			if individual && (g.TemplatePermission == nil || g.TemplatePermission.ID != sa.QuickActionID(r.Selector.ActionID)) {
 				continue
 			}

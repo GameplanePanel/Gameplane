@@ -169,6 +169,10 @@ func (s Snapshot) transferable(grants []sa.Grant, discardStale bool) bool {
 				return false
 			}
 		}
+		var selected *sa.PermissionReference
+		if g.Action == "actions.run" || g.Action == "metrics.view" {
+			selected = g.TemplatePermission
+		}
 		a, _ := sa.Lookup(g.Action)
 		selectors := g.Selectors
 		if a.SelectorKind == sa.NoSelector {
@@ -178,7 +182,7 @@ func (s Snapshot) transferable(grants []sa.Grant, discardStale bool) bool {
 			// Authority over one historical transport does not confer the
 			// right to forward a canonical grant across all transports.
 			for _, op := range a.Operations {
-				if len(s.sources(Request{Action: g.Action, Selector: sel, Operation: op})) == 0 {
+				if len(s.sourcesFor(Request{Action: g.Action, Selector: sel, Operation: op}, selected)) == 0 {
 					return false
 				}
 			}
@@ -254,17 +258,44 @@ func PreviewRequests(before, after Snapshot, gates Gates) []Request {
 	return out
 }
 
+// Preview requests identify an implementation. Rebind it to a current
+// approval before checking the reviewer's ceiling, including the effects
+// that would be lost if the request were treated as a bare selector.
+func (s Snapshot) mayPreview(r Request, gates Gates) bool {
+	g := sa.Grant{Action: r.Action}
+	if r.Selector != (sa.Selector{}) {
+		g.Selectors = []sa.Selector{r.Selector}
+	}
+	if !needsReview(g) {
+		return s.CanTransfer([]sa.Grant{g})
+	}
+	if r.Selector.Template != s.Target.Template || r.Selector.Definition == "" {
+		return false
+	}
+	if r.Action == "actions.run" && (gates.server == nil || !s.currentCommand(gates.server, r.Selector)) {
+		return false
+	}
+	for _, a := range s.approved {
+		p := a.grant
+		if p.Action != r.Action || p.TemplatePermission == nil || !s.covers(p, r.Selector) {
+			continue
+		}
+		if r.Action == "metrics.view" && !p.Covers(r.Selector) {
+			continue
+		}
+		if s.CanTransfer([]sa.Grant{p}) {
+			return true
+		}
+	}
+	return false
+}
+
 // DelegatePreview exposes decisions within the reviewer's transferable rights.
 // It withholds other people's binding IDs and admin Block inventory.
-func DelegatePreview(actor Snapshot, changes []Change) []Change {
+func DelegatePreview(actor Snapshot, changes []Change, gates Gates) []Change {
 	out := []Change{}
 	for _, change := range changes {
-		r := change.After.Request
-		g := sa.Grant{Action: r.Action}
-		if r.Selector != (sa.Selector{}) {
-			g.Selectors = []sa.Selector{r.Selector}
-		}
-		if !actor.CanTransfer([]sa.Grant{g}) {
+		if !actor.mayPreview(change.After.Request, gates) {
 			continue
 		}
 		for _, d := range []*Decision{&change.Before, &change.After} {
