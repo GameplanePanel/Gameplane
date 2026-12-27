@@ -433,7 +433,7 @@ kind of loss.
    release brings a new version of the agent that runs next to every game. Only
    servers with a pinned agent image can keep running.
 5. Download and verify the new `image-digests.yaml`. If your panel still uses
-   the old access model, including v0.6.2 and v0.6.4, follow the
+   the old access model, including v0.6.2 to v0.6.5, follow the
    [fenced cutover](upgrades/per-server-access.md) through activation and
    verification. Keep the API at zero during maintenance. For an already
    activated, running panel use the [routine Helm upgrade](install.md#upgrading).
@@ -449,7 +449,7 @@ and [what is tested](compatibility.md#upgrades).
 ## What is not proven yet
 
 - **PostgreSQL** is experimental. CI upgrades external PostgreSQL installations
-  from v0.6.2 and v0.6.4 on amd64. Other starting versions need separate qualification.
+  from v0.6.2 and v0.6.5 on amd64. Other starting versions need separate qualification.
 - **How many real games a node can run** has not been measured. The figures in
   [scalability](scalability.md) use simulated games and describe the panel only.
   Test your own mix: [qualify your own tier](sizing.md#qualify-your-own-tier).

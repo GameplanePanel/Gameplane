@@ -1402,7 +1402,7 @@ credential's identity; they do not create Gameplane user grants.
 ## Upgrading
 
 **Crossing from the old access model?** Follow the [fenced upgrade procedure](upgrades/per-server-access.md)
-before using a routine upgrade command. This includes v0.6.2 and v0.6.4. <!-- doc-versions: historical -->
+before using a routine upgrade command. This includes v0.6.2, v0.6.4 and v0.6.5. <!-- doc-versions: historical -->
 Use the same database values for the maintenance release and the verified
 restart. A pending or scaled-to-zero API needs the checkpoint from the
 trusted, activated database before it can reopen. Never use `fresh` to reopen it.
@@ -1455,8 +1455,8 @@ upgrades to the chart under review. The starting points differ by database.
 | Database | Published starting versions | Runner |
 | --- | --- | --- |
 | SQLite | v0.3.0 <!-- doc-versions: historical --> | amd64 |
-| SQLite | v0.6.2 and v0.6.4 <!-- doc-versions: historical --> | arm64 |
-| External PostgreSQL | v0.6.2 and v0.6.4 <!-- doc-versions: historical --> | amd64 |
+| SQLite | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | arm64 |
+| External PostgreSQL | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | amd64 |
 
 Both [SQLite](../test/e2e/upgrade_e2e_test.go) and [PostgreSQL](../test/e2e/postgres_upgrade_e2e_test.go)
 exercise the [fenced reset](../test/e2e/upgrade_access_reset_test.go) with
