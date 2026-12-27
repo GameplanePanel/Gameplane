@@ -70,8 +70,8 @@ Helm upgrade cannot activate an older installation.
 | Path | Status |
 | --- | --- |
 | SQLite from v0.3.0 | CI exercises a populated database and a running server on amd64. |
-| SQLite from v0.6.2 or v0.6.4 | CI exercises both starting versions on arm64, including the running server and its volume. |
-| External PostgreSQL from v0.6.2 or v0.6.4 | CI exercises both populated installations on amd64 and verifies the external database connection survives. |
+| SQLite from v0.6.2 or v0.6.5 | CI exercises both starting versions on arm64, including the running server and its volume. |
+| External PostgreSQL from v0.6.2 or v0.6.5 | CI exercises both populated installations on amd64 and verifies the external database connection survives. |
 | Previous release to signed release artifacts | The release workflow qualifies the published chart and images on amd64 with SQLite. |
 | Downgrade or `helm rollback` across a schema change | Unsupported. Never use `--allow-newer-schema` to run a pre-cutover API on an activated database. Follow [recovery under a fence](upgrades/per-server-access.md#restore-under-a-fence). |
 
