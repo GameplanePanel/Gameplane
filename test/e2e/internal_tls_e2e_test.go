@@ -437,6 +437,10 @@ func podStates(ctx context.Context) (map[string]podState, error) {
 			if !strings.HasPrefix(pod.Labels["app.kubernetes.io/name"], "gameplane") && pod.Name != tlsServer+"-0" {
 				continue
 			}
+			// A finished Job's Pod may go at any time.
+			if pod.Status.Phase == corev1.PodSucceeded {
+				continue
+			}
 			state := podState{uid: pod.UID}
 			for _, status := range pod.Status.ContainerStatuses {
 				state.restarts += status.RestartCount
