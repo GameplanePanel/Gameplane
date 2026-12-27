@@ -592,7 +592,8 @@ pki:
   caSecretRef: { name: "" }
   # A whole number of hours, minutes or seconds. At least 1h.
   certificateLifetime: 2160h
-  # Time left at which a certificate is renewed. At most half the lifetime.
+  # Time left at which a certificate is renewed. At least 10m and at most half
+  # the lifetime.
   renewBefore: 720h
   # The gameplane-pki Pod, which issues the certificates. The panel keeps
   # running without it; only new and renewed certificates wait.

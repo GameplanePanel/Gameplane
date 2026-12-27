@@ -41,7 +41,27 @@ type DirSource string
 // Load reads the three files from one generation of the mount. Kubernetes
 // swaps the "..data" link when a Secret changes; following it once keeps a
 // certificate of one generation from meeting the key of the next.
-func (d DirSource) Load() (Material, error) {
+func (d DirSource) Load() (Material, error) { return retryMissing(d.read) }
+
+// loadAttempts is more than a change of the files can use up: each one needs
+// a new generation between finding the folder and reading its last file.
+const loadAttempts = 5
+
+// retryMissing reads again when a file is not there. The writer removes the
+// old generation right after it switches to the new one, which can be while
+// somebody still reads the old one.
+func retryMissing(read func() (Material, error)) (Material, error) {
+	var m Material
+	var err error
+	for range loadAttempts {
+		if m, err = read(); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+	}
+	return m, err
+}
+
+func (d DirSource) read() (Material, error) {
 	dir := string(d)
 	target, err := os.Readlink(filepath.Join(dir, "..data"))
 	switch {
