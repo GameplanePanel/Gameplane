@@ -1503,11 +1503,19 @@ ports:
   - name: game                # referenced by spec.srv
     containerPort: 25565
     protocol: TCP             # TCP (default) or UDP
+    advertise: true           # publish the game port on the server's Service
     wakeProtocol: minecraft   # see below
   - name: rcon
     containerPort: 25575
-    advertise: false          # default true; false keeps the port off the server's Service
+    advertise: false          # keep RCON off the server's Service
 ```
+
+Set `advertise` explicitly on each port in a module bundle. The operator
+decodes the bundle before submitting the GameTemplate to Kubernetes, so an
+omitted flag reaches the API server as `false`. The CRD default of `true`
+applies when you submit a GameTemplate directly and omit the field. Include
+at least one advertised game port for the server's Service. Keep private
+management ports such as RCON unadvertised.
 
 `wakeProtocol` tells the wake sentinel how to read traffic on an advertised
 port while the server is asleep and wake on connect is on (see
@@ -1552,6 +1560,7 @@ spec:
     - name: game
       containerPort: 25565
       protocol: TCP
+      advertise: true
   srv:
     - service: minecraft   # RFC 6335 service name, without the leading underscore
       protocol: tcp        # tcp or udp
@@ -1576,8 +1585,7 @@ Fields:
 - `service` is 1 to 15 lowercase letters, digits and hyphens, with at least
   one letter and no leading, trailing or doubled hyphen.
 - `protocol` is `tcp` or `udp`.
-- `port` names an entry of `spec.ports` that is advertised (`advertise` is
-  not `false`).
+- `port` names a port in `spec.ports` with `advertise: true`.
 - `protocol` equals the protocol of that port. A port that declares no
   protocol is TCP.
 - Each `service` and `protocol` pair appears once in the list.

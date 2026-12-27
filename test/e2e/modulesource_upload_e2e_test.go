@@ -98,7 +98,7 @@ func installUploadedPTYModule(t *testing.T) (string, string) {
 				"      - { id: save-world, displayName: Save world, transport: stdin, command: Save }\n" +
 				"      - { id: set-day, displayName: Set day, transport: stdin, command: Day }\n" +
 				"  ports:\n" +
-				"    - { name: game, containerPort: 7777 }\n"),
+				"    - { name: game, containerPort: 7777, protocol: TCP, advertise: true }\n"),
 		},
 	}
 	createdCM, err := envInstance.K8s.CoreV1().ConfigMaps(credentialsNS).Create(ctx, cm, metav1.CreateOptions{})
@@ -175,6 +175,17 @@ func installUploadedPTYModule(t *testing.T) (string, string) {
 	image, _, _ := unstructured.NestedString(tmpl.Object, "spec", "image")
 	if image != "busybox:1.36" {
 		t.Errorf("template.spec.image=%q want busybox:1.36", image)
+	}
+	// Module installation decodes the YAML into a typed GamePort before
+	// the API server sees it. Check the port needed by the game Service
+	// here so a missing advertisement fails before we wait for a pod.
+	ports, _, err := unstructured.NestedSlice(tmpl.Object, "spec", "ports")
+	if err != nil || len(ports) != 1 {
+		t.Fatalf("expected one uploaded game port, got %v: %v", ports, err)
+	}
+	port, ok := ports[0].(map[string]any)
+	if !ok || port["name"] != "game" || port["containerPort"] != int64(7777) || port["protocol"] != "TCP" || port["advertise"] != true {
+		t.Fatalf("expected an advertised game port on TCP 7777, got %v", ports[0])
 	}
 	labels := tmpl.GetLabels()
 	if labels["gameplane.local/managed-by"] != "Module" {
