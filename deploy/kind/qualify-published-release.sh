@@ -72,7 +72,7 @@ fresh="gp-fresh-$run_id"
 create_consumer_cluster "$fresh"
 helm install gameplane "$GAMEPLANE_PUBLISHED_CHART" --kube-context "kind-$fresh" \
   --namespace gameplane-system --create-namespace --set ingress.enabled=false \
-  --set defaultModuleSource.enabled=false --wait --timeout 6m
+  --set api.db.driver=sqlite --set defaultModuleSource.enabled=false --wait --timeout 6m
 bash deploy/kind/verify-release-runtime.sh "kind-$fresh" "$GAMEPLANE_RELEASE_DIGESTS" api operator web
 delete_consumer_cluster
 
