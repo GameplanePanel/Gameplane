@@ -140,6 +140,7 @@ func (h *handler) run(w http.ResponseWriter, req *http.Request, scoped bool) {
 	}
 
 	specParams := toGameactionParams(act.spec.Params)
+	resolve := gameaction.Resolve
 	if scoped {
 		steps := act.spec.Commands
 		if len(steps) == 0 {
@@ -150,8 +151,9 @@ func (h *handler) run(w http.ResponseWriter, req *http.Request, scoped bool) {
 			httpjson.Error(w, http.StatusConflict, "command implementation changed")
 			return
 		}
+		resolve = gameaction.ResolveScoped
 	}
-	params, err := gameaction.Resolve(specParams, body.Params)
+	params, err := resolve(specParams, body.Params)
 	if err != nil {
 		httpjson.Error(w, http.StatusBadRequest, err.Error())
 		return

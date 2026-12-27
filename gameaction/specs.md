@@ -103,6 +103,10 @@ Behavior:
   - **`string` type** (or empty Type): rejects control characters (ASCII 0x00–0x1f, 0x7f) and the metacharacters ; & | $ ` \ " ' (via CheckText), rejects strings over 512 chars, returns as-is.
 - Returns the resolved map with all declared param names present (defaults may produce empty strings for optional params).
 
+**`ResolveScoped(decls []Param, got map[string]string) (map[string]string, error)`**
+
+Scoped requests use the same validation and defaults. They also reject unnamed or duplicate declarations and any input key absent from the declaration, including empty values. The API resolves a verified player target before this check. The agent repeats it on the resulting RCON arguments.
+
 Input-character policy (via exported `CheckText`):
 ```go
 // CheckText(s) error: ErrControlChar for r < 0x20 || r == 0x7f (wins when both present);
@@ -130,7 +134,7 @@ Executes the compiled template with the resolved parameters.
 
 ## Key invariants
 
-1. **Independent validation:** API and agent each call `Resolve` independently before rendering. Neither relies on "the other side already checked" — validation is not skipped in the agent even if the API validated first, and vice versa. This is a hard security boundary.
+1. **Independent validation.** The API and agent each call `ResolveScoped` before rendering scoped commands. Legacy requests still use `Resolve`.
 
 2. **Control-character rejection:** Every string parameter is scanned for ASCII control characters (0x00–0x1f, 0x7f) before rendering. This blocks console-injection attacks where a parameter value could contain a newline or carriage return to chain a second command.
 

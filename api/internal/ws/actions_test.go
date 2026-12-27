@@ -49,6 +49,17 @@ func newActionsFakeClient(t *testing.T, tmplSpec map[string]any) *kube.Client {
 	return &kube.Client{Dynamic: dyn}
 }
 
+func TestScopedActionReplyRequiresPositiveAcknowledgement(t *testing.T) {
+	for _, body := range []string{"", "{}", `{"ok":false}`, `{"ok":true,"OK":false}`, `{"ok":true}{}`} {
+		if got := scopedActionReply("SaveWorld", []byte(body)); got.OK || got.Raw != "" {
+			t.Errorf("accepted ambiguous or failed command response %q: %+v", body, got)
+		}
+	}
+	if got := scopedActionReply("SaveWorld", []byte(`{"ok":true,"raw":"private"}`)); !got.OK || got.Raw != "" {
+		t.Errorf("expected only a positive acknowledgement, got %+v", got)
+	}
+}
+
 // newActionsFakeClientNoTemplate builds a GameServer with no templateRef —
 // the "this server has no template, so no action can exist" case.
 func newActionsFakeClientNoTemplate(t *testing.T) *kube.Client {

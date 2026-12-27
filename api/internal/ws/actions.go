@@ -165,7 +165,11 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	}
 
 	params := actionParams(action)
-	resolved, err := gameaction.Resolve(params, body.Params)
+	resolve := gameaction.Resolve
+	if scoped {
+		resolve = gameaction.ResolveScoped
+	}
+	resolved, err := resolve(params, body.Params)
 	if err != nil {
 		if scoped {
 			http.Error(w, "invalid command parameters", http.StatusBadRequest)
@@ -176,16 +180,6 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	}
 	var lines []string
 	if transport == "stdin" || guard != nil && guard.shortcut {
-		// Resolve fills every declared parameter, including optional ones.
-		// A shortcut must never silently ignore an extra target or argument.
-		if guard != nil && guard.shortcut {
-			for name := range body.Params {
-				if _, known := resolved[name]; !known {
-					http.Error(w, "invalid command parameters", http.StatusBadRequest)
-					return
-				}
-			}
-		}
 		lines = renderActionLines(w, req, action, resolved)
 		if len(lines) == 0 {
 			return
@@ -249,7 +243,12 @@ func (p *proxy) runScopedRCONAction(w http.ResponseWriter, req *http.Request, ac
 		return
 	}
 	command, _ := action["command"].(string)
-	writeJSON(w, scopedActionReply(command, data))
+	reply := scopedActionReply(command, data)
+	if !reply.OK {
+		http.Error(w, "command unavailable", http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, reply)
 }
 
 // The first decision pins the command, transport and authorization path.
@@ -488,9 +487,12 @@ func vintageStoryPlayerCount(body []byte) string {
 }
 
 func scopedActionReply(command string, body []byte) actionRunResp {
-	response := actionRunResp{OK: true}
 	var ack actionRunResp
-	if command == "save-all flush" && json.Unmarshal(body, &ack) == nil && ack.OK {
+	if !strictjson.Decode(body, &ack) || !ack.OK {
+		return actionRunResp{}
+	}
+	response := actionRunResp{OK: true}
+	if command == "save-all flush" {
 		reply := strings.TrimSpace(ack.Raw)
 		reply = strings.TrimSpace(strings.TrimPrefix(reply, "Saving the game (this may take a moment!)"))
 		if reply == "Saved the game" {

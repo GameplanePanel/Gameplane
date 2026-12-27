@@ -151,13 +151,15 @@ func checkScopedRun(t *testing.T, prefix string) {
 	}
 	for _, tc := range []struct {
 		digest string
+		params map[string]string
 		status int
 	}{
-		{"", http.StatusConflict},
-		{gameaction.Definition([]string{"save-all"}, nil), http.StatusConflict},
-		{gameaction.Definition([]string{"save-all flush"}, nil), http.StatusOK},
+		{"", nil, http.StatusConflict},
+		{gameaction.Definition([]string{"save-all"}, nil), nil, http.StatusConflict},
+		{gameaction.Definition([]string{"save-all flush"}, nil), map[string]string{"target": "unexpected"}, http.StatusBadRequest},
+		{gameaction.Definition([]string{"save-all flush"}, nil), nil, http.StatusOK},
 	} {
-		body, err := json.Marshal(runReq{ID: "save", Definition: tc.digest})
+		body, err := json.Marshal(runReq{ID: "save", Definition: tc.digest, Params: tc.params})
 		if err != nil {
 			t.Fatal(err)
 		}
