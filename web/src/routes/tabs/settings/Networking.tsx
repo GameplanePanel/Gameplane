@@ -122,7 +122,7 @@ export function NetworkingSection({ draft, onChange, onValidityChange, tunnelCon
 
       {tunnelControls?.read && (
         <FullTunnelSettings target={resourceTarget} controls={tunnelControls}
-          stored={storedTunnel} resourceVersion={draft.metadata.resourceVersion}
+          stored={storedTunnel} resourceVersion={draft.metadata.resourceVersion} settingsRevision={draft.settingsRevision}
           net={net} setNet={next => onChange({...draft,spec:{...draft.spec,networking:next}})}
           onValidityChange={onValidityChange} />
       )}

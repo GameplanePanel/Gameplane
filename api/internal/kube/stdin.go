@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -29,15 +30,34 @@ const stdinAttachTimeout = 10 * time.Second
 // "reports sent"), not paced by stdinAttachTimeout.
 const stdinFlushGrace = 250 * time.Millisecond
 
-// WriteStdinLines attaches to a game container's stdin via pods/attach and
-// writes each line followed by \n, then tears the session down. Fire-and-
-// forget: pod attach doesn't EOF-close for a non-terminating command, so once
-// our bytes are drained into the stream we give it a brief flush grace and
-// cancel, rather than blocking on a session end that never comes. Mirrors the
-// operator's stop-attach (gameserver_stop_attach.go) and the Console tab's
-// attach shape (api/internal/ws/attach.go) — TTY:true, Stdout requested +
-// discarded — a tty/non-tty mismatch behaves differently across runtimes.
-func (c *Client) WriteStdinLines(ctx context.Context, ns, pod, container string, lines []string) error {
+// A game may take several ticks to print a reply after the command drains.
+const stdinReplyGrace = time.Second
+
+// remotecommand can keep copying stdout after StreamWithContext returns on
+// cancellation. Snapshot the prefix under the same lock and drain any excess.
+type stdinReply struct {
+	mu   sync.Mutex
+	data [64 << 10]byte
+	n    int
+}
+
+func (r *stdinReply) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	r.n += copy(r.data[r.n:], p)
+	r.mu.Unlock()
+	return len(p), nil
+}
+
+func (r *stdinReply) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return string(r.data[:r.n])
+}
+
+// WriteStdinLines sends newline-terminated commands via pods/attach. The TTY
+// also streams unrelated live console output. Callers must authorize full
+// console access before requesting capture. Otherwise all output is discarded.
+func (c *Client) WriteStdinLines(ctx context.Context, ns, pod, container string, lines []string, capture bool) (string, error) {
 	url := c.Typed.CoreV1().RESTClient().Post().
 		Resource("pods").
 		Name(pod).
@@ -54,9 +74,12 @@ func (c *Client) WriteStdinLines(ctx context.Context, ns, pod, container string,
 
 	exec, err := c.NewSPDYExecutor("POST", url)
 	if err != nil {
-		return fmt.Errorf("build stdin attach executor for pod %s/%s: %w", ns, pod, err)
+		return "", fmt.Errorf("build stdin attach executor for pod %s/%s: %w", ns, pod, err)
 	}
+	return streamStdinLines(ctx, ns, pod, lines, capture, exec.StreamWithContext)
+}
 
+func streamStdinLines(ctx context.Context, ns, pod string, lines []string, capture bool, stream func(context.Context, remotecommand.StreamOptions) error) (string, error) {
 	var buf bytes.Buffer
 	for _, line := range lines {
 		buf.WriteString(line)
@@ -73,11 +96,24 @@ func (c *Client) WriteStdinLines(ctx context.Context, ns, pod, container string,
 
 	drained := make(chan struct{})
 	stdin := &notifyOnEOF{r: &buf, drained: drained}
+	stdout := io.Discard
+	grace := stdinFlushGrace
+	var reply *stdinReply
+	if capture {
+		// client-go closes remote stdin when the copy hits EOF. A TTY
+		// can detach at that point, before the game prints its reply.
+		// Signal the drain immediately but keep stdin open until the
+		// reply window closes or the request ends.
+		stdin.release = streamCtx.Done()
+		reply = &stdinReply{}
+		stdout = reply
+		grace = stdinReplyGrace
+	}
 
 	go func() {
 		select {
 		case <-drained:
-			t := time.NewTimer(stdinFlushGrace)
+			t := time.NewTimer(grace)
 			defer t.Stop()
 			select {
 			case <-t.C:
@@ -88,12 +124,20 @@ func (c *Client) WriteStdinLines(ctx context.Context, ns, pod, container string,
 		}
 	}()
 
-	err = exec.StreamWithContext(streamCtx, remotecommand.StreamOptions{
+	err := stream(streamCtx, remotecommand.StreamOptions{
 		Stdin:  stdin,
-		Stdout: io.Discard,
+		Stdout: stdout,
 		Tty:    true,
 	})
-	return stdinResult(drained, err, ns, pod)
+	if err := stdinResult(drained, err, ns, pod); err != nil || reply == nil {
+		return "", err
+	}
+	// The reply timer cancels only streamCtx. If the caller also
+	// cancelled the request, discard any partial output.
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("capture reply from pod %s/%s: %w", ns, pod, err)
+	}
+	return reply.String(), nil
 }
 
 // stdinResult maps the stream outcome to WriteStdinLines' result. A context
@@ -115,13 +159,13 @@ func stdinResult(drained <-chan struct{}, err error, ns, pod string) error {
 	}
 }
 
-// notifyOnEOF wraps a reader and closes drained the first time the underlying
-// reader reports EOF — i.e. once remotecommand has consumed all the stdin
-// bytes we intend to write. Reads after EOF keep returning EOF; drained is
-// closed exactly once.
+// notifyOnEOF signals that the command bytes have been consumed once.
+// A reply capture can hold the final EOF until release. A stream error
+// also releases the reader through streamStdinLines' deferred cancel.
 type notifyOnEOF struct {
 	r       io.Reader
 	drained chan struct{}
+	release <-chan struct{}
 	done    bool
 }
 
@@ -130,6 +174,9 @@ func (n *notifyOnEOF) Read(p []byte) (int, error) {
 	if errors.Is(err, io.EOF) && !n.done {
 		n.done = true
 		close(n.drained)
+		if n.release != nil {
+			<-n.release
+		}
 	}
 	return nr, err
 }

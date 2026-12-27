@@ -10,14 +10,21 @@ import (
 	"github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/joindepth"
 )
 
-// TestGameServer_Left4Dead2Bot_Query boots a Left 4 Dead 2 dedicated server
-// and connects via A2S query to verify QUERY depth readiness.
+// left4Dead2Command starts the server that is baked into the image, without
+// the image's update on every start. sv_lan 1 lets the bot in without a Steam
+// account.
+var left4Dead2Command = []any{"bash", "-c",
+	"cd l4d2 && exec ./srcds_run -game left4dead2 +sv_lan 1 +map c1m1_hotel"}
+
+// TestGameServer_Left4Dead2Bot_Joined boots a Left 4 Dead 2 dedicated server
+// and joins it as a player: the bot logs in and receives the map and player
+// slots, which the server only sends to a connected client.
 //
-// L4D2 is in the HEAVY game set due to SteamCMD runtime download requirements.
+// L4D2 is in the HEAVY game set due to its image size (about 10 GB).
 // This test DELIBERATELY NEVER RUNS IN CI. It is validated only by maintainer hand-run:
 //
 //	GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=left-4-dead-2 make test-e2e-keep
-func TestGameServer_Left4Dead2Bot_Query(t *testing.T) {
+func TestGameServer_Left4Dead2Bot_Joined(t *testing.T) {
 	skipUnlessGameInScope(t, "left-4-dead-2")
 	t.Parallel()
 
@@ -25,11 +32,8 @@ func TestGameServer_Left4Dead2Bot_Query(t *testing.T) {
 		Game:        "left-4-dead-2",
 		Template:    fmt.Sprintf("e2e-l4d2-bot-%d", time.Now().UnixNano()),
 		DisplayName: "E2E Left 4 Dead 2",
-		Image:       "cm2network/l4d2:latest@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-		Env: map[string]string{
-			"SERVER_HOSTNAME": "Gameplane E2E L4D2",
-			"RCON_PASSWORD":   "secret-rcon-password",
-		},
+		Image:       "left4devops/l4d2:latest@sha256:66af49bae4f6a615393001078330196f565e9c8bd1d0eacdaf73cd923b3572c3",
+		Command:     left4Dead2Command,
 		Ports: []gamePort{
 			{Name: "game", Port: 27015, Protocol: "UDP"},
 			{Name: "rcon", Port: 27015, Protocol: "TCP"},
@@ -43,7 +47,7 @@ func TestGameServer_Left4Dead2Bot_Query(t *testing.T) {
 		ReadyTimeout:  10 * time.Minute,
 		ProbePort:     27015,
 		ProbeDeadline: 4 * time.Minute,
-		ExpectDepth:   joindepth.QUERY,
+		ExpectDepth:   joindepth.JOINED,
 		RCON: map[string]any{
 			"protocol": "source",
 			"port":     int64(27015),

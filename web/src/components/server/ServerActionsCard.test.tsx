@@ -150,6 +150,153 @@ describe("ServerActionsCard", () => {
     expect(screen.queryByText("protected output")).toBeNull();
   });
 
+  describe("installed console shortcuts", () => {
+    const grants = ["actions.run", "console.send", "logs.live"];
+    const list: ServerActionDecl = { id: "list-players", displayName: "List players", consoleShortcut: true };
+
+    function card(action: ServerActionDecl, availableActions = grants, uid = "uid-1") {
+      const game = tmpl([action]);
+      if (action.transport === "stdin") {
+        game.metadata.name = "minecraft-bedrock";
+        game.spec.game = "minecraft-bedrock";
+        game.spec.consoleMode = "pty";
+        delete game.spec.rcon;
+      }
+      return <ResourceTargetProvider target={{ name: "s1", uid, namespace: "games", cluster: "remote" }}
+        access={{ availableActions, canConsole: true, canControl: false, canWrite: false,
+          canDelete: false, isOwner: false, isCollaborator: false }}>
+        <ServerActionsCard name="s1" tmpl={game} />
+      </ResourceTargetProvider>;
+    }
+
+    function setup(action: ServerActionDecl, raw: string, pending?: Promise<void>) {
+      const runs: RunCall[] = [];
+      let permitted = true;
+      let expectedUid = "uid-1";
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.includes("/access/preview")) {
+          const body = JSON.parse(String(init?.body)) as { expectedUid: string; requests: ActionRequest[] };
+          previewBatches.push(body.requests);
+          return jsonRes(body.requests.map(request => ({
+            status: permitted && body.expectedUid === expectedUid && request.action === "actions.run" &&
+              request.selector?.actionId === action.id ? "permitted" : "denied",
+          })));
+        }
+        if (url.includes("/actions/run")) {
+          runs.push(JSON.parse(String(init?.body)));
+          await pending;
+          return jsonRes({ ok: true, raw });
+        }
+        throw new Error("unexpected request " + url);
+      });
+      const { client, rerender } = baseRenderWithQuery(card(action));
+      return {
+        runs,
+        update(next: ServerActionDecl, rights = grants, uid = "uid-1") {
+          expectedUid = uid;
+          rerender(<QueryClientProvider client={client}>{card(next, rights, uid)}</QueryClientProvider>);
+        },
+        denyPreview: async () => {
+          permitted = false;
+          await act(async () => { await client.invalidateQueries(); });
+        },
+      };
+    }
+
+    it.each(["stdin", "rcon"] as const)("shows the full %s reply as text without querying players", async transport => {
+      const action = { ...list, transport };
+      const raw = ["Online players", "<b>guest</b>", ...Array.from({ length: 40 }, (_, i) => "Player " + i)].join("\n");
+      const { runs, update } = setup(action, raw);
+      fireEvent.click(await screen.findByRole("button", { name: list.displayName }));
+      const reply = await screen.findByText(/Online players/);
+      expect(reply.textContent).toBe(raw);
+      expect(reply.querySelector("b")).toBeNull();
+      expect(reply).toHaveClass("font-mono", "whitespace-pre-wrap", "max-h-64", "overflow-y-auto");
+      expect(runs).toEqual([{ id: list.id }]);
+      expect(previewBatches.flat()).toMatchObject([{ action: "actions.run", selector: { actionId: list.id } }]);
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/players"))).toBe(false);
+
+      update(action, grants.filter(key => key !== "logs.live"));
+      expect(screen.queryByText(/Online players/)).toBeNull();
+      expect(screen.queryByRole("button", { name: list.displayName })).toBeNull();
+      update(action);
+      expect(await screen.findByRole("button", { name: list.displayName })).toBeEnabled();
+      expect(screen.queryByText(/Online players/)).toBeNull();
+    });
+
+    it("requires each current grant and the exact preview even when canConsole is true", async () => {
+      const { runs, update, denyPreview } = setup(list, "protected list");
+      for (const key of grants) {
+        expect(await screen.findByRole("button", { name: list.displayName })).toBeEnabled();
+        update(list, grants.filter(grant => grant !== key));
+        expect(screen.queryByRole("button", { name: list.displayName })).toBeNull();
+        update(list);
+      }
+      expect(await screen.findByRole("button", { name: list.displayName })).toBeEnabled();
+      await denyPreview();
+      await waitFor(() => expect(screen.queryByRole("button", { name: list.displayName })).toBeNull());
+      expect(runs).toEqual([]);
+    });
+
+    it("never carries console output to a same-name replacement with the same grants", async () => {
+      const { update } = setup(list, "original players");
+      fireEvent.click(await screen.findByRole("button", { name: list.displayName }));
+      expect(await screen.findByText("original players")).toBeVisible();
+      update(list, grants, "replacement-uid");
+      expect(screen.queryByText("original players")).toBeNull();
+      expect(await screen.findByRole("button", { name: list.displayName })).toBeEnabled();
+      expect(screen.queryByText("original players")).toBeNull();
+    });
+
+    it("keeps delivery-only feedback for an empty PTY shortcut reply", async () => {
+      const action: ServerActionDecl = { id: "save", displayName: "Save world", transport: "stdin", consoleShortcut: true };
+      setup(action, "");
+      fireEvent.click(await screen.findByRole("button", { name: action.displayName }));
+      expect(await screen.findByText("Save world sent")).toBeVisible();
+    });
+
+    it("clears a console reply when a delegated grant keeps the same action available", async () => {
+      const delegated = { id: "save-world", displayName: "Save world" };
+      const shortcut = { ...delegated, consoleShortcut: true };
+      const { update } = setup(shortcut, "private console reply");
+      fireEvent.click(await screen.findByRole("button", { name: shortcut.displayName }));
+      expect(await screen.findByText("private console reply")).toBeVisible();
+      update(delegated, ["actions.run"]);
+      expect(await screen.findByRole("button", { name: delegated.displayName })).toBeEnabled();
+      expect(screen.queryByText("private console reply")).toBeNull();
+      update(shortcut);
+      expect(await screen.findByRole("button", { name: shortcut.displayName })).toBeEnabled();
+      expect(screen.queryByText("private console reply")).toBeNull();
+    });
+
+    it("drops an open confirmation and a late reply when the same command becomes delegated", async () => {
+      const user = userEvent.setup();
+      const delegated = { id: "save-world", displayName: "Save world", confirm: true };
+      const shortcut = { ...delegated, consoleShortcut: true };
+      let finish!: () => void;
+      const pending = new Promise<void>(resolve => { finish = resolve; });
+      const { runs, update } = setup(shortcut, "private console reply", pending);
+      const button = { name: shortcut.displayName };
+      await user.click(await screen.findByRole("button", button));
+      await user.click(await screen.findByRole("button", { name: "Run" }));
+      try {
+        await waitFor(() => expect(runs).toEqual([{ id: shortcut.id, params: {} }]));
+        expect(screen.getByRole("dialog", button)).toBeVisible();
+        update(delegated, ["actions.run"]);
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        expect(await screen.findByRole("button", button)).toBeDisabled();
+        update(shortcut);
+        expect(await screen.findByRole("button", button)).toBeDisabled();
+      } finally {
+        finish();
+      }
+      await waitFor(() => expect(screen.getByRole("button", button)).toBeEnabled());
+      expect(screen.queryByText("private console reply")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(runs).toHaveLength(1);
+    });
+  });
+
   it("renders nothing when no actions are declared", () => {
     const { container } = renderWithQuery(<ServerActionsCard name="s1" tmpl={tmpl([])} />);
     expect(container).toBeEmptyDOMElement();
@@ -1109,6 +1256,7 @@ describe("ServerActionsCard", () => {
       fireEvent.click(btn);
       await waitFor(() => expect(runs).toEqual([{ id: "save" }]));
       expect(await screen.findByText("Save world sent")).toBeInTheDocument();
+      expect(screen.queryByText("done")).toBeNull();
     });
 
     it("keeps an rcon-transport action disabled on a pty game and explains why", async () => {

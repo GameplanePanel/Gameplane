@@ -34,7 +34,11 @@ func templateAccessSpec(tmpl *gp.GameTemplate) (map[string]any, error) {
 // Invalid declarations have no usable definitions. Other server operations
 // and the rollout that removes a broken declaration remain available.
 func activeDefinitions(gs *gp.GameServer, tmpl *gp.GameTemplate) map[string]string {
-	if tmpl == nil || tmpl.UID == "" || tmpl.Spec.ServerAccess == nil {
+	if tmpl == nil || tmpl.UID == "" {
+		return nil
+	}
+	installed := tmpl.DeletionTimestamp == nil && templateModuleController(tmpl) != nil
+	if tmpl.Spec.ServerAccess == nil && (!installed || tmpl.Spec.Capabilities == nil || len(tmpl.Spec.Capabilities.Actions) == 0) {
 		return nil
 	}
 	version, err := resolveVersion(gs, tmpl)
@@ -45,9 +49,9 @@ func activeDefinitions(gs *gp.GameServer, tmpl *gp.GameTemplate) map[string]stri
 	if err != nil {
 		return nil
 	}
-	candidate, _ := validator.EffectiveAccess(string(tmpl.UID), spec, resolveImage(gs, tmpl, version), effectiveMountPath(tmpl))
+	candidate, _ := validator.EffectiveTemplateAccess(string(tmpl.UID), spec, resolveImage(gs, tmpl, version), effectiveMountPath(tmpl), installed)
 	current := map[string]string{}
-	for _, p := range candidate.Permissions {
+	for _, p := range candidate.AllPermissions() {
 		current[p.ID] = sa.DefinitionKey(string(tmpl.UID), p.ID, p.Definition)
 	}
 	return current

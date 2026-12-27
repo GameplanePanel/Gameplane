@@ -37,48 +37,46 @@ func visibleNamespaces(ctx context.Context, rt *access.Runtime, u *auth.User, cl
 	if !workloadClientReady(k) {
 		return allowed
 	}
-	type candidate struct {
-		ns     string
-		direct access.Target
-	}
-	var candidates []candidate
+	// Scope roles and visible servers both admit a namespace. Avoid a server
+	// scan when the current fleet role already admits an empty collection.
+	var reads []*collectionRead
+	direct := make(map[*collectionRead]access.Target)
 	for _, ns := range scope.AllowedNamespaces {
+		read := beginCollection(ctx, rt, k, cl, ns)
+		if read == nil {
+			continue
+		}
 		if u.Can(perm, rbac.Namespaced(perm), cl, ns) {
-			current, err := currentWorkloadActor(ctx, rt, k, cl, ns)
-			if err == nil && current.Can(perm, rbac.Namespaced(perm), cl, ns) {
-				candidates = append(candidates, candidate{ns: ns})
+			if current, ok := read.current(ctx); ok && current.Can(perm, rbac.Namespaced(perm), cl, ns) {
+				reads = append(reads, read)
 				continue
 			}
 		}
-		if target := rt.DiscoveryTarget(ctx, u.ID, cl, ns); target.UID != "" {
-			candidates = append(candidates, candidate{ns: ns, direct: target})
+		target := rt.DiscoveryTarget(ctx, u.ID, cl, ns)
+		if target.UID != "" && targetScope(target) == read.id {
+			direct[read] = target
+			reads = append(reads, read)
 		}
 	}
-	for _, row := range candidates {
-		if row.direct.UID != "" {
-			live, ok := currentDiscoveryTarget(ctx, rt, row.direct)
-			if !ok {
+	for i, read := range reads {
+		if target, ok := direct[read]; ok {
+			live, current := currentDiscoveryTarget(ctx, rt, target)
+			if !current {
+				reads[i] = nil
 				continue
 			}
-			row.direct = live
+			read.allow = func(ctx context.Context, _ scopeActor, q db.Reader) bool {
+				s, err := access.LoadIn(ctx, q, u.ID, live)
+				view := access.Request{Action: "server.view", Operation: access.Projection("server.view")}
+				return err == nil && s.Decide(view, access.Server{Target: live}.Gates(ctx)).Status == access.Permitted
+			}
 		}
-		check := workloadReadCheck{verify: func(id scope.WorkloadIdentity, q db.Reader) error {
-			if row.direct.UID == "" {
-				return nil
-			}
-			if targetScope(row.direct) != id {
-				return errScopeChanged
-			}
-			s, err := access.LoadIn(ctx, q, u.ID, row.direct)
-			view := access.Request{Action: "server.view", Operation: access.Projection("server.view")}
-			if err != nil || s.Decide(view, access.Server{Target: row.direct}.Gates(ctx)).Status != access.Permitted {
-				return errScopeDenied
-			}
-			return nil
-		}}
-		current, err := currentWorkloadRead(ctx, rt, k, cl, row.ns, check)
-		if err == nil && (row.direct.UID != "" || current.Can(perm, rbac.Namespaced(perm), cl, row.ns)) {
-			allowed = append(allowed, row.ns)
+	}
+	actors := currentCollections(ctx, reads)
+	for _, read := range reads {
+		current := actors[read]
+		if current != nil && (direct[read].UID != "" || current.Can(perm, rbac.Namespaced(perm), cl, read.id.Namespace)) {
+			allowed = append(allowed, read.id.Namespace)
 		}
 	}
 	if !pin.Current(rt.Registry, cl) {
@@ -101,12 +99,16 @@ func listNamespacesHandler(reg *kube.Registry) http.HandlerFunc {
 		if !collectionAuthorized(w, req, reg, rt.Store) {
 			return
 		}
-		cl, err := scope.ResolveCluster(req, reg)
-		if err != nil {
-			httperr.Write(w, req, err)
+		cl := scope.RequestedCluster(req)
+		if !dnsLabelRE.MatchString(cl) {
+			httperr.Write(w, req, scope.ErrForbiddenCluster)
 			return
 		}
 		u := auth.UserFromContext(req.Context())
+		if _, found := reg.Get(cl); !found && u.CanDiscoverCluster(cl) {
+			httperr.Write(w, req, scope.ErrForbiddenCluster)
+			return
+		}
 		perm, ok := rbac.ReadPermission("servers")
 		if !ok {
 			// No rule covers GET /servers: nothing is readable anywhere.

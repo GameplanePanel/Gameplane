@@ -6,7 +6,6 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
-	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // A roster or allowlist read can wait on the game and external player
@@ -31,8 +30,8 @@ func refreshGameBinding(ctx context.Context, previous access.Binding, effect str
 		return access.Binding{}, false
 	}
 	now := access.Binding{Server: server, Snapshot: snapshot}
-	if effect == "players.ban" && gameOperation(ctx, previous, "players.roster", "GET", "/players", sa.Selector{}) &&
-		!gameOperation(ctx, now, "players.roster", "GET", "/players", sa.Selector{}) {
+	if effect == "players.ban" && gameOperation(ctx, previous, "players.roster", "GET", "/players") &&
+		!gameOperation(ctx, now, "players.roster", "GET", "/players") {
 		return access.Binding{}, false
 	}
 	return now, true

@@ -60,8 +60,8 @@ func gameErrorStatus(code int) int {
 	return http.StatusBadGateway
 }
 
-func gameOperation(ctx context.Context, b access.Binding, action, method, path string, sel sa.Selector) bool {
-	r := b.Server.Request(action, sel, sa.Operation{Transport: "HTTP", Name: method + " /servers/{name}" + path})
+func gameOperation(ctx context.Context, b access.Binding, action, method, path string) bool {
+	r := b.Server.Request(action, sa.Selector{}, sa.Operation{Transport: "HTTP", Name: method + " /servers/{name}" + path})
 	return b.Snapshot.Decide(r, b.Server.Gates(ctx)).Status == access.Permitted
 }
 
@@ -183,7 +183,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 				return
 			}
 			id := map[string]string{"/players/banned": "players.bans", "/players/operators": "players.operators", "/players/whitelist": "allowlist.view"}[path]
-			if id == "" || !gameOperation(ctx, b, id, "GET", path, sa.Selector{}) {
+			if id == "" || !gameOperation(ctx, b, id, "GET", path) {
 				empty()
 				return
 			}
@@ -193,15 +193,15 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 				return
 			}
 			live, current := refreshGameBinding(ctx, b, "")
-			if !current || !gameOperation(ctx, live, id, "GET", path, sa.Selector{}) {
+			if !current || !gameOperation(ctx, live, id, "GET", path) {
 				empty()
 				return
 			}
 			// A listing can outlive a detail grant or moderation permission.
 			// Never add fields or issue targets based only on a late grant.
 			can := func(action, method, route string) bool {
-				return gameOperation(ctx, b, action, method, route, sa.Selector{}) &&
-					gameOperation(ctx, live, action, method, route, sa.Selector{})
+				return gameOperation(ctx, b, action, method, route) &&
+					gameOperation(ctx, live, action, method, route)
 			}
 			ident := can("players.identityDetails", "GET", path)
 			if path == "/players/whitelist" {
@@ -259,7 +259,7 @@ func (m moderationRequest) hasOneTarget() bool {
 
 func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Binding, path string) {
 	id := map[string]string{"/players/kick": "players.kick", "/players/ban": "players.ban", "/players/unban": "players.unban", "/players/whitelist/add": "allowlist.add", "/players/whitelist/remove": "allowlist.remove"}[path]
-	if id == "" || !gameOperation(req.Context(), b, id, "POST", path, sa.Selector{}) {
+	if id == "" || !gameOperation(req.Context(), b, id, "POST", path) {
 		http.Error(w, "operation unavailable", http.StatusForbidden)
 		return
 	}
@@ -305,13 +305,13 @@ func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Bind
 			return
 		}
 		body.Name = name
-	} else if body.Target != "" || platformID.MatchString(strings.TrimSpace(body.Name)) && !gameOperation(req.Context(), b, "players.identityDetails", "GET", "/players/whitelist", sa.Selector{}) {
+	} else if body.Target != "" || platformID.MatchString(strings.TrimSpace(body.Name)) && !gameOperation(req.Context(), b, "players.identityDetails", "GET", "/players/whitelist") {
 		http.Error(w, "invalid allowlist target", http.StatusBadRequest)
 		return
 	}
 	body.Target = ""
 	current, currentOK := refreshGameBinding(req.Context(), b, id)
-	if !currentOK || current.Snapshot.MappedModeration(current.Server, id) != "" || !gameOperation(req.Context(), current, id, "POST", path, sa.Selector{}) {
+	if !currentOK || current.Snapshot.MappedModeration(current.Server, id) != "" || !gameOperation(req.Context(), current, id, "POST", path) {
 		http.Error(w, "operation unavailable", http.StatusForbidden)
 		return
 	}
@@ -341,7 +341,7 @@ func (p *proxy) allowlistTarget(req *http.Request, b access.Binding, body modera
 	if !ok || json.Unmarshal(result.body.Bytes(), &entries) != nil {
 		return "", false
 	}
-	ident := gameOperation(ctx, b, "players.identityDetails", "GET", "/players/whitelist", sa.Selector{})
+	ident := gameOperation(ctx, b, "players.identityDetails", "GET", "/players/whitelist")
 	selected := ""
 	matches := 0
 	for _, raw := range entries {
@@ -375,8 +375,8 @@ func (p *proxy) currentTarget(req *http.Request, b access.Binding, id string, bo
 		}
 		entries = data.Entries
 	}
-	ident := gameOperation(ctx, b, "players.identityDetails", "GET", list, sa.Selector{})
-	checkOffline := id == "players.ban" && !gameOperation(ctx, b, "players.roster", "GET", "/players", sa.Selector{})
+	ident := gameOperation(ctx, b, "players.identityDetails", "GET", list)
+	checkOffline := id == "players.ban" && !gameOperation(ctx, b, "players.roster", "GET", "/players")
 	matches := 0
 	var target string
 	for _, entry := range entries {

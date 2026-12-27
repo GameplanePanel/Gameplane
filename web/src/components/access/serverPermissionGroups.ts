@@ -1,4 +1,13 @@
 import { defineMessages, type IntlShape } from "react-intl";
+import type { Grant } from "@/lib/serverAccess";
+import { accessMessages as m } from "./accessMessages";
+
+export function templatePermissionGroups(intl: IntlShape, grant: Grant, groupByTemplate = true): string[] {
+  const command = grant.action === "actions.run";
+  const label = intl.formatMessage(command ? m.quickPermissions : m.templatePermissions);
+  const template = grant.templatePermission?.template;
+  return template && (command || groupByTemplate) ? [label, template] : [label];
+}
 
 const labels = defineMessages({
   overview: { id: "web.access.picker.group_overview", defaultMessage: "Server overview", description: "Group of related options in the server permission picker" },

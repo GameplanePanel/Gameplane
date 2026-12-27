@@ -72,6 +72,7 @@ The chart now exposes `nodeSelector`, `tolerations`, `affinity`,
 - the top level of the add-on charts `gameplane-mcp-server`,
   `gameplane-audit-syslog-bridge` and `gameplane-telemetry-receiver`.
 - `crds.autoApply` for the upgrade hook Job.
+- `sftp` and `dns` (the DNS hub and managers). These get no disruption budget.
 
 Each Deployment also supports `pdb.enabled` and either `pdb.minAvailable` or
 `pdb.maxUnavailable`; enabled budgets default to `maxUnavailable: 1`. PDBs select

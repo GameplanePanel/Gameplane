@@ -25,11 +25,13 @@ type Publication struct {
 	// Only an explicit panel review can attest that a previous selection
 	// still covers this permission. This history never comes from clients.
 	predecessors map[string][]string
+	requirements map[string][]string
 }
 
 type storedPublication struct {
 	Publication
 	Predecessors map[string][]string `json:"predecessors,omitempty"`
+	Requirements map[string][]string `json:"requirements,omitempty"`
 }
 
 // PublishedPermission pins the reviewed definition and reapproval generation.
@@ -61,56 +63,62 @@ func (change PublicationChange) validSelection() bool {
 // PreviewPublication uses the same evaluator and alternate in-memory policy
 // for every affected user. Existing approval-epoch suspensions still apply.
 func PreviewPublication(ctx context.Context, q db.Reader, subject int64, target Target, p Publication) (Snapshot, error) {
-	return loadPolicy(ctx, q, subject, target, policyChange{publication: &p})
+	if p.Identity != target.Template {
+		return LoadIn(ctx, q, subject, target)
+	}
+	s, err := loadAssignments(ctx, q, subject, target, policyChange{})
+	if err != nil || !s.enabled {
+		return s.withTemplate(templateInputs{}), err
+	}
+	proposed, err := proposedTemplate(ctx, q, target, p)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return s.withTemplate(proposed), nil
 }
 
-// PreviewPublicationImpact includes access that would resume after reactivation.
-// Return only the comparison so a dormant snapshot cannot authorize a request.
-func PreviewPublicationImpact(ctx context.Context, q db.Reader, subject int64, target Target, p Publication, gates Gates) ([]Change, error) {
-	change := policyChange{previewReactivation: true}
-	before, err := loadPolicy(ctx, q, subject, target, change)
+// PreparePublicationImpact shares the two sets of template inputs only
+// within this server's review transaction. Each person keeps their own
+// assignments, Blocks and prerequisites. Return only decisions, since the
+// comparison includes access that would resume after account reactivation.
+func PreparePublicationImpact(ctx context.Context, q db.Reader, target Target, p Publication, gates Gates) (func(int64) ([]Change, error), error) {
+	if p.Identity == "" || p.Identity != target.Template {
+		return nil, db.ErrAccessChange
+	}
+	base := Snapshot{Target: target}
+	current, err := base.currentTemplate(ctx, q, true)
 	if err != nil {
 		return nil, fmt.Errorf("preview current publication: %w", err)
 	}
-	change.publication = &p
-	after, err := loadPolicy(ctx, q, subject, target, change)
+	proposed, err := proposedTemplate(ctx, q, target, p)
 	if err != nil {
 		return nil, fmt.Errorf("preview proposed publication: %w", err)
 	}
-	return Preview(before, after, PreviewRequests(before, after), gates), nil
+	gates = gates.forPublicationReview()
+	return func(subject int64) ([]Change, error) {
+		assignments, err := loadAssignments(ctx, q, subject, target, policyChange{previewReactivation: true})
+		if err != nil {
+			return nil, fmt.Errorf("preview publication assignments: %w", err)
+		}
+		before, after := assignments.withTemplate(current), assignments.withTemplate(proposed)
+		return Preview(before, after, PreviewRequests(before, after, gates), gates), nil
+	}, nil
 }
 
-func (s *Snapshot) applyPublication(ctx context.Context, q db.Reader, p Publication) error {
+func proposedTemplate(ctx context.Context, q db.Reader, t Target, p Publication) (templateInputs, error) {
 	current := map[string]approved{}
-	for _, id := range slices.Sorted(maps.Keys(p.Permissions)) {
-		perm := p.Permissions[id]
-		if perm.Definition == "" || s.Target.Unverified[id] || perm.Definition != s.Target.Definitions[id] {
+	for id, perm := range p.Permissions {
+		if perm.Definition == "" || t.Unverified[id] || perm.Definition != t.Definitions[id] {
 			continue
-		}
-		var n int
-		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_template_suspensions WHERE registration_uid=? AND namespace_uid=? AND server_uid=? AND template_identity=? AND permission_id=? AND approval_epoch=?`, s.Target.RegistrationUID, s.Target.NamespaceUID, s.Target.UID, p.Identity, id, perm.Epoch).Scan(&n); err != nil {
-			return fmt.Errorf("check proposed permission suspension: %w", err)
-		}
-		if n != 0 {
-			continue
-		}
-		var reviewed string
-		err := q.QueryRowContext(ctx, `SELECT COALESCE(o.departure,'') FROM access_template_permissions p
-			LEFT JOIN access_template_observations o ON o.registration_uid=? AND o.namespace_uid=? AND o.server_uid=?
-			AND o.template_identity=p.template_identity AND o.permission_id=p.permission_id AND o.approval_epoch=p.approval_epoch
-			WHERE p.template_identity=? AND p.permission_id=? AND p.approval_epoch=?`,
-			s.Target.RegistrationUID, s.Target.NamespaceUID, s.Target.UID, p.Identity, id, perm.Epoch).Scan(&reviewed)
-		// A new approval epoch explicitly previews acknowledging this target.
-		// An unchanged epoch must continue to honor the original observation.
-		if err == nil && s.Target.Departures[id] != reviewed {
-			continue
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("check proposed permission observation: %w", err)
 		}
 		g := perm.Grant
 		g.TemplatePermission = &sa.PermissionReference{Template: p.Identity, ID: id, Definition: perm.Definition}
 		current[id] = approved{grant: g, definition: perm.Definition, predecessors: p.predecessors[id]}
+	}
+	if len(current) != 0 {
+		if err := filterPublicationHistory(ctx, q, t, p, current); err != nil {
+			return templateInputs{}, err
+		}
 	}
 	var links []contribution
 	for id, r := range p.Roles {
@@ -137,8 +145,36 @@ func (s *Snapshot) applyPublication(ctx context.Context, q db.Reader, p Publicat
 		}
 		return strings.Compare(a.source, b.source)
 	})
-	s.applyTemplate(current, links)
-	return nil
+	return templateInputs{current, links}, nil
+}
+
+// An existing epoch still needs its original observation. A new epoch
+// acknowledges this UID's departure. A matching suspension wins in either
+// case, even if a permission has since been withdrawn and republished.
+func filterPublicationHistory(ctx context.Context, q db.Reader, t Target, p Publication, current map[string]approved) error {
+	args := []any{t.RegistrationUID, t.NamespaceUID, t.UID, p.Identity}
+	rows, err := q.QueryContext(ctx, `SELECT p.permission_id,p.approval_epoch,COALESCE(o.departure,'')
+		FROM access_template_permissions p LEFT JOIN access_template_observations o ON
+		o.registration_uid=? AND o.namespace_uid=? AND o.server_uid=? AND o.template_identity=p.template_identity
+		AND o.permission_id=p.permission_id AND o.approval_epoch=p.approval_epoch WHERE p.template_identity=?
+		UNION ALL SELECT permission_id,approval_epoch,NULL FROM access_template_suspensions
+		WHERE registration_uid=? AND namespace_uid=? AND server_uid=? AND template_identity=?`, append(args, args...)...)
+	if err != nil {
+		return fmt.Errorf("read proposed approval history: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var epoch int64
+		var departure sql.NullString
+		if err := rows.Scan(&id, &epoch, &departure); err != nil {
+			return fmt.Errorf("scan proposed approval history: %w", err)
+		}
+		if p.Permissions[id].Epoch == epoch && (!departure.Valid || departure.String != t.Departures[id]) {
+			delete(current, id)
+		}
+	}
+	return rows.Err()
 }
 
 func emptyPublication(identity string) Publication {
@@ -165,8 +201,15 @@ func decodePublication(identity, raw string) (Publication, error) {
 	}
 	p := stored.Publication
 	p.predecessors = stored.Predecessors
+	p.requirements = stored.Requirements
 	if p.Identity != identity || p.Identity == "" || p.Permissions == nil || p.Declared == nil || p.Roles == nil || p.Recommendations == nil {
 		return Publication{}, errors.New("invalid stored template review")
+	}
+	for id, required := range p.requirements {
+		perm, published := p.Permissions[id]
+		if _, ok := effectChecks(required); !ok || !published || perm.Grant.Action != "actions.run" && perm.Grant.Action != "metrics.view" {
+			return Publication{}, errors.New("invalid stored template prerequisites")
+		}
 	}
 	for id, perm := range p.Permissions {
 		if !validMapping(p.Identity, id, perm) {
@@ -230,12 +273,31 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 	p.Roles = maps.Clone(p.Roles)
 	p.Recommendations = maps.Clone(p.Recommendations)
 	p.predecessors = maps.Clone(p.predecessors)
+	p.requirements = maps.Clone(p.requirements)
 	available := map[string]sa.PermissionDefinition{}
 	for _, d := range c.Permissions {
-		if _, duplicate := available[d.ID]; duplicate {
+		if _, duplicate := available[d.ID]; duplicate || strings.Contains(d.ID, ":") {
 			return p, db.ErrAccessChange
 		}
 		available[d.ID] = d
+	}
+	// An extra installed action is never part of a module's approval set,
+	// base additions, recommendations or optional role declarations.
+	if change.Operation == "publish-permission" || change.Operation == "reapprove" {
+		for _, d := range c.QuickActions {
+			if d.ID != change.ID {
+				continue
+			}
+			previous, published := p.Permissions[d.ID]
+			if published != (change.Operation == "reapprove") || published && epoch <= previous.Epoch {
+				return p, db.ErrAccessChange
+			}
+			if _, duplicate := available[d.ID]; duplicate || d.Action != "actions.run" ||
+				d.ID != sa.QuickActionID(d.Selector.ActionID) || d.Meaning["classified"] != true {
+				return p, db.ErrAccessChange
+			}
+			available[d.ID] = d
+		}
 	}
 	publish := func(id string) error {
 		d, ok := available[id]
@@ -260,6 +322,16 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 		}
 		p.updatePredecessors(id, previous, next)
 		p.Permissions[id] = next
+		delete(p.requirements, id)
+		if required := definitionRequirements(d); len(required) != 0 {
+			if _, valid := effectChecks(required); !valid {
+				return db.ErrAccessChange
+			}
+			if p.requirements == nil {
+				p.requirements = make(map[string][]string)
+			}
+			p.requirements[id] = slices.Clone(required)
+		}
 		return nil
 	}
 	requirePublished := func(ids []string) bool {
@@ -325,12 +397,16 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 	case "withdraw":
 		clear(p.Permissions)
 		p.predecessors = nil
+		p.requirements = nil
 		clear(p.Declared)
 		clear(p.Roles)
 		clear(p.Recommendations)
 	case "reject":
 	default:
 		return p, db.ErrAccessChange
+	}
+	if len(p.requirements) == 0 {
+		p.requirements = nil
 	}
 	p.LastDecision = change.Operation
 	return p, nil
@@ -339,7 +415,7 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 // SavePublication materializes a reviewed replacement under the policy lock.
 // Previously referenced withdrawn roles retain their IDs and lose their grants.
 func SavePublication(ctx context.Context, tx *sql.Tx, p Publication) error {
-	raw, err := json.Marshal(storedPublication{Publication: p, Predecessors: p.predecessors})
+	raw, err := json.Marshal(storedPublication{Publication: p, Predecessors: p.predecessors, Requirements: p.requirements})
 	if err != nil {
 		return fmt.Errorf("encode template review: %w", err)
 	}

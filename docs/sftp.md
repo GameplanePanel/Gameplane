@@ -71,7 +71,7 @@ To replace the token later, see [Local service token](#local-service-token).
 Check that the pod is running:
 
 ```sh
-kubectl -n gameplane get deploy gameplane-sftp
+kubectl -n gameplane-system get deploy gameplane-sftp
 ```
 
 To turn SFTP off, run `helm uninstall gameplane-sftp -n gameplane-system`. The
@@ -485,7 +485,11 @@ Revoking a key, revoking or regenerating the password, disabling a user, or
 deleting a user closes their open SFTP sessions. This happens within about 60
 seconds. New logins with the revoked credential fail straight away.
 
-Admins do this from the user's row in **Users**, with `users:manage`.
+On the user's row in **Users**, `userSftp:read` shows key fingerprints
+and password status. Revoking a key also needs `userSftp:revokeKey`.
+Revoking the password instead needs `userSftp:revokePassword`. The broader
+`users:manage` covers these operations. The panel checks whether you can
+manage credentials for that account.
 
 Resetting a user's dashboard password, there or with `bootstrap-admin --force`,
 also removes all of their SFTP keys and their SFTP password. The user adds their
@@ -538,7 +542,7 @@ the user broader file access will not resolve a version mismatch.
 confirm the session with the API for 2 minutes, or the server pod could not be
 reached. The SFTP pod's logs show which.
 
-Logs: `kubectl -n gameplane logs deploy/gameplane-sftp`. Audit entries for SFTP
+Logs: `kubectl -n gameplane-system logs deploy/gameplane-sftp`. Audit entries for SFTP
 file changes show `source: sftp` in the audit log.
 
 ## Related

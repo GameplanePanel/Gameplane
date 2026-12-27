@@ -9,44 +9,37 @@ import (
 	"github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/joindepth"
 )
 
-// TestGameServer_FactorioBot_Query boots a Factorio server through the operator,
-// waits for it to reach Running (startup includes world generation), then runs a
-// probe inside the cluster to verify the RCON port (TCP 27015) is open and
-// accepting connections.
+// factorioCommand starts from the image's example settings, without account
+// checks and without a public listing: the client has no factorio.com account.
+const factorioCommand = `set -eu
+mkdir -p /factorio/config
+sed -e 's/"require_user_verification": true/"require_user_verification": false/' \
+    -e 's/"public": true/"public": false/' \
+    /opt/factorio/data/server-settings.example.json > /factorio/config/server-settings.json
+exec /docker-entrypoint.sh`
+
+// TestGameServer_FactorioBot_Joined boots a Factorio server through the operator,
+// waits for it to reach Running, then joins it with a client that logs in and
+// downloads the map.
 //
-// Factorio's multiplayer protocol is not publicly documented (only high-level
-// conceptual descriptions in FFF #149/#147). The test does NOT attempt a full
-// join (which would require credentials and the in-game UI). Instead, it asserts
-// that the RCON port (TCP 27015) is accepting connections, which proves the
-// server is listening and responsive. This establishes QUERY depth.
+// A server only accepts a client of exactly its own version, so move the image
+// and the release in internal/factorio/app.go together.
 //
-// The Factorio headless server cannot be joined in CI without the in-game
-// multiplayer UI, so the probe stops at QUERY—verifying the server is running
-// without claiming we can join as a player.
-//
-// Factorio boots quickly (no steamcmd, small initial world generation) but
-// early images may vary. It is in fastGameSet (gamebot_helpers_e2e_test.go),
-// so it runs by default with GAMEPLANE_E2E_GAME_BOT=1 alone (GAMEPLANE_E2E_GAMES
-// need not be "all"). It is still excluded from CI's bot-fast bucket and
-// bucketed under bot-heavy for CI disk budget reasons — see buckets.sh.
 // Deliberately NOT t.Parallel(): two real game servers booting concurrently
 // OOM-starves a single kind node.
-func TestGameServer_FactorioBot_Query(t *testing.T) {
+func TestGameServer_FactorioBot_Joined(t *testing.T) {
 	skipUnlessGameInScope(t, "factorio")
 
 	runGameBotTest(t, gameBotSpec{
 		Game:        "factorio",
 		Template:    "e2e-factorio",
 		DisplayName: "E2E Factorio",
-		// Pin to stable channel from the module's template.yaml (2.0.x).
-		// The floating :stable tag tracks releases but not pre-releases;
-		// pinning the digest ensures hermetic tests and allows version-specific
-		// protocol handling if needed later.
-		// Digest corresponds to factoriotools/factorio:stable as of 2026-07-25.
-		Image: "factoriotools/factorio:stable@sha256:7052b3cca8ca7790f99f4058617d5c8089df544de736b1baa23f2c5f58fb7f48",
+		// The module's pinned stable version.
+		Image: "factoriotools/factorio:stable-2.1.25@sha256:edf9f40a4b5fbd549a577448ad4fc9f44a0b0c01087bfd090a327ab9e8b08384",
 		Env: map[string]string{
 			"LOAD_LATEST_SAVE": "true",
 		},
+		Command: []any{"bash", "-c", factorioCommand},
 		Ports: []gamePort{
 			{Name: "game", Port: 34197, Protocol: "UDP"},
 			{Name: "rcon", Port: 27015, Protocol: "TCP"},
@@ -62,7 +55,7 @@ func TestGameServer_FactorioBot_Query(t *testing.T) {
 		ReadyTimeout:  8 * time.Minute,
 		ProbePort:     34197,
 		ProbeDeadline: 4 * time.Minute,
-		ExpectDepth:   joindepth.QUERY,
+		ExpectDepth:   joindepth.JOINED,
 		RCON: map[string]any{
 			"protocol":     "source",
 			"port":         int64(27015),

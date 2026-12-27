@@ -4,7 +4,7 @@ The chart renders what the main chart rendered while the receiver was one of
 its settings: the same object names, labels and ports, so the volume the main
 release hands over is adopted and the panel finds the Service where it was.
 """
-from check_addon_lib import base, built, main_values, one, render as render_chart
+from check_addon_lib import VERSION, base, built, main_values, one, render as render_chart
 
 NAME = "gameplane-telemetry-receiver"
 TOKEN = {"dashboard": {"tokenSecretRef": {"name": "receiver-dashboard"}}}
@@ -31,7 +31,7 @@ def check_default(chart):
 
     record = one(objects, "ConfigMap", "gameplane-addon-telemetry-receiver")["data"]
     assert record == {
-        "version": "0.6.4", "schema": "1",
+        "version": VERSION, "schema": "1",
         "ingestURL": "https://gameplane-telemetry-receiver.gameplane-system.svc:8443/ingest",
     }, record
 
