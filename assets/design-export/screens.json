@@ -773,7 +773,7 @@
     "name": "Screen/Server Detail — Settings · Version",
     "width": 1440,
     "height": 900,
-    "hash": "a4a3f51aee55dd14b3a7fd75e7d4a21676e177cf38ef7eb2e20d63bdacb3f14a"
+    "hash": "1bafe3bdecd4c6cbb8c5e6ca35100c56b7ffdeddec41cc69947264d4a0d816a0"
   },
   {
     "file": "iLm38",
@@ -3350,5 +3350,45 @@
     "width": 408,
     "height": 241,
     "hash": "fd349a766c0c363eef52e644dbf009d240fc3f0f5d335dda6ba9840b63f78012"
+  },
+  {
+    "file": "1279436000-19",
+    "figId": "1279436000:19",
+    "name": "Screen/Server Detail — Settings · Version (Risky change)",
+    "width": 1440,
+    "height": 900,
+    "hash": "47c8be6650223e40f592673ba8970da7bd90e3dd6fc472e867816db5f2050932"
+  },
+  {
+    "file": "1279436000-359",
+    "figId": "1279436000:359",
+    "name": "Screen/Server Detail — Settings · Version (Confirm risky change)",
+    "width": 1440,
+    "height": 900,
+    "hash": "d2bc7eb622b30e986f4b00c3fc8087210585fa6a7715f6355b633ce2fcc4ab22"
+  },
+  {
+    "file": "1279436000-736",
+    "figId": "1279436000:736",
+    "name": "Screen/Server Detail — Settings · Version (Confirm, no backup destination)",
+    "width": 1440,
+    "height": 900,
+    "hash": "91d707a8aef1da60325dfb81855fecd5a12326a9c615bc35541213019813bd80"
+  },
+  {
+    "file": "1279436000-1116",
+    "figId": "1279436000:1116",
+    "name": "Screen/Server Detail — Settings · Version (Backing up)",
+    "width": 1440,
+    "height": 900,
+    "hash": "249c918d31acfccd195112fe3297dd7f4dea20fb8066bd2efb2da22be5ce15b8"
+  },
+  {
+    "file": "1279436000-1500",
+    "figId": "1279436000:1500",
+    "name": "Screen/Server Detail — Settings · Version (Backup failed)",
+    "width": 1440,
+    "height": 900,
+    "hash": "90de6197fa725ce5e57aa5a7f6fab00a0ce856c34f8306e2dc4d9c4ecd2150f5"
   }
 ]
