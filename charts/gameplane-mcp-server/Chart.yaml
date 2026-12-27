@@ -2,8 +2,8 @@ apiVersion: v2
 name: gameplane-mcp-server
 description: Gameplane add-on. A strictly read-only MCP server, so an AI assistant can read cluster state.
 type: application
-version: 0.6.4
-appVersion: "0.6.4"
+version: 0.6.5
+appVersion: "0.6.5"
 kubeVersion: ">=1.30.0-0"
 annotations:
   gameplane.local/source-checkout: "true"
