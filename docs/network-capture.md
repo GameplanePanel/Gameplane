@@ -67,7 +67,7 @@ Enable them explicitly on the new server.
 > [!WARNING]
 > In v0.6.4 and earlier, a filter with `not`, `!`, `&&`, `||` or a mix of `and`
 > and `or` can record the wrong traffic without an error. Use a simple filter
-> there. The next release fixes this.
+> there. v0.6.5 fixes this.
 
 ## Limits
 
