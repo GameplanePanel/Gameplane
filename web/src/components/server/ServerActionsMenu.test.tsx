@@ -93,7 +93,7 @@ describe("ServerActionsMenu", () => {
   it("renders the menu trigger button", () => {
     const gs = createGameServer();
     render(<Subject gs={gs} />);
-    expect(screen.getByRole("button", { name: "Server actions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Server actions" })).toHaveClass("rounded-full");
   });
 
   it("opens the dropdown when trigger is clicked", async () => {
