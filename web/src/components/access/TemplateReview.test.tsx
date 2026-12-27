@@ -190,17 +190,18 @@ const publication = {
   ...policy,lastDecision:"publish-permission",
   permissions:{[quick.id]:{definition:quick.definition,epoch:2,grant:{action:"actions.run",selectors:[exact]}}},
 };
+const permissionsAt = (epoch?: number) => ({[quick.id]:{...publication.permissions[quick.id],epoch}});
 
 it.each([
-  ["publish-permission","Publish permission","Enable permission"],
-  ["reapprove","Reapprove permission","Renew permission approval"],
-])("previews and confirms only the selected installed action for %s", async (operation, open, confirm) => {
+  {kind:"new permission",operation:"publish-permission",open:"Publish permission",confirm:"Enable permission",prior:policy},
+  {kind:"changed definition",operation:"reapprove",open:"Reapprove permission",confirm:"Renew permission approval",
+    prior:{...policy,permissions:{[quick.id]:{epoch:1,definition:"old",grant:{action:"actions.run",selectors:[{...exact,definition:"old"}]}}}}},
+  {kind:"same definition with a newer approval",operation:"reapprove",open:"Reapprove permission",confirm:"Renew permission approval",
+    prior:{identity:policy.identity,permissions:permissionsAt(1)}},
+])("previews and confirms only the selected installed action for $kind", async ({operation, open, confirm, prior}) => {
   inventory();
   const user = userEvent.setup(), preview = vi.fn(), save = vi.fn();
   const selection = {operation,id:quick.id};
-  const prior = operation === "publish-permission" ? policy : {
-    ...policy,permissions:{[quick.id]:{epoch:1,definition:"old",grant:{action:"actions.run",selectors:[{...exact,definition:"old"}]}}},
-  };
   const after = {...publication,lastDecision:operation};
   let saved = false;
   server.use(
@@ -256,6 +257,26 @@ it("refuses a bulk preview that also enables an optional quick action", async ()
   expect(save).not.toHaveBeenCalled();
 });
 
+async function expectRefusedQuickPreview(after: object, before = policy) {
+  inventory();
+  const save = vi.fn();
+  const renewal = Object.hasOwn(before.permissions,quick.id);
+  const operation = renewal ? "reapprove" : "publish-permission";
+  server.use(
+    http.get(path, () => HttpResponse.json({...initial,candidate:optional,policy:before})),
+    http.post(path+"/preview", () => HttpResponse.json({
+      ...previewRole,candidate:optional,selection:{operation,id:quick.id},before,after,
+    })),
+    http.put(path, () => { save(); return new HttpResponse(null,{status:204}); }),
+  );
+  renderWithQuery(<TemplateReview location={{cluster:"eu",template:"cs2-league"}}/>);
+  const choice = within(await screen.findByRole("group",{name:"Run named commands · announce"}));
+  await userEvent.click(choice.getByRole("button",{name:renewal ? "Reapprove permission" : "Publish permission"}));
+  await screen.findByText(/Access changed while you were reviewing/);
+  expect(screen.queryByRole("button",{name:/Enable permission|Renew permission approval/})).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+}
+
 it.each([
   ["a broad grant",[]],
   ["another command",[{...exact,actionId:"save"}]],
@@ -263,22 +284,36 @@ it.each([
   ["another revision",[{...exact,definition:"changed"}]],
   ["an additional selector",[exact,{...exact,actionId:"save"}]],
 ])("refuses a quick action preview granting %s", async (_label, selectors) => {
-  inventory();
-  const save = vi.fn();
-  const after = {...publication,permissions:{[quick.id]:{definition:quick.definition,epoch:2,grant:{action:"actions.run",selectors}}}};
-  server.use(
-    http.get(path, () => HttpResponse.json({...initial,candidate:optional})),
-    http.post(path+"/preview", () => HttpResponse.json({
-      ...previewRole,candidate:optional,selection:{operation:"publish-permission",id:quick.id},after,
-    })),
-    http.put(path, () => { save(); return new HttpResponse(null,{status:204}); }),
-  );
-  renderWithQuery(<TemplateReview location={{cluster:"eu",template:"cs2-league"}}/>);
-  const choice = within(await screen.findByRole("group",{name:"Run named commands · announce"}));
-  await userEvent.click(choice.getByRole("button",{name:"Publish permission"}));
-  await screen.findByText(/Access changed while you were reviewing/);
-  expect(screen.queryByRole("button",{name:"Enable permission"})).toBeNull();
-  expect(save).not.toHaveBeenCalled();
+  await expectRefusedQuickPreview({...publication,permissions:{[quick.id]:{
+    definition:quick.definition,epoch:2,grant:{action:"actions.run",selectors},
+  }}});
+});
+
+it.each([
+  {kind:"an authored grant",change:{permissions:{...publication.permissions,...previewRole.after.permissions}}},
+  {kind:"another quick action",change:{permissions:{...publication.permissions,"quick:save":{
+    definition:"reviewed-save",epoch:2,grant:{action:"actions.run",selectors:[{...exact,actionId:"save",definition:"reviewed-save"}]},
+  }}}},
+  {kind:"a template role",change:{roles:previewRole.after.roles}},
+  {kind:"a built-in role",change:{declared:previewRole.after.declared}},
+  {kind:"a recommendation",change:{activatedRecommendations:{"power-user":["competitive"]}}},
+  {kind:"an indirect permission reference",change:{permissions:{[quick.id]:{
+    ...publication.permissions[quick.id],grant:{action:"actions.run",selectors:[exact],
+      templatePermission:{id:"competitive",template:candidate.identity,definition:"fingerprint"}},
+  }}}},
+  {kind:"a missing epoch",change:{permissions:permissionsAt()}},
+  {kind:"a zero epoch",change:{permissions:permissionsAt(0)}},
+  {kind:"a fractional epoch",change:{permissions:permissionsAt(1.5)}},
+])("refuses a quick action preview with $kind", async ({change}) => {
+  await expectRefusedQuickPreview({...publication,...change});
+});
+
+it.each([1,2])("refuses a renewal that moves approval epoch 2 to %i", async epoch => {
+  await expectRefusedQuickPreview({...publication,lastDecision:"reapprove",permissions:permissionsAt(epoch)},publication);
+});
+
+it("refuses a renewal with an invalid previous approval epoch", async () => {
+  await expectRefusedQuickPreview({...publication,lastDecision:"reapprove"},{...policy,permissions:permissionsAt(0)});
 });
 
 it.each([

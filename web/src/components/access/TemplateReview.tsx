@@ -201,17 +201,36 @@ function ReviewProposal({label, installation, reviewerId}: {label:string; instal
   </>;
 }
 
-// A quick action can only publish the exact command on this installation.
-// Reject broad, additional or mismatched selectors before confirmation.
+// Only the selected permission and last decision can change. Treat omitted
+// empty maps like the empty objects returned by the publication endpoint.
+function otherPolicy(policy: Policy, id: string) {
+  return {
+    ...policy,
+    lastDecision: undefined,
+    permissions: Object.fromEntries(Object.entries(policy.permissions ?? {}).filter(([key]) => key !== id)),
+    roles: policy.roles ?? {},
+    declared: policy.declared ?? {},
+    activatedRecommendations: policy.activatedRecommendations ?? {},
+  };
+}
+
 function matchesDecision(data: TemplateSelection, proposal: Proposal, review: TemplateImpactData) {
   if (!matchesPublication(data,proposal,review)) return false;
+  const id = proposal.id;
+  if (id && isQuickPermission(id)) {
+    const previous = review.before.permissions?.[id];
+    const next = review.after.permissions?.[id];
+    if (proposal.operation !== (previous ? "reapprove" : "publish-permission")) return false;
+    if (previous && (!Number.isSafeInteger(previous.epoch) || previous.epoch <= 0)) return false;
+    if (!next || next.grant?.templatePermission || !Number.isSafeInteger(next.epoch) || next.epoch <= (previous?.epoch ?? 0)) return false;
+    const choice = reviewCandidate(data.candidate).quickActions?.find(d => d.id === id);
+    return !!choice && quickApprovalMatches(data.candidate.identity,choice,next) &&
+      hashKey([otherPolicy(review.before,id)]) === hashKey([otherPolicy(review.after,id)]);
+  }
   if (!["approve","publish-permission","reapprove"].includes(proposal.operation)) return true;
-  const otherChoices = (policy: Policy) => Object.fromEntries(Object.entries(policy.permissions ?? {})
-    .filter(([id]) => isQuickPermission(id) && id !== proposal.id));
-  if (hashKey([otherChoices(review.before)]) !== hashKey([otherChoices(review.after)])) return false;
-  if (!proposal.id || !isQuickPermission(proposal.id)) return true;
-  const choice = reviewCandidate(data.candidate).quickActions?.find(d => d.id === proposal.id);
-  return !!choice && quickApprovalMatches(data.candidate.identity,choice,review.after.permissions?.[proposal.id]);
+  const quickChoices = (policy: Policy) => Object.fromEntries(Object.entries(policy.permissions ?? {})
+    .filter(([key]) => isQuickPermission(key)));
+  return hashKey([quickChoices(review.before)]) === hashKey([quickChoices(review.after)]);
 }
 
 // The key above binds the entire interaction to the reviewed revision. A

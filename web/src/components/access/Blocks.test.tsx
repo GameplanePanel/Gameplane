@@ -82,22 +82,26 @@ it("creates an account Block for the reviewed path and immutable target", async 
   expect(await screen.findByRole("heading", {name: "Blocks"})).toBeInTheDocument();
 });
 
-it("blocks only a selected quick action and never sends an empty action selector", async () => {
+const selector = {actionId:"save-world",template:"installed",definition:"current"};
+const command = { action:"actions.run", selectors:[selector],
+  templatePermission:{id:"quick:save-world",template:"installed",definition:"current"} };
+const commandActions = [...actions,{id:"actions.run",selectorKind:"action"}];
+
+it("reopens a saved quick action Block by its exact selector and sends no permission reference", async () => {
   const user = userEvent.setup(), saved = vi.fn();
-  const selector = {actionId:"save-world",template:"installed",definition:"current"};
-  const command = { action:"actions.run", selectors:[selector],
-    templatePermission:{id:"quick:save-world",template:"installed",definition:"current"} };
+  let current = rule;
   const after = {...rule, action:command.action, selectors:command.selectors};
   const incomplete = { ...command, selectors:[], templatePermission:{...command.templatePermission,id:"quick:bad"} };
   server.use(
-    http.get("/access/blocks", () => HttpResponse.json([{...rule,editable:true}])),
-    http.get("/access/roles", () => HttpResponse.json({roles:[],actions:[...actions,{id:"actions.run",selectorKind:"action"}],
+    http.get("/access/blocks", () => HttpResponse.json([{...current,editable:true}])),
+    http.get("/access/roles", () => HttpResponse.json({roles:[],actions:commandActions,
       templateGrants:[command,incomplete]})),
     http.get("/servers/survival/access/members/options",()=>HttpResponse.json({uid:rule.serverUid,roles:[]})),
     http.post("/access/blocks/no-stop/preview", () => HttpResponse.json({preview:"one-command",
-      impact:{before:rule,after,partial:false,future:false,targets:[]}})),
+      impact:{before:current,after,partial:false,future:false,targets:[]}})),
     http.put("/access/blocks/no-stop", async ({request}) => {
       saved(await request.json());
+      current = after;
       return new HttpResponse(null,{status:204});
     }),
   );
@@ -108,10 +112,44 @@ it("blocks only a selected quick action and never sends an empty action selector
   await user.click(screen.getByRole("checkbox",{name:/save-world · installed \/ quick:save-world/}));
   await user.click(screen.getByRole("button",{name:"Preview impact"}));
   await user.click(await screen.findByRole("button",{name:"Confirm change"}));
-  await waitFor(()=>expect(saved).toHaveBeenCalledWith({operation:"edit",preview:"one-command",rule:{
+  const expected = {operation:"edit",preview:"one-command",rule:{
     id:rule.id,cluster:rule.cluster,namespace:rule.namespace,server:rule.server,subjectUser:rule.subjectUser,
     action:command.action,selectors:[selector],
-  }}));
+  }};
+  await waitFor(()=>expect(saved).toHaveBeenNthCalledWith(1,expected));
+
+  await user.click(await screen.findByRole("button",{name:"Edit"}));
+  expect(await screen.findByRole("checkbox",{name:/quick:save-world/})).toBeChecked();
+  expect(screen.getByRole("checkbox",{name:"Run named commands"})).not.toBeChecked();
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  await user.click(await screen.findByRole("button",{name:"Confirm change"}));
+  await waitFor(()=>expect(saved).toHaveBeenNthCalledWith(2,expected));
+});
+
+it.each([
+  {kind:"different command", selectors:[{...selector,actionId:"restart"}]},
+  {kind:"different installation", selectors:[{...selector,template:"another"}]},
+  {kind:"old definition", selectors:[{...selector,definition:"previous"}]},
+  {kind:"incomplete selector", selectors:[{actionId:selector.actionId}]},
+  {kind:"unrecognized selector field", selectors:[{...selector,other:"unknown"}]},
+  {kind:"all commands", selectors:[]},
+  {kind:"multiple commands", selectors:[selector,{...selector,actionId:"restart"}]},
+  {kind:"ambiguous publication", selectors:[selector]},
+])("keeps the generic Block editor for $kind", async ({kind,selectors}) => {
+  const user = userEvent.setup();
+  const alias = {...command,templatePermission:{...command.templatePermission,id:"also-save"}};
+  const templateGrants = kind === "ambiguous publication" ? [command,alias] : [command];
+  server.use(
+    http.get("/access/blocks",()=>HttpResponse.json([{...rule,action:command.action,selectors,editable:true}])),
+    http.get("/access/roles",()=>HttpResponse.json({roles:[],actions:commandActions,templateGrants})),
+    http.get("/servers/survival/access/members/options",()=>HttpResponse.json({uid:rule.serverUid,roles:[]})),
+  );
+  renderWithQuery(<Blocks target={scope}/>);
+  await user.click(await screen.findByRole("button",{name:"Edit"}));
+  expect(await screen.findByRole("checkbox",{name:"Run named commands"})).toBeChecked();
+  expect(screen.getByRole("checkbox",{name:/quick:save-world/})).not.toBeChecked();
+  if (templateGrants.length > 1) expect(screen.getByRole("checkbox",{name:/also-save/})).not.toBeChecked();
+  expect(screen.queryAllByLabelText("Definition")).toHaveLength(selectors.length);
 });
 
 it.each(["Rebind", "Remove", "Edit"] as const)("requires a fresh preview to %s a Block and hides siblings", async (label) => {
