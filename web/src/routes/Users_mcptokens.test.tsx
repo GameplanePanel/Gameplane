@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
@@ -141,9 +142,12 @@ describe("UsersPage MCP tokens dialog", () => {
     const drawer = within(await screen.findByRole("dialog", { name: "MCP tokens for smoke-collab" }));
     expect(await drawer.findByRole("button", { name: "Revoke" })).toBeEnabled();
     identityError = new TypeError("temporarily unavailable");
-    view.rerender(<UsersPage />);
+    view.rerender(<QueryClientProvider client={view.client}><UsersPage /></QueryClientProvider>);
     expect(drawer.getByRole("button", { name: "Close" })).toBeVisible();
     expect(drawer.queryByRole("button", { name: "Revoke" })).toBeNull();
+    identityError = null;
+    view.rerender(<QueryClientProvider client={view.client}><UsersPage /></QueryClientProvider>);
+    expect(drawer.getByRole("button", { name: "Revoke" })).toBeEnabled();
     expect(revokeUserMcpToken).not.toHaveBeenCalled();
   });
 
