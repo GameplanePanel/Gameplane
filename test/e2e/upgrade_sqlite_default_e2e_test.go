@@ -60,9 +60,9 @@ func (p *sqliteKeptPanel) helm(args ...string) (string, error) {
 	return string(out), err
 }
 
-func (p *sqliteKeptPanel) api() *appsv1.Deployment {
+func (p *sqliteKeptPanel) api(ctx context.Context) *appsv1.Deployment {
 	p.t.Helper()
-	d, err := envInstance.K8s.AppsV1().Deployments(sqliteKept).Get(p.t.Context(), "gameplane-api", metav1.GetOptions{})
+	d, err := envInstance.K8s.AppsV1().Deployments(sqliteKept).Get(ctx, "gameplane-api", metav1.GetOptions{})
 	if err != nil {
 		p.t.Fatalf("read the API Deployment: %v", err)
 	}
@@ -80,7 +80,7 @@ func (p *sqliteKeptPanel) scale(replicas int) {
 		if err != nil {
 			return false, err.Error()
 		}
-		ready := int(p.api().Status.ReadyReplicas)
+		ready := int(p.api(ctx).Status.ReadyReplicas)
 		return len(pods.Items) == replicas && ready == replicas, fmt.Sprintf("API: %d Pods, %d ready, want %d", len(pods.Items), ready, replicas)
 	})
 }
@@ -90,7 +90,7 @@ func (p *sqliteKeptPanel) scale(replicas int) {
 func (p *sqliteKeptPanel) keepsSQLite(stage, volume string) {
 	t := p.t
 	t.Helper()
-	d := p.api()
+	d := p.api(t.Context())
 	if !slices.Contains(d.Spec.Template.Spec.Containers[0].Args, "--db-driver=sqlite") {
 		t.Fatalf("%s: the API no longer runs on SQLite: %v", stage, d.Spec.Template.Spec.Containers[0].Args)
 	}
@@ -245,7 +245,7 @@ func TestUpgrade_KeepsSQLiteByDefault(t *testing.T) {
 		t.Fatalf("upgrade the published release: %v: %s", err, out)
 	}
 	p.keepsSQLite("first upgrade", volume)
-	job := startAccessMaintenanceIn(t, sqliteKept, p.api().Spec.Template.Spec, "gameplane-test/api:"+tag)
+	job := startAccessMaintenanceIn(t, sqliteKept, p.api(t.Context()).Spec.Template.Spec, "gameplane-test/api:"+tag)
 	published := p.records(job, 0)
 	policy := p.activate(job)
 	activated := p.records(job, published.LastEvent)
@@ -286,12 +286,12 @@ func TestUpgrade_KeepsSQLiteByDefault(t *testing.T) {
 	}
 
 	// ---- a rendered chart ------------------------------------------------
-	before := p.api()
+	before := p.api(t.Context())
 	template := slices.Concat([]string{"template"}, p.base, open, []string{"--no-hooks"})
 	if out, err := p.helm(template...); err == nil || !strings.Contains(out, "Set api.db.driver to sqlite") {
 		t.Fatalf("an offline render without a database must stop and name the setting (%v)", err)
 	}
-	if after := p.api(); after.UID != before.UID || after.Generation != before.Generation || after.Status.ReadyReplicas != 1 {
+	if after := p.api(t.Context()); after.UID != before.UID || after.Generation != before.Generation || after.Status.ReadyReplicas != 1 {
 		t.Fatal("the refused render touched the running panel")
 	}
 	stillSignedIn("refused render")
@@ -315,7 +315,7 @@ func TestUpgrade_KeepsSQLiteByDefault(t *testing.T) {
 
 	// ---- the same records at the end -------------------------------------
 	p.scale(0)
-	job = startAccessMaintenanceIn(t, sqliteKept, p.api().Spec.Template.Spec, "gameplane-test/api:"+tag)
+	job = startAccessMaintenanceIn(t, sqliteKept, p.api(t.Context()).Spec.Template.Spec, "gameplane-test/api:"+tag)
 	defer job.close()
 	final := p.records(job, published.LastEvent)
 	if final.Users != activated.Users || final.Roles != activated.Roles || final.Settings != activated.Settings || final.Events != activated.Events || final.Sessions == 0 {
