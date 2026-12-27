@@ -19,6 +19,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/GameplanePanel/gameplane/addon"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -173,6 +174,23 @@ func splitSFTPAddress(addr string, defaultPort int) (string, int) {
 	return strings.TrimSuffix(strings.TrimPrefix(addr, "["), "]"), defaultPort
 }
 
+// sftpNodePort reads the node port Kubernetes picked for the SFTP Service, 0 when there is none.
+func sftpNodePort(ctx context.Context, k *kube.Client, ns, name string) (int, error) {
+	if k == nil || k.Typed == nil {
+		return 0, errors.New("no access to Kubernetes")
+	}
+	service, err := k.Typed.CoreV1().Services(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return 0, fmt.Errorf("read service %s: %w", name, err)
+	}
+	for _, port := range service.Spec.Ports {
+		if port.NodePort != 0 {
+			return int(port.NodePort), nil
+		}
+	}
+	return 0, fmt.Errorf("service %s has no node port", name)
+}
+
 // LocalSFTPEndpointSource is the endpoint source for GET /users/me/sftp (spec 040). It reports the panel's own
 // cluster only while the SFTP endpoint is deployed and its public address is configured; otherwise it reports
 // no endpoint, which the personal page shows as null.
@@ -183,9 +201,19 @@ func LocalSFTPEndpointSource(m SFTPClusterMount, defaultCluster string) SFTPEndp
 		if !m.Enabled || cluster != defaultCluster || m.PublicAddress == "" {
 			return SFTPEndpoint{}, false
 		}
+		// The chart takes the address as it was typed.
+		m.PublicAddress = addon.BracketIPv6(m.PublicAddress)
 		if !validSFTPAddress(m.PublicAddress) {
 			slog.Warn("sftp: invalid publicAddress, endpoint not shown")
 			return SFTPEndpoint{}, false
+		}
+		if m.NodePortService != "" {
+			// Without the node port the address would lead nowhere, unless it names a port itself.
+			nodePort, err := sftpNodePort(ctx, m.Kube, m.Namespace, m.NodePortService)
+			if err != nil {
+				slog.Warn("sftp: node port of the endpoint unknown", "service", m.NodePortService, "err", err)
+			}
+			m.Port = nodePort
 		}
 		host, port := splitSFTPAddress(m.PublicAddress, m.Port)
 		if port < 1 || port > 65535 {

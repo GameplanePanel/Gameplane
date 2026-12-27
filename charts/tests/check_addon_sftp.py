@@ -51,6 +51,19 @@ def check_local(chart):
     assert not [obj for obj in render(chart, networkPolicies=False) if obj["kind"] == "NetworkPolicy"]
 
 
+def check_node_port(chart):
+    """The record leads to the port users reach, not to the one inside the cluster."""
+    assert record(render(chart, {"serviceType": "LoadBalancer"}))["port"] == "2222"
+    fixed = render(chart, {"serviceType": "NodePort", "nodePort": 30222})
+    assert record(fixed)["port"] == "30222" and "nodePortService" not in record(fixed), record(fixed)
+    assert len(one(fixed, "Role", "gameplane-api-sftp-host-key")["rules"]) == 1
+    picked = render(chart, {"serviceType": "NodePort"})
+    assert record(picked)["nodePortService"] == NAME, record(picked)
+    assert one(picked, "Role", "gameplane-api-sftp-host-key")["rules"][1] == {
+        "apiGroups": [""], "resources": ["services"], "resourceNames": [NAME], "verbs": ["get"],
+    }
+
+
 def check_remote(chart):
     for api in (True, False):
         objects = render(chart, REMOTE, apiEnabled=api)
@@ -98,6 +111,7 @@ def check_main_chart():
 def main():
     with built(NAME) as chart:
         check_local(chart)
+        check_node_port(chart)
         check_remote(chart)
         check_refusals(chart)
         check_images(chart)

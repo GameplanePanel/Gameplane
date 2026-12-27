@@ -87,7 +87,7 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
-      {{- with .Values.image.pullSecrets }}
+      {{- with include "gameplane-lib.imagePullSecrets" . | fromJsonArray }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
 ---

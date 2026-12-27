@@ -24,6 +24,8 @@ func TestSettingValues(t *testing.T) {
 		{"sftp", SFTP, Settings{SettingServiceType: "LoadBalancer", SettingPublicAddress: "sftp.example.org:2222"}, map[string]any{
 			"serviceType": "LoadBalancer", "publicAddress": "sftp.example.org:2222",
 		}},
+		{"bare IPv6 gets its brackets", SFTP, Settings{SettingPublicAddress: "2001:db8::1"}, map[string]any{"publicAddress": "[2001:db8::1]"}},
+		{"bracketed IPv6", SFTP, Settings{SettingPublicAddress: "[2001:db8::1]"}, map[string]any{"publicAddress": "[2001:db8::1]"}},
 		{"an empty answer is not given", SFTP, Settings{SettingPublicAddress: ""}, map[string]any{}},
 		{"mcp server", MCPServer, Settings{}, map[string]any{}},
 		{"bridge over tls", AuditSyslogBridge, Settings{SettingCollectorAddress: "syslog.example.org:6514", SettingProtocol: "tls"}, map[string]any{
@@ -71,6 +73,9 @@ func TestSettingValuesRefuses(t *testing.T) {
 		{"setting of another add-on", SFTP, Settings{SettingProviders: "zone"}, SettingProviders},
 		{"any setting without a form", MCPServer, Settings{"image.registry": "example.org"}, "image.registry"},
 		{"service type", SFTP, Settings{SettingServiceType: "ExternalName"}, SettingServiceType},
+		{"public address out of range", SFTP, Settings{SettingPublicAddress: "999.1.1.1"}, SettingPublicAddress},
+		{"public address with an empty label", SFTP, Settings{SettingPublicAddress: "a..b"}, SettingPublicAddress},
+		{"public address with IPv4 in brackets", SFTP, Settings{SettingPublicAddress: "[192.0.2.1]"}, SettingPublicAddress},
 		{"public address with a path", SFTP, Settings{SettingPublicAddress: "example.org/files"}, SettingPublicAddress},
 		{"missing collector", AuditSyslogBridge, nil, SettingCollectorAddress},
 		{"collector without a port", AuditSyslogBridge, Settings{SettingCollectorAddress: "syslog.example.org"}, SettingCollectorAddress},
