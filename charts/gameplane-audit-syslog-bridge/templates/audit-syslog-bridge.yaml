@@ -97,7 +97,7 @@ spec:
         # The Pod waits until the main release's issuer has made it.
         - name: pki
           secret: { secretName: gameplane-pki-audit-bridge }
-      {{- with .Values.image.pullSecrets }}
+      {{- with include "gameplane-lib.imagePullSecrets" . | fromJsonArray }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
 ---

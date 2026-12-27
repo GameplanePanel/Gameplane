@@ -12,7 +12,7 @@
 {{- $out | toJson -}}
 {{- end -}}
 
-{{- /* The namespace of the Admin DNSRecordSet: the control-plane namespace the API and the operator already share, from the install record. */ -}}
+{{- /* The namespace of the Admin DNSRecordSet: the control-plane namespace the API and the operator already share, from the install record. A render without a cluster must name it (validate-dns.yaml). */ -}}
 {{- define "gameplane-dns.controlPlaneNamespace" -}}
 {{- (include "gameplane-lib.install" . | fromJson).controlPlaneNamespace | default .Release.Namespace -}}
 {{- end -}}

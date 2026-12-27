@@ -31,7 +31,6 @@ func main() {
 
 func run(logger *slog.Logger) error {
 	chartsDir := flag.String("charts-dir", "/charts", "folder with the packaged add-on charts and their VERSION file")
-	helm := flag.String("helm", "/helm", "path of the helm binary")
 	flag.Parse()
 
 	namespace := os.Getenv("GAMEPLANE_NAMESPACE")
@@ -65,7 +64,7 @@ func run(logger *slog.Logger) error {
 	installer := &addoninstall.Installer{
 		Client:    client,
 		Metadata:  meta,
-		Helm:      addoninstall.CLI{Binary: *helm, ChartsDir: *chartsDir, Namespace: namespace},
+		Helm:      addoninstall.CLI{ChartsDir: *chartsDir, Namespace: namespace},
 		Namespace: namespace,
 		Version:   strings.TrimSpace(string(version)),
 		Logger:    logger,

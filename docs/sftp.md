@@ -37,7 +37,7 @@ an exposure:
 | --- | --- |
 | `serviceType: LoadBalancer` | Your cloud or load balancer gives the Service an address. Set `loadBalancerIP` to request one. |
 | `serviceType: NodePort` | Clients can reach a node address. Set `nodePort` (30000-32767) to fix the port. |
-| `publicAddress` | Set this to the address users should type, for example `files.example.com:2222`. The profile page shows it. |
+| `publicAddress` | Set this to the address users should type, for example `files.example.com:2222`. The profile page shows it. Without a port, it shows the port of the Service, or its node port with `NodePort`. |
 
 Other values:
 
