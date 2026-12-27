@@ -85,7 +85,7 @@ func TestDNS_PublishPermission(t *testing.T) {
 	}
 	refused := func(what string) {
 		t.Helper()
-		if body := call(what, user, http.MethodPost, "/servers", server, http.StatusForbidden); !strings.Contains(string(body), "server.dns.publish_forbidden") {
+		if body := call(what, user, http.MethodPost, "/servers", server, http.StatusForbidden); !strings.Contains(string(body), "requires the dns:publish permission for that zone") {
 			t.Fatalf("%s: refused for another reason: %s", what, body)
 		}
 	}

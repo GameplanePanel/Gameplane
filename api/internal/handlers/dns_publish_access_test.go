@@ -20,6 +20,10 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
+// publishRefusal is the part of server.dns.publish_forbidden that a client
+// without problem+json support receives.
+const publishRefusal = "requires the dns:publish permission for that zone"
+
 func publishTestZone(zone string) *unstructured.Unstructured {
 	obj := dnsFxProviderZone(zone, "cloudflare")
 	obj.SetUID(types.UID("uid-" + zone))
@@ -96,7 +100,7 @@ func TestPublishingANameNeedsItsZone(t *testing.T) {
 		{name: "selected zone", zones: []string{"example.com"}, want: "play.example.com", status: http.StatusOK},
 		{name: "another zone selected", zones: []string{"other.test"}, want: "play.example.com", status: http.StatusForbidden},
 		{name: "parent of the zone selected", zones: []string{"example.com"}, want: "a.games.example.com", status: http.StatusForbidden},
-		{name: "every permission", admin: true, want: "play.example.com", status: http.StatusOK},
+		{name: "admin role", admin: true, want: "play.example.com", status: http.StatusOK},
 		{name: "outside every zone", want: "play.elsewhere.test", status: http.StatusOK},
 		{name: "published name unchanged", have: "play.example.com", want: "play.example.com", status: http.StatusOK},
 		{name: "published name replaced", have: "play.example.com", want: "www.example.com", status: http.StatusForbidden},
@@ -112,7 +116,7 @@ func TestPublishingANameNeedsItsZone(t *testing.T) {
 				f.grantDNSZones(t, tc.zones...)
 			}
 			if tc.admin {
-				f.grant(t, "*")
+				bindAccountActor(t, f.rt.Store, f.u, "admin")
 			}
 			next := f.src.DeepCopy()
 			setTestHostname(t, next, tc.want)
@@ -125,7 +129,7 @@ func TestPublishingANameNeedsItsZone(t *testing.T) {
 			if rr.Code != tc.status {
 				t.Fatalf("got %d %s, want %d", rr.Code, rr.Body, tc.status)
 			}
-			if tc.status == http.StatusForbidden && !strings.Contains(rr.Body.String(), "server.dns.publish_forbidden") {
+			if tc.status == http.StatusForbidden && !strings.Contains(rr.Body.String(), publishRefusal) {
 				t.Fatalf("refused for another reason: %s", rr.Body)
 			}
 		})
@@ -143,7 +147,7 @@ func TestTurningPublicationOnNeedsTheZone(t *testing.T) {
 	f.persistSource(t)
 	next := f.src.DeepCopy()
 	unstructured.RemoveNestedField(next.Object, "spec", "networking", "dns", "publish")
-	if rr := doWithUser(t, f.router, http.MethodPut, "/servers/arena", next, f.u); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "server.dns.publish_forbidden") {
+	if rr := doWithUser(t, f.router, http.MethodPut, "/servers/arena", next, f.u); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), publishRefusal) {
 		t.Fatalf("got %d %s, want 403", rr.Code, rr.Body)
 	}
 }
@@ -202,7 +206,7 @@ func TestRestoreKeepsAPublishedNameAndCloneNeedsTheZone(t *testing.T) {
 	f.requireCSI(t, "allowed")
 
 	rr := doWithUser(t, f.router, http.MethodPost, "/servers/arena:clone", map[string]any{"newName": "copy"}, f.u)
-	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "server.dns.publish_forbidden") {
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), publishRefusal) {
 		t.Fatalf("clone %d %s, want 403", rr.Code, rr.Body)
 	}
 	f.requireCopy(t, false)
