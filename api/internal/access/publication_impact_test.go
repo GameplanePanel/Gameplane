@@ -155,7 +155,7 @@ func TestPublicationReviewKeepsSuspensionsAndObservationsOnTheirUIDAndEpoch(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkedPath(t, snap, "data/save", after)
+		checkedPathIn(ctx, t, snap, "data/save", after)
 	}
 	check(p, true, true)
 	x.Departures["config"] = "different"

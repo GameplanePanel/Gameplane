@@ -239,7 +239,7 @@ func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadI
 		s.moduleUID = kube.InstalledModuleUID(tmpl)
 	}
 	s.Target.Template, s.Target.Definitions, s.Target.TemplateRoles = def.Identity, def.Definitions, def.TemplateRoles
-	s.Target.effectivePermissions = def.Candidate.AllPermissions()
+	s.Target.effectivePermissions = def.AllPermissions()
 	s.Target.Departures = markers
 	s.Target.Unverified = unverified
 	return s, len(unverified) == 0
