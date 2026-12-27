@@ -422,6 +422,8 @@ func validateTemplateSchema(node *yaml.Node) []Finding {
 				Remediation: "Specify a human-friendly label under spec.displayName.",
 			})
 		}
+		findings = append(findings, validateQuiesceReplies(node)...)
+		findings = append(findings, validateModpackLoaders(node)...)
 		specVerNode := common.FindNode(node, "spec.version")
 		if flush := common.FindNode(node, "spec.capabilities.backupFlush"); flush != nil {
 			rcon := common.FindNode(node, "spec.rcon")

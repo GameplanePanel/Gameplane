@@ -68,7 +68,9 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 	case "players.roster":
 		return nil, hasRcon
 	case "players.operators":
-		return nil, s.templateSpec["game"] == "minecraft-java"
+		// Minecraft Java modules older than players.operators declare nothing.
+		file, _, _ := unstructured.NestedString(players, "operators", "file")
+		return nil, file != "" || s.templateSpec["game"] == "minecraft-java"
 	case "players.bans":
 		command, _, _ := unstructured.NestedString(players, "banList", "command")
 		return nil, hasRcon && command != ""
