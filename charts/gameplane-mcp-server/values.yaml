@@ -16,6 +16,7 @@ image:
   pullPolicy: IfNotPresent
   # Pin the image by digest: {mcp-server: "sha256:..."}.
   digests: {}
+  # Empty = the pull secrets of the main install.
   pullSecrets: []
 
 replicas: 1

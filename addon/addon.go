@@ -42,6 +42,7 @@ const (
 	KeySFTPHostKeySecret      = "hostKeySecret"
 	KeySFTPServiceTokenSecret = "serviceTokenSecret"
 	KeySFTPLocal              = "local"
+	KeySFTPNodePortService    = "nodePortService"
 
 	KeyBridgeWebhookURL = "webhookURL"
 
@@ -87,7 +88,7 @@ func Keys(n Name) []string {
 	keys := []string{KeyVersion, KeySchema}
 	switch n {
 	case SFTP:
-		keys = append(keys, KeySFTPPublicAddress, KeySFTPPort, KeySFTPHostKeySecret, KeySFTPServiceTokenSecret, KeySFTPLocal)
+		keys = append(keys, KeySFTPPublicAddress, KeySFTPPort, KeySFTPHostKeySecret, KeySFTPServiceTokenSecret, KeySFTPLocal, KeySFTPNodePortService)
 	case AuditSyslogBridge:
 		keys = append(keys, KeyBridgeWebhookURL)
 	case TelemetryReceiver:
@@ -122,6 +123,9 @@ type SFTPRecord struct {
 	// Local is true when the endpoint signs in to this cluster's API with the
 	// local service token.
 	Local bool
+	// NodePortService names the Service whose node port, picked by Kubernetes,
+	// is the port users reach. It is empty when Port is that port.
+	NodePortService string
 }
 
 // BridgeRecord is where the API posts audit events.
@@ -162,6 +166,7 @@ func Decode(n Name, data map[string]string) (Record, error) {
 			HostKeySecret:      data[KeySFTPHostKeySecret],
 			ServiceTokenSecret: data[KeySFTPServiceTokenSecret],
 			Local:              data[KeySFTPLocal] == "true",
+			NodePortService:    data[KeySFTPNodePortService],
 		}
 		if raw := data[KeySFTPPort]; raw != "" {
 			port, err := strconv.Atoi(raw)

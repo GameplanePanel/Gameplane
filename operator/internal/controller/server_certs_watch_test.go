@@ -45,7 +45,7 @@ func watchPass(t *testing.T, ca *corev1.Secret, objects ...client.Object) ([]str
 	stale := make(chan event.GenericEvent, 10)
 	reader := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(append(objects, ca)...).Build()
 	w := &serverCertificateWatcher{
-		certificates: &InstallCertificates{Reader: reader, Namespace: ca.Namespace, Name: ca.Name, RenewBefore: time.Hour, Publisher: out},
+		certificates: &InstallCertificates{Reader: reader, Namespace: ca.Namespace, Name: ca.Name, Lifetime: 10 * time.Hour, RenewBefore: time.Hour, Publisher: out},
 		reader:       reader, stale: stale,
 	}
 	if err := w.pass(t.Context()); err != nil {
@@ -91,6 +91,7 @@ func TestServerCertificateWatcher(t *testing.T) {
 		"not its own Secret":    {secrets: []client.Object{foreign}},
 		"another CA":            {secrets: []client.Object{watchedSecret(t, other, gs, agentTLSSecretName(gs), 10*time.Hour)}, behind: true},
 		"capture on another CA": {secrets: []client.Object{watchedSecret(t, other, gs, captureTLSSecretName(gs), 10*time.Hour)}, behind: true},
+		"valid for too long":    {secrets: []client.Object{watchedSecret(t, ca, gs, agentTLSSecretName(gs), 20*time.Hour)}, behind: true},
 		"tunnel that ends soon": {secrets: []client.Object{watchedSecret(t, ca, gs, tunnelTLSSecretName(gs), 30*time.Minute)}, behind: true},
 	} {
 		t.Run(name, func(t *testing.T) {

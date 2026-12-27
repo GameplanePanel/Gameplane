@@ -257,7 +257,7 @@ func (r *NetworkCaptureReconciler) ensureNodeArtifacts(ctx context.Context, nc *
 }
 
 func (r *NetworkCaptureReconciler) ensureNodeCertificate(ctx context.Context, anchor *corev1.ConfigMap, nc *gameplanev1alpha1.NetworkCapture) error {
-	issue, authority, err := r.nodeCertificateIssuer(ctx, anchor)
+	authority, err := r.nodeCertificateAuthority(ctx, anchor)
 	if err != nil {
 		return err
 	}
@@ -268,13 +268,13 @@ func (r *NetworkCaptureReconciler) ensureNodeCertificate(ctx context.Context, an
 		if existing.DeletionTimestamp != nil || existing.Type != corev1.SecretTypeTLS || !nodeChildMatches(&existing, anchor, nc) {
 			return errors.New("diagnostic certificate identity collision")
 		}
-		if existing.Annotations[caFingerprintAnnotation] == authority.fingerprint && bytes.Equal(existing.Data["ca.crt"], authority.trust) {
+		if authority.current(&existing) {
 			return nil
 		}
 	} else if !apierrors.IsNotFound(err) {
 		return err
 	}
-	m, err := issue()
+	m, err := authority.issue()
 	if err != nil {
 		return err
 	}
@@ -287,40 +287,55 @@ func (r *NetworkCaptureReconciler) ensureNodeCertificate(ctx context.Context, an
 	return r.createNodeObject(ctx, sec, anchor, nc)
 }
 
-// nodeAuthority is the CA of a diagnostic capture Pod and what the Pod trusts.
+// nodeAuthority issues the certificate of a diagnostic capture Pod.
 type nodeAuthority struct {
 	fingerprint string
-	trust       []byte
+	issue       func() (pki.Material, error)
+	// current reports whether the Pod can keep the certificate it has.
+	current func(*corev1.Secret) bool
 }
 
-// nodeCertificateIssuer returns how to issue the certificate of a diagnostic
-// capture Pod, and the CA that does it.
-func (r *NetworkCaptureReconciler) nodeCertificateIssuer(ctx context.Context, anchor *corev1.ConfigMap) (func() (pki.Material, error), nodeAuthority, error) {
+func (r *NetworkCaptureReconciler) nodeCertificateAuthority(ctx context.Context, anchor *corev1.ConfigMap) (nodeAuthority, error) {
 	pod := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: anchor.Name, Namespace: anchor.Namespace}}
 	if r.InstallCertificates != nil {
 		ca, err := r.InstallCertificates.authority(ctx)
 		if err != nil {
-			return nil, nodeAuthority{}, err
+			return nodeAuthority{}, err
 		}
-		return func() (pki.Material, error) {
-			return ca.Issue(pki.Request{
-				Identity: pki.Identity{Role: pki.RoleCapture, Namespace: anchor.Namespace, Server: anchor.Name},
-				DNSNames: agentDNSNames(pod), Serves: true, Lifetime: r.InstallCertificates.Lifetime,
-			}, time.Now())
-		}, nodeAuthority{ca.Fingerprint(), ca.Bundle()}, nil
+		request := pki.Request{
+			Identity: pki.Identity{Role: pki.RoleCapture, Namespace: anchor.Namespace, Server: anchor.Name},
+			DNSNames: agentDNSNames(pod), Serves: true, Lifetime: r.InstallCertificates.Lifetime,
+		}
+		return nodeAuthority{
+			fingerprint: ca.Fingerprint(),
+			issue:       func() (pki.Material, error) { return ca.Issue(request, time.Now()) },
+			// The files stay for a day or longer, which a certificate need not.
+			current: func(sec *corev1.Secret) bool {
+				m := pki.Material{Cert: sec.Data[corev1.TLSCertKey], Key: sec.Data[corev1.TLSPrivateKeyKey], CA: sec.Data["ca.crt"]}
+				_, current := ca.Current(m, request, r.InstallCertificates.RenewBefore, time.Now())
+				return current
+			},
+		}, nil
 	}
 	var ca corev1.Secret
 	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: r.AgentCASecretNamespace, Name: r.AgentCASecretName}, &ca); err != nil {
-		return nil, nodeAuthority{}, err
+		return nodeAuthority{}, err
 	}
-	return func() (pki.Material, error) {
-		cert, key, err := parseAgentCA(ca.Data["ca.crt"], ca.Data["ca.key"])
-		if err != nil {
-			return pki.Material{}, err
-		}
-		certPEM, keyPEM, err := signAgentServerCert(cert, key, pod)
-		return pki.Material{Cert: certPEM, Key: keyPEM, CA: ca.Data["ca.crt"]}, err
-	}, nodeAuthority{caCertFingerprint(ca.Data["ca.crt"]), ca.Data["ca.crt"]}, nil
+	fingerprint := caCertFingerprint(ca.Data["ca.crt"])
+	return nodeAuthority{
+		fingerprint: fingerprint,
+		issue: func() (pki.Material, error) {
+			cert, key, err := parseAgentCA(ca.Data["ca.crt"], ca.Data["ca.key"])
+			if err != nil {
+				return pki.Material{}, err
+			}
+			certPEM, keyPEM, err := signAgentServerCert(cert, key, pod)
+			return pki.Material{Cert: certPEM, Key: keyPEM, CA: ca.Data["ca.crt"]}, err
+		},
+		current: func(sec *corev1.Secret) bool {
+			return sec.Annotations[caFingerprintAnnotation] == fingerprint && bytes.Equal(sec.Data["ca.crt"], ca.Data["ca.crt"])
+		},
+	}, nil
 }
 
 func (r *NetworkCaptureReconciler) deleteNodeWorkers(ctx context.Context, nc *gameplanev1alpha1.NetworkCapture) (bool, error) {

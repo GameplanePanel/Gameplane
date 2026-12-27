@@ -149,6 +149,7 @@ def check_refusals(chart):
     render(chart, dns(), failure="gameplane-dns requires at least one manager")
     render(chart, {**dns("cloudflare"), "clusterID": ""}, failure="gameplane-dns needs a cluster identity")
     render(chart, {**dns("cloudflare"), "clusterID": "Not_A_Label"}, failure="clusterID")
+    render(chart, dns("cloudflare"), controlPlaneNamespace="", failure="main.controlPlaneNamespace is required for a render without a cluster")
     render(chart, dns("cloudflare"), operatorEnabled=False, failure="needs the Gameplane operator")
     render(chart, dns("cloudflare"), release="dns", failure=f'must be installed under the release name "{NAME}", not "dns"')
     render(chart, dns("cloudflare"), gamesNamespaces=f"gameplane-games,{CONTROL}-dns", failure="is already used by Gameplane for something else")

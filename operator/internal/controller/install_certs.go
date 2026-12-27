@@ -142,8 +142,12 @@ func (r *GameServerReconciler) reconcileServerCertificates(ctx context.Context, 
 	if legacy {
 		return r.reconcileAgentTLS(ctx, gs)
 	}
-	return r.reconcileServerCertificate(ctx, gs, ca, agentTLSSecretName(gs), pki.RoleAgent,
-		append(slices.Clone(dnsNames), metricsDNSName(pki.RoleAgent)))
+	return r.reconcileServerCertificate(ctx, gs, ca, agentTLSSecretName(gs), pki.RoleAgent, agentCertificateNames(gs))
+}
+
+// agentCertificateNames are the DNS names in the certificate of an agent.
+func agentCertificateNames(gs *gameplanev1alpha1.GameServer) []string {
+	return append(slices.Clone(agentDNSNames(gs)), metricsDNSName(pki.RoleAgent))
 }
 
 // staysOnAgentCA reports whether the server's agent must keep a certificate
@@ -271,6 +275,27 @@ func (r *GameServerReconciler) captureCertificateVolume(gs *gameplanev1alpha1.Ga
 	return []corev1.Volume{{Name: captureTLSVolume, VolumeSource: corev1.VolumeSource{
 		Secret: &corev1.SecretVolumeSource{SecretName: captureTLSSecretName(gs)},
 	}}}
+}
+
+// predatesInstallCA reports whether a game Pod was made by a release before
+// the install CA and has the agent image it would get now, as with a pinned
+// one: then nothing else replaces the Pod at the upgrade.
+func predatesInstallCA(prior *corev1.PodSpec, agentImage string) bool {
+	if slices.ContainsFunc(prior.Volumes, func(v corev1.Volume) bool { return v.Name == captureTLSVolume }) {
+		return false
+	}
+	return slices.ContainsFunc(prior.Containers, func(c corev1.Container) bool {
+		return c.Name == "agent" && c.Image == agentImage
+	})
+}
+
+// keepAgentPorts gives the agent the ports it has in the prior Pod.
+func keepAgentPorts(containers, prior []corev1.Container) {
+	agent := func(c corev1.Container) bool { return c.Name == "agent" }
+	now, before := slices.IndexFunc(containers, agent), slices.IndexFunc(prior, agent)
+	if now >= 0 && before >= 0 {
+		containers[now].Ports = prior[before].Ports
+	}
 }
 
 // withCaptureCertificate mounts the sidecar's own certificate where the Pod

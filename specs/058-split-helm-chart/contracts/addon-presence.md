@@ -13,6 +13,7 @@ One ConfigMap per installed add-on, in the control-plane namespace, rendered by 
 | `version` | all | The add-on chart's version |
 | `schema` | all | `1`. A reader ignores a record whose schema it does not know and reports the add-on as "unreadable" |
 | `publicAddress`, `port`, `hostKeySecret`, `serviceTokenSecret`, `local` | `sftp` | What the API shows on the SFTP cards, and the Secrets it reads for that: the host key and the local service token. `local` is `true` when the endpoint logs in to this cluster's API with the local service token; `serviceTokenSecret` is empty otherwise. The operator reads `hostKeySecret` to keep that Secret away from game servers |
+| `nodePortService` | `sftp` | Only with `serviceType: NodePort` and no fixed `nodePort`: the Service whose node port, picked by Kubernetes, the API shows instead of `port` |
 | `webhookURL` | `audit-syslog-bridge` | Where the API posts audit events |
 | `ingestURL` | `telemetry-receiver` | Where the API sends reports when no other endpoint is set |
 | `namespace`, `storageClass` | `node-diagnostics` | What the operator needs for node captures |
@@ -33,7 +34,7 @@ One ConfigMap per installed add-on, in the control-plane namespace, rendered by 
 
 ## API route
 
-`GET /api/v1/admin/addons`, admin only. Returns the panel's own version (`panelVersion`) and, for each of the seven names: `installed`, `version`, `state` (`ok`, `behind`, `ahead`, `unreadable`) the install command (`installCommand`) for the ones not installed and the upgrade command (`upgradeCommand`, with `--reuse-values`) for the ones that are `behind`. A panel built without a release version (`dev`, `edge`) cannot compare versions and reports a readable record as `ok`. Nothing about add-ons is shown before sign-in (rule 3). With `addonInstaller.enabled` the answer also says what can be installed or upgraded from the panel ([panel-install.md](panel-install.md)).
+`GET /api/v1/admin/addons`, admin only. Returns the panel's own version (`panelVersion`) and, for each of the seven names: `installed`, `version`, `state` (`ok`, `behind`, `ahead`, `unreadable`), the install command (`installCommand`) for the ones not installed and the upgrade command (`upgradeCommand`, with `--reuse-values`) for the ones that are `behind`. A setting the chart cannot install without stands in the install command as a placeholder in angle brackets, unquoted, so a shell refuses the command until it is filled in. A panel built without a release version (`dev`, `edge`) cannot compare versions and reports a readable record as `ok`. Nothing about add-ons is shown before sign-in (rule 3). With `addonInstaller.enabled` the answer also says what can be installed or upgraded from the panel ([panel-install.md](panel-install.md)).
 
 ## The install record
 
@@ -48,6 +49,7 @@ One ConfigMap, `gameplane-install`, in the control-plane namespace, rendered by 
 | `apiEnabled`, `operatorEnabled`, `standalone` | The shape of the install | `main.apiEnabled`, `main.operatorEnabled`, `main.standalone` |
 | `captureEnabled` | `capture.enabled` of the main install; `gameplane-node-diagnostics` needs it | `main.captureEnabled` |
 | `imageRegistry`, `imageTag` | Defaults for add-on images | `image.registry`, `image.tag` |
+| `imagePullSecrets` | Comma-separated names of the pull secrets an add-on without its own uses | `image.pullSecrets` |
 | `podSecurityVersion` | Pinned admission version | `main.podSecurityVersion` |
 | `controlPlaneNamespace` | Namespace of the shared cluster credentials; the DNS Secret namespaces are named after it | `main.controlPlaneNamespace` |
 | `apiServerCIDRs`, `kubeletCIDRs`, `privateCIDRs`, `ciliumPolicies` | The main chart's network policy settings, so an add-on's own policies match them | `main.` plus the same name |

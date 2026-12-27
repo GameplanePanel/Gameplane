@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -108,15 +109,52 @@ func (w *serverCertificateWatcher) follows(ctx context.Context, ca *pki.CA, gs *
 		if err != nil {
 			return false, fmt.Errorf("get certificate Secret %s/%s: %w", gs.Namespace, name, err)
 		}
-		if !metav1.IsControlledBy(&sec, gs) || unidentifiedCertificate(sec.Data[corev1.TLSCertKey]) {
-			continue
-		}
-		m := pki.Material{Cert: sec.Data[corev1.TLSCertKey], Key: sec.Data[corev1.TLSPrivateKeyKey], CA: sec.Data["ca.crt"]}
-		if !ca.Fresh(m, w.certificates.RenewBefore, time.Now()) {
+		if w.certificates.behind(ca, gs, &sec) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// behind reports whether sec is a certificate of gs from the install CA that
+// does not follow ca or ends soon.
+func (c *InstallCertificates) behind(ca *pki.CA, gs *gameplanev1alpha1.GameServer, sec *corev1.Secret) bool {
+	if !metav1.IsControlledBy(sec, gs) || unidentifiedCertificate(sec.Data[corev1.TLSCertKey]) {
+		return false
+	}
+	m := pki.Material{Cert: sec.Data[corev1.TLSCertKey], Key: sec.Data[corev1.TLSPrivateKeyKey], CA: sec.Data["ca.crt"]}
+	return !ca.Fresh(m, c.Lifetime, c.RenewBefore, time.Now())
+}
+
+// followInstallCA renews the certificates that the server already has. It runs
+// before anything that can refuse the server, such as an invalid
+// configuration: its Pod runs on, and a replacement of the CA waits for it.
+func (r *GameServerReconciler) followInstallCA(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
+	if r.InstallCertificates == nil || gs.DeletionTimestamp != nil {
+		return nil
+	}
+	ca, err := r.InstallCertificates.authority(ctx)
+	if err != nil {
+		return err
+	}
+	var problems []error
+	for _, part := range []struct {
+		name     string
+		role     pki.Role
+		dnsNames []string
+	}{
+		{agentTLSSecretName(gs), pki.RoleAgent, agentCertificateNames(gs)},
+		{captureTLSSecretName(gs), pki.RoleCapture, agentDNSNames(gs)},
+		{tunnelTLSSecretName(gs), pki.RoleTunnel, []string{metricsDNSName(pki.RoleTunnel)}},
+	} {
+		var sec corev1.Secret
+		err := r.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: part.name}, &sec)
+		if err == nil && r.InstallCertificates.behind(ca, gs, &sec) {
+			err = r.reconcileServerCertificate(ctx, gs, ca, part.name, part.role, part.dnsNames)
+		}
+		problems = append(problems, client.IgnoreNotFound(err))
+	}
+	return errors.Join(problems...)
 }
 
 func (w *serverCertificateWatcher) publish(ctx context.Context, ca *pki.CA, behind []string) error {

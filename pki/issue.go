@@ -28,6 +28,9 @@ const (
 	DefaultRenewBefore = 30 * 24 * time.Hour
 	// clockTolerance lets a part whose clock is behind use a new certificate.
 	clockTolerance = time.Hour
+	// lifetimeTolerance is how far two issuers' clocks may differ before one
+	// takes the other's certificate for one of a longer lifetime.
+	lifetimeTolerance = time.Minute
 )
 
 // CA signs the certificates of one install.
@@ -215,13 +218,14 @@ const (
 	ReasonOtherCA      Reason = "other-ca"      // not signed by this CA, or another trust bundle
 	ReasonOtherRequest Reason = "other-request" // another name, DNS name or use
 	ReasonExpiring     Reason = "expiring"
+	ReasonTooLong      Reason = "too-long" // valid for longer than asked now
 )
 
 // Current reports whether m still answers the request, and why not. A
 // certificate that already ends with the CA is not renewed again and again:
 // a new one could not last longer.
 func (ca *CA) Current(m Material, r Request, renewBefore time.Duration, now time.Time) (Reason, bool) {
-	leaf, reason := ca.fresh(m, renewBefore, now)
+	leaf, reason := ca.fresh(m, r.Lifetime, renewBefore, now)
 	if leaf == nil {
 		return reason, false
 	}
@@ -232,15 +236,15 @@ func (ca *CA) Current(m Material, r Request, renewBefore time.Duration, now time
 	return "", true
 }
 
-// Fresh reports whether m is of this CA, trusts what the CA says and does not
-// end soon, whatever part it is for.
-func (ca *CA) Fresh(m Material, renewBefore time.Duration, now time.Time) bool {
-	leaf, _ := ca.fresh(m, renewBefore, now)
+// Fresh reports whether m is of this CA, trusts what the CA says, does not
+// end soon and is not valid for longer than lifetime, whatever part it is for.
+func (ca *CA) Fresh(m Material, lifetime, renewBefore time.Duration, now time.Time) bool {
+	leaf, _ := ca.fresh(m, lifetime, renewBefore, now)
 	return leaf != nil
 }
 
 // fresh returns the certificate in m, or nil and why it needs a new one.
-func (ca *CA) fresh(m Material, renewBefore time.Duration, now time.Time) (*x509.Certificate, Reason) {
+func (ca *CA) fresh(m Material, lifetime, renewBefore time.Duration, now time.Time) (*x509.Certificate, Reason) {
 	pair, err := tls.X509KeyPair(m.Cert, m.Key)
 	if err != nil {
 		return nil, ReasonUnusable
@@ -251,6 +255,9 @@ func (ca *CA) fresh(m Material, renewBefore time.Duration, now time.Time) (*x509
 	}
 	if !now.Before(leaf.NotAfter) || leaf.NotAfter.Sub(now) < renewBefore && leaf.NotAfter.Before(ca.cert.NotAfter) {
 		return nil, ReasonExpiring
+	}
+	if leaf.NotAfter.Sub(now) > lifetime+lifetimeTolerance {
+		return nil, ReasonTooLong
 	}
 	return leaf, ""
 }

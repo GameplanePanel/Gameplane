@@ -115,6 +115,17 @@ describe("AddonList with installing from the panel", () => {
     expect(monitoring.queryByRole("button")).toBeNull();
   });
 
+  it("names the tool that manages an add-on in every state", async () => {
+    serve(withInstaller(makeAddonList({
+      monitoring: { version: "0.8.0", state: "ok", manager: "argocd" },
+      sftp: { version: "0.9.0", state: "ahead", manager: "flux" },
+      dns: { version: "", state: "unreadable", manager: "other" },
+    })));
+    expect((await row("monitoring")).getByText("Argo CD manages this add-on. Change its version there.")).toBeInTheDocument();
+    expect((await row("sftp")).getByText("Flux manages this add-on. Change its version there.")).toBeInTheDocument();
+    expect((await row("dns")).getByText("Another tool manages this add-on. Change its version there.")).toBeInTheDocument();
+  });
+
   it("gives only the commands to an administrator who is not the main admin", async () => {
     serve({ ...makeAddonList(), install: { available: true, allowed: false, namespace: "gameplane-system" } });
     const dns = await row("dns");

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -291,9 +292,15 @@ func TestAddon_UpgradeSplit_TelemetryReceiver(t *testing.T) {
 		if p.handsOver() {
 			t.Fatal("the second upgrade still had a hand-over step")
 		}
-		if got := p.volume(); got.ResourceVersion != handedOver.ResourceVersion {
-			t.Fatalf("volume resourceVersion = %s after a second upgrade, want %s: the hand-over runs once",
-				got.ResourceVersion, handedOver.ResourceVersion)
+		// Not the resourceVersion: Kubernetes updates the claim's status by
+		// itself once the receiver's Pod is gone.
+		got := p.volume()
+		if got.UID != handedOver.UID || !equality.Semantic.DeepEqual(got.Spec, handedOver.Spec) ||
+			!equality.Semantic.DeepEqual(got.Labels, handedOver.Labels) ||
+			!equality.Semantic.DeepEqual(got.Annotations, handedOver.Annotations) ||
+			!equality.Semantic.DeepEqual(got.Finalizers, handedOver.Finalizers) ||
+			!equality.Semantic.DeepEqual(got.OwnerReferences, handedOver.OwnerReferences) {
+			t.Fatalf("volume = %+v after a second upgrade, want it unchanged from %+v: the hand-over runs once", got, handedOver)
 		}
 		p.requireAPIAvailable()
 	})

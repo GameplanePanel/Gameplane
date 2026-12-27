@@ -21,6 +21,9 @@ jobs:
     # The signing key is held by this environment, whose deployment policy
     # admits only master and v* tags (repository settings).
     environment: release-signing
+    outputs:
+      # How many images there are; github-release checks that none is missing.
+      count: ${{ strategy.job-total }}
     strategy:
       # A failing leg must not cancel the other legs part-way through a publish.
       fail-fast: false
@@ -401,7 +404,7 @@ jobs:
     timeout-minutes: 15 # applied by extension per D-A, pending maintainer confirmation
     permissions:
       contents: write
-    needs: report
+    needs: [report, images]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: extract changelog section
@@ -434,6 +437,8 @@ jobs:
           path: digests
           merge-multiple: true
       - name: assemble image-digests.yaml
+        env:
+          EXPECTED_IMAGES: ${{ needs.images.outputs.count }}
         run: |
           {
             echo "# Gameplane ${GITHUB_REF_NAME}: every released image pinned by its signed digest."
@@ -452,8 +457,8 @@ jobs:
           fi
           # One entry per leg of the images matrix above.
           count="$(grep -c '^    [a-z0-9-]*: sha256:' image-digests.yaml)"
-          if [ "$count" -ne 15 ]; then
-            echo "::error::image-digests.yaml lists ${count} images, expected 15"
+          if [ "$count" != "$EXPECTED_IMAGES" ]; then
+            echo "::error::image-digests.yaml lists ${count} images, expected ${EXPECTED_IMAGES:-an unknown number}"
             exit 1
           fi
           cat image-digests.yaml

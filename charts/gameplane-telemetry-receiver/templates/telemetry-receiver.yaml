@@ -188,7 +188,7 @@ spec:
           # Persistence is disabled: aggregates are lost when the pod restarts.
           emptyDir: {}
           {{- end }}
-      {{- with (.Values.image | default dict).pullSecrets }}
+      {{- with include "gameplane-lib.imagePullSecrets" . | fromJsonArray }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
 ---

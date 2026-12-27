@@ -30,7 +30,7 @@ The same three rules hold for every add-on:
 - **The namespace is the one of the `gameplane` release.** Another namespace is refused.
 - **The version is the version of the main chart.** A different minor version is refused.
 
-The add-on reads the rest from the main install: image registry and tag, namespaces, and whether network policies are on. The panel notices the add-on within two minutes, without a restart.
+The add-on reads the rest from the main install: image registry, tag and pull secrets, namespaces, and whether network policies are on. The panel notices the add-on within two minutes, without a restart.
 
 **Admin settings, Add-ons** lists the seven with their version, and has the command to copy for each one that is missing or needs an upgrade.
 
@@ -45,6 +45,8 @@ helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
 ```
 
 It adds one Pod, `gameplane-addon-installer`, which runs Helm. **That Pod's account is close to cluster admin**, because add-ons create namespaces and cluster roles. The panel itself gets none of those rights: it can only ask for one of the seven official add-ons, at the panel's version. Read [the security notes](security.md#installing-add-ons-from-the-panel-optional) before you turn it on.
+
+The panel does not interfere with another Helm command. If one was cut off, the page names the Secret to delete before you try again.
 
 - **Who:** only the main admin. Everyone else who sees the page still gets the command to copy.
 - **Settings:** a short form asks what the add-on needs and one or two common settings. For any other setting, use `helm upgrade` afterwards.

@@ -24,6 +24,9 @@ const (
 	// defaultSettleTime is what a changed Secret gets to reach the running
 	// Pods. The kubelet needs up to two minutes.
 	defaultSettleTime = 5 * time.Minute
+	// minRenewBefore leaves time for a pass, for the kubelet to update the
+	// files of the Pods, which takes up to two minutes, and for some failures.
+	minRenewBefore = 10 * time.Minute
 )
 
 // Config says what to issue and for whom.
@@ -61,6 +64,11 @@ type Issuer struct {
 	// followed is the CA generation all certificates follow, since when.
 	followed      string
 	followedSince time.Time
+
+	// progress is what the last pass that read the CA said about a
+	// replacement, or the pass of an issuer before this one.
+	progress   replacement
+	remembered bool
 
 	mu       sync.Mutex
 	snapshot Snapshot
@@ -109,7 +117,7 @@ func New(cfg Config) (*Issuer, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Issuer{cfg: cfg}, nil
+	return &Issuer{cfg: cfg, progress: replacement{unknown: true}}, nil
 }
 
 // CheckLifetimes reports whether a lifetime and a renewal time fit together.
@@ -117,8 +125,8 @@ func CheckLifetimes(lifetime, renewBefore time.Duration) error {
 	if lifetime < time.Hour {
 		return fmt.Errorf("certificate lifetime %s is shorter than 1h", lifetime)
 	}
-	if renewBefore <= 0 || renewBefore > lifetime/2 {
-		return fmt.Errorf("renewal time %s must be positive and at most half the lifetime %s", renewBefore, lifetime)
+	if renewBefore < minRenewBefore || renewBefore > lifetime/2 {
+		return fmt.Errorf("renewal time %s must be at least %s and at most half the lifetime %s", renewBefore, minRenewBefore, lifetime)
 	}
 	return nil
 }
@@ -168,9 +176,10 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, passTimeout)
 	defer cancel()
 
+	i.remember(ctx)
 	ca, err := i.authority(ctx)
 	if err != nil {
-		return errors.Join(err, i.publish(ctx, nil, replacement{}, err))
+		return errors.Join(err, i.publish(ctx, nil, i.progress, err))
 	}
 	lists, err := i.cfg.Store.PartLists(ctx)
 	if err != nil {
@@ -178,14 +187,21 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	}
 	parts, listErr := parseParts(lists)
 	problems := []error{listErr}
-	certificates := map[string]Certificate{}
+	certificates, before := map[string]Certificate{}, i.Snapshot().Certificates
 	for _, part := range parts {
 		notAfter, err := i.reconcile(ctx, ca, part)
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", part.SecretName(), err))
-			continue
 		}
-		certificates[part.SecretName()] = Certificate{Role: part.Role, NotAfter: notAfter}
+		// The certificate still ends when its renewal fails: that is when the
+		// alert on its end matters.
+		seen := Certificate{Role: part.Role, NotAfter: notAfter}
+		if notAfter.IsZero() {
+			seen = before[part.SecretName()]
+		}
+		if !seen.NotAfter.IsZero() {
+			certificates[part.SecretName()] = seen
+		}
 	}
 	// A list that could not be read may name a part that then looks removed.
 	if listErr == nil {
@@ -197,9 +213,37 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	i.mu.Unlock()
 
 	err = errors.Join(problems...)
-	progress, replaceErr := i.replace(ctx, ca, err == nil)
+	operator := slices.ContainsFunc(parts, func(p Part) bool { return p.Role == pki.RoleOperator })
+	progress, replaceErr := i.replace(ctx, ca, err == nil, operator)
+	i.progress = progress
 	err = errors.Join(err, replaceErr)
 	return errors.Join(err, i.publish(ctx, ca, progress, err))
+}
+
+// remember takes over what the issuer before this one published. A restart
+// while the CA cannot be read must neither end a replacement in the status nor
+// drop the ends of the certificates.
+func (i *Issuer) remember(ctx context.Context) {
+	if i.remembered {
+		return
+	}
+	status, err := i.cfg.Store.Published(ctx, Status)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return // The next pass asks again.
+	}
+	i.remembered = true
+	if phase := status["phase"]; phase == PhaseCurrent || phase == PhaseRotating {
+		i.progress = replacement{step: status["replacementStep"]}
+	}
+	seen, ok, err := ParseStatus(status)
+	if err != nil {
+		i.cfg.Log.Warn("cannot read the last status", "error", err)
+	}
+	if ok {
+		i.mu.Lock()
+		i.snapshot = seen
+		i.mu.Unlock()
+	}
 }
 
 // authority returns the install CA, creating it on a new install.
@@ -261,7 +305,8 @@ func (i *Issuer) createAuthority(ctx context.Context) (*pki.CA, error) {
 }
 
 // reconcile brings one part's Secret up to date and returns the end of its
-// certificate.
+// certificate. With an error that is the end of the one it could not replace,
+// or zero when there is none.
 func (i *Issuer) reconcile(ctx context.Context, ca *pki.CA, part Part) (time.Time, error) {
 	request := pki.Request{
 		Identity: pki.Identity{Role: part.Role, Namespace: i.cfg.Namespace},
@@ -274,6 +319,7 @@ func (i *Issuer) reconcile(ctx context.Context, ca *pki.CA, part Part) (time.Tim
 	}
 	now := i.cfg.Now()
 	why := "missing"
+	var ends time.Time
 	if !missing {
 		if !secret.managed() {
 			return time.Time{}, errors.New("a Secret with this name exists and was not made by Gameplane, delete or rename it")
@@ -284,13 +330,16 @@ func (i *Issuer) reconcile(ctx context.Context, ca *pki.CA, part Part) (time.Tim
 			return pki.NotAfter(material.Cert)
 		}
 		why = string(reason)
+		if ends, err = pki.NotAfter(material.Cert); err != nil {
+			ends = time.Time{} // Unreadable, and replaced below.
+		}
 	} else {
 		secret = &Secret{Namespace: i.cfg.Namespace, Name: part.SecretName()}
 	}
 
 	material, err := ca.Issue(request, now)
 	if err != nil {
-		return time.Time{}, err
+		return ends, err
 	}
 	if secret.Annotations == nil {
 		secret.Annotations = map[string]string{}
@@ -303,7 +352,7 @@ func (i *Issuer) reconcile(ctx context.Context, ca *pki.CA, part Part) (time.Tim
 		write = i.cfg.Store.CreateSecret
 	}
 	if err := write(ctx, secret); err != nil {
-		return time.Time{}, fmt.Errorf("write: %w", err)
+		return ends, fmt.Errorf("write: %w", err)
 	}
 	notAfter, err := pki.NotAfter(material.Cert)
 	if err != nil {

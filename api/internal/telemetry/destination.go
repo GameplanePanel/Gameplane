@@ -81,21 +81,26 @@ func resolveDestination(disabled bool, endpoint string, bundled bool, defaultEnd
 // receiver add-on of this install (spec 058) while one is installed and the
 // operator named no endpoint: base is what ResolveDestination chose at
 // startup, and only its default kind gives way. ingestURL returns the address
-// in the add-on's presence record, or "" when there is none; it is called on
-// every use, so the add-on takes effect without a restart.
+// in the add-on's presence record, or "" when no add-on is installed; it is
+// called on every use, so the add-on takes effect without a restart.
 //
 // The record is a ConfigMap, not a setting of this process, so its address is
 // trusted only when it is the receiver's own Service in namespace: nothing
-// else may get reports or the ingest token. The address must be https; an
-// add-on from before the move to mTLS gets no reports until it is upgraded.
+// else may get reports or the ingest token. The address must be https, which
+// it is not in the record of an add-on from before the move to mTLS. With any
+// other record reports wait: whoever installed a receiver of their own must
+// not find their reports at the project default.
 func Follow(base Destination, namespace string, ingestURL func() string) func() Destination {
 	return func() Destination {
 		if base.Kind != KindDefault && base.Kind != KindNone {
 			return base
 		}
 		endpoint := strings.TrimSpace(ingestURL())
-		if !receiverServiceURL(endpoint, namespace) {
+		if endpoint == "" {
 			return base
+		}
+		if !receiverServiceURL(endpoint, namespace) {
+			return Destination{Kind: KindNone}
 		}
 		return Destination{Kind: KindBundled, URL: endpoint, Host: hostOf(endpoint)}
 	}
