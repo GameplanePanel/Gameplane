@@ -40,6 +40,8 @@ export interface ServerActionDecl {
   commands?: string[];
   /** Canonical effect of an approved named action from the effective server template. */
   moderation?: "kick" | "ban" | "unban";
+  /** The server authorized this installed action through full console access. */
+  consoleShortcut?: boolean;
   transport?: "rcon" | "stdin";
   group?: string;
 }
@@ -760,6 +762,8 @@ export interface SecuritySettingsResponse {
 }
 
 export interface GameServer {
+  /** Transport only. Send alongside the reviewed resourceVersion as a header. */
+  settingsRevision?: string;
   metadata: ObjectMeta & { resourceVersion?: string };
   spec: {
     templateRef: { name: string };

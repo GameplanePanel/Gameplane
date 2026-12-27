@@ -201,7 +201,7 @@ func (h membershipHandler) invitation(preview bool) http.HandlerFunc {
 				"before": impact.Before, "after": change.DirectAssignment, "decisions": impact.Changes}
 			changes := impact.Changes
 			if !actors[i].PrimaryAdmin {
-				changes = access.DelegatePreview(actors[i], changes)
+				changes = access.DelegatePreview(actors[i], changes, gates[i])
 			}
 			impacts[i] = invitationImpact{s.Target.UID, changes}
 		}

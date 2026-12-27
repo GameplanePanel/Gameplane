@@ -2,13 +2,13 @@
 
 ## Coverage Status
 
-- **Status**: active
+- **Status**: blocked-doc
 - **Depth**: QUERY
 - **Test**: TestGameServer_FiveMBot_Query
 - **Bucket**: bot-heavy
 - **Last Verified**: —
-- **Blocker**: None
-- **Blocker Class**: none
+- **Blocker**: Join test cannot run: the server refuses to start without a Cfx.re licence key. CitizenFX join protocol is also undocumented (packet capture needed)
+- **Blocker Class**: documentation
 
 ## On-Demand Invocation
 
@@ -18,9 +18,9 @@ This test is part of the `bot-heavy` bucket and does not run by default in CI. T
 GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=fivem make test-e2e-keep
 ```
 
-**Status:** pre-v1; probe depth measured: **QUERY** (HTTP info.json query success)  
+**Status:** pre-v1; probe depth targeted: **QUERY** (HTTP info.json query success)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/fivem`  
-**Dependencies:** stdlib only  
+**Dependencies:** `test/e2e/internal/protocol/joindepth`  
 **Heavy game:** Yes (>5Gi storage and embedded database supervision)
 
 ## Purpose

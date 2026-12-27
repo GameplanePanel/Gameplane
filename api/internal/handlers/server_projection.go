@@ -36,14 +36,14 @@ func currentServerDetail(ctx context.Context, prior access.Binding, cluster, nam
 	return live, ok && prior.Snapshot.SameAuthority(live.Snapshot)
 }
 
-// Call read.finish after the last namespace's rows are collected.
-func projectServerRows(ctx context.Context, list *unstructured.UnstructuredList, read *collectionRead) {
-	items := make([]unstructured.Unstructured, 0, len(list.Items))
+// Call currentCollections after the last namespace's rows are collected.
+func projectServerRows(ctx context.Context, list *unstructured.UnstructuredList, read *collectionRead, refs []access.InventoryRef) {
+	items := make([]unstructured.Unstructured, 0, len(refs))
 	if read != nil {
-		views := read.rt.InventoryViews(ctx, read.pin, read.id, list.Items, !incompleteInventory(list, len(list.Items), 0))
-		for i := range list.Items {
+		views := read.rt.InventoryViews(ctx, read.pin, read.id, refs, !incompleteInventory(list, len(refs), 0))
+		for i := range refs {
 			b, ok := views[i]
-			if ok && read.record(&list.Items[i], b.Snapshot) {
+			if ok && read.record(b.Server.Object, b.Snapshot) {
 				items = append(items, *projectCurrentServer(ctx, b))
 			}
 		}
@@ -170,7 +170,7 @@ func detailActions(r *http.Request, b access.Binding) []string {
 			permitted[id] = true
 		}
 	}
-	for _, rq := range access.PreviewRequests(b.Snapshot, b.Snapshot) {
+	for _, rq := range access.PreviewRequests(b.Snapshot, b.Snapshot, gates) {
 		if strings.HasPrefix(rq.Action, "files.") || (strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".view")) {
 			continue
 		}
@@ -201,7 +201,6 @@ func detailActions(r *http.Request, b access.Binding) []string {
 	for _, command := range b.Server.CommandIDs() {
 		check("actions.run", sa.Selector{ActionID: command}, access.Projection("actions.run"))
 	}
-	check("console.send", sa.Selector{}, sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"})
 	policy, ok := b.Snapshot.FilePolicy(ctx, b.Server, false)
 	if ok {
 		for _, id := range []string{"files.list", "files.read"} {

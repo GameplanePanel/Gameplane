@@ -1,6 +1,6 @@
 # gameaction — Specification
 
-**Status:** pre-v1 (v0.6.4)  
+**Status:** pre-v1 (v0.6.5)  
 **Module / package:** `github.com/GameplanePanel/gameplane/gameaction`  
 **Dependencies:** stdlib only (Go 1.27+)
 
@@ -46,6 +46,9 @@ gameaction/
 ├── definition.go       # Implementation digest for scoped RCON dispatch
 ├── definition_test.go  # Digest compatibility and change detection
 ├── fuzz_test.go        # Fuzz target for Resolve
+├── request.go          # Shared scoped action request decoder
+├── request_test.go     # JSON ambiguity and input type regressions
+├── strictjson/         # JSON key and null checks shared with the API
 └── testdata/fuzz/FuzzResolve/corpus/  # Fuzz seed corpus
 ```
 
@@ -77,6 +80,19 @@ type Command struct {
 
 ### Functions
 
+**`DecodeScopedRequest(raw []byte) (Request, bool)`**
+
+The API and agent limit each request to 16 KiB before decoding. The scoped
+decoder accepts one JSON object with a string `id`, an optional string
+`definition` and optional `params` containing string values. It rejects
+duplicate keys, including case aliases, and explicit nulls. Omit a parameter
+to use its declared default. An optional parameter also uses the default
+for an empty string. A required parameter rejects an explicit empty string.
+
+The API selects the authorization path and supplies the effective RCON
+definition itself. A client value for `definition` or `consoleShortcut`
+cannot grant access. The agent verifies the definition before rendering.
+
 **`Definition(commands []string, params []Param) string`**
 
 Returns the lowercase hexadecimal SHA-256 digest of the ordered commands
@@ -94,7 +110,7 @@ Validates raw user values against declared parameters. Returns a sanitized map o
 
 Behavior:
 - Rejects a required param that was explicitly given an empty value, before any default is applied.
-- Fills missing params with their declared defaults.
+- Fills omitted parameters and empty optional values with their declared defaults.
 - Rejects parameters whose required=true and (post-default) value is empty or whitespace-only.
 - For non-empty values, calls `validateParam`, which:
   - **`int` type:** parses as base-10 int64 (post-trim), returns trimmed string; rejects non-integer strings.
@@ -102,6 +118,10 @@ Behavior:
   - **`enum`** requires an exact match without trimming and applies `CheckText` to the selected value.
   - **`string` type** (or empty Type): rejects control characters (ASCII 0x00–0x1f, 0x7f) and the metacharacters ; & | $ ` \ " ' (via CheckText), rejects strings over 512 chars, returns as-is.
 - Returns the resolved map with all declared param names present (defaults may produce empty strings for optional params).
+
+**`ResolveScoped(decls []Param, got map[string]string) (map[string]string, error)`**
+
+Scoped requests use the same validation and defaults. They also reject unnamed or duplicate declarations and any input key absent from the declaration, including empty values. The API resolves a verified player target before this check. The agent repeats it on the resulting RCON arguments.
 
 Input-character policy (via exported `CheckText`):
 ```go
@@ -130,7 +150,7 @@ Executes the compiled template with the resolved parameters.
 
 ## Key invariants
 
-1. **Independent validation:** API and agent each call `Resolve` independently before rendering. Neither relies on "the other side already checked" — validation is not skipped in the agent even if the API validated first, and vice versa. This is a hard security boundary.
+1. **Independent validation.** The API and agent each call `ResolveScoped` before rendering scoped commands. Legacy requests still use `Resolve`.
 
 2. **Control-character rejection:** Every string parameter is scanned for ASCII control characters (0x00–0x1f, 0x7f) before rendering. This blocks console-injection attacks where a parameter value could contain a newline or carriage return to chain a second command.
 
@@ -151,9 +171,9 @@ Executes the compiled template with the resolved parameters.
 - `strconv` — integer parsing
 - `strings` — trimming, splitting, contains checks
 - `text/template` — command template compilation and rendering
-- `unicode/utf8` — rune counting for the 512-character cap
+- `bytes`, `encoding/json`, `unicode` and `unicode/utf8` — request decoding, key comparisons and the 512-character cap
 - `errors` — CheckText sentinel errors
-- `crypto/sha256`, `encoding/hex`, `encoding/json` and `slices` — command implementation digest
+- `crypto/sha256`, `encoding/hex` and `slices` — command implementation digest
 
 No external modules.
 
@@ -171,11 +191,13 @@ No external modules.
 
 ## Testing & coverage
 
-The unit tests are in `action_test.go` and `definition_test.go`.
+The unit tests are in `action_test.go`, `definition_test.go`,
+`request_test.go` and `strictjson/fields_test.go`.
 
 **Test coverage:** 91% (enforced by `.testcoverage.yml`; total threshold 91%).
 
 **Test cases cover:**
+- Duplicate object keys, nulls, omitted arguments and non-string inputs (`TestUniqueFields`, `TestDecodeScopedRequest`, `TestDecodeScopedRequestRejectsAmbiguity`)
 - Changes to commands and accepted parameters (`TestDefinitionBindsReviewedCommandsAndParameterContract`)
 - Display-only changes and normalization of empty lists (`TestDefinitionIgnoresPresentationAndNormalizesEmptyParameters`)
 - Default value substitution (`TestResolve_Defaults`)
@@ -191,7 +213,7 @@ The unit tests are in `action_test.go` and `definition_test.go`.
 ## References
 
 - **CRD types:** `operator/api/v1alpha1/gametemplate_types.go` — `ActionParamSpec`, `ServerActionSpec`
-- **API usage:** `api/internal/ws/actions.go` — WebSocket action execution
+- **API usage:** `api/internal/ws/actions.go` — HTTP action dispatch over RCON or stdin
 - **Agent usage:** `agent/internal/actions/actions.go` — RCON action execution
 - **Module authoring:** `docs/module-authoring.md` — defines the `actions` field in `template.yaml`
 - **CLAUDE.md:** repository map entry for `gameaction/` ("console-injection guard + command renderer (api, agent)")

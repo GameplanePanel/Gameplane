@@ -1,6 +1,6 @@
 # gameversion — Specification
 
-**Status:** pre-v1 (v0.6.4)  
+**Status:** pre-v1 (v0.6.5)  
 **Module / package:** `github.com/GameplanePanel/gameplane/gameversion`  
 **Dependencies:** stdlib only (Go 1.27+)
 
@@ -8,7 +8,7 @@
 
 Shared resolver for custom game versions (spec 050): a server can run a typed game version (for example Minecraft `1.7.10`) that is not in its template's version catalog, through the template's `spec.customVersion` rule. Used by:
 - **Operator** (`operator/internal/controller/gameserver_version.go`): turns a `GameServer.spec.customVersion` into the image, env and mod volume the server runs.
-- **API** (`api/internal/handlers/resources.go`, `registry*.go`): refuses a selection the rule does not accept (400) and offers custom targets for modpacks.
+- **API** (`api/internal/handlers/custom_version.go`, `registry*.go`): refuses a selection the rule does not accept (400) and offers custom targets for modpacks.
 - **gp-module** (`gp-module/internal/validator/`): refuses a broken rule in a module template.
 
 The dashboard mirrors the same rules in `web/src/lib/customVersion.ts`.

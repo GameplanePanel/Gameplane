@@ -46,6 +46,27 @@ test.describe("users page", () => {
     await expect(page.getByText("viewer-carol")).toBeVisible();
   });
 
+  test("keeps keyboard dismissal after the revoked credential button disappears", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("gameplane-e2e-dataset", "credential-review"));
+    await page.goto("/users");
+    for (const [menu, exit, updated] of [
+      ["SFTP access", "Done", "Not set."],
+      ["MCP tokens", "Close", "Revoked"],
+    ] as const) {
+      await page.getByRole("button", { name: "Actions for operator-bob" }).click();
+      await page.getByRole("menuitem", { name: menu }).click();
+      const dialog = page.getByRole("dialog");
+      const revoke = dialog.getByRole("button", { name: "Revoke" });
+      await revoke.focus();
+      await page.keyboard.press("Enter");
+      await expect(dialog.getByText(updated, { exact: true })).toBeVisible();
+      await expect(revoke).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: exit })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
+  });
+
   test("wraps whole tabs at 390px and confines an overlong translation to the tab list", async ({page}) => {
     await page.setViewportSize({width:390, height:844});
     await page.goto("/users");

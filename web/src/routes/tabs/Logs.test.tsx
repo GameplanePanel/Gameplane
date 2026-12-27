@@ -1,4 +1,5 @@
-import type { ComponentProps } from "react";
+import { startTransition, type ComponentProps } from "react";
+import { flushSync } from "react-dom";
 import { ResourceTargetProvider, useResourceTarget } from "@/lib/resourceTarget";
 import { bindBrowserSession } from "@/lib/browserSession";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -50,13 +51,13 @@ import { LogsTab, parseLogLevel } from "./Logs";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 
-function GrantedLogs({ actions = ["logs.live","logs.history","logs.download"], ...props }:
-  ComponentProps<typeof LogsTab> & { actions?: string[] }) {
+function GrantedLogs({ actions = ["logs.live","logs.history","logs.download"], setup, ...props }:
+  ComponentProps<typeof LogsTab> & { actions?: string[]; setup?: boolean }) {
   const target = useResourceTarget({name:props.name, namespace:props.ns});
   return <ResourceTargetProvider
     target={{...target, namespace:target.namespace ?? "games", uid:target.uid ?? props.name+"-uid"}}
     access={{
-      availableActions:actions, permissions:["servers:read"], canWrite:false,
+      availableActions:actions, canViewSetupLogs:setup, permissions:["servers:read"], canWrite:false,
       canControl:false, canDelete:false, canConsole:false, isOwner:false, isCollaborator:false,
     }}>
     <LogsTab {...props} />
@@ -166,6 +167,50 @@ describe("LogsTab", () => {
     expect(screen.getByText("0 lines")).toBeVisible();
   });
 
+  it.each([true, undefined])("discards queued and paged setup replay when the prior hint was %s", async (setup) => {
+    let pages = 0;
+    server.use(http.get("/servers/alpha/logs/pod/history", () =>
+      HttpResponse.json(++pages === 1 ? {text: "install page", source: "setup"} : {text: "game page", source: "game"})));
+    const {rerender} = render(<GrantedLogs name="alpha" setup={setup} phase="Starting" />);
+    if (setup) expect(screen.getByTitle(/setup \+ game container/)).toBeVisible();
+    else expect(screen.queryByTitle(/setup \+ game container/)).toBeNull();
+    act(() => sockets[0].sendMsg("install replay"));
+    expect(screen.getByText("1 line")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", {name: "Earlier output"}));
+    expect(await screen.findByText("install page")).toBeVisible();
+
+    await act(async () => {
+      startTransition(() => sockets[0].sendMsg("queued install output"));
+      flushSync(() => rerender(<GrantedLogs name="alpha" setup={false} phase="Starting" />));
+    });
+    expect(screen.queryByTitle(/setup \+ game container/)).toBeNull();
+    expect(screen.queryByText(/install output appears here/i)).toBeNull();
+    expect(screen.queryByText("install page")).toBeNull();
+    expect(sockets[0].close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1].path).toBe(sockets[0].path);
+    act(() => sockets[0].sendMsg("late install output"));
+    expect(screen.getByText("0 lines")).toBeVisible();
+    act(() => sockets[1].sendMsg("game"));
+    expect(screen.getByText("1 line")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", {name: "Earlier output"}));
+    expect(await screen.findByText("game page")).toBeVisible();
+    expect(screen.queryByText("install page")).toBeNull();
+  });
+
+  it("keeps a game file stream and its filter when only setup access changes", async () => {
+    const {rerender} = render(<GrantedLogs name="alpha" setup hasGameLog />);
+    await userEvent.click(screen.getByRole("tab", {name: "Game log"}));
+    const file = sockets.at(-1)!;
+    act(() => file.sendMsg("match"));
+    await userEvent.type(screen.getByLabelText("Filter log lines"), "mat");
+    rerender(<GrantedLogs name="alpha" setup={false} hasGameLog />);
+    expect(screen.getByLabelText("Filter log lines")).toHaveValue("mat");
+    expect(screen.getByText("1 line")).toBeVisible();
+    expect(sockets.at(-1)).toBe(file);
+    expect(file.close).not.toHaveBeenCalled();
+  });
+
   it("does not ask for a tail on a live-only file socket or when reconnecting after history is revoked", async () => {
     const {rerender} = render(<GrantedLogs name="alpha" hasGameLog />);
     await userEvent.click(screen.getByRole("tab",{name:"Game log"}));
@@ -199,7 +244,7 @@ describe("LogsTab", () => {
       requests.push(cursor);
       return HttpResponse.json(cursor ? { text: "oldest row", source: "setup" } : { text: "recent row", source: "game", before: "stable-boundary" });
     }));
-    render(<GrantedLogs name="alpha" />);
+    render(<GrantedLogs name="alpha" setup />);
     await userEvent.click(screen.getByRole("button", { name: "Earlier output" }));
     expect(await screen.findByText("recent row")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Load older" }));
@@ -393,7 +438,7 @@ describe("LogsTab", () => {
   });
 
   it("shows the provisioning placeholder with the operator message while starting", () => {
-    render(<GrantedLogs name="alpha" phase="Starting" progressMessage="pulling the game image" />);
+    render(<GrantedLogs name="alpha" setup phase="Starting" progressMessage="pulling the game image" />);
     // Lowercase operator message is capitalized for display.
     expect(screen.getByText("Pulling the game image")).toBeInTheDocument();
     expect(screen.getByText(/install output appears here/i)).toBeInTheDocument();

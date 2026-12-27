@@ -6,6 +6,27 @@ import { assignmentVersion, type Grant } from "@/lib/serverAccess";
 import { ProjectedGrantPicker } from "./ProjectedGrantPicker";
 import { GrantEditor } from "./GrantEditor";
 
+it.each(["member", "role"])("selects just one published quick action for a %s", async surface => {
+  const action = (template: string, id: string): Grant => ({
+    action: "actions.run",
+    selectors: [{ actionId: id, template, definition: id + "-approved" }],
+    templatePermission: { template, id: "quick:" + id, definition: id + "-approved" },
+  });
+  const save = action("eu", "save-world");
+  const options = [save, action("us", "save-world"), action("eu", "announce")];
+  const change = vi.fn();
+  render(surface === "member"
+    ? <ProjectedGrantPicker options={options} selected={[]} onChange={change} />
+    : <GrantEditor actions={[{ id: "actions.run", selectorKind: "action" }]} templateGrants={options} grants={[]} onChange={change} />);
+  expect(screen.getByRole("button", {name: /Quick actions/})).toBeVisible();
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("searchbox"), "save-world");
+  expect(screen.queryByRole("checkbox", {name: /quick:announce/})).toBeNull();
+  expect(screen.getByRole("checkbox", {name: /us \/ quick:save-world/})).not.toBeChecked();
+  await user.click(screen.getByRole("checkbox", {name: /save-world · eu \/ quick:save-world/}));
+  expect(change).toHaveBeenCalledExactlyOnceWith([save]);
+});
+
 it("keeps grouped and individual selectors equivalent and associates the matching decision", async () => {
   const cpu = {field:"requests.cpu"}, memory = {field:"requests.memory"};
   const grant = {action:"settings.resources.edit", selectors:[cpu, memory]};

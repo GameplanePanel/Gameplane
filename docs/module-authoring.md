@@ -131,7 +131,7 @@ repo directly or through the submodule, a module lives on disk as a directory:
 
 ```
 modules/<name>/
-├── template.yaml   # GameTemplate spec (no metadata.name)
+├── template.yaml   # GameTemplate manifest (metadata.name = module name)
 ├── module.yaml     # Module metadata (see schema below)
 ├── README.md       # rendered in the catalog detail drawer
 └── icon.png        # optional, 256×256 recommended
@@ -626,10 +626,10 @@ modules/build.sh push --registry ghcr.io/you/your-modules --sign
 The CRD types in `operator/api/v1alpha1/gametemplate_types.go` are the
 source of truth; this section documents every author-facing block. The
 official modules are the canonical examples: **minecraft-java**
-(env-versioned catalog, per-loader mod volumes, three registries,
+(env-versioned catalog, per-loader mod volumes, four registries,
 env-mode modpacks), **valheim** (channel catalog, extract-mode BepInEx
 mods, deps-mode Thunderstore packs), **terraria** (tag catalog, pty
-console, configFiles), **factorio** (tag catalog, pty console,
+console, per-loader mod volumes), **factorio** (tag catalog, pty console,
 wizard-managed server-settings.json, portal registry), **palworld**
 (wrapper channels, REST admin API console, pak mods). The full
 catalog also includes 7-days-to-die, ark-survival-ascended,
@@ -669,14 +669,15 @@ with a particular base role. Put optional suggestions in
 `baseRoleRecommendations`. Use `roles` to offer a named bundle that a
 membership manager can assign separately.
 
-Run `gp-module validate` against the module directory. For `actions.run`,
-set `selector.actionId` to a unique ID in `capabilities.actions`. Check
-the [supported command templates](#actions) before submitting a mapping.
+Run `gp-module validate` against the module directory. When declaring
+`actions.run`, set `selector.actionId` to a unique ID in
+`capabilities.actions`. An explicit permission takes precedence over the
+[individual quick action suggestion](#actions) for that ID.
 A `metrics.view` selector needs a unique `capabilities.status.metrics`
 ID in `field`. Use the key from `configSchema[].name` for a setting,
 including one exported under another `envName`. A field with `target: file`
-is available through Game configuration only. Every command needs a review
-of its in-game effects. Grant moderation through the matching player action.
+is available through Game configuration only. Before delegating a command,
+review its in-game effects and grant any matching player permissions.
 
 Choose a literal data-relative path with `mode: exact` or `mode: subtree`.
 An entire subtree includes files rendered into it by `configFiles`, so
@@ -745,6 +746,8 @@ Semantics:
   Modrinth's `paper`/`fabric`/`neoforge`) so browse filtering works.
 
 ### Custom version (`spec.customVersion`)
+
+For users: [Custom game versions](custom-game-versions.md).
 
 `spec.customVersion` (spec 050) lets a user run a game version that is not
 in `spec.versions`: the wizard and **Settings → Version** show a **Custom
@@ -1061,8 +1064,8 @@ Materialization rules:
 
 ### Config files
 
-Games that read a config *file* instead of env vars (Terraria's
-`serverconfig.txt` is the intended first adopter) declare
+Games that read a config *file* instead of env vars (for example
+Factorio's `config/server-settings.json`) declare
 `configFiles`: a list of files the operator renders from the resolved
 config values and places under `storage.mountPath` before the game
 starts.
@@ -1173,7 +1176,7 @@ checksum-framed packets and a mandatory client-side keepalive):
 rcon:
   protocol: battleye
   port: 2305
-  passwordEnv: BATTLEYE_PASSWORD
+  passwordEnv: BE_PASSWORD
 ```
 
 #### Satisfactory (HTTPS function-call API)
@@ -1221,6 +1224,7 @@ dedicated pod-local remote-command port with no authentication:
 rcon:
   protocol: nuclearoption
   port: 7779
+  authentication: false
 ```
 
 #### REST (Generic HTTP admin API)
@@ -1382,6 +1386,8 @@ on suspend/restart/stop instead of waiting out
 
 ### Shutdown time
 
+For server owners: [Server shutdown time](server-shutdown.md).
+
 The stop sequence runs only when Gameplane stops the server. When Kubernetes
 removes the pod itself, for example on a node drain, the game gets SIGTERM and
 a fixed time to save and exit before it is killed. That time is 30 seconds
@@ -1490,6 +1496,41 @@ fewer that says what breaks. Do not write markup in it. The module validators
 member that is not one of these four settings, and a reason longer than 200
 characters, as errors. A `volumeOwnershipCheck` without an `fsGroup` is a warning.
 
+### Ports (`spec.ports`)
+
+```yaml
+ports:
+  - name: game                # referenced by spec.srv
+    containerPort: 25565
+    protocol: TCP             # TCP (default) or UDP
+    advertise: true           # publish the game port on the server's Service
+    wakeProtocol: minecraft   # see below
+  - name: rcon
+    containerPort: 25575
+    advertise: false          # keep RCON off the server's Service
+```
+
+Set `advertise` explicitly on each port in a module bundle. The operator
+decodes the bundle before submitting the GameTemplate to Kubernetes, so an
+omitted flag reaches the API server as `false`. The CRD default of `true`
+applies when you submit a GameTemplate directly and omit the field. Include
+at least one advertised game port for the server's Service. Keep private
+management ports such as RCON unadvertised.
+
+`wakeProtocol` tells the wake sentinel how to read traffic on an advertised
+port while the server is asleep and wake on connect is on (see
+[Sleep an idle server](architecture.md#sleep-an-idle-server)):
+
+| Value | What wakes the server |
+|---|---|
+| `minecraft`, `terraria` | A real join. A Minecraft server-list ping is answered without waking the server. TCP only. |
+| `generic` (default) | Any TCP connection, or 3 UDP packets from one source within 10 seconds. |
+| `none` | Nothing. The sentinel does not listen on this port. |
+
+Use `none` on advertised ports that are not for joining, such as a query or
+status port. A template whose advertised ports are all `none` can't use wake
+on connect.
+
 ### Reserved in-pod ports
 
 The agent sidecar shares the pod's network namespace with the game
@@ -1519,6 +1560,7 @@ spec:
     - name: game
       containerPort: 25565
       protocol: TCP
+      advertise: true
   srv:
     - service: minecraft   # RFC 6335 service name, without the leading underscore
       protocol: tcp        # tcp or udp
@@ -1543,8 +1585,7 @@ Fields:
 - `service` is 1 to 15 lowercase letters, digits and hyphens, with at least
   one letter and no leading, trailing or doubled hyphen.
 - `protocol` is `tcp` or `udp`.
-- `port` names an entry of `spec.ports` that is advertised (`advertise` is
-  not `false`).
+- `port` names a port in `spec.ports` with `advertise: true`.
 - `protocol` equals the protocol of that port. A port that declares no
   protocol is TCP.
 - Each `service` and `protocol` pair appears once in the list.
@@ -1746,11 +1787,49 @@ capabilities:
 
 #### Actions
 
-A named action needs both an implementation in `spec.capabilities.actions`
-and a reviewed permission mapping. The following **proposed** Minecraft
-Java fragment uses two commands the panel recognizes. Merge it into a
-template with working RCON. Each permission can be assigned separately
-after [approval](#server-permissions-specserveraccess).
+Define each quick action in `spec.capabilities.actions` with a unique ID
+and either one `command` or a nonempty `commands` sequence.
+
+**Full console access** means `server.view`, `console.send` and `logs.live`
+on a server with an interactive console. These users can run every valid
+quick action from a verified installed Module, including new game commands.
+This covers primary panel admins and owners or Power Users with those
+permissions. There is no separate list of action IDs to maintain and no
+per-command grant or roster integration is needed. Check the target ID or
+connection number in the game before using a moderation shortcut.
+
+**Narrow delegation** lets someone run a reviewed action without granting
+console access. On a verified Module installation, open
+**Users → Server Role Library → Game Template Roles**
+to see eligible actions separately from the module's declarations.
+They use the existing `actions.run` permission. No template edit or module
+release is needed. Approving the declarations leaves these suggestions
+untouched.
+
+For example, you can let someone save an ARK Survival Evolved world
+using the `save-world` action, which runs `SaveWorld`.
+
+1. Check the command and parameters in the installed template. As a
+   primary panel administrator, open **Game Template Roles** and
+   review the action ID, transport, effects and definition fingerprint
+   for `quick:save-world`. Publish that permission individually.
+2. Select the published permission on a custom role or grant it to a
+   server member. Include `server.view` and any required views or effects.
+   Publishing the suggestion alone gives nobody access.
+3. Reapprove a changed definition before relying on the grant again.
+   Rolling back the template does not restore suspended authority.
+
+To name the permission yourself or include it in a role proposal,
+[declare it explicitly](#server-permissions-specserveraccess). Your
+permissions for that action replace the suggestion. Tell administrators
+which IDs changed. For example, [CS2 1.3.0](https://github.com/GameplanePanel/module/blob/34bbf560d585c6b2441c63fc0f3f31bead319520/cs2/README.md#match-referee-access) names `pause-match` as `pause` and `unpause-match` as `resume`.
+A grant of `quick:pause-match` cannot supply `pause`, even when both use
+the same command. Review the declared permission, then update any custom
+roles or memberships that should retain it. Check other sources of access
+and any Blocks before confirming.
+
+Manual templates always need a declaration. This Minecraft Java example offers two
+independent permissions on a template with working RCON.
 
 ```yaml
 spec:
@@ -1781,18 +1860,29 @@ spec:
         selector: {actionId: save-world}
 ```
 
-A caller needs `server.view` on the selected server UID and an effective
-`actions.run` grant for the trusted template, action ID and reviewed
-definition. The panel resolves the template and definition from the
-installation. Review the resolved transport, parameters, command and
-effects before approving. A Block on the action or a required operation
-still applies. Even a primary panel administrator cannot run an unreviewed
-or unclassified action.
+Both paths check the caller's credentials, cluster and namespace, server
+UID, current action definition, parameters and transport. Explicit Blocks
+on the action or a required effect still apply. To verify an installation,
+the panel checks the live template or pinned revision for one controlling
+Module and valid origin and access history.
 
-**Which commands can I propose?** The
-[command classifier](../gp-module/pkg/serveraccess/commands.go) matches
-one exact `command` string. Keep the spelling, quoting and parameter names
-shown here. Each row still needs the named grant and a working transport.
+**Which commands can I delegate?** Individual review is available only for
+actions that pass the command and parameter checks for delegation. Commands
+that require full console access, raw lists and moderation without a
+verified target mapping remain console-only.
+
+A module can supply its own game verbs.
+For example, `SaveWorld` and `weather {{.Params.weather}}` can be separate
+permissions. Use a fixed verb and simple arguments separated by spaces.
+An argument can be a literal or a declared `{{.Params.name}}` placeholder,
+optionally in double quotes. The [classifier](../gp-module/pkg/serveraccess/module_commands.go)
+rejects command chaining, arbitrary template expressions and known command
+dispatchers. A closed Terraria time enum and specific Don't Starve Together
+expressions have dedicated checks. Verify the behavior of the game's
+plugins and aliases yourself before delegating a new command.
+
+Some commands have exact mappings. Keep the spelling, quoting and
+parameter names shown here.
 
 | Command template | Additional checks |
 | --- | --- |
@@ -1803,29 +1893,41 @@ shown here. Each row still needs the named grant and a working transport.
 | `/ban {{.Params.player}} {{.Params.reason}}` | `players.ban` and `players.bans`, plus `players.roster` for a connected player |
 | `/unban {{.Params.player}}` | `players.unban` and `players.bans` |
 | `stats` | Only `game: vintage-story`, action ID `server-stats`, Source RCON, no parameters and `players.count`. |
+| `exec {{.Params.cfg}}`, `op {{.Params.player}}`, `/mute {{.Params.player}}` | Require `console.send` on the server's console and `logs.live`. |
 
-Kick and Ban check a fresh roster before dispatch. Prefer the
+Delegated Kick and Ban check a fresh roster before dispatch. Prefer the
 [standard player controls](../specs/039-per-server-access/contracts/permission-catalog.md#operations)
 for moderation and the power controls for stops and restarts. The validator
-rejects attempts to publish bare `kick`, `ban`, `pardon` or `shutdown` as
+rejects attempts to delegate bare `kick`, `ban`, `pardon` or `shutdown` as
 ordinary buttons. Renaming an action or putting the command in a metric
 does not authorize its effects.
 
-The template schema also accepts a `commands` sequence. The panel cannot
-dispatch a sequence as a named action, even if one step is recognized.
-For example, Minecraft Java's weather command, plain `save-all` and the
-announce/save/stop sequence are unavailable. Lifecycle and backup hooks
-have separate rules. An unfamiliar command may pass structural validation
-and still be unavailable at runtime.
+The panel checks every step before dispatch. A delegated sequence cannot
+mix different protected effects or perform moderation. Minecraft Java's
+installed announce/save/stop sequence requires `power.stop`. The supported
+restart controls in Rust, Palworld and V Rising require `power.restart`.
+A round restart in CS2 changes the match only. Use the dedicated power
+controls when delegating server lifecycle changes.
+
+Keep raw player and ban lists out of delegated actions. To delegate
+moderation, provide a supported player lookup and an exact target mapping.
+Review changed permissions again before delegating them, even if only
+the panel's interpretation of the effect has changed.
 
 **Transport and replies.** Set `transport` to `rcon` or `stdin`. If omitted,
 the panel uses RCON when `rcon.protocol` is set to a value other than
 `none`, otherwise stdin. Stdin requires a PTY console and uses pod attach.
-A successful stdin write acknowledges delivery only. RCON normally returns
-an acknowledgement too. The panel can return `Saved the game` for a
-recognized flush acknowledgement or `Players online: N / M` for the
-authorized Vintage Story query. The rest of the game's reply stays private.
-Reading console output requires separate access.
+The API rechecks access to the same server UID and command before returning
+output.
+
+- A console shortcut can return raw RCON output, including player IDs and
+  ban details. A PTY shortcut shows up to 64 KiB from the start of the
+  live output and can include unrelated lines. Capture ends about one
+  second after the commands drain. With no reply, the panel confirms only
+  that it sent the command. Check the live **Console** for delayed output.
+- A delegated action normally returns an acknowledgement. The panel can
+  return `Saved the game` for a recognized Minecraft Java flush reply or
+  `Players online: N / M` for the authorized Vintage Story query.
 
 **Parameters and presentation.** Use Go `text/template` expressions such
 as `{{.Params.message}}`. The API validates declared values before dispatch.
@@ -1843,6 +1945,17 @@ make a selected action unavailable for review and execution. A parameter's
 `currentFrom` can name a live status metric. The dashboard uses an available
 reading until the user edits the value. Without a usable reading it falls
 back to the default. The user needs access to that metric separately.
+
+##### Quick action exceptions
+
+Without an interactive console, console grants alone cannot enable a
+shortcut. Primary panel admins can still run classified actions from a
+verified installation, such as Farming Simulator 25's `save-world`.
+
+For delegation, only the matching verified Team Fortress 2 `broadcast`
+definition has a bundled review. It still needs a grant. The
+[panel checks](../api/internal/access/shipped_commands_test.go) cover
+every action in the [module revision reviewed for the cutover](https://github.com/GameplanePanel/module/tree/34bbf560d585c6b2441c63fc0f3f31bead319520).
 
 #### Status
 
@@ -1886,6 +1999,26 @@ the number in `There are (?P<value>\d+) of a max`. Keep the shipped
 Palworld frame-rate rule when granting FPS alone. Other extractions from
 that adapter's `metrics` response can include player counts. A Block on
 either required action hides the readout.
+
+Add `performance` to a metric that measures how well the game runs, so it is
+also exported to Prometheus and can raise alerts:
+
+```yaml
+- id: server-fps
+  displayName: Server frame rate
+  command: metrics
+  regex: '"serverfps"\s*:\s*(?P<value>[0-9]+)\s*[,}]'
+  unit: FPS
+  performance:
+    signal: frame_rate          # tick_rate | tick_duration | frame_rate
+    unit: per_second            # rates: per_second; tick_duration: seconds | milliseconds
+    degradedThreshold: "30"     # optional decimal string, in the unit above
+```
+
+A rate below `degradedThreshold`, or a duration above it, counts as degraded.
+Without it there is no degraded alert. The value must be a plain number. See
+[Declaring numeric game measurements](monitoring.md#declaring-numeric-game-measurements)
+for polling, limits and metric names.
 
 #### Mods
 
@@ -2060,8 +2193,6 @@ registry:
     - provider: factorio            # official Factorio mod portal
     - provider: steam               # Steam Workshop; needs an admin API key
       steamAppID: 4000              # required: the app to browse (4000 = Garry's Mod)
-      modpacks:                     # optional: browse Workshop Collections
-        refEnv: WORKSHOP_COLLECTION
     - provider: nexus               # Nexus Mods; needs an admin API key, browse-only
       community: skyrimspecialedition # required: the Nexus game domain slug
     - provider: spigot              # SpigotMC plugins via the Spiget API (keyless)
@@ -2070,6 +2201,9 @@ registry:
         owner: someorg             # required: the repository owner
         repo: somemod              # required: the repository name
     - provider: umod                # uMod / Oxide plugins (keyless)
+    - provider: ftb                 # FTB modpacks only (keyless)
+      modpacksOnly: true
+      modpacks: { refEnv: FTB_MODPACK_ID }
 ```
 
 - Up to 8 providers; the first is the dashboard's default and a switch
@@ -2095,13 +2229,12 @@ registry:
   credentials. Browsing still works (titles, thumbnails, subscriber
   counts via the Steam Web API), but `Versions` never returns an
   installable file, so the Mods tab shows "No compatible files." for it.
-  The one place this becomes genuinely one-click: declare `modpacks` with
-  `refEnv` pointing at the game image's Workshop-collection-id variable
-  (`WORKSHOP_COLLECTION` on most `steamcmd`-based images,
-  `HOST_WORKSHOP_COLLECTION` on some, e.g. joedwards32/cs2's
-  `CS2_HOST_WORKSHOP_COLLECTION`) — the Modpacks tab then browses
-  Collections instead of individual items, and installing one just pins
-  its id into that env var exactly like any other env-mode modpack.
+  Declaring `modpacks` with a `refEnv` makes the Modpacks tab list Workshop
+  Collections, but a collection can't be installed from there today: the
+  install needs a pack version, and Steam returns none. To let users load a
+  collection, expose the game image's collection variable as a
+  `configSchema` field where they enter the id, as the cs2 module does with
+  `CS2_HOST_WORKSHOP_COLLECTION`.
 - **`nexus` is browse-only too, and deliberately stays that way**: Nexus's
   real download links are minted per-caller (this API pod) and are
   premium-account-gated, but the *agent* pod in the game namespace is
@@ -2179,6 +2312,8 @@ logged or included in error messages.
 
 ##### Modpacks (`providers[].modpacks`)
 
+For users: [Modpacks](modpacks.md).
+
 Declaring `modpacks` on a provider adds a Modpacks tab. Two install
 modes, chosen by `refEnv`:
 
@@ -2207,8 +2342,8 @@ Env-mode providers can also declare these `modpacks` fields (all optional):
 
 | Field | Meaning |
 |---|---|
-| `versionEnv` | Env the operator sets to the pinned pack version id (`MODRINTH_VERSION`, `CF_FILE_ID`, `FTB_MODPACK_VERSION_ID`). Without it the registry is not offered for pinned install. Max 64 characters, env-name pattern. |
-| `apiKeyEnv` | Env that receives the admin-shared CurseForge API key (for example `CF_API_KEY`) through a `secretKeyRef` to a server-owned Secret, only while the admin has "Share the CurseForge key with game servers" on. Valid only when `provider: curseforge`. This replaces the earlier draft name `apiKeyFileEnv` (file mount): the `java8` images' mc-image-helper cannot read a key file. Delivery is pending open decision OD-9 (`specs/done_035-curseforge-modpacks/OPEN-DECISIONS.md`), so the field is declared and its env name is reserved, but nothing sets it yet. |
+| `versionEnv` | Env the operator sets to the pinned pack version id (`MODRINTH_VERSION`, `CF_FILE_ID`, `FTB_MODPACK_VERSION_ID`). Without it the chosen version is recorded but never reaches the game image. Max 64 characters, env-name pattern. |
+| `apiKeyEnv` | Env that receives the admin-shared CurseForge API key (for example `CF_API_KEY`) through a `secretKeyRef` to a server-owned Secret, only while the admin has "Share the CurseForge key with game servers" on. Valid only when `provider: curseforge`. |
 | `needsKeyImageTags` | Image tags (the part after `:` and before `@`) with no built-in CurseForge key, for example `[java8-multiarch, java8]`. Servers on these images get the provider only while key sharing is on (max 8). |
 | `missingFilesPath` | File relative to the data mount where the image lists files that need a manual download (`MODS_NEED_DOWNLOAD.txt`). The Modpacks tab shows its rows and tells the operator to upload the files to `downloads/`. No absolute path, no `..`. |
 | `adoptVersionFile` | `{ path, field }`: JSON file and top-level field where the image records the installed pack version (`.modrinth-modpack-manifest.json`, `versionId`). Lets Gameplane adopt servers that already run an unpinned pack and pin them to that version. |
@@ -2221,7 +2356,7 @@ declaring `modpacks` without `refEnv` still installs individual dependencies
 through the ordinary mod workflow. The FTB example below uses the itzg
 image and `installMarkers: [.ftb-installed]`.
 
-The operator strips every env name declared in any provider's `modpacks` block (`refEnv`, `versionEnv`, `apiKeyEnv`, `env[].name`) from the merged env and renders only the active pack's set, so a module never needs to guard against two packs. The active pack lives in `GameServer.spec.modpack`, not `spec.env`.
+Once a server has a pack in `spec.modpack`, the operator drops every env name declared in any provider's `modpacks` block (`refEnv`, `versionEnv`, `apiKeyEnv`, `env[].name`) from its `spec.env` and renders only the active pack's set, so a module never needs to guard against two packs. The active pack lives in `GameServer.spec.modpack`, not `spec.env`.
 
 Reserve `idList.env`, `refEnv`, `versionEnv`, `apiKeyEnv` and pack
 `env[].name` for the corresponding content controls. This also applies to
@@ -2288,8 +2423,8 @@ probes of its source.
 
 `spec.storage.mountPath` is where the PVC is mounted inside the game
 container. Pick the path the game writes its world/config files to —
-backups copy the primary claim mounted here. Separate PVCs mounted beneath
-that directory are not included.
+backups copy the primary claim mounted here. By default, separate PVCs mounted
+beneath that directory are not included.
 
 Extra persistent volumes can declare their recovery role:
 
@@ -2304,9 +2439,11 @@ spec:
 ```
 
 `backupRole: data` identifies recovery data; `rebuildable` declares that the
-contents can be downloaded or reconstructed. Neither includes the extra claim
-in today's single-volume backup. Omission remains valid and appears as
-unclassified/not covered. Do not mark an installation volume rebuildable if it
+contents can be downloaded or reconstructed. The default `primary-only` backup
+and CSI snapshots cover neither. A Restic backup with `volumePolicy: all-data`
+includes `data` volumes, reports `rebuildable` ones as excluded, and is refused
+while an extra volume has no `backupRole`. Omission remains valid otherwise and
+appears as unclassified/not covered. Do not mark an installation volume rebuildable if it
 also contains unique configuration or mods that cannot be reconstructed.
 The GameServer's existing `spec.storage.extra` override can supply the same field.
 

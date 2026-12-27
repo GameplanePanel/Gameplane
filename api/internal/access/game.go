@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -16,7 +17,9 @@ func (s Server) consoleMode() string {
 
 // SameCommand compares the implementation about to run with the authorized snapshot.
 func (s Server) SameCommand(tmpl *unstructured.Unstructured, id string) bool {
-	if tmpl == nil {
+	if tmpl == nil || tmpl.GetDeletionTimestamp() != nil ||
+		s.templateUID != "" && string(tmpl.GetUID()) != s.templateUID ||
+		s.moduleUID != "" && kube.InstalledModuleUID(tmpl) != s.moduleUID {
 		return false
 	}
 	spec, ok, err := unstructured.NestedMap(tmpl.Object, "spec")
@@ -29,9 +32,15 @@ func (s Server) SameCommand(tmpl *unstructured.Unstructured, id string) bool {
 }
 
 // NamedCommand identifies the canonical effects of an exact supported command.
-// The command must separately match a current selected and approved definition.
+// Execution requires separate authorization for the current definition.
 func (s Server) NamedCommand(id string) (effect string, supported bool) {
-	actions, _, _ := unstructured.NestedSlice(s.templateSpec, "capabilities", "actions")
+	command := sa.ClassifyNamedCommand(s.templateSpec, s.commandEntry(id))
+	return command.Effect, command.Supported
+}
+
+func (s Server) commandEntry(id string) map[string]any {
+	caps, _ := s.templateSpec["capabilities"].(map[string]any)
+	actions, _ := caps["actions"].([]any)
 	var matched map[string]any
 	for _, raw := range actions {
 		a, _ := raw.(map[string]any)
@@ -39,12 +48,19 @@ func (s Server) NamedCommand(id string) (effect string, supported bool) {
 			continue
 		}
 		if matched != nil {
-			return "", false
+			return nil
 		}
 		matched = a
 	}
-	command := sa.ClassifyNamedCommand(s.templateSpec, matched)
-	return command.Effect, command.Supported
+	return matched
+}
+
+func (s Server) consoleRequest() Request {
+	op := Projection("console.send")
+	if s.consoleMode() == "pty" {
+		op = sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"}
+	}
+	return Request{Action: "console.send", Operation: op}
 }
 
 func (s Server) gameGate(r Request) ([]Request, bool) {
@@ -104,9 +120,12 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 		if !ok || r.Selector.Definition == "" {
 			return nil, false
 		}
+		if effect == "console.send" {
+			return []Request{s.consoleRequest()}, true
+		}
 		if effect != "" {
 			op := r.Operation
-			if effect == "power.restart" || effect == "players.count" {
+			if !isModeration(effect) {
 				op = Projection(effect)
 			}
 			return []Request{{Action: effect, Operation: op}}, true
@@ -116,9 +135,44 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 	return nil, false
 }
 
+func (s Snapshot) commandAuthorized(server *Server, sel sa.Selector) bool {
+	return s.currentCommand(server, sel) && (s.reviewedCommand(sel) || s.PrimaryAdmin && server.installedCommands())
+}
+
+func (s Snapshot) currentCommand(server *Server, sel sa.Selector) bool {
+	if server != nil {
+		got, want := server.Target, s.Target
+		if got.Cluster != want.Cluster || got.RegistrationUID != want.RegistrationUID ||
+			got.Namespace != want.Namespace || got.NamespaceUID != want.NamespaceUID ||
+			got.Name != want.Name || got.UID != want.UID || got.Template != want.Template {
+			return false
+		}
+		current := server.Request("actions.run", sa.Selector{ActionID: sel.ActionID}, Projection("actions.run"))
+		if sel.Definition == "" || current.Selector != sel {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) installedCommands() bool {
+	return s != nil && s.moduleUID != "" && s.templateUID != "" &&
+		s.Candidate.Identity != "" && s.Candidate.Identity == s.Target.Template
+}
+
+func (s Snapshot) individualQuickAction(sel sa.Selector) bool {
+	_, found := s.approved[sa.QuickActionID(sel.ActionID)]
+	return found && !sa.ReviewedCommand(sel)
+}
+
 func (s Snapshot) reviewedCommand(sel sa.Selector) bool {
 	if sa.ReviewedCommand(sel) {
 		return true
+	}
+	if s.individualQuickAction(sel) {
+		// An optional quick action must not install a Players-tab fallback
+		// for everyone with the corresponding moderation permission.
+		return len(s.sources(Request{Action: "actions.run", Selector: sel, Operation: Projection("actions.run")})) != 0
 	}
 	for _, p := range s.approved {
 		if p.grant.Action != "actions.run" {
@@ -192,6 +246,24 @@ func metricBindings(spec map[string]any) map[string]metricBinding {
 	return out
 }
 
+// Compute dispatch definitions once for this review's immutable server.
+// Keep the original gates and all live dispatch checks independent.
+func (g Gates) forPublicationReview() Gates {
+	if g.server == nil {
+		return g
+	}
+	s := *g.server
+	ids := s.CommandIDs()
+	commands := make(map[sa.Selector]sa.Selector, len(ids))
+	for _, id := range ids {
+		sel := sa.Selector{ActionID: id}
+		commands[sel] = s.Request("actions.run", sel, Projection("actions.run")).Selector
+	}
+	s.reviewCommands = commands
+	g.server = &s
+	return g
+}
+
 // CommandIDs lists the module's candidate action IDs for permission checks.
 func (s Server) CommandIDs() []string {
 	return s.capabilityIDs("capabilities", "actions")
@@ -199,7 +271,8 @@ func (s Server) CommandIDs() []string {
 
 func (s Server) capabilityIDs(path ...string) []string {
 	var ids []string
-	rows, _, _ := unstructured.NestedSlice(s.templateSpec, path...)
+	raw, _, _ := unstructured.NestedFieldNoCopy(s.templateSpec, path...)
+	rows, _ := raw.([]any)
 	for _, m := range rows {
 		row, _ := m.(map[string]any)
 		id, _ := row["id"].(string)
