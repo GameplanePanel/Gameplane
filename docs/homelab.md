@@ -47,7 +47,25 @@ certificate; see [Traefik](networking.md#traefik). The chart's nginx annotations
 for upload size, long-lived connections and rate limits then do nothing, and
 that setup is not tested.
 
-## 2. Install Gameplane
+## 2. Install CloudNativePG
+
+The panel keeps its accounts, settings and audit log in a PostgreSQL database.
+The Gameplane chart creates that database, and
+[CloudNativePG](https://cloudnative-pg.io) runs it. Install it once:
+
+```sh
+helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version 0.30.0 \
+  --namespace cnpg-system --create-namespace --wait
+```
+
+This installs CloudNativePG 1.31.0, the version the project tests with.
+
+If you prefer a single file and nothing else to run, skip this step and add
+`api.db.driver: sqlite` to the values below. The choice is for good for now: a
+panel cannot yet move from SQLite to PostgreSQL. See
+[Database](install.md#database).
+
+## 3. Install Gameplane
 
 The dashboard must be served over HTTPS, because the session cookie is marked
 `Secure` and a browser will not send it over plain HTTP. The quickest
@@ -73,7 +91,16 @@ and for recovery.
 # values.yaml
 ingress:
   host: gameplane.home.example
+api:
+  db:
+    bundled:
+      instances: 1 # one copy of the panel database
 ```
+
+The chart's default is three copies of the panel database, so that it survives
+the loss of a machine. With one machine that buys nothing, so this guide uses
+one copy. One copy means that **the backups are all you have** when the disk
+fails, see [step 5](#5-set-up-a-backup).
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -101,7 +128,7 @@ from the install's own authority:
 kubectl -n gameplane-system port-forward svc/gameplane-web 8443:443
 ```
 
-## 3. Create a server
+## 4. Create a server
 
 1. Open **Modules** and install a game. The default source pulls the official
    modules, so the machine needs internet access.
@@ -130,7 +157,7 @@ Two defaults that surprise people:
   game that fetches files from a server on your own network needs
   `networkPolicies.gameEgress` adjusted. See [networking](networking.md).
 
-## 4. Set up a backup
+## 5. Set up a backup
 
 A world that exists on one disk will be lost one day. Gameplane backs up to a
 [restic](https://restic.net) repository, which should be on **another** disk
@@ -150,10 +177,17 @@ or machine: a NAS over SFTP, an S3-compatible bucket, or a restic REST server.
    Nobody can read the repository without it.
 4. Restore the backup once into a test server, so you know it works.
 
+Those backups hold your games. The panel database is backed up separately, every
+day, to a second volume on the same machine. That helps against a mistake, not
+against a dead disk. To also send it to S3-compatible storage, set
+`api.db.bundled.backup.s3.existingSecret` as described in
+[panel recovery](panel-recovery.md). Without it, copy a backup off the machine
+now and then.
+
 Also copy `values.yaml` off the machine. What else to keep, and how to rebuild
 after a disk failure, is in the [disaster recovery runbook](disaster-recovery.md).
 
-## 5. Keep it running
+## 6. Keep it running
 
 - **Upgrade** one release at a time, with your values file:
 
@@ -165,6 +199,8 @@ after a disk failure, is in the [disaster recovery runbook](disaster-recovery.md
   The panel is unavailable for a moment during an upgrade, and running game
   servers restart once because each release brings a new agent. Upgrade when
   nobody is playing.
+- **CloudNativePG** is yours to keep up to date. Upgrade it with the command from
+  step 2 and the version named in the Gameplane release you run.
 - **Usage statistics**: the dashboard asks an administrator before anything is
   sent. `api.telemetry.enabled: false` in `values.yaml` turns it off for good.
   See [telemetry](install.md#telemetry).
@@ -176,7 +212,8 @@ after a disk failure, is in the [disaster recovery runbook](disaster-recovery.md
 
 Single sign-on ([`oidc.md`](oidc.md)), several clusters
 ([`multicluster-ui.md`](multicluster-ui.md)), monitoring
-([`monitoring.md`](monitoring.md)), PostgreSQL and more than one API replica
-([`install.md`](install.md#api-rollout-and-postgresql-availability)), and a
+([`monitoring.md`](monitoring.md)), three copies of the panel database, a
+PostgreSQL server of your own and more than one API replica
+([`install.md`](install.md#database)), and a
 panel that runs on Docker Compose without Kubernetes on the same host
 ([`standalone-panel.md`](standalone-panel.md)).

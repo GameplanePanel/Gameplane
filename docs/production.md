@@ -404,7 +404,7 @@ For the SQLite and external PostgreSQL setups in this guide, arrange your
 own database backups. Complete these steps before the first real server.
 
 1. Add a backup destination on other hardware in the dashboard, and give every
-   server a schedule. [Homelab step 4](homelab.md#4-set-up-a-backup) lists the
+   server a schedule. [Homelab step 5](homelab.md#5-set-up-a-backup) lists the
    credentials for each type of storage.
 2. Schedule a [panel database backup](disaster-recovery.md#back-up-the-panel-database).
    For SQLite this stops the API for a moment.
