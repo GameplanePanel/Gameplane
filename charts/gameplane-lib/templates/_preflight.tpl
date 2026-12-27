@@ -17,7 +17,7 @@ gameplane-lib.install returns, as JSON, what the main install published in its
 install record (ConfigMap gameplane-install): version, gamesNamespaces,
 protectedNamespaces (comma-separated, never empty on a live cluster),
 networkPolicies, apiEnabled, operatorEnabled, standalone, captureEnabled,
-imageRegistry, imageTag, podSecurityVersion, clusterID, databaseInstances ("0" without a
+imageRegistry, imageTag, imagePullSecrets (comma-separated names), podSecurityVersion, clusterID, databaseInstances ("0" without a
 bundled database), databaseBackup, controlPlaneNamespace, the comma-separated
 apiServerCIDRs, kubeletCIDRs and privateCIDRs, ciliumPolicies, and "found".
 Booleans are real booleans. On a live cluster the record is read from the
@@ -42,6 +42,7 @@ release namespace; offline the main.* values stand in for it.
     "captureEnabled" (eq (get $data "captureEnabled" | default "") "true")
     "imageRegistry" (get $data "imageRegistry" | default "")
     "imageTag" (get $data "imageTag" | default "")
+    "imagePullSecrets" (get $data "imagePullSecrets" | default "")
     "podSecurityVersion" (get $data "podSecurityVersion" | default "")
     "clusterID" (get $data "clusterID" | default "")
     "databaseInstances" (get $data "databaseInstances" | default "0")
@@ -59,6 +60,7 @@ release namespace; offline the main.* values stand in for it.
     "captureEnabled" (eq (get $main "captureEnabled" | toString) "true")
     "imageRegistry" (get $image "registry" | default "")
     "imageTag" (get $image "tag" | default "")
+    "imagePullSecrets" ""
     "podSecurityVersion" (get $main "podSecurityVersion" | default "" | toString)
     "clusterID" (.Values.clusterID | default "" | toString)
     "databaseInstances" (get $main "databaseInstances" | default 0 | int | toString)

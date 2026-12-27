@@ -77,6 +77,30 @@ func TestSFTPAddon_EndpointFollowsRecord(t *testing.T) {
 	}
 }
 
+// A node port that Kubernetes picked is what users connect to, not the port inside the cluster.
+func TestSFTPAddon_EndpointNodePort(t *testing.T) {
+	k, cs := hostKeyTestClient()
+	sftp := &fakeSFTPAddon{installed: true, rec: addon.SFTPRecord{PublicAddress: "files.example.com", Port: 2222, Local: true, NodePortService: "gameplane-sftp"}}
+	source := LocalSFTPEndpointSource(SFTPClusterMount{Kube: k, Namespace: "gameplane-system", Record: sftp.record}, scope.DefaultCluster)
+	if ep, ok := source(t.Context(), scope.DefaultCluster); ok {
+		t.Fatalf("endpoint without its node port = %+v", ep)
+	}
+	if _, err := cs.CoreV1().Services("gameplane-system").Create(t.Context(), &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "gameplane-sftp", Namespace: "gameplane-system"},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "ssh", Port: 2222, NodePort: 31022}}},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ep, ok := source(t.Context(), scope.DefaultCluster); !ok || ep.Port != 31022 {
+		t.Fatalf("endpoint = %+v, %v; want port 31022", ep, ok)
+	}
+	// A port in the address wins: a router can forward another one.
+	sftp.rec.PublicAddress = "files.example.com:22"
+	if ep, ok := source(t.Context(), scope.DefaultCluster); !ok || ep.Port != 22 {
+		t.Fatalf("endpoint = %+v, %v; want port 22", ep, ok)
+	}
+}
+
 func TestSFTPAddon_TokenFollowsRecord(t *testing.T) {
 	k, cs := hostKeyTestClient(sftpTokenSecret("own-token", "first"))
 	sftp := &fakeSFTPAddon{}

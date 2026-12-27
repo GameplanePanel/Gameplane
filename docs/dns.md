@@ -74,6 +74,7 @@ The chart refuses to render when a requirement is not met:
 | The main chart is installed in the same namespace, with `operator.enabled` true | The operator builds the records the hub publishes. |
 | At least one `managers.<name>.enabled` is true | The hub has nothing to call otherwise. |
 | The render can read the cluster, or `offlineCertificates` is true | The chart generates the mTLS CA and certificates at install time. A render without a cluster (`helm template`, Argo CD) makes new ones every time, which restarts every DNS pod. |
+| A render without a cluster names `main.controlPlaneNamespace` | The DNS credentials and records are kept under that name. It is the key `controlPlaneNamespace` of the ConfigMap `gameplane-install`: `<release namespace>-credentials` unless the main chart sets another. |
 
 | Value | Default | Meaning |
 |---|---|---|
