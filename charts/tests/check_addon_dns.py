@@ -150,6 +150,7 @@ def check_refusals(chart):
     render(chart, {**dns("cloudflare"), "clusterID": "Not_A_Label"}, failure="clusterID")
     # New certificates on every render would restart every DNS pod.
     render(chart, {**dns("cloudflare"), "offlineCertificates": False}, failure="set offlineCertificates=true")
+    render(chart, dns("cloudflare"), controlPlaneNamespace="", failure="main.controlPlaneNamespace is required for a render without a cluster")
     render(chart, dns("cloudflare"), operatorEnabled=False, failure="needs the Gameplane operator")
     render(chart, dns("cloudflare"), release="dns", failure=f'must be installed under the release name "{NAME}", not "dns"')
     render(chart, dns("cloudflare"), gamesNamespaces=f"gameplane-games,{CONTROL}-dns", failure="is already used by Gameplane for something else")

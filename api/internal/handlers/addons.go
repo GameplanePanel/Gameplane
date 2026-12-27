@@ -48,7 +48,7 @@ var releaseVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-
 // addonInstallCommand is the one command that installs an add-on next to
 // this panel: the release name is the chart name, in the panel's namespace.
 func addonInstallCommand(n addon.Name, version, namespace string) string {
-	return addonHelmCommand("install", n, version, namespace)
+	return addonHelmCommand("install", n, version, namespace) + addonRequiredSettings(n)
 }
 
 // addonUpgradeCommand brings an installed add-on to the panel's version and
@@ -70,6 +70,22 @@ func addonHelmCommand(verb string, n addon.Name, version, namespace string) stri
 		command += " -n " + namespace
 	}
 	return command
+}
+
+// addonRequiredSettings are the settings a chart does not install without. The
+// values to fill in stand in angle brackets without quotes: a shell refuses a
+// command that still has them, so none is installed with a placeholder.
+func addonRequiredSettings(n addon.Name) string {
+	switch n {
+	case addon.DNS:
+		return " --set managers.<provider>.enabled=true"
+	case addon.AuditSyslogBridge:
+		return " --set syslog.addr=<collector-host:port>"
+	case addon.Monitoring:
+		return ` --set-string 'serviceMonitors.scrapeNamespaceSelector.matchLabels.kubernetes\.io/metadata\.name'=<prometheus-namespace>`
+	case addon.SFTP, addon.MCPServer, addon.TelemetryReceiver, addon.NodeDiagnostics:
+	}
+	return ""
 }
 
 // MountAddons exposes which add-ons are installed at GET /admin/addons.
