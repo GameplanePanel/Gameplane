@@ -73,7 +73,10 @@ export function ConsoleTab({ name, ns, revision }: { name: string; ns?: string; 
   const loadHistory = history && !outputPath
     ? (signal: AbortSignal) => client.withSignal(signal).Logs.history(name, "pod", "", ns).then((page) => page.text)
     : undefined;
-  return <ConsoleSurface key={JSON.stringify([target, wsPath, outputPath, history])} canDownload={download}
+  // Only a history snapshot can contain setup output. A live-only pod socket
+  // starts at the game container and must keep its current command draft.
+  const setup = loadHistory ? access?.canViewSetupLogs : false;
+  return <ConsoleSurface key={JSON.stringify([target, wsPath, outputPath, history, setup])} canDownload={download}
     protocol={{name, wsPath, outputPath, loadHistory, attach: mode === "pty" ? attachPty : attachRcon}} />;
 }
 

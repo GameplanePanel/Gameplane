@@ -1,5 +1,5 @@
 """CI-only render checks for the audit syslog bridge add-on chart (spec 058)."""
-from check_addon_lib import base, built, main_values, one, render as render_chart
+from check_addon_lib import VERSION, base, built, main_values, one, render as render_chart
 from check_gateway import render as render_main
 
 NAME = "gameplane-audit-syslog-bridge"
@@ -23,7 +23,7 @@ def check_objects(chart):
     ]
     # The API sends events only to this address, and only while the record is there.
     assert one(objects, "ConfigMap", "gameplane-addon-audit-syslog-bridge")["data"] == {
-        "version": "0.6.4", "schema": "1", "webhookURL": f"http://{NAME}.gameplane-system.svc:8514/"}
+        "version": VERSION, "schema": "1", "webhookURL": f"http://{NAME}.gameplane-system.svc:8514/"}
     env = {item["name"]: item for item in bridge(objects)["env"]}
     assert env["SYSLOG_ADDR"]["value"] == "logs.example:514"
     assert env["AUTH_HEADER"]["valueFrom"]["secretKeyRef"] == {"name": "audit-token", "key": "header"}

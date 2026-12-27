@@ -135,27 +135,25 @@ func requireRuleError(t *testing.T, status int, body []byte, mustContain ...stri
 //
 // Budget: one e2e-admin login (to create the user) plus one login under
 // a fresh UnixNano username — see the bucket comment in buckets.sh.
-// t.Parallel(): the test mutates only its own viewer's preference rows
-// and no shared config, so it is safe next to parallel neighbors.
+// The viewer has independent state but shares the per-IP mutation limit
+// with role tests. Honor Retry-After on both clients, including cleanup.
 func TestAPI_ThemePreferences(t *testing.T) {
 	t.Parallel()
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
+	admin.retryMutationLimit = true
 
 	// Viewer role on purpose: the contract grants preferences access to
 	// ANY authenticated user ("Permissions: None"), so the test must not
 	// need elevated roles.
 	username, password, userID := envInstance.CreateUser(t, admin, "viewer", "e2e-theme-prefs")
 	t.Cleanup(func() {
-		r, _, _ := admin.Delete("/users/" + userID)
-		if r != nil {
-			r.Body.Close()
-		}
+		checkedWorkloadRequest(t, admin, http.MethodDelete, "/users/"+userID, nil, http.StatusNoContent)
 	})
 
 	user := envInstance.APIClient(t, username, password)
+	user.retryMutationLimit = true
 	defer user.Close()
 
 	// fullPrefsBody builds the contract's §1.2 request shape with every

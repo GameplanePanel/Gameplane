@@ -76,7 +76,7 @@ func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.
 		if cluster(gvr) {
 			r.Use(catalogAccess(reg, store, nil))
 		}
-		r.Get("/", listHandler(reg, gvr))
+		r.Get("/", listHandler(reg, store, path))
 		r.Post("/", createHandler(reg, gvr, auditor, content))
 		r.Get("/{name}", getHandler(reg, gvr))
 		if path == "servers" {
@@ -187,61 +187,32 @@ func isRemoteCluster(req *http.Request) bool {
 	return c != "" && c != scope.DefaultCluster
 }
 
-func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.HandlerFunc {
+func listHandler(reg *kube.Registry, store *db.Store, route string) http.HandlerFunc {
+	gvr := kube.GVRs[route]
 	return func(w http.ResponseWriter, req *http.Request) {
+		if !cluster(gvr) {
+			rt := access.RuntimeFrom(req.Context())
+			if !accessRuntimeReady(rt) || auth.UserFromContext(req.Context()) == nil || store != nil && rt.Store != store {
+				accountDenied(w, req)
+				return
+			}
+			if collectionAuthorized(w, req, reg, rt.Store) {
+				selectedCollection(w, req, reg, route, false)
+			}
+			return
+		}
 		k, ok := resolveResourceCluster(w, req, reg, gvr.Resource)
 		if !ok {
 			return
 		}
-		var (
-			list *unstructured.UnstructuredList
-			err  error
-			read *collectionRead
-		)
-		if cluster(gvr) {
-			list, err = k.Dynamic.Resource(gvr).List(req.Context(), metav1.ListOptions{})
-			if !currentTemplateReader(w, req, k) {
-				return
-			}
-			if err == nil && list != nil {
-				for i := range list.Items {
-					list.Items[i] = *catalogTemplate(&list.Items[i])
-				}
-			}
-		} else {
-			ns, ok := resolveNS(w, req)
-			if !ok {
-				return
-			}
-			read = beginCollection(req.Context(), access.RuntimeFrom(req.Context()), k, scope.RequestedCluster(req), ns)
-			if read == nil && (gvr.Resource == "gameservers" || access.RecoveryKind(gvr.Resource) != "") {
-				http.NotFound(w, req)
-				return
-			}
-			list, err = k.Dynamic.Resource(gvr).Namespace(ns).List(req.Context(), metav1.ListOptions{})
+		list, err := k.Dynamic.Resource(gvr).List(req.Context(), metav1.ListOptions{})
+		if !currentTemplateReader(w, req, k) {
+			return
 		}
-		if err == nil && list != nil && gvr.Resource == "gameservers" {
-			projectServerRows(req.Context(), list, read)
-			read.finish(req.Context(), list)
-		}
-		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && list != nil {
-			rt, u := access.RuntimeFrom(req.Context()), auth.UserFromContext(req.Context())
-			ns, ok := resolveNS(w, req)
-			if !ok {
-				return
-			}
-			if u == nil || read == nil {
-				http.NotFound(w, req)
-				return
-			}
-			items := []unstructured.Unstructured{}
+		if err == nil && list != nil {
 			for i := range list.Items {
-				if obj, ok := projectListedRecovery(req.Context(), rt, k, u.ID, scope.RequestedCluster(req), ns, kind, &list.Items[i], "/"+kind, read); ok {
-					items = append(items, *obj)
-				}
+				list.Items[i] = *catalogTemplate(&list.Items[i])
 			}
-			list.Items = items
-			read.finish(req.Context(), list)
 		}
 		writeOrErr(w, req, list, err)
 	}
@@ -285,6 +256,9 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 				}
 				projected := projectCurrentServer(req.Context(), live)
 				conflict.include(req.Context(), live, projected)
+				if live.Snapshot.FullBaselineRead() {
+					includeSettingsRevision(w, req, live)
+				}
 				writeJSON(w, projected)
 				return
 			}
@@ -491,11 +465,17 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				http.Error(w, "server update is unavailable", http.StatusForbidden)
 				return
 			}
-			// Controller status updates can race both the caller's read and
-			// admission. Never apply the old body to a different revision.
-			if live.GetResourceVersion() != obj.GetResourceVersion() || live.GetResourceVersion() != bound.Server.Object.GetResourceVersion() {
+			// Validate the reviewed version, then bracket any heartbeat that
+			// raced the body read with the original and current authority.
+			observed := bound.Server.Object
+			if !matchesSettingsVersion(req, bound, obj.GetResourceVersion()) ||
+				live.GetResourceVersion() != observed.GetResourceVersion() && (hasSettingsPrecondition(req) ||
+					credentialTemplate(bound.Server) == nil || credentialTemplate(current.Server) == nil || !onlyAgentHeartbeatChanged(observed, live)) {
 				httperr.WriteMessage(w, req, messages.New(httperr.IDConflictRetry, nil))
 				return
+			}
+			if obj.GetResourceVersion() != live.GetResourceVersion() {
+				carryServerObservation(obj, live)
 			}
 			obj.SetUID(live.GetUID())
 			obj.SetNamespace(ns)
@@ -593,7 +573,11 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			if !writeSecurityChange(w, req, auditor, k, obj, live, changeReason, http.StatusOK) {
 				return
 			}
-			updated, err = k.Dynamic.Resource(gvr).Namespace(ns).Update(req.Context(), obj, metav1.UpdateOptions{})
+			if gvr.Resource == "gameservers" {
+				updated, err = updateServerSettings(req, k, bound, obj, live)
+			} else {
+				updated, err = k.Dynamic.Resource(gvr).Namespace(ns).Update(req.Context(), obj, metav1.UpdateOptions{})
+			}
 			if err != nil && changeReason != "" {
 				writeSecuritySaveFailed(req, auditor, name, err)
 			}
@@ -609,6 +593,9 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				}
 				pruneTunnelProviderOnSpecChange(req.Context(), k, ns, name, live, updated)
 				updated = projectCurrentServer(req.Context(), current)
+				if current.Snapshot.FullBaselineRead() {
+					includeSettingsRevision(w, req, current)
+				}
 			}
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && updated != nil {

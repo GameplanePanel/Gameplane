@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -22,8 +23,20 @@ func currentWorkloadActor(ctx context.Context, rt *access.Runtime, k *kube.Clien
 
 type workloadReadCheck struct {
 	verify     func(scope.WorkloadIdentity, db.Reader) error
-	placement  bool
 	rootPolicy bool
+}
+
+func beginWorkloadRead(ctx context.Context, store *db.Store) (*sql.Tx, error) {
+	opts := &sql.TxOptions{ReadOnly: true}
+	if store.Driver == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	return store.DB.BeginTx(ctx, opts)
+}
+
+func workloadIdentities(id scope.WorkloadIdentity) map[scope.WorkloadIdentity]bool {
+	whole := scope.WorkloadIdentity{Cluster: id.Cluster, Namespace: "*", RegistrationUID: id.RegistrationUID}
+	return map[scope.WorkloadIdentity]bool{whole: true, id: true}
 }
 
 // Check other authorization rows in the same read-only snapshot.
@@ -44,28 +57,14 @@ func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client
 	if err != nil || !target.Verified() {
 		return nil, errScopeChanged
 	}
-	opts := &sql.TxOptions{ReadOnly: true}
-	if rt.Store.Driver == "postgres" {
-		opts.Isolation = sql.LevelRepeatableRead
-	}
-	tx, err := rt.Store.DB.BeginTx(ctx, opts)
+	tx, err := beginWorkloadRead(ctx, rt.Store)
 	if err != nil {
 		return nil, fmt.Errorf("begin workload authorization: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	whole := scope.WorkloadIdentity{Cluster: cl, Namespace: "*", RegistrationUID: target.RegistrationUID}
-	verified := map[scope.WorkloadIdentity]bool{whole: true, target: true}
-	actor, err := currentScopeActor(ctx, tx, caller.ID, verified)
+	actor, err := currentScopeActor(ctx, tx, caller.ID, workloadIdentities(target))
 	if err != nil {
 		return nil, fmt.Errorf("read workload authorization: %w", err)
-	}
-	// A read-only placement query may list the templates the actor could
-	// deploy. Never put that write authority on the token's returned user.
-	if check.placement {
-		eligible := func(key string) bool { return caller.Can(key, true, cl, ns) && actor.can(target, key) }
-		if !eligible("servers:create") && !eligible("servers:write") {
-			return nil, errScopeDenied
-		}
 	}
 	if check.verify != nil {
 		if err := check.verify(target, tx); err != nil {
@@ -82,11 +81,30 @@ func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client
 	if err != nil || live != target || !ok || current != k {
 		return nil, errScopeChanged
 	}
+	return actor.projectWorkload(ctx, target, check.rootPolicy), nil
+}
+
+// A shared SQL snapshot may cover many workloads. Only the grants verified
+// for this exact registration and namespace can enter its permission map.
+func (actor scopeActor) projectWorkload(ctx context.Context, target scope.WorkloadIdentity, rootPolicy bool) *auth.User {
+	caller := auth.UserFromContext(ctx)
+	if caller == nil || actor.user == nil || caller.ID != actor.user.ID || !actor.verified[target] {
+		return nil
+	}
 	_, mcp := auth.MCPTokenFromContext(ctx)
 	if !mcp && caller.IsPrimaryAdmin() && actor.user.IsPrimaryAdmin() {
-		return caller, nil
+		return caller
 	}
-	auth.AddWorkloadPerms(actor.user.Perms, actor.grants, verified, rbac.WorkloadPermissionAllowed)
+	cl, ns := target.Cluster, target.Namespace
+	live := *actor.user
+	live.Perms = maps.Clone(actor.user.Perms)
+	if primary := live.Perms[cl]; primary != nil {
+		live.Perms[cl] = maps.Clone(primary)
+		for name, keys := range primary {
+			live.Perms[cl][name] = maps.Clone(keys)
+		}
+	}
+	auth.AddWorkloadPerms(live.Perms, actor.grants, workloadIdentities(target), rbac.WorkloadPermissionAllowed)
 	user := *caller
 	user.Role = actor.user.Role
 	if user.Role == "admin" {
@@ -97,10 +115,10 @@ func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client
 	user.Perms = map[string]map[string]map[string]struct{}{cl: {}}
 	// Only the local root switch also accepts the original panel config
 	// permissions. Never export those keys to a remote workload or token.
-	if check.rootPolicy && !mcp && cl == scope.DefaultCluster && ns == "*" {
+	if rootPolicy && !mcp && cl == scope.DefaultCluster && ns == "*" {
 		user.Perms[cl]["*"] = map[string]struct{}{}
 		for _, key := range []string{"config:read", "config:manage"} {
-			if caller.Can(key, false, "", "") && actor.user.Can(key, false, "", "") {
+			if caller.Can(key, false, "", "") && live.Can(key, false, "", "") {
 				user.Perms[cl]["*"][key] = struct{}{}
 			}
 		}
@@ -119,11 +137,11 @@ func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client
 			if !rbac.WorkloadPermissionAllowed(key, false) || mcp && !mcpWorkloadView(key) {
 				continue
 			}
-			if !holds(caller, key, ns) || !holds(actor.user, key, ns) {
+			if !holds(caller, key, ns) || !holds(&live, key, ns) {
 				continue
 			}
 			targetNS := ns
-			if holds(caller, key, "*") && holds(actor.user, key, "*") {
+			if holds(caller, key, "*") && holds(&live, key, "*") {
 				targetNS = "*"
 			} else if !rbac.WorkloadPermissionAllowed(key, true) {
 				continue
@@ -134,7 +152,7 @@ func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client
 			user.Perms[cl][targetNS][key] = struct{}{}
 		}
 	}
-	return &user, nil
+	return &user
 }
 
 // MCPTokenGuard checks the exact method and path. Retain only concrete

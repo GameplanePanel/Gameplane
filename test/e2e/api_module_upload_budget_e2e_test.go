@@ -154,6 +154,53 @@ func TestAPIClient_MutationRetry(t *testing.T) {
 			})
 		})
 	}
+	t.Run("invalid preferences", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			calls := 0
+			send := mutationRetryTransport(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.Body == nil {
+					t.Fatalf("attempt %d: missing preferences body", calls)
+				}
+				data, err := io.ReadAll(req.Body)
+				if closeErr := req.Body.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if req.Method != http.MethodPut || req.URL.RequestURI() != "/users/me/preferences" {
+					t.Fatalf("attempt %d: got %s %s", calls, req.Method, req.URL.RequestURI())
+				}
+				if req.Header.Get("X-Gameplane-CSRF") != "fixture-csrf" || string(data) != `{"presetId":"pink","themeType":"preset"}` {
+					t.Fatalf("attempt %d: missing CSRF or incorrect preferences body %q", calls, data)
+				}
+				if calls == 1 {
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Header:     http.Header{"Retry-After": {"30"}},
+						Body:       http.NoBody,
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusBadRequest,
+					Body:       io.NopCloser(strings.NewReader("missing appearanceMode")),
+				}, nil
+			})
+			cli := &APIClient{
+				BaseURL:            "https://fixture.invalid",
+				HTTP:               &http.Client{Transport: send},
+				CSRF:               "fixture-csrf",
+				retryMutationLimit: true,
+			}
+			status, body := putThemePrefs(t, cli, map[string]any{"themeType": "preset", "presetId": "pink"})
+			requireRuleError(t, status, body, "appearanceMode")
+			if elapsed := time.Since(start); calls != 2 || elapsed != 30*time.Second {
+				t.Fatalf("got %d attempts in %v, want 2 in 30s", calls, elapsed)
+			}
+		})
+	})
 	t.Run("problem response", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			const problem = "application/problem+json"

@@ -1,3 +1,0 @@
-# Fix: game servers, wake-up and backups on Cilium
-
-On Cilium's default settings, game servers could not report to a Kubernetes API server that runs on a node, and sleeping servers did not wake. The chart now adds the missing policies when it finds Cilium; set `networkPolicies.ciliumPolicies: always` if you render the chart offline. Cilium also blocks players who arrive through a gateway Pod and backups to a repository Pod in the same cluster. Two new settings, `networkPolicies.gameIngress.peerSelectors` and `networkPolicies.backupEgress.peerSelectors`, allow them by label. See [Cilium](https://github.com/GameplanePanel/Gameplane/blob/master/docs/networking.md#cilium). [PR #1408](https://github.com/GameplanePanel/Gameplane/pull/1408)

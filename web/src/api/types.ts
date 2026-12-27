@@ -981,14 +981,37 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            candidate: components["schemas"]["TemplateCandidate"];
+                            policy: components["schemas"]["TemplatePublication"];
                             templateUid: string;
                             /** @description Set on a server-specific selection. */
                             serverUid?: string;
                         };
                     };
                 };
+                /** @description Invalid installation selector */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Primary panel administrator required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Target is unavailable or hidden */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The selected template or server changed */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1027,6 +1050,13 @@ export interface paths {
             responses: {
                 /** @description Reviewed policy saved */
                 204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid operation, conflicting fields or ineligible permission */
+                400: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1113,8 +1143,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["PolicyImpact"];
+                        "application/json": components["schemas"]["TemplatePolicyImpact"];
                     };
+                };
+                /** @description Invalid operation, conflicting fields or ineligible permission */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 /** @description Required management duty is missing */
                 403: {
@@ -1125,6 +1162,13 @@ export interface paths {
                 };
                 /** @description Target is unavailable or hidden */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The selected template or server changed */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2424,6 +2468,8 @@ export interface paths {
                             availableActions?: string[];
                             /** @description The complete settings representation is available for this caller. */
                             fullSettings?: boolean;
+                            /** @description Pod history and replay may include setup and init containers. Requires logs.history and full baseline read on this UID. */
+                            canViewSetupLogs?: boolean;
                             /** @description The current server image override can be set or cleared in full Settings. */
                             canOverrideImage?: boolean;
                             power?: ("start" | "stop" | "restart" | "wake")[];
@@ -3489,6 +3535,8 @@ export interface paths {
                 /** @description Permitted field values and their resource version */
                 200: {
                     headers: {
+                        /** @description Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats. */
+                        "X-Gameplane-Settings-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -3516,6 +3564,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+                    "X-Gameplane-Settings-Revision"?: components["parameters"]["SettingsRevision"];
                 };
                 path: {
                     name: string;
@@ -8637,6 +8687,8 @@ export interface paths {
                 /** @description Current server projection. An AddressInUse condition names the holder only after independent view authorization. Use status.conditionArgs.AddressAssignment.serverUID for the link. Other responses omit the holder. */
                 200: {
                     headers: {
+                        /** @description Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats. */
+                        "X-Gameplane-Settings-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content?: never;
@@ -8660,6 +8712,8 @@ export interface paths {
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
                     /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
                     "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                    /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+                    "X-Gameplane-Settings-Revision"?: components["parameters"]["SettingsRevision"];
                 };
                 path: {
                     name: string;
@@ -8671,6 +8725,8 @@ export interface paths {
                 /** @description Updated projection */
                 200: {
                     headers: {
+                        /** @description Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats. */
+                        "X-Gameplane-Settings-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content?: never;
@@ -8740,8 +8796,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Run an approved named command on the current server
-         * @description Checks the effective template, command definition, parameters and every declared effect. Moderation also requires the relevant player permissions. A kick or a roster-based ban must match an uncached roster from a compatible agent and gateway.
+         * Run a named game action on the current server
+         * @description Checks the current server UID, installed definition, parameters, transport, credentials and Blocks. With server.view, console.send and logs.live, a console user can run an installed Module's shortcuts and see native replies, including roster commands, without a separate actions.run grant or roster integration. Primary panel administrators also retain supported installed actions on games without an interactive console. Delegation requires a reviewed actions.run selector and the command's prerequisites. Delegated online moderation checks the current player against an uncached roster. A console shortcut confers no authority to delegate or to use the Players tab.
          */
         post: {
             parameters: {
@@ -8764,6 +8820,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         id: string;
+                        /** @description Only declared parameter names and string values are accepted. Omitted optional values use the action defaults. */
                         params?: {
                             [key: string]: string;
                         };
@@ -8771,20 +8828,43 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Command acknowledgement */
+                /** @description Acknowledgement after the final access check, with optional game output */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
-                            ok: boolean;
+                            /** @constant */
+                            ok: true;
+                            /** @description A console shortcut can return live RCON output or up to 64 KiB of terminal output, including identifiers and concurrent game messages. Treat it as private. A delegated reply is limited to a recognized save confirmation or an anonymous player count with players.count. Silent commands omit this field. */
                             raw?: string;
                         };
                     };
                 };
+                /** @description Invalid action or parameters */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Command or required effect is unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Target is unavailable or hidden */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Game transport or reply unavailable */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -12672,12 +12752,40 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Catalog readers receive a redacted effective template. Limited readers receive display fields for authorized actions, metrics and content controls. Treat contentControl and removalOnly as read-only hints. */
+                /** @description Catalog readers receive a redacted effective template. Limited readers receive display fields for authorized actions, metrics and content controls. Treat consoleShortcut, moderation, contentControl and removalOnly as read-only hints. The panel checks the caller's current permissions again before executing an action. */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            spec?: {
+                                capabilities?: {
+                                    actions?: ({
+                                        id?: string;
+                                        /**
+                                         * @description Uses this user's live console access. The reply can include native game output.
+                                         * @constant
+                                         */
+                                        readonly consoleShortcut?: true;
+                                        /**
+                                         * @description Delegated moderation requires the corresponding player permissions.
+                                         * @enum {string}
+                                         */
+                                        readonly moderation?: "kick" | "ban" | "unban";
+                                    } & {
+                                        [key: string]: unknown;
+                                    })[];
+                                } & {
+                                    [key: string]: unknown;
+                                };
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    };
                 };
                 /** @description The server is hidden or the effective template is unavailable. */
                 404: {
@@ -14159,6 +14267,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+                    "X-Gameplane-Settings-Revision"?: components["parameters"]["SettingsRevision"];
                 };
                 path: {
                     name: string;
@@ -14236,6 +14346,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+                    "X-Gameplane-Settings-Revision"?: components["parameters"]["SettingsRevision"];
                 };
                 path: {
                     name: string;
@@ -16068,7 +16180,90 @@ export interface components {
             /** @description Opaque digest returned by a fresh preview of the same change. */
             preview?: string;
         };
-        /** @description Omit unused selectors in both preview and save. The base must identify a shipped role. */
+        TemplatePermissionDefinition: {
+            id: string;
+            action: string;
+            selector?: components["schemas"]["AccessSelector"];
+            /** @description Digest of the reviewed meaning on the effective installation. */
+            definition: string;
+            /** @description Review projection. Credentials and backing command text stay private. */
+            meaning: {
+                /** @description Independent permissions needed by a delegate. Publication and assignment do not grant them. */
+                requires?: string[] | null;
+                commandId?: string;
+                transport?: string;
+                classified?: boolean;
+            };
+        };
+        TemplateBaseContribution: {
+            baseRole: string;
+            permissions: string[];
+        };
+        TemplateRoleDeclaration: {
+            id: string;
+            displayName: string;
+            permissions: string[];
+        };
+        TemplateCandidate: {
+            identity: string;
+            permissions: components["schemas"]["TemplatePermissionDefinition"][] | null;
+            /** @description Eligible installed commands without an explicit declaration for that action. Each quick:<action-id> requires individual review. Approving the declared set leaves these choices unchanged. Omitted when there are no suggestions. */
+            quickActions?: (components["schemas"]["TemplatePermissionDefinition"] & {
+                id?: string;
+                /** @constant */
+                action?: "actions.run";
+                selector: {
+                    actionId: string;
+                };
+            })[];
+            roles: components["schemas"]["TemplateRoleDeclaration"][] | null;
+            baseRoleAdditions: components["schemas"]["TemplateBaseContribution"][] | null;
+            baseRoleRecommendations: components["schemas"]["TemplateBaseContribution"][] | null;
+        };
+        TemplatePublication: {
+            identity: string;
+            /** @description Approved grants keyed by local permission ID. Assignment is separate. */
+            permissions: {
+                [key: string]: {
+                    definition: string;
+                    grant: components["schemas"]["ServerGrant"];
+                    /** Format: int64 */
+                    epoch: number;
+                };
+            };
+            declared: {
+                [key: string]: string[];
+            };
+            activatedRecommendations: {
+                [key: string]: string[];
+            };
+            roles: {
+                [key: string]: components["schemas"]["TemplateRoleDeclaration"];
+            };
+            lastDecision?: string;
+        };
+        TemplatePolicyImpact: components["schemas"]["PolicyImpact"] & {
+            templateUid: string;
+            /** @description Present for a server-specific review. */
+            serverUid?: string;
+            candidate: components["schemas"]["TemplateCandidate"];
+            selection: components["schemas"]["TemplatePolicyChange"];
+            before: components["schemas"]["TemplatePublication"];
+            after: components["schemas"]["TemplatePublication"];
+            installations: {
+                cluster: string;
+                template: string;
+                uid: string;
+            }[];
+            matchingServers: {
+                cluster: string;
+                namespace: string;
+                server: string;
+                uid: string;
+            }[];
+            affectedServerCount: number;
+        };
+        /** @description Omit unused selectors in both preview and save. The base must identify a shipped role. Use publish-permission with an unpublished quick:<action-id> or reapprove with a previously published one. Reapproval advances the approval epoch even after rollback. Approve and reject concern the declared set only. Withdraw removes the entire publication, including individual quick actions. Send the matching preview digest when saving. */
         TemplatePolicyChange: {
             /** @enum {string} */
             operation: "approve" | "reject" | "publish-permission" | "reapprove" | "publish-role" | "activate-recommendation" | "withdraw-recommendation" | "withdraw-declared" | "withdraw";
@@ -16363,6 +16558,8 @@ export interface components {
         ExpectedTemplateServerUID: string;
         /** @description The GameServer UID selected in the indicated registration and namespace. */
         ServerUID: string;
+        /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+        SettingsRevision: string;
         /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
         CaptureUID: string;
         /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */

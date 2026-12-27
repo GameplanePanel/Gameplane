@@ -1,6 +1,7 @@
 package access
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -63,6 +64,11 @@ func (f fixture) saveMapping(p Publication, targets ...Target) {
 
 func checkedPath(t *testing.T, snap Snapshot, path string, allowed bool) Decision {
 	t.Helper()
+	return checkedPathIn(t.Context(), t, snap, path, allowed)
+}
+
+func checkedPathIn(ctx context.Context, t *testing.T, snap Snapshot, path string, allowed bool) Decision {
+	t.Helper()
 	r := req("files.read")
 	r.Selector = sa.Selector{Template: fileOrigin, Definition: snap.Target.Definitions["config"], Path: path, Mode: "exact"}
 	want := Denied
@@ -70,7 +76,7 @@ func checkedPath(t *testing.T, snap Snapshot, path string, allowed bool) Decisio
 		want = Permitted
 	}
 	d := status(t, snap, r, want)
-	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
+	ctx = auth.WithUser(ctx, &auth.User{ID: alex})
 	policy, visible := snap.FilePolicy(ctx, Server{Target: snap.Target}, false)
 	if !visible || policy.Allows(r.Action, path) != allowed {
 		t.Fatalf("agent policy disagrees with decision on %s, allowed=%v", path, allowed)
@@ -128,7 +134,11 @@ func TestReapprovalRetainsOnlyReviewedCustomSelections(t *testing.T) {
 	}
 	after := f.nextMapping(fileMapping("v2", "files.read", folder, "subtree"), 2)
 	for _, srv := range []Target{direct, inherited, narrow} {
-		changes, err := PreviewPublicationImpact(t.Context(), f.replica.DB, alex, srv, after, supported())
+		compare, err := PreparePublicationImpact(t.Context(), f.replica.DB, srv, after, supported())
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes, err := compare(alex)
 		if err != nil {
 			t.Fatal(err)
 		}

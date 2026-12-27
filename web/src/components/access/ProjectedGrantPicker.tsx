@@ -8,7 +8,7 @@ import { accessMessages as m } from "./accessMessages";
 import { decisionStatus, grantLabel } from "./actionLabels";
 import type { Decision } from "./DecisionChanges";
 import { PermissionPicker, toggleChoices } from "./PermissionPicker";
-import { serverPermissionGroups } from "./serverPermissionGroups";
+import { serverPermissionGroups, templatePermissionGroups } from "./serverPermissionGroups";
 import { GrantEffects } from "./GrantEffects";
 
 const availabilityMessages: Record<string, MessageDescriptor> = defineMessages({
@@ -33,7 +33,7 @@ function grantChoice(intl: IntlShape, grant: Grant) {
     id: grantOptionKey(grant),
     label: grantLabel(intl, grant),
     groups: grant.templatePermission
-      ? [intl.formatMessage(m.templatePermissions), grant.templatePermission.template]
+      ? templatePermissionGroups(intl, grant)
       : serverPermissionGroups(intl, grant.action),
     grant,
   };

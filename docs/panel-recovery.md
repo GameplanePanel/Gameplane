@@ -57,17 +57,17 @@ described above.
 
 ### What is backed up, and where
 
-Every day at 03:17 the CronJob `gameplane-db-backup` first removes files
-older than 7 days (`api.db.bundled.backup.keepDays`) from the volume
-`gameplane-db-backups`, never the newest backup, and then writes one dump of
-the panel database there. It reads the new file back to its end before it
-keeps it: a file that was cut short is removed and the job fails. The panel
-keeps running during a backup. A new install has nothing to back up until the
-panel has its first user; its first backup is then written the following
-night, or when you take one by hand. A database that is empty while the
-volume, or S3 when it is set, holds earlier backups was created again and not
-restored: its backup fails until you restore one, so that the alert on old
-backups can tell you.
+Every day at 03:17 the CronJob `gameplane-db-backup` removes dumps older
+than 7 days (`api.db.bundled.backup.keepDays`) from `gameplane-db-backups`,
+always keeping the newest one. It writes a dump while the panel runs and
+reads the file back to the end. A truncated file is removed and the job fails.
+A fresh panel needs its first user before the nightly or manual backup can
+write a dump. If an empty database has older backups on the volume or in S3,
+the daily job fails until you restore one. This keeps the backup alert active.
+Only the release Job `gameplane-db-first-backup` can report older S3 backups
+and finish without writing a dump. Check its log and [restore](#restore)
+before reopening the panel. The chart sets `FIRST=false` for the daily S3
+step even if the S3 Secret contains a key named `FIRST`.
 
 The volume is 2Gi by default (`api.db.bundled.backup.storage.size`). It holds
 one file per day for `keepDays` days and one more for each restore, which
@@ -90,7 +90,9 @@ The file on the volume is written and old files are removed before S3 is
 contacted, so an S3 outage does not stop either. The job fails while S3 is
 away, and each new try of that job sends the same file again instead of
 writing another. Each try reads the file to its end first, and writes a new
-backup when the file can no longer be read:
+backup when the file can no longer be read.
+
+Create the Secret:
 
 ```sh
 kubectl -n gameplane-system create secret generic gameplane-db-s3 \
@@ -98,7 +100,15 @@ kubectl -n gameplane-system create secret generic gameplane-db-s3 \
   --from-literal=RESTIC_PASSWORD='a long password of your own' \
   --from-literal=AWS_ACCESS_KEY_ID='the access key' \
   --from-literal=AWS_SECRET_ACCESS_KEY='the secret key'
+```
+
+Then turn the copy on, with the chart version you have installed.
+`helm list -n gameplane-system` shows it at the end of the `CHART` column:
+
+```sh
+VERSION='your installed chart version'
 helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane -n gameplane-system \
+  --version "$VERSION" \
   --reuse-values --set api.db.bundled.backup.s3.existingSecret=gameplane-db-s3
 ```
 
@@ -679,14 +689,13 @@ chart-managed HA Pod starts with `--postgres-ha-protocol=1`. A legacy
 binary rejects this flag before opening the database. To downgrade to a
 version without this protocol, return to one writer before changing images. A
 session created on either API works on both, and logout and credential changes
-affect the next request on either replica. Long-lived consoles, event streams
-and transfers recheck their session and permissions every five seconds. Each
-stream authorized through GameServer ownership or collaboration adds one
-Kubernetes GET per check on the selected cluster to verify the original UID and
-current grant. Namespace-wide permissions require only the database check.
-A revoked grant or failed lookup cancels the stream on that check. The database
-and Kubernetes reads share a five-second deadline, so an outage just after a
-successful check can take up to ten seconds to cancel the stream. Provider edits,
+affect the next request on either replica. Consoles, event streams and
+file transfers recheck their credentials and permissions every 2.5 seconds.
+Each check has a 2.5-second deadline. The API closes the affected stream
+within five seconds of revocation or a failed check. Checks for the same
+scope can share a live lookup. Each server stream still checks the
+workload identity and the caller's current grants. See
+[per-server access](security.md#per-server-access). Provider edits,
 Secret rotation and redirect changes are read on the next dashboard-managed OIDC
 handshake.
 

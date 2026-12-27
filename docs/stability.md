@@ -14,10 +14,13 @@ were simulated, so this page says nothing about how a game behaves over days.
   stayed level, all 87,000 connections and 1,900 server operations succeeded,
   no process restarted by itself, and after cleanup no object was left in the
   cluster.
-- **Four hours is the longest run so far.** It catches a leak per connection
-  or per server operation, and growth by the hour. It does not catch what
-  takes days to show. The [`stability` workflow](#run-it-yourself) repeats the
-  run.
+- **The bundled PostgreSQL database lost nothing in 24 hours.** Its main copy
+  was stopped 47 times, and all 17,268 confirmed writes were still there. See
+  [Bundled database](#bundled-database).
+- **Four hours is the longest run of the whole panel so far.** It catches a
+  leak per connection or per server operation, and growth by the hour. It does
+  not catch what takes days to show. The
+  [`stability` workflow](#run-it-yourself) repeats the run.
 - **After a Kubernetes API outage the operator can be away for a minute or
   more.** It exits when it cannot renew its leader lease, as designed, and
   Kubernetes waits longer before each further restart. Running servers and the
@@ -126,14 +129,44 @@ what it missed when it is back. Changes made in that time wait.
   gone. It also counts in `controller_runtime_reconcile_errors_total`, so
   expect that counter to rise with deletions.
 
+## Bundled database
+
+A separate run looks only at the panel and its
+[bundled PostgreSQL database](install.md#bundled-postgresql-database). It
+creates an account every 5 seconds and signs in once a minute. Every 30 minutes
+it deletes the Pod of the main database copy without warning, and later looks
+for every account the panel had confirmed.
+
+The run passed on 2026-12-26, after 24 hours with 3 database copies:
+
+| What | Result |
+| --- | --- |
+| Main copy lost | 47 times |
+| Confirmed writes | 17,268, none lost |
+| Longest time without a working write | 20 s; writes were interrupted after 8 of the 47 losses |
+| Failed requests | 32 of 18,721, all within 2 minutes after a loss |
+| Open database connections of the API | 3 at the start and 3 at the end (median of each third of the run) |
+| API restarts | 0 |
+
+The scheduled backup failed during that night. On clusters that take a moment
+to let a new Pod through a network policy, such as k3s, the job gave up at the
+first refused connection. With a wait of up to 5 minutes the same job wrote
+its backup on the same cluster. The chart sets that wait from v0.6.5 on.
+
+It ran on a lab cluster with the panel at `1d2af960`, chart defaults plus
+`api.db.driver=postgres`, CloudNativePG 1.31.0 and PostgreSQL 18.7. The
+[README of the tool](../test/e2e/cmd/db-soak/README.md) says how to repeat it.
+
 ## Limits of these results
 
-- Four hours. Growth that takes days to show was not tested.
-- One long run. Small differences mean nothing.
+- Four hours, and 24 hours for the bundled database. Growth that takes days to
+  show was not tested.
+- One long run of each kind. Small differences mean nothing.
 - 27 servers. Stability at several hundred servers was not tested.
 - Backups, restores, mods, SFTP, tunnels and sleeping servers were not part of
   the load.
-- SQLite only. PostgreSQL was not tested.
+- The 4-hour run used SQLite. The 24-hour run on PostgreSQL had one light client
+  and no game servers.
 - Simulated pods have no kubelet. When a fake node misses its heartbeat during
   an outage, the test itself marks its pods ready again. That did not happen in
   this run.
