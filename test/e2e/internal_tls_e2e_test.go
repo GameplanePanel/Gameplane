@@ -180,9 +180,11 @@ func startTLSProbes(t *testing.T) {
 		}
 	}
 	// The certificates are under test, not the shipped policies: let the
-	// probe reach every port of the parts. Policies add up.
+	// probe reach every port of the parts that have one. The API and the
+	// operator have none and are open: a policy here would shut out every
+	// other caller, the SFTP endpoint included.
 	for ns, parts := range map[string][]string{
-		tlsSystemNS: {"gameplane-api", "gameplane-operator", sftpRelease, bridge, "gameplane-telemetry-receiver"},
+		tlsSystemNS: {sftpRelease, bridge, "gameplane-telemetry-receiver"},
 		tlsGamesNS:  {gamePod(t).Labels["app.kubernetes.io/name"]},
 	} {
 		policy := &networkingv1.NetworkPolicy{
