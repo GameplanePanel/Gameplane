@@ -15,10 +15,14 @@ The issuer must be an `https://` URL, and so must the authorization and token en
 Fill in:
 - **Issuer URL**: the identity provider's issuer, without the `/.well-known/openid-configuration` suffix
 - **Client ID**: the public identifier from your IdP
-- **Client Secret**: stored in a Kubernetes Secret (automatic)
+- **Client Secret** is stored in the API credentials namespace or the standalone installation's encrypted credential store.
 - **Display name** (optional): login button text; defaults to the provider name
 
-The callback URL is automatically set to `{External URL}/auth/oidc/{provider-name}/callback`.
+Only a primary panel administrator can change sign-in settings. The callback URL is automatically set to `{External URL}/auth/oidc/{provider-name}/callback`.
+
+For GitOps, give each provider its own Secret labelled `gameplane.local/auth-provider=true` with the `clientSecret` key. Set the provider's `configRef` to that Secret and rotate it at its source. A panel-managed credential has the name `gameplane-auth-<name>` and the additional label `gameplane.local/managed-by=gameplane-api`. The panel refuses to adopt an external Secret at that name. See [Dashboard-managed providers](security.md#dashboard-managed-providers).
+
+Changing the issuer or client ID also changes who receives the credential. Use **Add provider** with a new provider name, a distinct Secret reference and a fresh client secret. Register the new callback, test sign-in and role mapping in a separate browser session, then retire the previous provider. The API rejects a change of recipient that reuses the old credential reference. Keep a working local administrator while testing.
 
 Each login runs this authorization-code sequence:
 
@@ -333,19 +337,22 @@ Rules for each sign-in of an SSO user:
 
 - **New user:** gets the matched role and source `sso`. If the result is a refusal (fallback `deny`, or a role that no longer exists), no user is created.
 - **`sso` or `sso_pending` user:** gets the matched role. If the result is a refusal, the user is refused and their role is not changed.
-- **`manual` user:** always gets in with the role they have. When the rule result differs from that role, or would have refused the sign-in, it is still written to the audit log, marked as not applied because the role was set by hand. A hand-set user is not refused, even when no rule matches and the fallback is `deny`.
-- **Last-manager guard:** a demotion that would remove the last user who can manage users is skipped and recorded in the audit log, as before.
+- **Active `manual` user.** A hand-set role survives a different rule result, including fallback `deny`. The audit log records the difference. Suspension and pending invitation setup still prevent sign-in.
+- **Last administrator.** A verified rule that demotes an SSO-managed primary `admin` takes effect even if this leaves no administrator. Keep a separate local administrator or use [bootstrap recovery](security.md#lockout-guard-and-break-glass).
+- **Delegated manager.** A demotion that would remove the last assigned or usable delegated user manager is skipped when their current role is not `admin`.
 
 When an upgrade adds this feature, users linked to an SSO account start as `sso`, and all other users start as `manual`. No role changes during the upgrade.
 
 ### Return to SSO Control
 
-An admin with permission to change user roles can return a hand-set SSO user to SSO control:
+Anyone authorized to assign roles for an SSO-linked account can return it to SSO control. This includes their own account if they can manage its current role.
 
 1. Open **Users & RBAC** and find the user. Users linked to SSO show their role source.
 2. Choose **Return to SSO control**.
 3. The user keeps their current role and shows **From SSO (applies at next sign-in)**.
-4. At the user's next sign-in, the rule result sets their role.
+4. At the next successful SSO sign-in, Gameplane applies the mapped role.
+
+Returning control to SSO leaves the current role and active sessions in place. Once control returns to SSO, the next successful SSO sign-in can reverse a manual demotion. To lower the role permanently, first check the other matching rules and the fallback role. Then change the user's group membership at the identity provider or adjust the applicable role mapping.
 
 Setting a role by hand and returning a user to SSO control are both written to the audit log. Local (password) users do not show a role source and cannot be returned to SSO control.
 
@@ -367,7 +374,9 @@ oidc role decision: provider=<name> rule=<n|default|none> group=<group|-> role=<
 | `unchanged` | `sso_pending` user whose role already matched the rule result; the source becomes `sso` | 200 |
 | `kept_manual` | Hand-set user; the rule result differs from the stored role, so it was not applied | 200 |
 | `admitted_manual` | Hand-set user let in although the rule result was a refusal | 200 |
-| `guard_last_manager` | Demotion skipped by the last-manager guard | 200 |
+| `guard_last_manager` | A delegated manager kept their role to preserve user management | 200 |
+| `refused_suspended` | The account is suspended | 403 |
+| `refused_pending` | Invitation setup is incomplete | 403 |
 | `refused_deny` | No rule matched and the fallback is `deny`, or a new user signed in through a provider with no rules and no fallback role (`rule=none`) | 403 |
 | `refused_missing_role` | The matched rule or fallback names a role that does not exist | 403 |
 
@@ -554,6 +563,6 @@ A user in both `gameplane-admins` (admin, Helm-seeded) and `dev-team` (viewer, D
 | "state mismatch" or "nonce mismatch" (login error) | **Cookies blocked or expired.** Ensure your browser accepts the `gameplane_oidc_state` and `gameplane_oidc_nonce` cookies and that you finish signing in within 5 minutes. Check browser DevTools → Network/Cookies for blocked third-party cookies if in an iframe. |
 | New users are refused ("login not permitted") while existing users still sign in | **The provider has no role rules and no fallback role.** Add role rules, or set the provider's fallback role (`api.oidc.defaultRole` for Helm) to the role every account of the provider should get. The audit log shows `rule=none … result=refused_deny`. |
 | Login succeeds but user is stuck at viewer role | **The user got the fallback role.** An admin must promote them on the Users page (sidebar: Users & RBAC). From v0.2.0-beta.6+, group claims can map to roles automatically; check Authentication settings for the provider's role rules. <!-- doc-versions: historical --> |
-| Login succeeds but role did not update when groups changed at IdP | **Role set by hand, or last-admin demotion guard.** A user whose role was set by hand on the Users page keeps it at sign-in; return them to SSO control (see [Return to SSO Control](#return-to-sso-control)). Otherwise, roles are re-synced from IdP groups on each login, but to prevent lockout the system blocks any role change that would remove the *last* user capable of managing other users (i.e., the last admin or user-manager). If your group assignment change would demote the sole user-manager, the demotion is silently skipped: the login succeeds, but the user's stored role remains unchanged. To confirm the guard was triggered, look for an audit event whose reason contains `result=guard_last_manager` (see [Audit Log Reasons](#audit-log-reasons)), or a warn-level API log entry containing `oidc role resync skipped`. Verify you have at least one other admin or user-manager in a different group, then have the affected user log in again. |
+| Login succeeds but role did not update when groups changed at IdP | Check the role source. For a hand-set role, see [Return to SSO Control](#return-to-sso-control). For a delegated user manager, check the audit log for `result=guard_last_manager`. Give another active account user management authority before trying again. A verified demotion from primary `admin` always applies to an SSO-managed account. |
 | User created in one IdP logs in as a different account after linking IdP accounts | **Account linking is by OIDC identity, not email.** OIDC identities are permanently linked to Gameplane accounts by (issuer, subject) — the combination of your identity provider and the user's subject claim (a unique per-provider identifier, not email). If a user's email address or display name changes at the IdP, they will still log in as the same Gameplane account. However, if you add a different IdP or reconfigure an existing one to use a different subject attribute, that user will be treated as a new person on first login with the new issuer/subject pair. To prevent duplicate accounts, ensure your IdP subject claim is stable and won't change if you reconfigure the provider. |
-| Provider button missing from login page | **Provider disabled or secret missing.** Verify in Admin Settings → Authentication that the provider is enabled and has a client secret stored. If the secret was deleted from the API credentials namespace (label `gameplane.local/auth-provider=true`), recreate it with the exact name shown in the provider's config. |
+| Provider missing or unable to sign in | Verify that the provider is enabled and that its dedicated Secret has the configured name, the `gameplane.local/auth-provider=true` label and a nonempty `clientSecret`. Check the API credentials namespace, conflicting service labels and any change of issuer or client ID. Restore an external credential at its source. |

@@ -61,6 +61,8 @@ test.describe("schedule create", () => {
     const requestURL = new URL(req.url());
     expect(requestURL.searchParams.get("cluster") ?? "local").toBe("local");
     expect(requestURL.searchParams.get("namespace")).toBe("gameplane-games");
+    expect(req.headers()["x-gameplane-server-uid"]).toBe("local/gameplane-games/alpha");
+    expect(req.headers()["x-gameplane-destination-uid"]).toBe("default-uid");
     const body = req.postDataJSON() as {
       spec?: {
         schedule?: string;

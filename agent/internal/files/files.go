@@ -7,6 +7,7 @@
 package files
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -20,10 +21,10 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 	"golang.org/x/sys/unix"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // errPathOutOfRoot is the only "bad path" error safe to echo back to the
@@ -67,27 +68,15 @@ var errBadRename = errors.New("invalid rename")
 // errBadOffset refuses a resume offset beyond the existing file's size.
 var errBadOffset = errors.New("offset beyond existing file size")
 
-// readableDotfiles are the only dotfiles /files/read serves: the pack
-// manifests the itzg image writes at the data root, which the API reads to
-// adopt a legacy modpack (spec 035, research R6). Exact root-level names; no
-// other operation, directory or dotfile is affected.
-var readableDotfiles = map[string]struct{}{
-	".modrinth-modpack-manifest.json": {},
-	".curseforge-manifest.json":       {},
-}
-
-// readComponents is components() for /files/read: it additionally admits the
-// readableDotfiles names, matched exactly after the leading slash is trimmed.
-func (h *handler) readComponents(rel string) ([]string, error) {
-	if _, ok := readableDotfiles[strings.TrimPrefix(rel, "/")]; ok {
-		return []string{strings.TrimPrefix(rel, "/")}, nil
-	}
-	return h.components(rel)
-}
-
 type handler struct {
-	archiveLock sync.Mutex
-	root        string
+	policy          *sa.FilePolicy
+	shared          *handler
+	operation       string
+	followLinks     bool
+	ctx             context.Context
+	reviewRemaining *int // optional bound for a read-only directory inspection
+	archiveLock     sync.Mutex
+	root            string
 
 	// beforeOpen is a test seam. When non-nil it is called synchronously
 	// immediately before a path component is opened ("open"), before the
@@ -98,6 +87,8 @@ type handler struct {
 	beforeOpen func(stage, dir, name string)
 	// Test seam for a filesystem that refuses access-metadata restoration.
 	preserveAccess func(*os.File, fileAccess) error
+	// Test seam for volumes without rename flags. Kept on the shared handler.
+	renameat2 func(int, string, int, string, uint) error
 
 	// maxUploadBytes caps one /files/stream upload (offset prefix included).
 	maxUploadBytes int64
@@ -154,41 +145,8 @@ func Mount(r chi.Router, root string, opts ...Option) {
 	for _, opt := range opts {
 		opt(h)
 	}
-	r.Route("/files", func(r chi.Router) {
-		// Transfers can legitimately outlive the ordinary operation timeout.
-		r.Get("/download", h.download)
-		r.Get("/archive", h.archive)
-		r.Post("/archive", h.archive)
-		r.Post("/upload", h.upload)
-		r.Put("/stream", h.stream)
-		// Edit sessions (session_linux.go): writes carry file data, so they
-		// are not bounded by the operation timeout.
-		r.Put("/editwrite", h.editWrite)
-		r.Post("/editopen", h.editOpen)
-		r.Post("/editcommit", h.editEnd(true))
-		r.Delete("/editabort", h.editEnd(false))
-		r.Group(func(bounded chi.Router) {
-			bounded.Use(middleware.Timeout(30 * time.Second))
-			bounded.Get("/list", h.list)
-			bounded.Get("/stat", h.stat)
-			bounded.Get("/read", h.read)
-			bounded.Post("/write", h.write)
-			bounded.Post("/create", h.create)
-			bounded.Post("/mkdir", h.mkdir)
-			bounded.Post("/chown", h.chownTarget)
-			bounded.Post("/setattr", h.setattr)
-			bounded.Get("/statfs", h.statfs)
-			bounded.Post("/symlink", h.symlink)
-			bounded.Post("/link", h.link)
-			bounded.Get("/readlink", h.readlink)
-			bounded.Get("/editread", h.editRead)
-			bounded.Get("/editstat", h.editStat)
-			bounded.Post("/edittruncate", h.editTruncate)
-			bounded.Post("/editsync", h.editSync)
-			bounded.Post("/rename", h.rename)
-			bounded.Delete("/delete", h.del)
-		})
-	})
+	r.Route("/files", func(r chi.Router) { h.mountFileRoutes(r, false) })
+	r.Route("/scoped/files", func(r chi.Router) { h.mountFileRoutes(r, true) })
 }
 
 // Entry is one directory item returned by /files/list.
@@ -233,6 +191,18 @@ func (h *handler) resolve(rel string) (string, error) {
 // components validates rel and returns its path components below the root
 // (nil for the root itself).
 func (h *handler) components(rel string) ([]string, error) {
+	if h.policy != nil {
+		p, ok := sa.CanonicalFilePath(rel)
+		if !ok {
+			return nil, errBadPath
+		}
+		if p == "." {
+			return nil, nil
+		}
+		if strings.Count(p, "/") >= maxFileDepth {
+			return nil, errArchiveLimit
+		}
+	}
 	p, err := h.resolve(rel)
 	if err != nil {
 		return nil, err
@@ -280,10 +250,7 @@ func (h *handler) list(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *handler) read(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.readComponents(req.URL.Query().Get("path"))
-	if err == nil {
-		comps, err = h.followComponents(comps, true)
-	}
+	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -312,7 +279,7 @@ func (h *handler) read(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "file too large; use /files/download", http.StatusRequestEntityTooLarge)
 		return
 	}
-	http.ServeContent(w, req, fi.Name(), fi.ModTime(), f)
+	http.ServeContent(w, req, fi.Name(), fi.ModTime(), io.NewSectionReader(f, 0, fi.Size()))
 }
 
 func (h *handler) download(w http.ResponseWriter, req *http.Request) {
@@ -374,6 +341,12 @@ func (h *handler) create(w http.ResponseWriter, req *http.Request) {
 // storeRequest shares the bounded, atomic write path for create and replace.
 // Copy failures leave the destination untouched; body-limit failures are 413.
 func (h *handler) storeRequest(w http.ResponseWriter, req *http.Request, createOnly bool) {
+	if deadline, ok := req.Context().Deadline(); ok {
+		rc := http.NewResponseController(w)
+		if err := rc.SetReadDeadline(deadline); err == nil {
+			defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+		}
+	}
 	// A write follows a link to its target; a create makes a new entry.
 	comps, err := h.followed(req.URL.Query().Get("path"), !createOnly)
 	if err != nil {
@@ -392,9 +365,20 @@ func (h *handler) storeRequest(w http.ResponseWriter, req *http.Request, createO
 	}
 	err = store(comps, func(dst io.Writer) error {
 		_, copyErr := io.Copy(dst, body)
-		return copyErr
+		if copyErr != nil {
+			return copyErr
+		}
+		return req.Context().Err()
 	})
 	if err != nil {
+		if errors.Is(req.Context().Err(), context.DeadlineExceeded) {
+			// chi's timeout middleware writes the gateway timeout on return.
+			return
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			http.Error(w, "file write timed out", http.StatusGatewayTimeout)
+			return
+		}
 		h.fail(w, err)
 		return
 	}
@@ -415,6 +399,14 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
+		return
+	}
+	if h.policy != nil {
+		if err := h.scopedUpload(mr, comps); err != nil {
+			h.fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if err := h.makeDirs(comps); err != nil {
@@ -556,7 +548,7 @@ func (h *handler) del(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "type cannot be combined with recursive", http.StatusBadRequest)
 		return
 	}
-	// A recursive delete refuses trees containing dot-prefixed entries, since a
+	// A recursive delete refuses trees containing reserved entries, since a
 	// direct request for such a path is denied too. A symlink is deleted as the
 	// link it is, never dereferenced.
 	if err := h.removePath(comps, recursive, kind); err != nil {
@@ -574,6 +566,8 @@ func httpErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &tooLarge):
 		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, errArchiveLimit):
+		http.Error(w, errArchiveLimit.Error(), http.StatusRequestEntityTooLarge)
 	case errors.Is(err, errFileExists):
 		http.Error(w, errFileExists.Error(), http.StatusConflict)
 	case errors.Is(err, errNotFile) || errors.Is(err, errNotDir):

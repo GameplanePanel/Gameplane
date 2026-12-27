@@ -556,6 +556,53 @@ describe("BuildModuleDialog", () => {
     await screen.findByText(/Permission denied/);
   });
 
+  it.each(["allowed", "refused", "wrong package"])("previews the draft before publishing without upgrade rights (%s)", async (decision) => {
+    const user = userEvent.setup();
+    const previews: string[] = [];
+    const publishes: string[] = [];
+    let finishPreview!: () => void;
+    const pending = new Promise<void>((resolve) => { finishPreview = resolve; });
+    server.use(
+      http.post("/modules/builder/scaffold", () => HttpResponse.json(mockScaffoldResponse)),
+      http.post("/modules/builder/validate", () => HttpResponse.json(mockValidateResponse)),
+      http.post("/modules/builder/preview", () => HttpResponse.json(mockPreviewResponse)),
+      http.post("/modules/builder/export", async ({ request }) => {
+        const body = await request.json() as { name: string; targetSource?: string };
+        if (!body.targetSource) return HttpResponse.text("archive");
+        publishes.push(body.targetSource);
+        return HttpResponse.json({ installed: true, moduleName: body.name }, { status: 201 });
+      }),
+      http.post("/modules/sources/uploads/upload", async ({ request }) => {
+        previews.push(new URL(request.url).searchParams.get("dryRun") ?? "");
+        await pending;
+        if (decision === "refused") return HttpResponse.text("Publication refused", { status: 403 });
+        return HttpResponse.json({ dryRun: true, module: { name: decision === "allowed" ? "test-module" : "other" } });
+      }),
+    );
+    renderWithQuery(
+      <BuildModuleDialog open requireUploadPreview onOpenChange={() => undefined} sources={["uploads"]} />,
+    );
+    await user.type(screen.getByPlaceholderText("e.g. cs2-match"), "test-module");
+    await user.click(screen.getByRole("button", { name: /Continue to Container & Ports/i }));
+    await screen.findByText("Container Image");
+    await user.click(screen.getByRole("button", { name: /Continue to Review & Export/i }));
+    await screen.findByText("Module Validated Cleanly");
+    const publish = screen.getByRole("button", { name: /Install to Cluster/i });
+    await waitFor(() => expect(previews).toEqual(["true"]));
+    expect(publish).toBeDisabled();
+    finishPreview();
+    if (decision === "allowed") {
+      await waitFor(() => expect(publish).toBeEnabled());
+      await user.click(publish);
+      await waitFor(() => expect(publishes).toEqual(["uploads"]));
+    } else {
+      await screen.findByText(decision === "refused" ? "Publication refused" : "Validation failed");
+      expect(publish).toBeDisabled();
+      expect(publishes).toEqual([]);
+      expect(screen.getByRole("button", { name: /Download .tar.gz/i })).toBeEnabled();
+    }
+  });
+
   it("hides install button when no upload sources exist", async () => {
     const user = userEvent.setup();
     server.use(

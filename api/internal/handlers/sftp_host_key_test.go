@@ -83,6 +83,23 @@ func TestSFTPHostKeyUnit_ForbiddenReadsAsNoFingerprint(t *testing.T) {
 	}
 }
 
+func TestSFTPHostKeyUnit_MismatchedSecretReadsAsNoFingerprint(t *testing.T) {
+	pemData, _ := hostKeyTestPEM(t)
+	k, cs := hostKeyTestClient()
+	other := hostKeyTestSecretObj("another-namespace", pemData)
+	cs.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, other, nil
+	})
+	lookup := localSFTPFingerprint(k, "gameplane-system", hostKeyTestSecret)
+	if fp, err := lookup(t.Context()); err != nil || fp != "" {
+		t.Fatalf("wrong namespace returned %q, %v", fp, err)
+	}
+	other.Namespace, other.Name = "gameplane-system", "another-key"
+	if fp, err := lookup(t.Context()); err != nil || fp != "" {
+		t.Fatalf("wrong name returned %q, %v", fp, err)
+	}
+}
+
 func TestSFTPHostKeyUnit_OtherReadErrorIsReturned(t *testing.T) {
 	k, cs := hostKeyTestClient()
 	cs.PrependReactor("get", "secrets", func(_ k8stesting.Action) (bool, runtime.Object, error) {

@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -18,8 +19,7 @@ import (
 // The dashboard file routes, the SFTP endpoint's session routes and the SFTP server listing all
 // go through it, so the rules for "may this user do X to these files" live in one place.
 //
-// The permission keys used by file routes are defined only here (filePermRead, filePermWrite).
-// Spec 039 may replace the rules behind this interface without changing its callers.
+// UID-bound requests use the same concrete selector policy as the agent.
 
 // FileAction names one file operation.
 type FileAction string
@@ -49,15 +49,17 @@ type FileTarget struct {
 
 // ServerRef names one GameServer.
 type ServerRef struct {
+	UID       string
 	Cluster   string
 	Namespace string
 	Name      string
+	CanUpload bool
+	proof     *fileDiscoveryProof
 }
 
 // FileAccess decides which servers a user may see and which file operations they may perform.
 type FileAccess interface {
-	// VisibleServers lists the servers on cluster the user may see: every server in a namespace
-	// the user can read, plus servers they own or collaborate on.
+	// VisibleServers lists servers with a usable file listing on this cluster.
 	VisibleServers(ctx context.Context, user *auth.User, cluster string) ([]ServerRef, error)
 	// Allow returns ErrFileAccessDenied unless user may perform action on target.
 	Allow(ctx context.Context, user *auth.User, action FileAction, target FileTarget) error
@@ -73,21 +75,22 @@ type ServerLister interface {
 	ListServers(ctx context.Context, cluster, ns string) ([]unstructured.Unstructured, error)
 }
 
-// Permission keys for file operations. These are the only place they appear for file routes.
+// Legacy permission keys used by callers without a runtime.
 const (
 	filePermRead  = "servers:read"
 	filePermWrite = "servers:write"
 )
 
-// FileChecker is the current FileAccess implementation: the namespace permission first, then the
-// owner/collaborator grant on the exact server.
+// FileChecker enforces the bound per-server file policy. Callers without a
+// runtime can use a namespaced file permission or ownership of the live server.
 type FileChecker struct {
-	fetch ServerFetcher
-	list  ServerLister
+	fetch   ServerFetcher
+	list    ServerLister
+	Runtime *access.Runtime
 }
 
-// NewFileAccess returns the FileAccess used by the API. fetch resolves servers for the owner and
-// collaborator fallback; list enumerates servers for VisibleServers. Either may be nil, which
+// NewFileAccess returns the FileAccess used by the API. fetch resolves ownership
+// and list enumerates servers for VisibleServers. Either may be nil, which
 // disables the feature that needs it.
 func NewFileAccess(fetch ServerFetcher, list ServerLister) *FileChecker {
 	return &FileChecker{fetch: fetch, list: list}
@@ -112,10 +115,21 @@ func (c *FileChecker) Allow(ctx context.Context, user *auth.User, action FileAct
 	return err
 }
 
-// AllowBound is Allow that also returns the context carrying the bound owner/collaborator grant
-// (bindServerGrant), which the proxy and the stream revalidation need. When the grant comes from
-// the namespace permission, the returned context is the input context.
+// AllowBound returns the context used by the proxy and stream revalidation.
+// For an owner grant, it binds the context to the exact live server.
 func (c *FileChecker) AllowBound(ctx context.Context, user *auth.User, action FileAction, target FileTarget) (context.Context, error) {
+	if policy, ok := BoundFilePolicy(ctx); ok {
+		binding, found := access.ServerFrom(ctx)
+		if !found || user == nil || binding.Snapshot.UserID != user.ID ||
+			ValidateServerIdentity(ctx, target.Cluster, target.Namespace, target.Server, policy.UID) != nil ||
+			!filePathsAllowed(policy, action, target.Paths) {
+			return ctx, ErrFileAccessDenied
+		}
+		return ctx, nil
+	}
+	if c.Runtime != nil || access.RuntimeFrom(ctx) != nil {
+		return ctx, ErrFileAccessDenied
+	}
 	if user == nil {
 		return ctx, ErrFileAccessDenied
 	}
@@ -128,7 +142,7 @@ func (c *FileChecker) AllowBound(ctx context.Context, user *auth.User, action Fi
 		if len(target.Paths) != 2 {
 			return ctx, ErrFileAccessDenied
 		}
-		// Delete on from, then write on to. Both are write-class today; spec 039 may split them.
+		// The compatibility adapter uses the historical write grant for both paths.
 		bound, err := c.allowOne(ctx, user, filePermWrite, target)
 		if err != nil {
 			return ctx, err
@@ -142,24 +156,29 @@ func (c *FileChecker) AllowBound(ctx context.Context, user *auth.User, action Fi
 	return c.allowOne(ctx, user, perm, target)
 }
 
-// allowOne checks one permission on target, then the owner/collaborator fallback.
+// allowOne checks the namespaced permission and then ownership of the target.
 func (c *FileChecker) allowOne(ctx context.Context, user *auth.User, perm string, target FileTarget) (context.Context, error) {
 	if user.Can(perm, true, target.Cluster, target.Namespace) {
 		return ctx, nil
 	}
 	if c.fetch != nil {
-		if bound, ok := bindServerGrant(ctx, c.fetch, target.Cluster, target.Namespace, target.Server, user.ID, false); ok {
+		if bound, ok := bindServerGrant(ctx, c.fetch, target.Cluster, target.Namespace, target.Server, user.ID); ok {
 			return bound, nil
 		}
 	}
 	return ctx, ErrFileAccessDenied
 }
 
-// FilterEntries returns names unchanged (directory listings are not filtered per entry today). It
-// still fails when the user may not list the target.
+// FilterEntries applies the caller's listing selectors to a single directory.
 func (c *FileChecker) FilterEntries(ctx context.Context, user *auth.User, target FileTarget, names []string) ([]string, error) {
+	if len(target.Paths) > 1 {
+		return nil, ErrFileAccessDenied
+	}
 	if err := c.Allow(ctx, user, FileList, target); err != nil {
 		return nil, err
+	}
+	if policy, ok := BoundFilePolicy(ctx); ok {
+		return visibleFileNames(policy, target.Paths, names), nil
 	}
 	return names, nil
 }
@@ -175,6 +194,26 @@ func (c *FileChecker) VisibleServers(ctx context.Context, user *auth.User, clust
 	if c.list == nil {
 		return nil, errors.New("file access: server lister not configured")
 	}
+	var out []ServerRef
+	var err error
+	if c.Runtime != nil {
+		out, err = c.visibleFileServers(ctx, user, cluster)
+	} else {
+		out, err = c.legacyFileServers(ctx, user, cluster)
+	}
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Namespace != out[j].Namespace {
+			return out[i].Namespace < out[j].Namespace
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
+func (c *FileChecker) legacyFileServers(ctx context.Context, user *auth.User, cluster string) ([]ServerRef, error) {
 	var out []ServerRef
 	for _, ns := range scope.AllowedNamespaces {
 		items, err := c.list.ListServers(ctx, cluster, ns)
@@ -193,12 +232,6 @@ func (c *FileChecker) VisibleServers(ctx context.Context, user *auth.User, clust
 			out = append(out, ServerRef{Cluster: cluster, Namespace: ns, Name: obj.GetName()})
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Namespace != out[j].Namespace {
-			return out[i].Namespace < out[j].Namespace
-		}
-		return out[i].Name < out[j].Name
-	})
 	return out, nil
 }
 
@@ -216,12 +249,11 @@ var fileRouteRe = regexp.MustCompile(`^/servers/([^/:]+)/files/([a-z]+)$`)
 
 // fileRouteActions maps method and action segment to the FileAction the route performs.
 //
-// POST archive is write-class, as it was under the old rule table (any non-GET under /servers
-// needed servers:write), and GET archive is read-class. The FileAction list has no archive
-// action yet; spec 039 decides it.
+// The compatibility adapter keeps the original read/write classes. Bound
+// requests additionally check source and destination effects in bindFileRequest.
 var fileRouteActions = map[string]map[string]FileAction{
 	http.MethodGet: {
-		"list": FileList, "stat": FileStat, "read": FileRead,
+		"list": FileList, "review": FileList, "stat": FileStat, "read": FileRead,
 		"download": FileDownload, "archive": FileDownload,
 		// statfs reports the volume's free space, read-class like stat.
 		"statfs": FileStat,

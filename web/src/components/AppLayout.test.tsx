@@ -2,11 +2,13 @@ import { describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
-import { renderWithQuery } from "@/test/render";
+import { makeClient, renderWithQuery } from "@/test/render";
 import { makeServer, makeUser } from "@/test/factories";
 import { setCurrentCluster } from "@/lib/cluster";
+import { RequirePermission } from "./RequireRole";
 import {
   SAFE_MODE_SESSION_KEY,
   THEME_PREFS_STORAGE_KEY,
@@ -65,6 +67,160 @@ async function sidebarRoot() {
 }
 
 describe("AppLayout", () => {
+  it("keeps the active account through a role refresh and clears its data on an account switch", async () => {
+    const client = makeClient();
+    const replace = vi.fn();
+    const key = ["resource", "local", "games", "private", "uid", "editor-drafts"];
+    client.setQueryDefaults(["resource"], { gcTime: Infinity });
+    let account = makeUser();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(account)),
+      http.get("/fleet/servers", () => HttpResponse.json(fleetServers([]))),
+    );
+    vi.stubGlobal("location", { ...window.location, replace });
+    const view = renderWithQuery(<AppLayout />, { client });
+    try {
+      const original = await screen.findByTestId("outlet");
+      client.setQueryData(key, "private draft");
+      account = makeUser({ role: "viewer" });
+      await act(() => client.refetchQueries({ queryKey: ["me"], exact: true }));
+      expect(client.getQueryData(["me"])).toMatchObject({ role: "viewer" });
+      expect(screen.getByTestId("outlet")).toBe(original);
+      expect(client.getQueryData(key)).toBe("private draft");
+      expect(replace).not.toHaveBeenCalled();
+
+      account = makeUser({ id: 42, username: "new-login", role: "viewer" });
+      await act(() => client.refetchQueries({ queryKey: ["me"], exact: true }));
+      await waitFor(() => expect(screen.queryByTestId("outlet")).toBeNull());
+      expect(client.getQueryData(["me"])).toBeNull();
+      expect(client.getQueryData(key)).toBeUndefined();
+      expect(replace).toHaveBeenCalledWith("/");
+    } finally {
+      view.unmount();
+      client.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps a draft across failed background polls and clears cached privileges on denial", async () => {
+    const client = makeClient();
+    client.setQueryDefaults(["private"], { gcTime: Infinity });
+    client.setQueryDefaults(["me"], { retryDelay: 0, networkMode: "always" });
+    focusManager.setFocused(true);
+    let status = 200;
+    server.use(http.get("/users/me", () => status === 200
+      ? HttpResponse.json(makeUser({permissions: {"*": ["users:manage"]}}))
+      : new HttpResponse(null, { status })));
+    const view = renderWithQuery(
+      <RequirePermission perm="users:manage"><input aria-label="Draft" /></RequirePermission>, { client },
+    );
+    const refresh = async (next: number) => {
+      status = next;
+      await act(() => client.refetchQueries({queryKey:["me"]}));
+      await waitFor(() => expect(client.getQueryState(["me"])?.status).toBe(next === 200 ? "success" : "error"));
+    };
+    try {
+      const input = await screen.findByRole("textbox", {name:"Draft"});
+      fireEvent.change(input, {target:{value:"unsaved changes"}});
+      client.setQueryData(["private"], "review receipt");
+      await refresh(503);
+      expect(client.getQueryState(["me"])?.fetchFailureCount).toBe(3);
+      expect(client.getQueryData(["private"])).toBe("review receipt");
+      expect(screen.getByRole("textbox")).toBe(input);
+      await refresh(200);
+      expect(input).toHaveValue("unsaved changes");
+      await refresh(403);
+      expect(await screen.findByText(/HTTP 403/)).toBeInTheDocument();
+      expect(client.getQueryData(["private"])).toBeUndefined();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      await refresh(503);
+      expect(await screen.findByText(/HTTP 503/)).toBeInTheDocument();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      await refresh(200);
+      expect(await screen.findByRole("textbox")).toHaveValue("");
+    } finally {
+      view.unmount();
+      client.clear();
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it.each([
+    [403, 1],
+    [503, 3],
+  ])("limits failed identity reads to the expected attempts after HTTP %i, then retries without flashing an error", async (status, attempts) => {
+    const client = makeClient();
+    // React Query pauses retries when the test document is unfocused.
+    focusManager.setFocused(true);
+    client.setQueryDefaults(["me"], { retryDelay: 0, networkMode: "always" });
+    // GlobalSearch passes enabled explicitly, so a query default cannot
+    // suppress its fetch. Answer it here to avoid the general fleet mock's
+    // nested /users/me request escaping into the following test.
+    const search = vi.fn();
+    const calls = vi.fn();
+    let retrying = false;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    server.use(http.get("/fleet/servers", () => {
+      search();
+      return HttpResponse.json(fleetServers([]));
+    }), http.get("/users/me", async () => {
+      calls();
+      // Keep all automatic attempts in the failure phase. Otherwise a
+      // retry-count regression waits forever on the manual retry promise.
+      if (!retrying) return new HttpResponse(null, { status });
+      await pending;
+      return HttpResponse.json(makeUser());
+    }));
+    const view = renderWithQuery(<AppLayout />, { client });
+    try {
+      const retry = await screen.findByRole("button", { name: "Try again" }, {timeout: 2_000});
+      expect(calls).toHaveBeenCalledTimes(attempts);
+      expect(client.getQueryState(["me"])?.fetchFailureCount).toBe(attempts);
+      expect(screen.queryByTestId("outlet")).toBeNull();
+      expect(search).not.toHaveBeenCalled();
+      retrying = true;
+      fireEvent.click(retry);
+      await waitFor(() => {
+        expect(calls).toHaveBeenCalledTimes(attempts + 1);
+        expect(screen.getByLabelText("Loading")).toHaveAttribute("aria-busy", "true");
+      }, {timeout: 1_000});
+      expect(screen.queryByText("Can't reach the control plane")).toBeNull();
+      release();
+      await screen.findByTestId("outlet");
+      await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
+      expect(calls).toHaveBeenCalledTimes(attempts + 1);
+    } finally {
+      release();
+      view.unmount();
+      client.clear();
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("shows only a generic upgrade notice and dismisses it locally for the affected person", async () => {
+    const member = makeUser({id:802,role:"viewer",accessResetNotice:true});
+    const writes = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(member)),
+      http.put("/access/review/:id", () => {writes(); return new HttpResponse(null,{status:204});}),
+    );
+    const {client} = renderWithQuery(<AppLayout/>);
+    const message = "Your access changed during the upgrade. Contact a panel administrator if you need access restored.";
+    const notice = (await screen.findByText(message)).closest('[role="note"]')!;
+    expect(notice).toHaveTextContent(message);
+    expect(within(notice as HTMLElement).queryByRole("link")).toBeNull();
+    await userEvent.click(within(notice as HTMLElement).getByRole("button",{name:"Dismiss"}));
+    expect(screen.queryByText(message)).toBeNull();
+    await act(() => client.setQueryData(["me"], {...member,id:803,accessResetNotice:false}));
+    expect(screen.queryByText(message)).toBeNull();
+    await act(() => client.setQueryData(["me"], {...member,id:803}));
+    await screen.findByText(message);
+    await act(() => client.setQueryData(["me"], member));
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+    expect(writes).not.toHaveBeenCalled();
+  });
+
   it("shares the saved instance name with desktop and mobile navigation and refreshes it", async () => {
     server.use(http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true, instanceName: "  Baylem's 世界  " })));
     const view = renderWithQuery(<AppLayout />);
@@ -162,6 +318,37 @@ describe("AppLayout", () => {
     expect(screen.queryByRole("button", { name: "Select cluster" })).not.toBeInTheDocument();
   });
 
+  it("offers the audit log with only a remote namespace duty and withdraws it on refresh", async () => {
+    let auditor = makeUser({role: "assigned", permissionsByCluster: {west: {staging: ["audit:scope:read"]}}});
+    server.use(http.get("/users/me", () => HttpResponse.json(auditor)));
+    const previous = routerMocks.useLocation;
+    routerMocks.useLocation = () => ({pathname: "/admin/audit"} as ReturnType<typeof import("@tanstack/react-router").useLocation>);
+    const view = renderWithQuery(<AppLayout />);
+    try {
+      const nav = await sidebarNav();
+      const crumbs = within(screen.getByRole("navigation", {name: "Breadcrumb"}));
+      expect(await nav.findByRole("link", {name: "Audit log"})).toHaveAttribute("href", "/admin/audit");
+      expect(nav.queryByRole("link", {name: /Users & RBAC/})).toBeNull();
+      expect(crumbs.getByText("Audit log")).toBeVisible();
+      expect(crumbs.queryByRole("link", {name: "Settings"})).toBeNull();
+      expect(screen.queryByText("Central management.")).toBeNull();
+      expect((await sidebarRoot()).queryByText("Central management")).toBeNull();
+      const refresh = () => act(() => view.client.refetchQueries({queryKey: ["me"], exact: true}));
+      auditor = {...auditor, permissionsByCluster: {}};
+      await refresh();
+      await waitFor(() => expect(nav.queryByRole("link", {name: "Audit log"})).toBeNull());
+      expect(crumbs.getByText("Audit log")).toBeVisible();
+      auditor = makeUser({role: "admin"});
+      await refresh();
+      expect(await crumbs.findByRole("link", {name: "Settings"})).toHaveAttribute("href", "/admin");
+      expect(await nav.findByRole("link", {name: "Audit log"})).toHaveAttribute("href", "/admin/audit");
+      expect(screen.getByText("Central management.")).toBeVisible();
+    } finally {
+      view.unmount();
+      routerMocks.useLocation = previous;
+    }
+  });
+
   it("admin role unlocks Users / Audit / Settings nav", async () => {
     server.use(
       http.get("/users/me", () => HttpResponse.json(makeUser({ role: "admin" }))),
@@ -243,12 +430,12 @@ describe("AppLayout", () => {
     await userEvent.type(search, "alph");
     const result = await screen.findByTestId(searchResultID("alpha"));
     expect(result).toBeInTheDocument();
-    expect(within(result).getByRole("link")).toHaveAttribute("href", "/servers/alpha?cluster=local&ns=gameplane-games");
+    expect(within(result).getByRole("link")).toHaveAttribute("href", "/servers/alpha?cluster=local&ns=gameplane-games&uid=alpha-uid");
     expect(screen.queryByTestId(searchResultID("beta"))).not.toBeInTheDocument();
 
     await userEvent.click(within(result).getByRole("link"));
     await waitFor(() =>
-      expect(navigateMock).toHaveBeenCalledWith({ to: "/servers/$name", params: { name: "alpha" }, search: { cluster: "local", ns: "gameplane-games" } }),
+      expect(navigateMock).toHaveBeenCalledWith({ to: "/servers/$name", params: { name: "alpha" }, search: { cluster: "local", ns: "gameplane-games", uid: "alpha-uid" } }),
     );
   });
 
@@ -393,7 +580,7 @@ describe("AppLayout", () => {
     await screen.findByTestId(searchResultID("alpha"));
     await userEvent.keyboard("{Enter}");
     await waitFor(() =>
-      expect(navigateMock).toHaveBeenCalledWith({ to: "/servers/$name", params: { name: "alpha" }, search: { cluster: "local", ns: "gameplane-games" } }),
+      expect(navigateMock).toHaveBeenCalledWith({ to: "/servers/$name", params: { name: "alpha" }, search: { cluster: "local", ns: "gameplane-games", uid: "alpha-uid" } }),
     );
   });
 
@@ -412,7 +599,7 @@ describe("AppLayout", () => {
     const result = await screen.findByTestId(searchResultID("alpha"));
     expect(result).toBeInTheDocument();
     // Blur closes dropdown after 120ms
-    search.blur();
+    act(() => search.blur());
     await waitFor(
       () => expect(screen.queryByTestId(searchResultID("alpha"))).not.toBeInTheDocument(),
       { timeout: 200 },
@@ -700,7 +887,17 @@ describe("AppLayout", () => {
       expect(navigateMock).toHaveBeenCalledWith({ to: "/admin", search: { section: "telemetry" } });
     });
 
-    it("does not mount the notice for users without config:manage", async () => {
+    it("offers the notice to a section-only telemetry manager", async () => {
+      const posts = pendingNotice();
+      server.use(http.get("/users/me", () => HttpResponse.json(makeUser({
+        role: "telemetry", permissions: { "*": ["config:telemetry:read", "config:telemetry:manage"] },
+      }))));
+      renderWithQuery(<AppLayout />);
+      expect(await screen.findByText("Anonymous usage metrics are on for this install.")).toBeInTheDocument();
+      await waitFor(() => expect(posts).toEqual([{ action: "seen" }]));
+    });
+
+    it("does not mount the notice for users without telemetry management", async () => {
       const posts = pendingNotice();
       server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ role: "viewer" }))));
       renderWithQuery(<AppLayout />);

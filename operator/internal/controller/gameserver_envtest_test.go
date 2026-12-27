@@ -680,6 +680,9 @@ func TestGameServer_BackupPolicyMaterializesSchedule(t *testing.T) {
 		if bs.Spec.Schedule != "0 */6 * * *" {
 			return false, "schedule = " + bs.Spec.Schedule
 		}
+		if gs.UID == "" || bs.Annotations[accessServerUID] != string(gs.UID) {
+			return false, "schedule missing GameServer UID pin"
+		}
 		ok := false
 		for _, ref := range bs.OwnerReferences {
 			if ref.Kind == "GameServer" && ref.Name == "smp" && ref.Controller != nil && *ref.Controller {

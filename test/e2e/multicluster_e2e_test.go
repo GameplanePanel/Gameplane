@@ -208,8 +208,10 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	clusterID := fmt.Sprintf("e2e-mc-b-%d", time.Now().UnixNano())
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
+	// The cluster and role fixtures share one per-IP mutation budget across
+	// accounts. Honor the limiter's Retry-After before asserting each result.
+	admin.retryMutationLimit = true
 
 	// --- Register cluster B as a remote target ------------------------------
 	kubeconfig := podReachableKubeconfig(t, clusterBName)
@@ -268,27 +270,11 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 
 	const ns = "gameplane-games"
 
-	// Give the dedicated user explicit target permissions. Template permissions
-	// require a cluster-wide grant; the admin's local wildcard and the user's
-	// namespace grant must not authorize remote templates.
-	templateRole := fmt.Sprintf("e2e-mc-templates-%d", time.Now().UnixNano())
-	resp, body, err = admin.Post("/roles", map[string]any{
-		"name":        templateRole,
-		"permissions": []string{"templates:read", "templates:write"},
-	})
-	if err != nil {
-		t.Fatalf("create remote template role: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create remote template role: status=%d body=%s", resp.StatusCode, body)
-	}
-	t.Cleanup(func() {
-		r, _, _ := admin.Delete("/roles/" + templateRole)
-		if r != nil {
-			r.Body.Close()
-		}
-	})
+	// Namespace operations and cluster-scoped templates use distinct grants.
+	workloadRole := fmt.Sprintf("mc-workload-%d", time.Now().UnixNano())
+	templateRole := fmt.Sprintf("mc-templates-%d", time.Now().UnixNano())
+	createE2EWorkloadRole(t, admin, workloadRole, clusterID, ns, []string{"servers:read", "servers:write", "servers:console", "captures:manage"})
+	createE2EWorkloadRole(t, admin, templateRole, clusterID, "*", []string{"templates:read", "templates:write", "templates:admin"})
 	opUsername, opPassword, opID := envInstance.CreateUser(t, admin, "operator", "e2e-mc-operator")
 	t.Cleanup(func() {
 		r, _, _ := admin.Delete("/users/" + opID)
@@ -296,44 +282,15 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 			r.Body.Close()
 		}
 	})
-	resp, body, err = admin.Post("/users/"+opID+"/bindings", map[string]any{
-		"roleName":  "admin",
-		"cluster":   clusterID,
-		"namespace": ns,
-	})
-	if err != nil {
-		t.Fatalf("POST /users/%s/bindings: %v", opID, err)
-	}
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /users/%s/bindings: status=%d body=%s", opID, resp.StatusCode, string(body))
-	}
-	resp.Body.Close()
-	resp, body, err = admin.Post("/users/"+opID+"/bindings", map[string]any{
-		"roleName":  templateRole,
-		"cluster":   clusterID,
-		"namespace": "*",
-	})
-	if err != nil {
-		t.Fatalf("grant remote template role: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("grant remote template role: status=%d body=%s", resp.StatusCode, body)
-	}
-	// Log in after granting the binding. A binding change keeps existing
-	// sessions and applies on the next request, so the order no longer
-	// matters; logging in afterwards keeps the test independent of that.
-	operatorClient := envInstance.APIClient(t, opUsername, opPassword)
-	defer operatorClient.Close()
+	assignE2EWorkloadRole(t, admin, opID, workloadRole, clusterID, ns)
+	assignE2EWorkloadRole(t, admin, opID, templateRole, clusterID, "*")
+	// Log in with both grants in place. An existing session would pick up
+	// the bindings on its next request.
+	operatorClient := envInstance.cleanupAPIClient(t, opUsername, opPassword)
+	operatorClient.retryMutationLimit = true
 
-	resp, body, err = admin.Post("/templates?cluster="+clusterID, map[string]any{})
-	if err != nil {
-		t.Fatalf("local admin remote template write: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("local admin remote template write: status=%d want=403 body=%s", resp.StatusCode, body)
-	}
+	// A primary administrator can inspect the remote template catalog at cutover.
+	checkedWorkloadRequest(t, admin, http.MethodGet, "/templates?cluster="+clusterID, nil, http.StatusOK)
 	// --- Create a GameTemplate + GameServer directly on cluster B -----------
 	tmplName := fmt.Sprintf("e2e-mc-tmpl-%d", time.Now().UnixNano())
 	resp, body, err = operatorClient.Post("/templates?cluster="+clusterID, map[string]any{
@@ -379,27 +336,33 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 		t.Fatalf("POST /servers?cluster=%s: status=%d body=%s", clusterID, resp.StatusCode, string(body))
 	}
 	resp.Body.Close()
-	t.Cleanup(func() {
-		r, _, _ := operatorClient.Delete("/servers/" + gsName + "?cluster=" + clusterID)
-		if r != nil {
-			r.Body.Close()
-		}
-	})
 
 	// --- Ground truth: read each cluster's own Kubernetes API directly,  ----
 	// --- entirely bypassing the Gameplane API.                           ----
-	if _, err := envB.Dyn.Resource(gameServerGVR).Namespace(ns).
-		Get(context.Background(), gsName, metav1.GetOptions{}); err != nil {
+	remoteServers := envB.Dyn.Resource(gameServerGVR).Namespace(ns)
+	remoteGS, err := remoteServers.Get(t.Context(), gsName, metav1.GetOptions{})
+	if err != nil || remoteGS.GetUID() == "" || remoteGS.GetDeletionTimestamp() != nil {
 		t.Fatalf("gameserver %s/%s not found directly on cluster B: %v", ns, gsName, err)
 	}
+	selected := *operatorClient
+	selected.serverUID = string(remoteGS.GetUID())
+	deletePath := "/servers/" + gsName + "?cluster=" + clusterID
+	deleted := false
+	t.Cleanup(func() {
+		if !deleted {
+			r, _, _ := selected.Delete(deletePath)
+			if r != nil {
+				r.Body.Close()
+			}
+		}
+	})
 	if _, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).
 		Get(context.Background(), gsName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("gameserver %s/%s unexpectedly reachable directly on cluster A (err=%v)", ns, gsName, err)
 	}
 
 	// --- Through the API: cluster=B lists it, the default cluster doesn't --
-	// Uses operatorClient, not admin: this is the same namespaced
-	// servers:read check as the POST above, gated the same way.
+	// Exercise the operator's verified namespace binding on the listing.
 	resp, body, err = operatorClient.Get("/servers?cluster=" + clusterID)
 	if err != nil {
 		t.Fatalf("GET /servers?cluster=%s: %v", clusterID, err)
@@ -438,11 +401,10 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 		}
 	})
 	viewer := envInstance.APIClient(t, viewerName, viewerPW)
+	viewer.retryMutationLimit = true
 	defer viewer.Close()
 
-	// Sanity check first: the viewer's default-cluster read still works, so
-	// a subsequent 403 below is provably about the cluster dimension and not
-	// a broken viewer session.
+	// Establish that the local viewer session can read its home collection.
 	resp, body, err = viewer.Get("/servers")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("viewer GET /servers (default cluster): status=%v err=%v body=%s", resp, err, string(body))
@@ -453,11 +415,21 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("viewer GET /servers?cluster=%s: %v", clusterID, err)
 	}
-	if resp.StatusCode != http.StatusForbidden {
-		t.Errorf("viewer GET /servers?cluster=%s: status=%d want=%d body=%s",
-			clusterID, resp.StatusCode, http.StatusForbidden, string(body))
+	var visible struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &visible) != nil || visible.Items == nil || len(visible.Items) != 0 {
+		t.Errorf("viewer saw an unassigned remote collection: status=%d body=%s", resp.StatusCode, body)
 	}
 	resp.Body.Close()
+	checkHiddenCollections(t, clusterID, "e2e-mc-does-not-exist", func(path string) (int, []byte) {
+		resp, body, err := viewer.Get(path)
+		if err != nil {
+			t.Fatalf("viewer GET %s: %v", path, err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode, body
+	})
 
 	for _, route := range []string{"logs/pod", "console-pty"} {
 		resp, body, err := viewer.Get("/ws/servers/" + gsName + "/" + route + "?cluster=" + clusterID)
@@ -465,12 +437,30 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
+		if resp.StatusCode != http.StatusNotFound {
 			t.Errorf("local viewer remote %s: status=%d body=%s", route, resp.StatusCode, body)
 		}
 	}
 
-	// --- An unregistered cluster is a 400 for any caller, admin included ----
+	// Promote the same account to Administrator on the home namespace. Its
+	// same-named local server is genuinely readable with control access, but
+	// neither that authority nor its file duties follow the name across sites.
+	localAdmin := fmt.Sprintf("mc-local-admin-%d", time.Now().UnixNano())
+	createE2EWorkloadRole(t, admin, localAdmin, "local", ns, nil, "administrator")
+	assignE2EWorkloadRole(t, admin, viewerID, localAdmin, "local", ns)
+	localAccess := checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/access?namespace="+ns, nil, http.StatusOK)
+	var localControls struct {
+		CanControl bool `json:"canControl"`
+	}
+	if err := json.Unmarshal(localAccess, &localControls); err != nil || !localControls.CanControl {
+		t.Fatalf("local Administrator control grant missing: %s (%v)", localAccess, err)
+	}
+	remoteQuery := "?cluster=" + clusterID + "&namespace=" + ns
+	checkHiddenRemoteNamesake(t, envB, admin, viewer, clusterID, ns, gsName)
+	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/files/list"+remoteQuery+"&path=/", nil, http.StatusNotFound)
+	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/files/read"+remoteQuery+"&path=/server.properties", nil, http.StatusNotFound)
+
+	// An administrator can distinguish an unregistered cluster.
 	resp, body, err = admin.Get("/servers?cluster=e2e-mc-does-not-exist")
 	if err != nil {
 		t.Fatalf("admin GET /servers?cluster=<unknown>: %v", err)
@@ -481,17 +471,89 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 			resp.StatusCode, http.StatusBadRequest, string(body))
 	}
 
-	checkMissingRemoteTargetsDoNotReachHome(t, admin, clusterID)
+	checkMissingRemoteTargetsDoNotReachHome(t, admin, clusterID, workloadRole)
+	t.Run("installed-upload-authority", func(t *testing.T) {
+		checkInstalledUpload(t, admin, viewer, viewerID, clusterID)
+	})
 
+	// One UID-pinned request must remove B's server, leaving A's namesake.
+	checkedWorkloadRequest(t, &selected, http.MethodDelete, deletePath, nil, http.StatusNoContent)
+	deleted = true
+	live, err := remoteServers.Get(t.Context(), gsName, metav1.GetOptions{})
+	if !apierrors.IsNotFound(err) && (err != nil || live.GetUID() != remoteGS.GetUID() || live.GetDeletionTimestamp() == nil) {
+		t.Fatalf("remote server %s was not deleted or marked for deletion: %v", gsName, err)
+	}
+	home, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).Get(t.Context(), gsName, metav1.GetOptions{})
+	if err != nil || home.GetDeletionTimestamp() != nil {
+		t.Fatalf("remote deletion affected the home server %s: %v", gsName, err)
+	}
 	// Last, because it removes cluster B's registration.
-	checkClusterRemoval(t, admin, operatorClient, clusterID, gsName, tmplName)
+	checkClusterRemoval(t, admin, operatorClient, clusterID, tmplName)
+}
+
+// Prove there really is data behind the denied selectors. The local role
+// covers an identically named live pod, but not the paired cluster's pod
+// or the recovery policy attached to that remote GameServer UID.
+func checkHiddenRemoteNamesake(t *testing.T, remote *Env, admin, viewer *APIClient, cluster, ns, name string) {
+	t.Helper()
+	query := "?cluster=" + cluster + "&namespace=" + ns
+	get := func(path string, status int) []byte {
+		t.Helper()
+		return checkedWorkloadRequest(t, viewer, http.MethodGet, path+query, nil, status)
+	}
+	for _, suffix := range []string{"", "/access", "/pods", "/events", "/status", "/players", "/logs/history", "/logs/download", "/logs/pod/tail", "/logs/pod/history"} {
+		get("/servers/"+name+suffix, http.StatusNotFound)
+	}
+	for _, suffix := range []string{"logs", "logs/pod", "console", "console-pty"} {
+		get("/ws/servers/"+name+"/"+suffix, http.StatusNotFound)
+	}
+	for _, path := range []string{"/pods", "/pods/" + name + "-0", "/kube-events"} {
+		get(path, http.StatusForbidden)
+	}
+	assertHiddenEventScope(t, viewer, cluster, ns)
+	server, err := remote.Dyn.Resource(gameServerGVR).Namespace(ns).Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schedule := name + "-paused"
+	schedules := remote.Dyn.Resource(backupScheduleGVR).Namespace(ns)
+	created, err := schedules.Create(t.Context(), &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gameplane.local/v1alpha1", "kind": "BackupSchedule",
+		"metadata": map[string]any{"name": schedule, "namespace": ns, "annotations": map[string]any{"gameplane.local/access-server-uid": string(server.GetUID())}},
+		"spec":     map[string]any{"strategy": "volume-snapshot", "schedule": "0 2 * * *", "suspend": true, "serverRef": map[string]any{"name": name}},
+	}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		uid := created.GetUID()
+		if err := schedules.Delete(t.Context(), schedule, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("clean up paused schedule: %v", err)
+		}
+	}()
+	detail := "/schedules/" + schedule
+	raw := checkedWorkloadRequest(t, admin, http.MethodGet, detail+query, nil, http.StatusOK)
+	var visible struct{ AccessTarget struct{ UID string } }
+	if err := json.Unmarshal(raw, &visible); err != nil || visible.AccessTarget.UID != string(server.GetUID()) {
+		t.Fatalf("wrong schedule parent: %s (%v)", raw, err)
+	}
+	if denied := get(detail, http.StatusNotFound); strings.Contains(string(denied), string(server.GetUID())) {
+		t.Fatal("hidden schedule disclosed its parent UID")
+	}
+	for _, collection := range []string{"/servers", "/schedules", "/restores", "/backups", "/fleet/servers", "/fleet/schedules", "/fleet/backups", "/fleet/restores"} {
+		raw := get(collection, http.StatusOK)
+		var projected struct{ Items []json.RawMessage }
+		if err := json.Unmarshal(raw, &projected); err != nil || projected.Items == nil || len(projected.Items) > 0 || strings.Contains(string(raw), name) {
+			t.Fatalf("unexpected remote collection %s: %s (%v)", collection, raw, err)
+		}
+	}
 }
 
 // The registry, modpack, and capture routes now resolve the selected cluster.
 // A name present only at home must return 404 remotely, leave the local server
 // unchanged, and preserve the capture denial audit. Successful remote operations
 // are exercised separately by TestMultiCluster_GatewayParity.
-func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clusterID string) {
+func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clusterID, role string) {
 	t.Helper()
 	const (
 		ns          = "gameplane-games"
@@ -553,8 +615,8 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 		_ = envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).Delete(context.Background(), homeGS, metav1.DeleteOptions{})
 	})
 
-	// --- A user who can read on the home cluster and write only on the ----
-	// --- remote cluster (admin role bound to cluster=<remote>, ns). --------
+	// The primary viewer can read the home server. The workload role adds
+	// write rights in this namespace on the verified remote registration.
 	remoteName, remotePW, remoteID := envInstance.CreateUser(t, admin, "viewer", "e2e-mc-remote-writer")
 	t.Cleanup(func() {
 		r, _, _ := admin.Delete("/users/" + remoteID)
@@ -562,25 +624,14 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 			r.Body.Close()
 		}
 	})
-	resp, body, err := admin.Post("/users/"+remoteID+"/bindings", map[string]any{
-		"roleName":  "admin",
-		"cluster":   clusterID,
-		"namespace": ns,
-	})
-	if err != nil {
-		t.Fatalf("POST /users/%s/bindings: %v", remoteID, err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /users/%s/bindings: status=%d body=%s", remoteID, resp.StatusCode, string(body))
-	}
-	// Log in after the binding is added: adding it ends existing sessions.
+	assignE2EWorkloadRole(t, admin, remoteID, role, clusterID, ns)
 	remoteWriter := envInstance.APIClient(t, remoteName, remotePW)
+	remoteWriter.retryMutationLimit = true
 	defer remoteWriter.Close()
 
 	// Sanity: without a selector the request targets the home cluster, where
 	// this user can't write, so RBAC refuses it.
-	resp, body, err = remoteWriter.Post("/servers/"+homeGS+"/modpack", map[string]any{"ref": "e2e-pack"})
+	resp, body, err := remoteWriter.Post("/servers/"+homeGS+"/modpack", map[string]any{"ref": "e2e-pack"})
 	if err != nil {
 		t.Fatalf("POST /servers/%s/modpack (home): %v", homeGS, err)
 	}
@@ -664,7 +715,7 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 		}
 		response.Body.Close()
 		if response.StatusCode != http.StatusNotImplemented {
-			t.Errorf("central-only %s: status=%d want=501 body=%s", path, response.StatusCode, raw)
+			t.Errorf("central-only %s: status=%d body=%s", path, response.StatusCode, raw)
 		}
 	}
 }
@@ -674,22 +725,12 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 // resolving at once, the kubeconfig Secret the API created goes with it, and
 // a Secret the API did not create stays in place when a Cluster that names
 // it is removed.
-func checkClusterRemoval(t *testing.T, admin, operatorClient *APIClient, clusterID, gsName, tmplName string) {
+func checkClusterRemoval(t *testing.T, admin, operatorClient *APIClient, clusterID, tmplName string) {
 	t.Helper()
 	ctx := context.Background()
 
-	// The GameServer and GameTemplate on cluster B are reached through the
-	// registration removed below, so delete them first. Their cleanups,
-	// registered earlier, then become no-ops.
-	resp, body, err := operatorClient.Delete("/servers/" + gsName + "?cluster=" + clusterID)
-	if err != nil {
-		t.Fatalf("DELETE /servers/%s?cluster=%s: %v", gsName, clusterID, err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		t.Fatalf("DELETE /servers/%s?cluster=%s: status=%d body=%s", gsName, clusterID, resp.StatusCode, string(body))
-	}
-	resp, body, err = operatorClient.Delete("/templates/" + tmplName + "?cluster=" + clusterID)
+	// Delete the remote template while the registration still resolves.
+	resp, body, err := operatorClient.Delete("/templates/" + tmplName + "?cluster=" + clusterID)
 	if err != nil {
 		t.Fatalf("DELETE /templates/%s?cluster=%s: %v", tmplName, clusterID, err)
 	}

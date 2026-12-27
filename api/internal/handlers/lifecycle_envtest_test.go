@@ -4,11 +4,14 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -19,9 +22,10 @@ func TestLifecycle_StopSetsSuspend(t *testing.T) {
 	name := uniqueResourceName("life-stop")
 	createServerForLifecycleTest(t, name)
 
-	resp := doJSON(t, http.MethodPost, "/servers/"+name+":stop", nil)
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf(":stop status = %d, want 202; body=%s", resp.StatusCode, readBody(t, resp))
+	r, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
+	resp := doWithUser(t, r, http.MethodPost, "/servers/"+name+":stop", nil, admin)
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf(":stop status = %d, want 202; body=%s", resp.Code, resp.Body)
 	}
 
 	if got := lifecycleSuspendOf(t, name); got != true {
@@ -36,18 +40,18 @@ func TestLifecycle_StartClearsSuspend(t *testing.T) {
 	createServerForLifecycleTest(t, name)
 
 	// First stop to get into a known suspended state.
-	resp := doJSON(t, http.MethodPost, "/servers/"+name+":stop", nil)
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf(":stop precondition: %d", resp.StatusCode)
+	r, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
+	resp := doWithUser(t, r, http.MethodPost, "/servers/"+name+":stop", nil, admin)
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf(":stop precondition: %d", resp.Code)
 	}
-	resp.Body.Close()
 	if got := lifecycleSuspendOf(t, name); !got {
 		t.Fatalf(":stop precondition didn't take effect")
 	}
 
-	resp = doJSON(t, http.MethodPost, "/servers/"+name+":start", nil)
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf(":start status = %d, want 202; body=%s", resp.StatusCode, readBody(t, resp))
+	resp = doWithUser(t, r, http.MethodPost, "/servers/"+name+":start", nil, admin)
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf(":start status = %d, want 202; body=%s", resp.Code, resp.Body)
 	}
 
 	if got := lifecycleSuspendOf(t, name); got != false {
@@ -62,9 +66,10 @@ func TestLifecycle_RestartStampsAnnotation(t *testing.T) {
 	name := uniqueResourceName("life-restart")
 	createServerForLifecycleTest(t, name)
 
-	resp := doJSON(t, http.MethodPost, "/servers/"+name+":restart", nil)
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf(":restart status = %d, want 202; body=%s", resp.StatusCode, readBody(t, resp))
+	r, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
+	resp := doWithUser(t, r, http.MethodPost, "/servers/"+name+":restart", nil, admin)
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf(":restart status = %d, want 202; body=%s", resp.Code, resp.Body)
 	}
 
 	gs, err := kubeC.Dynamic.Resource(gvrServers()).
@@ -87,22 +92,25 @@ func TestLifecycle_CloneCreatesNewServer(t *testing.T) {
 	src := uniqueResourceName("clone-src")
 	dst := uniqueResourceName("clone-dst")
 	createServerForLifecycleTest(t, src)
-	t.Cleanup(func() {
-		_ = kubeC.Dynamic.Resource(gvrServers()).
-			Namespace(scope.DefaultNamespace).
-			Delete(context.Background(), dst, metav1.DeleteOptions{})
-	})
 
-	resp := doJSON(t, http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": dst})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf(":clone status = %d, want 200; body=%s", resp.StatusCode, readBody(t, resp))
+	r, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
+	resp := doWithUser(t, r, http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": dst}, admin)
+	if resp.Code != http.StatusOK {
+		t.Fatalf(":clone status = %d, want 200; body=%s", resp.Code, resp.Body)
 	}
-
+	var receipt metav1.PartialObjectMetadata
+	if err := json.NewDecoder(resp.Body).Decode(&receipt); err != nil || receipt.Name != dst || receipt.Namespace != scope.DefaultNamespace || receipt.UID == "" {
+		t.Fatalf("missing identity for %s: %v", dst, err)
+	}
+	cleanupLifecycleServer(t, dst, receipt.UID)
 	dup, err := kubeC.Dynamic.Resource(gvrServers()).
 		Namespace(scope.DefaultNamespace).
 		Get(context.Background(), dst, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("clone target not present on cluster: %v", err)
+	}
+	if dup.GetUID() != receipt.UID {
+		t.Fatalf("returned clone UID %s, stored %s", receipt.UID, dup.GetUID())
 	}
 	if dup.GetName() != dst {
 		t.Errorf("clone name = %q, want %q", dup.GetName(), dst)
@@ -119,11 +127,11 @@ func TestLifecycle_CloneRequiresNewName(t *testing.T) {
 	src := uniqueResourceName("clone-bad")
 	createServerForLifecycleTest(t, src)
 
-	resp := doJSON(t, http.MethodPost, "/servers/"+src+":clone", map[string]any{})
-	if resp.StatusCode < 400 || resp.StatusCode >= 500 {
-		t.Errorf(":clone without newName status = %d, want 4xx", resp.StatusCode)
+	r, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
+	resp := doWithUser(t, r, http.MethodPost, "/servers/"+src+":clone", map[string]any{}, admin)
+	if resp.Code != http.StatusBadRequest {
+		t.Errorf(":clone without newName status = %d, want 400", resp.Code)
 	}
-	resp.Body.Close()
 }
 
 // ---------- helpers ----------
@@ -139,15 +147,24 @@ func createServerForLifecycleTest(t *testing.T, name string) {
 		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace},
 		"spec":       map[string]any{"templateRef": map[string]any{"name": "minecraft"}},
 	}}
-	if _, err := kubeC.Dynamic.Resource(gvrServers()).
-		Namespace(scope.DefaultNamespace).
-		Create(context.Background(), gs, metav1.CreateOptions{}); err != nil {
+	created, err := kubeC.Dynamic.Resource(gvrServers()).Namespace(scope.DefaultNamespace).Create(t.Context(), gs, metav1.CreateOptions{})
+	if err != nil {
 		t.Fatalf("create server fixture: %v", err)
 	}
+	cleanupLifecycleServer(t, name, created.GetUID())
+}
+
+func cleanupLifecycleServer(t *testing.T, name string, uid types.UID) {
+	t.Helper()
+	if uid == "" {
+		t.Fatalf("missing UID for %s", name)
+	}
 	t.Cleanup(func() {
-		_ = kubeC.Dynamic.Resource(gvrServers()).
-			Namespace(scope.DefaultNamespace).
-			Delete(context.Background(), name, metav1.DeleteOptions{})
+		err := kubeC.Dynamic.Resource(gvrServers()).Namespace(scope.DefaultNamespace).
+			Delete(context.Background(), name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+		if err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("clean up %s: %v", name, err)
+		}
 	})
 }
 

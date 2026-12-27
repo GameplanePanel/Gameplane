@@ -90,13 +90,27 @@ describe("ModpackConfirmDialog", () => {
     expect(screen.getByRole("checkbox")).toBeChecked();
   });
 
-  it("disables the backup box with a reason and passes false when no destination exists", async () => {
+  it("requires a deliberate choice after losing a selected backup, even if the change alone is allowed", async () => {
+    const props = base();
+    const { rerender } = render(<ModpackConfirmDialog {...props} />);
+    rerender(<ModpackConfirmDialog {...props} backupAvailable={false} />);
+    expect(screen.getByRole("checkbox")).toBeChecked();
+    const confirm = screen.getByRole("button", { name: "Install and restart" });
+    expect(confirm).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox"));
+    rerender(<ModpackConfirmDialog {...props} />);
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    await userEvent.click(confirm);
+    expect(props.onConfirm).toHaveBeenCalledExactlyOnceWith({ backupFirst: false });
+  });
+
+  it("disables the backup box with a reason and passes false when a backup is unavailable", async () => {
     const onConfirm = vi.fn();
     render(<ModpackConfirmDialog {...base({ backupAvailable: false, onConfirm })} />);
     const box = screen.getByRole("checkbox");
     expect(box).toBeDisabled();
     expect(box).not.toBeChecked();
-    expect(screen.getByText("No backup destination is set for this server's cluster.")).toBeInTheDocument();
+    expect(screen.getByText("A backup is unavailable for this change.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Install and restart" }));
     expect(onConfirm).toHaveBeenCalledWith({ backupFirst: false });
   });

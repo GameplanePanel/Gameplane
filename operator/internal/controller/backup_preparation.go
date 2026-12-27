@@ -154,7 +154,7 @@ func (r *BackupReconciler) prepareBackupSource(ctx context.Context, b *gameplane
 	if p != nil && (p.TargetUID != gs.UID || p.WorkloadUID != ss.UID || p.WorkloadGeneration != ss.Generation) {
 		return false, fmt.Errorf("%w: workload identity", errBackupSourceChanged)
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return false, fmt.Errorf("backup source workload is not owned by the bound GameServer")
 	}
 	if ss.Spec.Replicas == nil || ss.Status.ObservedGeneration < ss.Generation {
@@ -195,7 +195,7 @@ func (r *BackupReconciler) prepareBackupSource(ctx context.Context, b *gameplane
 		if p != nil && (p.PodUID != pod.UID || !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodRunning) {
 			return false, fmt.Errorf("%w: original process no longer running", errBackupSourceChanged)
 		}
-		if !metav1.IsControlledBy(&pod, &ss) || pod.UID == "" {
+		if !soleWorkloadController(&pod, &ss, "StatefulSet") || pod.UID == "" {
 			return false, fmt.Errorf("backup source pod is not owned by the bound workload")
 		}
 		if !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodRunning {
@@ -257,7 +257,7 @@ func (r *BackupReconciler) backupSourceDrained(ctx context.Context, b *gameplane
 	copyJobs := map[types.UID]bool{}
 	for i := range jobs.Items {
 		job := &jobs.Items[i]
-		if job.Name == backupJobName(b.Name) && metav1.IsControlledBy(job, b) {
+		if job.Name == backupJobName(b.Name) && hasSoleController(job, b, "Backup") {
 			copyJobs[job.UID] = true
 			continue
 		}

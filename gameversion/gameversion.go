@@ -133,7 +133,7 @@ func Resolve(rule *Rule, sel Selection) (Entry, error) {
 		return Entry{}, err
 	}
 	re := regexp.MustCompile(rule.Pattern) // CheckRule compiled it
-	if !re.MatchString(sel.Version) {
+	if len(sel.Version) > 32 || !re.MatchString(sel.Version) {
 		return Entry{}, fmt.Errorf("custom version %q: %w", sel.Version, ErrPattern)
 	}
 	idx := -1
@@ -196,8 +196,10 @@ type Version struct {
 }
 
 var (
-	weeklyRe  = regexp.MustCompile(`^([0-9]{2})w([0-9]{2})([a-z])?$`)
-	releaseRe = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)*)(?:-[0-9a-z.-]*[0-9a-z])?$`)
+	loaderName     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	versionEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	weeklyRe       = regexp.MustCompile(`^([0-9]{2})w([0-9]{2})([a-z])?$`)
+	releaseRe      = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)*)(?:-[0-9a-z.-]*[0-9a-z])?$`)
 )
 
 // Parse reads a version. It reports false when s is neither a release nor
@@ -282,16 +284,16 @@ func CheckRule(rule Rule) error {
 	if err := checkPattern(rule.Pattern); err != nil {
 		return fmt.Errorf("%w: pattern: %w", ErrInvalidRule, err)
 	}
-	if rule.VersionEnv == "" {
-		return fmt.Errorf("%w: versionEnv is empty", ErrInvalidRule)
+	if len(rule.VersionEnv) > 128 || !versionEnvName.MatchString(rule.VersionEnv) {
+		return fmt.Errorf("%w: invalid versionEnv", ErrInvalidRule)
 	}
 	if len(rule.Loaders) == 0 {
 		return fmt.Errorf("%w: no loaders", ErrInvalidRule)
 	}
 	seen := map[string]bool{}
 	for _, l := range rule.Loaders {
-		if l.Name == "" {
-			return fmt.Errorf("%w: a loader has no name", ErrInvalidRule)
+		if len(l.Name) > 40 || !loaderName.MatchString(l.Name) {
+			return fmt.Errorf("%w: invalid loader name", ErrInvalidRule)
 		}
 		if seen[l.Name] {
 			return fmt.Errorf("%w: loader %q is listed twice", ErrInvalidRule, l.Name)

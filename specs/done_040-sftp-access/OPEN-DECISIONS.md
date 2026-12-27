@@ -34,7 +34,7 @@ A server is identified by cluster, namespace and name, and names can repeat acro
 
 - Each cluster has its own SFTP endpoint, and it shows only that cluster's servers. Two clusters mean two SFTP addresses. (How a remote cluster's endpoint reaches permissions and files is OD-5.)
 - Logging in as `<user>` shows a tree: `/<server>` for servers in the cluster's default games namespace, and `/_namespaces/<namespace>/<server>` for servers in other namespaces. The `_` prefix cannot collide with a Kubernetes name.
-- Logging in as `<user>+<server>` (default games namespace) or `<user>+<namespace>/<server>` opens straight in that server's files. The login is split at the last `+`; Gameplane usernames (`[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}`) and Kubernetes names never contain `+`, so the split is unambiguous. The separator is a proposal from planning; valgul's answer settles both login forms, not the character.
+- Logging in as `<user>+<server>` (default games namespace) or `<user>+<namespace>/<server>` opens straight in that server's files. Planning proposed the `+` separator for these two login forms. The [login contract](contracts/api.md#post-sftpv1login) preserves `+` inside a valid email before its `@` so that panel usernames keep working under FR-005a.
 - Both forms take the same credentials and the same permission checks.
 
 ## OD-4: What happens with a stopped or sleeping server? (SETTLED: C, valgul 2026-11-22)

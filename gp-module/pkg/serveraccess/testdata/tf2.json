@@ -1,0 +1,13 @@
+{
+	"game":"team-fortress-2",
+	"image":"cm2network/tf2:latest@sha256:39c03ecbee022350a13aec49c7948263c00b5a0d5874b72faf0f4193de863e7b",
+	"storage":{"mountPath":"/home/steam/tf-dedicated","size":"15Gi"},
+	"env":[{"name":"HOME","value":"/home/steam"}],
+	"rcon":{"passwordEnv":"SRCDS_RCONPW","port":27015,"protocol":"source"},
+	"consoleMode":"rcon",
+	"configSchema":[{"default":"Gameplane TF2 Server","name":"SRCDS_HOSTNAME","type":"string"}],
+	"capabilities":{
+		"actions":[{"command":"say \"{{.Params.message}}\"","id":"broadcast","params":[{"displayName":"Message","name":"message","required":true,"type":"string"}]}],
+		"mods":{"extensions":[".so",".smx"],"install":{"allowedHosts":["github.com",".githubusercontent.com"],"maxSizeMB":256},"path":"tf/addons"}
+	}
+}

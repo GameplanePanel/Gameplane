@@ -43,7 +43,7 @@ func TestRestoreConfirmTopFolderNeedsChoice(t *testing.T) {
 	store := newTestStore(t)
 	k := newTopFolderFixtureClient(t, "world")
 	h := newUploadTestHandler(t, store, k)
-	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"generation":3}`)
+	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"uid":"`+testRestoreUID+`","generation":3}`)
 	expectBackupRefusal(t, rr, http.StatusBadRequest, "server.restore.confirm.top_folder_choice_required")
 	if confirmed, _, dropSet := topFolderSpec(t, k); confirmed || dropSet {
 		t.Fatalf("refused confirm changed the restore: confirmed %v, dropTopFolder set %v", confirmed, dropSet)
@@ -60,8 +60,8 @@ func TestRestoreConfirmTopFolderRecordsChoice(t *testing.T) {
 		body string
 		want bool
 	}{
-		{"use the contents", `{"generation":3,"dropTopFolder":true}`, true},
-		{"keep the folder", `{"generation":3,"dropTopFolder":false}`, false},
+		{"use the contents", `{"uid":"` + testRestoreUID + `","generation":3,"dropTopFolder":true}`, true},
+		{"keep the folder", `{"uid":"` + testRestoreUID + `","generation":3,"dropTopFolder":false}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newTestStore(t)
@@ -85,7 +85,7 @@ func TestRestoreConfirmIgnoresChoiceWithoutTopFolder(t *testing.T) {
 	store := newTestStore(t)
 	k := newTopFolderFixtureClient(t, "")
 	h := newUploadTestHandler(t, store, k)
-	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"generation":3,"dropTopFolder":true}`)
+	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"uid":"`+testRestoreUID+`","generation":3,"dropTopFolder":true}`)
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("status %d, want 202; body=%s", rr.Code, rr.Body)
 	}

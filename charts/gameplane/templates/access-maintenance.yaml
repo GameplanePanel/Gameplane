@@ -1,0 +1,27 @@
+{{- if and (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.standalone) .Values.api.accessMaintenance }}
+# Only the maintenance job needs to verify that the live API has stopped.
+# The native service account already has pod list for system logs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-api-maintenance
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: [deployments]
+    resourceNames: [gameplane-api]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-api-maintenance
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-maintenance }
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-api
+    namespace: {{ .Release.Namespace }}
+{{- end }}

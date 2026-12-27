@@ -10,22 +10,24 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/watch"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
-	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+// Exercise the write-time cache independently of the read projection.
+func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructured) {
+	redactServerConfig(gs, func() configRules { return c.rulesFor(ctx, gs) })
+}
 
 // Mirror the operator's immutable snapshot wire format, without fetching the
 // current catalog template when preparing a pinned server fixture.
@@ -59,7 +61,7 @@ func pinRedactionTemplate(t *testing.T, k *kube.Client, gs, tmpl *unstructured.U
 
 func catalogWithoutPasswords() *unstructured.Unstructured {
 	tmpl := redactTemplate()
-	tmpl.Object["spec"] = map[string]any{"configSchema": []any{
+	tmpl.Object["spec"] = map[string]any{"image": "game:1", "configSchema": []any{
 		map[string]any{"name": "MOTD", "type": "string"},
 		map[string]any{"name": "RCON_PASSWORD", "type": "string"},
 	}}
@@ -74,11 +76,11 @@ func TestServerTemplateUsesAdmittedSchema(t *testing.T) {
 	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(redactNS).Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	router := mountResourcesRouter(k)
-	if denied := do(t, router, http.MethodGet, "/servers/alpha/template", nil); denied.Code != http.StatusForbidden {
+	router, catalog, _ := serverPermissionRoutes(t, k)
+	if denied := do(t, router, http.MethodGet, "/servers/alpha/template", nil); denied.Code != http.StatusUnauthorized {
 		t.Fatalf("template read without permission: %d", denied.Code)
 	}
-	req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "templates:read")), http.MethodGet, "/servers/alpha/template", nil)
+	req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), catalog), http.MethodGet, "/servers/alpha/template", nil)
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, req)
 	var got map[string]any
@@ -94,7 +96,7 @@ func TestRedact_PinnedTemplateSurvivesCatalogPasswordRemoval(t *testing.T) {
 	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(redactNS).Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	router := mountResourcesRouter(k)
+	router := adminWorkloadRoutes(t, k)
 	for _, path := range []string{"/servers/alpha", "/servers/"} {
 		rr := do(t, router, http.MethodGet, path, nil)
 		if rr.Code != http.StatusOK {
@@ -158,7 +160,7 @@ func TestRedact_PinnedTemplateCacheSeparatesServersAndRevisions(t *testing.T) {
 }
 
 func TestRedact_InvalidPinnedTemplateFailsClosedWithoutCatalogFallback(t *testing.T) {
-	for _, mode := range []string{"missing", "malformed-revision", "uppercase-revision", "missing-uid", "mutable", "foreign-owner", "wrong-owner-name", "wrong-owner-kind", "wrong-owner-api", "deleting", "corrupt-content", "wrong-template", "wrong-namespace", "malformed-schema"} {
+	for _, mode := range []string{"missing", "malformed-revision", "uppercase-revision", "missing-uid", "mutable", "foreign-owner", "extra-owner", "wrong-owner-name", "wrong-owner-kind", "wrong-owner-api", "deleting", "corrupt-content", "wrong-template", "wrong-namespace", "malformed-schema"} {
 		t.Run(mode, func(t *testing.T) {
 			k := fakeKubeClient(catalogWithoutPasswords())
 			gs := serverWithConfig("alpha", plainConfig())
@@ -185,6 +187,8 @@ func TestRedact_InvalidPinnedTemplateFailsClosedWithoutCatalogFallback(t *testin
 				cm.Immutable = nil
 			case "foreign-owner":
 				cm.OwnerReferences[0].UID = "other-server"
+			case "extra-owner":
+				cm.OwnerReferences = append(cm.OwnerReferences, metav1.OwnerReference{Kind: "GameServer", UID: "other-server"})
 			case "wrong-owner-name":
 				cm.OwnerReferences[0].Name = "other-server"
 			case "wrong-owner-kind":
@@ -239,6 +243,56 @@ func TestRedact_PinnedSnapshotFailureIsNotCached(t *testing.T) {
 	}
 }
 
+func TestExplicitEmptyRevisionCannotReuseCatalogResult(t *testing.T) {
+	k := fakeKubeClient(catalogWithoutPasswords())
+	gs := serverWithConfig("alpha", plainConfig())
+	cache := newConfigRuleCache(k)
+	if cache.rulesFor(t.Context(), gs).failClosed {
+		t.Fatal("catalog lookup failed")
+	}
+	gs.SetAnnotations(map[string]string{kube.EffectiveTemplateRevisionAnnotation: ""})
+	if _, err := k.EffectiveGameTemplate(t.Context(), gs); err == nil {
+		t.Fatal("invalid pin was treated as absent")
+	}
+	if !cache.rulesFor(t.Context(), gs).failClosed {
+		t.Fatal("invalid pin reused a catalog result")
+	}
+}
+
+func TestSnapshotRetainsDeclaredProofAndExactInputs(t *testing.T) {
+	const number = int64(9007199254740993)
+	for _, proof := range []string{"", "missing-proof"} {
+		k := fakeKubeClient()
+		gs := serverWithConfig("alpha", plainConfig())
+		tmpl := redactTemplate()
+		tmpl.Object["spec"].(map[string]any)["number"] = number
+		cm := pinRedactionTemplate(t, k, gs, tmpl)
+		cm.Data["access-template-uid"] = "installation"
+		cm.Data["access-proof"] = proof
+		if proof == "" {
+			cm.Data["access-module-uid"] = "old-unsigned-module"
+		}
+		if _, err := k.Typed.CoreV1().ConfigMaps(cm.Namespace).Update(t.Context(), cm, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := k.EffectiveGameTemplate(t.Context(), gs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Object["spec"].(map[string]any)["number"] != number {
+			t.Fatal("snapshot lost the original integer before computing its digest")
+		}
+		resolved, err := kube.ResolveAccessTemplate(t.Context(), k, "operator", "cluster", got, "arena", "/data")
+		if proof == "" {
+			if err != nil || resolved.Identity != "installation:cluster/installation" {
+				t.Fatalf("legacy unsigned snapshot: %q %v", resolved.Identity, err)
+			}
+		} else if err == nil || resolved.Identity != "" {
+			t.Fatalf("declared proof lost when module owner was absent: %q %v", resolved.Identity, err)
+		}
+	}
+}
+
 func TestRedact_PinnedCloneRejectsPasswordDowngradeBeforeCreate(t *testing.T) {
 	for _, mode := range []string{"removed", "retyped", "missing-target", "missing-source", "unchanged-passwords", "empty-passwords"} {
 		t.Run(mode, func(t *testing.T) {
@@ -271,7 +325,7 @@ func TestRedact_PinnedCloneRejectsPasswordDowngradeBeforeCreate(t *testing.T) {
 			if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(redactNS).Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			rr := do(t, mountLifecycleRouter(k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"})
+			rr := do(t, adminWorkloadRoutes(t, k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"})
 			assertNoSecretLeak(t, rr.Body.String())
 			if mode == "unchanged-passwords" || mode == "empty-passwords" {
 				if rr.Code != http.StatusOK {
@@ -282,7 +336,12 @@ func TestRedact_PinnedCloneRejectsPasswordDowngradeBeforeCreate(t *testing.T) {
 				}
 				return
 			}
-			if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "current template") {
+			if mode == "missing-target" || mode == "missing-source" {
+				// Neither source nor destination may bypass the template's content checks.
+				if rr.Code != http.StatusForbidden {
+					t.Fatalf("unverifiable template: %d %s", rr.Code, rr.Body)
+				}
+			} else if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "current template") {
 				t.Fatalf("unsafe clone: %d %s", rr.Code, rr.Body)
 			}
 			if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(redactNS).Get(t.Context(), "beta", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
@@ -299,6 +358,7 @@ func TestRedact_PinnedFleetAndEventsUseSelectedClusterSnapshot(t *testing.T) {
 	k := fleetTestClient(catalogWithoutPasswords())
 	gs := serverWithConfig("alpha", plainConfig())
 	gs.SetNamespace(scope.DefaultNamespace)
+	testObjectIdentity(gs)
 	pinRedactionTemplate(t, k, gs, redactTemplate())
 	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace()).Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -306,33 +366,25 @@ func TestRedact_PinnedFleetAndEventsUseSelectedClusterSnapshot(t *testing.T) {
 	home := fleetTestClient(catalogWithoutPasswords())
 	reg := clusterTestRegistry(home)
 	reg.Set("remote", k)
-	rr := inventoryRequest(t, fleetRouter(reg), inventoryUser("remote", gs.GetNamespace(), "servers:read"), http.MethodGet, "/fleet/servers?cluster=remote")
+	reader := inventoryUser("remote", gs.GetNamespace(), "servers:read")
+	rt := fleetTestRuntime(t, reg)
+	rr := inventoryRequest(t, fleetTestRoutes(t, rt, reader), reader, http.MethodGet, "/fleet/servers?cluster=remote")
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "hello") {
 		t.Fatalf("fleet: %d %s", rr.Code, rr.Body)
 	}
 	assertNoSecretLeak(t, rr.Body.String())
-	if len(home.Typed.(*kubefake.Clientset).Actions()) != 0 {
-		t.Fatal("remote redaction consulted the home cluster")
+	for _, action := range home.Typed.(*kubefake.Clientset).Actions() {
+		if action.GetResource().Resource != "namespaces" {
+			t.Fatal("remote redaction consulted a home cluster object")
+		}
 	}
-	fw := watch.NewFake()
-	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependWatchReactor("gameservers", func(clienttesting.Action) (bool, watch.Interface, error) { return true, fw, nil })
-	ctx, cancel := context.WithCancel(auth.WithUser(t.Context(), inventoryUser("remote", gs.GetNamespace(), "servers:read")))
-	defer cancel()
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/events?cluster=remote", nil)
-	w := &lockedBuffer{header: http.Header{}}
-	done := make(chan struct{})
-	go func() { defer close(done); eventsHandler(reg)(w, req) }()
-	go fw.Add(gs)
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(w.String(), "data:") && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	queueServerEvents(k, gs)
+	w := do(t, eventSessionRouter(t, rt, reader.ID), http.MethodGet, "/events?cluster=remote", nil)
+	out := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(out, "data: ") || !strings.Contains(out, "hello") {
+		t.Fatalf("missing pinned event: %d %s", w.Code, out)
 	}
-	cancel()
-	<-done
-	if out := w.String(); !strings.Contains(out, "data:") || !strings.Contains(out, "hello") {
-		t.Fatalf("missing pinned event: %s", out)
-	}
-	assertNoSecretLeak(t, w.String())
+	assertNoSecretLeak(t, out)
 	if specConfig(t, gs.Object)["ADMIN_PASSWORD"] != "adm1n" {
 		t.Fatal("SSE redacted the shared watch object in place")
 	}

@@ -102,7 +102,32 @@ Helm never deletes CRDs that come from a `crds/` directory, so removing the `gam
 
 ## Upgrades and rollback
 
-Keep both `ref.tag` values at the same version and change them in one commit. The operator expects the CRDs of its own release.
+Preserve the installed database driver, storage, connection Secret and key,
+TLS settings and any bundled PostgreSQL version in the workload HelmRelease.
+The empty `values: {}` example above is for a new installation.
+
+For the first upgrade to per-server access, including from v0.6.2 and v0.6.4,
+follow the [fenced cutover](upgrades/per-server-access.md). Use two separately
+reviewed workload revisions. Suspend automatic reconciliation before changing
+versions and prevent automatic rollback across the access boundary.
+
+1. Fence ingress and writers, stop the old API and retain verified backups.
+   Reconcile the maintenance revision with `spec.values.api.accessMaintenance`
+   set to `true` and `spec.values.api.accessResetCheckpoint` set to `""`.
+   If you use the separate CRD release, reconcile that release first and
+   wait for the target CRDs to be Established before updating the workload.
+   Otherwise the chart's hook applies them before the operator.
+2. Confirm the API is at zero, the reset protocol is `pending` and all API
+   Pods have exited. Complete the cutover backup, fenced inventory, activation and
+   checkpoint checks in the cutover guide. Reconcile the workload again with
+   maintenance off and the verified `policy` digest in
+   `spec.values.api.accessResetCheckpoint`. Resume normal reconciliation
+   only after verifying the panel behind the fence.
+
+Keep the workload and CRD `ref.tag` values at the same target version. On an
+already activated panel, apply the target CRDs before starting the new operator.
+Never roll back a panel binary across the access boundary. Use the
+[fenced recovery procedure](upgrades/per-server-access.md#restore-under-a-fence).
 
 Roll the operator back only together with its CRDs. From 0.5.0 an older operator cannot update scheduled Backups under the newer Backup CRD, and its retention selects Backups by schedule label alone. Read [Scheduled backup retention and provenance](operator-operations.md#scheduled-backup-retention-and-provenance) before such a rollback.
 

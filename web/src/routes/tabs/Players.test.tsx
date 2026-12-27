@@ -1,3 +1,4 @@
+import { projectedPlayers, renderModerator } from "@/test/renderModerator";
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import type { ReactElement } from "react";
 import { describe, it, expect } from "vitest";
@@ -91,9 +92,9 @@ describe("PlayersTab", () => {
   it("lists the whitelist and adds an entry", async () => {
     const added: string[] = [];
     server.use(
-      http.get("/servers/alpha/players", () => HttpResponse.json(makePlayers())),
+      http.get("/servers/alpha/players", () => HttpResponse.json(projectedPlayers())),
       http.get("/servers/alpha/players/whitelist", () =>
-        HttpResponse.json(["alice", "carol"]),
+        HttpResponse.json(["alice", "carol"].map(name => ({name,displayName:name}))),
       ),
       http.post("/servers/alpha/players/whitelist/add", async ({ request }) => {
         const b = (await request.json()) as { name?: string };
@@ -101,7 +102,7 @@ describe("PlayersTab", () => {
         return HttpResponse.json({ ok: true });
       }),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator(["allowlist.view","allowlist.add"]);
     // The collapsed Whitelist section advertises the count from the query.
     const toggle = await screen.findByText(/Whitelist \(2\)/);
     await userEvent.click(toggle);
@@ -137,37 +138,36 @@ describe("PlayersTab", () => {
     expect(screen.queryByText("unknown")).not.toBeInTheDocument();
   });
 
-  it("sends the Steam ID, not the display name, when kicking a named row", async () => {
+  it("sends only the operation reference when kicking a player with a visible Steam ID", async () => {
     const entry = makePlayerEntry();
-    const kicked: string[] = [];
+    const kicked: unknown[] = [];
     server.use(
       http.get("/servers/alpha/players", () =>
-        HttpResponse.json(makePlayers({ online: 1, players: [entry.steamId], entries: [entry] })),
+        HttpResponse.json(projectedPlayers({ online: 1, players: [entry.steamId], entries: [entry] })),
       ),
       http.post("/servers/alpha/players/kick", async ({ request }) => {
-        const b = (await request.json()) as { name?: string };
-        if (b.name) kicked.push(b.name);
+        kicked.push(await request.json());
         return HttpResponse.json({ ok: true });
       }),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator(["players.roster","players.kick","players.identityDetails"]);
     await screen.findByText("Pilot_Vance");
-    await userEvent.click(screen.getByRole("button", { name: "Kick" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Kick" }));
     const kickButtons = await screen.findAllByRole("button", { name: "Kick" });
     await userEvent.click(kickButtons[kickButtons.length - 1]);
-    await waitFor(() => expect(kicked).toEqual([entry.steamId]));
+    await waitFor(() => expect(kicked).toEqual([{target:"kick-ref-0"}]));
   });
 
   it("shows the Steam ID next to the display name in the kick confirmation", async () => {
     const entry = makePlayerEntry();
     server.use(
       http.get("/servers/alpha/players", () =>
-        HttpResponse.json(makePlayers({ online: 1, players: [entry.steamId], entries: [entry] })),
+        HttpResponse.json(projectedPlayers({ online: 1, players: [entry.steamId], entries: [entry] })),
       ),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator(["players.roster","players.kick","players.identityDetails"]);
     await screen.findByText("Pilot_Vance");
-    await userEvent.click(screen.getByRole("button", { name: "Kick" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Kick" }));
     expect(await screen.findByText(entry.steamId)).toBeInTheDocument();
   });
 
@@ -175,12 +175,12 @@ describe("PlayersTab", () => {
     const entry = makePlayerEntry({ displayName: undefined });
     server.use(
       http.get("/servers/alpha/players", () =>
-        HttpResponse.json(makePlayers({ online: 1, players: [entry.steamId], entries: [entry] })),
+        HttpResponse.json(projectedPlayers({ online: 1, players: [entry.steamId], entries: [entry] })),
       ),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator(["players.roster","players.kick","players.identityDetails"]);
     await screen.findByText(entry.steamId);
-    await userEvent.click(screen.getByRole("button", { name: "Kick" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Kick" }));
     await screen.findByPlaceholderText(/Reason/i);
     expect(screen.getAllByText(entry.steamId)).toHaveLength(2);
   });

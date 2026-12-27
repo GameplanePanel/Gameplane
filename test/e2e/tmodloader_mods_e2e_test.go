@@ -115,49 +115,7 @@ func TestGameServer_TModLoader_Mods(t *testing.T) {
 
 	waitPVCBound(t, ns, gsName+"-data", 90*time.Second)
 	requireAgentReady(t, ns, gsName)
-
-	// Wait for the agent to report mods readiness
-	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
-		resp, body, err := cli.Get("/servers/" + gsName + "/mods")
-		if err != nil {
-			return false, "GET /mods: " + err.Error()
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false, fmt.Sprintf("status=%d body=%s", resp.StatusCode, string(body))
-		}
-		return true, ""
-	})
-
-	// Install a test mod file into the configured Mods directory
-	modName := "testmod.tmod"
-	resp, body, err := installMod(t, cli, gsName, map[string]any{
-		"url":  modDownloadURL,
-		"name": modName,
-		"meta": map[string]any{
-			"provider":      "custom",
-			"projectId":     "e2e-tmodloader-test",
-			"versionId":     "v1",
-			"versionNumber": "1.0.0",
-		},
-	})
-	if err != nil {
-		t.Fatalf("POST /mods/install: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("install expected 200, got %d body=%q", resp.StatusCode, string(body))
-	}
-
-	mods := listServerMods(t, cli, gsName)
-	found := false
-	for _, m := range mods {
-		if m.Name == modName {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected mod %q to be listed after install, got: %+v", modName, mods)
-	}
+	waitForMods(t, cli, gsName)
+	// The template exposes direct URLs only. No catalog is available.
+	checkDirectModInstall(t, cli, gsName, "Mods", "testmod.tmod", http.StatusForbidden)
 }

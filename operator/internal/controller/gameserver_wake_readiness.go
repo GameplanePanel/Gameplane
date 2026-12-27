@@ -7,7 +7,6 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -45,7 +44,7 @@ func qualifiedGameStartup(ctx context.Context, reader client.Reader, gs *gamepla
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if gs.UID == "" || ss.UID == "" || !metav1.IsControlledBy(&ss, gs) || !ss.DeletionTimestamp.IsZero() ||
+	if gs.UID == "" || ss.UID == "" || !currentServerWorkload(&ss, gs) ||
 		ss.Spec.Replicas == nil || *ss.Spec.Replicas == 0 || ss.Status.ObservedGeneration < ss.Generation {
 		return false, nil
 	}
@@ -53,7 +52,7 @@ func qualifiedGameStartup(ctx context.Context, reader client.Reader, gs *gamepla
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-0"}, &pod); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if pod.UID == "" || !metav1.IsControlledBy(&pod, &ss) || !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodRunning || !podReady(&pod) {
+	if pod.UID == "" || !soleWorkloadController(&pod, &ss, "StatefulSet") || !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodRunning || !podReady(&pod) {
 		return false, nil
 	}
 	// The caller may have an informer snapshot from before the agent cleared

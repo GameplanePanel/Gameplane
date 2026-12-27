@@ -148,6 +148,73 @@ describe("specFrom", () => {
 });
 
 describe("SourceDialog", () => {
+  const archive = makeModuleSource({
+    metadata: { name: "archive" },
+    spec: { type: "http", http: { url: "https://e/m.zip", secretRef: { name: "team-read" } } },
+  });
+
+  it("keeps a delegated credential on its original recipient until it is explicitly dropped", async () => {
+    const confirm = renderDialog({ source: archive });
+    const url = screen.getByDisplayValue("https://e/m.zip");
+    const keep = screen.getByRole("checkbox", { name: /Keep existing credential/ });
+    expect(keep).toBeChecked();
+    expect(url).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: /Allow plain HTTP/ })).toBeDisabled();
+    expect(screen.getByDisplayValue("team-read")).toHaveAttribute("readonly");
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith({ name: "archive", spec: archive.spec }));
+    fireEvent.click(keep);
+    expect(url).toBeEnabled();
+    expect(screen.queryByDisplayValue("team-read")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("archive-creds")).not.toBeInTheDocument();
+    fireEvent.change(url, { target: { value: "https://new.example/m.zip" } });
+    expect(keep).toBeDisabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(confirm).toHaveBeenLastCalledWith({
+      name: "archive", spec: { type: "http", http: { url: "https://new.example/m.zip" } },
+    }));
+  });
+
+  it("requires positive credential authority, including for private URL components", async () => {
+    renderDialog();
+    expect(screen.queryByPlaceholderText("registry-creds")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("community"), { target: { value: "new" } });
+    await selectType("git");
+    expect(screen.queryByPlaceholderText("gh-creds")).not.toBeInTheDocument();
+    const url = screen.getByPlaceholderText("https://github.com/example/gameplane-modules");
+    const add = screen.getByRole("button", { name: "Add source" });
+    for (const value of ["https://u@example.org/a", "https://example.org/a?sig=key", "https://example.org/a#data", "other@example.org:a"]) {
+      fireEvent.change(url, { target: { value } });
+      expect(add).toBeDisabled();
+    }
+    for (const value of ["git@example.org:public", "ssh://git@example.org/public"]) {
+      fireEvent.change(url, { target: { value } });
+      expect(add).toBeEnabled();
+    }
+  });
+
+  it("keeps hidden URL credentials on the same TLS settings and rejects reusing the old Secret", async () => {
+    const confirm = renderDialog({ source: { ...archive, urlRedacted: true }, canLinkCredential: true });
+    const url = screen.getByDisplayValue("https://e/m.zip");
+    const tls = screen.getByRole("checkbox", { name: /Allow plain HTTP/ });
+    const credential = screen.getByDisplayValue("team-read");
+    expect(url).toBeDisabled();
+    fireEvent.change(credential, { target: { value: "new-secret" } });
+    expect(url).toBeEnabled();
+    expect(tls).toBeDisabled();
+    fireEvent.change(url, { target: { value: "https://other.example/m.zip" } });
+    expect(tls).toBeEnabled();
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.change(credential, { target: { value: " team-read " } });
+    expect(save).toBeDisabled();
+    fireEvent.change(credential, { target: { value: "new-secret" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith({
+      name: "archive", spec: { type: "http", http: { url: "https://other.example/m.zip", secretRef: { name: "new-secret" } } },
+    }));
+  });
+
   it("renders oci fields by default and switches per type", async () => {
     renderDialog();
     expect(screen.getByText("Registry URL")).toBeInTheDocument();
@@ -221,6 +288,8 @@ describe("SourceDialog", () => {
     fireEvent.change(screen.getByPlaceholderText("ghcr.io/gameplanepanel/gameplane-modules"), {
       target: { value: "ghcr.io/x" },
     });
+    expect(submitBtn).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText("minecraft-java, valheim"), { target: { value: "relative/../path" } });
     expect(submitBtn).toBeDisabled();
     expect(onConfirm).not.toHaveBeenCalled();
   });
@@ -375,19 +444,22 @@ describe("SourceDialog", () => {
     });
   });
 
-  it("prefills keyed verify when editing a signed source", () => {
+  it("keeps the transparency log requirement when saving a signed source", async () => {
+    const onConfirm = vi.fn();
     const signed = makeModuleSource({
       metadata: { name: "upstream" },
       spec: {
         type: "oci",
         oci: { url: "ghcr.io/x", modules: [{ name: "mc" }] },
-        verify: { key: { name: "cosign-pub" } },
+        verify: { key: { name: "cosign-pub" }, requireTransparencyLog: true },
       },
     });
     renderWithQuery(
-      <SourceDialog open onOpenChange={() => undefined} source={signed} onConfirm={vi.fn()} />,
+      <SourceDialog open onOpenChange={() => undefined} source={signed} onConfirm={onConfirm} />,
     );
     expect(screen.getByDisplayValue("cosign-pub")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onConfirm).toHaveBeenCalledWith({ name: "upstream", spec: signed.spec });
   });
 
   it("validates git source requires URL", async () => {

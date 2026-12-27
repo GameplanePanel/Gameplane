@@ -18,6 +18,8 @@ describe("CaptureWarningBanner", () => {
 
   it("displays retention duration", () => {
     render(<CaptureWarningBanner retentionHours={24} />);
+    expect(screen.getByText(/Access requires permission for the capture backend\./)).toBeInTheDocument();
+    expect(screen.queryByText(/administrators only/i)).not.toBeInTheDocument();
     expect(screen.getByText(/currently 24 hours/i)).toBeInTheDocument();
   });
 

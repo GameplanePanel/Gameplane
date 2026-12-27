@@ -25,6 +25,7 @@ func shareKeySourceRouter(t *testing.T, secret *corev1.Secret, opts RegistryShar
 		}
 	}
 	r := chi.NewRouter()
+	r.Use(settingsAdminSession(t, newTestStore(t), k))
 	MountRegistryShareWithOptions(r, k, "gameplane-system", opts)
 	return r
 }
@@ -49,7 +50,8 @@ func TestRegistryShareKeySourceVocabulary(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      registry.DefaultKeySecretName("curseforge"),
 			Namespace: "gameplane-system",
-			Labels:    map[string]string{registry.RegistryKeySecretLabel: "true"},
+			UID:       "local-key", ResourceVersion: "1",
+			Labels: map[string]string{registry.RegistryKeySecretLabel: "true"},
 		},
 		Data: map[string][]byte{"apiKey": []byte("k-secret")},
 	}

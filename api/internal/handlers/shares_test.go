@@ -15,11 +15,14 @@ import (
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // wantShareNotFoundBody is the exact byte-for-byte body every "invalid"
@@ -32,14 +35,49 @@ var wantShareNotFoundBody = []byte(`{"error":"not found"}` + "\n")
 // store.CreateShareLink (which takes *time.Time; nil = never expires).
 func ptrTime(t time.Time) *time.Time { return &t }
 
+func allShareFields(...string) bool { return true }
+
 // mountSharesRouter wires both the authenticated (owner) and public share
 // routes onto one router, mirroring how api/cmd/main.go mounts them (in
 // different middleware groups, but against the same reg/store).
 func mountSharesRouter(reg *kube.Registry, store *db.Store) http.Handler {
+	rt := &access.Runtime{Registry: reg, Store: store}
+	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
 	r := chi.NewRouter()
-	MountShareLinks(r, reg, store)
-	MountPublicShares(r, reg, store, auth.ShareLimiter)
+	r.Group(func(protected chi.Router) {
+		protected.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if caller := auth.UserFromContext(req.Context()); caller != nil {
+					token, csrf, err := sessions.Create(req.Context(), caller.ID)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusInternalServerError)
+						return
+					}
+					req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+					req.Header.Set("X-Gameplane-CSRF", csrf)
+				}
+				next.ServeHTTP(w, req)
+			})
+		})
+		protected.Use(sessions.Authenticate, sessions.MCPTokenGuard, sessions.SFTPSessionGuard, rbac.MiddlewareWithServerAccess(rt, nil))
+		MountShareLinks(protected, reg, store)
+	})
+	MountPublicShares(r, rt, auth.ShareLimiter)
 	return r
+}
+
+// Public shares resolve the same registration, namespace and effective
+// template as an authenticated server request.
+func shareTestClient(objects ...runtime.Object) *kube.Client {
+	template := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gameplane.local/v1alpha1", "kind": "GameTemplate",
+		"metadata": map[string]any{"name": "share-game", "uid": "share-template"},
+		"spec":     map[string]any{"game": "test"},
+	}}
+	k := fakeKubeClient(append(objects, template)...)
+	k.Typed = bindingTestRegistry().Default().Typed
+	return k
 }
 
 // insertShareTestUser inserts a minimal user row and returns its ID, so
@@ -48,9 +86,10 @@ func insertShareTestUser(t *testing.T, store *db.Store, username string) int64 {
 	t.Helper()
 	var id int64
 	if err := store.DB.QueryRowContext(t.Context(),
-		`INSERT INTO users(username, role) VALUES (?, ?) RETURNING id`, username, "admin").Scan(&id); err != nil {
+		`INSERT INTO users(username, role) VALUES (?, ?) RETURNING id`, username, assignedServersOnly).Scan(&id); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
+	pgBind(t, store, id, assignedServersOnly)
 	return id
 }
 
@@ -61,11 +100,19 @@ func newShareTestServer(name string, ownerID int64) *unstructured.Unstructured {
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
 		"metadata": map[string]any{
-			"name":      name,
-			"namespace": "gameplane-games",
+			"name":              name,
+			"namespace":         "gameplane-games",
+			"uid":               "uid-" + name,
+			"resourceVersion":   "1",
+			"creationTimestamp": time.Now().UTC().Add(-time.Hour).Format(time.RFC3339),
 			"annotations": map[string]any{
 				"gameplane.local/owner-id": strconv.FormatInt(ownerID, 10),
 			},
+		},
+		"spec": map[string]any{
+			"idle":        map[string]any{"enabled": true},
+			"templateRef": map[string]any{"name": "share-game"},
+			"networking":  map[string]any{"expose": "LoadBalancer"},
 		},
 		"status": map[string]any{
 			"phase": "Running",
@@ -80,6 +127,7 @@ func newShareTestServer(name string, ownerID int64) *unstructured.Unstructured {
 			},
 			"agent": map[string]any{
 				"playersOnline": int64(3),
+				"lastHeartbeat": time.Now().UTC().Format(time.RFC3339),
 			},
 		},
 	}}
@@ -95,6 +143,7 @@ func newShareTestServerPrivateOnly(name string, ownerID int64) *unstructured.Uns
 		"metadata": map[string]any{
 			"name":      name,
 			"namespace": "gameplane-games",
+			"uid":       "uid-" + name,
 			"annotations": map[string]any{
 				"gameplane.local/owner-id": strconv.FormatInt(ownerID, 10),
 			},
@@ -136,6 +185,9 @@ func shareReq(t *testing.T, h http.Handler, method, path string, body any, user 
 	}
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
+	if rr.Code == http.StatusOK && rr.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("share responses must not be cached")
+	}
 	return rr.Code, rr.Body.Bytes()
 }
 
@@ -145,7 +197,7 @@ func TestShareCreateReturnsTokenOnce(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-create")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-create", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-create", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-create", Role: "admin"}
 
@@ -187,7 +239,7 @@ func TestChangeShareWakePermission(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	server := newShareTestServer("srv-edit", ownerID)
 	server.SetUID("uid-edit")
-	reg.Set("local", fakeKubeClient(server))
+	reg.Set("local", shareTestClient(server))
 	h := mountSharesRouter(reg, store)
 	expiry := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	token, link, err := store.CreateShareLinkForServer(t.Context(), "local", "gameplane-games", server.GetName(), "uid-edit", ownerID, false, &expiry)
@@ -202,7 +254,7 @@ func TestChangeShareWakePermission(t *testing.T) {
 		want int
 	}{
 		{"anonymous", nil, map[string]bool{"canStart": true}, http.StatusUnauthorized},
-		{"other admin", &auth.User{ID: ownerID + 1, Role: "admin"}, map[string]bool{"canStart": true}, http.StatusForbidden},
+		{"other admin", &auth.User{ID: bindingTestAdmin(t, store), Role: "admin"}, map[string]bool{"canStart": true}, http.StatusForbidden},
 		{"missing flag", owner, map[string]any{}, http.StatusBadRequest},
 		{"null flag", owner, map[string]any{"canStart": nil}, http.StatusBadRequest},
 		{"wrong type", owner, map[string]any{"canStart": "true"}, http.StatusBadRequest},
@@ -247,7 +299,7 @@ func TestShareResolveValidToken(t *testing.T) {
 	annotations["internal.example/note"] = "internal-only note"
 	server.SetAnnotations(annotations)
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(server))
+	reg.Set("local", shareTestClient(server))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-resolve", Role: "admin"}
 
@@ -303,7 +355,7 @@ func TestShareResolvePrivateEndpointOmitted(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-private")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServerPrivateOnly("srv-private", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServerPrivateOnly("srv-private", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-private", Role: "admin"}
 
@@ -339,7 +391,7 @@ func TestShareResolveInvalidToken(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-invalid")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-invalid", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-invalid", ownerID)))
 	h := mountSharesRouter(reg, store)
 
 	ctx := context.Background()
@@ -360,7 +412,7 @@ func TestShareResolveInvalidToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create link to revoke: %v", err)
 	}
-	if err := store.RevokeShareLink(ctx, "local", revokedLink.Namespace, revokedLink.ServerName, revokedLink.ID); err != nil {
+	if err := store.RevokeServerShare(ctx, "local", revokedLink.Namespace, revokedLink.ServerName, revokedLink.ID, revokedLink.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke link: %v", err)
 	}
 
@@ -399,7 +451,7 @@ func TestShareStartCanStartGate(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-start")
 	reg := kube.NewRegistry("local")
-	k := fakeKubeClient(newShareTestServer("srv-start", ownerID))
+	k := shareTestClient(newShareTestServer("srv-start", ownerID))
 	reg.Set("local", k)
 	h := mountSharesRouter(reg, store)
 	ctx := context.Background()
@@ -458,6 +510,7 @@ func TestSharePublicPayloadSafe(t *testing.T) {
 				},
 			},
 			"spec": map[string]interface{}{
+				"networking": map[string]any{"expose": "LoadBalancer"},
 				"templateRef": map[string]interface{}{
 					"name": "minecraft-java",
 				},
@@ -484,7 +537,7 @@ func TestSharePublicPayloadSafe(t *testing.T) {
 
 	// Extract the public response fields.
 	status := getPhase(obj)
-	address := getPublicAddress(obj)
+	address := getPublicAddress(obj, allShareFields, shareTestLoadBalancer(obj, "192.0.2.1"))
 	players := getPlayersOnline(obj)
 
 	// Verify status is present and safe.
@@ -564,13 +617,39 @@ func TestShareNodePortPlayerAddress(t *testing.T) {
 			if tc.provider != "" {
 				ep["tunnelProvider"] = tc.provider
 			}
-			got := getPublicAddress(obj)
+			got := getPublicAddress(obj, allShareFields, nil)
 			if tc.wantHost == "" {
 				if got != nil {
 					t.Fatalf("unexpected share address %+v", got)
 				}
 			} else if got == nil || got.Host != tc.wantHost || got.Port != 31234 {
 				t.Fatalf("got %+v, want %s port 31234", got, tc.wantHost)
+			}
+		})
+	}
+}
+
+func TestShareOmitsPrivateOrUnclassifiedAddresses(t *testing.T) {
+	for _, tc := range []struct {
+		name, expose, provider string
+		private                any
+	}{
+		{"default service", "", "", false},
+		{"cluster service", "ClusterIP", "", false},
+		{"tailnet missing private flag", "LoadBalancer", "tailscale", nil},
+		{"unreviewed tunnel", "LoadBalancer", "unknown", false},
+		{"malformed private flag", "LoadBalancer", "frp", "true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			obj := newShareTestServer("arena", 1)
+			obj.Object["spec"] = map[string]any{"networking": map[string]any{"expose": tc.expose}}
+			endpoint := map[string]any{"host": "10.43.0.4", "port": int64(25565), "tunnelProvider": tc.provider}
+			if tc.private != nil {
+				endpoint["private"] = tc.private
+			}
+			obj.Object["status"].(map[string]any)["endpoints"] = []any{endpoint}
+			if got := getPublicAddress(obj, allShareFields, nil); got != nil {
+				t.Fatalf("exposed private endpoint: %+v", got)
 			}
 		})
 	}
@@ -607,7 +686,7 @@ func TestSharePrefersPublishedHostnameAndItsPort(t *testing.T) {
 			obj := newShareTestServer("world", 1)
 			obj.Object["spec"] = map[string]any{"networking": map[string]any{"expose": "NodePort", "hostname": tc.configured}}
 			obj.Object["status"].(map[string]any)["endpoints"] = tc.endpoints
-			if got := getPublicAddress(obj); got == nil || *got != tc.want {
+			if got := getPublicAddress(obj, allShareFields, nil); got == nil || *got != tc.want {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}
 		})
@@ -624,7 +703,7 @@ func TestSharePrefersLoadBalancerDNSMatchingTemplateHostname(t *testing.T) {
 		map[string]any{"host": gameHost, "serviceAddress": gameHost, "port": int64(25565)},
 	}
 	want := shareAddr{gameHost, 25565}
-	if got := getPublicAddress(obj); got == nil || *got != want {
+	if got := getPublicAddress(obj, allShareFields, nil); got == nil || *got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
@@ -652,7 +731,7 @@ func TestSharePrivateEndpointNotReturned(t *testing.T) {
 	}
 
 	// getPublicAddress should return nil because the only endpoint is private.
-	address := getPublicAddress(obj)
+	address := getPublicAddress(obj, allShareFields, nil)
 	if address != nil {
 		t.Fatalf("expected nil address for private-only endpoints, got %+v", address)
 	}
@@ -676,7 +755,7 @@ func TestSharePrivateEndpointNotReturned(t *testing.T) {
 		},
 	}
 
-	address = getPublicAddress(obj)
+	address = getPublicAddress(obj, allShareFields, nil)
 	if address == nil {
 		t.Fatal("expected address for mixed endpoints, got nil")
 	}
@@ -691,9 +770,9 @@ func TestSharePrivateEndpointNotReturned(t *testing.T) {
 func TestShareRevokeOwnerOnly(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-revoke")
-	strangerID := insertShareTestUser(t, store, "stranger-revoke")
+	strangerID := bindingTestAdmin(t, store)
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-revoke", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-revoke", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-revoke", Role: "admin"}
 	stranger := &auth.User{ID: strangerID, Username: "stranger-revoke", Role: "admin"}
@@ -749,7 +828,7 @@ func TestShareRevokeUnknownID_404(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-revoke-404")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-revoke-404", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-revoke-404", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-revoke-404", Role: "admin"}
 
@@ -770,8 +849,10 @@ func TestShareClusterScoping(t *testing.T) {
 	localServer := newShareTestServer("srv-scoped", ownerID)
 	remoteServer := newShareTestServer("srv-scoped", ownerID)
 
-	localK := fakeKubeClient(localServer)
-	remoteK := fakeKubeClient(remoteServer)
+	registration := newCluster("remote-cluster", nil, nil)
+	registration.SetUID("remote-registration")
+	localK := shareTestClient(localServer, registration)
+	remoteK := shareTestClient(remoteServer)
 
 	reg.Set("local", localK)
 	h := mountSharesRouter(reg, store)
@@ -790,7 +871,7 @@ func TestShareClusterScoping(t *testing.T) {
 	}
 
 	// Now register remote-cluster.
-	reg.Set("remote-cluster", remoteK)
+	reg.SetWithUID("remote-cluster", registration.GetUID(), remoteK)
 
 	// 2. Resolve now succeeds and resolves to remote-cluster.
 	status, body := shareReq(t, h, "GET", "/shares/"+token, nil, nil, "203.0.113.21:1")
@@ -817,13 +898,13 @@ func TestShareClusterScoping(t *testing.T) {
 	}
 
 	// 4. Revoke on "local" cluster must fail (link belongs to remote-cluster).
-	err = store.RevokeShareLink(ctx, "local", link.Namespace, link.ServerName, link.ID)
+	err = store.RevokeServerShare(ctx, "local", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{})
 	if err == nil {
 		t.Fatalf("expected error revoking remote link with local cluster, got nil")
 	}
 
 	// 5. Revoke on "remote-cluster" succeeds.
-	err = store.RevokeShareLink(ctx, "remote-cluster", link.Namespace, link.ServerName, link.ID)
+	err = store.RevokeServerShare(ctx, "remote-cluster", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{})
 	if err != nil {
 		t.Fatalf("revoke with correct cluster failed: %v", err)
 	}
@@ -837,7 +918,7 @@ func TestShareCreateExpiryNeitherFieldRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-expiry-neither")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-expiry-neither", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-expiry-neither", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-expiry-neither", Role: "admin"}
 
@@ -853,7 +934,7 @@ func TestShareCreateExpiryBothFieldsRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-expiry-both")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-expiry-both", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-expiry-both", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-expiry-both", Role: "admin"}
 
@@ -872,7 +953,7 @@ func TestShareCreateNeverExpires(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-never-expires")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-never-expires", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-never-expires", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-never-expires", Role: "admin"}
 
@@ -906,7 +987,7 @@ func TestShareCreateAbsoluteExpiresAt(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-abs-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-abs-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-abs-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-abs-expiry", Role: "admin"}
 
@@ -937,7 +1018,7 @@ func TestShareCreateExpiresAtMalformedRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-bad-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-bad-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-bad-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-bad-expiry", Role: "admin"}
 
@@ -955,7 +1036,7 @@ func TestShareCreateExpiresAtPastRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-past-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-past-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-past-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-past-expiry", Role: "admin"}
 
@@ -973,7 +1054,7 @@ func TestShareCreateDeprecatedExpiresInPastRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-deprecated-past-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-deprecated-past-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-deprecated-past-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-deprecated-past-expiry", Role: "admin"}
 
@@ -992,7 +1073,7 @@ func TestShareCreateDeprecatedExpiresIn(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-deprecated-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-deprecated-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-deprecated-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-deprecated-expiry", Role: "admin"}
 
@@ -1044,7 +1125,7 @@ func TestShareRevokeScopedToPathServer(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-revoke-scope")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(
+	reg.Set("local", shareTestClient(
 		newShareTestServer("srv-scope-a", ownerID),
 		newShareTestServer("srv-scope-b", ownerID),
 	))
@@ -1086,7 +1167,7 @@ func TestShareRevokeUnknownIDReturns404(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-revoke-unknown")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-revoke-unknown", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-revoke-unknown", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-revoke-unknown", Role: "admin"}
 
@@ -1103,7 +1184,7 @@ func TestShareLinkStopsResolvingWhenCreatorDeleted(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-deleted")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-owner-deleted", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-owner-deleted", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-deleted", Role: "admin"}
 
@@ -1146,7 +1227,7 @@ func TestShareListIncludesRevokedStatus(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-list-revoked")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-list-revoked", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-list-revoked", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-list-revoked", Role: "admin"}
 
@@ -1157,7 +1238,7 @@ func TestShareListIncludesRevokedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := store.RevokeShareLink(ctx, "local", link.Namespace, link.ServerName, link.ID); err != nil {
+	if err := store.RevokeServerShare(ctx, "local", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 
@@ -1210,7 +1291,7 @@ func TestShareLinkRejectedWhenServerRecreated(t *testing.T) {
 
 	// Control: server created an hour before the link, so the link is valid.
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(serverWithCreation("srv-recreated", ownerID, time.Now().Add(-time.Hour))))
+	reg.Set("local", shareTestClient(serverWithCreation("srv-recreated", ownerID, time.Now().Add(-time.Hour))))
 	h := mountSharesRouter(reg, store)
 	if status, body := shareReq(t, h, "GET", "/shares/"+token, nil, nil, "203.0.113.61:1"); status != http.StatusOK {
 		t.Fatalf("resolve against older server: status = %d, want 200; body=%s", status, body)
@@ -1218,7 +1299,7 @@ func TestShareLinkRejectedWhenServerRecreated(t *testing.T) {
 
 	// The server was deleted and recreated after the link was minted.
 	reg2 := kube.NewRegistry("local")
-	reg2.Set("local", fakeKubeClient(serverWithCreation("srv-recreated", ownerID, time.Now().Add(time.Hour))))
+	reg2.Set("local", shareTestClient(serverWithCreation("srv-recreated", ownerID, time.Now().Add(time.Hour))))
 	h2 := mountSharesRouter(reg2, store)
 	status, body := shareReq(t, h2, "GET", "/shares/"+token, nil, nil, "203.0.113.62:1")
 	if status != http.StatusNotFound {
@@ -1239,15 +1320,11 @@ func TestShareLinkRejectedWhenServerRecreated(t *testing.T) {
 // TestServerDeleteRevokesShareLinks verifies that DELETE /servers/{name}
 // revokes that server's share links, and only that server's.
 func TestServerDeleteRevokesShareLinks(t *testing.T) {
-	store := newTestStore(t)
-	ownerID := insertShareTestUser(t, store, "owner-delete-revoke")
-	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(
-		newShareTestServer("srv-del", ownerID),
-		newShareTestServer("srv-keep", ownerID),
-	))
-	r := chi.NewRouter()
-	MountResources(r, reg, store)
+	ownerID := ownerOnlyTestOwnerID
+	server := newShareTestServer("srv-del", ownerID)
+	testObjectIdentity(server)
+	k := shareTestClient(server, newShareTestServer("srv-keep", ownerID))
+	r, store := ownerOperationRoutes(t, clusterTestRegistry(k))
 
 	delToken, _, err := store.CreateShareLink(t.Context(), "local", "gameplane-games", "srv-del", ownerID, false, nil)
 	if err != nil {
@@ -1258,7 +1335,7 @@ func TestServerDeleteRevokesShareLinks(t *testing.T) {
 		t.Fatalf("CreateShareLink srv-keep: %v", err)
 	}
 
-	if status, body := shareReq(t, r, "DELETE", "/servers/srv-del", nil, nil, "203.0.113.64:1"); status != http.StatusNoContent {
+	if status, body := shareReq(t, r, "DELETE", "/servers/srv-del", nil, serverOwnerUser(), "203.0.113.64:1"); status != http.StatusNoContent {
 		t.Fatalf("delete status = %d, want 204; body=%s", status, body)
 	}
 
@@ -1287,7 +1364,7 @@ func shareStatusFor(t *testing.T, store *db.Store, ownerID int64, name, serverUI
 		t.Fatalf("CreateShareLinkForServer: %v", err)
 	}
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(live))
+	reg.Set("local", shareTestClient(live))
 	status, _ := shareReq(t, mountSharesRouter(reg, store), "GET", "/shares/"+token, nil, nil, addr)
 	return status
 }
@@ -1303,7 +1380,7 @@ func TestShareLinkServerUIDMismatch404(t *testing.T) {
 		t.Fatalf("CreateShareLinkForServer: %v", err)
 	}
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(serverWithUID("srv-uid-mm", ownerID, time.Now().Add(-time.Hour), "uid-new")))
+	reg.Set("local", shareTestClient(serverWithUID("srv-uid-mm", ownerID, time.Now().Add(-time.Hour), "uid-new")))
 	h := mountSharesRouter(reg, store)
 	status, body := shareReq(t, h, "GET", "/shares/"+token, nil, nil, "203.0.113.71:1")
 	if status != http.StatusNotFound || !bytes.Equal(body, wantShareNotFoundBody) {
@@ -1326,7 +1403,7 @@ func TestShareLinkServerUIDMatch200(t *testing.T) {
 		t.Fatalf("CreateShareLinkForServer: %v", err)
 	}
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(serverWithUID("srv-uid-ok", ownerID, time.Now().Add(time.Hour), "uid-same")))
+	reg.Set("local", shareTestClient(serverWithUID("srv-uid-ok", ownerID, time.Now().Add(time.Hour), "uid-same")))
 	h := mountSharesRouter(reg, store)
 	if status, body := shareReq(t, h, "GET", "/shares/"+token, nil, nil, "203.0.113.73:1"); status != http.StatusOK {
 		t.Fatalf("resolve with matching UID: status=%d body=%s, want 200", status, body)
@@ -1378,7 +1455,7 @@ func TestShareManagementAfterServerRecreation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := kube.NewRegistry("local")
-			reg.Set("local", fakeKubeClient(serverWithUID(name, ownerID, tc.created, "uid-live")))
+			reg.Set("local", shareTestClient(serverWithUID(name, ownerID, tc.created, "uid-live")))
 			h := mountSharesRouter(reg, store)
 			status, body := shareReq(t, h, "GET", "/servers/"+name+":shares", nil, owner, "")
 			if status != http.StatusOK {
@@ -1405,6 +1482,12 @@ func TestShareManagementAfterServerRecreation(t *testing.T) {
 				if status != wantStatus {
 					t.Errorf("uid %q edit: status %d, want %d, body %s", uid, status, wantStatus, body)
 				}
+				if !wantVisible {
+					status, body = shareReq(t, h, "DELETE", "/servers/"+name+"/shares/"+id, nil, owner, "")
+					if status != http.StatusNotFound {
+						t.Errorf("uid %q revoke: status %d, want 404, body %s", uid, status, body)
+					}
+				}
 			}
 		})
 	}
@@ -1416,7 +1499,7 @@ func TestShareCreateStoresServerUID(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-uid-create")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(serverWithUID("srv-uid-create", ownerID, time.Now().Add(-time.Hour), "uid-create")))
+	reg.Set("local", shareTestClient(serverWithUID("srv-uid-create", ownerID, time.Now().Add(-time.Hour), "uid-create")))
 	h := mountSharesRouter(reg, store)
 
 	status, body := shareReq(t, h, "POST", "/servers/srv-uid-create:shares?namespace=gameplane-games",

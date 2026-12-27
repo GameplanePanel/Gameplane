@@ -77,10 +77,10 @@ describe("DNS routes", () => {
     }
   });
 
-  it("refuses the zone detail of a cluster where the user is not an administrator", async () => {
+  it.each(["local", "edge"])("refuses the zone detail even with a workload wildcard on %s", async (workload) => {
     let asked = 0;
     server.use(
-      http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: { local: { "*": ["*"] } } }))),
+      http.get("/users/me", () => HttpResponse.json(makeUser({ role:"operator", permissionsByCluster: { [workload]: { "*": ["*"] } } }))),
       http.get("/dns/zones/example-com", () => {
         asked += 1;
         return HttpResponse.json(makeZone({ cluster: "edge" }));

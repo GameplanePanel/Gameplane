@@ -17,6 +17,7 @@ func TestConfig_GetAll_DBError(t *testing.T) {
 	store := newTestStore(t)
 	dbtest.DropTable(t.Context(), t, store, "config")
 	r := chi.NewRouter()
+	r.Use(settingsAdminSession(t, store, fakeKubeClient()))
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()
 	r.ServeHTTP(rr, httpReq("GET", "/admin/config/", ""))
@@ -35,6 +36,7 @@ func TestConfig_GetAll_SkipsUnknownKeys(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 	r := chi.NewRouter()
+	r.Use(settingsAdminSession(t, store, fakeKubeClient()))
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()
 	r.ServeHTTP(rr, httpReq("GET", "/admin/config/", ""))
@@ -49,6 +51,7 @@ func TestConfig_Put_DBError(t *testing.T) {
 	store := newTestStore(t)
 	dbtest.DropTable(t.Context(), t, store, "config")
 	r := chi.NewRouter()
+	r.Use(settingsAdminSession(t, store, fakeKubeClient()))
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()
 	r.ServeHTTP(rr, httpReq("PUT", "/admin/config/general", `{"instanceName":"k","defaultNamespace":"n"}`))

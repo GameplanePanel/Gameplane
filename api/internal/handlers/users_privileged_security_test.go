@@ -14,8 +14,11 @@ import (
 // A delegated manager may create accounts with an ordinary role but not with
 // a role that carries a privileged permission; a full admin may do both.
 func TestUsersPriv_CreateRoleGrantGate(t *testing.T) {
-	caller := pgUser(501, "users:manage")
+	caller := &auth.User{}
 	srv, store, _ := newUsersServer(t, caller)
+	seedRole(t, store, "account-manager", "users:manage", "users:lookup", "roles:read", "servers:read")
+	caller.ID = seedUser(t, store, "delegated-manager", "account-manager", "")
+	bindAccountActor(t, store, caller, "account-manager")
 	seedRole(t, store, "up-create-priv", "users:manage")
 	seedRole(t, store, "up-create-plain", "servers:read")
 
@@ -33,8 +36,7 @@ func TestUsersPriv_CreateRoleGrantGate(t *testing.T) {
 		t.Fatalf("delegated manager creating plain-role user: want 200 got %d body=%s", status, body)
 	}
 
-	caller.Role = rbac.RoleAdmin
-	caller.Perms = nil
+	bindAccountActor(t, store, caller, rbac.RoleAdmin)
 	status, body = doReq(t, "POST", srv.URL+"/users", map[string]any{
 		"username": "up-new-admin", "password": "longenoughpw1", "role": "up-create-priv",
 	})
@@ -48,7 +50,9 @@ func TestUsersPriv_CreateRoleGrantGate(t *testing.T) {
 func TestUsersPriv_UpdateGates(t *testing.T) {
 	caller := pgUser(0, "users:manage", "roles:manage")
 	srv, store, _ := newUsersServer(t, caller)
-	caller.ID = seedUser(t, store, "up-upd-manager", "viewer", "")
+	seedRole(t, store, "profile-manager", "users:manage", "roles:manage", "users:profile:read", "roles:read")
+	caller.ID = seedUser(t, store, "up-upd-manager", "profile-manager", "")
+	bindAccountActor(t, store, caller, "profile-manager")
 	seedRole(t, store, "up-upd-priv", "users:manage")
 	seedRole(t, store, "up-upd-plain", "servers:read")
 	privTarget := seedUser(t, store, "up-upd-target", "viewer", "")
@@ -73,12 +77,14 @@ func TestUsersPriv_UpdateGates(t *testing.T) {
 // Delete, password reset and binding changes on a privileged account are
 // refused for a delegated manager.
 func TestUsersPriv_DeleteResetAndBindingGates(t *testing.T) {
-	caller := pgUser(0, "users:manage")
+	caller := &auth.User{}
 	srv, store, _ := newUsersServer(t, caller)
-	caller.ID = seedUser(t, store, "up-bind-manager", "viewer", "")
+	seedRole(t, store, "binding-manager", "users:manage", "users:profile:read", "bindings:read", "scopeRoles:read", "servers:read")
+	caller.ID = seedUser(t, store, "up-bind-manager", "binding-manager", "manager-fixture-password")
+	bindAccountActor(t, store, caller, "binding-manager")
 	seedRole(t, store, "up-bind-priv", "users:manage")
 	seedRole(t, store, "up-bind-plain", "servers:read")
-	target := seedUser(t, store, "up-bind-target", "viewer", "")
+	target := seedUser(t, store, "up-bind-target", "viewer", "privileged-fixture-password")
 	pgBind(t, store, target, "up-bind-priv")
 	base := srv.URL + "/users/" + strconv.FormatInt(target, 10)
 
@@ -89,31 +95,46 @@ func TestUsersPriv_DeleteResetAndBindingGates(t *testing.T) {
 		map[string]any{"password": "brand-new-password-1"}); status != http.StatusForbidden {
 		t.Fatalf("reset privileged password: want 403 got %d body=%s", status, body)
 	}
-	// Target holds a privileged role, so binding even an ordinary role is refused.
-	if status, body := doReq(t, "POST", base+"/bindings", map[string]any{
-		"roleName": "up-bind-plain", "namespace": scope.DefaultNamespace, "cluster": scope.DefaultCluster,
-	}); status != http.StatusForbidden {
-		t.Fatalf("bind plain role to privileged account: want 403 got %d body=%s", status, body)
+	// A bound manager with both views can assign an ordinary workload role.
+	// The identical request for a protected account must hide its existence.
+	plainTarget := seedUser(t, store, "up-bind-plain-user", assignedServersOnly, "ordinary-fixture-password")
+	pgBind(t, store, plainTarget, assignedServersOnly)
+	ordinary := srv.URL + "/users/" + strconv.FormatInt(plainTarget, 10)
+	if status, body := doReq(t, "POST", ordinary+"/reset-password", map[string]any{"password": "another-valid-password"}); status != http.StatusNoContent {
+		t.Fatalf("reset ordinary account: %d %s", status, body)
 	}
-	// Binding a privileged role to any account is refused for a delegated manager.
-	plainTarget := seedUser(t, store, "up-bind-plain-user", "viewer", "")
-	if status, body := doReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(plainTarget, 10)+"/bindings", map[string]any{
-		"roleName": "up-bind-priv", "namespace": scope.DefaultNamespace, "cluster": scope.DefaultCluster,
-	}); status != http.StatusForbidden {
-		t.Fatalf("bind privileged role: want 403 got %d body=%s", status, body)
+	routes, _ := bindingTestRouter(t, store, caller.ID, bindingTestRegistry())
+	path := func(id int64) string { return "/users/" + strconv.FormatInt(id, 10) + "/bindings" }
+	r := addBindingReq{RoleName: "up-bind-plain", Namespace: scope.DefaultNamespace, Cluster: scope.DefaultCluster}
+	if w := remoteBindingRequest(t, routes, http.MethodPost, path(plainTarget), r); w.Code != http.StatusCreated {
+		t.Fatalf("ordinary grant: %d %s", w.Code, w.Body)
 	}
-	if status, body := doReq(t, "DELETE",
-		base+"/bindings/up-bind-priv/"+scope.DefaultNamespace+"?cluster="+scope.DefaultCluster, nil); status != http.StatusForbidden {
-		t.Fatalf("delete binding on privileged account: want 403 got %d body=%s", status, body)
+	if w := remoteBindingRequest(t, routes, http.MethodPost, path(target), r); w.Code != http.StatusNotFound {
+		t.Fatalf("protected grant: %d %s", w.Code, w.Body)
+	}
+	r.RoleName = "up-bind-priv"
+	if w := remoteBindingRequest(t, routes, http.MethodPost, path(plainTarget), r); w.Code != http.StatusBadRequest {
+		t.Fatalf("panel privilege passed to workload: %d %s", w.Code, w.Body)
+	}
+	revoke := func(uid int64, want int) {
+		t.Helper()
+		w := remoteBindingRequest(t, routes, http.MethodDelete, path(uid)+"/up-bind-plain/"+scope.DefaultNamespace+"?cluster="+scope.DefaultCluster, nil)
+		if w.Code != want {
+			t.Fatalf("revoke: %d %s, want %d", w.Code, w.Body, want)
+		}
+	}
+	revoke(target, http.StatusNotFound)
+	revoke(plainTarget, http.StatusNoContent)
+	if status, body := doReq(t, http.MethodDelete, ordinary, nil); status != http.StatusNoContent {
+		t.Fatalf("delete ordinary account: %d %s", status, body)
 	}
 }
 
 // A full administrator passes the same gates on a privileged account.
 func TestUsersPriv_FullAdminChangesPrivilegedAccount(t *testing.T) {
-	caller := &auth.User{ID: 1, Role: rbac.RoleAdmin}
-	srv, store, _ := newUsersServer(t, caller)
+	srv, store, _ := newAdminUsersServer(t)
 	seedRole(t, store, "up-admin-priv", "users:manage")
-	target := seedUser(t, store, "up-admin-target", "viewer", "")
+	target := seedUser(t, store, "up-admin-target", "viewer", "initial-password")
 	pgBind(t, store, target, "up-admin-priv")
 	base := srv.URL + "/users/" + strconv.FormatInt(target, 10)
 
@@ -129,8 +150,7 @@ func TestUsersPriv_FullAdminChangesPrivilegedAccount(t *testing.T) {
 // A password reset ends every session the target had, so a session token
 // that worked before the reset is rejected afterwards.
 func TestUsersPriv_ResetPasswordRevokesOldSession(t *testing.T) {
-	caller := &auth.User{ID: 1, Role: rbac.RoleAdmin}
-	srv, store, _ := newUsersServer(t, caller)
+	srv, store, _ := newAdminUsersServer(t)
 	target := seedUser(t, store, "up-reset-target", "viewer", "originalpassword")
 
 	sessions := auth.NewSessionStore(store)

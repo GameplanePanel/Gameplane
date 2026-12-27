@@ -39,8 +39,15 @@ Regenerate replaces the row in one transaction; revoke deletes it. No expiry (OD
 | created_at | TEXT NOT NULL | |
 | last_used_at | TEXT | |
 | revoked_at | TEXT | |
+| seeded | INTEGER NOT NULL DEFAULT 0 | 1 for a local deployment seed (migration 026) |
+| registration_uid | TEXT NOT NULL DEFAULT '' | Registration that owns the token (migration 033) |
 
-At most 2 active per cluster (rotation).
+Allow at most two active tokens per registration, including the local
+deployment seed. The API can bind an active unbound seed to the local
+registration once when the deployment supplies the same Secret. Replacing
+the seed ends its sessions in the same transaction. Keep service token
+digests after revocation, including after the 30-day history window.
+A retired Secret must never displace the current seed on restart.
 
 ## sftp_sessions
 

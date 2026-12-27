@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "node:url";
 import { captureLocator } from "./capture";
+import { screenshotShareToken } from "../../src/test/screenshotShares";
 
 // T191 (specs/done_014-heroui-web-rebuild/tasks.md): Slice 5 — Share links screen
 // captures, for comparison against assets/design-export/screenshots/<id>.png per
@@ -130,40 +131,10 @@ async function setTheme(page: Page, theme: "light" | "dark"): Promise<void> {
   }, theme);
 }
 
-// Pins POST /servers/{name}:shares to a fixed token. The shared MSW handler
-// (src/test/handlers.ts) returns a random token_<base36>. That makes
-// CreatedDialog's URL a different length on every run, and in break-all
-// monospace a different wrap and dialog height. The token below makes
-// `http://localhost:5173/share/<token>` exactly 65 characters, the same
-// length as the design's sample URL in VM7ro. It is the same fetch-shim
-// technique as mockShareResolve above: page.route cannot see traffic that
-// MSW's service worker answers.
-const SHOT_SHARE_TOKEN = "8f3ac1e0b2d94f7c9a5e6b7d1c0e2f4a5b6c7";
-
-async function mockShareCreate(page: Page, token: string): Promise<void> {
-  await page.addInitScript((t: string) => {
-    const originalFetch = window.fetch.bind(window);
-    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input.toString();
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "POST" && /\/servers\/[^/?]+:shares(\?|$)/.test(url)) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              id: "share-shot",
-              createdAt: "2026-07-28T00:00:00Z",
-              expiresAt: null,
-              canStart: false,
-              token: t,
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          ),
-        );
-      }
-      return originalFetch(input, init);
-    };
-  }, token);
-}
+// Exercise the same create and list requests as the dashboard. The first
+// screenshot share has a predictable 37-character token so the URL wraps
+// consistently at the design width.
+const SHOT_SHARE_TOKEN = screenshotShareToken(1);
 
 // Exact-match tab click, mirroring slice2b.spec.ts's clickTab(). Used for
 // the outer "Settings" tab and for the "Share links" entry in Settings.tsx's
@@ -265,15 +236,13 @@ test.describe("Slice 5: Share links — Settings surfaces (Desktop — 1440x900)
 
   test("VM7ro: Settings — Share links (created dialog)", async ({ page }) => {
     await setTheme(page, "light");
-    await mockShareCreate(page, SHOT_SHARE_TOKEN);
     await openShareLinks(page);
     await page.getByRole("button", { name: /^create link$/i }).click();
     const createDialog = page.getByRole("dialog", {
       name: /^create share link for mc-survival$/i,
     });
     await expect(createDialog).toBeVisible({ timeout: 10_000 });
-    // CreateDialog.onSuccess closes this dialog and opens CreatedDialog
-    // (ShareLinks.tsx).
+    // The created dialog opens only once a fresh owner list confirms the ID.
     await createDialog.getByRole("button", { name: /^create link$/i }).click();
     const createdDialog = page.getByRole("dialog", { name: /^share link created$/i });
     await expect(createdDialog).toBeVisible({ timeout: 10_000 });

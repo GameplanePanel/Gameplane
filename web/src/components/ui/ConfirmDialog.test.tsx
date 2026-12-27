@@ -65,10 +65,33 @@ describe("ConfirmDialog", () => {
     const btn = screen.getByRole("button", { name: "Confirm" });
     expect(btn).toBeDisabled();
     const inp = screen.getByPlaceholderText("Type to confirm") as HTMLInputElement;
+    expect(inp).toHaveAccessibleName("Type DELETE to confirm");
     await userEvent.type(inp, "DELETE");
     expect(btn).toBeEnabled();
     await userEvent.click(btn);
     expect(onConfirm).toHaveBeenCalled();
+  });
+
+  it("clears an in-progress phrase when the target changes and locks it during submission", async () => {
+    const user = userEvent.setup();
+    const props = {
+      open: true, title: "Delete", description: "Permanently delete the server.",
+      onOpenChange: vi.fn(), onConfirm: vi.fn(),
+    };
+    const { rerender } = render(<ConfirmDialog {...props} confirmPhrase="alpha" />);
+    const input = screen.getByRole("textbox", { name: "Type alpha to confirm" });
+    await user.type(input, "beta");
+    rerender(<ConfirmDialog {...props} confirmPhrase="beta" />);
+    const current = screen.getByRole("textbox", { name: "Type beta to confirm" });
+    expect(current).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    await user.type(current, "beta");
+    rerender(<ConfirmDialog {...props} confirmPhrase="beta" busy />);
+    expect(screen.getByRole("textbox", { name: "Type beta to confirm" })).toHaveValue("beta");
+    expect(current).toHaveAttribute("readonly");
+    await user.keyboard("{Escape}");
+    expect(props.onOpenChange).not.toHaveBeenCalled();
+    expect(props.onConfirm).not.toHaveBeenCalled();
   });
 
   it("shows busy label when busy", () => {

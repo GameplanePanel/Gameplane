@@ -52,6 +52,30 @@ describe("DnsZoneDetailPage", () => {
     expect(navigate).toHaveBeenCalledWith({ to: "/admin", search: { section: "general" } });
   });
 
+  it("does not fetch zone details for a workload administrator awaiting a panel decision", async () => {
+    const reads: string[] = [];
+    server.use(
+      http.get("/users/me", () => HttpResponse.json({
+        id: 9, username: "workload-admin", role: "scoped",
+        permissionsByCluster: { local: { "*": ["config:manage", "config:read"] }, edge: { "*": ["*"] } },
+      })),
+      http.get("/dns/zones/example-com", ({ request }) => {
+        reads.push(request.url);
+        return HttpResponse.json(makeZone());
+      }),
+      http.get("/dns/zones/example-com/records", ({ request }) => {
+        reads.push(request.url);
+        return HttpResponse.json({ items: [] });
+      }),
+    );
+    route.search = { cluster: "edge" };
+    renderWithQuery(<DnsZoneDetailPage />);
+    expect(await screen.findByRole("button", { name: "General" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "DNS zones" })).toBeNull();
+    expect(screen.queryByText("example.com")).toBeNull();
+    expect(reads).toEqual([]);
+  });
+
   it("reads the zone from the cluster named in the URL", async () => {
     route.search = { cluster: "edge" };
     const clusters: (string | null)[] = [];

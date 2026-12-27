@@ -12,11 +12,19 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/GameplanePanel/gameplane/agent/internal/caps"
+	"github.com/GameplanePanel/gameplane/agent/internal/target"
 )
 
 // postUpload sends a multipart upload with the given filename + payload.
 func postUpload(t *testing.T, srv *httptest.Server, field, filename string, payload []byte) (int, []byte) {
+	t.Helper()
+	return postUploadAt(t, srv, "/mods/upload", field, filename, payload)
+}
+
+func postUploadAt(t *testing.T, srv *httptest.Server, path, field, filename string, payload []byte) (int, []byte) {
 	t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -30,7 +38,7 @@ func postUpload(t *testing.T, srv *httptest.Server, field, filename string, payl
 	if err := mw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/mods/upload", &buf)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+path, &buf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +50,27 @@ func postUpload(t *testing.T, srv *httptest.Server, field, filename string, payl
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, out
+}
+
+func TestMountedScopedUploadRefusesReplacement(t *testing.T) {
+	root := t.TempDir()
+	router := chi.NewRouter()
+	router.Route("/v1/targets/{uid}", func(r chi.Router) {
+		r.Use(target.Guard("current"))
+		Mount(r, root, modsSpec("mods", nil))
+	})
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	const path = "/v1/targets/current/scoped/mods/upload"
+	for i, content := range []string{"original", "replacement"} {
+		status, body := postUploadAt(t, srv, path, "file", "custom.jar", []byte(content))
+		if status != []int{http.StatusOK, http.StatusConflict}[i] {
+			t.Fatalf("upload %d: %d %s", i, status, body)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "mods", "custom.jar")); err != nil || string(data) != "original" {
+		t.Fatalf("installed file = %q, err = %v", data, err)
+	}
 }
 
 func TestUpload_HappyPath(t *testing.T) {

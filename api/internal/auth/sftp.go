@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
@@ -137,54 +138,65 @@ func (s *SessionStore) AddSFTPKey(ctx context.Context, userID int64, name, publi
 	return s.InsertSFTPKey(ctx, userID, name, parsed.Normalized, parsed.Fingerprint)
 }
 
-// GenerateAndStoreSFTPPassword generates a password of the given length, hashes it with HashPassword,
-// replaces the user's row (SetSFTPPassword, which revokes old password sessions) and returns the
-// clear text exactly once.
+// GenerateAndStoreSFTPPassword is for callers that need only the one-time value.
 func (s *SessionStore) GenerateAndStoreSFTPPassword(ctx context.Context, userID int64, length int) (string, error) {
+	pw, _, err := s.IssueSFTPPassword(ctx, userID, length)
+	return pw, err
+}
+
+// IssueSFTPPassword returns the one-time value and the creation time written
+// with its hash. A separate read could pick up a concurrent replacement.
+func (s *SessionStore) IssueSFTPPassword(ctx context.Context, userID int64, length int) (string, time.Time, error) {
 	pw, err := GenerateSFTPPassword(length)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	hash, err := HashPassword(ctx, pw)
 	if err != nil {
-		return "", fmt.Errorf("sftp password: hash: %w", err)
+		return "", time.Time{}, fmt.Errorf("sftp password: hash: %w", err)
 	}
-	if err := s.SetSFTPPassword(ctx, userID, hash, length); err != nil {
-		return "", err
+	createdAt := time.Now().UTC()
+	if err := s.setSFTPPassword(ctx, userID, hash, length, createdAt); err != nil {
+		return "", time.Time{}, err
 	}
-	return pw, nil
+	return pw, createdAt, nil
 }
 
 // VerifySFTPPassword checks pw for username. It ALWAYS spends an argon2 verify (VerifyDummy when the
 // user or the password row is missing). It returns the user's id and session_epoch, read in the same query.
 func (s *SessionStore) VerifySFTPPassword(ctx context.Context, username, pw string) (userID, epoch int64, ok bool, err error) {
+	verified, ok, err := s.verifySFTPPassword(ctx, username, pw)
+	return verified.userID, verified.epoch, ok, err
+}
+
+func (s *SessionStore) verifySFTPPassword(ctx context.Context, username, pw string) (VerifiedSFTPLogin, bool, error) {
 	var (
 		id   int64
 		ep   int64
 		hash sql.NullString
 	)
-	err = s.db.DB.QueryRowContext(ctx, `
+	err := s.db.DB.QueryRowContext(ctx, `
 		SELECT u.id, u.session_epoch, p.hash
 		FROM users u LEFT JOIN sftp_passwords p ON p.user_id = u.id
-		WHERE u.username = ?`, username,
+		WHERE u.username = ? AND `+activeAccountSQL, username,
 	).Scan(&id, &ep, &hash)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !hash.Valid) {
 		if derr := VerifyDummy(ctx, pw); errors.Is(derr, ErrPasswordBusy) {
-			return 0, 0, false, fmt.Errorf("verify sftp password: %w", derr)
+			return VerifiedSFTPLogin{}, false, fmt.Errorf("verify sftp password: %w", derr)
 		}
-		return 0, 0, false, nil
+		return VerifiedSFTPLogin{}, false, nil
 	}
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("verify sftp password: %w", err)
+		return VerifiedSFTPLogin{}, false, fmt.Errorf("verify sftp password: %w", err)
 	}
 	good, err := VerifyPassword(ctx, pw, hash.String)
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("verify sftp password: %w", err)
+		return VerifiedSFTPLogin{}, false, fmt.Errorf("verify sftp password: %w", err)
 	}
 	if !good {
-		return 0, 0, false, nil
+		return VerifiedSFTPLogin{}, false, nil
 	}
-	return id, ep, true, nil
+	return VerifiedSFTPLogin{userID: id, epoch: ep, marker: sessionDigest(hash.String)}, true, nil
 }
 
 // SFTPUserByName returns the user (with Perms loaded) and users.session_epoch.
@@ -195,10 +207,11 @@ func (s *SessionStore) SFTPUserByName(ctx context.Context, username string) (*Us
 		ep int64
 	)
 	err := s.db.DB.QueryRowContext(ctx,
-		`SELECT id, username, display_name, email, role, session_epoch FROM users WHERE username = ?`, username,
+		`SELECT id, username, COALESCE(display_name, ''), COALESCE(email, ''), role, session_epoch
+		 FROM users u WHERE username = ? AND `+activeAccountSQL, username,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &ep)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("load sftp user and session epoch: %w", err)
 	}
 	perms, err := s.LoadPerms(ctx, u.ID)
 	if err != nil {

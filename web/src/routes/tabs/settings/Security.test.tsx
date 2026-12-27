@@ -388,10 +388,23 @@ describe("needsFileAccessWarning", () => {
 });
 
 describe("SettingsTab security section", () => {
+  function securityFields(runAsUser: boolean) {
+    return {
+      uid: "alpha-uid", resourceVersion: "15", fields: { runAsUser: null, runAsGroup: null, fsGroup: null },
+      controls: {
+        runAsUser: { kind: "security-id", editable: runAsUser },
+        runAsGroup: { kind: "security-id", editable: false },
+        fsGroup: { kind: "security-id", editable: true },
+      },
+    };
+  }
+
   function serve(gs: GameServer, onPut: (body: GameServer) => void) {
     server.use(
-      http.get("/templates/:name", () => HttpResponse.json(makeTemplate())),
+      http.get("/servers/:name/template", () => HttpResponse.json(makeTemplate())),
       http.get("/servers/:name", () => HttpResponse.json(gs)),
+      http.get("/servers/:name/settings/security", () => HttpResponse.json(securityFields(true))),
+      http.post("/servers/:name/access/preview", () => HttpResponse.json([{ status: "permitted" }])),
       http.put("/servers/:name", async ({ request }) => {
         const body = (await request.json()) as GameServer;
         onPut(body);
@@ -402,7 +415,8 @@ describe("SettingsTab security section", () => {
 
   function renderSettings(gs: GameServer, permissions: string[] = ALL) {
     return renderWithQuery(
-      <ResourceTargetProvider target={{ cluster: "local", name: "alpha" }} access={accessFor(permissions)}>
+      <ResourceTargetProvider target={{ cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" }}
+        access={{ ...accessFor(permissions), fullSettings: true, availableActions: ["settings.security.view", "settings.security.edit"], isOwner: true }}>
         <SettingsTab gs={gs} name="alpha" />
       </ResourceTargetProvider>,
     );
@@ -411,7 +425,48 @@ describe("SettingsTab security section", () => {
   const startedServer = () =>
     makeServer({ status: { phase: "Running", security: { applied: { runAsUser: { value: 1000, source: "ModuleDefault" } } } } });
 
-  it("lists Security between Placement and RBAC & access", async () => {
+  it("withdraws file confirmation when a specific security selector is revoked", async () => {
+    const put = vi.fn<(body: GameServer) => void>();
+    serve(startedServer(), put);
+    let editable = true;
+    const previews: unknown[] = [];
+    server.use(
+      http.get("/servers/alpha/settings/security", ({request}) => {
+        const params = new URL(request.url).searchParams;
+        expect(params.get("namespace")).toBe("gameplane-games");
+        expect(params.get("expectedUid")).toBe("alpha-uid");
+        return HttpResponse.json(securityFields(editable));
+      }),
+      http.post("/servers/alpha/access/preview", async ({request}) => {
+        previews.push(await request.json());
+        return HttpResponse.json([{status:"permitted"}]);
+      }),
+    );
+    const view = renderSettings(startedServer());
+    await userEvent.click(await screen.findByRole("tab", { name: "Security" }));
+    const user = await screen.findByRole("button", { name: /Run-as user/ });
+    await waitFor(() => expect(user).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /Run-as group/ })).toBeNull();
+    await userEvent.click(user);
+    await userEvent.click(await screen.findByRole("option", { name: "Custom value" }));
+    await userEvent.type(screen.getByLabelText("Run-as user value"), "2000{Enter}");
+    const save = screen.getByRole("button", {name: "Save changes"});
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(previews).toContainEqual({ expectedUid:"alpha-uid", requests: [{
+      action:"settings.security.edit", selector:{field:"runAsUser"}, value:{value:2000},
+      operation:{transport:"HTTP", name:"PUT /servers/{name}/settings/security"},
+    }] });
+    await userEvent.click(save);
+    expect(await screen.findByRole("alertdialog")).toBeVisible();
+    editable = false;
+    await view.client.invalidateQueries({queryKey:["resource", "local", "gameplane-games", "alpha", "alpha-uid", "typed-settings", "security"]});
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Filesystem group/ })).toBeEnabled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("lists Security between Placement and Share Links", async () => {
     serve(makeServer(), vi.fn<(body: GameServer) => void>());
     renderSettings(makeServer());
     const nav = await screen.findByRole("navigation");
@@ -420,7 +475,7 @@ describe("SettingsTab security section", () => {
 
     expect(placementIdx).toBeGreaterThanOrEqual(0);
     expect(labels[placementIdx + 1]).toBe("Security");
-    expect(labels[placementIdx + 2]).toBe("RBAC & access");
+    expect(labels[placementIdx + 2]).toBe("Share Links");
   });
 
   it("opens the Advanced security section from its tab", async () => {
@@ -444,7 +499,8 @@ describe("SettingsTab security section", () => {
     renderSettings(startedServer());
 
     await userEvent.click(await screen.findByRole("tab", { name: "Security" }));
-    await userEvent.click(await screen.findByRole("button", { name: /Run-as user/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Run-as user/ })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /Run-as user/ }));
     await userEvent.click(await screen.findByRole("option", { name: "Custom value" }));
     await userEvent.type(screen.getByLabelText("Run-as user value"), "2000{Enter}");
 
@@ -467,7 +523,8 @@ describe("SettingsTab security section", () => {
     renderSettings(startedServer());
 
     await userEvent.click(await screen.findByRole("tab", { name: "Security" }));
-    await userEvent.click(await screen.findByRole("button", { name: /Run-as user/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Run-as user/ })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /Run-as user/ }));
     await userEvent.click(await screen.findByRole("option", { name: "Custom value" }));
     await userEvent.type(screen.getByLabelText("Run-as user value"), "2000{Enter}");
 
@@ -488,7 +545,8 @@ describe("SettingsTab security section", () => {
     renderSettings(makeServer());
 
     await userEvent.click(await screen.findByRole("tab", { name: "Security" }));
-    await userEvent.click(await screen.findByRole("button", { name: /Run-as user/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Run-as user/ })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /Run-as user/ }));
     await userEvent.click(await screen.findByRole("option", { name: "Custom value" }));
     await userEvent.type(screen.getByLabelText("Run-as user value"), "2000{Enter}");
 
@@ -506,7 +564,8 @@ describe("SettingsTab security section", () => {
     renderSettings(startedServer());
 
     await userEvent.click(await screen.findByRole("tab", { name: "Security" }));
-    await userEvent.click(await screen.findByRole("button", { name: /Filesystem group/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Filesystem group/ })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /Filesystem group/ }));
     await userEvent.click(await screen.findByRole("option", { name: "Custom value" }));
     await userEvent.type(screen.getByLabelText("Filesystem group value"), "5{Enter}");
 

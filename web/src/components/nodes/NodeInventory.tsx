@@ -83,19 +83,21 @@ export function NodeInventory({ clusterId = "", onClusterChange, embedded = fals
   // Keep the all-cluster scope list alive while filtering so capped or unavailable
   // clusters remain selectable. Identical all-cluster queries share their cache.
   const scopes = useQuery({ queryKey: ["fleet", "inventory", ""], queryFn: ({ signal }) => Fleet.inventory({}, signal), enabled: !embedded, staleTime: 30_000 });
-  const selectedItems = useMemo(() => (inventory.data?.items ?? []).filter((item) => !clusterId || item.cluster === clusterId), [inventory.data, clusterId]);
+  const inventoryData = inventory.isSuccess ? inventory.data : undefined;
+  const scopeData = !embedded && scopes.isSuccess ? scopes.data : undefined;
+  const selectedItems = useMemo(() => (inventoryData?.items ?? []).filter((item) => !clusterId || item.cluster === clusterId), [inventoryData, clusterId]);
   const missingInventory = selectedItems.filter((item) => !Array.isArray(item.view.nodes));
-  const partial = inventory.data?.partial === true || missingInventory.length > 0;
-  const issues = [...inventory.data?.issues ?? [], ...missingInventory.map((item) => ({ cluster: item.cluster, code: "unavailable", message: intl.formatMessage(messages.missingInventory) }))];
+  const partial = inventoryData?.partial === true || missingInventory.length > 0;
+  const issues = [...inventoryData?.issues ?? [], ...missingInventory.map((item) => ({ cluster: item.cluster, code: "unavailable", message: intl.formatMessage(messages.missingInventory) }))];
   const rows = useMemo(() => flattenNodes(selectedItems), [selectedItems]);
   const filtered = useMemo(() => filterNodes(rows, search, status), [rows, search, status]);
   const visible = useMemo(() => sortNodes(filtered, sortColumn, sortDirection), [filtered, sortColumn, sortDirection]);
   const summary = summarizeNodes(filtered);
   const unknownCounts = inventory.isPending || !!inventory.error || partial && !rows.length;
-  const choices = [...new Set([clusterId, ...[scopes.data, inventory.data].flatMap((data) => [
+  const choices = [...new Set([clusterId, ...[scopeData, inventoryData].flatMap((data) => [
     ...(data?.items.map((item) => item.cluster) ?? []), ...(data?.scopes?.map((scope) => scope.cluster) ?? []), ...(data?.issues.map((issue) => issue.cluster) ?? []),
   ])].filter(Boolean))].sort();
-  const names = new Map([...(scopes.data?.items ?? []), ...(inventory.data?.items ?? [])].map((item) => [item.cluster, item.name || item.cluster]));
+  const names = new Map([...(scopeData?.items ?? []), ...(inventoryData?.items ?? [])].map((item) => [item.cluster, item.name || item.cluster]));
   const statusLabel = (value: string) => intl.formatMessage(value === "Ready" ? messages.statusReady : value === "NotReady" ? messages.statusNotReady : messages.statusUnknown);
   const empty = inventory.isPending ? messages.loading : inventory.error || partial ? messages.noData : search || status ? messages.noMatch : messages.empty;
   const sort = (column: NodeSortColumn) => { setSortColumn(column); setSortDirection(column === sortColumn && sortDirection === "ascending" ? "descending" : "ascending"); };

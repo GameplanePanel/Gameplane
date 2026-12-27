@@ -77,6 +77,7 @@ export const screenshotTemplates: GameTemplate[] = [
             description: "Send a chat message to everyone on the server.",
             icon: "megaphone",
             group: "SERVER",
+            params: [{ name: "message", displayName: "Message", type: "string", required: true }],
           },
           {
             id: "reload-config",
@@ -261,6 +262,7 @@ export const screenshotServers: GameServer[] = [
     metadata: {
       name: "mc-survival",
       namespace: "gameplane-games",
+      uid: "c61f171c-6304-4e0c-a2aa-20983fb2bfe2",
       // The screenshot session (user 1) owns this server and exercises share-link dialogs.
       annotations: { "gameplane.local/node": "kubelab-control", "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" },
     },
@@ -452,6 +454,7 @@ export const screenshotServers: GameServer[] = [
     metadata: {
       name: "test-server-02",
       namespace: "default",
+      uid: "test-server-02-uid",
       annotations: { "gameplane.local/node": "node-01" },
     },
     spec: { templateRef: { name: "minecraft-modded" }, version: "1.21-fabric" },
@@ -514,7 +517,7 @@ export const screenshotServers: GameServer[] = [
     metadata: {
       name: "test-server-no-shares",
       namespace: "default",
-      annotations: { "gameplane.local/node": "node-01" },
+      annotations: { "gameplane.local/node": "node-01", "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" },
     },
     spec: { templateRef: { name: "minecraft-modded" } },
     status: {
@@ -959,7 +962,7 @@ export const screenshotUsers: User[] = [
 
 export const screenshotSchedules = [
   makeSchedule({
-    metadata: { name: "test-server-01-daily", namespace: "default" },
+    metadata: { name: "test-server-01-daily", namespace: "gameplane-games" },
     spec: {
       serverRef: { name: "mc-survival" },
       schedule: "0 3 * * *",
@@ -978,7 +981,7 @@ export const screenshotSchedules = [
 
 export const screenshotRestores = [
   makeRestore({
-    metadata: { name: "restore-test-server-01-1", namespace: "default" },
+    metadata: { name: "restore-test-server-01-1", namespace: "gameplane-games" },
     spec: {
       backupRef: { name: "mc-survival-nightly-0713" },
       serverRef: { name: "mc-survival" },
@@ -1656,15 +1659,18 @@ export function getScreenshotData() {
   return {
     templates: screenshotTemplates,
     templateConfigSchemas: screenshotTemplateConfigSchemas,
-    servers: screenshotServers,
+    servers: screenshotServers.map(server => ({
+      ...server,
+      metadata: { ...server.metadata, uid: server.metadata.uid ?? ["local", server.metadata.namespace, server.metadata.name].join("/") },
+    })),
     nodes: screenshotNodes,
     clusterView: screenshotClusterView,
     clusterStats: screenshotClusterStats,
     events: screenshotEvents,
     auditEvents: screenshotAuditEvents,
-    users: screenshotUsers,
-    schedules: screenshotSchedules,
-    restores: screenshotRestores,
+    users: structuredClone(screenshotUsers),
+    schedules: structuredClone(screenshotSchedules),
+    restores: structuredClone(screenshotRestores),
     config: screenshotConfig,
     logLines: screenshotLogLines,
     installedMods: screenshotInstalledMods,

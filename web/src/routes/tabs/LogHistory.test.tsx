@@ -13,7 +13,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("LogHistory scroll position", () => {
-  it("opens the console at the bottom and preserves the visible position when older output arrives", async () => {
+  it("preserves the visible position when older output arrives", async () => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
     const latest = Array.from({ length: 30 }, (_, index) => `recent ${index}`).join("\n");
@@ -26,10 +26,11 @@ describe("LogHistory scroll position", () => {
       }
       return HttpResponse.json({ text: latest, before: "older", source: "game", limited: true });
     }));
-    const { container } = render(<LogHistory name="alpha" source="pod" console />);
+    const { container } = render(<LogHistory name="alpha" source="pod" />);
+    await userEvent.click(screen.getByRole("button", { name: "Earlier output" }));
     await screen.findByText(/recent 29/);
     const output = container.querySelector("pre")!;
-    expect(output.scrollTop).toBe(600);
+    expect(output.scrollTop).toBe(0);
     expect(screen.getByText("game")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Some output exceeds the history window.");
     output.scrollTop = 100;
@@ -52,15 +53,29 @@ describe("LogHistory scroll position", () => {
     expect(screen.queryByRole("button", { name: "Load older" })).not.toBeInTheDocument();
   });
 
-  it("starts at the newest output again after closing and reopening history", async () => {
+  it.each([401, 403, 404, 409])("clears text and sources when the next history read returns %i", async (status) => {
+    server.use(http.get("/servers/alpha/logs/pod/history", ({request}) =>
+      new URL(request.url).searchParams.get("before") ? new HttpResponse(null, {status})
+        : HttpResponse.json({ text:"protected output", source:"sensitive source", before:"next" })));
+    render(<LogHistory name="alpha" source="pod" />);
+    await userEvent.click(screen.getByRole("button", {name:"Earlier output"}));
+    await screen.findByText("protected output");
+    await userEvent.click(screen.getByRole("button", {name:"Load older"}));
+    await screen.findByText(status === 409 ? /earlier output expired/ : /Could not load log history/);
+    expect(screen.queryByText("protected output")).toBeNull();
+    expect(screen.queryByText("sensitive source")).toBeNull();
+    expect(screen.queryByRole("button", {name:"Load older"})).toBeNull();
+  });
+
+  it("resets the log scroll position after closing and reopening history", async () => {
     server.use(http.get("/servers/alpha/logs/pod/history", () => HttpResponse.json({ text: "first\nlatest" })));
-    const { container } = render(<LogHistory name="alpha" source="pod" console />);
+    const { container } = render(<LogHistory name="alpha" source="pod" />);
+    await userEvent.click(screen.getByRole("button", { name: "Earlier output" }));
     await screen.findByText(/latest/);
-    container.querySelector("pre")!.scrollTop = 0;
-    // The console view toggles history from its "Recent pod output" header (#1033).
-    await userEvent.click(screen.getByRole("button", { name: "Recent pod output" }));
-    await userEvent.click(screen.getByRole("button", { name: "Recent pod output" }));
-    await waitFor(() => expect(container.querySelector("pre")?.scrollTop).toBe(40));
+    container.querySelector("pre")!.scrollTop = 20;
+    await userEvent.click(screen.getByRole("button", { name: "Hide history" }));
+    await userEvent.click(screen.getByRole("button", { name: "Earlier output" }));
+    await waitFor(() => expect(container.querySelector("pre")?.scrollTop).toBe(0));
   });
 
   it("keeps non-console history at the start of its first page", async () => {

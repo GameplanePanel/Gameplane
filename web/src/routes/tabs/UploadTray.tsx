@@ -7,12 +7,13 @@ import { formatBytes } from "@/lib/utils";
 
 import { classifyUploadError, formatUploadLimit, uploadLimitBytes, uploadPercent, type UploadItem } from "./uploadQueue";
 
-export function UploadTray({ items, intl, onCancel, onCancelAll, onRetry }: {
+export function UploadTray({ items, intl, onCancel, onCancelAll, onRetry, canRetry }: {
   items: UploadItem[];
   intl: IntlShape;
   onCancel: (id: number) => void;
   onCancelAll: () => void;
   onRetry: (id: number) => void;
+  canRetry?: (id: number) => boolean;
 }) {
   const active = items.some((item) => item.status === "waiting" || item.status === "uploading");
   const failed = items.filter((item) => item.status === "failed").length;
@@ -35,7 +36,7 @@ export function UploadTray({ items, intl, onCancel, onCancelAll, onRetry }: {
       </header>
       <ul className="flex flex-col gap-3">
         {items.map((item) => (
-          <UploadRow key={item.id} item={item} intl={intl} onCancel={onCancel} onRetry={onRetry} />
+          <UploadRow key={item.id} item={item} intl={intl} onCancel={onCancel} onRetry={onRetry} retryAllowed={canRetry?.(item.id) ?? true} />
         ))}
       </ul>
       <p className="text-xs text-default-500">
@@ -45,8 +46,9 @@ export function UploadTray({ items, intl, onCancel, onCancelAll, onRetry }: {
   );
 }
 
-function UploadRow({ item, intl, onCancel, onRetry }: {
+function UploadRow({ item, intl, onCancel, onRetry, retryAllowed }: {
   item: UploadItem;
+  retryAllowed: boolean;
   intl: IntlShape;
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
@@ -73,7 +75,7 @@ function UploadRow({ item, intl, onCancel, onRetry }: {
             </Button>
           )}
           {item.status === "failed" && (
-            <Button size="sm" variant="ghost" onPress={() => onRetry(item.id)}>
+            <Button size="sm" variant="ghost" isDisabled={!retryAllowed} onPress={() => onRetry(item.id)}>
               {intl.formatMessage({ id: "web.routes.tabs.files.retry", defaultMessage: "Retry", description: "Retry a failed action such as an upload or a files-starting request; keep it short" })}
             </Button>
           )}

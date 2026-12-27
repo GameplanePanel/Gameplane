@@ -222,7 +222,7 @@
               "height": 16,
               "fills": [{"type": "SOLID", "color": "#9E98A6"}],
               "layoutAlignSelf": "STRETCH",
-              "text": "Used when no rule matches. Users whose role was set by hand are always let in.",
+              "text": "Used when no rule matches. An active account with a manually assigned role keeps that role.",
               "font": ["Geist", 400, 12],
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
             }

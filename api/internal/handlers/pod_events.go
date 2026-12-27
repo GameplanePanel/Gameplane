@@ -1,14 +1,18 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
@@ -20,9 +24,8 @@ import (
 // failures, crash-loops — alongside the container log, before the game
 // ever writes a line of its own.
 //
-// It's a read: the route lives under /servers, so the RBAC middleware
-// already gates it behind servers:read, and scope.Resolve pins the
-// namespace. The API's ClusterRole already grants events get/list.
+// RBAC checks events.view and server.view on the selected server.
+// The API's ClusterRole grants events get/list.
 func MountPodEvents(r chi.Router, reg *kube.Registry) {
 	r.Get("/servers/{name}/events", podEventsHandler(reg))
 }
@@ -47,15 +50,12 @@ type PodEvent struct {
 
 func podEventsHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
-		if !ok {
-			return
-		}
 		name := chi.URLParam(req, "name")
-		ns, ok := resolveNS(w, req)
+		k, b, ok := podWorkload(w, req, reg, name)
 		if !ok {
 			return
 		}
+		ns := b.Server.Target.Namespace
 		// List the namespace's events and filter client-side: a field
 		// selector can only match one involvedObject, but a server's
 		// events span its Pod, StatefulSet and GameServer. Events are
@@ -65,8 +65,51 @@ func podEventsHandler(reg *kube.Registry) http.HandlerFunc {
 			httperr.Write(w, req, err)
 			return
 		}
-		writeJSON(w, collectServerEvents(list.Items, name))
+		items := currentWorkloadEvents(req.Context(), k, b, list.Items)
+		events := collectServerEvents(items, name)
+		if !b.Snapshot.FullBaselineRead() {
+			for i := range events {
+				ev := &events[i]
+				ev.Message, ev.Source = "", ""
+				if !slices.Contains([]string{"Scheduled", "Pulling", "Pulled", "Created", "Started", "Killing", "BackOff", "Unhealthy", "FailedScheduling", "FailedMount", "Failed"}, ev.Reason) {
+					ev.Reason = "WorkloadEvent"
+				}
+				if ev.Type != "Warning" {
+					ev.Type = "Normal"
+				}
+			}
+		}
+		if !currentPodResponse(w, req, k, b) {
+			return
+		}
+		writeJSON(w, events)
 	}
+}
+
+func currentWorkloadEvents(ctx context.Context, k *kube.Client, b access.Binding, events []corev1.Event) []corev1.Event {
+	t := b.Server.Target
+	type identity struct{ version, name, uid string }
+	owners := map[string]identity{"GameServer": {"gameplane.local/v1alpha1", t.Name, t.UID}}
+	sts, pod, err := k.ServerWorkload(ctx, t.Namespace, t.Name, types.UID(t.UID))
+	if sts != nil {
+		owners["StatefulSet"] = identity{"apps/v1", sts.Name, string(sts.UID)}
+	}
+	if err == nil {
+		owners["Pod"] = identity{"v1", pod.Name, string(pod.UID)}
+	}
+	out := make([]corev1.Event, 0)
+	for _, ev := range events {
+		ref := ev.InvolvedObject
+		// A related object can be another user's server. The message may
+		// repeat its identity even if the Related field is omitted.
+		owner, verified := owners[ref.Kind]
+		if verified && ev.Related == nil && ev.Namespace == t.Namespace && ref.Namespace == t.Namespace &&
+			ref.Name == owner.name && ref.UID != "" && string(ref.UID) == owner.uid &&
+			(ref.APIVersion == "" || ref.APIVersion == owner.version) {
+			out = append(out, ev)
+		}
+	}
+	return out
 }
 
 // collectServerEvents keeps only the events about the named server's

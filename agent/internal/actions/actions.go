@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -50,15 +51,22 @@ type compiled struct {
 // actions (nil/empty when the template declares none).
 func Mount(r chi.Router, rc Rcon, game string, specs []caps.ServerAction) {
 	h := &handler{rc: rc, game: game, actions: compile(specs)}
-	r.Post("/actions/run", h.run)
+	r.Post("/actions/run", func(w http.ResponseWriter, req *http.Request) { h.run(w, req, false) })
+	r.Post("/scoped/actions/run", func(w http.ResponseWriter, req *http.Request) { h.run(w, req, true) })
 }
 
 func compile(specs []caps.ServerAction) map[string]*compiled {
 	out := make(map[string]*compiled, len(specs))
+	seen := make(map[string]bool, len(specs))
 	for _, s := range specs {
 		if s.ID == "" {
 			continue
 		}
+		if seen[s.ID] {
+			delete(out, s.ID)
+			continue
+		}
+		seen[s.ID] = true
 		var raw []string
 		switch {
 		case len(s.Commands) > 0:
@@ -107,19 +115,26 @@ func toGameactionParams(ps []caps.ActionParam) []gameaction.Param {
 	return out
 }
 
-type runReq struct {
-	ID     string            `json:"id"`
-	Params map[string]string `json:"params,omitempty"`
-}
+type runReq = gameaction.Request
 
 type runResp struct {
 	OK  bool   `json:"ok"`
 	Raw string `json:"raw,omitempty"`
 }
 
-func (h *handler) run(w http.ResponseWriter, req *http.Request) {
+func (h *handler) run(w http.ResponseWriter, req *http.Request, scoped bool) {
 	var body runReq
-	if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 16<<10)).Decode(&body); err != nil {
+	input := http.MaxBytesReader(w, req.Body, 16<<10)
+	var valid bool
+	if scoped {
+		if raw, err := io.ReadAll(input); err == nil {
+			body, valid = gameaction.DecodeScopedRequest(raw)
+		}
+	} else {
+		dec := json.NewDecoder(input)
+		valid = dec.Decode(&body) == nil && errors.Is(dec.Decode(new(any)), io.EOF)
+	}
+	if !valid {
 		httpjson.Error(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -129,13 +144,29 @@ func (h *handler) run(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	params, err := gameaction.Resolve(toGameactionParams(act.spec.Params), body.Params)
+	specParams := toGameactionParams(act.spec.Params)
+	resolve := gameaction.Resolve
+	if scoped {
+		steps := act.spec.Commands
+		if len(steps) == 0 {
+			steps = []string{act.spec.Command}
+		}
+		if body.Definition == "" || body.Definition != gameaction.Definition(steps, specParams) ||
+			(act.spec.Transport != "" && act.spec.Transport != "rcon") {
+			httpjson.Error(w, http.StatusConflict, "command implementation changed")
+			return
+		}
+		resolve = gameaction.ResolveScoped
+	}
+	params, err := resolve(specParams, body.Params)
 	if err != nil {
 		httpjson.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	outputs := make([]string, 0, len(act.cmds))
+	// Render the complete sequence before sending any effects. A later
+	// malformed step must not leave a partially applied operation.
+	commands := make([]string, 0, len(act.cmds))
 	for _, c := range act.cmds {
 		cmd, err := c.Render(params)
 		if err != nil {
@@ -147,7 +178,10 @@ func (h *handler) run(w http.ResponseWriter, req *http.Request) {
 			httpjson.Error(w, http.StatusUnprocessableEntity, "action produced an empty command")
 			return
 		}
-
+		commands = append(commands, cmd)
+	}
+	outputs := make([]string, 0, len(commands))
+	for _, cmd := range commands {
 		raw, err := rcon.WithContext(req.Context(), h.rc).Exec(cmd)
 		if errors.Is(err, rcon.ErrDisabled) {
 			httpjson.Error(w, http.StatusNotImplemented, fmt.Sprintf("not supported by %s (no RCON)", h.game))

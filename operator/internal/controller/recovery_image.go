@@ -8,7 +8,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -22,7 +21,7 @@ func stampRecoveryDataRevision(ctx context.Context, c client.Client, reader clie
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
 		return err
 	}
-	if guard == "" || ss.Annotations[guardKey] != guard || !metav1.IsControlledBy(&ss, gs) || !ss.DeletionTimestamp.IsZero() ||
+	if guard == "" || ss.Annotations[guardKey] != guard || !currentServerWorkload(&ss, gs) ||
 		ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.Replicas != 0 {
 		return fmt.Errorf("cannot record a data change without the stopped, fenced GameServer workload")
 	}
@@ -50,7 +49,7 @@ func gameImage(spec *corev1.PodSpec) string {
 // pending StatefulSet rollout. A configured digest and a CRI imageID can
 // refer to different objects (image index, platform manifest or config).
 func observedGameImage(ctx context.Context, reader client.Reader, gs *v1.GameServer, ss *appsv1.StatefulSet) (*v1.ObservedGameImage, string, error) {
-	if ss.UID == "" || !metav1.IsControlledBy(ss, gs) {
+	if ss.UID == "" || !currentServerWorkload(ss, gs) {
 		return nil, "", nil
 	}
 	key := client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-0"}
@@ -64,7 +63,7 @@ func observedGameImage(ctx context.Context, reader client.Reader, gs *v1.GameSer
 		previous.DataRevision != ss.Spec.Template.Annotations[recoveryDataRevisionAnnotation]) {
 		return nil, "", nil
 	}
-	if podErr == nil && (!metav1.IsControlledBy(&pod, ss) || pod.UID == "") {
+	if podErr == nil && (!soleWorkloadController(&pod, ss, "StatefulSet") || pod.UID == "") {
 		return nil, "", nil
 	}
 	key.Name = gs.Name + "-data"
@@ -72,7 +71,7 @@ func observedGameImage(ctx context.Context, reader client.Reader, gs *v1.GameSer
 	if err := reader.Get(ctx, key, &claim); err != nil {
 		return nil, "", client.IgnoreNotFound(err)
 	}
-	if claim.UID == "" || !claim.DeletionTimestamp.IsZero() {
+	if claim.UID == "" || !claim.DeletionTimestamp.IsZero() || !hasSoleController(&claim, gs, "GameServer") {
 		return nil, "", nil
 	}
 	if apierrors.IsNotFound(podErr) {

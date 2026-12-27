@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -16,6 +15,7 @@ import {
 import { AlertTriangle, Download } from "lucide-react";
 
 import { backupDownloadURL } from "@/lib/api";
+import { createSessionDownload } from "@/lib/browserSession";
 import { useResourceTarget, type ResourceTarget } from "@/lib/resourceTarget";
 import { formatBytes, parseQuantityToBytes } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -34,7 +34,8 @@ interface Props {
 export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClose, onStarted }: Props) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: backup?.metadata.name ?? "", namespace: ns ?? backup?.metadata.namespace }, explicitTarget);
-  const open = backup !== null;
+  const open = !!backup?.metadata.uid && !!resourceTarget.namespace;
+  const [startSessionDownload] = useState(createSessionDownload);
   const [format, setFormat] = useState<ArchiveFormat>("tar.gz");
   // Reset the choice for each newly opened backup (adjusted during render,
   // the same pattern RestoreDialog uses).
@@ -45,25 +46,19 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
   }
 
   const startDownload = () => {
-    if (!backup) return;
-    const link = document.createElement("a");
-    link.href = backupDownloadURL(resourceTarget.cluster, resourceTarget.namespace, backup.metadata.name, format);
-    link.download = "";
-    link.rel = "noopener";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    if (!backup?.metadata.uid || !resourceTarget.namespace) return;
+    const url = backupDownloadURL(resourceTarget.cluster, resourceTarget.namespace, backup.metadata.name, format, backup.metadata.uid);
+    if (!startSessionDownload(url)) return;
     onStarted?.();
     onClose();
   };
 
   const size = backup?.status?.size;
   const estimated = size ? formatBytes(parseQuantityToBytes(size)) : intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" });
-  const subtitle = backup ? `${backup.metadata.name} · ${backup.spec.serverRef.name}` : "";
+  const subtitle = backup ? `${backup.metadata.name} · ${backup.spec?.serverRef?.name ?? ""}` : "";
 
   return (
-    <Modal isOpen={open} onOpenChange={(o) => !o && onClose()}>
-      <ModalBackdrop>
+    <ModalBackdrop isOpen={open} onOpenChange={(o) => !o && onClose()}>
         <ModalContainer>
           <ModalDialog className="w-[760px] max-w-[calc(100vw-2rem)]">
             <ModalHeader>
@@ -104,7 +99,7 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
                 <div>
                   <p className="text-sm font-medium text-warning">{intl.formatMessage({ id: "web.components.backups.backup_download_dialog.contains_everything", defaultMessage: "This archive contains every server file", description: "Download dialog: warning heading saying the archive holds all server files" })}</p>
-                  <p className="text-sm">{intl.formatMessage({ id: "web.components.backups.backup_download_dialog.contains_everything_hint", defaultMessage: "It includes configs that may hold passwords. Keep it private.", description: "Download dialog: warning text under the heading; anyone who can view backups can download them" })}</p>
+                  <p className="text-sm">{intl.formatMessage({ id: "web.components.backups.backup_download_dialog.contains_everything_hint", defaultMessage: "It includes configs that may hold passwords. Keep it private.", description: "Download dialog warning about the contents of an authorized whole-backup export" })}</p>
                 </div>
               </div>
             </ModalBody>
@@ -117,7 +112,6 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

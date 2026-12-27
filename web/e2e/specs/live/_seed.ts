@@ -1,4 +1,5 @@
-import type { APIRequestContext, APIResponse } from "@playwright/test";
+import { test, type APIRequestContext, type APIResponse } from "@playwright/test";
+import { setTimeout as delay } from "node:timers/promises";
 
 // Shared helpers for the live-mode data-screen specs. These talk to the
 // REAL Gameplane API (through vite's proxy onto the kubectl port-forward
@@ -31,11 +32,25 @@ export async function seedHeaders(request: APIRequestContext): Promise<Record<st
   return { "X-Gameplane-CSRF": token, Accept: "application/json" };
 }
 
-// expectSeedOk throws (failing the spec) unless the seed request succeeded.
-// 409 Conflict is tolerated: a previous run that died before cleanup may
-// have leaked the object, and an existing object is just as usable here.
-async function expectSeedOk(res: APIResponse, what: string): Promise<void> {
-  if (!res.ok() && res.status() !== 409) {
+// The live specs share the API's authenticated write budget. Retry once
+// only after an explicit refusal, never after an ambiguous write failure.
+export async function writeWithBudget<T extends Pick<APIResponse, "status" | "headers">>(
+  send: () => Promise<T>,
+): Promise<T> {
+  const result = await send();
+  if (result.status() !== 429) return result;
+  const seconds = Number(result.headers()["retry-after"]);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 30) return result;
+  const info = test.info();
+  info.setTimeout(info.timeout + seconds * 1_000);
+  await delay(seconds * 1_000);
+  return send();
+}
+
+// A name conflict is never proof that this test owns the fixture. Only
+// register cleanup for resources returned by a successful creation.
+async function expectSeedOk(res: Pick<APIResponse, "ok" | "text" | "status">, what: string): Promise<void> {
+  if (!res.ok()) {
     throw new Error(`${what} failed: ${res.status()} ${await res.text().catch(() => "")}`);
   }
 }
@@ -49,39 +64,41 @@ export interface Seeded {
   cleanup: (request: APIRequestContext) => Promise<void>;
 }
 
-// seedTemplate creates a minimal, schema-valid busybox GameTemplate
-// (mirrors test/e2e's applyBusyboxTemplate). `sleep` keeps the pod alive so
-// agent-backed screens have a live sidecar to read from. Cluster-scoped, so
-// no namespace is needed.
-export async function seedTemplate(request: APIRequestContext, name: string): Promise<Seeded> {
-  const res = await request.post("/templates", {
-    headers: await seedHeaders(request),
-    data: {
-      apiVersion: "gameplane.local/v1alpha1",
-      kind: "GameTemplate",
-      metadata: { name },
-      spec: {
-        displayName: `E2E live ${name}`,
-        game: "busybox",
-        version: "1",
-        image: "busybox:1.36",
-        command: ["sh", "-c", "sleep 100000"],
-        ports: [{ name: "noop", containerPort: 12345, advertise: true, protocol: "TCP" }],
-        // Without a declared console mode, resolveConsoleMode() (lib/
-        // capabilities.ts) defaults to "none" and ServerDetail hides the
-        // Console tab entirely — servers-core.spec.ts's "all six core tabs
-        // render" test clicks it, so the seed must opt in.
-        consoleMode: "pty",
-      },
+// Idle pods keep the agent running. The console test needs an interactive
+// shell, matching applyBusyboxPTYTemplate in the deployed Go suite.
+export async function seedTemplate(
+  request: APIRequestContext,
+  name: string,
+  serverAccess?: Record<string, unknown>,
+  mode: "idle" | "shell" | {
+    command: string[];
+    actions: { id: string; displayName: string; command: string; transport: "stdin" }[];
+  } = "idle",
+): Promise<Seeded> {
+  const res = await apiSend(request, "POST", "/templates", {
+    apiVersion: "gameplane.local/v1alpha1",
+    kind: "GameTemplate",
+    metadata: { name },
+    spec: {
+      displayName: `E2E live ${name}`,
+      ...(serverAccess?{serverAccess}:{}),
+      game: "busybox",
+      version: "1",
+      image: "busybox:1.36",
+      command: typeof mode === "object"
+        ? mode.command
+        : mode === "shell" ? ["sh"] : ["sh", "-c", "echo gameplane-ready && sleep 100000"],
+      ...(typeof mode === "object" ? { capabilities: { actions: mode.actions } } : {}),
+      ports: [{ name: "noop", containerPort: 12345, advertise: true, protocol: "TCP" }],
+      // The live console test opens the same PTY route as deployed clients.
+      consoleMode: "pty",
     },
   });
   await expectSeedOk(res, `seed template ${name}`);
   return {
     name,
     cleanup: async (req: APIRequestContext) => {
-      await req
-        .delete(`/templates/${name}`, { headers: await seedHeaders(req) })
-        .catch(() => undefined);
+      await apiSend(req,"DELETE",`/templates/${name}`).catch(() => undefined);
     },
   };
 }
@@ -92,35 +109,69 @@ export interface SeedServerOpts {
   description?: string;
 }
 
+export interface SeededServer extends Seeded {
+  uid: string;
+}
+
+// A later test may have recreated the server under the same name.
+export async function deleteSeededServer(request: APIRequestContext, server: Pick<SeededServer, "name" | "uid">) {
+  return writeWithBudget(async () => request.delete(`/servers/${server.name}?namespace=gameplane-games`, {
+    headers: { ...await seedHeaders(request), "X-Gameplane-Server-UID": server.uid },
+  }));
+}
+
+export async function seededServer(name: string, res: Pick<APIResponse, "ok" | "text" | "status" | "json">): Promise<SeededServer> {
+  await expectSeedOk(res, `seed server ${name}`);
+  const { metadata } = await res.json() as { metadata: { name: string; namespace: string; uid: string } };
+  if (metadata.name !== name || metadata.namespace !== "gameplane-games" || !metadata.uid) {
+    throw new Error(`unexpected server identity for ${name}`);
+  }
+  const { uid } = metadata;
+  return {
+    name, uid,
+    cleanup: async (request) => {
+      await deleteSeededServer(request, { name, uid }).catch(() => undefined);
+    },
+  };
+}
+
 // seedServer creates a namespaced GameServer referencing `template`. The
 // API defaults the namespace to scope.DefaultNamespace ("gameplane-games") —
 // the same default the dashboard reads — so seeded and rendered data line up
 // without passing ?namespace=. The description annotation mirrors what the
 // create-server wizard writes (gameplane.local/description).
-export async function seedServer(request: APIRequestContext, opts: SeedServerOpts): Promise<Seeded> {
-  const res = await request.post("/servers", {
-    headers: await seedHeaders(request),
-    data: {
-      apiVersion: "gameplane.local/v1alpha1",
-      kind: "GameServer",
-      metadata: {
-        name: opts.name,
-        ...(opts.description
-          ? { annotations: { "gameplane.local/description": opts.description } }
-          : {}),
-      },
-      spec: { templateRef: { name: opts.template } },
+export async function seedServer(request: APIRequestContext, opts: SeedServerOpts): Promise<SeededServer> {
+  return seededServer(opts.name, await createGameServer(request, opts));
+}
+
+// A deleting GameServer is already hidden by the API, but its finalizers
+// can still reserve the name. Retry only an explicit create conflict. The
+// successful POST must supply the identity used by the new cleanup.
+export async function recreateSeededServer(
+  request: APIRequestContext, previous: SeededServer, template: string,
+): Promise<SeededServer> {
+  const opts = { name: previous.name, template };
+  let response = await createGameServer(request, opts);
+  for (const wait of [250, 500, 1_000, 2_000, 4_000, 5_000, 5_000, 5_000]) {
+    if (response.status() !== 409) break;
+    await delay(wait);
+    response = await createGameServer(request, opts);
+  }
+  return seededServer(opts.name, response);
+}
+
+function createGameServer(request: APIRequestContext, opts: SeedServerOpts) {
+  return apiSend(request, "POST", "/servers", {
+    apiVersion: "gameplane.local/v1alpha1",
+    kind: "GameServer",
+    metadata: {
+      name: opts.name,
+      ...(opts.description
+        ? { annotations: { "gameplane.local/description": opts.description } }
+        : {}),
     },
+    spec: { templateRef: { name: opts.template } },
   });
-  await expectSeedOk(res, `seed server ${opts.name}`);
-  return {
-    name: opts.name,
-    cleanup: async (req: APIRequestContext) => {
-      await req
-        .delete(`/servers/${opts.name}`, { headers: await seedHeaders(req) })
-        .catch(() => undefined);
-    },
-  };
 }
 
 // Generic mutating call with the CSRF header. Path is relative to the request's baseURL.
@@ -130,11 +181,11 @@ export async function apiSend(
   path: string,
   data?: unknown,
 ): Promise<APIResponse> {
-  return request.fetch(path, {
+  return writeWithBudget(async () => request.fetch(path, {
     method,
     headers: await seedHeaders(request),
     ...(data === undefined ? {} : { data }),
-  });
+  }));
 }
 
 export interface SeededUser extends Seeded {
@@ -143,7 +194,7 @@ export interface SeededUser extends Seeded {
   password: string;
 }
 
-// POST /users (users.go:113). password must be >= 12 chars (auth.MinPasswordLen, password.go:61);
+// POST /users checks a 12-byte minimum in UTF-8 (auth.MinPasswordLen).
 // username must match ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$ (validate.go:17); role must exist
 // (default "viewer"). Response JSON includes numeric `id`.
 export async function seedUser(
@@ -221,18 +272,28 @@ export async function seedBackupDestination(
   };
 }
 
-// Best-effort: delete every Backup and Restore (default namespace) whose spec.serverRef.name === serverName.
-export async function cleanupServerBackups(request: APIRequestContext, serverName: string): Promise<void> {
-  for (const kind of ["backups", "restores"] as const) {
-    const res = await request.get(`/${kind}`, { headers: { Accept: "application/json" } }).catch(() => null);
-    if (!res || !res.ok()) continue;
-    const list = (await res.json()) as {
-      items?: Array<{ metadata: { name: string }; spec: { serverRef: { name: string } } }>;
-    };
-    for (const it of list.items ?? []) {
-      if (it.spec.serverRef.name === serverName) {
-        await apiSend(request, "DELETE", `/${kind}/${it.metadata.name}`).catch(() => undefined);
-      }
-    }
-  }
+export interface SeedBackupReceipt {
+  name:string;
+  uid:string;
+  server:string;
+  serverUid:string;
+}
+
+// Live suites use a disposable kind cluster. Restore history expires with
+// that cluster. The API has no Restore DELETE operation. Only clean up the
+// single Backup returned by this fixture's POST and its current revision.
+export async function cleanupServerBackup(request: APIRequestContext, receipt: SeedBackupReceipt): Promise<void> {
+  if (!receipt.name || !receipt.uid || !receipt.serverUid || !receipt.server) return;
+  const path = "/backups/"+encodeURIComponent(receipt.name);
+  const res = await request.get(path,{headers:{Accept:"application/json"}}).catch(()=>null);
+  if (!res?.ok()) return;
+  const row = await res.json() as {
+    metadata?:{name:string;namespace:string;uid:string;resourceVersion:string};
+    accessTarget?:{name:string;uid:string};
+  };
+  const {metadata,accessTarget} = row;
+  if (!metadata?.resourceVersion || metadata.name !== receipt.name || metadata.namespace !== "gameplane-games" ||
+      metadata.uid !== receipt.uid || accessTarget?.name !== receipt.server || accessTarget.uid !== receipt.serverUid) return;
+  const params = new URLSearchParams({expectedUID:receipt.uid,expectedResourceVersion:metadata.resourceVersion});
+  await apiSend(request,"DELETE",path+"?"+params).catch(()=>undefined);
 }

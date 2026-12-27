@@ -24,6 +24,26 @@ func TestResolve_Defaults(t *testing.T) {
 	}
 }
 
+func TestResolveScopedChecksEveryArgument(t *testing.T) {
+	decl := Param{Name: "seconds", Type: "int", Default: "1"}
+	params := []Param{decl}
+	for _, values := range []map[string]string{nil, {"seconds": ""}, {"seconds": "1"}} {
+		if got, err := ResolveScoped(params, values); err != nil || got["seconds"] != "1" {
+			t.Fatalf("declared parameters: %v, %v", got, err)
+		}
+	}
+	for _, values := range []map[string]string{{"target": "unrelated"}, {"Seconds": "1"}, {"extra": ""}, {"seconds": "bad"}} {
+		if _, err := ResolveScoped(params, values); err == nil {
+			t.Errorf("accepted invalid arguments: %v", values)
+		}
+	}
+	for _, invalid := range [][]Param{{{}}, {decl, decl}} {
+		if _, err := ResolveScoped(invalid, nil); err == nil {
+			t.Errorf("accepted ambiguous declaration: %v", invalid)
+		}
+	}
+}
+
 func TestResolve_RequiredMissing(t *testing.T) {
 	decls := []Param{{Name: "message", Type: "string", Required: true}}
 	if _, err := Resolve(decls, nil); err == nil {
@@ -103,6 +123,20 @@ func TestResolve_TooLong(t *testing.T) {
 	ok := strings.Repeat("a", 512)
 	if _, err := Resolve(decls, map[string]string{"message": ok}); err != nil {
 		t.Errorf("Resolve: unexpected error for a 512-char string param: %v", err)
+	}
+}
+
+func TestResolveRejectsUnsafeDeclaredEnumAndDefault(t *testing.T) {
+	for _, bad := range []string{"first\nsecond", "first;second", "quote\""} {
+		decls := []Param{{Name: "mode", Type: "enum", Enum: []string{"safe", bad}, Default: bad}}
+		for _, values := range []map[string]string{nil, {"mode": bad}} {
+			if _, err := Resolve(decls, values); err == nil {
+				t.Errorf("accepted unsafe declared enum %q", bad)
+			}
+		}
+		if _, err := Resolve(decls, map[string]string{"mode": "safe"}); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

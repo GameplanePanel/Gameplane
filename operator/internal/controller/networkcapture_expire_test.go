@@ -49,8 +49,9 @@ const expireTestNS = "games"
 
 func expireTestCapture(phase gameplanev1alpha1.CapturePhase, conditions ...metav1.Condition) *gameplanev1alpha1.NetworkCapture {
 	nc := &gameplanev1alpha1.NetworkCapture{
-		ObjectMeta: metav1.ObjectMeta{Name: "cap-expire", Namespace: expireTestNS},
-		Spec:       gameplanev1alpha1.NetworkCaptureSpec{ServerRef: corev1.LocalObjectReference{Name: "srv"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "cap-expire", Namespace: expireTestNS, UID: "old-capture",
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: gameplanev1alpha1.GroupVersion.String(), Kind: "GameServer", Name: "srv", UID: "original-server"}}},
+		Spec: gameplanev1alpha1.NetworkCaptureSpec{ServerRef: corev1.LocalObjectReference{Name: "srv"}},
 		Status: gameplanev1alpha1.NetworkCaptureStatus{
 			Phase:          phase,
 			CompletionTime: &metav1.Time{Time: time.Now().Add(-time.Hour)},
@@ -134,5 +135,50 @@ func TestExpireCapture_CleanupBudgetExhaustedDeletesCRAnyway(t *testing.T) {
 	err = c.Get(context.Background(), types.NamespacedName{Namespace: expireTestNS, Name: nc.Name}, &got)
 	if !apierrors.IsNotFound(err) {
 		t.Fatalf("get capture after budget exhausted: err = %v, want NotFound (CR must be deleted)", err)
+	}
+}
+
+type replacingSidecar struct {
+	alwaysFailDeleteSidecar
+	client  client.Client
+	capture *gameplanev1alpha1.NetworkCapture
+	failure bool
+}
+
+func (s *replacingSidecar) DeleteCaptureFile(ctx context.Context, _, _, _, _, _ string) error {
+	s.deleteCalls++
+	if err := s.client.Delete(ctx, s.capture); err != nil {
+		return err
+	}
+	replacement := s.capture.DeepCopy()
+	replacement.ResourceVersion = ""
+	replacement.UID = "new-capture"
+	if err := s.client.Create(ctx, replacement); err != nil {
+		return err
+	}
+	if s.failure {
+		return errors.New("old sidecar unavailable")
+	}
+	return nil
+}
+
+func TestCaptureExpiryCannotDeleteReplacement(t *testing.T) {
+	for _, failure := range []bool{false, true} {
+		nc := expireTestCapture(gameplanev1alpha1.CapturePhaseExpired, metav1.Condition{
+			Type: "FileCleanupFailed", Status: metav1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Now().Add(-captureFileCleanupBudget - time.Minute)),
+		})
+		sidecar := &replacingSidecar{capture: nc, failure: failure}
+		r, c := newExpireReconciler(t, sidecar, nc)
+		sidecar.client = c
+		if err := c.Get(t.Context(), client.ObjectKeyFromObject(nc), nc); err != nil || nc.ResourceVersion == "" {
+			t.Fatalf("original object missing: %v", err)
+		}
+		if _, err := r.expireCapture(t.Context(), nc); !apierrors.IsConflict(err) {
+			t.Fatalf("failure=%t: expected a conflict after replacement, got %v", failure, err)
+		}
+		var got gameplanev1alpha1.NetworkCapture
+		if err := c.Get(t.Context(), client.ObjectKeyFromObject(nc), &got); err != nil || got.UID != "new-capture" || sidecar.deleteCalls != 1 {
+			t.Fatalf("failure=%t: replacement disappeared: %s, %v", failure, got.UID, err)
+		}
 	}
 }

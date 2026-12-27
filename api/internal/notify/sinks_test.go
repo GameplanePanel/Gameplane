@@ -78,16 +78,19 @@ func TestLoadSinks(t *testing.T) {
 func TestSinkSecret(t *testing.T) {
 	labelled := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "hook", Namespace: "gameplane-system",
+			Name: "hook", Namespace: "gameplane-system", UID: "hook", ResourceVersion: "1",
 			Labels: map[string]string{SinkSecretLabel: "true"},
 		},
-		Data: map[string][]byte{"url": []byte("https://example.com/x")},
+		Data: map[string][]byte{"url": []byte("https://example.com/x"), "unrelated": []byte("hidden")},
 	}
 	bare := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: "gameplane-system"},
+		ObjectMeta: metav1.ObjectMeta{Name: "other", UID: "other", ResourceVersion: "1", Namespace: "gameplane-system"},
 	}
+	conflicting := labelled.DeepCopy()
+	conflicting.Name = "conflicting"
+	conflicting.Labels["gameplane.local/auth-provider"] = "true"
 	n := &Notifier{
-		k:         &kube.Client{Typed: kubefake.NewClientset(labelled, bare)},
+		k:         &kube.Client{Typed: kubefake.NewClientset(labelled, bare, conflicting)},
 		controlNS: "gameplane-system",
 	}
 
@@ -95,8 +98,11 @@ func TestSinkSecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("labelled secret: %v", err)
 	}
-	if string(data["url"]) != "https://example.com/x" {
-		t.Fatalf("data = %v", data)
+	if string(data["url"]) != "https://example.com/x" || len(data) != 1 {
+		t.Fatal("unexpected sink credential projection")
+	}
+	if data, err := n.sinkSecret(t.Context(), "conflicting"); err == nil || len(data) > 0 {
+		t.Fatal("delivery read a conflicting credential")
 	}
 
 	if _, err := n.sinkSecret(context.Background(), "other"); err == nil || !strings.Contains(err.Error(), SinkSecretLabel) {

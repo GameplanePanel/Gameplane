@@ -1,6 +1,6 @@
-import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { ResourceTargetProvider, resourceKey } from "@/lib/resourceTarget";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { ModpacksTab } from "./Modpacks";
 import type { GameTemplate, ModpackView, RegistryProject, RegistryVersion } from "@/types";
@@ -53,15 +53,19 @@ const baseView: ModpackView = {
   missingFiles: [],
   missingFilesUnknown: false,
   downloadsPath: "/data/mods-downloads",
-  backupAvailable: true,
+  backupAvailable: true, backupDestination: "daily", backupDestinationUid: "daily-uid",
 };
 
 const posts: unknown[] = [];
 const allLoadersSeen: (string | null)[] = [];
 
-function route() {
+const target = { cluster: "local", name: "s1", namespace: "games", uid: "server-uid" };
+
+function route(game: "edit" | "view" | "hidden" = "edit") {
+  const live = { game };
   fetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
     const method = init?.method ?? "GET";
+    if (url.includes("/access/preview")) return Promise.resolve(jsonRes([{ status: "permitted" }, { status: "permitted" }]));
     if (url.endsWith("/users/me")) return Promise.resolve(jsonRes(operator));
     if (url.includes("/mods/registry/providers")) {
       return Promise.resolve(jsonRes([{ provider: "ftb", available: true, modpacks: true }]));
@@ -71,7 +75,18 @@ function route() {
       allLoadersSeen.push(new URL(url, "http://x").searchParams.get("allLoaders"));
       return Promise.resolve(jsonRes([neoforgeVersion]));
     }
-    if (url.endsWith("/servers/s1")) return Promise.resolve(jsonRes({ metadata: { name: "s1" }, spec: {} }));
+    if (url.includes("/servers/s1/settings/version?") && new URL(url, "http://x").searchParams.get("expectedUid") === target.uid) {
+      return Promise.resolve(jsonRes({
+        uid: target.uid, resourceVersion: "7",
+        fields: { templateRollout: null, ...(live.game !== "hidden" && { version: null }) },
+        controls: {
+          templateRollout: { kind: "json", editable: true },
+          ...(live.game !== "hidden" && { version: {
+            kind: "string", editable: live.game === "edit", versionChoices: { versions: fabricTmpl().spec.versions },
+          } }),
+        },
+      }));
+    }
     if (url.includes("/servers/s1/modpack") && method === "POST") {
       posts.push(JSON.parse(init?.body ?? "{}"));
       return Promise.resolve(jsonRes({ ...baseView, phase: "BackingUp" }, 202));
@@ -79,6 +94,7 @@ function route() {
     if (url.includes("/servers/s1/modpack")) return Promise.resolve(jsonRes(baseView));
     return Promise.resolve(jsonRes({}));
   });
+  return live;
 }
 
 // The server runs its template default, a Fabric entry.
@@ -93,18 +109,19 @@ function fabricTmpl(): GameTemplate {
       capabilities: {
         mods: {
           loaders: { fabric: { path: "mods" } },
-          registry: { providers: [{ provider: "ftb" as "modrinth", modpacks: { refEnv: "FTB_MODPACK" } }] },
+          registry: { providers: [{ provider: "ftb", modpacks: { refEnv: "FTB_MODPACK" } }] },
         },
       },
     },
   };
 }
 
-function renderTab() {
+function renderTab(versions = ["settings.version.view", "settings.version.edit"]) {
   return baseRenderWithQuery(
     <ResourceTargetProvider
-      target={{ cluster: "local", name: "s1", namespace: undefined }}
+      target={target}
       access={{
+        availableActions: ["content.view", "content.browse", "content.packInstall", ...versions],
         canWrite: true, canControl: true, canConsole: true, canDelete: false,
         isOwner: false, isCollaborator: false,
         permissions: ["servers:read", "servers:write"],
@@ -116,6 +133,47 @@ function renderTab() {
 }
 
 describe("Modpacks All loaders", () => {
+  it.each(["view", "hidden"] as const)("keeps ordinary browsing when only template rollout is editable (%s)", async game => {
+    allLoadersSeen.length = 0;
+    route(game);
+    renderTab();
+    const install = await screen.findByRole("button", { name: "Install…" });
+    expect(screen.queryByRole("switch", { name: "All loaders" })).not.toBeInTheDocument();
+    fireEvent.click(install);
+    expect(await screen.findByText(game === "hidden" ? "No compatible versions of this pack are available." :
+      "No versions of this pack match Minecraft 1.21.1 · Fabric.")).toBeVisible();
+    expect(allLoadersSeen).toEqual([null]);
+    expect(screen.queryByText(/Runs on 26.1.2/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(screen.getByText(game === "hidden" ? "Showing compatible versions, newest first." :
+      "Showing versions for Minecraft 1.21.1 · Fabric, newest first.")).toBeVisible();
+  });
+
+  it("closes a pending version switch when the game-version grant is revoked independently of rollout", async () => {
+    const live = route();
+    const { client } = renderTab();
+    fireEvent.click(await screen.findByRole("switch", { name: "All loaders" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
+    expect(await screen.findByText("Runs on 26.1.2 · NeoForge")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("The server version changes")).toBeVisible();
+    live.game = "view";
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: resourceKey(target, "typed-settings", "version") });
+    });
+    await waitFor(() => expect(screen.queryByText("The server version changes")).not.toBeInTheDocument());
+    expect(screen.queryByRole("switch", { name: "All loaders" })).not.toBeInTheDocument();
+  });
+
+  it.each([[], ["settings.version.view"]].map(versions => ({versions})))(
+    "keeps pack browsing without a version switch when allowed $versions", async ({versions}) => {
+      route();
+      renderTab(versions);
+      expect(await screen.findByRole("button", { name: "Install…" })).toBeEnabled();
+      expect(screen.queryByRole("switch", { name: "All loaders" })).toBeNull();
+      expect(screen.queryByText(/Minecraft 1.21.1/)).toBeNull();
+    },
+  );
   it("installs a pack version that needs another server version, after the warning", async () => {
     posts.length = 0;
     allLoadersSeen.length = 0;
@@ -133,6 +191,7 @@ describe("Modpacks All loaders", () => {
     expect(await screen.findByText("The server version changes")).toBeInTheDocument();
     expect(screen.getByText("The server version changes from Latest · Fabric to 26.1.2 · NeoForge.")).toBeInTheDocument();
 
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install and restart" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
     await waitFor(() =>
       expect(posts).toEqual([

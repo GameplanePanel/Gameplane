@@ -35,9 +35,15 @@ describe("GeneralSection", () => {
     expect(lastCall.metadata.annotations).toBeUndefined();
   });
 
+  it("does not offer an image override without the separate override decision", () => {
+    render(<GeneralSection draft={makeServer()} onChange={vi.fn()} template={makeTemplate()} />);
+    expect(screen.queryByText("Image override")).toBeNull();
+    expect(screen.queryByPlaceholderText(/minecraft:1\.21/)).toBeNull();
+  });
+
   it("setting image sets spec.image", () => {
     const onChange = vi.fn();
-    render(<GeneralSection draft={makeServer()} onChange={onChange} template={makeTemplate()} />);
+    render(<GeneralSection canOverrideImage draft={makeServer()} onChange={onChange} template={makeTemplate()} />);
     fireEvent.change(screen.getByPlaceholderText(/minecraft:1\.21/), {
       target: { value: "my/image:latest" },
     });
@@ -48,7 +54,7 @@ describe("GeneralSection", () => {
   it("clearing image leaves it undefined", () => {
     const onChange = vi.fn();
     render(
-      <GeneralSection
+      <GeneralSection canOverrideImage
         draft={makeServer({ spec: { templateRef: { name: "x" }, image: "old" } })}
         onChange={onChange}
         template={makeTemplate()}
@@ -225,7 +231,7 @@ describe("GeneralSection", () => {
   it("setting image to empty string removes it from spec", () => {
     const onChange = vi.fn();
     render(
-      <GeneralSection
+      <GeneralSection canOverrideImage
         draft={makeServer({ spec: { templateRef: { name: "x" }, image: "my/image" } })}
         onChange={onChange}
         template={makeTemplate()}
@@ -240,7 +246,7 @@ describe("GeneralSection", () => {
 
   it("uses the template image as the image placeholder, with a neutral hint when there is no template", () => {
     const { unmount } = render(
-      <GeneralSection
+      <GeneralSection canOverrideImage
         draft={makeServer()}
         onChange={() => {}}
         template={makeTemplate({ spec: { image: "example/game:2" } })}
@@ -248,7 +254,7 @@ describe("GeneralSection", () => {
     );
     expect(screen.getByPlaceholderText("example/game:2")).toBeInTheDocument();
     unmount();
-    render(<GeneralSection draft={makeServer()} onChange={() => {}} />);
+    render(<GeneralSection canOverrideImage draft={makeServer()} onChange={() => {}} />);
     expect(screen.getByPlaceholderText("(template image)")).toBeInTheDocument();
   });
 });

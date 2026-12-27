@@ -19,6 +19,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -43,7 +44,7 @@ func gatewayFixture(t *testing.T, endpoint string) (*agentGatewayResolver, *kube
 	}
 	registration := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1", "kind": "Cluster",
-		"metadata": map[string]any{"name": "remote"},
+		"metadata": map[string]any{"name": "remote", "uid": "remote-registration"},
 		"spec":     map[string]any{"agentGateway": map[string]any{"url": endpoint, "tlsSecretRef": map[string]any{"name": "gateway-client"}}},
 	}}
 	newDynamic := func(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
@@ -58,10 +59,12 @@ func gatewayFixture(t *testing.T, endpoint string) (*agentGatewayResolver, *kube
 		}}
 	}
 	home := &kube.Client{Dynamic: newDynamic(registration, gs("local-uid")), Typed: kubefake.NewSimpleClientset(secret)}
-	remote := &kube.Client{Dynamic: newDynamic(gs("remote-uid"))}
+	remote := &kube.Client{Dynamic: newDynamic(gs("remote-uid")), Typed: kubefake.NewSimpleClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: scope.DefaultNamespace, UID: "ns"}},
+	)}
 	registry := kube.NewRegistry(scope.DefaultCluster)
 	registry.Set(scope.DefaultCluster, home)
-	registry.Set("remote", remote)
+	registry.SetWithUID("remote", "remote-registration", remote)
 	return &agentGatewayResolver{registry: registry, namespace: "gameplane-system"}, home, remote
 }
 
@@ -138,6 +141,33 @@ func TestGatewayResolverBindsRemoteUIDAndReadsCredentialsFresh(t *testing.T) {
 	}
 	if _, _, err := resolver.resolve(t.Context(), "missing", target); err == nil {
 		t.Fatal("unknown cluster was accepted")
+	}
+}
+
+func TestGatewayRejectsChangedRegistrationAndServerUID(t *testing.T) {
+	resolver, home, _ := gatewayFixture(t, "https://gateway.test")
+	registration, err := home.Clusters().Get(t.Context(), "remote", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration.SetUID("replacement")
+	if _, err := home.Clusters().Update(t.Context(), registration, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	binding := access.Binding{Server: access.Server{Target: access.Target{
+		Cluster: "remote", RegistrationUID: "original", Namespace: scope.DefaultNamespace, Name: "alpha", UID: "remote-uid",
+	}}}
+	target := agentTarget{name: "alpha", namespace: scope.DefaultNamespace}
+	if _, _, err := resolver.resolve(access.WithBinding(t.Context(), binding), "remote", target); err == nil {
+		t.Fatal("gateway accepted replaced registration with a same-named server")
+	}
+	_, tr, err := resolver.resolve(t.Context(), "remote", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.uid = "another-uid"
+	if _, err := tr.endpoint(target, http.MethodGet, "/logs/live", "", true); err == nil {
+		t.Fatal("gateway ignored a changed server UID")
 	}
 }
 
@@ -242,7 +272,7 @@ func TestGatewayEndpointCannotChangeClusterWithQuery(t *testing.T) {
 func TestGatewayStdinRejectsRecreatedServerWithValidOwnership(t *testing.T) {
 	k := &kube.Client{}
 	_ = streamTestRegistry(k)
-	if _, err := serverPod(t.Context(), k, "gameplane-games", "alpha"); err != nil {
+	if _, err := serverPodForUID(t.Context(), k, "gameplane-games", "alpha", "gs-uid"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := serverPodForUID(t.Context(), k, "gameplane-games", "alpha", "previous-server-uid"); err == nil {

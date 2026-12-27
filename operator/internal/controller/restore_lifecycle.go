@@ -92,7 +92,7 @@ func (r *RestoreReconciler) claimRestoreTarget(ctx context.Context, rs *gameplan
 		}
 		// DataWipe=False may describe an older token. Use the current owned
 		// Job only to explain the wait, never to bypass wipe exclusion.
-		if err == nil && metav1.IsControlledBy(&job, gs) && job.Labels[wipeTokenLabel] == req && jobPermanentlyFailed(&job) {
+		if err == nil && hasSoleController(&job, gs, "GameServer") && job.Labels[wipeTokenLabel] == req && jobPermanentlyFailed(&job) {
 			message = "Restore blocked by failed data wipe; inspect the wipe Job logs and resolve the wipe failure before retrying the restore"
 		}
 		if rs.Status.Message != message {
@@ -134,7 +134,7 @@ func (r *RestoreReconciler) restoreTargetStopped(ctx context.Context, gs *gamepl
 	if err != nil {
 		return false, false, err
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return false, false, fmt.Errorf("target StatefulSet is not controlled by the bound GameServer")
 	}
 	if ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.Replicas != 0 || ss.Status.ObservedGeneration < ss.Generation {
@@ -191,8 +191,9 @@ func (r *RestoreReconciler) restoreTargetStopped(ctx context.Context, gs *gamepl
 // available for their logs. Cancellation uses foreground deletion and UID
 // preconditions, retaining the guard until both Jobs and live pods have drained.
 func (r *RestoreReconciler) restoreWorkersLive(ctx context.Context, namespace string, identity restoreIdentity, cancel bool) (bool, error) {
+	parent := &gameplanev1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: identity.Name, UID: identity.UID}}
 	if cancel {
-		if err := r.revokeRecoveryRestore(ctx, &gameplanev1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: identity.Name, UID: identity.UID}}); err != nil {
+		if err := r.revokeRecoveryRestore(ctx, parent); err != nil {
 			return true, err
 		}
 	}
@@ -213,10 +214,10 @@ func (r *RestoreReconciler) restoreWorkersLive(ctx context.Context, namespace st
 		finished := job.Status.Succeeded > 0 || jobPermanentlyFailed(job)
 		if !job.DeletionTimestamp.IsZero() || !finished || job.Status.Active > 0 {
 			busy = true
-			if cancel && job.DeletionTimestamp.IsZero() {
+			if cancel && hasSoleController(job, parent, "Restore") && job.DeletionTimestamp.IsZero() {
 				policy := metav1.DeletePropagationForeground
 				uid := job.UID
-				if err := r.Delete(ctx, job, &client.DeleteOptions{PropagationPolicy: &policy, Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+				if err := r.Delete(ctx, job, &client.DeleteOptions{PropagationPolicy: &policy, Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &job.ResourceVersion}}); err != nil && !apierrors.IsNotFound(err) {
 					return true, err
 				}
 			}
@@ -336,7 +337,7 @@ func (r *RestoreReconciler) cleanupRestore(ctx context.Context, rs *gameplanev1a
 			if ssErr != nil && !apierrors.IsNotFound(ssErr) {
 				return ctrl.Result{}, ssErr
 			}
-			if ssErr == nil && metav1.IsControlledBy(&ss, &gs) && ss.Annotations[restoreGuardAnnotation] == gs.Annotations[restoreGuardAnnotation] {
+			if ssErr == nil && currentServerWorkload(&ss, &gs) && ss.Annotations[restoreGuardAnnotation] == gs.Annotations[restoreGuardAnnotation] {
 				delete(ss.Annotations, restoreGuardAnnotation)
 				if err := r.Update(ctx, &ss); err != nil {
 					return ctrl.Result{}, err

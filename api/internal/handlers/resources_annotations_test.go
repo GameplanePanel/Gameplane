@@ -4,34 +4,22 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-func annotationRouter(k *kube.Client) http.Handler {
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
-	MountResources(r, reg, nil)
-	MountLifecycle(r, reg)
-	return r
-}
-
 func TestGenericServerWritesCannotInjectLifecycleAnnotations(t *testing.T) {
 	for _, method := range []string{http.MethodPost, http.MethodPut} {
-		for _, user := range []*auth.User{testOperatorUser(), testAdminUser()} {
-			t.Run(method+"/"+user.Role, func(t *testing.T) {
+		for _, role := range []string{"writer", "admin"} {
+			t.Run(method+"/"+role, func(t *testing.T) {
 				live := ownedServerObj("alpha", nil)
-				k := fakeKubeClient()
+				k := fakeKubeClient(redactTemplate())
 				path := "/servers/"
 				if method == http.MethodPut {
-					k = fakeKubeClient(live)
+					testObjectIdentity(live)
+					k = fakeKubeClient(live, redactTemplate())
 					path += "alpha"
 				}
 				body := live.DeepCopy()
@@ -47,7 +35,11 @@ func TestGenericServerWritesCannotInjectLifecycleAnnotations(t *testing.T) {
 					"gameplane.local/description":                  "new description",
 				})
 				body.Object["spec"].(map[string]any)["suspend"] = true
-				response := doWithUser(t, annotationRouter(k), method, path, body.Object, user)
+				router, admin, user := serverPermissionRoutes(t, k)
+				if role == "admin" {
+					user = admin
+				}
+				response := doWithUser(t, router, method, path, body.Object, user)
 				if response.Code != http.StatusOK && response.Code != http.StatusCreated {
 					t.Fatalf("write failed: %d %s", response.Code, response.Body)
 				}
@@ -73,11 +65,13 @@ func TestGenericServerUpdateClearsUserEditableAnnotations(t *testing.T) {
 		"gameplane.local/description":          "old description",
 		"gameplane.local/grace-period-seconds": "30",
 	})
-	k := fakeKubeClient(live)
+	testObjectIdentity(live)
+	k := fakeKubeClient(live, redactTemplate())
 	body := live.DeepCopy()
 	body.SetAnnotations(nil)
 	body.Object["spec"].(map[string]any)["stopGracePeriodSeconds"] = int64(30)
-	response := doWithUser(t, annotationRouter(k), http.MethodPut, "/servers/alpha", body.Object, testOperatorUser())
+	router, _, writer := serverPermissionRoutes(t, k)
+	response := doWithUser(t, router, http.MethodPut, "/servers/alpha", body.Object, writer)
 	if response.Code != http.StatusOK {
 		t.Fatalf("settings update failed: %d %s", response.Code, response.Body)
 	}
@@ -104,7 +98,8 @@ func TestGenericServerUpdatePreservesControllerState(t *testing.T) {
 				"restore.gameplane.local/created-by":           "original-restore",
 			}
 			live := ownedServerObj("alpha", protected)
-			k := fakeKubeClient(live)
+			testObjectIdentity(live)
+			k := fakeKubeClient(live, redactTemplate())
 			body := live.DeepCopy()
 			annotations := map[string]string{"example.com/note": "new-note"}
 			if !omit {
@@ -113,7 +108,8 @@ func TestGenericServerUpdatePreservesControllerState(t *testing.T) {
 				}
 			}
 			body.SetAnnotations(annotations)
-			response := doWithUser(t, annotationRouter(k), http.MethodPut, "/servers/alpha", body.Object, testOperatorUser())
+			router, _, writer := serverPermissionRoutes(t, k)
+			response := doWithUser(t, router, http.MethodPut, "/servers/alpha", body.Object, writer)
 			if response.Code != http.StatusOK {
 				t.Fatalf("settings update failed: %d %s", response.Code, response.Body)
 			}
@@ -136,12 +132,17 @@ func TestAuthorizedWipeStillUsesDedicatedRoute(t *testing.T) {
 	live := ownedServerObj("alpha", nil)
 	live.SetUID("alpha-uid")
 	k := fakeKubeClient(live)
-	r := annotationRouter(k)
-	denied := doWithUser(t, r, http.MethodPost, "/servers/alpha:wipe-data", wipeDataReq{Confirm: "alpha"}, testOperatorUser())
+	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+	owner := serverOwnerUser()
+	seedFleetActor(t, rt, owner)
+	seedRole(t, rt.Store, "writer", "servers:read", "servers:write")
+	writer := workloadTestActor(t, rt.Store, "writer", "writer")
+	r := authenticatedWorkloadRoutes(rt, nil)
+	denied := doWithUser(t, r, http.MethodPost, "/servers/alpha:wipe-data", wipeDataReq{Confirm: "alpha"}, writer)
 	if denied.Code != http.StatusForbidden {
 		t.Fatalf("non-owner wipe status %d", denied.Code)
 	}
-	allowed := doWithUser(t, r, http.MethodPost, "/servers/alpha:wipe-data", wipeDataReq{Confirm: "alpha"}, serverOwnerUser())
+	allowed := doWithUser(t, r, http.MethodPost, "/servers/alpha:wipe-data", wipeDataReq{Confirm: "alpha"}, owner)
 	if allowed.Code != http.StatusAccepted {
 		t.Fatalf("owner wipe failed: %d %s", allowed.Code, allowed.Body)
 	}

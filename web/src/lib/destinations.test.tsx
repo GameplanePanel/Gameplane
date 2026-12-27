@@ -4,7 +4,32 @@ import { act, screen } from "@testing-library/react";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { makeDestination } from "@/test/factories";
-import { useBackupDestinations } from "./destinations";
+import { destinationReferences, useBackupDestinations } from "./destinations";
+
+describe("destinationReferences", () => {
+  const first = {name:"daily",uid:"one",approved:true};
+  const second = {name:"weekly",uid:"two",approved:false};
+
+  it("preserves an empty result, explicit approval, and unapproved choices", () => {
+    expect(destinationReferences([])).toEqual([]);
+    const rows = [second,first,{name:"monthly",uid:"three"}];
+    expect(destinationReferences(rows)).toEqual(rows);
+  });
+
+  it.each([
+    {name:"daily"}, {name:"   "}, {name:" weekly"}, {name:"week ly"}, {name:"weekly\n"},
+    {uid:"one"}, {uid:"\t"}, {uid:" two"}, {uid:"two "}, {uid:"t wo"}, {approved:true},
+    {approved:"false"}, {approved:0}, {approved:null},
+  ])("rejects the entire result when a reference is invalid or ambiguous %j", bad => {
+    expect(destinationReferences([first,{...second,...bad}])).toBeUndefined();
+  });
+
+  it("rejects bare names, missing entries and non-list responses", () => {
+    for(const value of [["daily"],[null],null,{items:[first]}]) {
+      expect(destinationReferences(value)).toBeUndefined();
+    }
+  });
+});
 
 // A tiny probe component so the hook runs under the real providers; it
 // surfaces the selected length, which exercises the query's `select`.

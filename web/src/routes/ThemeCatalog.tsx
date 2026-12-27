@@ -5,7 +5,8 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Button, Input, ListBox, ListBoxItem, Select, ToggleButton } from "@heroui/react";
+import { Button, Input, ListBox, Select, ToggleButton } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { Search } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SettingsNav } from "@/components/ui/SettingsNav";
@@ -20,7 +21,7 @@ import {
 } from "@/components/themes/useThemeActions";
 import { installedThemesMessages, themeCatalogMessages, themePreviewBannerMessages } from "@/components/themes/messages";
 import { Themes } from "@/lib/endpoints";
-import { can, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, useMe } from "@/lib/auth";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { useThemePreview } from "@/lib/useThemePreview";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -204,7 +205,7 @@ export function ThemeCatalogPage() {
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         <SettingsNav
           active="theme"
-          showAdminSections={can(me, "config:manage")}
+          {...adminSettingsNav(me)}
           showThemeSources={canManage}
           onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
         />
@@ -251,11 +252,11 @@ export function ThemeCatalogPage() {
                 </Select.Trigger>
                 <Select.Popover className="rounded border border-border">
                   <ListBox aria-label={intl.formatMessage(themeCatalogMessages.allSources)}>
-                    <ListBoxItem id={ALL}>{intl.formatMessage(themeCatalogMessages.allSources)}</ListBoxItem>
+                    <TextOption id={ALL}>{intl.formatMessage(themeCatalogMessages.allSources)}</TextOption>
                     {sourceNames.map((name) => (
-                      <ListBoxItem key={name} id={name}>
+                      <TextOption key={name} id={name}>
                         {name}
-                      </ListBoxItem>
+                      </TextOption>
                     ))}
                   </ListBox>
                 </Select.Popover>

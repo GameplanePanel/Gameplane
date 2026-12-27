@@ -19,6 +19,7 @@ func TestModpacksBlockedReason_RemoteClusterKeyNotShared(t *testing.T) {
 	sec := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: registry.DefaultKeySecretName("curseforge"), Namespace: "ctl",
+			UID: "shared-key", ResourceVersion: "1",
 			Labels:      map[string]string{registry.RegistryKeySecretLabel: "true"},
 			Annotations: map[string]string{curseforgeShareAnnotation: "true"},
 		},

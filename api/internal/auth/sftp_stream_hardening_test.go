@@ -34,7 +34,7 @@ func TestSFTPSessionStream(t *testing.T) {
 // A running SFTP transfer counts as use of its session: the stream re-check slides the session's
 // expiry, so a long transfer is not cut when the original 15-minute lifetime runs out.
 func TestRevalidateStreams_SFTPTransferSlidesSession(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st := newAuthDB(t)
 	seedUser(t, st, "alice", "hunter2", "admin")
 	s := NewSessionStore(st)
@@ -53,18 +53,33 @@ func TestRevalidateStreams_SFTPTransferSlidesSession(t *testing.T) {
 	sftpLastSlide.Delete(sess.ID)
 	t.Cleanup(func() { sftpLastSlide.Delete(sess.ID) })
 
+	// The interval is also the database deadline. Keep the transfer open
+	// through two successful credential checks, even on a busy CI worker.
+	revalidated := make(chan struct{})
 	handler := s.RevalidateStreams(
 		func(*http.Request) bool { return true },
-		// Also the time limit of each re-check, so it must leave room for a slow database query.
 		2*time.Second,
-		func(context.Context, int64) bool { return true },
+		func(ctx context.Context, _ int64) bool {
+			select {
+			case revalidated <- struct{}{}:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		},
 	)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-			w.WriteHeader(http.StatusGatewayTimeout)
-		case <-time.After(5 * time.Second):
-			w.WriteHeader(http.StatusOK)
+		deadline := time.After(8 * time.Second)
+		for range 2 {
+			select {
+			case <-r.Context().Done():
+				w.WriteHeader(http.StatusGatewayTimeout)
+				return
+			case <-deadline:
+				t.Fatal("SFTP transfer did not reach two periodic session checks")
+			case <-revalidated:
+			}
 		}
+		w.WriteHeader(http.StatusOK)
 	}))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, sftpStreamRequest(t, s, raw))

@@ -200,6 +200,9 @@ func TestAPI_I18n_ModuleLocales(t *testing.T) {
 			if err != nil {
 				return false, "get template: " + err.Error()
 			}
+			if tmpl.GetAnnotations()["gameplane.local/locales-pending"] != "" || tmpl.GetAnnotations()["gameplane.local/locales-problems"] == "" {
+				return false, "locale report has not been committed"
+			}
 			conds, _, _ := unstructured.NestedSlice(tmpl.Object, "status", "conditions")
 			for _, c := range conds {
 				m, ok := c.(map[string]any)

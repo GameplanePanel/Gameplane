@@ -26,14 +26,39 @@ func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	e, err := h.statEntry(comps)
-	if err != nil {
-		h.fail(w, err)
+	if err == nil && follow && strings.HasPrefix(e.Mode, "L") {
+		if h.policy != nil && !h.followLinks {
+			h.fail(w, os.ErrPermission)
+			return
+		}
+		// A dangling or unauthorized link must not supply a successful
+		// SFTP open probe or metadata for a followed entry.
+		err = os.ErrNotExist
+	}
+	if h.policy != nil && req.URL.Query().Get("intent") != "" {
+		name := relative(comps)
+		intent := req.URL.Query().Get("intent")
+		if intent == "write" && (errors.Is(err, os.ErrNotExist) && !h.allowed(name, "create", "list") || err == nil && !h.allowed(name, "write", "read")) {
+			h.fail(w, os.ErrPermission)
+			return
+		}
+		if intent == "delete" && err == nil && (e.Dir && !h.allowed(name, "list") || !e.Dir && !h.allowed(name, "read")) {
+			h.fail(w, os.ErrPermission)
+			return
+		}
+		if err != nil {
+			h.fail(w, err)
+			return
+		}
+		projected := map[string]any{"dir": e.Dir}
+		if intent == "read" {
+			projected["size"] = e.Size
+		}
+		httpjson.Write(w, http.StatusOK, projected)
 		return
 	}
-	if follow && strings.HasPrefix(e.Mode, "L") {
-		// A dangling link: its target does not exist inside the root, so a
-		// stat that follows it finds nothing, as stat(2) answers ENOENT.
-		http.Error(w, "not found", http.StatusNotFound)
+	if err != nil {
+		h.fail(w, err)
 		return
 	}
 	httpjson.Write(w, http.StatusOK, e)
@@ -61,15 +86,15 @@ func (h *handler) followedTarget(raw string) ([]string, error) {
 	return comps, nil
 }
 
-func (h *handler) statEntry(comps []string) (Entry, error) {
+func (h *handler) statInfo(comps []string) (unix.Stat_t, error) {
 	rootFD, err := openRoot(h.root)
 	if err != nil {
-		return Entry{}, err
+		return unix.Stat_t{}, err
 	}
 	defer closeFD(rootFD)
 	dirFD, name, err := h.locate(rootFD, comps)
 	if err != nil {
-		return Entry{}, err
+		return unix.Stat_t{}, err
 	}
 	defer closeFD(dirFD)
 	var st unix.Stat_t
@@ -80,11 +105,23 @@ func (h *handler) statEntry(comps []string) (Entry, error) {
 		err = unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	}
 	if err != nil {
-		return Entry{}, fmt.Errorf("stat %q: %w", name, err)
+		return unix.Stat_t{}, fmt.Errorf("stat %q: %w", name, err)
+	}
+	return st, nil
+}
+
+func (h *handler) statEntry(comps []string) (Entry, error) {
+	st, err := h.statInfo(comps)
+	if err != nil {
+		return Entry{}, err
+	}
+	if !h.allowsInode(&st) {
+		return Entry{}, os.ErrPermission
 	}
 	mode := fileModeFromStat(st.Mode)
-	path := "/"
-	if name != "" {
+	path, name := "/", ""
+	if len(comps) > 0 {
+		name = comps[len(comps)-1]
 		path = entryPath(comps[:len(comps)-1], name)
 	}
 	return Entry{

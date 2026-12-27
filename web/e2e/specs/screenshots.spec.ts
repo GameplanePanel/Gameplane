@@ -182,12 +182,11 @@ test.describe("@screenshots dashboard gallery", () => {
   test("server-detail-events", async ({ page }) => {
     await loginAsAdmin(page);
 
-    // SERVER EVENTS TAB (test-server-04 with FAILED phase)
+    // Show the failed server's events in Overview.
     await page.goto("/servers/test-server-04");
-    // Click Events tab to navigate to the correct tab
-    await clickTab(page, "Events");
-    // Wait for the mocked Kubernetes events to render
-    await expect(page.getByText(/CrashLoopBackOff/).first()).toBeVisible({ timeout: 10_000 });
+    const events = page.getByRole("region", { name: "Recent events" });
+    await expect(events.getByText(/CrashLoopBackOff/).first()).toBeVisible({ timeout: 10_000 });
+    await events.scrollIntoViewIfNeeded();
     await page.waitForTimeout(250);
     await shoot(page, "server-detail-events");
   });

@@ -67,8 +67,10 @@ spec:
   terminationGracePeriodSeconds: 180
 ```
 
-You need `servers:write`, which the built-in `operator` role has. Owning the
-server is not enough to save its settings.
+In the panel, check `server.view`, `settings.lifecycle.view` and
+`settings.lifecycle.edit` for `terminationGracePeriodSeconds`. This field
+controls the pod's shutdown deadline. The game's stop command has a
+separate `stopGracePeriodSeconds` setting. Ownership alone cannot save either.
 
 ## When a new value applies
 

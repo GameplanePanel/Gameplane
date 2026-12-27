@@ -10,8 +10,8 @@ import (
 )
 
 func TestStandaloneRegistrationAndRotationRejectUnsafeDestinations(t *testing.T) {
-	_, home, reg, _ := standaloneHandlerStore(t)
-	router := standaloneClustersRouter(home, reg)
+	store, home, reg, _ := standaloneHandlerStore(t)
+	router := standaloneClustersRouter(t, store, home, reg)
 	if rr := doClusters(t, router, http.MethodPost, "/clusters/", clusterCreateReq{Name: "remote", Kubeconfig: standaloneTestKubeconfig}); rr.Code != http.StatusCreated {
 		t.Fatalf("initial registration: %d %s", rr.Code, rr.Body)
 	}
@@ -39,7 +39,7 @@ func TestStandaloneRegistrationAndRotationRejectUnsafeDestinations(t *testing.T)
 }
 
 func TestStandaloneGatewayAppliesOperatorDestinationRestriction(t *testing.T) {
-	_, home, reg, _ := standaloneHandlerStore(t)
+	store, home, reg, _ := standaloneHandlerStore(t)
 	policy, err := kube.NewRemoteAccessPolicy([]string{"10.20.0.0/16"})
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestStandaloneGatewayAppliesOperatorDestinationRestriction(t *testing.T) {
 	if _, err := home.Clusters().Create(t.Context(), newCluster("remote", map[string]any{}, nil), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	router := standaloneClustersRouter(home, reg)
+	router := standaloneClustersRouter(t, store, home, reg)
 	in := gatewayCertificateRequest(t)
 	for _, destination := range []string{"https://127.0.0.1:8443", "https://10.21.0.1:8443"} {
 		in.URL = destination

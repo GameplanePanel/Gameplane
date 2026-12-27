@@ -207,7 +207,7 @@ describe("ThemeCatalogPage", () => {
 
     expect(await screen.findByText("No theme sources enabled")).toBeInTheDocument();
     const button = screen.getByRole("button", { name: "Go to Theme sources" });
-    button.click();
+    await userEvent.setup().click(button);
     expect(navigate).toHaveBeenCalledWith({ to: "/settings/theme-sources" });
   });
 

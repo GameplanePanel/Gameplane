@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ResourceTarget } from "./resourceTarget";
+import { useResourceAccess, type ResourceTarget } from "./resourceTarget";
 import { APIError } from "@/lib/api";
+import { transientReadFailure } from "./queryClient";
 
 export function isAuthorizationError(error: unknown): boolean {
   return error instanceof APIError && (error.status === 401 || error.status === 403);
@@ -15,10 +16,14 @@ export function retryBackupRead(failureCount: number, error: Error): boolean {
 // its observer also stops focus, reconnect, mount and invalidation refetches.
 // The caller includes the scoped permissions in the key, so changed access
 // starts a fresh query while ordinary rerenders preserve the denial.
-export function backupReadOptions(allowed: boolean, interval: number | false) {
+export function backupReadOptions(allowed: boolean, interval: number | false, expectedUID?: string) {
   return {
     enabled: (query: { state: { error: Error | null } }) => allowed && !isAuthorizationError(query.state.error),
-    retry: retryBackupRead,
+    // A missing UID-pinned target may be hidden or replaced. Keep the
+    // ordinary retry budget for temporary service failures only.
+    retry: expectedUID
+      ? (count: number, error: Error) => count < 3 && transientReadFailure(error)
+      : retryBackupRead,
     refetchInterval: (query: { state: { error: Error | null } }) =>
       allowed && !isAuthorizationError(query.state.error) ? interval : false,
   };
@@ -29,7 +34,13 @@ export function backupReadOptions(allowed: boolean, interval: number | false) {
 // Opening a surface again permits one fresh read; rerenders keep a denial stopped.
 export function useBackupAccessKey(target: ResourceTarget, permissions: readonly string[], kind: "collections" | "backup" | "backup-destinations" = "collections"): string {
   const qc = useQueryClient();
-  const accessKey = [...permissions].sort().join(",");
+  // React Query replaces a collection on key changes. Ignore unrelated
+  // navigation updates so a game or console refresh cannot discard a draft.
+  const access = useResourceAccess();
+  const relevant = kind === "backup-destinations" ? /^(backups:create|backups:write|backups\.create|destinations:)/ :
+    kind === "backup" ? /^(backups|restores)[:.]/ : /^(backups|restores|schedules)[:.]/;
+  const accessKey = [...permissions,...(access?.availableActions ?? [])]
+    .filter(id=>id === "*" || relevant.test(id)).sort().join(",");
   const scopeKey = JSON.stringify([target.cluster, target.namespace, accessKey, kind, kind === "backup" ? target.name : ""]);
   const previousAccess = useRef<string | undefined>(undefined);
   useEffect(() => {

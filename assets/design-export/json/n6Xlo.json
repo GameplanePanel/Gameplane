@@ -210,7 +210,7 @@
                   "x": 244,
                   "y": 0,
                   "width": 888,
-                  "height": 412,
+                  "height": 518,
                   "fills": [{"type": "SOLID", "color": "#1C1A20"}],
                   "effects": [{"type": "DROP_SHADOW", "radius": 4, "visible": true}],
                   "cornerRadius": 10,
@@ -256,7 +256,7 @@
                       "x": 0,
                       "y": 100,
                       "width": 888,
-                      "height": 248,
+                      "height": 354,
                       "layout": {
                         "mode": "VERTICAL",
                         "gap": 16,
@@ -815,11 +815,92 @@
                           ]
                         },
                         {
+                          "name": "Managed credential actions",
+                          "type": "FRAME",
+                          "x": 20,
+                          "y": 216,
+                          "width": 848,
+                          "height": 90,
+                          "fills": [{"type": "SOLID", "color": "#17151A"}],
+                          "strokes": [{"type": "SOLID", "color": "#343038"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 12,
+                          "children": [
+                            {
+                              "name": "ops-discord",
+                              "type": "TEXT",
+                              "x": 16,
+                              "y": 13,
+                              "width": 510,
+                              "height": 20,
+                              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                              "layoutAlignSelf": "STRETCH",
+                              "text": "ops-discord",
+                              "font": ["Geist", 600, 14],
+                              "lineHeight": {"value": 20, "unit": "PIXELS"},
+                              "variables": {"fontFamily": "typography/font-sans"}
+                            },
+                            {
+                              "name": "Replace credential",
+                              "type": "FRAME",
+                              "x": 16,
+                              "y": 42,
+                              "width": 154,
+                              "height": 32,
+                              "strokes": [{"type": "SOLID", "color": "#3A3640"}],
+                              "strokeWeight": 1,
+                              "cornerRadius": 11,
+                              "children": [
+                                {
+                                  "name": "Replace credential",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 6,
+                                  "width": 154,
+                                  "height": 20,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "layoutAlignSelf": "STRETCH",
+                                  "text": "Replace credential",
+                                  "font": ["Geist", 600, 13],
+                                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                                  "align": "CENTER",
+                                  "variables": {"fontFamily": "typography/font-sans"}
+                                }
+                              ]
+                            },
+                            {
+                              "name": "Remove credential",
+                              "type": "FRAME",
+                              "x": 178,
+                              "y": 42,
+                              "width": 151,
+                              "height": 32,
+                              "children": [
+                                {
+                                  "name": "Remove credential",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 6,
+                                  "width": 151,
+                                  "height": 20,
+                                  "fills": [{"type": "SOLID", "color": "#FF7887"}],
+                                  "layoutAlignSelf": "STRETCH",
+                                  "text": "Remove credential",
+                                  "font": ["Geist", 600, 13],
+                                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                                  "align": "CENTER",
+                                  "variables": {"fontFamily": "typography/font-sans"}
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
                           "id": "1:3703",
                           "name": "btnAddSink",
                           "type": "INSTANCE",
                           "x": 20,
-                          "y": 216,
+                          "y": 322,
                           "width": 97,
                           "height": 32,
                           "component": "Button/Outline/SM",
@@ -853,7 +934,7 @@
                       "name": "Card Actions",
                       "type": "FRAME",
                       "x": 0,
-                      "y": 348,
+                      "y": 454,
                       "width": 888,
                       "height": 64,
                       "layout": {

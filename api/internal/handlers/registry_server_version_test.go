@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 )
@@ -131,7 +130,7 @@ func TestRegistryVersions_AllLoadersMatchesTemplate(t *testing.T) {
 		{ID: "nf", Loaders: []string{"neoforge"}, GameVersions: []string{"1.21.1"}},
 		{ID: "fab", Loaders: []string{"fabric"}, GameVersions: []string{"1.21.1"}},
 	}}
-	r := mountRegistryRouter(k, fakeSet{p: fp})
+	r := mountRegistryRouter(t, k, fakeSet{p: fp})
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/projects/p1/versions?provider=modrinth&type=modpack&allLoaders=true", nil)
 	if rr.Code != http.StatusOK {
@@ -155,7 +154,7 @@ func TestRegistryVersions_WithoutAllLoadersKeepsServerFilter(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "minecraft", "1.12.2-forge"),
 	)
 	fp := &versionsProvider{versions: []registry.Version{{ID: "x"}}}
-	r := mountRegistryRouter(k, fakeSet{p: fp})
+	r := mountRegistryRouter(t, k, fakeSet{p: fp})
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/projects/p1/versions?provider=modrinth&type=modpack", nil)
 	if rr.Code != http.StatusOK {
@@ -172,7 +171,7 @@ func TestRegistryVersions_AllLoadersIgnoredForMods(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "minecraft", "1.12.2-forge"),
 	)
 	fp := &versionsProvider{versions: []registry.Version{{ID: "x"}}}
-	r := mountRegistryRouter(k, fakeSet{p: fp})
+	r := mountRegistryRouter(t, k, fakeSet{p: fp})
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/projects/p1/versions?provider=modrinth&type=mod&allLoaders=true", nil)
 	if rr.Code != http.StatusOK {
@@ -192,7 +191,7 @@ func TestRegistrySearch_AllLoadersDropsFacetsForModpacks(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "minecraft", "1.12.2-forge"),
 	)
 	fp := &fakeProvider{}
-	r := mountRegistryRouter(k, fakeSet{p: fp})
+	r := mountRegistryRouter(t, k, fakeSet{p: fp})
 
 	if rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?provider=modrinth&type=modpack&allLoaders=true", nil); rr.Code != http.StatusOK {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -233,9 +232,9 @@ func serverSpecVersion(t *testing.T, k *kube.Client) (version string, hasModpack
 
 func TestInstallModpack_ServerVersionSwitchWritesVersionAndPack(t *testing.T) {
 	k, fp := installSwitchFixture([]registry.Version{{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.12.2"}}})
-	mount := mountRegistryRouter(k, fakeSet{p: fp})
+	mount := mountRegistryRouter(t, k, fakeSet{p: fp})
 
-	rr := modpackReqAs(t, switchAdminUser(), mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
+	rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 		"provider": "modrinth", "project": "pack", "version": "pack-forge",
 		"serverVersion": "1.12.2-forge",
 	})
@@ -251,9 +250,9 @@ func TestInstallModpack_ServerVersionSwitchWritesVersionAndPack(t *testing.T) {
 	}
 }
 
-func TestInstallModpack_ServerVersionSameAsCurrentSkipsCheck(t *testing.T) {
-	k, fp := installSwitchFixture(nil)
-	mount := mountRegistryRouter(k, fakeSet{p: fp})
+func TestInstallModpack_SameVersionChecksPackWithoutSettingsEdit(t *testing.T) {
+	k, fp := installSwitchFixture([]registry.Version{{ID: "pack-neo", Loaders: []string{"neoforge"}, GameVersions: []string{"1.21.1"}}})
+	mount := packSwitchRouter(t, k, fp, true)
 
 	rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 		"provider": "modrinth", "project": "pack", "version": "pack-neo",
@@ -262,12 +261,31 @@ func TestInstallModpack_ServerVersionSameAsCurrentSkipsCheck(t *testing.T) {
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}
-	if fp.calls != 0 {
-		t.Errorf("provider called %d times, want none when serverVersion is the current version", fp.calls)
+	if fp.calls != 1 || fp.gotFilter.Loader != "neoforge" || fp.gotFilter.GameVersion != "1.21.1" {
+		t.Errorf("provider calls %d, filter %+v, want one check on the current version", fp.calls, fp.gotFilter)
 	}
 	if version, _ := serverSpecVersion(t, k); version != "1.21.1-neoforge" {
 		t.Errorf("spec.version = %q, want unchanged", version)
 	}
+}
+
+func TestPackWithoutCatalogCredentialDoesNotWrite(t *testing.T) {
+	k, _ := installSwitchFixture(nil)
+	router := mountRegistryRouter(t, k, fakeSet{absent: true})
+	pin := map[string]any{"provider": "curseforge", "project": "pack"}
+	check := func(want int) {
+		t.Helper()
+		rr := modpackReq(t, router, http.MethodPost, "/servers/alpha/modpack", pin)
+		if rr.Code != want {
+			t.Fatalf("POST %v: got %d %s, want %d", pin, rr.Code, rr.Body, want)
+		}
+		if version, installed := serverSpecVersion(t, k); version != "1.21.1-neoforge" || installed {
+			t.Fatalf("rejection changed server: version=%q installed=%t", version, installed)
+		}
+	}
+	check(http.StatusBadRequest)
+	pin["version"] = "pinned"
+	check(http.StatusNotImplemented)
 }
 
 func TestInstallModpack_ServerVersionRejects(t *testing.T) {
@@ -303,8 +321,8 @@ func TestInstallModpack_ServerVersionRejects(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			k, fp := installSwitchFixture(tc.versions)
-			mount := mountRegistryRouter(k, fakeSet{p: fp})
-			rr := modpackReqAs(t, switchAdminUser(), mount, http.MethodPost, "/servers/alpha/modpack", tc.body)
+			mount := mountRegistryRouter(t, k, fakeSet{p: fp})
+			rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", tc.body)
 			if rr.Code != http.StatusBadRequest {
 				t.Fatalf("got %d %s, want 400", rr.Code, rr.Body)
 			}
@@ -326,12 +344,12 @@ func TestInstallModpack_ServerVersionSwitchChecksTargetImageKey(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "minecraft", "1.21.1-neoforge"),
 	)
 	fp := &versionsProvider{versions: []registry.Version{{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.12.2"}}}}
-	mount := mountRegistryRouter(k, fakeSet{p: fp})
+	mount := mountRegistryRouter(t, k, fakeSet{p: fp})
 
-	rr := modpackReqAs(t, switchAdminUser(), mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
+	rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 		"provider": "curseforge", "project": "pack", "version": "pack-forge", "serverVersion": "1.12.2-forge",
 	})
-	if rr.Code != http.StatusConflict {
+	if rr.Code != http.StatusConflict || fp.calls != 0 || problemID(t, rr) != "server.modpack.key_required" {
 		t.Fatalf("got %d %s, want 409 key_required from the 1.12.2 image", rr.Code, rr.Body)
 	}
 	if version, hasModpack := serverSpecVersion(t, k); version != "1.21.1-neoforge" || hasModpack {
@@ -362,13 +380,21 @@ func TestInstallModpack_ServerVersionRejectsUnfittingVersion(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			k, fp := installSwitchFixture([]registry.Version{tc.version})
-			mount := mountRegistryRouter(k, fakeSet{p: fp})
-			rr := modpackReqAs(t, switchAdminUser(), mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
+			// Admit the target image first so this test reaches the provider's version check.
+			mount, rt := localContentRouter(t, k)
+			key := managedKeySecret()
+			key.UID, key.ResourceVersion = "registry-key", "1"
+			key.Annotations = map[string]string{curseforgeShareAnnotation: "true"}
+			if _, err := k.Typed.CoreV1().Secrets(key.Namespace).Create(t.Context(), key, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			MountRegistryWithOptions(mount, rt.Registry, fakeSet{p: fp}, RegistryOptions{Home: k, ControlNS: key.Namespace})
+			rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 				"provider": "curseforge", "project": "pack", "version": "pack-forge",
 				"serverVersion": "1.12.2-forge",
 			})
-			if rr.Code != http.StatusBadRequest {
-				t.Fatalf("got %d %s, want 400", rr.Code, rr.Body)
+			if rr.Code != http.StatusBadRequest || fp.calls == 0 {
+				t.Fatalf("got %d %s with %d provider calls, want 400 after version lookup", rr.Code, rr.Body, fp.calls)
 			}
 			if !strings.Contains(rr.Body.String(), "server.modpack.server_version_mismatch") {
 				t.Errorf("body %s does not carry server.modpack.server_version_mismatch", rr.Body)
@@ -413,7 +439,7 @@ func TestRegistryVersions_AllLoadersSkipsKeyBlockedEntries(t *testing.T) {
 				serverWithVersion("gameplane-games", "alpha", "minecraft", tc.selected),
 			)
 			fp := &versionsProvider{versions: []registry.Version{forgeOnly, both}}
-			r := mountRegistryRouter(k, fakeSet{p: fp})
+			r := mountRegistryRouter(t, k, fakeSet{p: fp})
 
 			rr := do(t, r, "GET", "/servers/alpha/mods/registry/projects/p1/versions?provider=curseforge&type=modpack&allLoaders=true", nil)
 			if rr.Code != http.StatusOK {
@@ -438,44 +464,56 @@ func TestRegistryVersions_AllLoadersSkipsKeyBlockedEntries(t *testing.T) {
 	}
 }
 
-// switchAdminUser holds every permission on every cluster and namespace.
-func switchAdminUser() *auth.User {
-	return &auth.User{ID: 1, Username: "admin", Perms: map[string]map[string]map[string]struct{}{
-		"*": {"*": {"*": {}}},
-	}}
-}
-
-// modpackReqAs is modpackReq with u as the signed-in user.
-func modpackReqAs(t *testing.T, u *auth.User, h http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+// Use a real non-admin fleet grant and an explicit per-server Block. A
+// settings denial must not depend on losing the pack permission as well.
+func packSwitchRouter(t *testing.T, k *kube.Client, fp *versionsProvider, block bool) http.Handler {
 	t.Helper()
-	b, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
+	if !block {
+		return mountRegistryRouter(t, k, fakeSet{p: fp})
 	}
-	req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), u), method, path, strings.NewReader(string(b)))
-	req.Header.Set("Accept", "application/problem+json")
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	return rr
+	rt := fakeWorkloadRuntime(t, k, "local")
+	seedRole(t, rt.Store, "pack-manager", "servers:read", "servers:write")
+	actor := workloadTestActor(t, rt.Store, "pack-manager", "pack-manager")
+	if err := blockVersionEdit(t.Context(), rt, actor.ID, "alpha", "uid-alpha"); err != nil {
+		t.Fatal(err)
+	}
+	r := contentRouter(rt, actor)
+	MountRegistryWithRegistry(r, rt.Registry, fakeSet{p: fp})
+	return r
 }
 
-// FR-014 + valgul 2026-11-26: switching the server version through a pack
-// install needs servers:write; an owner or collaborator grant (here: a user
-// with only mods:manage) is refused and nothing is written.
-func TestInstallModpack_ServerVersionSwitchNeedsServersWrite(t *testing.T) {
-	k, fp := installSwitchFixture([]registry.Version{{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.12.2"}}})
-	mount := mountRegistryRouter(k, fakeSet{p: fp})
-	collaborator := &auth.User{ID: 2, Username: "collab", Perms: map[string]map[string]map[string]struct{}{
-		"*": {"gameplane-games": {"mods:manage": {}}},
-	}}
-	for name, u := range map[string]*auth.User{"collaborator": collaborator, "no user": nil} {
-		t.Run(name, func(t *testing.T) {
-			rr := modpackReqAs(t, u, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
+func blockVersionEdit(ctx context.Context, rt *access.Runtime, actor int64, server, uid string) error {
+	_, err := rt.Store.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('deny-version',?,'local','local-generation','gameplane-games','uid-gameplane-games',?,?,'settings.version.edit','[]')`, actor, server, uid)
+	return err
+}
+
+func TestInstallModpack_ServerVersionSwitchNeedsVersionEdit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		reason string
+	}{
+		{"version blocked", http.StatusForbidden, "server.modpack.server_version_forbidden"},
+		{"no user", http.StatusUnauthorized, "server.common.unauthenticated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k, fp := installSwitchFixture([]registry.Version{{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.12.2"}}})
+			var mount http.Handler
+			if tc.status == http.StatusUnauthorized {
+				rt := fakeWorkloadRuntime(t, k, "local")
+				r := contentRouter(rt, nil)
+				MountRegistryWithRegistry(r, rt.Registry, fakeSet{p: fp})
+				mount = r
+			} else {
+				mount = packSwitchRouter(t, k, fp, true)
+			}
+			rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 				"provider": "modrinth", "project": "pack", "version": "pack-forge",
 				"serverVersion": "1.12.2-forge",
 			})
-			if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "server.modpack.server_version_forbidden") {
-				t.Fatalf("got %d %s, want 403 server.modpack.server_version_forbidden", rr.Code, rr.Body)
+			if rr.Code != tc.status || problemID(t, rr) != tc.reason || fp.calls != 0 {
+				t.Fatalf("got %d %s after %d provider calls, want %d %s before lookup", rr.Code, rr.Body, fp.calls, tc.status, tc.reason)
 			}
 			if version, hasModpack := serverSpecVersion(t, k); version != "1.21.1-neoforge" || hasModpack {
 				t.Errorf("spec.version = %q modpack set %v, want unchanged", version, hasModpack)
@@ -544,9 +582,9 @@ func TestMatchServerVersions_ClosestEntry(t *testing.T) {
 // loader-only provider check, and writes that entry with the pack.
 func TestInstallModpack_ServerVersionSwitchToClosestEntry(t *testing.T) {
 	k, fp := installSwitchFixture([]registry.Version{{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.7.10"}}})
-	mount := mountRegistryRouter(k, fakeSet{p: fp})
+	mount := mountRegistryRouter(t, k, fakeSet{p: fp})
 
-	rr := modpackReqAs(t, switchAdminUser(), mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
+	rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 		"provider": "modrinth", "project": "pack", "version": "pack-forge",
 		"serverVersion": "1.12.2-forge",
 	})

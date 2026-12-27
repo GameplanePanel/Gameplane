@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Card, CardContent } from "@heroui/react";
@@ -8,14 +8,16 @@ import { useInstallation } from "@/lib/useInstallation";
 import { ClusterSelector } from "@/components/ClusterSelector";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
-import { useMe, can } from "@/lib/auth";
+import { useMe } from "@/lib/auth";
+import { modulePermissions, type ModulePermissions } from "@/lib/modulePermissions";
 import { APIError } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
-const unauthorized = (error: unknown) => error instanceof APIError && error.status === 401;
+const unauthorized = (error: unknown) => error instanceof APIError && [401, 403].includes(error.status);
 
 interface ModuleTargetProps {
-  children: (cluster: string, canManage: boolean, clusterDisplayName: string, selector: ReactNode) => ReactNode;
+  children: (cluster: string, access: ModulePermissions, clusterDisplayName: string, selector: ReactNode, unavailable: boolean) => ReactNode;
+  sourcesOnly?: boolean;
   loadingMessage?: string;
   renderFallback?: (state: ReactNode, selector: ReactNode) => ReactNode;
 }
@@ -26,11 +28,11 @@ function defaultFallback(state: ReactNode, selector: ReactNode) {
 
 // Do not mount workload queries until the installation and target are known.
 // Combined installations retain their existing local module catalog.
-export function ModuleTarget({ children, loadingMessage: loadingMessageProp, renderFallback = defaultFallback }: ModuleTargetProps) {
+export function ModuleTarget({ children, sourcesOnly, loadingMessage: loadingMessageProp, renderFallback = defaultFallback }: ModuleTargetProps) {
   const intl = useOptionalIntl();
   const loadingMessage = loadingMessageProp ?? intl.formatMessage({ id: "web.components.module_target.loading_installation", defaultMessage: "Loading installation…", description: "Module target: loading message while the installation settings load, used when no loadingMessage is passed" });
   const installation = useInstallation();
-  const identity = useMe();
+  const identity = useMe(10_000);
   const selected = useCurrentCluster();
   const registry = useQuery({
     queryKey: ["clusters"], queryFn: () => Clusters.list(),
@@ -43,13 +45,16 @@ export function ModuleTarget({ children, loadingMessage: loadingMessageProp, ren
   const fallback = (state: ReactNode) => renderFallback(state, selector);
   const renderTarget = (cluster: string, clusterDisplayName = cluster) => {
     if (identity.isPending) return fallback(<LoadingCard message={intl.formatMessage({ id: "web.components.module_target.loading_permissions", defaultMessage: "Loading permissions\u2026", description: "Module target: loading message while permissions load" })} />);
-    if (identity.isError && (!identity.data || unauthorized(identity.error))) return fallback(<ErrorCard message={intl.formatMessage({ id: "web.components.module_target.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Module target: error message when permissions fail to load" })} onRetry={() => void identity.refetch()} />);
-    return <>
+    if (!identity.data || unauthorized(identity.error)) return fallback(<ErrorCard message={intl.formatMessage({ id: "web.components.module_target.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Module target: error message when permissions fail to load" })} onRetry={() => void identity.refetch()} />);
+    const access = modulePermissions(identity.data, cluster);
+    const available = access.sources || (!sourcesOnly && (access.catalog || access.installed));
+    const unavailable = identity.isError || installation.isError || (installation.data.standalone && registry.isError);
+    return <Fragment key={JSON.stringify([cluster, access])}>
       {identity.isError && <ErrorCard message={intl.formatMessage({ id: "web.components.module_target.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Module target: error message when permissions fail to load" })} onRetry={() => void identity.refetch()} />}
-      {can(identity.data, "modules:read", "*", cluster)
-        ? children(cluster, can(identity.data, "modules:manage", "*", cluster), clusterDisplayName, selector)
+      {available
+        ? children(cluster, access, clusterDisplayName, selector, unavailable)
         : fallback(<ErrorCard message={intl.formatMessage({ id: "web.components.module_target.no_permission", defaultMessage: "You don't have permission to view modules on this cluster.", description: "Module target: message shown when the user cannot view modules on this cluster" })} />)}
-    </>;
+    </Fragment>;
   };
   const installationError = installation.isError && <ErrorCard message={intl.formatMessage({ id: "web.components.module_target.couldn_t_load_installation_capabilities", defaultMessage: "Couldn't load installation capabilities.", description: "Module target: error card message shown when the installation's capabilities cannot be loaded; the card has a retry button" })} onRetry={() => void installation.refetch()} />;
   if (!installation.data.standalone) return <>{installationError}{renderTarget("local")}</>;

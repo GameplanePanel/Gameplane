@@ -15,6 +15,18 @@ export interface ConditionLike {
 
 export type ConditionArgs = Record<string, Record<string, string>>;
 
+// Only the detail projection supplies a current, independently authorized UID.
+// A name in the operator's message alone is not a navigation target.
+export function addressConflictTarget(args?: ConditionArgs) {
+  const row = args?.AddressAssignment;
+  if (typeof row?.serverUID !== "string" || !row.serverUID || row.serverUID.trim() !== row.serverUID ||
+      typeof row.server !== "string" || typeof row.address !== "string" || !row.address) return;
+  const parts = row.server.split("/");
+  if (parts.length > 2 || parts.some(s => s.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(s))) return;
+  const [namespace, name] = parts.length === 1 ? [undefined, parts[0]] : parts;
+  return { namespace, name, uid: row.serverUID, address: row.address };
+}
+
 export function conditionMessageId(type: string, reason: string): string {
   return `condition.${type.toLowerCase()}.${reason.toLowerCase()}`;
 }
@@ -48,6 +60,37 @@ export function conditionMessageText(
 ): string | undefined {
   if (!condition) return undefined;
   const english = condition.message;
+  if (condition.type === "AddressAssignment") {
+    const cause = conditionArgs?.AddressAssignment?.cause;
+    if (condition.reason === "AddressInUse" && !addressConflictTarget(conditionArgs)) {
+      return intl.formatMessage({
+        id: "web.routes.tabs.settings.networking.address_hidden",
+        defaultMessage: "The requested address is already in use.",
+        description: "Load balancer conflict when no other server can be linked",
+      });
+    }
+    if (condition.reason === "AllocationFailed" && cause === "allocation_failed") {
+      return intl.formatMessage({
+        id: "web.routes.tabs.settings.networking.allocation_failed",
+        defaultMessage: "The address manager could not allocate an address.",
+        description: "Load balancer failure when the provider diagnostic is private",
+      });
+    }
+    if (condition.reason === "AllocationFailed" && cause === "pool_exhausted") {
+      return intl.formatMessage({
+        id: "web.routes.tabs.settings.networking.pool_exhausted",
+        defaultMessage: "The requested pool has no available addresses.",
+        description: "Load balancer allocation failed because no addresses remain in the pool",
+      });
+    }
+    if (condition.reason === "PoolNotFound" && cause === "pool_missing") {
+      return intl.formatMessage({
+        id: "web.routes.tabs.settings.networking.pool_missing",
+        defaultMessage: "The requested address pool was not found.",
+        description: "Load balancer failure without a verified pool name",
+      });
+    }
+  }
   if (!condition.reason || keepsOperatorText(intl.locale)) return english;
   const id = conditionMessageId(condition.type, condition.reason);
   const message: CatalogMessage | undefined = Object.hasOwn(intl.messages, id) ? intl.messages[id] : undefined;

@@ -202,6 +202,19 @@ func TestVolumeKey(t *testing.T) {
 	}
 }
 
+func TestResolveHonorsSelectionLength(t *testing.T) {
+	rule := minecraftRule()
+	rule.Pattern = `^1-[a-z]+$`
+	sel := Selection{Version: "1-" + strings.Repeat("a", 30), Loader: "forge"}
+	if _, err := Resolve(rule, sel); err != nil {
+		t.Fatalf("32-character selection: %v", err)
+	}
+	sel.Version += "a"
+	if _, err := Resolve(rule, sel); !errors.Is(err, ErrPattern) {
+		t.Fatalf("overlong selection: %v", err)
+	}
+}
+
 func TestCheckRule(t *testing.T) {
 	t.Parallel()
 	if err := CheckRule(*minecraftRule()); err != nil {
@@ -217,6 +230,10 @@ func TestCheckRule(t *testing.T) {
 		"posix class":              func(r *Rule) { r.Pattern = `^[[:digit:]]$` },
 		"non-portable escape":      func(r *Rule) { r.Pattern = `^\pL$` },
 		"no version env":           func(r *Rule) { r.VersionEnv = "" },
+		"invalid version env":      func(r *Rule) { r.VersionEnv = "A=B" },
+		"overlong version env":     func(r *Rule) { r.VersionEnv = strings.Repeat("A", 129) },
+		"ambiguous loader":         func(r *Rule) { r.Loaders[0].Name = "forge+other" },
+		"overlong loader":          func(r *Rule) { r.Loaders[0].Name = strings.Repeat("a", 41) },
 		"no loaders":               func(r *Rule) { r.Loaders = nil },
 		"unnamed loader":           func(r *Rule) { r.Loaders = append(r.Loaders, Loader{}) },
 		"repeated loader":          func(r *Rule) { r.Loaders = append(r.Loaders, Loader{Name: "forge"}) },

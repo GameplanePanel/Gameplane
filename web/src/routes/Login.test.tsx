@@ -30,6 +30,9 @@ function router(url: RequestInfo | URL): Promise<Response> {
   if (u.includes("/auth/login")) {
     return Promise.resolve(loginResponse());
   }
+  if (u.includes("/auth/accept-invitation")) {
+    return Promise.resolve(new Response(null, { status: 204 }));
+  }
   return Promise.resolve(new Response("{}", { status: 200 }));
 }
 
@@ -45,7 +48,14 @@ beforeEach(() => {
     );
   fetchMock.mockImplementation(router);
   vi.stubGlobal("fetch", fetchMock);
-  vi.stubGlobal("location", { assign: assignMock });
+  // Record hard navigations while keeping URL fields backed by browser history.
+  const documentLocation = document.location;
+  vi.stubGlobal("location", {
+    assign: assignMock,
+    get hash() { return documentLocation.hash; },
+    get pathname() { return documentLocation.pathname; },
+    get search() { return documentLocation.search; },
+  });
   vi.mocked(useNavigate).mockReturnValue(navigateMock);
   navigateMock.mockResolvedValue(undefined);
 });
@@ -56,6 +66,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function renderWithLoginMethods() {
+  providers.push({ name: "corp", kind: "oidc", label: "Acme SSO" });
+  const result = renderWithQuery(<LoginPage />);
+  await screen.findByRole("button", { name: /Continue with Acme SSO/i });
+  return result;
+}
+
 describe("LoginPage", () => {
   it("submits credentials, seeds cache, and navigates to / on success", async () => {
     // The default test client's gcTime is 0, so a ["me"] entry with no
@@ -65,6 +82,8 @@ describe("LoginPage", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },
     });
+    client.setQueryData(["access","review"], {items:[{subjectId:51}]});
+    client.setQueryData(["servers","west"], [{name:"hidden-server"}]);
     renderWithQuery(<LoginPage />, { client });
     fireEvent.change(screen.getByLabelText(/email or username/i), { target: { value: "admin" } });
     // The show/hide toggle also carries "password" in its aria-label, so
@@ -77,6 +96,8 @@ describe("LoginPage", () => {
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
     // Verify no hard reload triggered
     expect(assignMock).not.toHaveBeenCalled();
+    expect(client.getQueryData(["access","review"])).toBeUndefined();
+    expect(client.getQueryData(["servers","west"])).toBeUndefined();
     expect(client.getQueryData(["me"])).toEqual({
       id: 1,
       username: "admin",
@@ -107,10 +128,40 @@ describe("LoginPage", () => {
   });
 
   it("reveals a reset hint when Forgot is clicked", async () => {
-    renderWithQuery(<LoginPage />);
+    await renderWithLoginMethods();
     expect(screen.queryByText(/contact your administrator/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Forgot?" }));
     expect(screen.getByText(/contact your administrator to reset/i)).toBeInTheDocument();
+  });
+
+  it("uses the invitation fragment for password setup and immediately clears it from the URL", async () => {
+    const originalURL = document.location.href;
+    const originalState = window.history.state;
+    const state = { retained: true };
+    window.history.replaceState(state, "", "/login?source=email#invite=opaque%2Btoken");
+    try {
+      renderWithQuery(<LoginPage />);
+      expect(screen.getByRole("heading", { name: "Set up your Gameplane account" })).toBeVisible();
+      expect(screen.queryByLabelText(/email or username/i)).not.toBeInTheDocument();
+      expect(document.location.pathname + document.location.search + document.location.hash).toBe("/login?source=email");
+      expect(window.history.state).toEqual(state);
+
+      const password = "member-test-password";
+      fireEvent.change(screen.getByLabelText("New password"), { target: { value: password } });
+      fireEvent.click(screen.getByRole("button", { name: "Set password" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Your password is ready");
+      expect(fetchMock).toHaveBeenCalledWith("/auth/accept-invitation", expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ token: "opaque+token", password }),
+      }));
+      expect(navigateMock).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Go to sign in" }));
+      expect(screen.getByRole("heading", { name: "Sign in" })).toBeVisible();
+      expect(document.location.hash).toBe("");
+    } finally {
+      window.history.replaceState(originalState, "", originalURL);
+    }
   });
 
   it("shows the OIDC button only when configured, using its label", async () => {
@@ -191,7 +242,7 @@ describe("LoginPage", () => {
   });
 
   it("reveals the typed password when the eye toggle is clicked", async () => {
-    renderWithQuery(<LoginPage />);
+    await renderWithLoginMethods();
     const pw = screen.getByLabelText(/password/i, { selector: "input" }) as HTMLInputElement;
     fireEvent.change(pw, { target: { value: "hunter2" } });
     expect(pw.type).toBe("password");
@@ -201,14 +252,14 @@ describe("LoginPage", () => {
     expect(pw.type).toBe("password");
   });
 
-  it("renders no version string on the pre-auth page", () => {
-    const { container } = renderWithQuery(<LoginPage />);
+  it("renders no version string on the pre-auth page", async () => {
+    const { container } = await renderWithLoginMethods();
     expect(container.textContent).not.toMatch(/v\d+\.\d+\.\d+/);
     expect(container.textContent).not.toMatch(/alpha/i);
   });
 
-  it("displays the correct marketing copy on the right panel", () => {
-    const { container } = renderWithQuery(<LoginPage />);
+  it("displays the correct marketing copy on the right panel", async () => {
+    const { container } = await renderWithLoginMethods();
     // Verify new marketing copy is present
     expect(container.textContent).toContain("Deploy any game. Minecraft, Valheim, Factorio, Palworld, ARK, CS2, Terraria, and more.");
     expect(container.textContent).toContain("Scale from single-node k3s to multi-node bare metal or cloud.");

@@ -94,15 +94,18 @@ func repoUsesSSH(s *corev1.Secret) bool {
 // applyRepoAccess reads the repository Secret, passes the provider
 // credentials it holds to the restic containers and, for an sftp: repository
 // with a key, adds the SSH helper. A Secret with neither leaves spec as it is,
-// and so does a missing Secret: the pod's own Secret references then keep it
-// from starting, as they did before, and the reconcilers report that.
-func applyRepoAccess(ctx context.Context, c client.Reader, namespace, secretName string, spec *corev1.PodSpec, agentImage string, pull corev1.PullPolicy) error {
+// and so does a missing unpinned Secret. A panel-approved destination must
+// still have the reviewed identity when the worker is assembled.
+func applyRepoAccess(ctx context.Context, c client.Reader, namespace, secretName string, approval map[string]string, spec *corev1.PodSpec, agentImage string, pull corev1.PullPolicy) error {
 	var s corev1.Secret
 	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: secretName}, &s); err != nil {
-		if apierrors.IsNotFound(err) {
+		if _, pinned := approval[accessDestinationUID]; !pinned && apierrors.IsNotFound(err) {
 			return nil
 		}
 		return fmt.Errorf("read repo Secret %s/%s: %w", namespace, secretName, err)
+	}
+	if _, pinned := approval[accessDestinationUID]; !approvedDestination(approval, &s) || pinned && len(missingRepoSecretKeys(&s)) > 0 {
+		return fmt.Errorf("backup repository no longer matches the approved destination: %w", errRefNotOwned)
 	}
 	addRepoCredentials(spec, &s)
 	if !repoUsesSSH(&s) {

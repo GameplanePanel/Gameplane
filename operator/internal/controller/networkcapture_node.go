@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -111,6 +110,66 @@ func nodeWorkerPodSpec(nc *gameplanev1alpha1.NetworkCapture, gs *gameplanev1alph
 	}, nil
 }
 
+func nodeAnchorMatches(anchor *corev1.ConfigMap, nc *gameplanev1alpha1.NetworkCapture) bool {
+	return nc.UID != "" && anchor.UID != "" && anchor.ResourceVersion != "" &&
+		anchor.Namespace == nc.Annotations[nodeCaptureNamespaceAnnotation] && anchor.Name == nodeCaptureName(nc) &&
+		len(anchor.OwnerReferences) == 0 && anchor.Labels[nodeCaptureUIDLabel] == string(nc.UID)
+}
+
+func nodeChildMatches(obj client.Object, anchor *corev1.ConfigMap, nc *gameplanev1alpha1.NetworkCapture) bool {
+	return nodeAnchorMatches(anchor, nc) && obj.GetUID() != "" && obj.GetResourceVersion() != "" &&
+		obj.GetLabels()[nodeCaptureUIDLabel] == string(nc.UID) && soleController(obj, anchor, corev1.SchemeGroupVersion.WithKind("ConfigMap"))
+}
+
+// Orphan propagation can remove the Job and even the Pod's owner reference.
+// Mutable labels select candidates. The immutable launch command, capture
+// identity and mounted claim must still describe this exact diagnostic.
+func nodeWorkerMatches(spec *corev1.PodSpec, nc *gameplanev1alpha1.NetworkCapture) bool {
+	if !spec.HostPID || len(spec.Containers) == 0 || nc.UID == "" {
+		return false
+	}
+	mounted := false
+	for _, v := range spec.Volumes {
+		if v.Name == "captures" && v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == nodeCaptureName(nc) {
+			mounted = true
+		}
+	}
+	if !mounted {
+		return false
+	}
+	for _, c := range spec.Containers {
+		if c.Name != "capture" || len(c.Command) != 1 || c.Command[0] != "/capture-tool" || len(c.Args) != 1 || c.Args[0] != "--node-worker" {
+			continue
+		}
+		for _, env := range c.Env {
+			if env.Name != "NODE_CAPTURE_CONFIG" {
+				continue
+			}
+			var config struct {
+				CaptureUID  string `json:"captureUID"`
+				CaptureID   string `json:"captureID"`
+				ServerUID   string `json:"serverUID"`
+				PodUID      string `json:"podUID"`
+				Node        string `json:"node"`
+				ContainerID string `json:"containerID"`
+			}
+			if json.Unmarshal([]byte(env.Value), &config) != nil || config.CaptureUID != string(nc.UID) || config.CaptureID != nc.Name || config.ServerUID == "" || config.PodUID == "" || config.Node == "" || config.ContainerID == "" {
+				return false
+			}
+			if uid := captureOwnerUID(nc.OwnerReferences, nc.Spec.ServerRef.Name); uid != "" && config.ServerUID != uid {
+				return false
+			}
+			for k, v := range map[string]string{capturePodUIDAnnotation: config.PodUID, nodeCaptureNodeAnnotation: config.Node, nodeCaptureContainerAnnotation: config.ContainerID} {
+				if pinned := nc.Annotations[k]; pinned != "" && pinned != v {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
 // Each capture gets a same-namespace anchor. Cross-namespace ownerReferences
 // cannot link diagnostics to the NetworkCapture; its finalizer deletes this
 // anchor in the recorded namespace and waits for foreground GC to finish.
@@ -129,15 +188,17 @@ func (r *NetworkCaptureReconciler) createNodeObject(ctx context.Context, obj cli
 		if !apierrors.IsAlreadyExists(err) {
 			return err
 		}
-		live, ok := obj.DeepCopyObject().(client.Object)
-		if !ok {
-			return errors.New("diagnostic resource is not a Kubernetes object")
+		// Avoid carrying requested metadata across an AlreadyExists race.
+		key := client.ObjectKeyFromObject(obj)
+		obj.SetOwnerReferences(nil)
+		obj.SetLabels(nil)
+		if job, ok := obj.(*batchv1.Job); ok {
+			job.Spec = batchv1.JobSpec{}
 		}
-		if err := r.nodeReader().Get(ctx, client.ObjectKeyFromObject(obj), live); err != nil {
+		if err := r.nodeReader().Get(ctx, key, obj); err != nil {
 			return err
 		}
-		owner := metav1.GetControllerOf(live)
-		if owner == nil || owner.UID != anchor.UID || live.GetLabels()[nodeCaptureUIDLabel] != string(nc.UID) {
+		if obj.GetDeletionTimestamp() != nil || !nodeChildMatches(obj, anchor, nc) {
 			return errors.New("diagnostic resource identity collision")
 		}
 	}
@@ -151,12 +212,13 @@ func (r *NetworkCaptureReconciler) ensureNodeArtifacts(ctx context.Context, nc *
 		if !apierrors.IsAlreadyExists(err) {
 			return nil, err
 		}
+		anchor.Labels = nil
 		if err := r.nodeReader().Get(ctx, client.ObjectKeyFromObject(anchor), anchor); err != nil {
 			return nil, err
 		}
-		if anchor.Labels[nodeCaptureUIDLabel] != string(nc.UID) {
-			return nil, errors.New("diagnostic anchor identity collision")
-		}
+	}
+	if !nodeAnchorMatches(anchor, nc) || anchor.DeletionTimestamp != nil {
+		return nil, errors.New("diagnostic anchor identity collision")
 	}
 	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}}}}
 	if r.DiagnosticsStorageClass != "" {
@@ -202,8 +264,7 @@ func (r *NetworkCaptureReconciler) ensureNodeCertificate(ctx context.Context, an
 	var existing corev1.Secret
 	err := r.nodeReader().Get(ctx, key, &existing)
 	if err == nil {
-		owner := metav1.GetControllerOf(&existing)
-		if owner == nil || owner.UID != anchor.UID {
+		if existing.DeletionTimestamp != nil || existing.Type != corev1.SecretTypeTLS || !nodeChildMatches(&existing, anchor, nc) {
 			return errors.New("diagnostic certificate identity collision")
 		}
 		if existing.Annotations["gameplane.local/ca-fingerprint"] == fingerprint {
@@ -238,11 +299,15 @@ func (r *NetworkCaptureReconciler) deleteNodeWorkers(ctx context.Context, nc *ga
 	var job batchv1.Job
 	err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: ns, Name: nodeCaptureName(nc) + "-worker"}, &job)
 	if err == nil {
-		if job.Labels[nodeCaptureUIDLabel] != string(nc.UID) {
+		var anchor corev1.ConfigMap
+		if readErr := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: ns, Name: nodeCaptureName(nc)}, &anchor); readErr != nil {
+			return false, readErr
+		}
+		if !nodeChildMatches(&job, &anchor, nc) || !nodeWorkerMatches(&job.Spec.Template.Spec, nc) {
 			return false, errors.New("diagnostic worker identity collision")
 		}
 		if job.DeletionTimestamp == nil {
-			if err := r.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &job.UID}); err != nil && !apierrors.IsNotFound(err) {
+			if err := r.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 				return false, err
 			}
 		}
@@ -257,8 +322,20 @@ func (r *NetworkCaptureReconciler) deleteNodeWorkers(ctx context.Context, nc *ga
 	// another actor with orphan propagation. Never free a capture lock early.
 	for i := range pods.Items {
 		p := &pods.Items[i]
+		if p.UID == "" || p.ResourceVersion == "" || !nodeWorkerMatches(&p.Spec, nc) {
+			return false, errors.New("diagnostic worker Pod identity collision")
+		}
+		if err == nil && !soleJobController(p, &job) {
+			return false, errors.New("diagnostic worker Pod belongs to another Job")
+		}
+		if apierrors.IsNotFound(err) && len(p.OwnerReferences) > 0 {
+			ref := metav1.GetControllerOf(p)
+			if len(p.OwnerReferences) != 1 || ref == nil || ref.UID == "" || ref.APIVersion != "batch/v1" || ref.Kind != "Job" || ref.Name != nodeCaptureName(nc)+"-worker" {
+				return false, errors.New("orphan diagnostic Pod has another owner")
+			}
+		}
 		if p.DeletionTimestamp == nil {
-			if err := r.Delete(ctx, p, client.Preconditions{UID: &p.UID}); err != nil && !apierrors.IsNotFound(err) {
+			if err := r.Delete(ctx, p, client.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 				return false, err
 			}
 		}
@@ -279,11 +356,11 @@ func (r *NetworkCaptureReconciler) cleanupNodeCapture(ctx context.Context, nc *g
 	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: ns, Name: nodeCaptureName(nc)}, &anchor); err != nil {
 		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
 	}
-	if anchor.Labels[nodeCaptureUIDLabel] != string(nc.UID) {
+	if !nodeAnchorMatches(&anchor, nc) {
 		return false, errors.New("diagnostic anchor identity collision")
 	}
 	if anchor.DeletionTimestamp == nil {
-		if err := r.Delete(ctx, &anchor, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &anchor.UID}); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.Delete(ctx, &anchor, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &anchor.UID, ResourceVersion: &anchor.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 			return false, err
 		}
 	}
@@ -375,7 +452,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 					if !apierrors.IsNotFound(err) {
 						return ctrl.Result{}, err
 					}
-				} else if anchor.Labels[nodeCaptureUIDLabel] != string(nc.UID) {
+				} else if !nodeAnchorMatches(&anchor, nc) || anchor.DeletionTimestamp != nil {
 					return ctrl.Result{}, errors.New("diagnostic anchor identity collision")
 				} else if err := r.ensureNodeCertificate(ctx, &anchor, nc); err != nil {
 					return ctrl.Result{}, err
@@ -383,7 +460,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 			}
 			return ctrl.Result{RequeueAfter: retentionPollInterval}, nil
 		}
-		return ctrl.Result{}, r.Delete(ctx, nc, client.Preconditions{UID: &nc.UID})
+		return ctrl.Result{}, r.deleteExpiredCapture(ctx, nc)
 	}
 	var gs gameplanev1alpha1.GameServer
 	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: nc.Namespace, Name: nc.Spec.ServerRef.Name}, &gs); err != nil {
@@ -392,7 +469,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		}
 		return ctrl.Result{}, err
 	}
-	if owner := metav1.GetControllerOf(nc); owner != nil && owner.UID != gs.UID {
+	if !canBindCapture(nc, &gs) {
 		return r.nodeFail(ctx, nc, "target GameServer identity changed")
 	}
 	if err := r.ensureOwnerReference(ctx, nc, &gs); err != nil {
@@ -437,12 +514,11 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		}
 		return ctrl.Result{}, err
 	}
-	var ss appsv1.StatefulSet
-	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: gs.Name}, &ss); err != nil {
+	owned, err := capturePodOwnedBy(ctx, r.nodeReader(), &gs, &pod)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-	ssOwner, podOwner := metav1.GetControllerOf(&ss), metav1.GetControllerOf(&pod)
-	if ssOwner == nil || ssOwner.UID != gs.UID || podOwner == nil || podOwner.UID != ss.UID {
+	if !owned {
 		return r.nodeFail(ctx, nc, "target Pod is not controlled by this GameServer")
 	}
 	containerID, err := nodeGameContainerID(&pod)
@@ -459,7 +535,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		}
 		for i := range captures.Items {
 			o := &captures.Items[i]
-			if o.UID != nc.UID && o.Spec.ServerRef.Name == gs.Name && !isTerminalCapturePhase(o.Status.Phase) && (o.CreationTimestamp.Before(&nc.CreationTimestamp) || (o.CreationTimestamp.Equal(&nc.CreationTimestamp) && o.Name < nc.Name)) {
+			if o.UID != nc.UID && o.DeletionTimestamp == nil && canBindCapture(o, &gs) && !isTerminalCapturePhase(o.Status.Phase) && (o.CreationTimestamp.Before(&nc.CreationTimestamp) || (o.CreationTimestamp.Equal(&nc.CreationTimestamp) && o.Name < nc.Name)) {
 				return r.nodeFail(ctx, nc, "another capture is already in progress on this GameServer")
 			}
 		}
@@ -508,6 +584,9 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		if nc.Status.Phase == gameplanev1alpha1.CapturePhaseRunning {
 			return r.nodeFail(ctx, nc, "node diagnostic worker disappeared")
 		}
+		if err := r.checkCaptureStart(ctx, nc, &gs, true); err != nil {
+			return ctrl.Result{}, err
+		}
 		job = batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: jobKey.Name}, Spec: batchv1.JobSpec{BackoffLimit: ptrTo(int32(0)), ActiveDeadlineSeconds: ptrTo(duration + 30), Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}}, Spec: spec}}}
 		if err := r.createNodeObject(ctx, &job, anchor, nc); err != nil {
 			return ctrl.Result{}, err
@@ -515,7 +594,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 	} else if err != nil {
 		return ctrl.Result{}, err
 	}
-	if job.Labels[nodeCaptureUIDLabel] != string(nc.UID) {
+	if job.DeletionTimestamp != nil || !nodeChildMatches(&job, anchor, nc) || !nodeWorkerMatches(&job.Spec.Template.Spec, nc) {
 		return ctrl.Result{}, errors.New("diagnostic worker identity collision")
 	}
 	if job.Status.Succeeded > 0 || job.Status.Failed > 0 {
@@ -586,14 +665,14 @@ func (r *NetworkCaptureReconciler) releaseNodeCaptureLock(ctx context.Context, n
 	if err := r.nodeReader().Get(ctx, client.ObjectKeyFromObject(nc), &live); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if live.UID != nc.UID {
+	if live.UID != nc.UID || live.ResourceVersion != nc.ResourceVersion {
 		return nil
 	}
 	var gs gameplanev1alpha1.GameServer
 	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: nc.Namespace, Name: nc.Spec.ServerRef.Name}, &gs); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if captureOwnerUID(nc.OwnerReferences, nc.Spec.ServerRef.Name) != string(gs.UID) || gs.Status.Capture == nil || gs.Status.Capture.ActiveCapture == nil || *gs.Status.Capture.ActiveCapture != nc.Name {
+	if !captureOwnerMatches(nc, &gs) || gs.Status.Capture == nil || gs.Status.Capture.ActiveCapture == nil || *gs.Status.Capture.ActiveCapture != nc.Name {
 		return nil
 	}
 	base := gs.DeepCopy()

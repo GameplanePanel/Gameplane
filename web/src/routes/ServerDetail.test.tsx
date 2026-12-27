@@ -1,58 +1,123 @@
-import { resourceKey } from "@/lib/resourceTarget";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { ReactNode } from "react";
+import { resourceKey, type ServerAccessResponse } from "@/lib/resourceTarget";
+import { describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { makeClient, renderWithQuery } from "@/test/render";
-import { makeServer, makeTemplate, makeUser } from "@/test/factories";
+import { makeTemplate, makeUser } from "@/test/factories";
+import { detailView, makeServer, navigate, ServerDetailPage } from "@/test/serverDetailFixture";
 
-// Router APIs the route reaches into.
-const navigate = vi.fn();
-let searchParams = {};
-vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children, to, ...rest }: { children: ReactNode; to: string } & Record<string, unknown>) => (
-    <a href={to} {...rest}>{children}</a>
-  ),
-  useParams: () => ({ name: "alpha" }),
-  useSearch: () => searchParams,
-  useNavigate: () => navigate,
-}));
+describe("server-managed schedule links",()=>{
+  it.each([true,false])("checks full settings authority on the current UID (%s)",async full=>{
+    const target = {cluster:"west",namespace:"games",name:"alpha",uid:"alpha-uid"};
+    detailView.search = {ns:"games",cluster:"west",uid:target.uid,tab:"scheduled-backups"};
+    server.use(http.get("/servers/alpha",()=>HttpResponse.json(makeServer({metadata:target}))),
+      http.get("/servers/alpha/access",()=>HttpResponse.json({
+        target,canWrite:true,fullSettings:full,availableActions:["server.view","schedules.view"],
+      })));
+    renderWithQuery(<ServerDetailPage/>);
+    if (full) expect(await screen.findByText("settings-tab")).toHaveAttribute("data-section","backups");
+    else {
+      expect(await screen.findByText("overview-tab")).toBeVisible();
+      expect(screen.queryByText("settings-tab")).toBeNull();
+    }
+  });
 
-// Heavy lazy tabs (xterm / Monaco) — replace with stubs so jsdom doesn't
-// have to evaluate them.
-vi.mock("./tabs/Console", () => ({ ConsoleTab: () => <div>console-tab</div> }));
-vi.mock("./tabs/Files", () => ({ FilesTab: () => <div>files-tab</div> }));
-vi.mock("./tabs/Logs", () => ({ LogsTab: () => <div>logs-tab</div> }));
-vi.mock("./tabs/Mods", () => ({ ModsTab: () => <div>mods-tab</div> }));
-vi.mock("./tabs/Players", () => ({ PlayersTab: () => <div>players-tab</div> }));
-vi.mock("./tabs/Backups", () => ({ BackupsTab: () => <div>backups-tab</div> }));
-vi.mock("./tabs/Overview", () => ({ OverviewTab: () => <div>overview-tab</div> }));
-vi.mock("./tabs/Settings", () => ({ SettingsTab: () => <div>settings-tab</div> }));
-
-import { ServerDetailPage } from "./ServerDetail";
-
-let targetCanWrite = true;
-beforeEach(() => {
-  searchParams = {};
-  targetCanWrite = true;
-  navigate.mockClear();
-  server.use(http.get("/servers/:name/access", ({ request, params }) => {
-    const url = new URL(request.url);
-    return HttpResponse.json({
-      target: { cluster: url.searchParams.get("cluster") ?? "local", namespace: url.searchParams.get("namespace") ?? "gameplane-games", name: params.name },
-      canWrite: targetCanWrite, canControl: targetCanWrite, canConsole: targetCanWrite,
-      canDelete: targetCanWrite, isOwner: false, isCollaborator: false,
-      permissions: targetCanWrite ? ["servers:read", "servers:write", "servers:console", "captures:manage"] : ["servers:read"],
-    });
-  }));
+  it("will not open the policy of a replacement server with the same name",async()=>{
+    detailView.search={ns:"gameplane-games",uid:"removed",tab:"scheduled-backups"};
+    const access = vi.fn(() => new HttpResponse(null, { status: 403 }));
+    const requested: (string | null)[] = [];
+    server.use(http.get("/servers/alpha", ({ request }) => {
+      requested.push(request.headers.get("X-Gameplane-Server-UID"));
+      return HttpResponse.json(makeServer({metadata:{name:"alpha",namespace:"gameplane-games"}}));
+    }), http.get("/servers/alpha/access", access));
+    renderWithQuery(<ServerDetailPage/>);
+    expect(await screen.findByText(/server identity has changed/i)).toBeVisible();
+    expect(screen.queryByText("settings-tab")).toBeNull();
+    expect(requested).toEqual(["removed"]);
+    expect(access).not.toHaveBeenCalled();
+  });
 });
 
 describe("ServerDetailPage lifecycle buttons", () => {
+  it.each([
+    ["access", 401], ["access", 403], ["server", 404], ["server", 409],
+  ] as const)("removes stale controls on the first %s denial (%i)", async (kind, status) => {
+    const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" };
+    detailView.search = { ns: target.namespace, uid: target.uid };
+    const client = makeClient();
+    // Preserve the application retry behavior that test clients normally turn off.
+    client.setDefaultOptions({ queries: { retry: 3, retryDelay: 1, staleTime: Infinity } });
+    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer())));
+    renderWithQuery(<ServerDetailPage />, { client });
+    expect(await screen.findByRole("button", { name: /^Stop$/i })).toBeVisible();
+
+    const denied = vi.fn(() => new HttpResponse(null, { status }));
+    server.use(http.get(kind === "server" ? "/servers/alpha" : "/servers/alpha/access", denied));
+    await act(async () => { await client.invalidateQueries({ queryKey: resourceKey(target, kind) }); });
+    expect(await screen.findByText(/This server could not be loaded/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Stop$/i })).toBeNull();
+    expect(denied).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the active settings editor through one transient access failure", async () => {
+    const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" };
+    detailView.search = { ns: target.namespace, uid: target.uid };
+    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer())));
+    const { client } = renderWithQuery(<ServerDetailPage />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Settings" }));
+    const editor = await screen.findByText("settings-tab");
+    const key = resourceKey(target, "access");
+    const previous = client.getQueryData<ServerAccessResponse>(key);
+    let calls = 0;
+    server.use(http.get("/servers/alpha/access", () => {
+      if (++calls === 1) return new HttpResponse(null, { status: 503 });
+      return HttpResponse.json(previous);
+    }));
+    await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+    expect(calls).toBe(2);
+    expect(screen.getByText("settings-tab")).toBe(editor);
+  });
+
+  it("waits for fresh controls on a cached server before rendering the detail page", async () => {
+    const target = { name: "alpha", cluster: "local", namespace: "gameplane-games", uid: "alpha-uid" };
+    detailView.search = { ns: target.namespace, uid: target.uid };
+    const client = makeClient();
+    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, staleTime: Infinity } });
+    client.setQueryData(resourceKey(target, "server"), makeServer());
+    client.setQueryData(resourceKey(target, "access"), {
+      target, availableActions: ["server.view", "power.stop"], canControl: true,
+    });
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const seen: string[] = [];
+    server.use(
+      http.get("/servers/alpha", ({request}) => {
+        seen.push("server:" + request.headers.get("X-Gameplane-Server-UID"));
+        return HttpResponse.json(makeServer());
+      }),
+      http.get("/servers/alpha/access", async ({request}) => {
+        seen.push("access:" + request.headers.get("X-Gameplane-Server-UID"));
+        await pending;
+        return HttpResponse.json({target, availableActions: ["server.view"], canControl: false});
+      }),
+    );
+    renderWithQuery(<ServerDetailPage />, { client });
+    try {
+      await waitFor(() => expect(seen).toEqual(["server:alpha-uid", "access:alpha-uid"]));
+      expect(screen.queryByText("overview-tab")).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Stop$/i })).toBeNull();
+    } finally {
+      release();
+    }
+    expect(await screen.findByText("overview-tab")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Stop$/i })).toBeNull();
+  });
+
   it("uses remote target permissions even when the central profile is an administrator", async () => {
-    searchParams = { cluster: "remote", ns: "team-b" };
-    targetCanWrite = false;
+    detailView.search = { cluster: "remote", ns: "team-b" };
+    detailView.canWrite = false;
     const writes = vi.fn(() => new HttpResponse(null, { status: 202 }));
     server.use(
       http.get("/users/me", () => HttpResponse.json(makeUser({ role: "admin" }))),
@@ -65,15 +130,14 @@ describe("ServerDetailPage lifecycle buttons", () => {
       http.post(/\/servers\/[^/]+:stop$/, writes),
     );
     renderWithQuery(<ServerDetailPage />);
-    const stop = await screen.findByRole("button", { name: /^Stop$/i });
-    expect(stop).toBeDisabled();
-    await userEvent.click(stop);
+    await screen.findByText("overview-tab");
+    expect(screen.queryByRole("button", { name: /^Stop$/i })).toBeNull();
     expect(writes).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("tab", { name: "Capture" })).not.toBeInTheDocument());
   });
 
   it("does not expose actions when the live permission response belongs to a replacement UID", async () => {
-    searchParams = { cluster: "remote", ns: "gameplane-games" };
+    detailView.search = { cluster: "remote", ns: "gameplane-games" };
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer({ metadata: { uid: "original" } }))),
       http.get("/servers/alpha/access", () => HttpResponse.json({ target: { cluster: "remote", namespace: "gameplane-games", name: "alpha", uid: "replacement" }, canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: false, isCollaborator: false, permissions: ["servers:write"] })),
@@ -109,7 +173,7 @@ describe("ServerDetailPage lifecycle buttons", () => {
   });
 
   it.each(["Pending", "Starting"] as const)("can stop a remote server while %s", async (phase) => {
-    searchParams = { cluster: "remote", ns: "team-b" };
+    detailView.search = { cluster: "remote", ns: "team-b" };
     const stopRequests: URL[] = [];
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer({ metadata: { namespace: "team-b" }, status: { phase } }))),
@@ -392,7 +456,7 @@ describe("ServerDetailPage", () => {
         return HttpResponse.json(makeServer({ metadata: { name: "alpha", namespace: "other-ns" } }));
       }),
     );
-    searchParams = { ns: "other-ns" };
+    detailView.search = { ns: "other-ns" };
     renderWithQuery(<ServerDetailPage />);
     await screen.findByRole("heading", { level: 1, name: "alpha" });
     expect(requestUrl).toContain("namespace=other-ns");
@@ -406,19 +470,103 @@ describe("ServerDetailPage", () => {
         return HttpResponse.json(makeServer());
       }),
     );
-    searchParams = {};
+    detailView.search = {};
     renderWithQuery(<ServerDetailPage />);
     await screen.findByRole("heading", { level: 1, name: "alpha" });
     expect(requestURLs[0]).not.toContain("namespace=");
-    expect(navigate).toHaveBeenCalledWith({ to: "/servers/$name", params: { name: "alpha" }, search: { cluster: "local", ns: "gameplane-games" }, replace: true });
+    expect(navigate).toHaveBeenCalledWith({ to: "/servers/$name", params: { name: "alpha" }, search: { cluster: "local", ns: "gameplane-games", uid: "alpha-uid" }, replace: true });
   });
 });
 
 describe("ServerDetailPage dynamic tabs", () => {
-  it("hides the Console tab and button when the template has no console", async () => {
+  it("does not let namespace servers:write change membership without member management access", async () => {
+    const target = {name: "alpha", cluster: "remote", namespace: "games", uid: "alpha-uid"};
+    detailView.search = {cluster: target.cluster, ns: target.namespace, uid: target.uid, access: "members"};
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({metadata:{namespace:target.namespace, uid:target.uid}}))),
+      http.get("/servers/alpha/access", () => HttpResponse.json({
+        target, canWrite:true, availableActions:["server.view", "members.view"], permissions:["servers:read","servers:write"],
+      })),
+      http.get("/servers/alpha/access/members/options", () => HttpResponse.json({
+        uid:target.uid, roles:[], grants:[], decisions:[], management:{view:true}, inherited:[],
+      })),
+      http.get("/servers/alpha/access/members", () => HttpResponse.json([{userId:39, username:"casey", assignment:{roleIds:[]}}])),
+      http.get("/servers/alpha/template", () => HttpResponse.json(makeTemplate())),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    const direct = within(await screen.findByRole("region", {name:"Direct memberships"}));
+    expect(await direct.findByText("casey")).toBeVisible();
+    expect(screen.queryByRole("button", {name:"Invite member"})).toBeNull();
+    expect(direct.queryByRole("button", {name:/^(Edit|Remove)/})).toBeNull();
+  });
+
+  it("opens memberships from an Access deep link for a member without settings permissions", async () => {
+    const target = {name: "alpha", cluster: "remote", namespace: "games", uid: "alpha-uid"};
+    detailView.search = {cluster: target.cluster, ns: target.namespace, uid: target.uid, access: "members"};
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({metadata: {namespace: target.namespace, uid: target.uid}}))),
+      http.get("/servers/alpha/access", () => HttpResponse.json({
+        target, availableActions: ["server.view", "members.view"], permissions: [],
+      })),
+      http.get("/servers/alpha/access/members/options", () => HttpResponse.json({
+        uid: target.uid, roles: [], grants: [], decisions: [], management: {view: true}, inherited: [],
+      })),
+      http.get("/servers/alpha/access/members", () => HttpResponse.json([])),
+      http.get("/servers/alpha/template", () => HttpResponse.json(makeTemplate())),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    expect(await screen.findByRole("heading", {name: "Direct memberships"})).toBeVisible();
+    expect(screen.getByRole("tab", {name: "Access"})).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", {name: "Settings"})).toBeNull();
+    expect(screen.queryByRole("button", {name: "Invite member"})).toBeNull();
+  });
+
+  it.each([
+    { path: "/saves/notes.txt", allowed: true },
+    { path: "/saves/other.txt", allowed: false },
+  ])("requires file read on the exact deep link $path without catalog or directory read", async ({ path, allowed }) => {
+    detailView.search = { cluster: "remote", ns: "games", file: path };
+    const target = { name: "alpha", cluster: "remote", namespace: "games", uid: "alpha-uid" };
+    const catalog = vi.fn(() => HttpResponse.json({ items: [] }));
+    const template = vi.fn(() => HttpResponse.json(makeTemplate()));
+    const previews: string[] = [];
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({ metadata: { namespace: target.namespace, uid: target.uid } }))),
+      http.get("/servers/alpha/access", () => HttpResponse.json({
+        target, availableActions: ["server.view", "files.read", "players.count"], canControl:false, canWrite:false,
+        canDelete:false, canConsole:false, isOwner:false, isCollaborator:false, permissions:[],
+      })),
+      http.get("/users/me", () => HttpResponse.json(makeUser({ role: "assigned", permissions: {} }))),
+      http.get("/templates", catalog),
+      http.get("/servers/alpha/template", template),
+      http.post("/servers/alpha/access/preview", async ({ request }) => {
+        const { expectedUid, requests } = await request.json() as { expectedUid: string; requests: {action:string; selector:{path:string}}[] };
+        expect(expectedUid).toBe(target.uid);
+        previews.push(requests[0].selector.path);
+        return HttpResponse.json(requests.map((r) => ({ status: r.action === "files.read" && r.selector.path === "saves/notes.txt" ? "permitted" : "denied" })));
+      }),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    expect(await screen.findByRole("tab", {name:"Players"})).toBeInTheDocument();
+    await waitFor(() => {
+      expect(template).toHaveBeenCalled();
+      expect(previews).toContain(path.slice(1));
+    });
+    if (allowed) {
+      expect(await screen.findByText("files-tab")).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole("tab", {name:"Files"})).not.toBeInTheDocument();
+      expect(screen.getByText("overview-tab")).toBeInTheDocument();
+    }
+    expect(catalog).not.toHaveBeenCalled();
+    expect(screen.queryByRole("tab", {name:"Console"})).not.toBeInTheDocument();
+  });
+
+  it("hides the Console tab and button when the template has no console and no log grant is present", async () => {
+    detailView.showLogs = false;
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -429,10 +577,7 @@ describe("ServerDetailPage dynamic tabs", () => {
     );
     renderWithQuery(<ServerDetailPage />);
     await screen.findByRole("heading", { level: 1, name: "alpha" });
-    // The Console tab defaults to visible while the template query is still
-    // loading (consoleAvailable = !tmpl || ...), so this waitFor genuinely
-    // exercises the template resolving and the tab disappearing rather than
-    // trivially matching a role that never existed.
+    // A stale console.send entry cannot substitute for the required output grant.
     await waitFor(() =>
       expect(screen.queryByRole("tab", { name: "Console" })).not.toBeInTheDocument(),
     );
@@ -454,7 +599,7 @@ describe("ServerDetailPage dynamic tabs", () => {
   it("shows the Mods tab when the template declares mods", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -469,15 +614,15 @@ describe("ServerDetailPage dynamic tabs", () => {
     await waitFor(() => expect(screen.getByText("mods-tab")).toBeInTheDocument());
   });
 
-  it("shows the Mods tab to a collaborator who cannot read the template catalog", async () => {
-    // A collaborator without templates:read gets 403 from the catalog; the
+  it("shows the Mods tab to a member who cannot read the template catalog", async () => {
+    // A member without templates:read gets 403 from the catalog; the
     // server-scoped template read still gives the tabs their template (#1063).
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
       http.get("/servers/alpha/access", () => HttpResponse.json({
-        target: { cluster: "local", namespace: "gameplane-games", name: "alpha" },
-        canWrite: false, canControl: true, canConsole: true, canDelete: false, isOwner: false, isCollaborator: true,
-        permissions: [],
+        target: { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" },
+        canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+        availableActions: ["server.view", "content.view"], permissions: [],
       })),
       http.get("/templates/:name", () => HttpResponse.json({ detail: "forbidden" }, { status: 403 })),
       http.get("/servers/alpha/template", () =>
@@ -492,10 +637,31 @@ describe("ServerDetailPage dynamic tabs", () => {
     await waitFor(() => expect(screen.getByText("mods-tab")).toBeInTheDocument());
   });
 
+  it.each(["projected", "full"])("offers download-only Logs while the %s template supports it", async kind => {
+    const target = {cluster:"west", namespace:"games",name:"alpha",uid:"alpha-uid"};
+    detailView.search = {cluster:"west", ns:"games"};
+    let ready = true;
+    server.use(
+      http.get("/servers/alpha",()=>HttpResponse.json(makeServer({metadata:target}))),
+      http.get("/servers/alpha/access",()=>HttpResponse.json({target,availableActions:["server.view","logs.download"]})),
+      http.get("/servers/alpha/template",()=>HttpResponse.json({
+        ...makeTemplate(), spec:ready ? kind === "projected" ? {hasGameLog:true} : {logPath:"/game/server.log"} : {},
+      })),
+    );
+    const {client} = renderWithQuery(<ServerDetailPage/>);
+    await userEvent.click(await screen.findByRole("tab",{name:"Logs"}));
+    expect(screen.getByText("logs-tab")).toBeVisible();
+    expect(screen.queryByRole("tab",{name:"Console"})).toBeNull();
+    ready = false;
+    await client.invalidateQueries({queryKey:resourceKey(target,"template")});
+    await waitFor(() => expect(screen.queryByRole("tab",{name:"Logs"})).toBeNull());
+    expect(screen.queryByText("logs-tab")).toBeNull();
+  });
+
   it("keeps the Logs tab available even when the template logs only to stdout", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -516,9 +682,11 @@ describe("ServerDetailPage clone action", () => {
   async function openMenu(user: ReturnType<typeof userEvent.setup>) {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer({ metadata: { name: "alpha" } }))),
+      http.get("/servers/alpha/access/clone", () => HttpResponse.json({ permitted: detailView.canWrite, sourceGeneration: 1 })),
     );
     renderWithQuery(<ServerDetailPage />);
     await user.click(await screen.findByRole("button", { name: "Server actions" }));
+    if (detailView.canWrite) await waitFor(() => expect(screen.getByText("Clone server").closest("[role=menuitem]")).not.toHaveAttribute("aria-disabled", "true"));
   }
 
   it("shows Clone server in the actions menu", async () => {
@@ -528,7 +696,7 @@ describe("ServerDetailPage clone action", () => {
   });
 
   it("disables Clone server for viewers", async () => {
-    targetCanWrite = false;
+    detailView.canWrite = false;
     server.use(
       http.get("/users/me", () => HttpResponse.json(makeUser({ role: "viewer" }))),
     );
@@ -536,7 +704,7 @@ describe("ServerDetailPage clone action", () => {
     await openMenu(user);
     const item = screen.getByText("Clone server").closest("[role='menuitem']");
     await waitFor(() => expect(item).toHaveAttribute("aria-disabled", "true"));
-    expect(item?.querySelector("[title]")).toHaveAttribute("title", "Requires operator role");
+    expect(item?.querySelector("[title]")).toHaveAttribute("title", "Your role does not allow cloning servers.");
   });
 
   it("opens the dialog prefilled and validates the name", async () => {
@@ -559,12 +727,13 @@ describe("ServerDetailPage clone action", () => {
     await openMenu(user);
     await user.click(screen.getByText("Clone server"));
     await screen.findByLabelText("New name");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Clone server" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Clone server" }));
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith({
         to: "/servers/$name",
         params: { name: "alpha-copy" },
-        search: { cluster: "local", ns: "gameplane-games" },
+        search: { cluster: "local", ns: "gameplane-games", uid: "local/gameplane-games/alpha-copy" },
       }),
     );
     expect(screen.queryByLabelText("New name")).not.toBeInTheDocument();
@@ -580,6 +749,7 @@ describe("ServerDetailPage clone action", () => {
     await openMenu(user);
     await user.click(screen.getByText("Clone server"));
     await screen.findByLabelText("New name");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Clone server" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Clone server" }));
     expect(
       await screen.findByText("A server named alpha-copy already exists."),
@@ -635,7 +805,7 @@ describe("ServerDetailPage failure states", () => {
   it("shows the Modpacks tab when the template supports it", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -673,7 +843,7 @@ describe("ServerDetailPage failure states", () => {
   it("hides Modpacks when the template does not declare the capability", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -693,7 +863,7 @@ describe("ServerDetailPage failure states", () => {
     let consoleAvailable = true;
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -712,10 +882,9 @@ describe("ServerDetailPage failure states", () => {
 
     // Simulate the template being updated to remove console support
     consoleAvailable = false;
-    server.resetHandlers();
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -724,10 +893,12 @@ describe("ServerDetailPage failure states", () => {
         ),
       ),
     );
-    // The template query has no polling interval of its own (unlike the
-    // server query's 5s refetchInterval), so nothing re-fetches it after
-    // swapping handlers — invalidate it explicitly to simulate the refetch.
-    await client.invalidateQueries({ queryKey: resourceKey({ cluster: "local", namespace: "gameplane-games", name: "alpha" }, "template") });
+    // Read-only output stays available with a console-disabled template.
+    const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" };
+    await act(async () => { await client.invalidateQueries({ queryKey: resourceKey(target, "template") }); });
+    expect(screen.getByText("console-tab")).toBeVisible();
+    detailView.showLogs = false;
+    await act(async () => { await client.invalidateQueries({ queryKey: resourceKey(target, "access") }); });
 
     // Wait for template refetch and fallback to overview
     await waitFor(() =>
@@ -756,125 +927,5 @@ describe("ServerDetailPage failure states", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^Stop$/i })).not.toBeDisabled(),
     );
-  });
-});
-
-describe("ServerDetailPage capture tab", () => {
-  it("renders the Capture tab between Backups and Settings", async () => {
-    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer())));
-    renderWithQuery(<ServerDetailPage />);
-    const nav = await screen.findByRole("tablist", { name: "Server detail tabs" });
-    await screen.findByRole("tab", { name: "Capture" });
-    const labels = within(nav)
-      .getAllByRole("tab")
-      .map((b) => b.textContent);
-    const backupsIdx = labels.indexOf("Backups");
-    const captureIdx = labels.indexOf("Capture");
-    const settingsIdx = labels.indexOf("Settings");
-    expect(backupsIdx).toBeGreaterThanOrEqual(0);
-    expect(captureIdx).toBe(backupsIdx + 1);
-    expect(settingsIdx).toBe(captureIdx + 1);
-  });
-
-  it("keeps the Capture tab reachable with a retry, not a denial, when /users/me fails", async () => {
-    server.use(
-      http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/users/me", () => new HttpResponse("unavailable\n", { status: 503 })),
-    );
-    // useMe retries non-401 failures; drop the backoff so its retries are
-    // exhausted within findBy's timeout.
-    const client = makeClient();
-    client.setDefaultOptions({
-      ...client.getDefaultOptions(),
-      queries: { ...client.getDefaultOptions().queries, retryDelay: 0 },
-    });
-    renderWithQuery(<ServerDetailPage />, { client });
-    await userEvent.click(await screen.findByRole("tab", { name: "Capture" }));
-    expect(await screen.findByText("Can't reach the control plane")).toBeInTheDocument();
-    expect(screen.getByText(/HTTP 503/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
-    expect(
-      screen.queryByText(/You don't have access to packet capture on this server/i),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows the not-enabled state (Bbnga copy) when capture is off", async () => {
-    // Default makeServer() has no spec.capture — capture defaults to off.
-    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer())));
-    renderWithQuery(<ServerDetailPage />);
-    const captureTab = await screen.findByRole("tab", { name: "Capture" });
-    await userEvent.click(captureTab);
-    expect(
-      await screen.findByText("Capture is not enabled on this server."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Network packet capture is an optional feature that records raw game protocol traffic. Enable it to capture packets from joining players for protocol analysis.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Enable Capture/i })).toBeInTheDocument();
-  });
-
-  it("shows the empty-captures state (dBILX copy) once capture is enabled", async () => {
-    server.use(
-      http.get("/servers/alpha", () =>
-        HttpResponse.json(
-          makeServer({
-            spec: { templateRef: { name: "minecraft-vanilla" }, capture: { enabled: true } },
-          }),
-        ),
-      ),
-      http.get(/\/servers\/alpha:captures$/, () =>
-        HttpResponse.json({ captures: [], total: 0, limit: 100, offset: 0 }),
-      ),
-    );
-    renderWithQuery(<ServerDetailPage />);
-    const captureTab = await screen.findByRole("tab", { name: "Capture" });
-    await userEvent.click(captureTab);
-    expect(await screen.findByText("No captures yet.")).toBeInTheDocument();
-    expect(screen.getByText("Ready")).toBeInTheDocument();
-  });
-
-  it("shows the invalid-BPF-filter error state in the start-capture modal (b4eaUf)", async () => {
-    const user = userEvent.setup();
-    server.use(
-      http.get("/servers/alpha", () =>
-        HttpResponse.json(
-          makeServer({
-            spec: { templateRef: { name: "minecraft-vanilla" }, capture: { enabled: true } },
-          }),
-        ),
-      ),
-      http.get(/\/servers\/alpha:captures$/, () =>
-        HttpResponse.json({ captures: [], total: 0, limit: 100, offset: 0 }),
-      ),
-      http.post(
-        /\/servers\/alpha:capture-start$/,
-        () =>
-          new HttpResponse(
-            "invalid filter: syntax error at position 12 (invalid token 'foo')",
-            { status: 400 },
-          ),
-      ),
-    );
-    renderWithQuery(<ServerDetailPage />);
-    const captureTab = await screen.findByRole("tab", { name: "Capture" });
-    await user.click(captureTab);
-
-    const openBtn = await screen.findByRole("button", { name: "Start Capture" });
-    await user.click(openBtn);
-
-    const dialog = await screen.findByRole("dialog");
-    const filterInput = within(dialog).getByLabelText("Packet Filter");
-    await user.type(filterInput, "tcp prot 8080 foo");
-
-    const submitBtn = within(dialog).getByRole("button", { name: "Start Capture" });
-    await user.click(submitBtn);
-
-    expect(
-      await screen.findByText("invalid filter: syntax error at position 12 (invalid token 'foo')"),
-    ).toBeInTheDocument();
-    expect(filterInput).toHaveAttribute("aria-invalid", "true");
-    await waitFor(() => expect(submitBtn).toBeDisabled());
   });
 });

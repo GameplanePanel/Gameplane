@@ -256,6 +256,189 @@
               ]
             },
             {
+              "name": "Users and role tabs",
+              "type": "FRAME",
+              "x": 24,
+              "y": 101,
+              "width": 1132,
+              "height": 40,
+              "children": [
+                {
+                  "name": "Access sections",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 682,
+                  "height": 40,
+                  "fills": [{"type": "SOLID", "color": "#252229"}],
+                  "cornerRadius": 20,
+                  "children": [
+                    {
+                      "name": "Users",
+                      "type": "FRAME",
+                      "x": 4,
+                      "y": 4,
+                      "width": 90,
+                      "height": 32,
+                      "cornerRadius": 6,
+                      "children": [
+                        {
+                          "name": "Users",
+                          "type": "TEXT",
+                          "x": 8,
+                          "y": 6,
+                          "width": 50,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "Users",
+                          "font": ["Geist", 400, 14],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        },
+                        {
+                          "name": "(2)",
+                          "type": "TEXT",
+                          "x": 57,
+                          "y": 6,
+                          "width": 24,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "(2)",
+                          "font": ["Geist", 400, 12],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        }
+                      ]
+                    },
+                    {
+                      "name": "Panel Roles — Selected",
+                      "type": "FRAME",
+                      "x": 94,
+                      "y": 4,
+                      "width": 128,
+                      "height": 32,
+                      "fills": [{"type": "SOLID", "color": "#321927"}],
+                      "cornerRadius": 6,
+                      "children": [
+                        {
+                          "name": "Panel Roles",
+                          "type": "TEXT",
+                          "x": 8,
+                          "y": 6,
+                          "width": 88,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#FF86BD"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "Panel Roles",
+                          "font": ["Geist", 600, 14],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        },
+                        {
+                          "name": "(3)",
+                          "type": "TEXT",
+                          "x": 95,
+                          "y": 6,
+                          "width": 24,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#DFA0BF"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "(3)",
+                          "font": ["Geist", 400, 12],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        }
+                      ]
+                    },
+                    {
+                      "name": "Service Accounts",
+                      "type": "FRAME",
+                      "x": 222,
+                      "y": 4,
+                      "width": 142,
+                      "height": 32,
+                      "cornerRadius": 6,
+                      "children": [
+                        {
+                          "name": "Service Accounts",
+                          "type": "TEXT",
+                          "x": 0,
+                          "y": 6,
+                          "width": 142,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "Service Accounts",
+                          "font": ["Geist", 400, 14],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        }
+                      ]
+                    },
+                    {
+                      "name": "Identity Providers",
+                      "type": "FRAME",
+                      "x": 364,
+                      "y": 4,
+                      "width": 150,
+                      "height": 32,
+                      "cornerRadius": 6,
+                      "children": [
+                        {
+                          "name": "Identity Providers",
+                          "type": "TEXT",
+                          "x": 0,
+                          "y": 6,
+                          "width": 150,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "Identity Providers",
+                          "font": ["Geist", 400, 14],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        }
+                      ]
+                    },
+                    {
+                      "name": "Server Role Library",
+                      "type": "FRAME",
+                      "x": 514,
+                      "y": 4,
+                      "width": 164,
+                      "height": 32,
+                      "cornerRadius": 6,
+                      "children": [
+                        {
+                          "name": "Server Role Library",
+                          "type": "TEXT",
+                          "x": 0,
+                          "y": 6,
+                          "width": 164,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "Server Role Library",
+                          "font": ["Geist", 400, 14],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
               "id": "1:3112",
               "name": "Filter Row",
               "type": "INSTANCE",
@@ -263,6 +446,7 @@
               "y": 101,
               "width": 1132,
               "height": 40,
+              "visible": false,
               "component": "Gameplane/RBAC Filter Row",
               "componentId": "1:3048",
               "layout": {

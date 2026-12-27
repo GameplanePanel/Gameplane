@@ -1,12 +1,12 @@
-import { useResourceClient, useResourceTarget } from "@/lib/resourceTarget";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { hasServerAction, useResourceAccess, useResourceClient, useResourceTarget } from "@/lib/resourceTarget";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AlertTriangle, Download, Loader2, Search } from "lucide-react";
 import { Button, Input, Tabs, Tab as TabComponent } from "@heroui/react";
 
 
 
-import { useFormat } from "@/lib/i18n/format";
+import { createSessionDownload } from "@/lib/browserSession";
 import { openWS } from "@/lib/ws";
 import { LogHistory } from "./LogHistory";
 import { capitalize, cn } from "@/lib/utils";
@@ -56,77 +56,98 @@ const LEVEL_TABS: Record<"all" | LogLevel, MessageDescriptor> = defineMessages({
   DEBUG: { id: "web.routes.tabs.logs.level_debug", defaultMessage: "Debug", description: "Logs: tab label of the DEBUG log level filter" },
 });
 
-// Log sources the tab streams from. "pod" follows the whole pod timeline —
-// each setup/init container's output, then the game container's stdout —
-// so the install/setup step is visible while a server is still "Starting"
-// (before it writes its own log file), and it works without agent mTLS;
-// "file" tails the configured game log file via the agent.
+// The pod stream follows game output. Only callers with setup history
+// can also receive the init containers' output during installation.
+// The file source tails the configured game log via the agent.
 type LogSource = "pod" | "file";
 
-export function LogsTab({
-  name,
-  ns,
-  logPath,
-  phase,
-  progressMessage,
-}: {
+type LogStream = LogSource | "pod-with-setup" | "pod-unconfirmed";
+
+function emptyLogBuffer(subscription: { stream: LogStream }) {
+  return { subscription, lines: [] as string[], connected: false, streamFailed: false };
+}
+
+interface LogsProps {
   name: string;
   ns?: string;
-  logPath?: string;
+  hasGameLog?: boolean;
   phase?: GameServerPhase;
   progressMessage?: string;
-}) {
+}
+
+export function LogsTab(props: LogsProps) {
+  const target = useResourceTarget({name: props.name, namespace: props.ns});
+  const access = useResourceAccess();
+  const live = hasServerAction(access, "logs.live");
+  const history = hasServerAction(access, "logs.history");
+  const setup = history ? access?.canViewSetupLogs : false;
+  const download = props.hasGameLog === true && hasServerAction(access, "logs.download");
+  if (!target.uid || !target.namespace || !(live || history || download)) return null;
+  // A socket opened with history authority can include replayed lines. Drop
+  // its buffer and attach afresh when that grant changes, even if live stays.
+  return <LogOutput key={JSON.stringify([target, live, history])}
+    {...props} live={live} history={history} download={download} setup={setup} />;
+}
+
+function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history, download, setup }:
+  LogsProps & {live: boolean; history: boolean; download: boolean; setup: boolean | undefined}) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
+  const [startSessionDownload] = useState(createSessionDownload);
   const { Logs } = resourceClient;
-  const fmt = useFormat();
 
-  const [lines, setLines] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const [level, setLevel] = useState<"all" | LogLevel>("all");
-  // Default to container output so logs are never empty during startup.
+  // Prefer container output even before the game log file exists.
   const [source, setSource] = useState<LogSource>("pod");
-  const [connected, setConnected] = useState(false);
-  // The agent-backed game-log stream can fail to connect (e.g. the agent
-  // is unreachable); track that so we can show an actionable notice instead
-  // of an endless "Connecting…" spinner.
-  const [streamFailed, setStreamFailed] = useState(false);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
 
-  // The game-log file is only an option when the template declares a
-  // logPath; otherwise the only source is the container's stdout, which
-  // is always available via the pod-log API.
-  const effectiveSource: LogSource = logPath ? source : "pod";
+  // A scoped template conveys file availability without disclosing its path.
+  if (!hasGameLog && source === "file") setSource("pod");
+  const effectiveSource: LogSource = hasGameLog ? source : "pod";
 
-  useEffect(() => {
-    setLines([]);
-    setConnected(false);
-    setStreamFailed(false);
-    const path =
-      effectiveSource === "pod" ? Logs.podStreamPath(name, ns) : Logs.fileStreamPath(name, ns);
+  // A missing hint may come from an older server that included setup output.
+  // Keep it distinct from an explicit game-only projection during upgrades.
+  const stream: LogStream = effectiveSource === "file" ? "file" :
+    setup === undefined ? "pod-unconfirmed" : setup ? "pod-with-setup" : "pod";
+  const subscription = useMemo(() => ({ stream }), [stream]);
+  const [buffer, setBuffer] = useState(() => emptyLogBuffer(subscription));
+  if (buffer.subscription !== subscription) setBuffer(emptyLogBuffer(subscription));
+  const { lines, connected, streamFailed } = buffer;
+
+  useLayoutEffect(() => {
+    if (!live) return;
+    let disposed = false;
+    // Associate each update with the original subscription. React can process
+    // a queued frame after a higher-priority access change has cleared it.
+    const update = (apply: (state: typeof buffer) => typeof buffer) => {
+      if (!disposed) setBuffer(state => state.subscription === subscription ? apply(state) : state);
+    };
+    const mode = history ? "replay" : "live";
+    const file = subscription.stream === "file";
+    const path = file ? Logs.fileStreamPath(name, ns, mode) : Logs.podStreamPath(name, ns, mode);
     const sock = openWS(path, {
-      onOpen: () => setConnected(true),
-      onClose: () => setConnected(false),
+      onOpen: () => update(state => ({ ...state, connected: true })),
+      onClose: () => update(state => ({ ...state, connected: false })),
       onStatus: (status, info) => {
         if (status === "open") {
-          setStreamFailed(false);
-          // Only the agent-backed file stream surfaces an actionable
-          // failure: the user can fall back to container output. The pod
-          // stream's retries are expected during provisioning, so leave
-          // those to the provisioning placeholder.
-        } else if (effectiveSource === "file" && status === "reconnecting" && info.attempt >= 2) {
-          setStreamFailed(true);
+          update(state => ({ ...state, streamFailed: false }));
+        } else if (file && status === "reconnecting" && info.attempt >= 2) {
+          // During provisioning the pod stream is expected to retry.
+          update(state => ({ ...state, streamFailed: true }));
         }
       },
-      onMessage: (data) =>
-        setLines((prev) => {
-          const next = prev.concat(typeof data === "string" ? data.split(/\r?\n/) : []);
-          return next.length > MAX_LINES ? next.slice(-MAX_LINES) : next;
-        }),
+      onMessage: (data) => {
+        if (typeof data !== "string") return;
+        update(state => {
+          const next = state.lines.concat(data.split(/\r?\n/));
+          return { ...state, lines: next.length > MAX_LINES ? next.slice(-MAX_LINES) : next };
+        });
+      },
     });
-    return () => sock.close();
-  }, [name, ns, effectiveSource, Logs]);
+    return () => { disposed = true; sock.close(); };
+  }, [name, ns, subscription, Logs, live, history]);
 
   // Parse each line's level once; derive counts + the filtered view from it.
   const parsed = useMemo(
@@ -177,7 +198,9 @@ export function LogsTab({
     <div className="flex h-full flex-col">
       <div className="flex flex-col gap-2 border-b border-border px-4 py-2">
         <div data-testid="logs-toolbar-source-row" className="flex items-center gap-2">
-          {logPath ? (
+          {!live && !history ? (
+            <span className="text-xs font-medium text-muted">{intl.formatMessage({ id: "web.routes.tabs.logs.game_log", defaultMessage: "Game log", description: "Logs tab: tab name for the game log file written by the game itself" })}</span>
+          ) : hasGameLog ? (
             <Tabs selectedKey={source} onSelectionChange={(key) => setSource(key as LogSource)} variant="secondary" className="w-fit" aria-label={intl.formatMessage({ id: "web.routes.tabs.logs.log_source", defaultMessage: "Log source", description: "Logs tab: accessible label of the tabs that choose between container output and game log; not shown as text" })}>
               <Tabs.List>
                 <TabComponent id="pod" className="whitespace-nowrap">{intl.formatMessage({ id: "web.routes.tabs.logs.container_output", defaultMessage: "Container output", description: "Logs tab: tab name for the container output of the pod, the setup and startup output; when no log file exists it is shown as plain text" })}</TabComponent>
@@ -187,21 +210,21 @@ export function LogsTab({
           ) : (
             <span
               className="text-xs font-medium text-muted"
-              title={intl.formatMessage({ id: "web.routes.tabs.logs.follow_the_pod_s_setup_game_container", defaultMessage: "Follow the pod's setup + game container output (install/startup)", description: "Logs tab: tooltip on the plain container output label explaining it holds the pod setup and game container output for install and startup" })}
+              title={setup ? intl.formatMessage({ id: "web.routes.tabs.logs.follow_the_pod_s_setup_game_container", defaultMessage: "Follow the pod's setup + game container output (install/startup)", description: "Logs tab: tooltip on the plain container output label explaining it holds the pod setup and game container output for install and startup" }) : undefined}
             >{intl.formatMessage({ id: "web.routes.tabs.logs.container_output", defaultMessage: "Container output", description: "Logs tab: tab name for the container output of the pod, the setup and startup output; when no log file exists it is shown as plain text" })}</span>
           )}
-          <div className="ml-auto">
+          {download && <div className="ml-auto">
             <Button
               size="sm"
               variant="outline"
               onPress={() => {
-                window.location.href = Logs.downloadURL(name, ns);
+                startSessionDownload(Logs.downloadURL(name, ns));
               }}
             >
               <Download className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.tabs.logs.download", defaultMessage: "Download", description: "Logs tab: button that downloads the log as a file; keep it short" })}</Button>
-          </div>
+          </div>}
         </div>
-        <div data-testid="logs-toolbar-filter-row" className="flex flex-wrap items-center gap-2">
+        {live && <div data-testid="logs-toolbar-filter-row" className="flex flex-wrap items-center gap-2">
           <div className="relative w-72 shrink-0">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground/60" />
             <Input
@@ -225,11 +248,11 @@ export function LogsTab({
             </Tabs.List>
           </Tabs>
           </div>
-          <span className="ml-auto text-xs text-muted">{fmt.number(filtered.length)} {intl.formatMessage({ id: "web.routes.tabs.logs.lines", defaultMessage: "lines", description: "Logs tab: word lines after the count shown beside the log; the number is how many lines remain after filtering" })}</span>
-        </div>
+          <span className="ml-auto text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.logs.lines", defaultMessage: "{count, plural, one {# line} other {# lines}}", description: "Logs tab: number of log lines remaining after filtering" }, { count: filtered.length })}</span>
+        </div>}
       </div>
-      <LogHistory name={name} ns={ns} source={effectiveSource} />
-      <div ref={scrollerRef} className="flex-1 overflow-auto bg-[#0b0b0d] font-mono text-xs">
+      {history && <LogHistory key={stream} name={name} ns={ns} source={effectiveSource} />}
+      {live && <div ref={scrollerRef} className="flex-1 overflow-auto bg-[#0b0b0d] font-mono text-xs">
         {noOutput ? (
           <div className="flex h-full flex-col items-center justify-center gap-4 px-6 py-8 text-center">
             {failed ? (
@@ -269,7 +292,7 @@ export function LogsTab({
                       <div className="text-sm font-medium text-foreground">
                         {progressMessage ? capitalize(progressMessage) : intl.formatMessage({ id: "web.routes.tabs.logs.starting_the_server", defaultMessage: "Starting the server…", description: "Logs: shown while the server is starting and no progress message is available yet" })}
                       </div>
-                      <div className="mt-1 max-w-md text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.logs.downloading_game_files_and_starting_up", defaultMessage: "Downloading game files and starting up. The first start can take a few minutes — install output appears here as it streams from the container.", description: "Logs tab: message shown while the server starts for the first time, saying install output streams here from the container" })}</div>
+                      {stream === "pod-with-setup" && <div className="mt-1 max-w-md text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.logs.downloading_game_files_and_starting_up", defaultMessage: "Downloading game files and starting up. The first start can take a few minutes — install output appears here as it streams from the container.", description: "Logs tab: message shown while the server starts for the first time, saying install output streams here from the container" })}</div>}
                     </div>
                   </>
                 ) : (
@@ -301,7 +324,7 @@ export function LogsTab({
             })}
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

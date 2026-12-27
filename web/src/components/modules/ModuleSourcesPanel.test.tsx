@@ -18,6 +18,18 @@ async function selectByAriaLabel(ariaLabel: string, optionText: string) {
 }
 
 describe("ModuleSourcesPanel", () => {
+  it("discards a pending credential link when the server withdraws the exact authority", async () => {
+    let canLinkCredential = true;
+    server.use(http.get("/modules/sources", () => HttpResponse.json({ items: [makeModuleSource()], canLinkCredential })));
+    const { client } = renderWithQuery(<ModuleSourcesPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit upstream" }));
+    fireEvent.change(await screen.findByPlaceholderText("registry-creds"), { target: { value: "new-secret" } });
+    canLinkCredential = false;
+    await client.invalidateQueries({ queryKey: ["module-sources"] });
+    await waitFor(() => expect(screen.queryByPlaceholderText("registry-creds")).not.toBeInTheDocument());
+    expect(screen.queryByDisplayValue("new-secret")).not.toBeInTheDocument();
+  });
+
   it("renders the listing", async () => {
     server.use(
       http.get("/modules/sources", () =>

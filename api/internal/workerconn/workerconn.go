@@ -1,9 +1,8 @@
 // Package workerconn sends the first request to a freshly started archive
 // worker (spec 041). The operator reports a worker ready as soon as its Pod
 // is Ready, but the worker's ClusterIP Service only routes to it once its
-// endpoints are published and programmed on the node, so the first dial can
-// be refused, or dropped until it times out, for a moment. Do retries both
-// for a short window.
+// endpoints are published and programmed on the node. Do briefly retries
+// failed dials while DNS and the Service catch up.
 package workerconn
 
 import (
@@ -13,13 +12,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 const (
-	// RetryWindow bounds how long Do keeps retrying a refused or timed-out
-	// dial.
+	// RetryWindow bounds the interval for starting another dial.
 	RetryWindow = 15 * time.Second
 	// DialTimeout is the dial timeout for a transport handed to Do: a dropped
 	// dial then fails early enough to be retried inside RetryWindow instead
@@ -32,11 +31,11 @@ const (
 // ErrBuildRequest marks an error from newRequest: no request was sent.
 var ErrBuildRequest = errors.New("build worker request")
 
-// Do sends the request newRequest builds with ctx and retries it while the worker
-// refuses the connection or the dial times out, for at most RetryWindow. body, when not nil, is
-// handed to every request it builds and is retried only while none of it has
-// been read, so a streamed upload is never sent twice. The returned error is
-// the last attempt's; an error from newRequest is wrapped in ErrBuildRequest.
+// Do sends the request newRequest builds with ctx. It retries transient DNS
+// lookup errors, refused connections and dial timeouts for up to RetryWindow.
+// It reuses body only until the first byte has been read, so an upload
+// is never sent twice. It returns the final attempt's error and wraps a
+// request construction error in ErrBuildRequest.
 func Do(
 	ctx context.Context,
 	send func(*http.Request) (*http.Response, error),
@@ -71,7 +70,7 @@ func do(
 		if err == nil {
 			return resp, nil
 		}
-		if !dialFailed(err) || (tracked != nil && tracked.read) || !time.Now().Add(interval).Before(deadline) {
+		if !dialFailed(err) || (tracked != nil && tracked.read.Load()) || !time.Now().Add(interval).Before(deadline) {
 			return nil, err
 		}
 		timer := time.NewTimer(interval)
@@ -84,27 +83,33 @@ func do(
 	}
 }
 
-// dialFailed reports whether err is a refused connection or a dial that timed
-// out: in both cases no connection was made, so nothing reached the worker.
+// A new Service can have a negative DNS entry or no endpoints yet. Never
+// retry an error from an established connection, even if it wraps a DNS error.
 func dialFailed(err error) bool {
-	if errors.Is(err, syscall.ECONNREFUSED) {
-		return true
-	}
 	var op *net.OpError
-	return errors.As(err, &op) && op.Op == "dial" && op.Timeout()
+	if errors.As(err, &op) {
+		if op.Op != "dial" {
+			return false
+		}
+		var dns *net.DNSError
+		if op.Timeout() || (errors.As(op.Err, &dns) && (dns.IsNotFound || dns.IsTemporary)) {
+			return true
+		}
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
 }
 
 // readTracker records whether any byte of the body was read. It is not an
 // io.Closer, so a failed attempt cannot close the caller's body.
 type readTracker struct {
 	r    io.Reader
-	read bool
+	read atomic.Bool
 }
 
 func (t *readTracker) Read(p []byte) (int, error) {
 	n, err := t.r.Read(p)
 	if n > 0 {
-		t.read = true
+		t.read.Store(true)
 	}
 	return n, err
 }

@@ -51,10 +51,10 @@ schema carry the same version, and the chart's `appVersion` pins the images.
 | Combination | Supported |
 | --- | --- |
 | Chart, operator, API, web and agent of the same release | Yes. This is the only combination CI runs. |
-| A GameTemplate that pins an older agent image | Works for existing features. Newer features that need agent support (for example per-server disk usage) stay unavailable until the pin is updated. |
+| A GameTemplate that pins an older agent image | Features requiring newer agent routes stay unavailable until the pin is updated and the game Pod rolls out. Check [scoped commands, status, files and content](upgrades/per-server-access.md#before-the-window). |
 | Central panel and remote operators, gateways and agents | Keep them on the same release: upgrade the remote operators, gateways and agents to the version of the panel. See [standalone upgrades](standalone-panel.md#upgrading). |
 | CRDs older than the operator | Not supported. The chart's pre-upgrade hook applies the CRDs. If you manage CRDs yourself, apply them before the operator starts. See [Helm CRD caveat](install.md#helm-crd-caveat). |
-| Database schema newer than the API (a downgrade) | Not supported. Migrations only move forward. The API refuses to start when `schema_migrations` records a migration its binary does not ship (binaries from this release on). Restore a database backup taken before the upgrade. `--allow-newer-schema` (`GAMEPLANE_ALLOW_NEWER_SCHEMA=true`) starts the API anyway for an emergency rollback; the older API then runs against a schema it does not understand. See [API database migrations](../api/internal/db/migrations/README.md#newer-schemas-downgrades). |
+| Database schema newer than the API (a downgrade) | Unsupported. The API checks `schema_migrations` for unknown migrations. The emergency `--allow-newer-schema` flag (`GAMEPLANE_ALLOW_NEWER_SCHEMA=true`) only relaxes that check. It cannot give an older binary the new access rules. See [API database migrations](../api/internal/db/migrations/README.md#newer-schemas-downgrades). |
 | Official modules and the chart | The default OCI module source serves the module versions published for this release line. A module can set `gameplaneMinVersion`, and an older operator refuses to install it. |
 
 CRDs are served as `gameplane.local/v1alpha1`. A field can still change
@@ -63,12 +63,17 @@ between releases while the project is before v1. Breaking changes are marked
 
 ## Upgrades
 
+When moving to per-server access, follow the [fenced cutover](upgrades/per-server-access.md).
+Preserve the database settings through maintenance and reopening. A routine
+Helm upgrade cannot activate an older installation.
+
 | Path | Status |
 | --- | --- |
-| From the previous published release to the current one | Tested end to end with a populated SQLite database and a running server: on arm64 in CI, and on amd64 with the published artifacts before a release goes out. |
-| Skipping one or more releases | Only one jump is tested: from v0.3.0 straight to the current build, on amd64 with SQLite. Upgrade one release at a time. |
-| A PostgreSQL install from a previous release | Tested end to end on amd64, from the previous published release with a populated database |
-| Downgrade or `helm rollback` across a schema change | Not supported. The API refuses a newer schema unless `--allow-newer-schema` is set (see the row above). |
+| SQLite from v0.3.0 | CI exercises a populated database and a running server on amd64. |
+| SQLite from v0.6.2 or v0.6.4 | CI exercises both starting versions on arm64, including the running server and its volume. |
+| External PostgreSQL from v0.6.2 or v0.6.4 | CI exercises both populated installations on amd64 and verifies the external database connection survives. |
+| Previous release to signed release artifacts | The release workflow qualifies the published chart and images on amd64 with SQLite. |
+| Downgrade or `helm rollback` across a schema change | Unsupported. Never use `--allow-newer-schema` to run a pre-cutover API on an activated database. Follow [recovery under a fence](upgrades/per-server-access.md#restore-under-a-fence). |
 
 Details: [what upgrades are tested](install.md#what-upgrades-are-tested).
 

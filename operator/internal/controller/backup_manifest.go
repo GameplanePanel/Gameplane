@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 
 	snapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
@@ -30,10 +31,26 @@ func (r *BackupReconciler) captureWorker(ctx context.Context, b *gameplanev1alph
 	if err := r.backupAPIReader().Get(ctx, key, worker); err != nil {
 		return nil, client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(worker, b) {
+	if !hasSoleController(worker, b, "Backup") {
 		return nil, errForeignBackupWorker
 	}
 	return worker, nil
+}
+
+// Recheck the claim at authorization after any scheduling or quiesce wait.
+func verifyPrimaryCaptureClaim(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, b *gameplanev1alpha1.Backup) error {
+	pvc, err := readWorkerClaim(ctx, reader, gs, gs.Name+"-data")
+	if err != nil {
+		return err
+	}
+	if m := b.Status.CaptureManifest; m != nil {
+		for _, v := range m.Volumes {
+			if v.Included && v.ClaimName == pvc.Name && v.ClaimUID != "" && v.ClaimUID != string(pvc.UID) {
+				return fmt.Errorf("primary capture claim %s was replaced", pvc.Name)
+			}
+		}
+	}
+	return nil
 }
 
 // Called after lifecycle ownership and the workload fence, before a copy is
@@ -72,12 +89,12 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 		// projected token and never cleared, including during cancellation.
 		// All other existing workers retain unknown historical coverage.
 		waiting := false
-		if job, ok := worker.(*batchv1.Job); ok && metav1.IsControlledBy(job, b) && job.Annotations[backupWorkerProtocolAnnotation] == "v1" &&
+		if job, ok := worker.(*batchv1.Job); ok && hasSoleController(job, b, "Backup") && job.Annotations[backupWorkerProtocolAnnotation] == "v1" &&
 			b.Annotations[backupPreparationDeadlineAnnotation] != "" && b.Annotations[backupAuthorizedWorkerAnnotation] == "" &&
 			job.Status.Succeeded == 0 && !jobPermanentlyFailed(job) {
 			var gate corev1.ConfigMap
 			if err := reader.Get(ctx, client.ObjectKey{Namespace: b.Namespace, Name: backupStartConfigMapName(b)}, &gate); err == nil {
-				waiting = metav1.IsControlledBy(&gate, b) && gate.Data[backupStartTokenKey] == ""
+				waiting = hasSoleController(&gate, b, "Backup") && gate.Data[backupStartTokenKey] == ""
 			} else if !apierrors.IsNotFound(err) {
 				return err
 			}
@@ -94,20 +111,19 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 	}
 	var layout corev1.PodSpec
 	source := "Unavailable"
-	if err == nil && metav1.IsControlledBy(&ss, gs) {
+	if err == nil && currentServerWorkload(&ss, gs) {
 		layout, source = ss.Spec.Template.Spec, "StatefulSet"
 		var pod corev1.Pod
 		err := reader.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-0"}, &pod)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
-		if err == nil && metav1.IsControlledBy(&pod, &ss) {
+		if err == nil && soleWorkloadController(&pod, &ss, "StatefulSet") {
 			layout, source = pod.Spec, "Pod"
 		}
 	}
-	tmpl, err := effectiveGameTemplate(ctx, reader, gs)
-	templateFound := err == nil
-	if err != nil && (gs.Annotations[effectiveTemplateAnnotation] != "" || !apierrors.IsNotFound(err)) {
+	tmpl, templateFound, err := volumeWorkerTemplate(ctx, reader, gs)
+	if err != nil {
 		return err
 	}
 	primary := gs.Name + "-data"
@@ -141,11 +157,14 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 	}
 	for _, claim := range claims.Items {
 		volume := volumes[claim.Name]
-		if volume == nil && metav1.IsControlledBy(&claim, gs) {
+		if volume == nil && hasSoleController(&claim, gs, "GameServer") {
 			volume = &gameplanev1alpha1.BackupVolumeCoverage{ClaimName: claim.Name, Classification: "unclassified", CoverageReason: "RetainedUnmountedClaim"}
 			volumes[claim.Name] = volume
 		}
 		if volume != nil {
+			if !hasSoleController(&claim, gs, "GameServer") || claim.DeletionTimestamp != nil {
+				return fmt.Errorf("claim %s no longer belongs exclusively to the source server", claim.Name)
+			}
 			volume.ClaimUID = string(claim.UID)
 		}
 	}

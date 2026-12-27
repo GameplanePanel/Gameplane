@@ -29,8 +29,12 @@ func TestStoppedNodeCaptureWaitsForArtifactsAfterWorkerDrain(t *testing.T) {
 			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "diagnostics", Labels: map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}}}
 			labels := map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}
 			job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: nodeCaptureName(nc) + "-worker", Namespace: ns.Name, UID: "job", Labels: labels}}
-			worker := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: ns.Name, UID: "worker", Labels: labels}}
-			r := nodeReconcilerFixture(t, gs, nc, ns, job, worker)
+			anchor := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: nodeCaptureName(nc), Namespace: ns.Name, UID: "anchor", Labels: labels}}
+			job.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(anchor, corev1.SchemeGroupVersion.WithKind("ConfigMap"))}
+			worker := diagnosticTestPod(t, nc)
+			job.Spec.Template.Spec = worker.Spec
+			worker.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}
+			r := nodeReconcilerFixture(t, gs, nc, ns, anchor, job, worker)
 			sidecar := &nodeArtifactStatusSidecar{stopRecordingSidecar: stopRecordingSidecar{statusErr: errors.New("artifact service unavailable")}}
 			r.SidecarClient = sidecar
 			reconcile := func() {

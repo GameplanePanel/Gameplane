@@ -22,8 +22,10 @@ func TestApplyLocales_StaleDeleteFailureIsWriteFailed(t *testing.T) {
 	rec := events.NewFakeRecorder(8)
 	tmpl := &gameplanev1alpha1.GameTemplate{ObjectMeta: metav1.ObjectMeta{Name: "demo", UID: "tmpl-uid", Generation: 2}}
 	boom := errors.New("boom")
+	stale := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "demo-locales", Namespace: "gp-system", UID: "stale",
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(tmpl, gameplanev1alpha1.GroupVersion.WithKind("GameTemplate"))}}}
 	cl := fake.NewClientBuilder().WithScheme(scrapeScheme(t)).
-		WithObjects(tmpl).
+		WithObjects(tmpl, stale).
 		WithStatusSubresource(&gameplanev1alpha1.GameTemplate{}).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {

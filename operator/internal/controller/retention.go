@@ -7,7 +7,6 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -38,7 +37,7 @@ func (r *BackupScheduleReconciler) trimBackups(
 
 	serverUID, err := r.liveServerUID(ctx, sched)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve retention target: %w", err)
 	}
 	if serverUID == "" {
 		// The server is gone or is a different object than the one this
@@ -47,28 +46,11 @@ func (r *BackupScheduleReconciler) trimBackups(
 	}
 
 	var list gameplanev1alpha1.BackupList
-	if err := r.List(ctx, &list,
+	if err := r.scheduleReader().List(ctx, &list,
 		client.InNamespace(sched.Namespace),
 		client.MatchingLabels{"gameplane.local/backup-schedule": sched.Name},
 	); err != nil {
-		return err
-	}
-
-	// Don't yank a backup out from under an in-flight Restore.
-	var restores gameplanev1alpha1.RestoreList
-	if err := r.List(ctx, &restores, client.InNamespace(sched.Namespace)); err != nil {
-		return err
-	}
-	pinned := map[string]bool{}
-	for _, rs := range restores.Items {
-		switch rs.Status.Phase {
-		case gameplanev1alpha1.RestorePhaseSucceeded, gameplanev1alpha1.RestorePhaseFailed:
-			continue
-		}
-		if rs.Spec.BackupRef == nil {
-			continue
-		}
-		pinned[rs.Spec.BackupRef.Name] = true
+		return fmt.Errorf("list backups for retention: %w", err)
 	}
 
 	// Only restorable backups this schedule provably generated are
@@ -96,14 +78,32 @@ func (r *BackupScheduleReconciler) trimBackups(
 	})
 
 	keep := selectKept(succeeded, ret)
+	if len(keep) == len(succeeded) {
+		return nil
+	}
 
-	for i := range succeeded {
-		if keep[succeeded[i].Name] || pinned[succeeded[i].Name] {
+	// Only a potential deletion needs the namespace-wide live Restore list.
+	// Read it once before any deletions so a failed read protects all backups.
+	var restores gameplanev1alpha1.RestoreList
+	if err := r.scheduleReader().List(ctx, &restores, client.InNamespace(sched.Namespace)); err != nil {
+		return fmt.Errorf("list restores for retention: %w", err)
+	}
+	for _, rs := range restores.Items {
+		switch rs.Status.Phase {
+		case gameplanev1alpha1.RestorePhaseSucceeded, gameplanev1alpha1.RestorePhaseFailed:
 			continue
 		}
-		target := succeeded[i]
-		if err := r.Delete(ctx, &target); err != nil {
-			return err
+		if rs.Spec.BackupRef != nil {
+			keep[rs.Spec.BackupRef.Name] = true
+		}
+	}
+
+	for i := range succeeded {
+		if keep[succeeded[i].Name] {
+			continue
+		}
+		if err := deleteScheduledBackup(ctx, r.Client, &succeeded[i]); err != nil {
+			return fmt.Errorf("apply retention: %w", err)
 		}
 	}
 	return nil
@@ -117,7 +117,14 @@ func backupFromSchedule(
 	b *gameplanev1alpha1.Backup, sched *gameplanev1alpha1.BackupSchedule, serverUID types.UID,
 ) bool {
 	o := b.Spec.Origin
+	if id, pinned := b.Annotations[accessServerUID]; pinned && id != string(serverUID) {
+		return false
+	}
+	if m := b.Status.CaptureManifest; m != nil && m.ServerUID != "" && m.ServerUID != string(serverUID) {
+		return false
+	}
 	return o != nil && sched.UID != "" && serverUID != "" &&
+		b.Spec.ServerRef.Name == sched.Spec.ServerRef.Name &&
 		o.ScheduleUID == string(sched.UID) && o.ScheduleName == sched.Name &&
 		o.ServerUID == string(serverUID)
 }
@@ -146,20 +153,15 @@ func backupRestorable(b *gameplanev1alpha1.Backup) bool {
 func (r *BackupScheduleReconciler) liveServerUID(
 	ctx context.Context, sched *gameplanev1alpha1.BackupSchedule,
 ) (types.UID, error) {
-	var reader client.Reader = r.Client
-	if r.APIReader != nil {
-		reader = r.APIReader
-	}
 	var gs gameplanev1alpha1.GameServer
-	err := reader.Get(ctx, types.NamespacedName{Namespace: sched.Namespace, Name: sched.Spec.ServerRef.Name}, &gs)
+	err := r.scheduleReader().Get(ctx, types.NamespacedName{Namespace: sched.Namespace, Name: sched.Spec.ServerRef.Name}, &gs)
 	if apierrors.IsNotFound(err) {
 		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("get server %s: %w", sched.Spec.ServerRef.Name, err)
 	}
-	if owner := metav1.GetControllerOf(sched); owner != nil &&
-		owner.Kind == "GameServer" && owner.UID != gs.UID {
+	if !currentSchedule(sched, &gs) {
 		return "", nil
 	}
 	return gs.UID, nil

@@ -9,12 +9,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"mime"
 	"net/http"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // Local handles local (username/password) authentication.
@@ -34,14 +37,16 @@ type loginReq struct {
 // dashboard's User type and the /users/me response exactly, so the
 // frontend can seed its cached identity straight from the login reply.
 type userJSON struct {
-	ID          int64               `json:"id"`
-	Username    string              `json:"username"`
-	DisplayName string              `json:"displayName"`
-	Email       string              `json:"email"`
-	Role        string              `json:"role"`
-	Provider    string              `json:"provider"`
-	CreatedAt   string              `json:"createdAt"`
-	Permissions map[string][]string `json:"permissions,omitempty"`
+	ID                   int64                          `json:"id"`
+	Username             string                         `json:"username"`
+	DisplayName          string                         `json:"displayName"`
+	Email                string                         `json:"email"`
+	Role                 string                         `json:"role"`
+	Provider             string                         `json:"provider"`
+	CreatedAt            string                         `json:"createdAt"`
+	Permissions          map[string][]string            `json:"permissions,omitempty"`
+	PermissionsByCluster map[string]map[string][]string `json:"permissionsByCluster,omitempty"`
+	AccessResetNotice    bool                           `json:"accessResetNotice,omitempty"`
 	// Preferences mirrors the "preferences" field GET /users/me embeds
 	// (api/internal/handlers/users.go userDTO.Preferences), so the login
 	// response seeds the dashboard's theme without a second round-trip
@@ -95,13 +100,40 @@ func newUserJSON(u *User, prefs db.UserPreferences) userJSON {
 	return userJSON{
 		ID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
 		Email: u.Email, Role: u.Role, Permissions: PermsToJSON(u.Perms),
-		Preferences: newUserPreferencesJSON(prefs),
+		PermissionsByCluster: PermsByClusterToJSON(u.Perms),
+		Preferences:          newUserPreferencesJSON(prefs),
 	}
+}
+
+// AccessResetNotice reports only whether the account was affected by the
+// reset. Resolution does not erase that fact. Inventory and review details
+// remain available only through the protected administrator routes.
+func AccessResetNotice(ctx context.Context, q db.Reader, userID int64) (bool, error) {
+	var affected bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM access_reset_review
+		WHERE subject_id=? AND source IN ('collaborator','supplemental'))`, userID).Scan(&affected)
+	if err != nil {
+		return false, fmt.Errorf("check personal access reset notice: %w", err)
+	}
+	return affected, nil
 }
 
 type loginResp struct {
 	User userJSON `json:"user"`
 	CSRF string   `json:"csrf"`
+}
+
+func loginJSONContentType(h http.Header) bool {
+	values := h.Values("Content-Type")
+	if len(values) != 1 {
+		return false
+	}
+	mediaType, params, err := mime.ParseMediaType(values[0])
+	if err != nil || mediaType != "application/json" {
+		return false
+	}
+	charset, present := params["charset"]
+	return !present || strings.EqualFold(charset, "utf-8") || strings.EqualFold(charset, "utf8")
 }
 
 // HandleLogin serves POST /auth/login. reg gates the whole method: when
@@ -125,13 +157,12 @@ func (l *Local) HandleLogin(sessions *SessionStore, reg *Registry) http.HandlerF
 		// Cookie but not application/json (without CORS preflight), so
 		// rejecting non-JSON here is cheap defense-in-depth on top of
 		// the CSRF token check on the mutation path.
-		ct := req.Header.Get("Content-Type")
-		if !strings.HasPrefix(ct, "application/json") {
+		if !loginJSONContentType(req.Header) {
 			httperr.WriteCode(w, req, http.StatusUnsupportedMediaType, errors.New("expected application/json"))
 			return
 		}
 		var body loginReq
-		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) {
 			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("bad request"))
 			return
 		}
@@ -182,7 +213,21 @@ func (l *Local) HandleLogin(sessions *SessionStore, reg *Registry) http.HandlerF
 			http.Error(w, "session error", http.StatusInternalServerError)
 			return
 		}
-		token, csrf, err := sessions.createAtEpoch(req.Context(), u.ID, u.sessionEpoch)
+		identity := newUserJSON(u, prefs)
+		identity.AccessResetNotice, err = AccessResetNotice(req.Context(), l.db.DB, u.ID)
+		if err != nil {
+			http.Error(w, "session error", http.StatusInternalServerError)
+			return
+		}
+		token, csrf, err := sessions.createAtEpoch(req.Context(), u.ID, u.sessionEpoch, reg.validateLocalSignIn)
+		if errors.Is(err, errSignInPolicyChanged) {
+			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login method disabled"))
+			return
+		}
+		if errors.Is(err, errSessionInvalid) {
+			httperr.WriteMessage(w, req, messages.New("server.auth.invalid_credentials", nil))
+			return
+		}
 		if err != nil {
 			http.Error(w, "session error", http.StatusInternalServerError)
 			return
@@ -194,7 +239,7 @@ func (l *Local) HandleLogin(sessions *SessionStore, reg *Registry) http.HandlerF
 		// request itself is unauthenticated, so it would read "anonymous".
 		SetActor(req.Context(), u.Username)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(loginResp{User: newUserJSON(u, prefs), CSRF: csrf})
+		_ = json.NewEncoder(w).Encode(loginResp{User: identity, CSRF: csrf})
 	}
 }
 
@@ -204,15 +249,15 @@ func (l *Local) fetchUser(ctx context.Context, username string) (*User, string, 
 		hash sql.NullString
 	)
 	err := l.db.DB.QueryRowContext(ctx,
-		`SELECT id, username, display_name, email, role, COALESCE(pw_hash, ''), session_epoch
-		 FROM users WHERE username = ?`,
+		`SELECT id, username, COALESCE(display_name, ''), COALESCE(email, ''), role, COALESCE(pw_hash, ''), session_epoch
+		 FROM users u WHERE username = ? AND `+activeAccountSQL,
 		username,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &hash, &u.sessionEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", errors.New("no such user")
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("read local sign-in account: %w", err)
 	}
 	return &u, hash.String, nil
 }

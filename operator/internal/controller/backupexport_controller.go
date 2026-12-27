@@ -20,7 +20,6 @@ import (
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -149,8 +148,11 @@ func (r *BackupExportReconciler) reconcile(ctx context.Context, req ctrl.Request
 
 	var pod *corev1.Pod
 	var got corev1.Pod
-	switch err := r.Get(ctx, types.NamespacedName{Namespace: export.Namespace, Name: export.Name}, &got); {
+	switch err := r.apiReader().Get(ctx, types.NamespacedName{Namespace: export.Namespace, Name: export.Name}, &got); {
 	case err == nil:
+		if err := archiveChildReady(&got, &export, "BackupExport"); err != nil {
+			return ctrl.Result{}, err
+		}
 		pod = &got
 	case !apierrors.IsNotFound(err):
 		return ctrl.Result{}, fmt.Errorf("get export worker Pod %s/%s: %w", export.Namespace, export.Name, err)
@@ -234,6 +236,9 @@ func (r *BackupExportReconciler) validateExport(
 	if err != nil {
 		return nil, "", fmt.Errorf("get repository secret %s/%s: %w", export.Namespace, repoName, err)
 	}
+	if !approvedDestination(backup.Annotations, &repo) {
+		return nil, "the approved repository was replaced or is being removed", nil
+	}
 	if missing := missingRepoSecretKeys(&repo); len(missing) > 0 {
 		return nil, fmt.Sprintf("repository secret %s is missing keys: %s", repoName, strings.Join(missing, ", ")), nil
 	}
@@ -275,8 +280,10 @@ func (r *BackupExportReconciler) withServerTemplate(
 // can. It does not read the cluster.
 func exportBackupProblem(export *gameplanev1alpha1.BackupExport, backup *gameplanev1alpha1.Backup) string {
 	switch {
-	case string(backup.UID) != export.Spec.BackupUID:
+	case backup.UID == "" || string(backup.UID) != export.Spec.BackupUID:
 		return "backup was replaced"
+	case backup.DeletionTimestamp != nil || backup.Annotations[backupCopyAbortAnnotation] != "" || backup.Annotations[backupSnapshotAbortAnnotation] == "true":
+		return "backup is no longer available"
 	case backup.Status.Phase != gameplanev1alpha1.BackupPhaseSucceeded:
 		return "backup has not finished"
 	case backup.Spec.Strategy == "volume-snapshot":
@@ -301,7 +308,7 @@ func (r *BackupExportReconciler) ensureExportWorker(
 		return err
 	}
 	pod := r.buildExportPod(export, backup, ttl, manifest)
-	if err := applyRepoAccess(ctx, r.apiReader(), export.Namespace, backup.Spec.RepoRef.Name, &pod.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+	if err := applyRepoAccess(ctx, r.apiReader(), export.Namespace, backup.Spec.RepoRef.Name, backup.Annotations, &pod.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 		return err
 	}
 	return r.ensureOwned(ctx, export, pod)
@@ -314,9 +321,9 @@ func (r *BackupExportReconciler) ensureExportTLS(
 	ctx context.Context, export *gameplanev1alpha1.BackupExport, ttl time.Duration,
 ) error {
 	var existing corev1.Secret
-	err := r.Get(ctx, types.NamespacedName{Namespace: export.Namespace, Name: export.Name}, &existing)
+	err := r.apiReader().Get(ctx, types.NamespacedName{Namespace: export.Namespace, Name: export.Name}, &existing)
 	if err == nil {
-		return nil
+		return archiveChildReady(&existing, export, "BackupExport")
 	}
 	if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("get export TLS Secret %s/%s: %w", export.Namespace, export.Name, err)
@@ -410,31 +417,8 @@ func (r *BackupExportReconciler) buildExportPod(
 	return pod
 }
 
-// ensureOwned creates obj with a controller reference to owner unless an
-// object with the same name already exists.
-func (r *BackupExportReconciler) ensureOwned(
-	ctx context.Context, owner *gameplanev1alpha1.BackupExport, obj client.Object,
-) error {
-	kind := fmt.Sprintf("%T", obj)
-	key := client.ObjectKeyFromObject(obj)
-	existing, ok := obj.DeepCopyObject().(client.Object)
-	if !ok {
-		return fmt.Errorf("deep copy of %s is not a client.Object", kind)
-	}
-	err := r.Get(ctx, key, existing)
-	if err == nil {
-		return nil
-	}
-	if !apierrors.IsNotFound(err) {
-		return fmt.Errorf("get %s %s: %w", kind, key, err)
-	}
-	if err := controllerutil.SetControllerReference(owner, obj, r.Scheme); err != nil {
-		return fmt.Errorf("set owner of %s %s: %w", kind, key, err)
-	}
-	if err := r.Create(ctx, obj); err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("create %s %s: %w", kind, key, err)
-	}
-	return nil
+func (r *BackupExportReconciler) ensureOwned(ctx context.Context, owner *gameplanev1alpha1.BackupExport, obj client.Object) error {
+	return ensureArchiveChild(ctx, r.Client, r.apiReader(), owner, "BackupExport", obj)
 }
 
 // deleteExportWorker removes the Pod and Service this export owns. It
@@ -443,16 +427,7 @@ func (r *BackupExportReconciler) deleteExportWorker(ctx context.Context, export 
 	for _, obj := range []client.Object{&corev1.Pod{}, &corev1.Service{}} {
 		obj.SetName(export.Name)
 		obj.SetNamespace(export.Namespace)
-		if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			return fmt.Errorf("get export worker %T %s/%s: %w", obj, export.Namespace, export.Name, err)
-		}
-		if !metav1.IsControlledBy(obj, export) {
-			continue
-		}
-		if err := r.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+		if err := deleteArchiveChild(ctx, r.Client, r.apiReader(), export, "BackupExport", obj); err != nil {
 			return fmt.Errorf("delete export worker %T %s/%s: %w", obj, export.Namespace, export.Name, err)
 		}
 	}

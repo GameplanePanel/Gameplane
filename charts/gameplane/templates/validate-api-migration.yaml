@@ -62,12 +62,13 @@ Never put credential material in rendered manifests or error messages. */ -}}
         {{- $locale = true }}
       {{- end }}
     {{- end }}
-    {{- if or $upload $locale }}
+    {{- $proof := and (hasPrefix "gp-access-" $cm.metadata.name) (hasKey ($cm.data | default dict) "proof.json") }}
+    {{- if or $upload $locale $proof }}
       {{- $copy := lookup "v1" "ConfigMap" $target $cm.metadata.name }}
       {{- $labels := dig "metadata" "labels" dict $copy }}
       {{- $uploadLabelsMatch := or (not $upload) (and (eq (index $labels "gameplane.local/module-upload") "true") (eq (index $labels "gameplane.local/module-name") (index $cm.metadata.labels "gameplane.local/module-name"))) }}
-      {{- $localeOwnerMatches := or (not $locale) (deepEqual $cm.metadata.ownerReferences (dig "metadata" "ownerReferences" list $copy)) }}
-      {{- if or (not $copy) (not $uploadLabelsMatch) (not $localeOwnerMatches)
+      {{- $ownerMatches := or (not (or $locale $proof)) (deepEqual $cm.metadata.ownerReferences (dig "metadata" "ownerReferences" list $copy)) }}
+      {{- if or (not $copy) (not $uploadLabelsMatch) (not $ownerMatches)
           (ne ($cm.immutable | default false) ($copy.immutable | default false))
           (not (deepEqual $cm.data $copy.data)) (not (deepEqual $cm.binaryData $copy.binaryData)) }}
         {{- fail (printf "Migrate module ConfigMap %s/%s with its data, immutable setting, upload labels or template ownership to %s before upgrading; see docs/install.md#upgrading-native-api-credentials" $source $cm.metadata.name $target) }}

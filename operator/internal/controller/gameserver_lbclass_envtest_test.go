@@ -79,9 +79,8 @@ func TestGameServer_LoadBalancerClass(t *testing.T) {
 	})
 }
 
-// TestGameServer_LoadBalancerClassUnsetKeepsTheService — a Service whose class
-// was set by something else (here, directly) is kept when the GameServer sets
-// none.
+// An admission policy can set a class on a Service the GameServer already
+// owns. Reconciliation must preserve that class and the Service identity.
 func TestGameServer_LoadBalancerClassUnsetKeepsTheService(t *testing.T) {
 	ns := newNamespace(t)
 
@@ -91,9 +90,16 @@ func TestGameServer_LoadBalancerClassUnsetKeepsTheService(t *testing.T) {
 	}
 	deleteCleanup(t, tmpl)
 
+	gs := buildGameServer(ns, "smp", tmpl.Name)
+	gs.Spec.Networking = gameplanev1alpha1.GameServerNetworking{Expose: "LoadBalancer"}
+	if err := k8sClient.Create(context.Background(), gs); err != nil {
+		t.Fatalf("create gameserver: %v", err)
+	}
+
 	class := "example.com/external"
 	pre := &corev1.Service{}
 	pre.Name, pre.Namespace = "smp", ns
+	pre.OwnerReferences = serverTestOwner(gs)
 	pre.Spec.Type = corev1.ServiceTypeLoadBalancer
 	pre.Spec.LoadBalancerClass = &class
 	pre.Spec.Ports = []corev1.ServicePort{{Name: "game", Port: 25565}}
@@ -102,12 +108,6 @@ func TestGameServer_LoadBalancerClassUnsetKeepsTheService(t *testing.T) {
 	}
 
 	startMgr(t, ns, withGameServerReconciler(t, ns))
-	gs := buildGameServer(ns, "smp", tmpl.Name)
-	gs.Spec.Networking = gameplanev1alpha1.GameServerNetworking{Expose: "LoadBalancer"}
-	if err := k8sClient.Create(context.Background(), gs); err != nil {
-		t.Fatalf("create gameserver: %v", err)
-	}
-
 	key := types.NamespacedName{Namespace: ns, Name: "smp"}
 	eventually(t, func() (bool, string) {
 		var svc corev1.Service
@@ -117,8 +117,11 @@ func TestGameServer_LoadBalancerClassUnsetKeepsTheService(t *testing.T) {
 		if svc.UID != pre.UID {
 			return false, "Service was replaced"
 		}
-		if len(svc.OwnerReferences) == 0 {
-			return false, "not adopted yet"
+		if len(svc.OwnerReferences) != 1 || svc.OwnerReferences[0].UID != gs.UID {
+			return false, "Service owner changed"
+		}
+		if len(svc.Spec.Selector) == 0 {
+			return false, "game selector not yet reconciled"
 		}
 		if svc.Spec.LoadBalancerClass == nil || *svc.Spec.LoadBalancerClass != class {
 			return false, "class changed"

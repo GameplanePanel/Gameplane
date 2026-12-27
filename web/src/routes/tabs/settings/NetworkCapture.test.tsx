@@ -5,17 +5,30 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import { renderWithQuery as renderQuery } from "@/test/render";
-import { ResourceTargetProvider } from "@/lib/resourceTarget";
-import { NetworkCaptureSection } from "./NetworkCapture";
+import { ResourceTargetProvider, useResourceAccess } from "@/lib/resourceTarget";
+import { NetworkCaptureSection as CaptureForm } from "./NetworkCapture";
+import type { SectionProps } from "./types";
 import { SettingsTab } from "../Settings";
 import { makeServer, makeUser } from "@/test/factories";
 
-const baseDraft = makeServer();
+const baseDraft = makeServer({metadata: {uid: "alpha-uid"}});
+
+function NetworkCaptureSection(props: SectionProps) {
+  const access = useResourceAccess()?.capture;
+  return <CaptureForm {...props} controls={{
+    canToggle: !!(props.draft.spec.capture?.enabled ? access?.disable : access?.enable),
+    canRetention: !!access?.editRetention,
+    defaultRetention: 86400, maxRetention: 604800, message: null,
+  }} />;
+}
 
 function renderWithQuery(ui: ReactElement, permissions = ["captures:manage", "servers:write"]) {
   return renderQuery(
-    <ResourceTargetProvider target={{ cluster: "remote", namespace: "gameplane-games", name: "alpha" }}
-      access={{ canWrite: true, canControl: true, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false, permissions }}>
+    <ResourceTargetProvider target={{ cluster: "remote", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" }}
+      access={{ fullSettings: true, availableActions: ["schedules.view"],
+        capture: {read: true, editRetention: permissions.includes("captures:manage"), enabled:false,
+          enable: permissions.includes("captures:manage"), disable: permissions.includes("captures:manage"), start: false},
+        canWrite: true, canControl: true, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false, permissions }}>
       {ui}
     </ResourceTargetProvider>,
   );
@@ -87,13 +100,13 @@ describe("NetworkCaptureSection", () => {
     expect(screen.queryByText(/removes the sidecar/i)).not.toBeInTheDocument();
   });
 
-  it("shows the admin-access / unredacted-data warning", async () => {
+  it("explains the separate download permission and the data a capture exposes", async () => {
     renderWithQuery(<NetworkCaptureSection draft={baseDraft} onChange={() => {}} />);
     await screen.findByRole("switch", { name: /Enable Capture/i });
     expect(
-      screen.getByText(/network packet capture requires admin access/i),
+      screen.getByText(/requires download permission for the capture backend/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/are not redacted/i)).toBeInTheDocument();
+    expect(screen.getByText(/raw player traffic, including IP addresses, chat and credentials/i)).toBeInTheDocument();
   });
 
   it("defaults the retention unit to days for the 86400s cluster default", async () => {
@@ -127,6 +140,20 @@ describe("NetworkCaptureSection", () => {
 
     const lastCall = onChange.mock.calls.at(-1)![0];
     expect(lastCall.spec.capture.retentionSeconds).toBe(172800);
+  });
+
+  it("retains the prior value until an edit reaches the 60 second minimum", async () => {
+    const draft = makeServer({spec:{capture:{retentionSeconds:61}}});
+    const onChange = vi.fn();
+    renderWithQuery(<NetworkCaptureSection draft={draft} onChange={onChange} />);
+    const value = screen.getByLabelText("Retention window value");
+    await userEvent.clear(value);
+    await userEvent.type(value, "59");
+    expect(screen.getByText("Enter at least 60 seconds.")).toBeInTheDocument();
+    expect(onChange).toHaveBeenCalledOnce(); // clearing the prior override
+    await userEvent.clear(value);
+    await userEvent.type(value, "60");
+    expect(onChange.mock.calls.at(-1)![0].spec.capture.retentionSeconds).toBe(60);
   });
 
   it("rejects a retention value above the cluster maximum of 604800 seconds", async () => {
@@ -319,8 +346,8 @@ describe("Settings sub-nav — Network capture position", () => {
       .getAllByRole("tab")
       .map((b) => b.textContent?.trim());
 
-    const backupsIdx = labels.indexOf("Scheduled backups");
-    const captureIdx = labels.indexOf("Network capture");
+    const backupsIdx = labels.indexOf("Scheduled Backups");
+    const captureIdx = labels.indexOf("Network Capture");
     const placementIdx = labels.indexOf("Placement");
 
     expect(backupsIdx).toBeGreaterThanOrEqual(0);
@@ -334,5 +361,31 @@ describe("Settings sub-nav — Network capture position", () => {
     await userEvent.click(navTab);
 
     expect(await screen.findByText(/Records raw network protocol traffic/i)).toBeInTheDocument();
+  });
+
+  it("offers first activation with delegated capture access before capture is enabled", async () => {
+    const target = {cluster: "remote", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid"};
+    const enable = vi.fn(({request}: {request: Request}) => {
+      expect(new URL(request.url).searchParams.get("cluster")).toBe(target.cluster);
+      expect(request.headers.get("X-Gameplane-Server-UID")).toBe(target.uid);
+      return HttpResponse.json({});
+    });
+    server.use(
+      http.get("/servers/alpha/capabilities", () => HttpResponse.json({target, capture: {
+        enabled: true, files: true, state: "ready", defaultRetentionSeconds: 86400, maxRetentionSeconds: 604800,
+        defaultMaxDurationSeconds: 300, defaultMaxSizeBytes: 1024,
+      }})),
+      http.get(/\/servers\/alpha:captures$/, () => HttpResponse.json({captures: [], total: 0, limit: 100, offset: 0})),
+      http.post(/\/servers\/alpha:capture-enable$/, enable),
+    );
+    renderQuery(<ResourceTargetProvider target={target} access={{availableActions: [],
+      canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+      capture: {read: true, enabled: false, enable: true, disable: false, start: false},
+    }}><SettingsTab gs={baseDraft} name={target.name} /></ResourceTargetProvider>);
+    expect(await screen.findByRole("tab", {name: "Network Capture"})).toHaveAttribute("aria-selected", "true");
+    const toggle = await screen.findByRole("button", {name: "Enable Capture"});
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await userEvent.click(toggle);
+    await waitFor(() => expect(enable).toHaveBeenCalledOnce());
   });
 });

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Filter, Plus, Search, Settings2, Upload } from "lucide-react";
 import { Button, Input, Label, ListBox, ListBoxItem, Popover, Select } from "@heroui/react";
 
+import { RemoveUploadDialog, useRefreshUploads } from "@/components/modules/ModuleUploadActions";
 import { ModuleCard } from "@/components/modules/ModuleCard";
 import { InstallDialog } from "@/components/modules/InstallDialog";
 import { UploadModuleDialog } from "@/components/modules/UploadModuleDialog";
@@ -13,6 +14,8 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
+import { Fleet } from "@/lib/fleet";
+import { installationVersions, installedEntry, packageVersions, type ModulePermissions } from "@/lib/modulePermissions";
 import { Modules, ModuleSources } from "@/lib/endpoints";
 import { APIError } from "@/lib/api";
 import { verifyForEntry } from "@/lib/verify";
@@ -28,9 +31,9 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 export function ModulesPage() {
   return <div className="min-w-0 space-y-4 p-4 sm:p-6">
     <ModuleTarget renderFallback={catalogFallback}>
-      {(cluster, canManage, clusterDisplayName, selector) => (
-        <ModulesCatalog key={cluster} cluster={cluster} clusterDisplayName={clusterDisplayName} canManage={canManage} clusterSelector={selector} />
-      )}
+      {(cluster, access, clusterDisplayName, selector, unavailable) => access.catalog || access.installed
+        ? <ModulesCatalog cluster={cluster} clusterDisplayName={clusterDisplayName} access={access} clusterSelector={selector} unavailable={unavailable} />
+        : <>{selector}<ClusterModuleSources cluster={cluster} access={access} unavailable={unavailable} /></>}
     </ModuleTarget>
   </div>;
 }
@@ -86,39 +89,76 @@ function ModuleSearchFilters({ clusterSelector, catalog }: { clusterSelector: Re
   </div>;
 }
 
-function ModulesCatalog({ cluster, clusterDisplayName, canManage, clusterSelector }: { cluster: string; clusterDisplayName: string; canManage: boolean; clusterSelector: ReactNode }) {
+function denied(error: unknown) {
+  return error instanceof APIError && [401, 403].includes(error.status);
+}
+
+function ModulesCatalog({ cluster, clusterDisplayName, access, clusterSelector, unavailable }: {
+  cluster: string; clusterDisplayName: string; access: ModulePermissions; clusterSelector: ReactNode; unavailable: boolean;
+}) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["modules-catalog", cluster],
-    queryFn: () => Modules.catalog(cluster),
+  const refreshUploads = useRefreshUploads(cluster);
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["modules-catalog", cluster, access.actor, access.catalog, access.installed, access.legacy],
+    queryFn: async () => access.catalog ? Modules.catalog(cluster) : {items:(await Modules.list(cluster)).items.map(installedEntry)},
+    retry: false,
     refetchInterval: 5_000, // pick up phase transitions promptly
   });
-  const { data: sourcesData, isError: sourcesError, refetch: refetchSources } = useQuery({
-    queryKey: ["module-sources", cluster],
+  const sourcesQuery = useQuery({
+    queryKey: ["module-sources", cluster, access.actor],
     queryFn: () => ModuleSources.list(cluster),
+    enabled: access.sources,
+    retry: false,
+    refetchInterval: 10_000,
   });
+  const placements = useQuery({
+    queryKey: ["fleet", "placements", cluster, access.actor],
+    queryFn: ({signal}) => Fleet.placements({cluster}, signal),
+    enabled: access.provision,
+    refetchInterval: 10_000,
+    retry: false,
+  });
+  const deployable = new Set(access.provision && placements.isSuccess
+    ? placements.data.items.filter(row => row.cluster === cluster && row.namespace).flatMap(row => row.templates.map(t => t.metadata.name))
+    : []);
+  const sourcesError = access.sources && sourcesQuery.isError;
+  const sourcesData = access.sources && !denied(sourcesQuery.error) ? sourcesQuery.data : undefined;
+  const blocked = unavailable || isError;
 
   const [q, setQ] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [catFilter, setCatFilter] = useState<Set<string>>(new Set());
   const [installTarget, setInstallTarget] = useState<CatalogEntry | null>(null);
   const [uninstallTarget, setUninstallTarget] = useState<CatalogEntry | null>(null);
-  const [removeUploadTarget, setRemoveUploadTarget] = useState<CatalogEntry | null>(null);
+  const [removeUploadTarget, setRemoveUploadTarget] = useState<{entry: CatalogEntry; receipt: string} | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [buildOpen, setBuildOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
 
-  const uploadSources = useMemo(
-    () =>
-      (sourcesData?.items ?? [])
-        .filter((s) => s.spec.type === "upload")
-        .map((s) => s.metadata.name),
-    [sourcesData],
-  );
-
-  const items = useMemo(() => data?.items ?? [], [data]);
+  const uploads = (sourcesData?.items ?? []).filter(s => s.spec.type === "upload");
+  const uploadSources = uploads.map(s => s.metadata.name);
+  const sourceUIDs = new Map(uploads.map(s => [s.metadata.name, s.metadata.uid]));
+  const items = useMemo(() => (data?.items ?? []).map(installationVersions), [data]);
+  // Discard a receipt if the package or the selected upload source changes.
+  const current = (target: CatalogEntry) => !denied(error) && items.some(e => e.name === target.name && JSON.stringify(e) === JSON.stringify(target));
+  if (installTarget && !current(installTarget)) setInstallTarget(null);
+  if (uninstallTarget && (!current(uninstallTarget) || blocked)) setUninstallTarget(null);
+  function removalReceipt(entry: CatalogEntry) {
+    if (!access.removeUpload || sourcesError || blocked) return;
+    const [candidate, multiple] = entry.sources.filter(s => s.type === "upload");
+    if (!candidate || multiple) return;
+    const source = uploads.find(s => s.metadata.name === candidate.name);
+    const row = source?.status?.modules?.find(m => m.name === entry.name);
+    if (source && row) return JSON.stringify([source.metadata.name, source.metadata.uid, row]);
+  }
+  const uploadSource = removeUploadTarget?.entry.sources.find(s => s.type === "upload");
+  if (removeUploadTarget && (!current(removeUploadTarget.entry) || removalReceipt(removeUploadTarget.entry) !== removeUploadTarget.receipt)) {
+    setRemoveUploadTarget(null);
+  }
+  if (uploadOpen && (!uploadSources.length || denied(error))) setUploadOpen(false);
+  if (buildOpen && denied(error)) setBuildOpen(false);
   const sources = useMemo(() => {
     const out = new Set<string>();
     for (const it of items) for (const s of it.sources) out.add(s.name);
@@ -184,19 +224,9 @@ function ModulesCatalog({ cluster, clusterDisplayName, canManage, clusterSelecto
     onError: (err: Error) => setPageError(formatErr(err)),
   });
 
-  const removeUploadMutation = useMutation({
-    mutationFn: (args: { source: string; module: string }) =>
-      ModuleSources.removeUpload(args.source, args.module, cluster),
-    onSuccess: async () => {
-      setRemoveUploadTarget(null);
-      setPageError(null);
-      await qc.invalidateQueries({ queryKey: ["modules-catalog", cluster] });
-    },
-    onError: (err: Error) => setPageError(formatErr(err)),
-  });
 
   if (isLoading) return catalogFallback(<LoadingCard message={intl.formatMessage({ id: "web.routes.modules.loading_module_catalog", defaultMessage: "Loading module catalog…", description: "Modules: loading text shown in place of the catalog while the module list is fetched" })} />, clusterSelector);
-  if (isError && !data) return catalogFallback(<ErrorCard message={intl.formatMessage({ id: "web.routes.modules.failed_to_load_module_catalog", defaultMessage: "Failed to load module catalog.", description: "Modules: error text shown when the module catalog fails to load; a retry button sits next to it" })} onRetry={() => void refetch()} />, clusterSelector);
+  if (isError && (!data || denied(error))) return catalogFallback(<ErrorCard message={intl.formatMessage({ id: "web.routes.modules.failed_to_load_module_catalog", defaultMessage: "Failed to load module catalog.", description: "Modules: error text shown when the module catalog fails to load; a retry button sits next to it" })} onRetry={() => void refetch()} />, clusterSelector);
 
   return (
     <div className="min-w-0 space-y-4">
@@ -205,21 +235,21 @@ function ModulesCatalog({ cluster, clusterDisplayName, canManage, clusterSelecto
         subtitle={intl.formatMessage({ id: "web.routes.modules.pre_packaged_game_server_templates", defaultMessage: "Pre-packaged game-server templates pulled from your configured module sources.", description: "Modules: subtitle under the title: pre-packaged game-server templates pulled from your configured module sources" })}
         actions={
           <>
-            <Button variant="outline" isDisabled={!canManage} onClick={() => setBuildOpen(true)}>
-              <Plus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.modules.create_module", defaultMessage: "Create module", description: "Modules: button that opens the dialog to build a new module; keep it short" })}</Button>
-            {uploadSources.length > 0 && (
-              <Button variant="outline" isDisabled={!canManage} onPress={() => setUploadOpen(true)}>
+            {access.author && <Button variant="outline" isDisabled={blocked} onPress={() => setBuildOpen(true)}>
+              <Plus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.modules.create_module", defaultMessage: "Create module", description: "Modules: button that opens the dialog to build a new module; keep it short" })}</Button>}
+            {access.upload && uploadSources.length > 0 && (
+              <Button variant="outline" isDisabled={blocked || sourcesError} onPress={() => setUploadOpen(true)}>
                 <Upload className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.modules.upload_module", defaultMessage: "Upload module", description: "Modules: button that opens the dialog to upload a module bundle; keep it short" })}</Button>
             )}
-            <Button variant="outline" onPress={() => setSourcesOpen((open) => !open)} aria-expanded={sourcesOpen}>
-              <Settings2 className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.modules.manage_sources", defaultMessage: "Manage sources", description: "Modules: button that shows or hides the module sources panel; keep it short" })}</Button>
+            {access.sources && <Button variant="outline" onPress={() => setSourcesOpen((open) => !open)} aria-expanded={sourcesOpen}>
+              <Settings2 className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.modules.manage_sources", defaultMessage: "Manage sources", description: "Modules: button that shows or hides the module sources panel; keep it short" })}</Button>}
           </>
         }
       />
 
       {isError && <ErrorCard message={intl.formatMessage({ id: "web.routes.modules.failed_to_load_module_catalog", defaultMessage: "Failed to load module catalog.", description: "Modules: error text shown when the module catalog fails to load; a retry button sits next to it" })} onRetry={() => void refetch()} />}
-      {sourcesOpen ? <ClusterModuleSources cluster={cluster} canManage={canManage} />
-        : sourcesError && <ErrorCard message={intl.formatMessage({ id: "web.routes.modules.failed_to_load_module_sources", defaultMessage: "Failed to load module sources.", description: "Modules: error text shown when the module sources panel fails to load; a retry button sits next to it" })} onRetry={() => void refetchSources()} />}
+      {access.sources && sourcesOpen ? <ClusterModuleSources cluster={cluster} access={access} unavailable={unavailable} />
+        : sourcesError && <ErrorCard message={intl.formatMessage({ id: "web.routes.modules.failed_to_load_module_sources", defaultMessage: "Failed to load module sources.", description: "Modules: error text shown when the module sources panel fails to load; a retry button sits next to it" })} onRetry={() => void sourcesQuery.refetch()} />}
 
       <div className="flex flex-wrap items-start gap-3">
         <div role="group" aria-label={intl.formatMessage({ id: "web.routes.modules.categories", defaultMessage: "Categories", description: "Modules: accessible label for the group of category filters" })}
@@ -258,36 +288,42 @@ function ModulesCatalog({ cluster, clusterDisplayName, canManage, clusterSelecto
           <ModuleCard
             cluster={cluster}
             clusterDisplayName={clusterDisplayName}
-            canManage={canManage}
+            readTemplates={access.templates}
+            installationOnly={!access.catalog}
+            canDeploy={!blocked && !!entry.moduleName && deployable.has(entry.moduleName)}
             key={entry.name}
             entry={entry}
             verify={verifyForEntry(entry, sourcesData?.items ?? [])}
-            onInstall={setInstallTarget}
-            onUpgrade={(e) => {
+            onInstall={access.install && entry.sources.some(s => packageVersions(entry,s).length > 0) ? setInstallTarget : undefined}
+            onUpgrade={access.upgrade && entry.moduleName && entry.latestVersion ? e => {
               if (!e.moduleName || !e.latestVersion) return;
               upgradeMutation.mutate({ name: e.moduleName, version: e.latestVersion });
-            }}
-            onUninstall={setUninstallTarget}
-            onRemoveUpload={setRemoveUploadTarget}
-            busy={installMutation.isPending || upgradeMutation.isPending || removeUploadMutation.isPending}
+            } : undefined}
+            onUninstall={access.uninstall && entry.moduleName ? setUninstallTarget : undefined}
+            onRemoveUpload={removalReceipt(entry) ? e => {
+              const receipt = removalReceipt(e);
+              if (receipt) setRemoveUploadTarget({entry: e, receipt});
+            } : undefined}
+            busy={blocked || installMutation.isPending || upgradeMutation.isPending || uninstallMutation.isPending}
           />
         ))}
         {visible.length === 0 && (
           <div className="col-span-full rounded-lg border border-dashed border-border bg-card/40 p-12 text-center text-sm text-muted">
-            {items.length === 0
+            {items.length === 0 && access.sources && access.catalog
               ? intl.formatMessage({ id: "web.routes.modules.no_modules_in_any_catalog_yet", defaultMessage: "No modules in any catalog yet — open Manage sources to add a source or check its sync status.", description: "Modules: empty state when no catalog has any module" })
               : intl.formatMessage({ id: "web.routes.modules.no_modules_match_the_current_filter", defaultMessage: "No modules match the current filter.", description: "Modules: empty state when the search or filters hide every module" })}
           </div>
         )}
       </div>
 
-      <InstallDialog
+      {access.install && <InstallDialog
+        disabled={blocked}
         open={!!installTarget}
         onOpenChange={(o) => !o && setInstallTarget(null)}
         entry={installTarget}
         busy={installMutation.isPending}
         onConfirm={async ({ source, version, name }) => {
-          if (!installTarget) return;
+          if (!installTarget || blocked || !current(installTarget)) return;
           await installMutation.mutateAsync({
             source,
             module: installTarget.name,
@@ -295,32 +331,37 @@ function ModulesCatalog({ cluster, clusterDisplayName, canManage, clusterSelecto
             version,
           });
         }}
-      />
+      />}
 
-      <UploadModuleDialog
+      {access.upload && <UploadModuleDialog
+        disabled={blocked || sourcesError}
         cluster={cluster}
         open={uploadOpen}
         onOpenChange={setUploadOpen}
         sources={uploadSources}
+        sourceUIDs={sourceUIDs}
         onUploaded={async () => {
           setPageError(null);
-          await qc.invalidateQueries({ queryKey: ["modules-catalog", cluster] });
+          await refreshUploads();
         }}
-      />
+      />}
 
-      <BuildModuleDialog
+      {access.author && <BuildModuleDialog
+        disabled={blocked}
         cluster={cluster}
         open={buildOpen}
         onOpenChange={setBuildOpen}
-        sources={uploadSources}
+        sources={access.upload && !sourcesError ? uploadSources : []}
+        requireUploadPreview={!access.upgrade}
+        sourceUIDs={sourceUIDs}
         onInstalled={async () => {
           setPageError(null);
-          await qc.invalidateQueries({ queryKey: ["modules-catalog", cluster] });
+          await refreshUploads();
         }}
-      />
+      />}
 
       <ConfirmDialog
-        open={!!uninstallTarget}
+        open={!!uninstallTarget && !blocked && access.uninstall}
         onOpenChange={(o) => !o && setUninstallTarget(null)}
         title={intl.formatMessage({ id: "web.routes.modules.uninstall_title", defaultMessage: "Uninstall {name}?", description: "Modules: title of the uninstall ConfirmDialog; {name} is the module display name" }, { name: uninstallTarget?.displayName ?? uninstallTarget?.name ?? "" })}
         description={
@@ -332,33 +373,14 @@ function ModulesCatalog({ cluster, clusterDisplayName, canManage, clusterSelecto
         destructive
         busy={uninstallMutation.isPending}
         onConfirm={() => {
-          if (!uninstallTarget?.moduleName) return;
+          if (!uninstallTarget?.moduleName || blocked || !access.uninstall || !current(uninstallTarget)) return;
           uninstallMutation.mutate(uninstallTarget.moduleName);
         }}
       />
 
-      <ConfirmDialog
-        open={!!removeUploadTarget}
-        onOpenChange={(o) => !o && setRemoveUploadTarget(null)}
-        title={intl.formatMessage({ id: "web.routes.modules.remove_uploaded_module", defaultMessage: "Remove uploaded module?", description: "Modules: title of the remove-upload ConfirmDialog" })}
-        description={
-          <>
-            <p>{intl.formatMessage({ id: "web.routes.modules.deletes_the_uploaded_bundle_backing_the", defaultMessage: "Deletes the uploaded bundle backing the", description: "Modules: opening words of the remove-upload dialog text, followed by the module name in monospace and the rest of the sentence" })} <span className="font-mono">{removeUploadTarget?.displayName ?? removeUploadTarget?.name}</span> {intl.formatMessage({ id: "web.routes.modules.catalog_entry_the_entry_can_be_re", defaultMessage: "catalog entry. The entry can be re-uploaded later.", description: "Modules: end of the remove-upload dialog text saying the catalog entry can be re-uploaded later" })}</p>
-          </>
-        }
-        confirmLabel={intl.formatMessage({ id: "web.routes.modules.remove_upload", defaultMessage: "Remove upload", description: "Modules: confirm button of the remove-upload dialog; keep it short" })}
-        destructive
-        busy={removeUploadMutation.isPending}
-        onConfirm={() => {
-          if (!removeUploadTarget) return;
-          const uploadSource = removeUploadTarget.sources.find((s) => s.type === "upload");
-          if (!uploadSource) return;
-          removeUploadMutation.mutate({
-            source: uploadSource.name,
-            module: removeUploadTarget.name,
-          });
-        }}
-      />
+      {removeUploadTarget && uploadSource && !blocked && !sourcesError && access.removeUpload &&
+        <RemoveUploadDialog cluster={cluster} source={uploadSource.name} name={removeUploadTarget.entry.name}
+          onClose={() => setRemoveUploadTarget(null)} />}
     </div>
   );
 }

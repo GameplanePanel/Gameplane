@@ -6,15 +6,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
-func mountModIDsRouter(k *kube.Client) http.Handler {
-	r := chi.NewRouter()
+func mountModIDsRouter(t *testing.T, k *kube.Client) http.Handler {
+	t.Helper()
+	r, _ := localContentRouter(t, k)
 	MountModIDs(r, k)
 	return r
 }
@@ -67,7 +67,7 @@ func TestModIDs_Get_ReturnsCurrentList(t *testing.T) {
 		newIDListTemplateObj("ark"),
 		newModIDsServerObj("gameplane-games", "alpha", "ark", ids),
 	)
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/ids", nil)
 	if rr.Code != 200 {
@@ -88,7 +88,7 @@ func TestModIDs_Get_EmptyListWhenUnset(t *testing.T) {
 		newIDListTemplateObj("ark"),
 		newModIDsServerObj("gameplane-games", "alpha", "ark", nil),
 	)
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/ids", nil)
 	if rr.Code != 200 {
@@ -109,7 +109,7 @@ func TestModIDs_Put_ReplacesWholeList(t *testing.T) {
 		newModIDsServerObj("gameplane-games", "alpha", "ark",
 			[]any{map[string]any{"id": "111"}}),
 	)
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 
 	body := []ModID{{ID: "222", Name: "New Mod"}, {ID: "333"}}
 	rr := do(t, r, "PUT", "/servers/alpha/mods/ids", body)
@@ -141,7 +141,7 @@ func TestModIDs_Put_EmptyBodyClears(t *testing.T) {
 		newModIDsServerObj("gameplane-games", "alpha", "ark",
 			[]any{map[string]any{"id": "111"}}),
 	)
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 
 	rr := do(t, r, "PUT", "/servers/alpha/mods/ids", []ModID{})
 	if rr.Code != 200 {
@@ -157,7 +157,7 @@ func TestModIDs_Put_InvalidID_400(t *testing.T) {
 		newIDListTemplateObj("ark"),
 		newModIDsServerObj("gameplane-games", "alpha", "ark", nil),
 	)
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 
 	for _, tc := range []struct {
 		name string
@@ -181,7 +181,7 @@ func TestModIDs_Put_TooManyIDs_400(t *testing.T) {
 		newIDListTemplateObj("ark"),
 		newModIDsServerObj("gameplane-games", "alpha", "ark", nil),
 	)
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 
 	ids := make([]ModID, 201)
 	for i := range ids {
@@ -201,7 +201,7 @@ func TestModIDs_NoIDList_501(t *testing.T) {
 		newTemplateObj("minecraft", nil, versions),
 		serverWithVersion("gameplane-games", "alpha", "minecraft", ""),
 	)
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 
 	rrGet := do(t, r, "GET", "/servers/alpha/mods/ids", nil)
 	if rrGet.Code != http.StatusNotImplemented {
@@ -213,18 +213,18 @@ func TestModIDs_NoIDList_501(t *testing.T) {
 	}
 }
 
-func TestModIDs_NoTemplateRef_501(t *testing.T) {
+func TestModIDs_NoTemplateRef_Forbidden(t *testing.T) {
 	k := fakeKubeClient(newModIDsServerObj("gameplane-games", "alpha", "", nil))
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 	rr := do(t, r, "GET", "/servers/alpha/mods/ids", nil)
-	if rr.Code != http.StatusNotImplemented {
-		t.Fatalf("got %d, want 501: %s", rr.Code, rr.Body)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("got %d, want 403: %s", rr.Code, rr.Body)
 	}
 }
 
 func TestModIDs_UnknownServer_404(t *testing.T) {
 	k := fakeKubeClient()
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 	rr := do(t, r, "GET", "/servers/ghost/mods/ids", nil)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("got %d, want 404: %s", rr.Code, rr.Body)

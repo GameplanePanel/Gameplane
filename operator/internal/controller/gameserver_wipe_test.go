@@ -55,7 +55,7 @@ func TestReconcileWipe_CreatesJobWhenSuspended(t *testing.T) {
 	tmpl := &gameplanev1alpha1.GameTemplate{}
 	tmpl.Name = "mc"
 
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, ss).Build()
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, ss, testServerClaim(gs)).Build()
 	r := &GameServerReconciler{Client: cl, APIReader: cl, Scheme: s}
 	wipePasses(t, r, gs, 4)
 
@@ -230,7 +230,7 @@ func TestReconcileWipe_CreatesJobWhenPodGone(t *testing.T) {
 	// StatefulSet exists with replicas == 0 (pod is gone).
 	ss := wipeStoppedSet(gs)
 	ss.Status.Replicas = 0
-	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "alpha-data", Namespace: "ns"}}
+	pvc := testServerClaim(gs)
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, ss, pvc).Build()
 	r := &GameServerReconciler{Client: cl, APIReader: cl, Scheme: s}
 	for range 4 {
@@ -261,7 +261,7 @@ func TestWipeUsesAuthorizedTolerationsOnBoundVolume(t *testing.T) {
 	gs.Spec.NodeSelector = map[string]string{"rack": "west"}
 	gs.Spec.Tolerations = []corev1.Toleration{{Operator: corev1.TolerationOpExists}}
 	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-data", Namespace: gs.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-data", Namespace: gs.Namespace, UID: "claim", OwnerReferences: serverTestOwner(gs)},
 		Spec:       corev1.PersistentVolumeClaimSpec{VolumeName: "old-game-pv"},
 	}
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(pvc).Build()

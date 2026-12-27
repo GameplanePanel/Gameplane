@@ -33,14 +33,14 @@ describe("ConsoleShell", () => {
     ["connecting", "connecting…"],
     ["closed", "offline"],
   ] as const)("renders the %s status as %s", (status, label) => {
-    render(<ConsoleShell handle={makeHandle(status)} />);
+    render(<ConsoleShell canDownload canSend readOnly={false} handle={makeHandle(status)} />);
     expect(screen.getByText(label)).toBeInTheDocument();
   });
 
   it("submits the trimmed command on Enter and clears the input", async () => {
     const user = userEvent.setup();
     const handle = makeHandle();
-    render(<ConsoleShell handle={handle} />);
+    render(<ConsoleShell canDownload canSend readOnly={false} handle={handle} />);
     const input = getInput();
 
     await user.type(input, "  say hi  {Enter}");
@@ -53,7 +53,7 @@ describe("ConsoleShell", () => {
   it("does not send an empty or whitespace-only command and disables Send", async () => {
     const user = userEvent.setup();
     const handle = makeHandle();
-    render(<ConsoleShell handle={handle} />);
+    render(<ConsoleShell canDownload canSend readOnly={false} handle={handle} />);
     const input = getInput();
     const sendButton = screen.getByRole("button", { name: "Send" });
 
@@ -68,7 +68,7 @@ describe("ConsoleShell", () => {
   it("submits the same command when the Send button is clicked", async () => {
     const user = userEvent.setup();
     const handle = makeHandle();
-    render(<ConsoleShell handle={handle} />);
+    render(<ConsoleShell canDownload canSend readOnly={false} handle={handle} />);
     const input = getInput();
     const sendButton = screen.getByRole("button", { name: "Send" });
 
@@ -84,7 +84,7 @@ describe("ConsoleShell", () => {
   it("recalls history with ArrowUp/ArrowDown and restores the draft past the newest entry", async () => {
     const user = userEvent.setup();
     const handle = makeHandle();
-    render(<ConsoleShell handle={handle} />);
+    render(<ConsoleShell canDownload canSend readOnly={false} handle={handle} />);
     const input = getInput();
 
     await user.type(input, "a{Enter}");
@@ -117,7 +117,7 @@ describe("ConsoleShell", () => {
   it("leaves the input unchanged for ArrowUp with empty history and ArrowDown when not browsing", async () => {
     const user = userEvent.setup();
     const handle = makeHandle();
-    render(<ConsoleShell handle={handle} />);
+    render(<ConsoleShell canDownload canSend readOnly={false} handle={handle} />);
     const input = getInput();
 
     await user.type(input, "keep");
@@ -131,7 +131,7 @@ describe("ConsoleShell", () => {
   it("stores a duplicate consecutive command only once", async () => {
     const user = userEvent.setup();
     const handle = makeHandle();
-    render(<ConsoleShell handle={handle} />);
+    render(<ConsoleShell canDownload canSend readOnly={false} handle={handle} />);
     const input = getInput();
 
     await user.type(input, "x{Enter}");
@@ -150,7 +150,7 @@ describe("ConsoleShell", () => {
 
   it("caps history at 100 entries, dropping the oldest", () => {
     const handle = makeHandle();
-    render(<ConsoleShell handle={handle} />);
+    render(<ConsoleShell canDownload canSend readOnly={false} handle={handle} />);
     const input = getInput();
     const form = getForm(input);
     expect(form).not.toBeNull();
@@ -173,7 +173,7 @@ describe("ConsoleShell", () => {
   it("calls each toolbar handle exactly once and nothing else", async () => {
     const user = userEvent.setup();
     const handle = makeHandle();
-    render(<ConsoleShell handle={handle} />);
+    render(<ConsoleShell canDownload canSend readOnly={false} handle={handle} />);
 
     await user.click(screen.getByRole("button", { name: "Clear terminal" }));
     expect(handle.clear).toHaveBeenCalledTimes(1);
@@ -194,16 +194,24 @@ describe("ConsoleShell", () => {
     expect(handle.sendCommand).not.toHaveBeenCalled();
   });
 
-  it("stays usable and still sends commands when the status is closed", async () => {
+  it("preserves the draft without sending or replaying commands across an offline transition", async () => {
     const user = userEvent.setup();
     const handle = makeHandle("closed");
-    render(<ConsoleShell handle={handle} />);
+    const {rerender} = render(<ConsoleShell canDownload canSend readOnly={false} handle={handle} />);
 
     expect(screen.getByText("offline")).toBeInTheDocument();
     const input = getInput();
     expect(input).toBeEnabled();
 
     await user.type(input, "status{Enter}");
+    expect(handle.sendCommand).not.toHaveBeenCalled();
+    expect(screen.getByRole("button",{name:"Send"})).toBeDisabled();
+    expect(input).toHaveValue("status");
+    rerender(<ConsoleShell canDownload={false} canSend readOnly={false} handle={{...handle,status:"open"}} />);
+    expect(screen.queryByRole("button",{name:"Download terminal buffer"})).toBeNull();
+    expect(input).toHaveValue("status");
+    expect(handle.sendCommand).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button",{name:"Send"}));
     expect(handle.sendCommand).toHaveBeenCalledTimes(1);
     expect(handle.sendCommand).toHaveBeenCalledWith("status");
   });

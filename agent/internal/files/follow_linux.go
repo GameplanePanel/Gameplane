@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"golang.org/x/sys/unix"
 )
 
@@ -63,7 +64,7 @@ var errNoOpenat2 = errors.New("openat2 not available")
 // component is kept too, so a new file can be created through a linked
 // folder. On a kernel without openat2 comps is returned unchanged.
 func (h *handler) followComponents(comps []string, final bool) ([]string, error) {
-	if len(comps) == 0 {
+	if len(comps) == 0 || h.policy != nil && !h.followLinks {
 		return comps, nil
 	}
 	parents, name := parentsOf(comps), comps[len(comps)-1]
@@ -92,6 +93,9 @@ func (h *handler) followComponents(comps []string, final bool) ([]string, error)
 			return nil, err
 		}
 		out := append(resolved, parents[k:]...)
+		if h.policy != nil && len(out) >= maxFileDepth {
+			return nil, errArchiveLimit
+		}
 		return append(out, name), nil
 	}
 	return comps, nil
@@ -139,6 +143,9 @@ func (h *handler) realPath(comps []string) ([]string, error) {
 	out, err := relComponents(rootReal, resolved)
 	if err != nil {
 		return nil, err
+	}
+	if h.policy != nil && (len(out) > maxFileDepth || !sa.ValidFilePath(relative(out))) {
+		return nil, errBadPath
 	}
 	if hasReservedComponent(strings.Join(out, "/")) {
 		return nil, errDotfile

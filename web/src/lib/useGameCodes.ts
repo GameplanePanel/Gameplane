@@ -5,12 +5,14 @@ import { assignGameCodesForTemplates } from "@/lib/gameIcon";
 import type { GameTemplate } from "@/types";
 
 
-export function useGameCodes(targetCluster?: string) {
+export function useGameCodes(targetCluster?: string, enabled = true) {
   const clusterId = targetCluster ?? "local";
-  const { data: templates } = useQuery({
+  const query = useQuery({
     queryKey: ["templates", clusterId],
     queryFn: ({ signal }) => Templates.list(clusterId, signal),
+    enabled,
   });
+  const templates = enabled && !query.isError ? query.data : undefined;
 
   const gameCodes = useMemo(
     () => assignGameCodesForTemplates(templates?.items ?? []),

@@ -8,6 +8,8 @@ package caps
 import (
 	"encoding/json"
 	"fmt"
+
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Spec is the root capabilities document.
@@ -83,21 +85,10 @@ type ModInstall struct {
 
 // StatusMetric reads one live readout from an RCON command's output via a
 // named-group regex (group "value").
-type StatusMetric struct {
-	ID          string             `json:"id"`
-	DisplayName string             `json:"displayName,omitempty"`
-	Command     string             `json:"command"`
-	Regex       string             `json:"regex"`
-	Unit        string             `json:"unit,omitempty"`
-	Performance *PerformanceMetric `json:"performance,omitempty"`
-}
+type StatusMetric = sa.StatusMetric
 
 // PerformanceMetric mirrors the optional, explicitly numeric status contract.
-type PerformanceMetric struct {
-	Signal            string  `json:"signal"`
-	Unit              string  `json:"unit"`
-	DegradedThreshold *string `json:"degradedThreshold,omitempty"`
-}
+type PerformanceMetric = sa.PerformanceMetric
 
 // PlayerActions maps moderation actions to console command templates
 // (Go text/template, rendered with .Player and .Reason). Empty actions

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -23,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/GameplanePanel/gameplane/gameversion"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -485,12 +485,47 @@ func (r *RestoreReconciler) uploadPending(ctx context.Context, rs *gameplanev1al
 	}
 	rs.Status.Upload = &gameplanev1alpha1.RestoreUploadStatus{
 		StagingClaimName: uploadObjectName(rs, uploadStagingSuffix),
-		ReceiverService:  uploadObjectName(rs, uploadReceiverSuffix),
 	}
 	rs.Status.Phase = gameplanev1alpha1.RestorePhaseReceiving
 	rs.Status.ObservedGeneration = rs.Generation
 	if err := r.Status().Update(ctx, rs); err != nil {
 		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
+}
+
+// waitForUploadReceiver publishes a usable route only after the staging
+// volume is mounted and the owned receiver is ready. Service creation alone
+// can precede the first endpoint by the entire PVC provisioning time.
+func (r *RestoreReconciler) waitForUploadReceiver(ctx context.Context, rs *gameplanev1alpha1.Restore, pod *corev1.Pod) (ctrl.Result, error) {
+	up := rs.Status.Upload
+	if up == nil {
+		return r.failUpload(ctx, rs, "archive receiver has no staging status")
+	}
+	name := ""
+	if pod.Status.Phase == corev1.PodRunning && podReady(pod) {
+		var svc corev1.Service
+		err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(pod), &svc)
+		if apierrors.IsNotFound(err) {
+			return r.failUpload(ctx, rs, "archive receiver Service disappeared")
+		}
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := archiveChildReady(&svc, rs, "Restore"); err != nil {
+			return r.failUpload(ctx, rs, err.Error())
+		}
+		want := buildArchiveWorkerService(pod.Name, rs.Namespace, uploadReceiverMode, string(rs.UID))
+		if svc.Spec.Type != corev1.ServiceTypeClusterIP || !maps.Equal(svc.Spec.Selector, want.Spec.Selector) {
+			return r.failUpload(ctx, rs, "archive receiver Service no longer selects this upload")
+		}
+		name = svc.Name
+	}
+	if up.ReceiverService != name {
+		up.ReceiverService = name
+		if err := r.Status().Update(ctx, rs); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
 }
@@ -505,8 +540,11 @@ func (r *RestoreReconciler) uploadReceiving(ctx context.Context, rs *gameplanev1
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := archiveChildReady(&pod, rs, "Restore"); err != nil {
+		return r.failUpload(ctx, rs, err.Error())
+	}
 	if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
-		return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
+		return r.waitForUploadReceiver(ctx, rs, &pod)
 	}
 	summary, err := parseUploadSummary(workerTerminationMessage(&pod))
 	if err != nil {
@@ -661,6 +699,9 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		if r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
 			want, err := r.uploadRecoveryPointSource(ctx, rs.Namespace, gs, target.volumes)
 			if err != nil {
+				if errors.Is(err, errRefNotOwned) {
+					return r.failUpload(ctx, rs, err.Error())
+				}
 				return ctrl.Result{}, err
 			}
 			proceed, res, err := r.reconcileRecoveryPoint(ctx, rs, gs, target.tmpl, want)
@@ -726,6 +767,16 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 				kind = "plain"
 			}
 		}
+		var staging corev1.PersistentVolumeClaim
+		if err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: rs.Namespace, Name: uploadObjectName(rs, uploadStagingSuffix)}, &staging); err != nil {
+			if apierrors.IsNotFound(err) {
+				return r.failUpload(ctx, rs, "archive staging claim is missing")
+			}
+			return ctrl.Result{}, err
+		}
+		if err := archiveChildReady(&staging, rs, "Restore"); err != nil {
+			return r.failUpload(ctx, rs, err.Error())
+		}
 		runAs, reason, err := r.uploadCopyRunAs(ctx, rs, target)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -747,6 +798,9 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		return ctrl.Result{}, err
 	}
 
+	if err := archiveChildReady(&pod, rs, "Restore"); err != nil {
+		return r.failUpload(ctx, rs, err.Error())
+	}
 	switch pod.Status.Phase {
 	case corev1.PodSucceeded:
 		busy, err := r.restoreWorkersLive(ctx, rs.Namespace, restoreIdentity{Name: rs.Name, UID: rs.UID}, false)
@@ -803,6 +857,9 @@ func (r *RestoreReconciler) loadUploadTarget(ctx context.Context, rs *gameplanev
 	if !gs.DeletionTimestamp.IsZero() {
 		return uploadTarget{}, "target server is being deleted", nil
 	}
+	if !matchesAccessPin(rs.Annotations, accessServerUID, &gs) {
+		return uploadTarget{}, "authorized destination server was replaced", nil
+	}
 	tmpl, err := effectiveGameTemplate(ctx, r.apiReader(), &gs)
 	if apierrors.IsNotFound(err) {
 		return uploadTarget{}, fmt.Sprintf("game template %q not found", gs.Spec.TemplateRef.Name), nil
@@ -811,7 +868,7 @@ func (r *RestoreReconciler) loadUploadTarget(ctx context.Context, rs *gameplanev
 		return uploadTarget{}, "", err
 	}
 	volumes, err := r.uploadTargetVolumes(ctx, &gs, tmpl)
-	if errors.Is(err, errUploadClaimMissing) {
+	if errors.Is(err, errUploadClaimMissing) || errors.Is(err, errDataClaimNotOwned) {
 		return uploadTarget{}, err.Error(), nil
 	}
 	if err != nil {
@@ -833,7 +890,7 @@ func (r *RestoreReconciler) checkUploadTarget(ctx context.Context, summary uploa
 		if err != nil {
 			return nil, "", err
 		}
-		if !metav1.IsControlledBy(&ss, target.gs) {
+		if !currentServerWorkload(&ss, target.gs) {
 			return nil, "target StatefulSet has a different owner", nil
 		}
 		facts.Runtime, err = recoveryImage(ctx, r.apiReader(), target.gs, &ss, selected, false)
@@ -869,6 +926,9 @@ func (r *RestoreReconciler) uploadTargetVolumes(
 				return nil, fmt.Errorf("%w: %s", errUploadClaimMissing, claim)
 			}
 			return nil, fmt.Errorf("get volume claim %s: %w", claim, err)
+		}
+		if pvc.UID == "" || pvc.DeletionTimestamp != nil || !hasSoleController(&pvc, gs, "GameServer") {
+			return nil, fmt.Errorf("%w: target claim %s is not exclusively controlled by the current server or is being deleted", errDataClaimNotOwned, claim)
 		}
 		volumes = append(volumes, uploadVolume{
 			LogicalName:   logical,
@@ -1020,7 +1080,7 @@ func (r *RestoreReconciler) ensureUploadTLS(ctx context.Context, rs *gameplanev1
 	var existing corev1.Secret
 	err := r.apiReader().Get(ctx, types.NamespacedName{Namespace: rs.Namespace, Name: name}, &existing)
 	if err == nil {
-		return nil
+		return archiveChildReady(&existing, rs, "Restore")
 	}
 	if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("get receiver TLS Secret %s/%s: %w", rs.Namespace, name, err)
@@ -1181,35 +1241,8 @@ func (r *RestoreReconciler) buildUploadCopyPod(
 	return pod
 }
 
-// ensureUploadObject creates obj owned by the Restore unless it already exists.
 func (r *RestoreReconciler) ensureUploadObject(ctx context.Context, owner *gameplanev1alpha1.Restore, obj client.Object) error {
-	key := client.ObjectKeyFromObject(obj)
-	existing, ok := obj.DeepCopyObject().(client.Object)
-	if !ok {
-		return fmt.Errorf("copy of %T is not a client.Object", obj)
-	}
-	err := r.apiReader().Get(ctx, key, existing)
-	if err == nil {
-		return nil
-	}
-	if !apierrors.IsNotFound(err) {
-		return fmt.Errorf("get %T %s: %w", obj, key, err)
-	}
-	if err := controllerutil.SetControllerReference(owner, obj, r.Scheme); err != nil {
-		return fmt.Errorf("set owner of %T %s: %w", obj, key, err)
-	}
-	if err := r.Create(ctx, obj); err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("create %T %s: %w", obj, key, err)
-	}
-	return nil
-}
-
-// deleteIfPresent deletes obj, treating NotFound as success.
-func (r *RestoreReconciler) deleteIfPresent(ctx context.Context, obj client.Object) error {
-	if err := r.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete %T %s/%s: %w", obj, obj.GetNamespace(), obj.GetName(), err)
-	}
-	return nil
+	return ensureArchiveChild(ctx, r.Client, r.apiReader(), owner, "Restore", obj)
 }
 
 // deleteReceiverObjects removes the receiver Pod, Service and TLS Secret.
@@ -1221,7 +1254,7 @@ func (r *RestoreReconciler) deleteReceiverObjects(ctx context.Context, rs *gamep
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: rs.Namespace}},
 	}
 	for _, obj := range objs {
-		if err := r.deleteIfPresent(ctx, obj); err != nil {
+		if err := deleteArchiveChild(ctx, r.Client, r.apiReader(), rs, "Restore", obj); err != nil {
 			return err
 		}
 	}
@@ -1240,7 +1273,7 @@ func (r *RestoreReconciler) deleteUploadResources(ctx context.Context, rs *gamep
 		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: uploadObjectName(rs, uploadStagingSuffix), Namespace: rs.Namespace}},
 	}
 	for _, obj := range objs {
-		if err := r.deleteIfPresent(ctx, obj); err != nil {
+		if err := deleteArchiveChild(ctx, r.Client, r.apiReader(), rs, "Restore", obj); err != nil {
 			return err
 		}
 	}

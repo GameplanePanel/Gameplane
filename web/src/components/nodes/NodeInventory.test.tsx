@@ -21,6 +21,18 @@ const items: FleetInventory[] = [
 afterEach(() => vi.restoreAllMocks());
 
 describe("NodeInventory", () => {
+  it("removes previously visible node details when a refresh is denied", async () => {
+    let denied = false;
+    server.use(http.get("/fleet/inventory", () => denied
+      ? new HttpResponse(null,{status:403}) : HttpResponse.json(result(items))));
+    const {client} = renderWithQuery(<NodeInventory />);
+    expect(await screen.findAllByText("same")).toHaveLength(2);
+    denied = true;
+    await act(async () => { await client.refetchQueries({queryKey:["fleet","inventory"]}); });
+    await screen.findByText("Node results are unavailable. Try again.");
+    expect(screen.queryByText("same")).toBeNull();
+    expect(screen.queryByText("1 / 3")).toBeNull();
+  });
   it("requests all nodes by default and keeps duplicate names in separate rows", async () => {
     const requests: Array<string | null> = [];
     server.use(http.get("/fleet/inventory", ({ request }) => { requests.push(new URL(request.url).searchParams.get("cluster")); return HttpResponse.json(result(items)); }));
@@ -198,7 +210,7 @@ describe("NodeInventory", () => {
     await userEvent.click(await screen.findByRole("option", { name: "East" }));
     await userEvent.click(screen.getByRole("button", { name: /Filter by status/ }));
     await userEvent.click(await screen.findByRole("option", { name: "Ready" }));
-    screen.getByRole("button", { name: "Clear" }).focus();
+    act(() => screen.getByRole("button", { name: "Clear" }).focus());
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument());
     expect(changeCluster).not.toHaveBeenCalled();

@@ -107,6 +107,10 @@ func materializeConfig(
 	if err := checkEnvNameCollisions(schema); err != nil {
 		return nil, err
 	}
+	_, credentials, valid := credentialAliases(tmpl)
+	if !valid && len(schema) != 0 {
+		return nil, fmt.Errorf("invalid credential aliases for template %q", tmpl.Name)
+	}
 
 	mc := &materializedConfig{}
 	var hashParts []string
@@ -156,7 +160,7 @@ func materializeConfig(
 		case "int":
 			intVal, err := strconv.ParseInt(val, 10, 64)
 			if err != nil {
-				return nil, fmt.Errorf("config field %q: %q is not an integer", f.Name, val)
+				return nil, fmt.Errorf("config field %q is not an integer", f.Name)
 			}
 			// Check numeric bounds on int fields.
 			if f.Min != nil && intVal < *f.Min {
@@ -167,22 +171,21 @@ func materializeConfig(
 			}
 		case "bool":
 			if _, err := strconv.ParseBool(val); err != nil {
-				return nil, fmt.Errorf("config field %q: %q is not a boolean", f.Name, val)
+				return nil, fmt.Errorf("config field %q is not a boolean", f.Name)
 			}
 		case "enum":
 			if !slices.Contains(f.Enum, val) {
-				return nil, fmt.Errorf("config field %q: %q is not one of [%s]",
-					f.Name, val, strings.Join(f.Enum, ", "))
+				return nil, fmt.Errorf("config field %q is not one of the permitted choices", f.Name)
 			}
 		}
 		// Check string length bounds on string and password fields.
 		if f.Type == "string" || f.Type == "password" {
 			strlen := len(val)
 			if f.MinLength != nil && strlen < int(*f.MinLength) {
-				return nil, fmt.Errorf("config field %q must be at least %d characters", f.Name, *f.MinLength)
+				return nil, fmt.Errorf("config field %q must be at least %d bytes", f.Name, *f.MinLength)
 			}
 			if f.MaxLength != nil && strlen > int(*f.MaxLength) {
-				return nil, fmt.Errorf("config field %q must be at most %d characters", f.Name, *f.MaxLength)
+				return nil, fmt.Errorf("config field %q must be at most %d bytes", f.Name, *f.MaxLength)
 			}
 		}
 		values[f.Name] = val
@@ -207,7 +210,10 @@ func materializeConfig(
 			fileFieldSet = true
 			continue
 		}
-		if f.Type == "password" {
+		if credentials[f.Name] {
+			if problems := validation.IsConfigMapKey(f.Name); len(problems) > 0 {
+				return nil, fmt.Errorf("config field %q requires a valid Secret key", f.Name)
+			}
 			if mc.secretData == nil {
 				mc.secretData = map[string][]byte{}
 			}
@@ -326,11 +332,12 @@ func renderConfigFiles(
 		seen[cf.Path] = true
 		t, err := template.New(cf.Path).Option("missingkey=error").Parse(cf.Template)
 		if err != nil {
-			return nil, fmt.Errorf("configFiles[%d] %q: parse template: %w", i, cf.Path, err)
+			return nil, fmt.Errorf("configFiles[%d] %q: cannot parse template", i, cf.Path)
 		}
 		var buf bytes.Buffer
 		if err := t.Execute(&buf, data); err != nil {
-			return nil, fmt.Errorf("configFiles[%d] %q: render template: %w", i, cf.Path, err)
+			// Execution errors can contain an argument supplied by .Values.
+			return nil, fmt.Errorf("configFiles[%d] %q: cannot render template", i, cf.Path)
 		}
 		files = append(files, renderedConfigFile{
 			key:     fmt.Sprintf("file-%d", i),
@@ -371,6 +378,9 @@ func (r *GameServerReconciler) reconcileConfigSecret(
 		return r.deleteIfControlledBy(ctx, gs, sec)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sec, func() error {
+		if !r.generatedSecretAllowed(gs, sec) {
+			return errCredentialPurpose
+		}
 		sec.Type = corev1.SecretTypeOpaque
 		sec.Data = mc.secretData
 		return controllerutil.SetControllerReference(gs, sec, r.Scheme)
@@ -394,6 +404,9 @@ func (r *GameServerReconciler) reconcileFilesSecret(
 		return r.deleteIfControlledBy(ctx, gs, sec)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sec, func() error {
+		if !r.generatedSecretAllowed(gs, sec) {
+			return errCredentialPurpose
+		}
 		sec.Type = corev1.SecretTypeOpaque
 		sec.Data = make(map[string][]byte, len(mc.files))
 		for _, f := range mc.files {

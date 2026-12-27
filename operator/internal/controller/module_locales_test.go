@@ -176,6 +176,106 @@ func getLocalesCM(t *testing.T, r *ModuleReconciler) (*corev1.ConfigMap, error) 
 	return cm, err
 }
 
+func TestLocalePublicationRefusesForeignConfigAndStaleTemplate(t *testing.T) {
+	ctx := t.Context()
+	r, tmpl := newLocalesFixture(t, nil)
+	key := types.NamespacedName{Namespace: "gp-system", Name: "demo-locales"}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name, UID: "config"}, Data: map[string]string{"preserve": "value"}}
+	if err := r.Create(ctx, cm); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"orphan", "shared"} {
+		if state == "shared" {
+			cm.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(tmpl, gameplanev1alpha1.GroupVersion.WithKind("GameTemplate")), {UID: "other"}}
+			if err := r.Update(ctx, cm); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.writeLocalesConfigMap(ctx, tmpl, key, map[string]string{"replace": "value"}); err == nil {
+			t.Fatalf("wrote %s ConfigMap", state)
+		}
+		if err := r.deleteLocalesConfigMap(ctx, tmpl, key); err != nil {
+			t.Fatal(err)
+		}
+		current, err := getLocalesCM(t, r)
+		if err != nil || current.ResourceVersion != cm.ResourceVersion || current.Data["preserve"] != "value" {
+			t.Fatalf("changed %s ConfigMap: %v", state, err)
+		}
+	}
+	current := tmpl.DeepCopy()
+	current.Annotations = map[string]string{localesProblemsAnnotation: "new"}
+	if err := r.Update(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := r.setLocalesFingerprint(ctx, tmpl, "stale", true); changed || !apierrors.IsConflict(err) || tmpl.Annotations[localesProblemsAnnotation] != "" {
+		t.Fatalf("stale fingerprint accepted: %v", err)
+	}
+	condition := localesCondition(localeOutcome{})
+	if err := r.setLocalesCondition(ctx, tmpl, &condition); !apierrors.IsConflict(err) || len(tmpl.Status.Conditions) != 0 {
+		t.Fatalf("stale condition accepted: %v", err)
+	}
+}
+
+func TestLocaleReportMergesOnlyUnrelatedStatusUpdates(t *testing.T) {
+	r, tmpl := newLocalesFixture(t, events.NewFakeRecorder(8))
+	ctx := t.Context()
+	newer := tmpl.DeepCopy()
+	newer.Status.InUseCount = 3
+	newer.Status.ObservedGeneration = tmpl.Generation
+	if err := r.Status().Update(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	out := localeOutcome{Problems: []string{"fr:unknown"}, PerLang: map[string]int{"fr": 1}}
+	if err := r.reportLocales(ctx, tmpl, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(tmpl), newer); err != nil {
+		t.Fatal(err)
+	}
+	cond := meta.FindStatusCondition(newer.Status.Conditions, gameplanev1alpha1.GameTemplateConditionLocalesValid)
+	if cond == nil || cond.Reason != "InvalidEntries" || newer.Status.InUseCount != 3 || newer.Annotations[localesProblemsAnnotation] != problemsFingerprint(out) {
+		t.Fatalf("lost concurrent status or locale report: %+v", newer)
+	}
+
+	newer.Annotations[localesProblemsAnnotation] = "another-report"
+	if err := r.Update(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reportLocales(ctx, tmpl, localeOutcome{}); err == nil {
+		t.Fatal("rebased a stale report across a new publication")
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(tmpl), newer); err != nil {
+		t.Fatal(err)
+	}
+	if newer.Annotations[localesProblemsAnnotation] != "another-report" {
+		t.Fatal("replaced the newer report")
+	}
+}
+
+func TestLocaleRetryRequiresOriginalTemplate(t *testing.T) {
+	for _, change := range []string{"uid", "generation", "spec", "controller", "condition"} {
+		t.Run(change, func(t *testing.T) {
+			r, tmpl := newLocalesFixture(t, nil)
+			stale := tmpl.DeepCopy()
+			switch change {
+			case "uid":
+				stale.UID = "other"
+			case "generation":
+				stale.Generation++
+			case "spec":
+				stale.Spec.Image = "another:latest"
+			case "controller":
+				stale.OwnerReferences = []metav1.OwnerReference{{Name: "other", UID: "other"}}
+			case "condition":
+				stale.Status.Conditions = []metav1.Condition{localesCondition(localeOutcome{})}
+			}
+			if err := r.refreshLocaleTemplate(t.Context(), stale); err == nil {
+				t.Fatalf("accepted a changed %s", change)
+			}
+		})
+	}
+}
+
 func TestApplyLocales_WritesOwnedConfigMapAndWarns(t *testing.T) {
 	rec := events.NewFakeRecorder(8)
 	r, tmpl := newLocalesFixture(t, rec)
@@ -322,10 +422,10 @@ func TestApplyLocales_BadTemplateYAMLIsLoggedNotFatal(t *testing.T) {
 }
 
 func TestLocalesNamespaceDefault(t *testing.T) {
-	if got := (&ModuleReconciler{}).localesNamespace(); got != "gameplane-system" {
+	if got := (&ModuleReconciler{}).moduleConfigMapNamespace(); got != "gameplane-system" {
 		t.Errorf("default namespace = %q", got)
 	}
-	if got := (&ModuleReconciler{Namespace: "x"}).localesNamespace(); got != "x" {
+	if got := (&ModuleReconciler{Namespace: "x"}).moduleConfigMapNamespace(); got != "x" {
 		t.Errorf("namespace = %q", got)
 	}
 }

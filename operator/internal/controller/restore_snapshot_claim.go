@@ -7,7 +7,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -46,9 +45,7 @@ func snapshotTargetSource(gs *v1.GameServer) (string, error) {
 
 func validateSnapshotTargetClaim(claim *corev1.PersistentVolumeClaim, gs *v1.GameServer, snapshot string) error {
 	key := client.ObjectKeyFromObject(claim)
-	owner := metav1.GetControllerOf(claim)
-	if owner == nil || gs.UID == "" || owner.UID != gs.UID || owner.Name != gs.Name ||
-		owner.APIVersion != v1.GroupVersion.String() || owner.Kind != "GameServer" {
+	if claim.Name != gs.Name+"-data" || !hasSoleController(claim, gs, "GameServer") {
 		return fmt.Errorf("%w: %s (UID %s) is not controlled by GameServer %s (UID %s)", errSnapshotClaimConflict, key, claim.UID, gs.Name, gs.UID)
 	}
 	if claim.UID == "" || !claim.DeletionTimestamp.IsZero() || claim.Status.Phase == corev1.ClaimLost {

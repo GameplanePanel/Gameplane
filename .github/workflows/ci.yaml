@@ -441,15 +441,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: summarize test selection
         id: summary
-        # Writes the per-suite ran/skipped table to this job's summary (spec 023
-        # FR-008). Never blocks CI: a failure here only loses the table.
+        # Full runs cite one reason for every suite (spec 023 FR-008). Omit the
+        # file lists, which can exceed Linux's per-variable limit before Bash starts.
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           CI_FULL_RUN: "${{ contains(github.event.pull_request.labels.*.name, 'ci: full-run') }}"
           SCOPE_OUTPUTS: ${{ toJSON(steps.scope.outputs) }}
-          FILTER_OUTPUTS: ${{ toJSON(steps.filter.outputs) }}
+          FILTER_OUTPUTS: ${{ (steps.scope.outputs.all == 'true' || steps.e2e.outputs.all == 'true') && '{}' || toJSON(steps.filter.outputs) }}
           GATE_OUTPUTS: ${{ toJSON(steps.combine.outputs) }}
           BOT_MATRIX: ${{ steps.bots.outputs.matrix }}
           E2E_OUTPUTS: ${{ toJSON(steps.e2e.outputs) }}
@@ -922,9 +922,9 @@ jobs:
         arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: initialize validator module fixtures
-        if: matrix.module == 'gp-module'
-        # The real-module test reads modules/cs2 from disk.
+      - name: initialize game module fixtures
+        if: matrix.module == 'gp-module' || matrix.module == 'api'
+        # Validator and API authorization tests read the shipped game schemas.
         run: git submodule update --init modules
       - uses: ./.github/actions/go-cache
         with:
@@ -1053,6 +1053,14 @@ jobs:
                      printf "G-19 uncovered blocks (startLine.col,endLine.col):%s\n", missed }' \
             api/coverage/merged.out
           (cd api && go tool cover -func=coverage/merged.out | grep -F 'internal/handlers/secrets_managed.go')
+      - name: retain API coverage on failure
+        if: failure() && matrix.module == 'api' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-coverage-amd64
+          path: api/coverage/*.out
+          if-no-files-found: ignore
+          retention-days: 7
 
   web:
     name: web
@@ -1250,7 +1258,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm lint charts/gameplane --set-string image.tag=dev
+      - run: helm lint charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh
       # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
       # rejects that login every docker.io pull fails. Pull anonymously, and fetch the
       # promtool image from Google's Docker Hub mirror first (falls back to Docker Hub).
@@ -1343,7 +1351,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm template gameplane charts/gameplane --set-string image.tag=dev > /tmp/rendered.yaml
+      - run: helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh > /tmp/rendered.yaml
       - name: check source chart image selection
         run: python3 charts/tests/check_source_chart.py
       - name: deterministic offline native chart and upgrade renders
@@ -1371,7 +1379,7 @@ jobs:
           grep -q 'kind: NetworkPolicy' /tmp/rendered.yaml
       - name: backup/restore Job egress policy renders (F-215)
         run: |
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --show-only templates/networkpolicies.yaml > /tmp/netpol.yaml
           grep -q 'name: allow-backup-restore-egress' /tmp/netpol.yaml
           awk '/name: allow-backup-restore-egress/,/^---$/' /tmp/netpol.yaml \
@@ -1387,7 +1395,7 @@ jobs:
         # api.telemetry.receiver.dashboard.tokenSecretRef.name.
         run: |
           scrape_ns='serviceMonitors.scrapeNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}'
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set serviceMonitors.enabled=true \
             --set api.telemetry.receiver.enabled=true \
             --set api.telemetry.receiver.dashboard.tokenSecretRef.name=receiver-dashboard \
@@ -1412,7 +1420,7 @@ jobs:
           grep -q 'name: receiver-dashboard' /tmp/receiver-servicemonitor.yaml
           # No dashboard token: no receiver ServiceMonitor (it could only scrape
           # a permanently-down target); NOTES.txt carries the warning.
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set serviceMonitors.enabled=true \
             --set api.telemetry.receiver.enabled=true \
             --set-json "$scrape_ns" \
@@ -1421,13 +1429,13 @@ jobs:
             echo "::error::receiver ServiceMonitor rendered without api.telemetry.receiver.dashboard.tokenSecretRef.name"
             exit 1
           fi
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set serviceMonitors.enabled=true \
             --set-json "$scrape_ns" \
             --show-only templates/networkpolicies.yaml > /tmp/netpol-scrape.yaml
           awk '/name: allow-prometheus-to-agent/,/^---$/' /tmp/netpol-scrape.yaml \
             | grep -q 'port: 9090'
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set serviceMonitors.enabled=true \
             --set api.telemetry.receiver.enabled=true \
             --set api.telemetry.receiver.dashboard.tokenSecretRef.name=receiver-dashboard \
@@ -1449,13 +1457,13 @@ jobs:
           awk '/kind: Service/,/^---$/' /tmp/telemetry-receiver-scrape.yaml \
             | grep -q 'name: dashboard'
           # Missing scrape ingress must fail with actionable guidance.
-          if helm template gameplane charts/gameplane --set-string image.tag=dev --set serviceMonitors.enabled=true > /tmp/monitoring-invalid.txt 2>&1; then
+          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --set serviceMonitors.enabled=true > /tmp/monitoring-invalid.txt 2>&1; then
             echo "::error::monitoring without a scrape selector unexpectedly rendered"
             exit 1
           fi
           grep -q 'serviceMonitors.scrapeNamespaceSelector' /tmp/monitoring-invalid.txt
           # Explicit external policy ownership renders no chart exception.
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set serviceMonitors.enabled=true \
             --set serviceMonitors.externallyManagedPolicy=true \
             --show-only templates/networkpolicies.yaml > /tmp/netpol-default.yaml
@@ -1475,7 +1483,7 @@ jobs:
                 --set api.oidc.redirectURL=https://gameplane.example/auth/oidc/callback)
           rules='api.oidc.roleRules=[{"group":"sys-admin","role":"admin"},{"group":"gameplane login only, staff","role":"login-only"}]'
           # Old form only: the per-role flags exactly as before, no rules flag.
-          helm template gameplane charts/gameplane --set-string image.tag=dev "${oidc[@]}" \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh "${oidc[@]}" \
             --set-json 'api.oidc.roleMappings={"admin":["gp-admins"],"operator":["gp-ops","gp-sre"],"viewer":["gp-view"]}' \
             --show-only templates/api.yaml > /tmp/api-oidc-old.yaml
           grep -qF -- '- "--oidc-role-mapping-admin=gp-admins"' /tmp/api-oidc-old.yaml
@@ -1486,7 +1494,7 @@ jobs:
             exit 1
           fi
           # New form: exactly one JSON flag, in list order, and no per-role flags.
-          helm template gameplane charts/gameplane --set-string image.tag=dev "${oidc[@]}" \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh "${oidc[@]}" \
             --set-json "$rules" \
             --show-only templates/api.yaml > /tmp/api-oidc-rules.yaml
           if [ "$(grep -c -- '--oidc-role-rules=' /tmp/api-oidc-rules.yaml)" -ne 1 ]; then
@@ -1499,7 +1507,7 @@ jobs:
             exit 1
           fi
           # Both forms: the render fails and names both keys (OD-1).
-          if helm template gameplane charts/gameplane --set-string image.tag=dev "${oidc[@]}" \
+          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh "${oidc[@]}" \
             --set-json "$rules" \
             --set-json 'api.oidc.roleMappings={"admin":["gp-admins"]}' > /tmp/api-oidc-both.txt 2>&1; then
             echo "::error::api.oidc.roleRules together with api.oidc.roleMappings unexpectedly rendered"
@@ -1512,12 +1520,12 @@ jobs:
         # is used as-is without the bundled marker; defaults render no endpoint.
         run: |
           # api.telemetry.enabled=false is the hard off switch.
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.enabled=false \
             --show-only templates/api.yaml > /tmp/api-telemetry-off.yaml
           grep -q -- '--telemetry-disabled' /tmp/api-telemetry-off.yaml
           # The bundled receiver auto-wires the API and marks it bundled.
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.receiver.enabled=true \
             --show-only templates/api.yaml > /tmp/api-telemetry-bundled.yaml
           grep -q -- '--telemetry-endpoint=http://gameplane-telemetry-receiver' /tmp/api-telemetry-bundled.yaml
@@ -1527,7 +1535,7 @@ jobs:
             exit 1
           fi
           # A custom endpoint is used as-is and is never marked bundled.
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.endpoint=https://telemetry.example.com/ingest \
             --set api.telemetry.receiver.enabled=true \
             --show-only templates/api.yaml > /tmp/api-telemetry-custom.yaml
@@ -1537,7 +1545,7 @@ jobs:
             exit 1
           fi
           # Defaults render no endpoint (the API falls back to its compiled-in default).
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --show-only templates/api.yaml > /tmp/api-telemetry-default.yaml
           if grep -q -- '--telemetry-endpoint' /tmp/api-telemetry-default.yaml; then
             echo "::error::default values rendered a --telemetry-endpoint"
@@ -1566,7 +1574,7 @@ jobs:
           pow_fails() {
             # pow_fails MESSAGE --set ...: the render must fail with MESSAGE.
             message="$1"; shift
-            if helm template gameplane charts/gameplane --set-string image.tag=dev --set api.telemetry.receiver.enabled=true "$@" \
+            if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --set api.telemetry.receiver.enabled=true "$@" \
                  --show-only templates/telemetry-receiver.yaml > /dev/null 2> /tmp/pow-fail.err; then
               echo "::error::receiver rendered for $*"
               exit 1
@@ -1579,12 +1587,12 @@ jobs:
           }
           pow=api.telemetry.receiver.ingestPow
           # Defaults: proof-of-work off, with the OD-5 values.
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.receiver.enabled=true \
             --show-only templates/telemetry-receiver.yaml > /tmp/pow-default.yaml
           pow_env /tmp/pow-default.yaml false 60 0 22
           # Enabled with its own values.
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.receiver.enabled=true \
             --set $pow.enabled=true --set $pow.targetPerMinute=30 \
             --set $pow.minBits=8 --set $pow.maxBits=26 \
@@ -1625,7 +1633,8 @@ jobs:
         # (api.yaml), unlike the surrounding Role/RoleBinding names. Any such
         # release could install but never upgrade.
         run: |
-          helm template gp charts/gameplane --set-string image.tag=dev --namespace gpns --is-upgrade > /tmp/rendered-gp.yaml
+          helm template gp charts/gameplane --set-string image.tag=dev --namespace gpns --is-upgrade \
+            --set-string api.accessResetCheckpoint=fresh > /tmp/rendered-gp.yaml
           python3 - <<'PY'
           import sys, yaml
           docs = list(yaml.safe_load_all(open('/tmp/rendered-gp.yaml')))
@@ -1656,7 +1665,7 @@ jobs:
           trap 'cp /tmp/values.yaml.orig charts/gameplane/values.yaml' EXIT
           cp charts/gameplane/values.yaml /tmp/values.yaml.orig
           cp charts/gameplane/testdata/upgrade-from-v0.2.0-beta.8-values.yaml charts/gameplane/values.yaml
-          helm template gameplane charts/gameplane --set-string image.tag=dev --include-crds > /tmp/rendered-reuse-values.yaml
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --include-crds > /tmp/rendered-reuse-values.yaml
           python3 - <<'PY'
           import yaml
           docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-reuse-values.yaml')) if d]
@@ -1679,7 +1688,7 @@ jobs:
           # keys), the chart still renders: no receiver PVC is added, no
           # receiver ServiceMonitor renders without a token, and the API
           # keeps working without api.telemetry.enabled.
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.receiver.enabled=true \
             --set serviceMonitors.enabled=true \
             --set serviceMonitors.externallyManagedPolicy=true > /tmp/rendered-reuse-values-receiver.yaml
@@ -1725,7 +1734,7 @@ jobs:
         # The release workflows check the root key against the signing secret;
         # this checks the chart's copy against the root key.
         run: |
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set defaultModuleSource.oci.verify.enabled=true \
             --show-only templates/module-cosign-key.yaml > /tmp/keysecret.yaml
           # The rendered Secret carries the key under stringData/data; pull the
@@ -1758,7 +1767,7 @@ jobs:
               raise SystemExit("could not find the Keycloak 'Or in values.yaml' example in docs/oidc.md")
           print(m.group(1))
           PY
-          helm template gameplane charts/gameplane --set-string image.tag=dev \
+          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             -f /tmp/oidc-example-values.yaml \
             --show-only templates/api.yaml > /tmp/rendered-oidc.yaml
           grep -q 'GAMEPLANE_OIDC_CLIENT_SECRET' /tmp/rendered-oidc.yaml
@@ -1872,11 +1881,21 @@ jobs:
   # The name must not start with "go (" or the report's `go` matcher would
   # absorb it.
   api-postgres:
-    name: api (postgres)
+    name: api (postgres) / ${{ matrix.group }}
     needs: [changes]
     if: (contains(fromJSON(needs.changes.outputs.modules), 'api')) || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'api-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Handler fixtures migrate a fresh schema per store. Split that work
+    # across independent services while keeping each test with its subtests.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: TestA through TestP
+            filter: run
+          - group: remaining tests
+            filter: skip
+    timeout-minutes: 40
     permissions:
       contents: read
     services:
@@ -1897,6 +1916,9 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Some API tests read the official game templates.
+      - name: init modules submodule
+        run: git submodule update --init modules
       - uses: ./.github/actions/go-cache
         with:
           key-suffix: api-postgres
@@ -1923,10 +1945,15 @@ jobs:
         with:
           path: ~/.local/share/kubebuilder-envtest
           key: envtest-1.36.2-${{ runner.os }}-${{ runner.arch }}
-      - name: test the whole API against PostgreSQL
+      - name: test API against PostgreSQL (${{ matrix.group }})
         working-directory: api
         env:
+          # The same pattern with -run and -skip covers new test names,
+          # examples and fuzz seeds exactly once across both jobs.
+          TEST_PATTERN: '^Test[A-P]'
+          TEST_FILTER: ${{ matrix.filter }}
           GAMEPLANE_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/gameplane_test?sslmode=disable
+          GAMEPLANE_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
           # Its index is on GitHub, which sometimes answers 503.
@@ -1937,7 +1964,7 @@ jobs:
             sleep $((attempt * 10))
           done
           export KUBEBUILDER_ASSETS
-          go test -tags postgres,envtest -count=1 -timeout 15m ./...
+          go test -tags postgres,envtest -count=1 -timeout 30m "-${TEST_FILTER}=${TEST_PATTERN}" ./...
 
   # ---------------------------------------------------------------------
   # kind e2e — one job per suite, each with its own throwaway cluster on
@@ -2197,7 +2224,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            "${prefix[@]}" go test -tags=e2e -timeout ${{ matrix.test_timeout }} -v \
+            "${prefix[@]}" go test -tags=e2e -count=1 -timeout ${{ matrix.test_timeout }} -v \
               -parallel ${{ matrix.parallel }} -run "$RUN_REGEX" ./...
       - name: upload measured panel recovery report
         if: always() && matrix.bucket == 'recovery'
@@ -2216,7 +2243,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 5m -v -run "$TAIL_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 5m -v -run "$TAIL_REGEX" ./...
       - name: dump cluster state on failure (e2e-go)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2351,7 +2378,7 @@ jobs:
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_CLUSTER_B="$CLUSTER_B" \
             GAMEPLANE_E2E_REQUIRE_GATEWAY=1 \
-            go test -tags=e2e -timeout 45m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 45m -v -run "$RUN_REGEX" ./...
       - name: dump cluster state on failure (multicluster A)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2383,7 +2410,7 @@ jobs:
       CTX_B: kind-gameplane-e2e-b
     steps: *e2e-multicluster-steps
 
-  # helm upgrade from the last published release to this tree
+  # Helm upgrades from published releases to this tree
   # (test/e2e/upgrade_e2e_test.go). Split out from e2e-go for the same reason
   # as multicluster: its cluster is set up differently. Every other job
   # installs the working-tree chart; this one installs the PUBLISHED chart and
@@ -2408,8 +2435,8 @@ jobs:
       CTX: kind-gameplane-upgrade
       # The release to upgrade FROM. This job stays on v0.3.0, the last
       # release that keeps API credentials in the release namespace, so the
-      # credentials-namespace migration checks keep running; the arm64 job
-      # upgrades from the previous published version.
+      # credentials-namespace migration checks keep running. The arm64 jobs
+      # exercise both the access cutover baseline and the previous release.
       GAMEPLANE_UPGRADE_FROM: 0.3.0
     steps: &e2e-upgrade-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2446,7 +2473,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout "$UPGRADE_TEST_TIMEOUT" -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout "$UPGRADE_TEST_TIMEOUT" -v -run "$RUN_REGEX" ./...
       - name: dump cluster state on failure (e2e-upgrade)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2457,7 +2484,7 @@ jobs:
 
 
   e2e-upgrade-arm64:
-    name: e2e upgrade / ${{ matrix.arch }} (kind)
+    name: e2e upgrade / ${{ matrix.arch }} (kind) / v${{ matrix.upgrade_from }}
     needs: [changes, build-images-arm64]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-upgrade == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-upgrade-arm64')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -2468,12 +2495,13 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64]
+        # Keep 0.6.2 for the access cutover. Advance the second entry with
+        # deploy/kind/upgrade.sh when the previous published release changes.
+        upgrade_from: ["0.6.2", "0.6.4"]
     env:
       CLUSTER: gameplane-upgrade
       CTX: kind-gameplane-upgrade
-      # The release to upgrade FROM. Bump at release time to the previous
-      # published version. deploy/kind/upgrade.sh carries the same default.
-      GAMEPLANE_UPGRADE_FROM: 0.6.4
+      GAMEPLANE_UPGRADE_FROM: ${{ matrix.upgrade_from }}
     steps: *e2e-upgrade-steps
 
   e2e-web-live:
@@ -2517,7 +2545,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 5m -v -run '^TestAPI_BootstrapAndLogin$' ./...
+            go test -tags=e2e -count=1 -timeout 5m -v -run '^TestAPI_BootstrapAndLogin$' ./...
       - name: restic repo ready
         # backup-restic-secret.yaml + restic-server.yaml + warm-up Job persist in the
         # cluster (no cleanup), so backup-restore.spec.ts can back up to the shared repo.
@@ -2525,7 +2553,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 10m -v -run '^TestE2E_ResticRepoReady$' ./...
+            go test -tags=e2e -count=1 -timeout 10m -v -run '^TestE2E_ResticRepoReady$' ./...
       - name: playwright browser cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -2648,7 +2676,7 @@ jobs:
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_GAME_BOT=1 \
-            go test -tags=e2e -timeout 40m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 40m -v -run "$RUN_REGEX" ./...
       - name: upload cold-join and node-pressure measurements
         if: always() && matrix.test == 'TestColdWakeFleet_ConcurrentJoins'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2716,7 +2744,7 @@ jobs:
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_GAME_BOT=1 \
-            go test -tags=e2e -timeout 40m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 40m -v -run "$RUN_REGEX" ./...
       - name: upload capture overhead metrics
         if: always()
         continue-on-error: true
@@ -2744,7 +2772,7 @@ jobs:
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 120 # Sequential singleton/PITR, published upgrade and isolated multi-worker failover drills.
+    timeout-minutes: 150 # 115m of Go timeouts plus setup for four independent clusters.
     permissions:
       contents: read
     env:
@@ -2778,7 +2806,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 15m -v -parallel 4 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 15m -v -parallel 4 -run "$RUN_REGEX" ./...
       - name: restart the API between suites
         run: |
           kubectl --context "$CTX" --namespace gameplane-system rollout restart deployment/gameplane-api
@@ -2790,7 +2818,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 10m -v -parallel 3 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 10m -v -parallel 3 -run "$RUN_REGEX" ./...
       - name: restart the API again between suites
         run: |
           kubectl --context "$CTX" --namespace gameplane-system rollout restart deployment/gameplane-api
@@ -2802,7 +2830,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 10m -v -parallel 4 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 10m -v -parallel 4 -run "$RUN_REGEX" ./...
       - name: run go e2e (PostgreSQL singleton upgrade and outage recovery)
         run: |
           bash deploy/kind/wait-postgres-login-budget.sh "$CTX"
@@ -2810,7 +2838,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
       - name: verify Secret-backed PostgreSQL configuration after upgrade
         run: bash deploy/kind/check-postgres-secret.sh "$CTX"
       - name: run go e2e (postgres-pitr)
@@ -2819,7 +2847,7 @@ jobs:
           RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-pitr)"
           cd test/e2e
           GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
       - name: dump cluster state on failure (e2e-postgres)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2827,41 +2855,58 @@ jobs:
           context: ${{ env.CTX }}
           namespaces: "gameplane-system,gameplane-games"
           include-previous-logs: "true"
-      - name: replace the PITR cluster with the previous release on PostgreSQL
+      - name: remove the PITR cluster before the published upgrades
+        run: ./deploy/kind/e2e.sh down "$CLUSTER"
+      - name: run go e2e (postgres-upgrade from v0.6.2)
+        id: pg_baseline
         env:
-          # The previous published version, as in the arm64 e2e upgrade job.
-          GAMEPLANE_UPGRADE_FROM: 0.6.4
-          GAMEPLANE_UPGRADE_DB: postgres
-        run: |
-          ./deploy/kind/e2e.sh down "$CLUSTER"
-          ./deploy/kind/upgrade.sh up gameplane-postgres-upgrade e2e
-      - name: run go e2e (postgres-upgrade)
-        env:
-          GAMEPLANE_UPGRADE_FROM: 0.6.4
-        run: |
+          GAMEPLANE_UPGRADE_FROM: 0.6.2
+        # The test requires this exact cluster name. Both versions reuse
+        # the Go package and command, so force a real run on each new cluster.
+        run: &published-postgres-upgrade |
+          GAMEPLANE_UPGRADE_DB=postgres ./deploy/kind/upgrade.sh up gameplane-postgres-upgrade e2e
           RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-upgrade)"
           cd test/e2e
           GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=gameplane-postgres-upgrade \
-            go test -tags=e2e -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
-      - name: dump the upgrade cluster on failure
-        if: failure()
+            go test -tags=e2e -count=1 -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
+      - name: dump the v0.6.2 PostgreSQL upgrade cluster on failure
+        if: failure() && steps.pg_baseline.outcome == 'failure'
         uses: ./.github/actions/dump-cluster-state
-        with:
+        with: &published-postgres-diagnostics
           context: kind-gameplane-postgres-upgrade
           namespaces: "gameplane-system,gameplane-games"
           include-previous-logs: "true"
+      # A failed baseline must still fail the job. Collect its diagnostics
+      # before giving the previous release a separate cluster and database.
+      - name: remove the v0.6.2 PostgreSQL upgrade cluster
+        id: pg_reset
+        if: "!cancelled() && (steps.pg_baseline.outcome == 'success' || steps.pg_baseline.outcome == 'failure')"
+        run: ./deploy/kind/upgrade.sh down gameplane-postgres-upgrade
+      - name: run go e2e (postgres-upgrade)
+        id: pg_previous
+        if: "!cancelled() && steps.pg_reset.outcome == 'success'"
+        env:
+          # Advance with the second entry of the arm64 upgrade matrix.
+          GAMEPLANE_UPGRADE_FROM: 0.6.4
+        run: *published-postgres-upgrade
+      - name: dump the previous release PostgreSQL upgrade cluster on failure
+        if: failure() && steps.pg_previous.outcome == 'failure'
+        uses: ./.github/actions/dump-cluster-state
+        with: *published-postgres-diagnostics
       - name: replace the upgrade cluster with an isolated HA cluster
+        id: pg_ha_setup
         run: |
           ./deploy/kind/upgrade.sh down gameplane-postgres-upgrade
           ./deploy/kind/e2e.sh up gameplane-postgres-ha e2e postgres-ha
       - name: run go e2e (postgres-ha)
+        id: pg_ha
         run: |
           RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-ha)"
           cd test/e2e
           GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=gameplane-postgres-ha \
-            go test -tags=e2e -timeout 20m -v -parallel 1 -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 20m -v -parallel 1 -run "$RUN_REGEX" ./...
       - name: dump the HA cluster on failure
-        if: failure()
+        if: failure() && (steps.pg_ha_setup.outcome == 'failure' || steps.pg_ha.outcome == 'failure')
         uses: ./.github/actions/dump-cluster-state
         with:
           context: kind-gameplane-postgres-ha
@@ -3230,7 +3275,7 @@ jobs:
               'standalone-compose': (n) => n === 'standalone Compose smoke',
               'workflow-lint': (n) => n === 'workflow lint',
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
-              'api-postgres': (n) => n === 'api (postgres)',
+              'api-postgres': (n) => n.startsWith('api (postgres) / '),
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
               'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|bundled-db|bundled-db-single) \//.test(n) && n.includes('/ amd64 '),
               'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|bundled-db-single) \//.test(n) && n.includes('/ arm64 '),
@@ -3401,8 +3446,8 @@ jobs:
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');
                 const pitr = j.steps.find((s) => s.name === 'run go e2e (postgres-pitr)');
                 if (pitr && pitr.conclusion === 'success') bucketSet.add('postgres-pitr');
-                const pgUpgrade = j.steps.find((s) => s.name === 'run go e2e (postgres-upgrade)');
-                if (pgUpgrade && pgUpgrade.conclusion === 'success') bucketSet.add('postgres-upgrade');
+                const pgUpgrades = ['run go e2e (postgres-upgrade from v0.6.2)', 'run go e2e (postgres-upgrade)'];
+                if (pgUpgrades.every((name) => j.steps.some((s) => s.name === name && s.conclusion === 'success'))) bucketSet.add('postgres-upgrade');
                 const ha = j.steps.find((s) => s.name === 'run go e2e (postgres-ha)');
                 if (ha && ha.conclusion === 'success') bucketSet.add('postgres-ha');
               }

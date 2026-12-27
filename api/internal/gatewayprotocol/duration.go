@@ -6,6 +6,7 @@ import "net/http"
 // may arrive only after lengthy work. Caller cancellation and gateway lifetime
 // limits still apply; ordinary operations keep their short timeouts.
 func LongRunningOperation(method, path string) bool {
+	path = scopedOperation(path)
 	if path == "/files/archive" {
 		return method == http.MethodGet || method == http.MethodPost
 	}
@@ -14,6 +15,9 @@ func LongRunningOperation(method, path string) bool {
 	}
 	if method == http.MethodPut {
 		return path == "/files/stream" || path == "/files/editwrite"
+	}
+	if path == ScopedMods+"/install" || path == ScopedMods+"/upload" {
+		return method == http.MethodPost
 	}
 	if method == http.MethodDelete {
 		return path == "/files/editabort"

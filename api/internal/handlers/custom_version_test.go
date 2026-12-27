@@ -9,7 +9,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
@@ -60,7 +59,9 @@ func messageID(err error) string {
 }
 
 func TestValidateCustomVersion(t *testing.T) {
-	k := fakeKubeClient(customTemplate("minecraft"), newTemplateObj("plain", nil, nil))
+	unsafe := customTemplate("unsafe")
+	_ = unstructured.SetNestedField(unsafe.Object, "CF_API_KEY", "spec", "customVersion", "versionEnv")
+	k := fakeKubeClient(customTemplate("minecraft"), newTemplateObj("plain", nil, nil), unsafe)
 	cases := []struct {
 		name    string
 		desired *unstructured.Unstructured
@@ -80,8 +81,16 @@ func TestValidateCustomVersion(t *testing.T) {
 		{name: "template missing", desired: customServer("a", "gone", "1.7.10", "forge"), want: "server.custom_version.not_supported"},
 		{name: "unchanged selection is not checked again", desired: customServer("a", "plain", "1.7.10", "forge"),
 			live: customServer("a", "plain", "1.7.10", "forge")},
-		{name: "changed selection is checked against the live template", desired: customServer("a", "plain", "1.12.2", "forge"),
+		{name: "changed selection with same template", desired: customServer("a", "minecraft", "1.12.2", "forge"),
 			live: customServer("a", "minecraft", "1.7.10", "forge")},
+		{name: "changed template needs its own rule", desired: customServer("a", "plain", "1.7.10", "forge"),
+			live: customServer("a", "minecraft", "1.7.10", "forge"), want: "server.custom_version.not_supported"},
+		{name: "provider credential as destination", desired: customServer("a", "unsafe", "1.7.10", "forge"), want: "server.custom_version.not_supported"},
+		{name: "malformed custom object", desired: func() *unstructured.Unstructured {
+			gs := customServer("a", "minecraft", "1.7.10", "forge")
+			_ = unstructured.SetNestedField(gs.Object, "other", "spec", "customVersion", "image")
+			return gs
+		}(), want: "server.custom_version.invalid"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -190,9 +199,9 @@ func serverSpec(t *testing.T, k *kube.Client) map[string]any {
 func TestInstallModpack_CustomVersionWritesSelectionAndPack(t *testing.T) {
 	k, fp := customInstallFixture(serverWithVersion("gameplane-games", "alpha", "minecraft", "1.21.1-neoforge"),
 		[]registry.Version{{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.7.10"}}})
-	mount := mountRegistryRouter(k, fakeSet{p: fp})
+	mount := mountRegistryRouter(t, k, fakeSet{p: fp})
 
-	rr := modpackReqAs(t, switchAdminUser(), mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
+	rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 		"provider": "modrinth", "project": "pack", "version": "pack-forge",
 		"customVersion": map[string]any{"version": "1.7.10", "loader": "forge"},
 	})
@@ -218,9 +227,9 @@ func TestInstallModpack_CustomVersionWritesSelectionAndPack(t *testing.T) {
 func TestInstallModpack_CatalogSwitchRemovesCustomVersion(t *testing.T) {
 	k, fp := customInstallFixture(customServer("alpha", "minecraft", "1.7.10", "forge"),
 		[]registry.Version{{ID: "pack-nf", Loaders: []string{"neoforge"}, GameVersions: []string{"1.21.1"}}})
-	mount := mountRegistryRouter(k, fakeSet{p: fp})
+	mount := mountRegistryRouter(t, k, fakeSet{p: fp})
 
-	rr := modpackReqAs(t, switchAdminUser(), mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
+	rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 		"provider": "modrinth", "project": "pack", "version": "pack-nf",
 		"serverVersion": "1.21.1-neoforge",
 	})
@@ -238,35 +247,35 @@ func TestInstallModpack_CatalogSwitchRemovesCustomVersion(t *testing.T) {
 
 func TestInstallModpack_CustomVersionRejects(t *testing.T) {
 	forgePack := []registry.Version{{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.7.10"}}}
-	collaborator := &auth.User{ID: 2, Username: "collab", Perms: map[string]map[string]map[string]struct{}{
-		"*": {"gameplane-games": {"mods:manage": {}}},
-	}}
 	cases := []struct {
 		name     string
-		user     *auth.User
+		block    bool
 		versions []registry.Version
 		body     map[string]any
 		status   int
 		msgID    string
 	}{
-		{name: "both set", user: switchAdminUser(), versions: forgePack, body: map[string]any{
+		{name: "both set", versions: forgePack, body: map[string]any{
 			"provider": "modrinth", "project": "pack", "version": "pack-forge", "serverVersion": "1.21.1-neoforge",
 			"customVersion": map[string]any{"version": "1.7.10", "loader": "forge"}}, status: http.StatusBadRequest, msgID: "server.modpack.server_version_both_set"},
-		{name: "needs servers:write", user: collaborator, versions: forgePack, body: map[string]any{
+		{name: "blocked version edit", block: true, versions: forgePack, body: map[string]any{
 			"provider": "modrinth", "project": "pack", "version": "pack-forge",
 			"customVersion": map[string]any{"version": "1.7.10", "loader": "forge"}}, status: http.StatusForbidden, msgID: "server.modpack.server_version_forbidden"},
-		{name: "rule refuses the version", user: switchAdminUser(), versions: forgePack, body: map[string]any{
+		{name: "rule refuses the version", versions: forgePack, body: map[string]any{
 			"provider": "modrinth", "project": "pack", "version": "pack-forge",
 			"customVersion": map[string]any{"version": "24w14a", "loader": "forge"}}, status: http.StatusBadRequest, msgID: "server.modpack.server_version_mismatch"},
-		{name: "pack has no such version for that loader", user: switchAdminUser(), versions: nil, body: map[string]any{
+		{name: "pack has no such version for that loader", versions: nil, body: map[string]any{
 			"provider": "modrinth", "project": "pack", "version": "pack-forge",
 			"customVersion": map[string]any{"version": "1.7.10", "loader": "forge"}}, status: http.StatusBadRequest, msgID: "server.modpack.server_version_mismatch"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			k, fp := customInstallFixture(serverWithVersion("gameplane-games", "alpha", "minecraft", "1.21.1-neoforge"), tc.versions)
-			mount := mountRegistryRouter(k, fakeSet{p: fp})
-			rr := modpackReqAs(t, tc.user, mount, http.MethodPost, "/servers/alpha/modpack", tc.body)
+			mount := packSwitchRouter(t, k, fp, tc.block)
+			rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", tc.body)
+			if tc.block && fp.calls != 0 {
+				t.Fatalf("blocked selection reached provider %d times", fp.calls)
+			}
 			if rr.Code != tc.status || !strings.Contains(rr.Body.String(), tc.msgID) {
 				t.Fatalf("got %d %s, want %d %s", rr.Code, rr.Body, tc.status, tc.msgID)
 			}

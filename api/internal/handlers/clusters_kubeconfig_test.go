@@ -19,8 +19,8 @@ import (
 
 func registeredRotationFixture(t *testing.T) (*kube.Client, *kube.Registry, http.Handler, *unstructured.Unstructured) {
 	t.Helper()
-	_, home, reg, _ := standaloneHandlerStore(t)
-	router := standaloneClustersRouter(home, reg)
+	store, home, reg, _ := standaloneHandlerStore(t)
+	router := standaloneClustersRouter(t, store, home, reg)
 	if rr := doClusters(t, router, http.MethodPost, "/clusters/", clusterCreateReq{Name: "remote", DisplayName: "Remote games", Kubeconfig: standaloneTestKubeconfig}); rr.Code != http.StatusCreated {
 		t.Fatalf("register: %d %s", rr.Code, rr.Body)
 	}
@@ -33,7 +33,7 @@ func registeredRotationFixture(t *testing.T) (*kube.Client, *kube.Registry, http
 
 func TestKubeconfigRotationPreservesRegistrationAndImmediatelyReplacesClient(t *testing.T) {
 	store, home, reg, keyPath := standaloneHandlerStore(t)
-	router := standaloneClustersRouter(home, reg)
+	router := standaloneClustersRouter(t, store, home, reg)
 	if rr := doClusters(t, router, http.MethodPost, "/clusters/", clusterCreateReq{Name: "remote", DisplayName: "Remote games", Kubeconfig: standaloneTestKubeconfig}); rr.Code != http.StatusCreated {
 		t.Fatalf("register: %d %s", rr.Code, rr.Body)
 	}
@@ -102,13 +102,17 @@ func TestKubeconfigRotationRequiresCentralClusterManagement(t *testing.T) {
 		request := httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("remote", "*", permission)), http.MethodPut, "/clusters/remote/kubeconfig", bytes.NewReader(body))
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, request)
-		if rr.Code != http.StatusForbidden {
+		if rr.Code != http.StatusNotFound {
 			t.Fatalf("%s granted credential rotation: %d %s", permission, rr.Code, rr.Body)
 		}
 	}
 	for _, tc := range []struct{ name, config string }{{"local", standaloneTestKubeconfig}, {"remote", "invalid-private-kubeconfig"}, {"remote", ""}} {
 		rr := doClusters(t, router, http.MethodPut, "/clusters/"+tc.name+"/kubeconfig", map[string]string{"kubeconfig": tc.config})
-		if rr.Code != http.StatusBadRequest || strings.Contains(rr.Body.String(), "invalid-private-kubeconfig") {
+		want := http.StatusBadRequest
+		if tc.name == "local" {
+			want = http.StatusNotFound // standalone has no local workload
+		}
+		if rr.Code != want || strings.Contains(rr.Body.String(), "invalid-private-kubeconfig") {
 			t.Fatalf("invalid rotation leaked/accepted input: %d %s", rr.Code, rr.Body)
 		}
 	}

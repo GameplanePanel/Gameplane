@@ -1,4 +1,4 @@
-import { useResourceAccess } from "@/lib/resourceTarget";
+import { useResourceAccess, useResourceTarget } from "@/lib/resourceTarget";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Button, Card, CardContent } from "@heroui/react";
@@ -16,11 +16,13 @@ interface Props {
 export function DangerSection({ name, ns }: Props) {
   const intl = useOptionalIntl();
   const access = useResourceAccess();
-  const canManage = access?.canDelete === true;
+  const target = useResourceTarget({name,namespace:ns});
+  const canManage = !!target.uid && !!target.namespace && access?.canDelete === true;
   const navigate = useNavigate();
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [wipeOpen, setWipeOpen] = useState(false);
-  const [transferOpen, setTransferOpen] = useState(false);
+  const identity = JSON.stringify([target.cluster,target.namespace,name,target.uid]);
+  const [review,setReview] = useState<{kind:"wipe"|"transfer"|"delete";identity:string}>();
+  if (review && (!canManage || review.identity !== identity)) setReview(undefined);
+  const close=(open:boolean)=>{ if(!open) setReview(undefined); };
 
   return (
     <div className="space-y-3">
@@ -28,14 +30,14 @@ export function DangerSection({ name, ns }: Props) {
         title={intl.formatMessage({ id: "web.routes.tabs.settings.danger.wipe_world_data", defaultMessage: "Wipe world data", description: "Danger: title of the danger row that deletes all world data and restarts on a fresh world" })}
         body={intl.formatMessage({ id: "web.routes.tabs.settings.danger.wipe_world_body", defaultMessage: "Deletes everything on the data volume and restarts the server on a fresh world. Take a backup first.", description: "Danger: explanation under the Wipe world data row" })}
         action={
-          <Button variant="ghost" size="sm" isDisabled={!canManage} onPress={() => setWipeOpen(true)}>{intl.formatMessage({ id: "web.routes.tabs.settings.danger.wipe_world", defaultMessage: "Wipe world…", description: "Button that opens the wipe world data confirmation" })}</Button>
+          <Button variant="ghost" size="sm" isDisabled={!canManage} onPress={() => setReview({kind:"wipe",identity})}>{intl.formatMessage({ id: "web.routes.tabs.settings.danger.wipe_world", defaultMessage: "Wipe world…", description: "Button that opens the wipe world data confirmation" })}</Button>
         }
       />
       <Row
-        title={intl.formatMessage({ id: "web.routes.tabs.settings.danger.transfer_ownership", defaultMessage: "Transfer ownership", description: "Danger: title of the danger row that hands the server to another user; the text after it explains the user keeps access only as a collaborator" })}
-        body={intl.formatMessage({ id: "web.routes.tabs.settings.danger.transfer_ownership_body", defaultMessage: "Hand this server to another user. You keep access only if you stay a collaborator.", description: "Danger: explanation under the Transfer ownership row" })}
+        title={intl.formatMessage({ id: "web.routes.tabs.settings.danger.transfer_ownership", defaultMessage: "Transfer ownership", description: "Danger: title of the danger row that hands the server to another user" })}
+        body={intl.formatMessage({ id: "web.routes.tabs.settings.danger.transfer_ownership_body", defaultMessage: "After transfer, your other permissions determine your access.", description: "Danger: explanation under the Transfer ownership row" })}
         action={
-          <Button variant="ghost" size="sm" isDisabled={!canManage} onPress={() => setTransferOpen(true)}>{intl.formatMessage({ id: "web.routes.tabs.settings.danger.transfer", defaultMessage: "Transfer…", description: "Button that opens the transfer ownership dialog" })}</Button>
+          <Button variant="ghost" size="sm" isDisabled={!canManage} onPress={() => setReview({kind:"transfer",identity})}>{intl.formatMessage({ id: "web.routes.tabs.settings.danger.transfer", defaultMessage: "Transfer…", description: "Button that opens the transfer ownership dialog" })}</Button>
         }
       />
       <Row
@@ -43,23 +45,19 @@ export function DangerSection({ name, ns }: Props) {
         body={intl.formatMessage({ id: "web.routes.tabs.settings.danger.delete_server_body", defaultMessage: "Removes the GameServer and its persistent volume. This cannot be undone.", description: "Danger: explanation under the Delete server row" })}
         dangerZone="delete"
         action={
-          <Button variant="danger" size="sm" isDisabled={!access?.canDelete} onPress={() => setConfirmOpen(true)}>{intl.formatMessage({ id: "web.routes.tabs.settings.danger.delete", defaultMessage: "Delete", description: "Button that opens the delete server confirmation" })}</Button>
+          <Button variant="danger" size="sm" isDisabled={!canManage} onPress={() => setReview({kind:"delete",identity})}>{intl.formatMessage({ id: "web.routes.tabs.settings.danger.delete", defaultMessage: "Delete", description: "Button that opens the delete server confirmation" })}</Button>
         }
       />
-      <WipeServerDialog name={name} ns={ns} open={wipeOpen} onOpenChange={setWipeOpen} />
-      <TransferServerDialog
+      {review?.kind === "wipe" && <WipeServerDialog name={name} ns={ns} target={target} open onOpenChange={close} />}
+      {review?.kind === "transfer" && <TransferServerDialog name={name} ns={ns} target={target} open onOpenChange={close} />}
+      {review?.kind === "delete" && <DeleteServerDialog
         name={name}
         ns={ns}
-        open={transferOpen}
-        onOpenChange={setTransferOpen}
-      />
-      <DeleteServerDialog
-        name={name}
-        ns={ns}
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
+        target={target}
+        open
+        onOpenChange={close}
         onDeleted={() => ignoreRejection(navigate({ to: "/servers" }))}
-      />
+      />}
     </div>
   );
 }

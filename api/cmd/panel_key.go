@@ -48,7 +48,7 @@ func rotatePanelKeyWithOutput(ctx context.Context, args []string, output io.Writ
 		return fmt.Errorf("open management database for key rotation: %w", err)
 	}
 	defer func() { _ = store.Close() }()
-	if err := store.Migrate(ctx); err != nil {
+	if err := store.PrepareServing(ctx); err != nil {
 		return fmt.Errorf("migrate management database for key rotation: %w", err)
 	}
 	return controlplane.RotateKeyWithOptions(ctx, store, *oldFile, controlplane.KeyOptions{File: *newFile, Provisioned: *provisioned})

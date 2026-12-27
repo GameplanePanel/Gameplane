@@ -172,7 +172,7 @@ func TestBackupScheduleCollectorReadsBackups(t *testing.T) {
 	backup := func(name, scheduleUID, serverUID, snapshot string, done int64) *gameplanev1alpha1.Backup {
 		return &gameplanev1alpha1.Backup{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "games"},
-			Spec: gameplanev1alpha1.BackupSpec{Origin: &gameplanev1alpha1.BackupOrigin{
+			Spec: gameplanev1alpha1.BackupSpec{ServerRef: gameplanev1alpha1.LocalObjectRef{Name: "srv"}, Origin: &gameplanev1alpha1.BackupOrigin{
 				ScheduleName: "daily", ScheduleUID: scheduleUID, ServerUID: serverUID,
 			}},
 			Status: gameplanev1alpha1.BackupStatus{
@@ -206,7 +206,7 @@ func TestBackupScheduleCollectorJudgesNewestRun(t *testing.T) {
 	backup := func(name string, created int64, phase gameplanev1alpha1.BackupPhase, done *metav1.Time) *gameplanev1alpha1.Backup {
 		return &gameplanev1alpha1.Backup{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "games", CreationTimestamp: *at(created)},
-			Spec: gameplanev1alpha1.BackupSpec{Origin: &gameplanev1alpha1.BackupOrigin{
+			Spec: gameplanev1alpha1.BackupSpec{ServerRef: gameplanev1alpha1.LocalObjectRef{Name: "srv"}, Origin: &gameplanev1alpha1.BackupOrigin{
 				ScheduleName: "daily", ScheduleUID: "schedule", ServerUID: "server",
 			}},
 			Status: gameplanev1alpha1.BackupStatus{Phase: phase, CompletionTime: done, SnapshotID: "snap"},

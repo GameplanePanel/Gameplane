@@ -80,6 +80,8 @@ type RestoreUploadStatus struct {
 type RestoreStatus struct {
 	// Phase is the lifecycle phase of the Restore.
 	Phase string `json:"phase,omitempty"`
+	// Message classifies startup failures while awaiting the receiver.
+	Message string `json:"message,omitempty"`
 	// Upload is set for upload restores.
 	Upload *RestoreUploadStatus `json:"upload,omitempty"`
 }
@@ -91,6 +93,9 @@ type Restore struct {
 
 	Spec   RestoreSpec   `json:"spec,omitempty"`
 	Status RestoreStatus `json:"status,omitempty"`
+
+	// ServerUID is derived from the raw admission and controller evidence.
+	ServerUID string `json:"-"`
 }
 
 // GetRestore fetches a Restore by namespace and name. Returns nil, nil when it
@@ -107,6 +112,7 @@ func GetRestore(ctx context.Context, dyn dynamic.Interface, ns, name string) (*R
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, r); err != nil {
 		return nil, fmt.Errorf("get restore %s: convert from unstructured: %w", name, err)
 	}
+	r.ServerUID = ChildServerUID("restores", u)
 	return r, nil
 }
 
@@ -114,7 +120,7 @@ func GetRestore(ctx context.Context, dyn dynamic.Interface, ns, name string) (*R
 // assigns the name from generateName. template is the GameTemplate the user
 // named for a plain archive; pass "" for a Gameplane archive. It returns the
 // name and UID the apiserver persisted.
-func CreateUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, server, fileName, format string, declaredBytes int64, template string) (string, string, error) {
+func CreateUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, server, fileName, format string, declaredBytes int64, template string, targetUID ...string) (string, string, error) {
 	if len(fileName) == 0 || len(fileName) > restoreUploadFileNameMax {
 		return "", "", errors.New("create upload restore: invalid file name")
 	}
@@ -149,6 +155,9 @@ func CreateUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, server,
 			},
 		},
 	}
+	if len(targetUID) > 0 && targetUID[0] != "" {
+		obj.Annotations = map[string]string{RecoveryServerUID: targetUID[0]}
+	}
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
 	if err != nil {
 		return "", "", fmt.Errorf("create upload restore for %s: convert to unstructured: %w", server, err)
@@ -166,19 +175,19 @@ func CreateUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, server,
 // generation and is an upload restore; otherwise it returns a Conflict status
 // error. The patch carries the resourceVersion it read, so a concurrent write
 // makes the apiserver refuse it rather than confirm a changed upload.
-func ConfirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name string, generation int64) error {
-	return confirmUploadRestore(ctx, dyn, ns, name, generation, nil)
+func ConfirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name string, generation int64, expectedUID ...string) error {
+	return confirmUploadRestore(ctx, dyn, ns, name, generation, nil, expectedUID...)
 }
 
 // ConfirmUploadRestoreTopFolder confirms as ConfirmUploadRestore does and, in
 // the same patch, records the user's choice for an archive whose files all sit
 // in one top folder: drop copies the folder's contents to the top of the data
 // volume, otherwise the folder is kept.
-func ConfirmUploadRestoreTopFolder(ctx context.Context, dyn dynamic.Interface, ns, name string, generation int64, drop bool) error {
-	return confirmUploadRestore(ctx, dyn, ns, name, generation, &drop)
+func ConfirmUploadRestoreTopFolder(ctx context.Context, dyn dynamic.Interface, ns, name string, generation int64, drop bool, expectedUID ...string) error {
+	return confirmUploadRestore(ctx, dyn, ns, name, generation, &drop, expectedUID...)
 }
 
-func confirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name string, generation int64, dropTopFolder *bool) error {
+func confirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name string, generation int64, dropTopFolder *bool, expectedUID ...string) error {
 	u, err := dyn.Resource(GVRRestore).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("confirm restore %s: get: %w", name, err)
@@ -187,9 +196,30 @@ func confirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name s
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, r); err != nil {
 		return fmt.Errorf("confirm restore %s: convert from unstructured: %w", name, err)
 	}
-	if r.Status.Phase != RestorePhaseAwaitingConfirmation || r.Generation != generation || r.Spec.Upload == nil {
+	if len(expectedUID) > 0 && expectedUID[0] != string(r.UID) || !r.AwaitingConfirmation(generation) {
 		return apierrors.NewConflict(GVRRestore.GroupResource(), name, fmt.Errorf("restore is not awaiting confirmation at generation %d", generation))
 	}
+	return patchUploadConfirmation(ctx, dyn, r, dropTopFolder)
+}
+
+// AwaitingConfirmation is shared by previews and the confirmation endpoint.
+func (r *Restore) AwaitingConfirmation(generation int64) bool {
+	return r != nil && generation > 0 && r.Generation == generation && r.DeletionTimestamp == nil &&
+		r.Spec.Upload != nil && !r.Spec.Upload.Confirmed && r.Spec.BackupRef == nil && r.Status.Phase == RestorePhaseAwaitingConfirmation
+}
+
+// ConfirmReviewedUpload writes only the resource version checked by the
+// caller. A fresh GET here could silently adopt a different target pin or a
+// changed top-folder choice without changing the Restore's generation.
+func ConfirmReviewedUpload(ctx context.Context, dyn dynamic.Interface, r *Restore, generation int64, dropTopFolder *bool) error {
+	if !r.AwaitingConfirmation(generation) || r.UID == "" || r.ResourceVersion == "" {
+		return apierrors.NewConflict(GVRRestore.GroupResource(), "", errors.New("upload identity changed"))
+	}
+	return patchUploadConfirmation(ctx, dyn, r, dropTopFolder)
+}
+
+func patchUploadConfirmation(ctx context.Context, dyn dynamic.Interface, r *Restore, dropTopFolder *bool) error {
+	ns, name := r.Namespace, r.Name
 	upload := map[string]any{"confirmed": true}
 	if dropTopFolder != nil {
 		upload["dropTopFolder"] = *dropTopFolder
@@ -210,8 +240,16 @@ func confirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name s
 
 // DeleteRestore deletes a Restore by namespace and name. A missing Restore is
 // not an error.
-func DeleteRestore(ctx context.Context, dyn dynamic.Interface, ns, name string) error {
-	if err := dyn.Resource(GVRRestore).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+func DeleteRestore(ctx context.Context, dyn dynamic.Interface, ns, name string, expectedUID ...string) error {
+	options := metav1.DeleteOptions{}
+	if len(expectedUID) > 0 {
+		if expectedUID[0] == "" {
+			return fmt.Errorf("delete restore %s: empty UID", name)
+		}
+		uid := types.UID(expectedUID[0])
+		options.Preconditions = &metav1.Preconditions{UID: &uid}
+	}
+	if err := dyn.Resource(GVRRestore).Namespace(ns).Delete(ctx, name, options); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete restore %s: %w", name, err)
 		}

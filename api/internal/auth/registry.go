@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/signin"
 )
 
 // ProviderSecretLabel must be set to "true" on a Secret before the
@@ -22,6 +25,17 @@ import (
 // notification sinks use, under a separate label so a config:manage user
 // can't point an auth provider at a sink Secret or vice versa.
 const ProviderSecretLabel = "gameplane.local/auth-provider"
+
+// ProviderRecipientKey identifies the provider a staged client secret was
+// supplied for. Older Secrets can lack this key. An empty value is invalid.
+const ProviderRecipientKey = "authRecipientSHA256"
+
+// ProviderRecipientSHA256 binds a credential to its exact issuer and client.
+// A fixed array of strings always has a JSON representation.
+func ProviderRecipientSHA256(kind, issuer, clientID string) string {
+	identity, _ := json.Marshal([3]string{kind, issuer, clientID})
+	return fmt.Sprintf("%x", sha256.Sum256(identity))
+}
 
 // HelmProviderName is the reserved name of the synthetic provider built
 // from the --oidc-* Helm flags at startup. It is listed and routable like
@@ -38,30 +52,26 @@ const authProviderPrefix = "gameplane-auth-"
 // /auth/oidc/{name}/start can't distinguish the cases.
 var ErrUnknownProvider = errors.New("no such enabled OIDC provider")
 
-// Cache windows: a successful build is reused until the config row's
-// hash changes or the entry ages out (bounding staleness after an
-// out-of-band Secret rotation); a failed build is remembered briefly so
+var errSignInPolicyChanged = errors.New("sign-in policy changed")
+
+// Recheck under the management lock. Password verification and calls to a
+// remote provider happen outside it, so policy may change during either.
+type signInCheck func(context.Context, *sql.Tx) error
+
+// A successful build is reused until the provider, Secret or redirect
+// changes or the entry ages out. A failed build is remembered briefly so
 // a down IdP can't be used to hammer discovery on every login click.
 const (
 	rebuildTTL      = 10 * time.Minute
 	errorBackoffTTL = 30 * time.Second
 )
 
-// RoleMappings lists, per dashboard role, the IdP group values that grant
-// it. A user matching several gets the most privileged (admin > operator >
-// viewer).
-type RoleMappings struct {
-	Admin    []string `json:"admin,omitempty"`
-	Operator []string `json:"operator,omitempty"`
-	Viewer   []string `json:"viewer,omitempty"`
-}
+// RoleMappings shares the stored configuration format with the role management
+// and operator recovery paths.
+type RoleMappings = signin.RoleMappings
 
-// RoleRule maps one IdP group to one role (spec 034). Rules form an
-// ordered list: the first rule whose group the user is in decides.
-type RoleRule struct {
-	Group string `json:"group"`
-	Role  string `json:"role"`
-}
+// RoleRule maps one provider group to a panel role.
+type RoleRule = signin.RoleRule
 
 // rulesFromMappings converts the old per-role keys into rules: every admin
 // group, then every operator group, then every viewer group (research R-2),
@@ -84,17 +94,8 @@ func rulesFromMappings(m *RoleMappings) []RoleRule {
 	return rules
 }
 
-// HelmOverride is the dashboard's override of the Helm provider's role
-// policy: the "helmOverride" object of the auth config row. RoleRules, when
-// set (even empty), replaces the whole Helm rule list and DefaultRole, when
-// set, replaces the Helm fallback (OD-3). RoleMappings is the old per-role
-// form, merged per role as before spec 034. effectiveHelmOverridePolicy
-// applies it.
-type HelmOverride struct {
-	RoleMappings *RoleMappings `json:"roleMappings,omitempty"`
-	RoleRules    *[]RoleRule   `json:"roleRules,omitempty"`
-	DefaultRole  *string       `json:"defaultRole,omitempty"`
-}
+// HelmOverride is the dashboard's override of the Helm provider's role policy.
+type HelmOverride = signin.HelmOverride
 
 // derefRules returns the rule list; nil or empty both mean mapping off.
 func derefRules(r *[]RoleRule) []RoleRule {
@@ -106,31 +107,7 @@ func derefRules(r *[]RoleRule) []RoleRule {
 
 // Provider is one entry of the admin-managed auth config, as consumers
 // (login page, routes) see it.
-type Provider struct {
-	Name        string `json:"name"`
-	Kind        string `json:"kind"` // local|oidc|google|github
-	DisplayName string `json:"displayName,omitempty"`
-	Enabled     bool   `json:"enabled"`
-	Issuer      string `json:"issuer,omitempty"`
-	ClientID    string `json:"clientID,omitempty"`
-	ConfigRef   string `json:"configRef,omitempty"`
-	// Scopes are extra OAuth scopes requested beyond the base
-	// openid/profile/email (e.g. "groups").
-	Scopes []string `json:"scopes,omitempty"`
-	// GroupsClaim names the ID-token claim holding group memberships;
-	// empty means "groups".
-	GroupsClaim string `json:"groupsClaim,omitempty"`
-	// RoleMappings maps IdP groups to dashboard roles. nil disables
-	// mapping entirely: a new user needs DefaultRole to get in, and roles
-	// are never touched again.
-	RoleMappings *RoleMappings `json:"roleMappings,omitempty"`
-	// RoleRules is the ordered group→role list (spec 034). It replaces
-	// RoleMappings; a provider may not set both. nil = not set.
-	RoleRules *[]RoleRule `json:"roleRules,omitempty"`
-	// DefaultRole applies when no rule matches: any role name, "" = viewer, deny refuses the login.
-	// With mapping off, "" refuses new users too.
-	DefaultRole string `json:"defaultRole,omitempty"`
-}
+type Provider signin.Provider
 
 // Label returns the login-button text: the admin's display name, or a
 // per-kind fallback that never derives from the issuer (login-privacy —
@@ -162,18 +139,26 @@ func (p Provider) policy() *ProviderPolicy {
 	}
 }
 
-// NewK8sSecretReader reads Secrets from ns, refusing any not labelled
-// ProviderSecretLabel=true.
+// NewK8sSecretReader returns only the credential and optional recipient
+// binding from a dedicated identity provider Secret.
 func NewK8sSecretReader(k *kube.Client, ns string) SecretReader {
 	return func(ctx context.Context, name string) (map[string][]byte, error) {
-		sec, err := k.Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		vault := k.Secrets(ns)
+		if vault == nil || ns == "" || !kube.CredentialNameAllowed(name) {
+			return nil, errors.New("invalid provider secret location")
+		}
+		sec, err := vault.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("get provider secret %s/%s: %w", ns, name, err)
 		}
-		if sec.Labels[ProviderSecretLabel] != "true" {
-			return nil, fmt.Errorf("secret %s/%s is not labelled %s=true", ns, name, ProviderSecretLabel)
+		if !kube.DedicatedCredential(sec, ns, name, ProviderSecretLabel) {
+			return nil, fmt.Errorf("invalid provider secret %s/%s, expected dedicated %s=true", ns, name, ProviderSecretLabel)
 		}
-		return sec.Data, nil
+		data := map[string][]byte{"clientSecret": sec.Data["clientSecret"]}
+		if recipient, present := sec.Data[ProviderRecipientKey]; present {
+			data[ProviderRecipientKey] = recipient
+		}
+		return data, nil
 	}
 }
 
@@ -203,7 +188,8 @@ type Registry struct {
 
 	// auditWriteSync is attached to every provider build creates, so their
 	// OIDC role assignments are audited (FR-014). Guarded by mu.
-	auditWriteSync func(ctx context.Context, method, path, target, reason string, status int) error
+	auditWriteSync     func(ctx context.Context, method, path, target, reason string, status int) error
+	commitRoleDecision RoleDecisionCommitter
 
 	now func() time.Time // test seam
 }
@@ -231,7 +217,9 @@ func NewRegistry(store *db.Store, secrets SecretReader, legacy *OIDC, legacyLabe
 	// helmOverride reader so it is read on every login (SC-007).
 	if legacy != nil {
 		legacy.AttachStore(store)
+		legacy.SetProviderName(HelmProviderName)
 		legacy.attachHelmOverrideReader(reg.helmPolicyOverride)
+		legacy.validatePolicy = reg.validateHelmPolicy
 	}
 	return reg
 }
@@ -248,74 +236,83 @@ func (r *Registry) AttachAuditWriteSyncFunc(fn func(ctx context.Context, method,
 	r.built = map[string]builtEntry{}
 }
 
-// defaultProviders is the provider set of an install whose auth config
-// row was never written: local login enabled. SQLite also uses this
-// default when recovering from a malformed row.
-func defaultProviders() []Provider {
-	return []Provider{{Name: "local", Kind: "local", Enabled: true}}
+// AttachRoleDecisionCommitter applies the atomic role/audit writer to every
+// dashboard provider, including providers resolved before the configuration.
+func (r *Registry) AttachRoleDecisionCommitter(fn RoleDecisionCommitter) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.commitRoleDecision = fn
+	r.built = map[string]builtEntry{}
 }
 
-// snapshot returns the parsed provider list plus the hash of the raw row
-// it came from. PostgreSQL callers distinguish a fresh install from an
-// unavailable or corrupted policy.
+// snapshot returns the provider list and a hash of the raw configuration.
 func (r *Registry) snapshot(ctx context.Context) ([]Provider, [sha256.Size]byte, error) {
-	raw, ok, err := r.store.ConfigValue(ctx, "auth")
-	if err != nil && r.store.Driver == "postgres" {
-		return nil, [sha256.Size]byte{}, err
+	return r.parseSnapshot(r.store.ConfigValue(ctx, "auth"))
+}
+
+// Only a missing row has the fresh-install local sign-in default. Parse all
+// fields on each path so a malformed override cannot be ignored by another
+// provider or by a cached sign-in already in progress.
+func (r *Registry) parseConfig(raw string, ok bool, err error) (signin.Config, error) {
+	if err != nil {
+		return signin.Config{}, fmt.Errorf("read authentication configuration: %w", err)
 	}
 	if !ok {
-		return defaultProviders(), sha256.Sum256(nil), nil
+		return signin.Config{Providers: []signin.Provider{{Name: "local", Kind: "local", Enabled: true}}}, nil
 	}
-	var cfg struct {
-		Providers []Provider `json:"providers"`
+	cfg, err := signin.Parse(raw, r.legacy != nil || r.store.HelmOIDCIssuer != "")
+	if err != nil {
+		return signin.Config{}, fmt.Errorf("%w: %w", ErrUnknownProvider, err)
 	}
-	if json.Unmarshal([]byte(raw), &cfg) != nil || len(cfg.Providers) == 0 {
-		if r.store.Driver == "postgres" {
-			return nil, [sha256.Size]byte{}, errors.New("invalid authentication configuration")
-		}
-		return defaultProviders(), sha256.Sum256(nil), nil
-	}
-	return cfg.Providers, sha256.Sum256([]byte(raw)), nil
+	return cfg, nil
 }
 
-// HelmPolicyOverride returns the helmOverride object of the "auth" config
-// row, which the Helm provider's sign-ins apply on top of the Helm-seeded
-// policy. Returns nil if the auth row is missing, unreadable, malformed, or
-// carries no helmOverride; sign-ins use helmPolicyOverride, which fails
-// closed on PostgreSQL instead.
+func (r *Registry) parseSnapshot(raw string, ok bool, err error) ([]Provider, [sha256.Size]byte, error) {
+	cfg, err := r.parseConfig(raw, ok, err)
+	if err != nil {
+		return nil, [sha256.Size]byte{}, err
+	}
+	providers := make([]Provider, len(cfg.Providers))
+	for i, provider := range cfg.Providers {
+		providers[i] = Provider(provider)
+	}
+	return providers, sha256.Sum256([]byte(raw)), nil
+}
+
+// HelmPolicyOverride is the display projection. Sign-in paths use
+// helmPolicyOverride so failed reads cannot drop the dashboard restrictions.
 func (r *Registry) HelmPolicyOverride(ctx context.Context) *HelmOverride {
 	ov, _ := r.helmPolicyOverride(ctx)
 	return ov
 }
 
-// helmPolicyOverride is HelmPolicyOverride reporting why the row could not
-// be used. An unavailable or malformed PostgreSQL row is an error, so the
-// sign-in callback aborts instead of dropping the dashboard's restrictions;
-// SQLite keeps the fail-open nil.
 func (r *Registry) helmPolicyOverride(ctx context.Context) (*HelmOverride, error) {
-	raw, ok, err := r.store.ConfigValue(ctx, "auth")
-	if err != nil && r.store.Driver == "postgres" {
-		return nil, fmt.Errorf("read auth config: %w", err)
-	}
-	if !ok {
-		return nil, nil
-	}
-	var cfg struct {
-		HelmOverride *HelmOverride `json:"helmOverride"`
-	}
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		if r.store.Driver == "postgres" {
-			return nil, fmt.Errorf("parse auth config: %w", err)
-		}
-		return nil, nil
+	return r.parseHelmOverride(r.store.ConfigValue(ctx, "auth"))
+}
+
+func (r *Registry) parseHelmOverride(raw string, ok bool, err error) (*HelmOverride, error) {
+	cfg, err := r.parseConfig(raw, ok, err)
+	if err != nil {
+		return nil, err
 	}
 	return cfg.HelmOverride, nil
+}
+
+func (r *Registry) validateHelmPolicy(ctx context.Context, tx *sql.Tx, policy *ProviderPolicy) error {
+	override, err := r.parseHelmOverride(db.ConfigValueTx(ctx, tx, "auth"))
+	if err != nil {
+		return fmt.Errorf("recheck Helm sign-in policy: %w", err)
+	}
+	if !reflect.DeepEqual(effectiveHelmOverridePolicy(r.legacy.policy, override), policy) {
+		return errSignInPolicyChanged
+	}
+	return nil
 }
 
 // HelmRoleOverrides returns the current helmOverride.roleMappings (the old
 // per-role form) from the "auth" config row, or nil if the auth row is
 // missing or carries no helmOverride.roleMappings. An unavailable or
-// malformed PostgreSQL row is an error (see helmPolicyOverride).
+// malformed row is an error (see helmPolicyOverride).
 func (r *Registry) HelmRoleOverrides(ctx context.Context) (*RoleMappings, error) {
 	ov, err := r.helmPolicyOverride(ctx)
 	if err != nil || ov == nil {
@@ -366,21 +363,40 @@ func (r *Registry) LocalEnabled(ctx context.Context) bool {
 func (r *Registry) localEnabled(ctx context.Context) (bool, error) {
 	providers, _, err := r.snapshot(ctx)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("read local sign-in settings: %w", err)
 	}
-	for _, p := range providers {
-		if p.Kind == "local" {
-			return p.Enabled, nil
-		}
+	return localProviderEnabled(providers), nil
+}
+
+func localProviderEnabled(providers []Provider) bool {
+	methods := make([]db.SignInProvider, len(providers))
+	for i, p := range providers {
+		methods[i] = db.SignInProvider{Kind: p.Kind, Enabled: p.Enabled}
 	}
-	// Row exists but carries no local entry (pre-v2 hand-edited config):
-	// fail open for the same reason a missing row does.
-	return true, nil
+	return db.LocalLoginEnabled(methods)
+}
+
+func (r *Registry) validateLocalSignIn(ctx context.Context, tx *sql.Tx) error {
+	if r == nil {
+		return nil
+	}
+	providers, _, err := r.parseSnapshot(db.ConfigValueTx(ctx, tx, "auth"))
+	if err != nil {
+		return fmt.Errorf("recheck local sign-in settings: %w", err)
+	}
+	if !localProviderEnabled(providers) {
+		return errSignInPolicyChanged
+	}
+	return nil
 }
 
 // OIDCFor resolves the named provider to a ready OIDC client, building
 // (Secret fetch + issuer discovery) lazily and caching per row-hash.
 func (r *Registry) OIDCFor(ctx context.Context, name string) (*OIDC, error) {
+	providers, hash, err := r.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if name == HelmProviderName {
 		if r.legacy == nil {
 			// No Helm flags set: indistinguishable from any other unknown
@@ -389,35 +405,22 @@ func (r *Registry) OIDCFor(ctx context.Context, name string) (*OIDC, error) {
 		}
 		return r.legacy, nil
 	}
-	providers, hash, err := r.snapshot(ctx)
+	found := enabledOIDCProvider(providers, name)
+	if found == nil {
+		return nil, fmt.Errorf("%q: %w", name, ErrUnknownProvider)
+	}
+	// Secrets and redirect URLs can change independently of the provider
+	// row. Verify the intended recipient even when discovery is cached.
+	input, err := r.providerInputs(ctx, *found)
 	if err != nil {
 		return nil, err
 	}
-	var found *Provider
-	for i := range providers {
-		if providers[i].Name == name {
-			found = &providers[i]
-			break
-		}
-	}
-	if found == nil || !found.Enabled || found.Kind == "local" {
-		return nil, fmt.Errorf("%q: %w", name, ErrUnknownProvider)
-	}
-	var input providerInputs
-	if r.store.Driver == "postgres" {
-		// Discovery is expensive, but Secrets and the redirect URL can change
-		// independently of this provider row on any API replica.
-		input, err = r.providerInputs(ctx, *found)
-		if err != nil {
-			return nil, err
-		}
-		h := sha256.New()
-		_, _ = h.Write(hash[:])
-		secretHash := sha256.Sum256([]byte(input.secret))
-		_, _ = h.Write(secretHash[:])
-		_, _ = h.Write([]byte(input.redirect))
-		copy(hash[:], h.Sum(nil))
-	}
+	h := sha256.New()
+	_, _ = h.Write(hash[:])
+	secretHash := sha256.Sum256([]byte(input.secret))
+	_, _ = h.Write(secretHash[:])
+	_, _ = h.Write([]byte(input.redirect))
+	copy(hash[:], h.Sum(nil))
 
 	r.mu.Lock()
 	entry, cached := r.built[name]
@@ -432,17 +435,33 @@ func (r *Registry) OIDCFor(ctx context.Context, name string) (*OIDC, error) {
 		}
 	}
 
-	if r.store.Driver != "postgres" {
-		input, err = r.providerInputs(ctx, *found)
-	}
-	var o *OIDC
-	if err == nil {
-		o, err = r.build(ctx, *found, input)
-	}
+	o, err := r.build(ctx, *found, input)
 	r.mu.Lock()
 	r.built[name] = builtEntry{oidc: o, err: err, builtAt: r.now(), cfgHash: hash}
 	r.mu.Unlock()
 	return o, err
+}
+
+func enabledOIDCProvider(providers []Provider, name string) *Provider {
+	var found *Provider
+	for i := range providers {
+		if providers[i].Name != name {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = &providers[i]
+	}
+	if found == nil || !found.Enabled || strings.TrimSpace(name) == "" || strings.TrimSpace(found.Issuer) == "" || strings.TrimSpace(found.ClientID) == "" {
+		return nil
+	}
+	switch found.Kind {
+	case "oidc", "google", "github":
+		return found
+	default:
+		return nil
+	}
 }
 
 type providerInputs struct {
@@ -451,6 +470,9 @@ type providerInputs struct {
 }
 
 func (r *Registry) providerInputs(ctx context.Context, p Provider) (providerInputs, error) {
+	if r.secrets == nil {
+		return providerInputs{}, errors.New("no provider Secret reader configured")
+	}
 	secretName := p.ConfigRef
 	if secretName == "" {
 		secretName = authProviderPrefix + p.Name
@@ -458,6 +480,9 @@ func (r *Registry) providerInputs(ctx context.Context, p Provider) (providerInpu
 	data, err := r.secrets(ctx, secretName)
 	if err != nil {
 		return providerInputs{}, fmt.Errorf("provider %q: %w", p.Name, err)
+	}
+	if receipt, present := data[ProviderRecipientKey]; present && string(receipt) != ProviderRecipientSHA256(p.Kind, p.Issuer, p.ClientID) {
+		return providerInputs{}, fmt.Errorf("provider %q: Secret recipient does not match", p.Name)
 	}
 	clientSecret := string(data["clientSecret"])
 	if clientSecret == "" {
@@ -475,11 +500,26 @@ func (r *Registry) build(ctx context.Context, p Provider, input providerInputs) 
 	if err != nil {
 		return nil, fmt.Errorf("provider %q: discover issuer: %w", p.Name, err)
 	}
+	if o == nil {
+		return nil, fmt.Errorf("provider %q: %w", p.Name, ErrUnknownProvider)
+	}
 	o.AttachStore(r.store)
+	o.validatePolicy = func(ctx context.Context, tx *sql.Tx, _ *ProviderPolicy) error {
+		providers, _, err := r.parseSnapshot(db.ConfigValueTx(ctx, tx, "auth"))
+		if err != nil {
+			return fmt.Errorf("recheck provider: %w", err)
+		}
+		current := enabledOIDCProvider(providers, p.Name)
+		if current == nil || !reflect.DeepEqual(*current, p) {
+			return errSignInPolicyChanged
+		}
+		return nil
+	}
 	r.mu.Lock()
-	auditFn := r.auditWriteSync
+	auditFn, commitDecision := r.auditWriteSync, r.commitRoleDecision
 	r.mu.Unlock()
 	o.AttachAuditWriteSyncFunc(auditFn)
+	o.AttachRoleDecisionCommitter(commitDecision)
 	// The provider's own name labels its audit events; validateAuth keeps
 	// dashboard providers from using the reserved Helm name.
 	o.SetProviderName(p.Name)

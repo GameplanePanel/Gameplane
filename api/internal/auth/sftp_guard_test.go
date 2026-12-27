@@ -74,6 +74,10 @@ func TestSFTPSessionGuard_RefusedRoutes(t *testing.T) {
 		{"sftp login", http.MethodPost, "/sftp/v1/login", false},
 		{"server action", http.MethodPost, "/servers/a:start", false},
 		{"upgrade header", http.MethodGet, "/servers/a/files/list", true},
+		{"malformed namespace", http.MethodGet, "/servers/a/files/list?namespace=%zz", false},
+		{"ambiguous namespace", http.MethodGet, "/servers/a/files/list?namespace=one&namespac%65=two", false},
+		{"ambiguous cluster", http.MethodGet, "/servers/a/files/list?cluste%72=local&cluster=other", false},
+		{"discarded path", http.MethodDelete, "/servers/a/files/delete?path=ok&path=%zz", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -13,7 +13,8 @@ function browserCapabilities() {
 test("checks and completes a TypeScript file over plain LAN HTTP", async ({ page }) => {
   const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" };
   const content = 'const port: number = "25565";';
-  const file = makeFileEntry({ name: "server.ts", path: "/data/server.ts", size: content.length });
+  const file = makeFileEntry({ name: "server.ts", path: "/server.ts", size: content.length });
+  const availableActions = ["server.view", "files.list", "files.read", "files.write"];
   const fixtures: Record<string, unknown> = {
     "/auth/locale": { defaultLanguage: "en" },
     "/users/me": makeUser(),
@@ -23,9 +24,10 @@ test("checks and completes a TypeScript file over plain LAN HTTP", async ({ page
     "/admin/installation": { standalone: false, localCluster: false },
     "/admin/telemetry/notice": { pending: false },
     "/servers/alpha": makeServer({ metadata: { uid: target.uid } }),
+    "/servers/alpha/template": makeTemplate(),
     "/servers/alpha/access": {
-      target, permissions: ["*"], canWrite: true, canControl: true, canConsole: true,
-      canDelete: true, isOwner: true, isCollaborator: false,
+      target, availableActions, permissions: [], canWrite: false, canControl: false, canConsole: false,
+      canDelete: false, fullSettings: false, isOwner: false, isCollaborator: false,
     },
     "/servers/alpha/events": [],
     "/servers/alpha/players": makePlayers(),
@@ -34,10 +36,31 @@ test("checks and completes a TypeScript file over plain LAN HTTP", async ({ page
     "/templates/minecraft-vanilla": makeTemplate(),
     "/modules": { items: [] },
   };
-  await page.route(url => url.pathname in fixtures || url.pathname === "/servers/alpha/files/read", async route => {
+  await page.route(url => url.pathname in fixtures || url.pathname.startsWith("/servers/alpha/files/") ||
+    url.pathname === "/servers/alpha/access/preview", async route => {
     if (route.request().isNavigationRequest()) return route.continue();
-    const path = new URL(route.request().url()).pathname;
+    const { pathname: path, searchParams } = new URL(route.request().url());
+    if (path === "/servers/alpha/access/preview") {
+      const preview = route.request().postDataJSON() as {
+        expectedUid: string;
+        requests: { action: string; selector?: {path?: string; mode?: string} }[];
+      };
+      expect(preview.expectedUid).toBe(target.uid);
+      expect(searchParams.get("namespace")).toBe(target.namespace);
+      return route.fulfill({ json: preview.requests.map(({action, selector}) => {
+        const allowed = selector?.mode === "exact" && (action === "files.list"
+          ? selector.path === "." || selector.path === file.name
+          : ["files.read", "files.write"].includes(action) && selector.path === file.name);
+        return { status: allowed ? "permitted" : "denied" };
+      }) });
+    }
+    if (path.startsWith("/servers/alpha/files/") && !(path in fixtures)) {
+      expect(searchParams.get("path")).toBe(file.path);
+      expect(route.request().headers()["x-gameplane-server-uid"]).toBe(target.uid);
+    }
     if (path === "/servers/alpha/files/read") return route.fulfill({ contentType: "text/plain", body: content });
+    if (path === "/servers/alpha/files/write") return route.fulfill({ status: 204 });
+    if (!(path in fixtures)) return route.fulfill({status:403});
     return route.fulfill({ json: fixtures[path] });
   });
   await page.goto("/servers/alpha?cluster=local&ns=gameplane-games");

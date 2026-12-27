@@ -14,7 +14,7 @@ DYNAMIC_COMPONENTS = {"agent", "sentinel", "capture-sidecar", "tunnel-frp", "tun
 
 def render(chart, *flags):
     args = ["helm", "template", "gameplane", str(chart), "--namespace", "gameplane-system",
-            "--kube-version", "1.34.0", *flags]
+            "--kube-version", "1.34.0", "--set-string", "api.accessResetCheckpoint=fresh", *flags]
     result = subprocess.run(args, text=True, capture_output=True, check=False)
     if result.returncode != 0:
         raise RuntimeError(result.stderr)

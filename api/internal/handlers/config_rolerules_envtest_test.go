@@ -24,18 +24,16 @@ import (
 // rows that keep loading (FR-019).
 
 // newRoleRulesConfigServer mounts the config routes on a fresh store with an
-// optional Helm policy and a real auditor (helmOverride saves audit). The
-// auth row a test writes is removed when it ends.
+// optional Helm policy and a real auditor (helmOverride saves audit).
+// Closing the fixture's private in-memory store also removes its auth row.
 func newRoleRulesConfigServer(t *testing.T, helm *auth.ProviderPolicy) (*httptest.Server, *db.Store) {
 	t.Helper()
 	store := newTestStore(t)
 	r := chi.NewRouter()
+	r.Use(settingsAdminSession(t, store, fakeKubeClient()))
 	MountConfig(r, store, audit.New(store), helm != nil, "", helm)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
-	t.Cleanup(func() {
-		_, _ = store.DB.ExecContext(t.Context(), `DELETE FROM config WHERE key = 'auth'`)
-	})
 	return srv, store
 }
 

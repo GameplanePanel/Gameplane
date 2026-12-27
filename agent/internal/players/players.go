@@ -70,11 +70,13 @@ type Entry struct {
 
 // Snapshot is a player list query result.
 type Snapshot struct {
+	incomplete   bool
 	Online       int          `json:"online"`
 	Max          int          `json:"max"`
 	Players      []string     `json:"players"`
 	Entries      []Entry      `json:"entries,omitempty"`
 	AsOf         string       `json:"asOf"`
+	Fresh        bool         `json:"fresh,omitempty"`
 	Capabilities Capabilities `json:"capabilities"`
 }
 
@@ -113,7 +115,8 @@ func Mount(r chi.Router, rc Rcon, game string, actions *caps.PlayerActions, data
 		}
 	}
 
-	r.Get("/players", h.serve)
+	r.Get("/players", func(w http.ResponseWriter, req *http.Request) { h.serve(w, req, false) })
+	r.Get("/scoped/players", func(w http.ResponseWriter, req *http.Request) { h.serve(w, req, true) })
 	r.Get("/players/banned", h.banned)
 	r.Get("/players/operators", h.operators)
 	r.Post("/players/kick", h.kick)
@@ -126,13 +129,13 @@ func Mount(r chi.Router, rc Rcon, game string, actions *caps.PlayerActions, data
 
 const cacheTTL = 5 * time.Second
 
-func (h *handler) serve(w http.ResponseWriter, req *http.Request) {
+func (h *handler) serve(w http.ResponseWriter, req *http.Request, requireFresh bool) {
 	h.mu.Lock()
 	fresh := time.Since(h.lastFetch) < cacheTTL
 	result, err := h.lastResult, h.lastErr
 	h.mu.Unlock()
 
-	if !fresh {
+	if requireFresh || !fresh {
 		result, err = h.fetch(req.Context())
 	}
 	if errors.Is(err, rcon.ErrDisabled) {
@@ -156,6 +159,12 @@ func (h *handler) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	result.Capabilities = h.capabilities()
+	// Set the proof on this response only. A subsequent cached query must
+	// never inherit freshness from the moderation lookup that populated it.
+	if requireFresh {
+		w.Header().Set("Cache-Control", "no-store")
+		result.Fresh = !result.incomplete && result.Players != nil && result.Online == len(result.Players)
+	}
 	httpjson.Write(w, http.StatusOK, result)
 }
 
@@ -448,7 +457,7 @@ func parseStructuredList(raw string) (Snapshot, bool) {
 		entries = append(entries, Entry{SteamID: p.SteamID, Faction: p.Faction})
 		ids = append(ids, p.SteamID)
 	}
-	snap := Snapshot{Online: len(ids), Max: -1, Players: ids}
+	snap := Snapshot{Online: len(ids), Max: -1, Players: ids, incomplete: len(ids) != len(*body.Players)}
 	if len(entries) > 0 {
 		snap.Entries = entries
 	}
@@ -460,12 +469,9 @@ func parseStructuredList(raw string) (Snapshot, bool) {
 // whole match. Each match is one player.
 func (h *handler) parseListWithRegex(raw string) Snapshot {
 	if h.listRE == nil {
-		return Snapshot{Max: -1, Players: []string{}}
+		return Snapshot{Max: -1, Players: []string{}, incomplete: true}
 	}
 	matches := h.listRE.FindAllStringSubmatch(raw, -1)
-	if len(matches) == 0 {
-		return Snapshot{Max: -1, Players: []string{}}
-	}
 	names := []string{}
 	for _, m := range matches {
 		var name string
@@ -481,7 +487,7 @@ func (h *handler) parseListWithRegex(raw string) Snapshot {
 			names = append(names, name)
 		}
 	}
-	return Snapshot{Online: len(names), Max: -1, Players: names}
+	return Snapshot{Online: len(names), Max: -1, Players: names, incomplete: len(matches) == 0 || len(names) != len(matches)}
 }
 
 // CompileEntryRegex compiles a module-declared entryRegex pattern. The

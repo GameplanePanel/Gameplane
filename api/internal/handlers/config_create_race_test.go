@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -36,27 +35,29 @@ func TestCreatePasswordProtectionSurvivesCatalogRace(t *testing.T) {
 					obj.SetUID(types.UID("created-" + obj.GetName()))
 					// Change the catalog after classification but before persistence,
 					// then force redaction to resolve rules using the new server UID.
-					if schema == "missing" {
-						return false, nil, fake.Tracker().Create(kube.GVRs["templates"], catalogWithoutPasswords(), "")
-					}
 					return false, nil, fake.Tracker().Update(kube.GVRs["templates"], catalogWithoutPasswords(), "")
 				})
-				reg := kube.NewRegistry(scope.DefaultCluster)
-				reg.Set(scope.DefaultCluster, fakeKubeClient())
-				reg.Set(cluster, k)
-				router := chi.NewRouter()
-				MountResources(router, reg, nil)
-				user := testAdminUser()
-				user.Perms[cluster] = map[string]map[string]struct{}{"*": {"*": {}}}
+				rt := fakeWorkloadRuntime(t, k, cluster)
+				user := workloadTestActor(t, rt.Store, "config-admin", "admin")
+				router := authenticatedWorkloadRoutes(rt, user)
 				query := "?cluster=" + cluster
 				gs := serverWithConfig("alpha", plainConfig())
 				gs.SetAnnotations(map[string]string{kube.ProtectedConfigKeysAnnotation: "[]"})
 				rr := doWithUser(t, router, http.MethodPost, "/servers/"+query, gs.Object, user)
+				if schema != "available" {
+					if rr.Code != http.StatusForbidden {
+						t.Fatalf("created against an unverified catalog: %d %s", rr.Code, rr.Body)
+					}
+					if _, err := k.GetServer(t.Context(), redactNS, "alpha"); !apierrors.IsNotFound(err) {
+						t.Fatalf("unverified creation reached Kubernetes: %v", err)
+					}
+					return
+				}
 				if rr.Code != http.StatusCreated {
 					t.Fatalf("create: %d %s", rr.Code, rr.Body)
 				}
 				assertNoSecretLeak(t, rr.Body.String())
-				if schema == "available" && configFromBody(t, rr.Body.Bytes())["MOTD"] != "hello" {
+				if configFromBody(t, rr.Body.Bytes())["MOTD"] != "hello" {
 					t.Fatal("verified ordinary field was needlessly redacted")
 				}
 				created, err := k.GetServer(t.Context(), redactNS, "alpha")
@@ -65,9 +66,6 @@ func TestCreatePasswordProtectionSurvivesCatalogRace(t *testing.T) {
 				}
 				keys, err := kube.ProtectedConfigKeys(created.GetAnnotations())
 				want := []string{"ADMIN_PASSWORD", "RCON_PASSWORD"}
-				if schema != "available" {
-					want = []string{"ADMIN_PASSWORD", "MOTD", "RCON_PASSWORD"}
-				}
 				if err != nil || !reflect.DeepEqual(keys, want) {
 					t.Fatalf("creation lost password classification: %v %v", keys, err)
 				}
@@ -89,7 +87,7 @@ func TestCreatePasswordProtectionSurvivesCatalogRace(t *testing.T) {
 func TestCreateDoesNotProtectEmptyOrOrdinaryValues(t *testing.T) {
 	k := fakeKubeClient(redactTemplate())
 	gs := serverWithConfig("alpha", map[string]any{"MOTD": "hello", "RCON_PASSWORD": "", "ADMIN_PASSWORD": ""})
-	rr := do(t, mountResourcesRouter(k), http.MethodPost, "/servers/", gs.Object)
+	rr := do(t, adminWorkloadRoutes(t, k), http.MethodPost, "/servers/", gs.Object)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rr.Code, rr.Body)
 	}
@@ -116,44 +114,45 @@ func TestUnpinnedUpdateProtectsNewPasswordsUsingLiveRules(t *testing.T) {
 				gs.SetAnnotations(map[string]string{kube.ProtectedConfigKeysAnnotation: `["OLD_PASSWORD"]`})
 				k := fakeKubeClient(redactTemplate(), gs)
 				fake := k.Dynamic.(*dynamicfake.FakeDynamicClient)
-				firstRead := true
-				fake.PrependReactor("get", "gametemplates", func(clienttesting.Action) (bool, runtime.Object, error) {
-					if !firstRead {
+				rt := fakeWorkloadRuntime(t, k, cluster)
+				user := workloadTestActor(t, rt.Store, "config-admin", "admin")
+				router := authenticatedWorkloadRoutes(rt, user)
+				if failedLookup {
+					// The route authorization lost its schema. A later valid
+					// catalog cannot supply authority retroactively.
+					firstRead := true
+					fake.PrependReactor("get", "gametemplates", func(clienttesting.Action) (bool, runtime.Object, error) {
+						if firstRead {
+							firstRead = false
+							return true, nil, apierrors.NewServiceUnavailable("transient catalog error")
+						}
 						return false, nil, nil
-					}
-					firstRead = false
-					// The preservation lookup sees password rules, but later lookups
-					// in this same request already see the changed catalog.
-					if err := fake.Tracker().Update(kube.GVRs["templates"], catalogWithoutPasswords(), ""); err != nil {
-						return true, nil, err
-					}
-					if failedLookup {
-						return true, nil, apierrors.NewServiceUnavailable("transient catalog error")
-					}
-					return true, redactTemplate(), nil
-				})
-				reg := kube.NewRegistry(scope.DefaultCluster)
-				reg.Set(scope.DefaultCluster, fakeKubeClient())
-				reg.Set(cluster, k)
-				router := chi.NewRouter()
-				MountResources(router, reg, nil)
-				user := testAdminUser()
-				user.Perms[cluster] = map[string]map[string]struct{}{"*": {"*": {}}}
+					})
+				}
 				body := updateBody(plainConfig())
 				delete(body["metadata"].(map[string]any), "namespace")
-				// As with a real API server, updates preserve the live UID even
-				// when the PUT body omits it.
+				// Replace the schema during persistence. The response must retain
+				// password protection even though the subsequent read sees strings.
 				fake.PrependReactor("update", "gameservers", func(action clienttesting.Action) (bool, runtime.Object, error) {
-					action.(clienttesting.UpdateAction).GetObject().(*unstructured.Unstructured).SetUID(gs.GetUID())
-					return false, nil, nil
+					if action.(clienttesting.UpdateAction).GetObject().(*unstructured.Unstructured).GetUID() != gs.GetUID() {
+						t.Error("update did not pin the live server UID")
+					}
+					return false, nil, fake.Tracker().Update(kube.GVRs["templates"], catalogWithoutPasswords(), "")
 				})
 				query := "?cluster=" + cluster
 				rr := doWithUser(t, router, http.MethodPut, "/servers/alpha"+query, body, user)
+				if failedLookup {
+					if rr.Code != http.StatusForbidden || !reflect.DeepEqual(storedConfig(t, k, "alpha"), specConfig(t, gs.Object)) {
+						t.Fatalf("unverified update changed stored settings: %d %s", rr.Code, rr.Body)
+					}
+					assertNoSecretLeak(t, rr.Body.String())
+					return
+				}
 				if rr.Code != http.StatusOK {
 					t.Fatalf("update: %d %s", rr.Code, rr.Body)
 				}
 				assertNoSecretLeak(t, rr.Body.String())
-				if !failedLookup && configFromBody(t, rr.Body.Bytes())["MOTD"] != "hello" {
+				if configFromBody(t, rr.Body.Bytes())["MOTD"] != "hello" {
 					t.Fatal("verified ordinary field was needlessly redacted")
 				}
 				stored, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(redactNS).Get(t.Context(), "alpha", metav1.GetOptions{})
@@ -162,9 +161,6 @@ func TestUnpinnedUpdateProtectsNewPasswordsUsingLiveRules(t *testing.T) {
 				}
 				keys, err := kube.ProtectedConfigKeys(stored.GetAnnotations())
 				want := []string{"ADMIN_PASSWORD", "OLD_PASSWORD", "RCON_PASSWORD"}
-				if failedLookup {
-					want = []string{"ADMIN_PASSWORD", "MOTD", "OLD_PASSWORD", "RCON_PASSWORD"}
-				}
 				if err != nil || !reflect.DeepEqual(keys, want) {
 					t.Fatalf("update lost existing or newly populated password classification: %v %v", keys, err)
 				}
@@ -185,7 +181,7 @@ func TestUnpinnedUpdateKeepsMalformedProtectionFailClosed(t *testing.T) {
 	gs := serverWithConfig("alpha", plainConfig())
 	gs.SetAnnotations(map[string]string{kube.ProtectedConfigKeysAnnotation: "invalid"})
 	k := fakeKubeClient(redactTemplate(), gs)
-	rr := do(t, mountResourcesRouter(k), http.MethodPut, "/servers/alpha", updateBody(plainConfig()))
+	rr := do(t, adminWorkloadRoutes(t, k), http.MethodPut, "/servers/alpha", updateBody(plainConfig()))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("update: %d %s", rr.Code, rr.Body)
 	}
@@ -215,7 +211,7 @@ func TestUnpinnedProtectedOrdinaryValueRequiresFreshReplacement(t *testing.T) {
 			k := fakeKubeClient(tmpl, gs)
 			cfg := plainConfig()
 			cfg["MOTD"] = value
-			rr := do(t, mountResourcesRouter(k), http.MethodPut, "/servers/alpha", updateBody(cfg))
+			rr := do(t, adminWorkloadRoutes(t, k), http.MethodPut, "/servers/alpha", updateBody(cfg))
 			if rr.Code != http.StatusOK {
 				t.Fatalf("update: %d %s", rr.Code, rr.Body)
 			}

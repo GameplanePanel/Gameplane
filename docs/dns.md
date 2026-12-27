@@ -391,11 +391,12 @@ Use `publicMappings` when a router or edge forwards a public address and port
 to the server. It is the only source for a NAT edge, because Gameplane has no
 other way to learn the public port.
 
-Only an admin can add, change or remove public mappings, because a mapping
-points the server's DNS records at an address typed by hand. An admin here is a
-user with the admin role, or with every permission (`*`) on the server's
-namespace. Other users keep the mappings an admin set when they edit the
-server.
+A mapping points the server's DNS records at an address typed by hand, so
+being able to edit servers in general is not enough to add, change or remove
+one. An admin can, and so can a user who holds `settings.networking.edit` for
+the `dns.publicMappings` field on that server. Other users can still save the
+rest of the server with its mappings unchanged. Only an admin can create a
+server that already has mappings.
 
 ```yaml
 apiVersion: gameplane.local/v1alpha1

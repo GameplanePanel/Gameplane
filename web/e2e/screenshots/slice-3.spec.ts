@@ -228,11 +228,13 @@ test.describe("Slice 3: Create Server, Modules, Backups (Desktop — 1440x900) @
     expect(fleetResponse.ok()).toBe(true);
     const fleet = await fleetResponse.json();
     expect(fleet.items).toContainEqual(expect.objectContaining({
-      target: expect.objectContaining({ cluster: "local", namespace: "default", name: "mc-survival-nightly-0713" }),
+      target: expect.objectContaining({ cluster: "local", namespace: "gameplane-games",
+        name: "mc-survival-nightly-0713", uid: "mc-survival-nightly-0713-uid" }),
+      resource: expect.objectContaining({accessTarget: {name:"mc-survival", uid:"c61f171c-6304-4e0c-a2aa-20983fb2bfe2"}}),
     }));
     // The cell now includes its location beside the name. Select the complete
     // resource identity so the intended populated drawer remains unambiguous.
-    const row = page.getByRole("row").filter({ hasText: "mc-survival-nightly-0713" }).filter({ hasText: "local / default" });
+    const row = page.getByRole("row").filter({ hasText: "mc-survival-nightly-0713" }).filter({ hasText: "local / gameplane-games" });
     await expect(row).toBeVisible({ timeout: 10_000 });
     const detailLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === "/backups/mc-survival-nightly-0713");
     await row.getByRole("rowheader").click();
@@ -240,7 +242,11 @@ test.describe("Slice 3: Create Server, Modules, Backups (Desktop — 1440x900) @
     expect(detailResponse.ok()).toBe(true);
     const detailURL = new URL(detailResponse.url());
     expect(detailURL.searchParams.get("cluster") ?? "local").toBe("local");
-    expect(detailURL.searchParams.get("namespace")).toBe("default");
+    expect(detailURL.searchParams.get("namespace")).toBe("gameplane-games");
+    expect(await detailResponse.json()).toMatchObject({
+      metadata: {namespace:"gameplane-games", name:"mc-survival-nightly-0713", uid:"mc-survival-nightly-0713-uid"},
+      accessTarget: {name:"mc-survival", uid:"c61f171c-6304-4e0c-a2aa-20983fb2bfe2"},
+    });
     await expect(page.getByText(/backup details/i)).toBeVisible({ timeout: 10_000 });
     // BackupDetailDrawer.tsx now uses HeroUI's Drawer.Heading (slot="title"),
     // which wires aria-labelledby — enabling accessible-name scoped capture.
@@ -260,7 +266,7 @@ test.describe("Slice 3: Create Server, Modules, Backups (Desktop — 1440x900) @
       name: "e2e_backup_coverage", value: "recorded", domain: "localhost", path: "/",
     }]);
     await page.goto("/backups");
-    const row = page.getByRole("row").filter({ hasText: "mc-survival-nightly-0713" }).filter({ hasText: "local / default" });
+    const row = page.getByRole("row").filter({ hasText: "mc-survival-nightly-0713" }).filter({ hasText: "local / gameplane-games" });
     await row.getByRole("rowheader").click();
     const dialog = page.getByRole("dialog", { name: /backup details/i });
     await expect(dialog.getByText("The game does not support quiesce.")).toBeVisible();

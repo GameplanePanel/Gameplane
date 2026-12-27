@@ -12,6 +12,9 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
+
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 func testDirectTransport(srv *httptest.Server) *directAgentTransport {
@@ -156,16 +159,18 @@ func (*recordingAgentTransport) Dial(context.Context, agentTarget, string, strin
 
 func TestHTTPProxyUsesAgentTransport(t *testing.T) {
 	transport := &recordingAgentTransport{}
-	p := &proxy{transport: transport}
+	k, authorize := contentSession(t)
+	p := &proxy{k: k, transport: transport}
 	router := chi.NewRouter()
-	router.Get("/servers/{name}/mods", p.httpProxy("/mods"))
+	router.Use(authorize)
+	router.Get("/servers/{name}/mods", p.contentHTTP("/mods"))
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/mods?path=plugins", nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d", recorder.Code)
 	}
 	got := transport.operation
-	if got.target.name != "alpha" || got.target.namespace != "gameplane-games" || got.path != "/mods" || got.rawQuery != "path=plugins" {
+	if got.target.name != "alpha" || got.target.namespace != scope.DefaultNamespace || got.target.uid != "gs-uid" || got.path != gatewayprotocol.ScopedMods || got.rawQuery != "path=plugins" {
 		t.Fatalf("operation = %+v", got)
 	}
 }
@@ -174,11 +179,11 @@ func TestAgentClientUsesAgentTransport(t *testing.T) {
 	transport := &recordingAgentTransport{}
 	client := &AgentClient{transport: transport}
 	var out []string
-	if err := client.GetJSON(t.Context(), "alpha", "games", "/mods", &out); err != nil {
+	if err := client.GetJSON(manifestContext(t), "alpha", scope.DefaultNamespace, gatewayprotocol.ScopedMods, &out); err != nil {
 		t.Fatal(err)
 	}
 	got := transport.operation
-	if got.target.name != "alpha" || got.target.namespace != "games" || got.method != http.MethodGet || got.path != "/mods" {
+	if got.target.name != "alpha" || got.target.namespace != scope.DefaultNamespace || got.target.uid != "gs-uid" || got.method != http.MethodGet || got.path != gatewayprotocol.ScopedMods {
 		t.Fatalf("operation = %+v", got)
 	}
 }

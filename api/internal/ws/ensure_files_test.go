@@ -24,6 +24,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // scriptedFilesTransport answers agent requests with the scripted status codes, then with
@@ -32,10 +33,15 @@ type scriptedFilesTransport struct {
 	statuses []int
 	fallback int
 	paths    []string
+	response string
 }
 
 func (s *scriptedFilesTransport) Do(_ context.Context, op agentRequest) (*http.Response, error) {
 	s.paths = append(s.paths, op.path)
+	policy, err := sa.DecodeFilePolicy(op.filePolicy)
+	if op.path != "/scoped/files/ready" || op.rawQuery != "" || op.target.uid != filesTestUID || err != nil || policy.UID != filesTestUID || len(policy.Allow) != 0 {
+		return nil, errors.New("readiness probe was not UID-pinned with empty permissions")
+	}
 	code := s.fallback
 	if code == 0 {
 		code = http.StatusOK
@@ -43,7 +49,30 @@ func (s *scriptedFilesTransport) Do(_ context.Context, op agentRequest) (*http.R
 	if len(s.statuses) > 0 {
 		code, s.statuses = s.statuses[0], s.statuses[1:]
 	}
-	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(""))}, nil
+	raw := s.response
+	if raw == "" {
+		raw = `{"uid":"` + filesTestUID + `"}` + "\n"
+	}
+	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(raw))}, nil
+}
+
+func TestFilesReadinessRequiresPositiveUIDMarker(t *testing.T) {
+	tr := &scriptedFilesTransport{}
+	f := newFilesFixture(t, filesTestServer(nil, true), tr)
+	for _, tc := range []struct {
+		code  int
+		body  string
+		ready bool
+	}{
+		{403, "forbidden", false}, {404, "", false}, {200, "ok", false}, {200, `{"uid":"wrong"}`, false},
+		{200, `{"uid":"wrong","uid":"uid-alpha"}`, false}, {200, `{"uid":"uid-alpha"}` + strings.Repeat(" ", 512), false},
+		{200, `{"uid":"uid-alpha"}`, true},
+	} {
+		tr.fallback, tr.response = tc.code, tc.body
+		if got := f.proxy.filesReady(f.ctx, scope.DefaultNamespace, "alpha"); got != tc.ready {
+			t.Fatalf("code=%d body=%q ready=%v", tc.code, tc.body, got)
+		}
+	}
 }
 
 func (*scriptedFilesTransport) Dial(context.Context, agentTarget, string, string) (*websocket.Conn, *http.Response, error) {
@@ -61,7 +90,7 @@ var filesTestStart = time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 const filesTestUID = "uid-alpha"
 
 func filesTestServer(annotations map[string]any, suspend bool) *unstructured.Unstructured {
-	meta := map[string]any{"name": "alpha", "namespace": scope.DefaultNamespace, "uid": filesTestUID}
+	meta := map[string]any{"name": "alpha", "namespace": scope.DefaultNamespace, "uid": filesTestUID, "resourceVersion": "19"}
 	if annotations != nil {
 		meta["annotations"] = annotations
 	}
@@ -78,10 +107,12 @@ func gamePodNamed(name string) *corev1.Pod {
 }
 
 type filesFixture struct {
-	proxy   *proxy
-	typed   *k8sfake.Clientset
-	tr      *scriptedFilesTransport
-	patches []string
+	ctx       context.Context
+	authorize func(http.Handler) http.Handler
+	proxy     *proxy
+	typed     *k8sfake.Clientset
+	tr        *scriptedFilesTransport
+	patches   []string
 }
 
 // newFilesFixture wires a proxy to fake dynamic and typed clients. Every GameServer patch is
@@ -104,13 +135,15 @@ func newFilesFixture(t *testing.T, gs *unstructured.Unstructured, tr *scriptedFi
 		transport: tr,
 		remoteUID: filesTestUID,
 	}
+	f.authorize = fileSession(t, filesTestRegistry(t, f.proxy.k), scope.DefaultCluster)
+	f.ctx = transferContext(t, f.authorize, "files/download?path=/a")
 	return f
 }
 
 func TestEnsureFilesRunningServerIsNotTouched(t *testing.T) {
 	f := newFilesFixture(t, filesTestServer(nil, false), &scriptedFilesTransport{})
 	clock := &fakeFilesClock{now: filesTestStart}
-	if err := f.proxy.ensureFilesWith(t.Context(), scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
+	if err := f.proxy.ensureFilesWith(f.ctx, scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
 		t.Fatalf("running server: %v", err)
 	}
 	if len(f.patches) != 0 {
@@ -122,9 +155,11 @@ func TestEnsureFilesRunningServerIsNotTouched(t *testing.T) {
 }
 
 func TestEnsureFilesSuspendedServerRequestsOnePod(t *testing.T) {
-	f := newFilesFixture(t, filesTestServer(nil, true), &scriptedFilesTransport{})
+	gs := filesTestServer(nil, true)
+	gs.SetResourceVersion("37")
+	f := newFilesFixture(t, gs, &scriptedFilesTransport{})
 	clock := &fakeFilesClock{now: filesTestStart}
-	if err := f.proxy.ensureFilesWith(t.Context(), scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
+	if err := f.proxy.ensureFilesWith(f.ctx, scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
 		t.Fatalf("suspended server: %v", err)
 	}
 	if len(f.patches) != 1 {
@@ -132,11 +167,16 @@ func TestEnsureFilesSuspendedServerRequestsOnePod(t *testing.T) {
 	}
 	var body struct {
 		Metadata struct {
-			Annotations map[string]string `json:"annotations"`
+			UID             string            `json:"uid"`
+			ResourceVersion string            `json:"resourceVersion"`
+			Annotations     map[string]string `json:"annotations"`
 		} `json:"metadata"`
 	}
 	if err := json.Unmarshal([]byte(f.patches[0]), &body); err != nil {
 		t.Fatalf("patch is not JSON: %v", err)
+	}
+	if body.Metadata.UID != filesTestUID || body.Metadata.ResourceVersion != gs.GetResourceVersion() {
+		t.Fatalf("file pod stamp can reach a changed server: %s", f.patches[0])
 	}
 	// Only the files stamp is written: no wake annotation and no spec change.
 	if len(body.Metadata.Annotations) != 1 {
@@ -155,7 +195,7 @@ func TestEnsureFilesFreshStampSkipsPatch(t *testing.T) {
 	tr := &scriptedFilesTransport{}
 	f := newFilesFixture(t, filesTestServer(map[string]any{filesRequestedAtAnnotation: stamp}, true), tr)
 	clock := &fakeFilesClock{now: filesTestStart}
-	if err := f.proxy.ensureFilesWith(t.Context(), scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
+	if err := f.proxy.ensureFilesWith(f.ctx, scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
 		t.Fatalf("fresh stamp: %v", err)
 	}
 	if len(f.patches) != 0 {
@@ -170,7 +210,7 @@ func TestEnsureFilesStaleStampPatches(t *testing.T) {
 	stamp := filesTestStart.Add(-90 * time.Second).Format(time.RFC3339)
 	f := newFilesFixture(t, filesTestServer(map[string]any{filesRequestedAtAnnotation: stamp}, true), &scriptedFilesTransport{})
 	clock := &fakeFilesClock{now: filesTestStart}
-	if err := f.proxy.ensureFilesWith(t.Context(), scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
+	if err := f.proxy.ensureFilesWith(f.ctx, scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
 		t.Fatalf("stale stamp: %v", err)
 	}
 	if len(f.patches) != 1 {
@@ -182,7 +222,7 @@ func TestEnsureFilesAsleepCountsAsStopped(t *testing.T) {
 	asleep := map[string]any{filesIdleAsleepAnnotation: filesTestStart.Add(-time.Hour).Format(time.RFC3339)}
 	f := newFilesFixture(t, filesTestServer(asleep, false), &scriptedFilesTransport{})
 	clock := &fakeFilesClock{now: filesTestStart}
-	if err := f.proxy.ensureFilesWith(t.Context(), scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
+	if err := f.proxy.ensureFilesWith(f.ctx, scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
 		t.Fatalf("asleep server: %v", err)
 	}
 	if len(f.patches) != 1 {
@@ -206,7 +246,7 @@ func TestEnsureFilesWaitsForGamePodThenAgent(t *testing.T) {
 			_ = f.typed.CoreV1().Pods(scope.DefaultNamespace).Delete(t.Context(), "alpha-0", metav1.DeleteOptions{})
 		}
 	}
-	if err := f.proxy.ensureFilesWith(t.Context(), scope.DefaultNamespace, "alpha", clock.Now, sleep); err != nil {
+	if err := f.proxy.ensureFilesWith(f.ctx, scope.DefaultNamespace, "alpha", clock.Now, sleep); err != nil {
 		t.Fatalf("waiting server: %v", err)
 	}
 	if len(f.patches) != 1 {
@@ -216,8 +256,8 @@ func TestEnsureFilesWaitsForGamePodThenAgent(t *testing.T) {
 		t.Fatalf("agent calls = %d, want 3 (pod gone is checked first)", len(tr.paths))
 	}
 	for _, p := range tr.paths {
-		if p != "/files/stat" {
-			t.Fatalf("readiness path = %q, want /files/stat", p)
+		if p != "/scoped/files/ready" {
+			t.Fatalf("readiness path = %q, want /scoped/files/ready", p)
 		}
 	}
 }
@@ -226,7 +266,7 @@ func TestEnsureFilesStartingAfterDeadline(t *testing.T) {
 	tr := &scriptedFilesTransport{fallback: http.StatusBadGateway}
 	f := newFilesFixture(t, filesTestServer(nil, true), tr)
 	clock := &fakeFilesClock{now: filesTestStart}
-	err := f.proxy.ensureFilesWith(t.Context(), scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep)
+	err := f.proxy.ensureFilesWith(f.ctx, scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep)
 	if !errors.Is(err, errFilesStarting) {
 		t.Fatalf("err = %v, want errFilesStarting", err)
 	}
@@ -240,7 +280,7 @@ func TestEnsureFilesWrites503WithStartingID(t *testing.T) {
 	f := newFilesFixture(t, filesTestServer(nil, true), tr)
 	clock := &fakeFilesClock{now: filesTestStart}
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/files/stat", nil)
+	req := httptest.NewRequestWithContext(f.ctx, http.MethodGet, "/servers/alpha/files/stat", nil)
 	req.Header.Set("Accept", "application/problem+json")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("name", "alpha")

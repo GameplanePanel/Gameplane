@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -57,8 +56,7 @@ func clusterActionsClient(t *testing.T) *kube.Client {
 }
 
 func TestClusterActions_DisabledReturns501(t *testing.T) {
-	r := chi.NewRouter()
-	MountClusterActions(r, clusterActionsClient(t), false, "")
+	r := clusterActionTestRouter(t, clusterActionsClient(t), false, "", "gameplane-admin")
 
 	for _, path := range []string{"/cluster/nodes:join", "/cluster/kubeconfig"} {
 		rr := httptest.NewRecorder()
@@ -71,8 +69,7 @@ func TestClusterActions_DisabledReturns501(t *testing.T) {
 
 func TestClusterActions_AddNodeCreatesBootstrapToken(t *testing.T) {
 	k := clusterActionsClient(t)
-	r := chi.NewRouter()
-	MountClusterActions(r, k, true, "")
+	r := clusterActionTestRouter(t, k, true, "", "gameplane-admin")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster/nodes:join", nil))
@@ -116,8 +113,7 @@ func TestClusterActions_AddNodeCreatesBootstrapToken(t *testing.T) {
 // ClusterIP the API's own kube client talks to, when one is set.
 func TestClusterActions_AddNodeUsesExternalAddress(t *testing.T) {
 	k := clusterActionsClient(t)
-	r := chi.NewRouter()
-	MountClusterActions(r, k, true, "203.0.113.10:6443")
+	r := clusterActionTestRouter(t, k, true, "203.0.113.10:6443", "gameplane-admin")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster/nodes:join", nil))
@@ -148,8 +144,7 @@ func TestClusterActions_KubeconfigUsesExternalAddress(t *testing.T) {
 			TLSClientConfig: rest.TLSClientConfig{CAData: testCAPEM(t)},
 		},
 	}
-	r := chi.NewRouter()
-	MountClusterActions(r, k, true, "k8s.example.com:6443")
+	r := clusterActionTestRouter(t, k, true, "k8s.example.com:6443", "gameplane-admin")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster/kubeconfig", nil))

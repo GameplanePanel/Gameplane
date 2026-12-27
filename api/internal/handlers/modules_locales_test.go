@@ -18,16 +18,51 @@ const (
 
 func localesFixture(t *testing.T, data map[string]string) http.Handler {
 	t.Helper()
-	k := fakeKubeClient(newModule("mc", map[string]any{"name": "minecraft"}))
+	return localesWithOwners(t, data, nil)
+}
+
+func localesWithOwners(t *testing.T, data map[string]string, alter func(*metav1.OwnerReference, *metav1.OwnerReference)) http.Handler {
+	t.Helper()
+	mod := newModule("mc", map[string]any{"name": "minecraft"})
+	tmpl := templateObj("mc", nil)
+	testObjectIdentity(tmpl)
+	installed, published := metav1.NewControllerRef(mod, mod.GroupVersionKind()), metav1.NewControllerRef(tmpl, tmpl.GroupVersionKind())
+	if alter != nil {
+		alter(installed, published)
+	}
+	tmpl.SetOwnerReferences([]metav1.OwnerReference{*installed})
+	k := fakeKubeClient(mod, tmpl)
 	if data != nil {
 		if _, err := k.Typed.CoreV1().ConfigMaps("gameplane-system").Create(t.Context(), &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "mc-locales", Namespace: "gameplane-system"},
-			Data:       data,
+			ObjectMeta: metav1.ObjectMeta{Name: "mc-locales", Namespace: "gameplane-system", UID: "locale-uid",
+				OwnerReferences: []metav1.OwnerReference{*published}},
+			Data: data,
 		}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return mountModulesRouter(k)
+	return mountModulesRouter(t, k)
+}
+
+func TestGetLocalesRejectsOtherOwners(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*metav1.OwnerReference, *metav1.OwnerReference)
+	}{
+		{"old installation", func(mod, _ *metav1.OwnerReference) { mod.UID = "old" }},
+		{"old template", func(_, tmpl *metav1.OwnerReference) { tmpl.UID = "old" }},
+		{"not controlled", func(_, tmpl *metav1.OwnerReference) { tmpl.Controller = nil }},
+		{"wrong API", func(mod, _ *metav1.OwnerReference) { mod.APIVersion = "unrelated.local/v1" }},
+		{"wrong kind", func(_, tmpl *metav1.OwnerReference) { tmpl.Kind = "GameServer" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := localesWithOwners(t, map[string]string{"fr.json": frJSON}, tc.change)
+			rr := do(t, r, http.MethodGet, "/modules/mc/locales/fr", nil)
+			if rr.Code != http.StatusOK || len(decodeLocales(t, rr.Body.Bytes())) != 0 {
+				t.Fatalf("served unrelated translations: %d %s", rr.Code, rr.Body)
+			}
+		})
+	}
 }
 
 func decodeLocales(t *testing.T, body []byte) map[string]string {

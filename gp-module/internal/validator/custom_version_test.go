@@ -93,6 +93,8 @@ func TestValidate_CustomVersion_Invalid(t *testing.T) {
 	cases := map[string]string{
 		"unanchored pattern": strings.Replace(cvValidRule, `'^1\.[0-9]{1,2}(\.[0-9]{1,2})?$'`, `'1\.[0-9]+'`, 1),
 		"inline flag":        strings.Replace(cvValidRule, `'^1\.[0-9]{1,2}(\.[0-9]{1,2})?$'`, `'^(?i)a$'`, 1),
+		"password alias":     cvValidRule + "  configSchema:\n    - {name: password, type: password, envName: VERSION}\n",
+		"mod list alias":     cvValidRule + "  capabilities:\n    mods:\n      idList: {env: VERSION}\n",
 		"no version env":     strings.Replace(cvValidRule, "    versionEnv: VERSION\n", "", 1),
 		"repeated loader":    strings.Replace(cvValidRule, "loader: vanilla", "loader: forge", 1),
 		"bounded last range": strings.Replace(cvValidRule, `{ image: "itzg/minecraft-server:java21`, `{ below: "1.21", image: "itzg/minecraft-server:java21`, 1),

@@ -162,19 +162,7 @@
           },
           "layoutAlignSelf": "STRETCH",
           "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
-          "texts": [
-            "Overview",
-            "Events",
-            "Console",
-            "Logs",
-            "Files",
-            "Mods",
-            "Modpacks",
-            "Players",
-            "Backups",
-            "Capture",
-            "Settings"
-          ]
+          "texts": ["Overview", "Console", "Logs", "Files", "Mods", "Modpacks", "Players", "Backups", "Settings"]
         },
         {
           "id": "1:4144",
@@ -222,7 +210,7 @@
                   "x": 0,
                   "y": 0,
                   "width": 732,
-                  "height": 280,
+                  "height": 278,
                   "layout": {
                     "mode": "VERTICAL",
                     "gap": 24,
@@ -816,7 +804,7 @@
                       "x": 0,
                       "y": 182,
                       "width": 732,
-                      "height": 98,
+                      "height": 96,
                       "fills": [{"type": "SOLID", "color": "#1C1A20"}],
                       "strokes": [{"type": "SOLID", "color": "#2C2932"}],
                       "strokeWeight": 1,
@@ -839,23 +827,15 @@
                           "x": 0,
                           "y": 0,
                           "width": 732,
-                          "height": 56,
+                          "height": 54,
                           "strokes": [{"type": "SOLID", "color": "#2C2932"}],
                           "strokeWeight": 1,
-                          "layout": {
-                            "mode": "HORIZONTAL",
-                            "gap": 0,
-                            "padding": [20, 24, 20, 24],
-                            "primary": "SPACE_BETWEEN",
-                            "counter": "CENTER",
-                            "sizing": ["FIXED", "HUG"]
-                          },
                           "layoutAlignSelf": "STRETCH",
                           "variables": {"strokes/0/color": "border/border"},
                           "children": [
                             {
                               "id": "1:4180",
-                              "name": "text",
+                              "name": "Recent events",
                               "type": "TEXT",
                               "x": 24,
                               "y": 21,
@@ -867,17 +847,83 @@
                               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                             },
                             {
-                              "id": "1:4181",
-                              "name": "text",
-                              "type": "TEXT",
-                              "x": 665,
-                              "y": 20,
-                              "width": 43,
-                              "height": 16,
+                              "name": "All",
+                              "type": "FRAME",
+                              "x": 575,
+                              "y": 13,
+                              "width": 42,
+                              "height": 28,
                               "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
-                              "text": "View all",
-                              "font": ["Geist", 400, 12],
-                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "accent/accent"}
+                              "cornerRadius": 14,
+                              "children": [
+                                {
+                                  "name": "All",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 5,
+                                  "width": 42,
+                                  "height": 18,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "layoutAlignSelf": "STRETCH",
+                                  "text": "All",
+                                  "font": ["Geist", 400, 12],
+                                  "lineHeight": {"value": 18, "unit": "PIXELS"},
+                                  "align": "CENTER",
+                                  "variables": {"fontFamily": "typography/font-sans"}
+                                }
+                              ]
+                            },
+                            {
+                              "name": "Info",
+                              "type": "FRAME",
+                              "x": 621,
+                              "y": 13,
+                              "width": 46,
+                              "height": 28,
+                              "cornerRadius": 14,
+                              "children": [
+                                {
+                                  "name": "Info",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 5,
+                                  "width": 46,
+                                  "height": 18,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "layoutAlignSelf": "STRETCH",
+                                  "text": "Info",
+                                  "font": ["Geist", 400, 12],
+                                  "lineHeight": {"value": 18, "unit": "PIXELS"},
+                                  "align": "CENTER",
+                                  "variables": {"fontFamily": "typography/font-sans"}
+                                }
+                              ]
+                            },
+                            {
+                              "name": "Warnings",
+                              "type": "FRAME",
+                              "x": 668,
+                              "y": 13,
+                              "width": 65,
+                              "height": 28,
+                              "cornerRadius": 14,
+                              "children": [
+                                {
+                                  "name": "Warnings",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 5,
+                                  "width": 65,
+                                  "height": 18,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "layoutAlignSelf": "STRETCH",
+                                  "text": "Warnings",
+                                  "font": ["Geist", 400, 12],
+                                  "lineHeight": {"value": 18, "unit": "PIXELS"},
+                                  "align": "CENTER",
+                                  "variables": {"fontFamily": "typography/font-sans"}
+                                }
+                              ]
                             }
                           ]
                         },
@@ -886,7 +932,7 @@
                           "name": "Card Content",
                           "type": "FRAME",
                           "x": 0,
-                          "y": 56,
+                          "y": 54,
                           "width": 732,
                           "height": 42,
                           "layout": {
@@ -905,10 +951,10 @@
                               "type": "TEXT",
                               "x": 24,
                               "y": 0,
-                              "width": 434,
+                              "width": 91,
                               "height": 18,
                               "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                              "text": "No events yet. Lifecycle, backup, and agent activity will appear here.",
+                              "text": "No events yet.",
                               "font": ["Geist", 400, 14],
                               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                             }

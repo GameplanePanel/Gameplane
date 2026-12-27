@@ -68,6 +68,21 @@ func TestCreateNetworkCapture_RetriesOnConflict(t *testing.T) {
 	}
 }
 
+func TestCreateCaptureConflictCannotAdoptReplacement(t *testing.T) {
+	dyn := newCaptureFake()
+	updates := 0
+	dyn.PrependReactor("update", "networkcaptures", func(k8stesting.Action) (bool, runtime.Object, error) {
+		updates++
+		return true, nil, apierrors.NewConflict(GVRNetworkCapture.GroupResource(), "cap-test", nil)
+	})
+	dyn.PrependReactor("get", "networkcaptures", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "cap-test", "namespace": "gameplane-games", "uid": "replacement"}, "status": map[string]any{"phase": "Running"}}}, nil
+	})
+	if got, err := createTestCapture(t, dyn); err == nil || got != nil || updates != 1 {
+		t.Fatalf("replacement was adopted: %+v err=%v updates=%d", got, err, updates)
+	}
+}
+
 // TestCreateNetworkCapture_ConflictKeepsReconcilerPhase asserts the retry
 // never writes Pending over a phase the reconciler already advanced past:
 // re-driving a Running capture through the operator's Pending branch would
@@ -120,5 +135,76 @@ func TestCreateNetworkCapture_NonConflictErrorPropagates(t *testing.T) {
 	}
 	if got != nil {
 		t.Fatalf("want a nil capture alongside the error, got %+v", got)
+	}
+}
+
+func TestCaptureOwnerMustBeUnambiguous(t *testing.T) {
+	owner := metav1.OwnerReference{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "arena", UID: "current"}
+	nc := &NetworkCapture{ObjectMeta: metav1.ObjectMeta{Namespace: "games", Name: "cap", UID: "capture", OwnerReferences: []metav1.OwnerReference{owner}}}
+	nc.Spec.ServerRef.Name = "arena"
+	if !CaptureOwnedBy(nc, "games", "arena", "current") {
+		t.Fatal("valid owner was rejected")
+	}
+	for _, bad := range []metav1.OwnerReference{
+		owner,
+		{APIVersion: owner.APIVersion, Kind: owner.Kind, Name: owner.Name, UID: "previous"},
+		{APIVersion: owner.APIVersion, Kind: owner.Kind, Name: "other", UID: owner.UID},
+		{APIVersion: "other/v1", Kind: owner.Kind, Name: owner.Name, UID: owner.UID},
+		{APIVersion: "v1", Kind: "Secret", Name: "other", UID: "other"},
+	} {
+		nc.OwnerReferences = []metav1.OwnerReference{owner, bad}
+		if CaptureOwnedBy(nc, "games", "arena", "current") {
+			t.Errorf("conflicting owner accepted: %+v", bad)
+		}
+	}
+	nc.OwnerReferences = []metav1.OwnerReference{owner}
+	if CaptureOwnedBy(nc, "another", "arena", "current") || CaptureOwnedBy(nc, "games", "arena", "") {
+		t.Fatal("capture crossed namespace or missing server UID")
+	}
+}
+
+func TestStopCaptureRejectsRetargetingBetweenRetries(t *testing.T) {
+	for _, change := range []string{"server", "owner", "backend", "deleting", "revoked"} {
+		t.Run(change, func(t *testing.T) {
+			dyn := newCaptureFake()
+			c := &Client{Dynamic: dyn}
+			capture, err := createTestCapture(t, dyn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var writes int
+			dyn.PrependReactor("patch", "networkcaptures", func(k8stesting.Action) (bool, runtime.Object, error) {
+				writes++
+				return true, nil, apierrors.NewConflict(GVRNetworkCapture.GroupResource(), "cap-test", nil)
+			})
+			dyn.PrependReactor("get", "networkcaptures", func(k8stesting.Action) (bool, runtime.Object, error) {
+				if writes == 0 {
+					return false, nil, nil
+				}
+				current := *capture
+				switch change {
+				case "server":
+					current.Spec.ServerRef.Name = "replacement"
+				case "owner":
+					current.OwnerReferences = []metav1.OwnerReference{{Kind: "GameServer", UID: "stale"}}
+				case "backend":
+					current.Annotations = map[string]string{NodeCaptureNamespaceAnnotation: "diagnostics"}
+				case "deleting":
+					now := metav1.Now()
+					current.DeletionTimestamp = &now
+				}
+				obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&current)
+				return true, &unstructured.Unstructured{Object: obj}, err
+			})
+			check := func() error {
+				if change == "revoked" && writes > 0 {
+					return errors.New("capture authority withdrawn")
+				}
+				return nil
+			}
+			if _, err := c.StopReviewedCapture(t.Context(), capture, check); err == nil || writes != 1 {
+				t.Fatalf("retargeted stop was retried: writes=%d err=%v", writes, err)
+			}
+		})
 	}
 }

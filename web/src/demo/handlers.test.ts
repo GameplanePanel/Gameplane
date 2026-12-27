@@ -1,18 +1,13 @@
 // Website demo handlers (web/specs.md, "Website demo"): writes change the
 // in-memory sample data that later reads return, and nothing outside the
 // demo's own files reaches the network.
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { RequestHandler, getResponse, isPassthroughResponse } from "msw";
+import { describe, expect, it, vi } from "vitest";
+import { RequestHandler, getResponse, isPassthroughResponse, ws } from "msw";
 import type { BackupSchedule, GameServer, Restore, User } from "@/types";
 
 const BASE = "/demo/";
 
-// The demo writes into the screenshot dataset's module-level arrays, so each
-// test loads the modules afresh and starts from the sample data.
-beforeEach(() => {
-  vi.resetModules();
-});
-
+// Each build models a new tab in the same runtime, with its own mutable data.
 const build = async () => (await import("./handlers")).buildDemoHandlers(BASE);
 
 // getResponse takes HTTP handlers only; the WebSocket links are left out.
@@ -52,14 +47,25 @@ describe("buildDemoHandlers", () => {
       spec: { templateRef: { name: "valheim" } },
     });
     expect(created.status).toBe(201);
+    const server = await created.json() as GameServer;
+    expect(server.metadata.uid).toBeTruthy();
+    const detail = async () => call("GET", "/servers/demo-valheim");
+    expect((await (await detail()).json() as GameServer).metadata.uid).toBe(server.metadata.uid);
     expect(await serverNames(call)).toContain("demo-valheim");
     expect((await call("POST", "/servers", { metadata: { name: "demo-valheim" } })).status).toBe(409);
 
     const updated = await call("PUT", "/servers/demo-valheim", { spec: { templateRef: { name: "valheim" }, version: "2" } });
     expect(((await updated.json()) as GameServer).spec.version).toBe("2");
+    expect((await (await detail()).json() as GameServer).spec.version).toBe("2");
 
     expect((await call("DELETE", "/servers/demo-valheim")).status).toBe(204);
     expect(await serverNames(call)).not.toContain("demo-valheim");
+    expect((await detail()).status).toBe(404);
+    const replacement = await (await call("POST", "/servers", { metadata: { name: "demo-valheim" } })).json() as GameServer;
+    expect(replacement.metadata.uid).toBeTruthy();
+    expect(replacement.metadata.uid).not.toBe(server.metadata.uid);
+    expect((await (await detail()).json() as GameServer).metadata.uid).toBe(replacement.metadata.uid);
+    expect(await serverNames((await setup()).call)).not.toContain("demo-valheim");
   });
 
   it("names a server created without a name", async () => {
@@ -86,15 +92,33 @@ describe("buildDemoHandlers", () => {
     const copy = (await (await call("POST", `/servers/${name}:clone`, { newName: "demo-copy" })).json()) as GameServer;
     expect(copy.metadata.name).toBe("demo-copy");
     expect(await serverNames(call)).toContain("demo-copy");
+    const source = (await (await call("GET", `/servers/${name}`)).json()) as GameServer;
+    expect(copy.metadata.uid).toBeTruthy();
+    expect(copy.metadata.uid).not.toBe(source.metadata.uid);
+    expect(copy.metadata.annotations?.["gameplane.local/owner-id"]).toBe("1");
     const unnamed = (await (await call("POST", `/servers/${name}:clone`, {})).json()) as GameServer;
     expect(unnamed.metadata.name).toBe(`${name}-copy`);
   });
 
+  it("isolates capture opt-ins and annotations from new server identities", async () => {
+    const { call } = await setup();
+    const spec = { templateRef: { name: "valheim" }, capture: { enabled: true, nodeDiagnostic: true } };
+    expect((await call("POST", "/servers", { metadata: {name: "capture-on"}, spec })).status).toBe(400);
+    const source = "mc-survival";
+    const copy = await (await call("POST", `/servers/${source}:clone`, { newName: "clean-copy" })).json() as GameServer;
+    expect(copy.metadata.annotations).toEqual({"gameplane.local/owner-id":"1", "gameplane.local/owner":"admin"});
+    expect(copy.spec.capture).toBeUndefined();
+    expect(copy.status?.capture).toBeUndefined();
+    expect((await (await call("GET", `/servers/${source}`)).json() as GameServer).spec.capture?.enabled).toBe(true);
+  });
+
   it("signs out and back in", async () => {
     const { call } = await setup();
+    const other = await setup();
     expect((await call("GET", "/users/me")).status).toBe(200);
     expect((await call("POST", "/auth/logout")).status).toBe(204);
     expect((await call("GET", "/users/me")).status).toBe(401);
+    expect((await other.call("GET", "/users/me")).status).toBe(200);
     expect((await call("POST", "/auth/login", { username: "", password: "" })).status).toBe(401);
     expect((await call("POST", "/auth/login", { username: "anyone", password: "" })).status).toBe(401);
     expect((await call("POST", "/auth/login", { username: "", password: "anything" })).status).toBe(401);
@@ -132,6 +156,7 @@ describe("buildDemoHandlers", () => {
 
   it("keeps created, edited and deleted users", async () => {
     const { call } = await setup();
+    expect((await call("POST", "/users", { username: "undecided" })).status).toBe(400);
     const created = (await (await call("POST", "/users", { username: "demo-user", role: "viewer" })).json()) as User;
     const edited = (await (await call("PATCH", `/users/${created.id}`, { displayName: "Demo", email: "demo@example.com", role: "operator" })).json()) as User;
     expect(edited).toMatchObject({ displayName: "Demo", email: "demo@example.com", role: "operator" });
@@ -176,5 +201,20 @@ describe("buildDemoHandlers", () => {
 
   it("keeps the WebSocket mocks for the console and logs", async () => {
     expect((await build()).some((h) => !(h instanceof RequestHandler))).toBe(true);
+  });
+
+  it("reuses the four WebSocket links with fresh handlers for each dataset", async () => {
+    const sockets = async () => (await build()).filter((h) => !(h instanceof RequestHandler));
+    const first = await sockets();
+    expect(first).toHaveLength(4);
+    const link = vi.spyOn(ws, "link");
+    try {
+      const second = await sockets();
+      expect(second).toHaveLength(4);
+      expect(new Set([...first, ...second]).size).toBe(8);
+      expect(link).not.toHaveBeenCalled();
+    } finally {
+      link.mockRestore();
+    }
   });
 });

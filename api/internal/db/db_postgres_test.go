@@ -28,6 +28,9 @@ const postgresDSNEnv = "GAMEPLANE_TEST_POSTGRES_DSN"
 // exercising components that import db.
 var NewPostgresTestStore = newPostgresStore
 
+// NewAccessUpgradeSchema exposes an empty isolated CI schema to the reset rehearsal.
+var NewAccessUpgradeSchema = openPostgresSchema
+
 // newPostgresStore opens a migrated Store on a fresh schema of the test
 // database and drops the schema when the test ends.
 func newPostgresStore(t *testing.T) *Store {
@@ -342,18 +345,19 @@ func TestPostgres_ShareLinks(t *testing.T) {
 	if err != nil || len(list) != 2 {
 		t.Fatalf("list = %d links, %v", len(list), err)
 	}
-	if err := s.RevokeShareLink(ctx, "local", "default", "mc", link.ID); err != nil {
+	if err := s.RevokeServerShare(ctx, "local", "default", "mc", link.ID, link.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	if _, err := s.LookupShareLink(ctx, raw); !errors.Is(err, ErrShareLinkInvalid) {
 		t.Fatalf("lookup after revoke = %v, want ErrShareLinkInvalid", err)
 	}
-	if err := s.RevokeShareLink(ctx, "other", "default", "mc", link.ID); !errors.Is(err, ErrShareLinkNotFound) {
+	if err := s.RevokeServerShare(ctx, "other", "default", "mc", link.ID, link.ServerUID, time.Time{}); !errors.Is(err, ErrShareLinkNotFound) {
 		t.Fatalf("revoke in another cluster = %v, want ErrShareLinkNotFound", err)
 	}
-	if err := s.RevokeShareLink(ctx, "local", "default", "other-server", link.ID); !errors.Is(err, ErrShareLinkNotFound) {
+	if err := s.RevokeServerShare(ctx, "local", "default", "other-server", link.ID, link.ServerUID, time.Time{}); !errors.Is(err, ErrShareLinkNotFound) {
 		t.Fatalf("revoke on another server = %v, want ErrShareLinkNotFound", err)
 	}
+	testShareRevocationIdentity(t, s, uid)
 }
 
 // TestPostgres_DeleteUser checks DeleteUser's transaction on Postgres: the
@@ -608,6 +612,10 @@ func TestPostgres_ConcurrentMigrationAndManagement(t *testing.T) {
 	}
 	a := pgInsertUser(t, first, "manager-a", "admin")
 	b := pgInsertUser(t, second, "manager-b", "admin")
+	if _, err := first.DB.ExecContext(ctx, `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace)
+		VALUES ('deleting','collaborator',?,'local','games')`, a); err != nil {
+		t.Fatal(err)
+	}
 	tx, err := first.BeginUserManagement(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -633,6 +641,11 @@ func TestPostgres_ConcurrentMigrationAndManagement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = peerTx.Rollback() }()
+	var closed int
+	if err := peerTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE subject_id=? AND disposition='account-deleted'
+		AND decided_by IS NULL AND decided_at<>''`, a).Scan(&closed); err != nil || closed != 1 {
+		t.Fatalf("peer missing retained reset evidence: %d %v", closed, err)
+	}
 	roles := Roles{Reader: peerTx}
 	if managed, err := roles.UserManagesUsers(ctx, b); err != nil || !managed {
 		t.Fatalf("remaining manager=%t, err=%v", managed, err)

@@ -451,9 +451,16 @@ input:-webkit-autofill:focus {
    block above (0,2,0 beats 0,1,0; both unlayered) and HeroUI's 6px
    --field-radius default on .input (layered), inside dialogs only — round-7
    DMnEi ruling. */
+.modal__dialog .input {
+  height: 36px;
+}
+
+.modal__dialog .select__trigger {
+  min-height: 36px;
+}
+
 .modal__dialog .input,
 .modal__dialog .select__trigger {
-  height: 36px;
   display: flex;
   align-items: center;
   border-radius: 12px;
@@ -462,7 +469,6 @@ input:-webkit-autofill:focus {
 
 /* t3IY3u Grant Role Select (Co5v8) is 32px, round-6 ruling. (0,3,0) beats the (0,2,0) dialog field rule above. */
 .modal__dialog [data-grant-role] .select__trigger {
-  height: 32px;
   min-height: 32px;
 }
 
@@ -521,6 +527,25 @@ input:-webkit-autofill:focus {
   color: var(--field-foreground);
 }
 
+/* The chevron is absolutely positioned. Reserve its space after the
+   padding resets above and let long translations or role IDs wrap. */
+.select__trigger:has(.select__indicator) {
+  padding-inline-end: 32px;
+}
+
+.select__value {
+  min-width: 0;
+}
+
+.select__popover {
+  max-width: calc(100vw - 2rem);
+}
+
+.select__value,
+.select__popover .list-box-item {
+  overflow-wrap: anywhere;
+}
+
 .dropdown__popover {
   border-radius: 8px;
 }
@@ -564,6 +589,41 @@ input:-webkit-autofill:focus {
 /* Users & RBAC section tabs (Dpb9f) keep the 6px selected radius. */
 .users-rbac-tabs .tabs__tab[data-selected="true"] {
   border-radius: 6px;
+}
+
+/* Permission changes can leave a third tab on its own row. Keep both
+   rows inside the track, including longer translated labels. */
+@media (width < 40rem) {
+  .tabs__list.cluster-detail-tabs {
+    width: 100%;
+    min-width: 0;
+    border-radius: 16px;
+  }
+
+  .tabs__list.cluster-detail-tabs .tabs__tab {
+    min-width: 0;
+    height: auto;
+    min-height: 2rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Keep counts on the same line as their titles. Wrap between tabs and
+   scroll this track only if a single translation cannot fit (621384123-135). */
+.tabs__list.users-rbac-tabs {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  flex-wrap: wrap;
+  overflow-x: auto;
+}
+
+@media (max-width: 47.99rem) {
+  .tabs__list.users-rbac-tabs {
+    width: 100%;
+    border-radius: 12px;
+  }
 }
 
 /* Settings sub-nav (EV8mp): items sit straight on the nav panel, which owns

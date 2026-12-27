@@ -1,0 +1,429 @@
+{
+  "file": "621384123-135",
+  "name": "Gameplane/Users & RBAC — Mobile navigation",
+  "type": "FRAME",
+  "x": 10415,
+  "y": 146573,
+  "width": 390,
+  "height": 444,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "children": [
+    {
+      "name": "Users & RBAC",
+      "type": "TEXT",
+      "x": 24,
+      "y": 20,
+      "width": 342,
+      "height": 32,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Users & RBAC",
+      "font": ["Geist", 600, 23],
+      "lineHeight": {"value": 32, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Manage access to the Gameplane control plane.",
+      "type": "TEXT",
+      "x": 24,
+      "y": 56,
+      "width": 342,
+      "height": 20,
+      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Manage access to the Gameplane control plane.",
+      "font": ["Geist", 400, 14],
+      "lineHeight": {"value": 20, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Audit log",
+      "type": "FRAME",
+      "x": 24,
+      "y": 92,
+      "width": 112,
+      "height": 36,
+      "strokes": [{"type": "SOLID", "color": "#433D4A"}],
+      "strokeWeight": 1,
+      "cornerRadius": 9,
+      "children": [
+        {
+          "name": "Ledger",
+          "type": "FRAME",
+          "x": 13,
+          "y": 10,
+          "width": 13,
+          "height": 15,
+          "strokes": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "strokeWeight": 1,
+          "cornerRadius": 2,
+          "children": [
+            {
+              "name": "Line",
+              "type": "FRAME",
+              "x": 3,
+              "y": 4,
+              "width": 7,
+              "height": 1,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}]
+            },
+            {
+              "name": "Line",
+              "type": "FRAME",
+              "x": 3,
+              "y": 8,
+              "width": 7,
+              "height": 1,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}]
+            }
+          ]
+        },
+        {
+          "name": "Audit log",
+          "type": "TEXT",
+          "x": 32,
+          "y": 8,
+          "width": 72,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Audit log",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "align": "CENTER",
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Invite user",
+      "type": "FRAME",
+      "x": 144,
+      "y": 92,
+      "width": 132,
+      "height": 36,
+      "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+      "cornerRadius": 18,
+      "children": [
+        {
+          "name": "+",
+          "type": "TEXT",
+          "x": 12,
+          "y": 7,
+          "width": 18,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "+",
+          "font": ["Geist", 400, 18],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "align": "CENTER",
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Invite user",
+          "type": "TEXT",
+          "x": 29,
+          "y": 8,
+          "width": 91,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Invite user",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "align": "CENTER",
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Access sections",
+      "type": "FRAME",
+      "x": 24,
+      "y": 150,
+      "width": 342,
+      "height": 104,
+      "fills": [{"type": "SOLID", "color": "#252229"}],
+      "cornerRadius": 12,
+      "children": [
+        {
+          "name": "Users — Selected",
+          "type": "FRAME",
+          "x": 4,
+          "y": 4,
+          "width": 90,
+          "height": 32,
+          "fills": [{"type": "SOLID", "color": "#321927"}],
+          "cornerRadius": 6,
+          "children": [
+            {
+              "name": "Users",
+              "type": "TEXT",
+              "x": 8,
+              "y": 6,
+              "width": 50,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#FF86BD"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Users",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "(2)",
+              "type": "TEXT",
+              "x": 57,
+              "y": 6,
+              "width": 24,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#DFA0BF"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "(2)",
+              "font": ["Geist", 400, 12],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Panel Roles",
+          "type": "FRAME",
+          "x": 94,
+          "y": 4,
+          "width": 128,
+          "height": 32,
+          "cornerRadius": 6,
+          "children": [
+            {
+              "name": "Panel Roles",
+              "type": "TEXT",
+              "x": 8,
+              "y": 6,
+              "width": 88,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Panel Roles",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "(3)",
+              "type": "TEXT",
+              "x": 95,
+              "y": 6,
+              "width": 24,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "(3)",
+              "font": ["Geist", 400, 12],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Service Accounts",
+          "type": "FRAME",
+          "x": 4,
+          "y": 36,
+          "width": 142,
+          "height": 32,
+          "cornerRadius": 6,
+          "children": [
+            {
+              "name": "Service Accounts",
+              "type": "TEXT",
+              "x": 0,
+              "y": 6,
+              "width": 142,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Service Accounts",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Identity Providers",
+          "type": "FRAME",
+          "x": 146,
+          "y": 36,
+          "width": 150,
+          "height": 32,
+          "cornerRadius": 6,
+          "children": [
+            {
+              "name": "Identity Providers",
+              "type": "TEXT",
+              "x": 0,
+              "y": 6,
+              "width": 150,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Identity Providers",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Server Role Library",
+          "type": "FRAME",
+          "x": 4,
+          "y": 68,
+          "width": 164,
+          "height": 32,
+          "cornerRadius": 6,
+          "children": [
+            {
+              "name": "Server Role Library",
+              "type": "TEXT",
+              "x": 0,
+              "y": 6,
+              "width": 164,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Server Role Library",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Search the directory",
+      "type": "FRAME",
+      "x": 24,
+      "y": 266,
+      "width": 342,
+      "height": 36,
+      "fills": [{"type": "SOLID", "color": "#18161A"}],
+      "strokes": [{"type": "SOLID", "color": "#37333D"}],
+      "strokeWeight": 1,
+      "cornerRadius": 12,
+      "children": [
+        {
+          "name": "Magnifier",
+          "type": "FRAME",
+          "x": 13,
+          "y": 11,
+          "width": 12,
+          "height": 12,
+          "strokes": [{"type": "SOLID", "color": "#A8A2AF"}],
+          "strokeWeight": 1.5,
+          "cornerRadius": 6
+        },
+        {
+          "name": "Handle",
+          "type": "FRAME",
+          "x": 21.59,
+          "y": 22.9,
+          "width": 6,
+          "height": 1.5,
+          "rotation": 45,
+          "fills": [{"type": "SOLID", "color": "#A8A2AF"}],
+          "cornerRadius": 0.7
+        },
+        {
+          "name": "Search users…",
+          "type": "TEXT",
+          "x": 34,
+          "y": 8,
+          "width": 194,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Search users…",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Find an account",
+      "type": "FRAME",
+      "x": 24,
+      "y": 326,
+      "width": 342,
+      "height": 92,
+      "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+      "cornerRadius": 12,
+      "children": [
+        {
+          "name": "Exact username",
+          "type": "TEXT",
+          "x": 16,
+          "y": 14,
+          "width": 182,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Exact username",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Username",
+          "type": "FRAME",
+          "x": 16,
+          "y": 40,
+          "width": 192,
+          "height": 36,
+          "fills": [{"type": "SOLID", "color": "#161419"}],
+          "strokes": [{"type": "SOLID", "color": "#3A3740"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12
+        },
+        {
+          "name": "Find account — Disabled",
+          "type": "FRAME",
+          "x": 216,
+          "y": 44,
+          "width": 110,
+          "height": 32,
+          "fills": [{"type": "SOLID", "color": "#783251"}],
+          "cornerRadius": 12,
+          "children": [
+            {
+              "name": "Find account",
+              "type": "TEXT",
+              "x": 0,
+              "y": 6,
+              "width": 110,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#C49AAE"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Find account",
+              "font": ["Geist", 600, 13],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

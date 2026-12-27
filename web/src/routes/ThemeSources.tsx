@@ -16,7 +16,7 @@ import { SettingsNav } from "@/components/ui/SettingsNav";
 import { ThemeSourceDialog } from "@/components/themes/ThemeSourceDialog";
 import { themeErrorText } from "@/components/themes/useThemeActions";
 import { formatThemeMessage, themeSourcesMessages as M } from "@/components/themes/messages";
-import { can, useMe } from "@/lib/auth";
+import { adminSettingsNav, useMe } from "@/lib/auth";
 import { ThemeSources as ThemeSourcesApi } from "@/lib/endpoints";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { formatRelative } from "@/lib/utils";
@@ -165,7 +165,7 @@ export function ThemeSourcesPage() {
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         <SettingsNav
           active="themeSources"
-          showAdminSections={can(me, "config:manage")}
+          {...adminSettingsNav(me)}
           showThemeSources
           onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
         />

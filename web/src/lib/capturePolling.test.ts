@@ -33,6 +33,12 @@ describe("captureListRefetchMs", () => {
     expect(captureListRefetchMs(undefined, "a")).toBe(CAPTURE_LIST_POLL_MS);
   });
 
+  it("does not follow a replacement with the same capture ID", () => {
+    const active = list(makeCapture({ captureId: "a", uid: "new", phase: "Running" }));
+    expect(captureListRefetchMs(active, "a", "old")).toBe(CAPTURE_LIST_POLL_MS);
+    expect(captureListRefetchMs(active, "a", "new")).toBe(CAPTURE_STOPPING_POLL_MS);
+  });
+
   it("polls faster while the stopped capture is still Running or Pending", () => {
     expect(captureListRefetchMs(list(makeCapture({ captureId: "a", phase: "Running" })), "a")).toBe(
       CAPTURE_STOPPING_POLL_MS,

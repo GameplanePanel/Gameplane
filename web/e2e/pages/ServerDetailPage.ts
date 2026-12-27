@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 // Page Object for /servers/$name. Encapsulates common interactions on the
 // ServerDetail page: navigating tabs, accessing lifecycle actions, etc.
@@ -30,7 +30,45 @@ export class ServerDetailPage {
     await this.page.goto(url);
   }
 
-  // Navigate to a tab by label (Overview, Events, Console, Logs, Files, Mods, Modpacks, Players, Backups, Capture, Settings)
+  async waitForRunning(): Promise<void> {
+    await expect(this.page.locator("header").getByText(/^running$/i).first()).toBeVisible({ timeout: 150_000 });
+  }
+
+  async openStream(server: { name: string; uid: string }, tab: "Console" | "Logs"): Promise<URL> {
+    const path = `/ws/servers/${server.name}/${tab === "Console" ? "console-pty" : "logs/pod"}`;
+    const [socket] = await Promise.all([
+      this.page.waitForEvent("websocket", {
+        predicate: ws => new URL(ws.url()).pathname === path,
+        timeout: 30_000,
+      }),
+      this.clickTab(tab),
+    ]);
+    const url = new URL(socket.url());
+    expect(url.searchParams.get("expectedUID")).toBe(server.uid);
+    expect(url.searchParams.get("namespace")).toBe("gameplane-games");
+    expect(url.searchParams.get("cluster") ?? "local").toBe("local");
+    return url;
+  }
+
+  // An empty view can also mean the agent is restarting. Assert that the
+  // browser actually read the root of the reviewed server.
+  async refreshRootFiles(server: { name: string; uid: string }): Promise<string[]> {
+    const [listing] = await Promise.all([
+      this.page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === "GET" &&
+          url.pathname === `/servers/${server.name}/files/list` && url.searchParams.get("path") === "/";
+      }, { timeout: 10_000 }),
+      this.page.getByRole("button", { name: "Refresh", exact: true }).click({ timeout: 10_000 }),
+    ]);
+    expect(listing.status()).toBe(200);
+    expect(listing.request().headers()["x-gameplane-server-uid"]).toBe(server.uid);
+    const entries = await listing.json() as Array<{ name: string }>;
+    expect(Array.isArray(entries)).toBe(true);
+    return entries.map(entry => entry.name);
+  }
+
+  // Navigate to a visible tab by label.
   async clickTab(label: string): Promise<void> {
     await this.tablist.getByRole("tab", { name: new RegExp(`^${label}$`, "i") }).click();
   }

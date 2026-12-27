@@ -63,6 +63,8 @@ export function buildDemoHandlers(base: string): Handler[] {
   let signedIn = true;
 
   const findServer = (name: string) => servers.find((s) => s.metadata.name === name);
+  const creator = users[0];
+  const owner = () => ({ "gameplane.local/owner-id": String(creator.id), "gameplane.local/owner": creator.username });
 
   const stateful: Handler[] = [
     // Auth: the demo starts signed in; signing out shows the login page,
@@ -84,8 +86,15 @@ export function buildDemoHandlers(base: string): Handler[] {
     }),
 
     // Servers
+    // Screenshot mode fabricates a fallback for arbitrary names. A deleted
+    // demo server must stay gone, including on a subsequent access refresh.
+    http.get("/servers/:name", ({ params }) => {
+      const name = String(params.name);
+      if (!name.includes(":") && !findServer(name)) return new HttpResponse(null, { status: 404 });
+    }),
     http.post("/servers", async ({ request }) => {
-      const input = await body<GameServer>(request);
+      const input = await body<GameServer & { spec: { capture?: { nodeDiagnostic?: boolean } } }>(request);
+      if (input.spec?.capture?.enabled || input.spec?.capture?.nodeDiagnostic) return new HttpResponse(null, { status: 400 });
       const name = input.metadata?.name || `server-${servers.length + 1}`;
       if (findServer(name)) return new HttpResponse(`gameserver "${name}" already exists\n`, { status: 409 });
       const created = makeServer({
@@ -94,7 +103,7 @@ export function buildDemoHandlers(base: string): Handler[] {
           namespace: namespaceOf(request),
           uid: uid(),
           creationTimestamp: new Date().toISOString(),
-          annotations: { ...input.metadata?.annotations, "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" },
+          annotations: { ...input.metadata?.annotations, ...owner() },
         },
         spec: { templateRef: { name: "minecraft-java" }, ...input.spec },
         status: { phase: "Running", startedAt: new Date().toISOString(), agent: { playersOnline: 0, playersMax: 20 } },
@@ -122,10 +131,13 @@ export function buildDemoHandlers(base: string): Handler[] {
         const input = await body<{ newName: string }>(request);
         const name = input.newName || `${server.metadata.name}-copy`;
         if (findServer(name)) return new HttpResponse(`gameserver "${name}" already exists\n`, { status: 409 });
-        const copy: GameServer = {
-          ...structuredClone(server),
-          metadata: { ...structuredClone(server.metadata), name, uid: uid(), creationTimestamp: new Date().toISOString() },
-        };
+        const spec = structuredClone(server.spec);
+        delete spec.capture;
+        const copy = makeServer({
+          metadata: { namespace: server.metadata.namespace, name, uid: uid(), creationTimestamp: new Date().toISOString(), annotations: owner() },
+          spec,
+          status: { phase: "Running", startedAt: new Date().toISOString(), agent: { playersOnline: 0 } },
+        });
         servers.push(copy);
         return HttpResponse.json(copy);
       }
@@ -178,7 +190,8 @@ export function buildDemoHandlers(base: string): Handler[] {
     // Users
     http.post("/users", async ({ request }) => {
       const input = await body<User>(request);
-      const role = input.role ?? "viewer";
+      const role = typeof input.role === "string" && input.role.trim();
+      if (!role) return new HttpResponse(null, { status: 400 });
       const created = makeUser({
         id: Math.max(0, ...users.map((u) => u.id)) + 1,
         username: input.username || "new-user",
@@ -228,5 +241,5 @@ export function buildDemoHandlers(base: string): Handler[] {
   });
 
   // The default set answers the few endpoints the screenshot set leaves out.
-  return [navigation, ...stateful, ...buildScreenshotHandlers(), ...defaultHandlers, fallback];
+  return [navigation, ...stateful, ...buildScreenshotHandlers(data), ...defaultHandlers, fallback];
 }

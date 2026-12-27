@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { InviteUserDialog } from "./InviteUserDialog";
 
@@ -30,6 +30,22 @@ describe("InviteUserDialog", () => {
       />,
     );
     expect(screen.queryByText("Invite user")).not.toBeInTheDocument();
+  });
+
+  it("uses UTF-8 bytes for an invitation password and preserves its exact value", async () => {
+    const onInvite = vi.fn();
+    render(<InviteUserDialog open onOpenChange={() => {}} onInvite={onInvite}
+      disableSubmitUntilValid contactFieldsOptional submitLabel="Create user" />);
+    fireEvent.change(screen.getByLabelText("Username"),{target:{value:"alice"}});
+    const input = screen.getByLabelText("Initial password");
+    fireEvent.change(input,{target:{value:"é".repeat(5) + "x"}});
+    const submit = screen.getByRole("button",{name:"Create user"});
+    expect(submit).toBeDisabled();
+    expect(screen.getByText("At least 12 bytes in UTF-8.")).toBeVisible();
+    fireEvent.change(input,{target:{value:"é".repeat(6)}});
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+    expect(onInvite).toHaveBeenCalledWith("alice","","","é".repeat(6));
   });
 
   it("allows input in all fields", async () => {
@@ -132,7 +148,7 @@ describe("InviteUserDialog", () => {
     await user.type(inputs[3], "Short123");
     const inviteBtn = screen.getByRole("button", { name: /Invite user/i });
     await user.click(inviteBtn);
-    expect(screen.getByText("Password must be at least 12 characters")).toBeInTheDocument();
+    expect(screen.getByText("Password must be at least 12 bytes in UTF-8")).toBeInTheDocument();
   });
 
   it("calls onInvite with correct data when valid", async () => {
@@ -203,7 +219,7 @@ describe("InviteUserDialog", () => {
         roles={["admin", "operator", "viewer"]}
       />,
     );
-    expect(screen.getByText("Role")).toBeInTheDocument();
+    expect(screen.getByText("Panel access")).toBeInTheDocument();
   });
 
   it("does not render a role select when roles are omitted", () => {
@@ -213,7 +229,7 @@ describe("InviteUserDialog", () => {
         onOpenChange={() => {}}
       />,
     );
-    expect(screen.queryByText("Role")).not.toBeInTheDocument();
+    expect(screen.queryByText("Panel access")).not.toBeInTheDocument();
   });
 
   it("passes the selected role to onInvite when roles are provided", async () => {
@@ -232,6 +248,9 @@ describe("InviteUserDialog", () => {
     await user.type(inputs[1], "Alice Operator");
     await user.type(inputs[2], "alice@example.com");
     await user.type(inputs[3], "SecurePass123");
+    expect(screen.getByRole("button", { name: /Invite user/i })).toBeDisabled();
+    await user.click(document.getElementById("invite-role")!);
+    await user.click(await screen.findByRole("option", { name: "viewer" }));
     await user.click(screen.getByRole("button", { name: /Invite user/i }));
     expect(onInvite).toHaveBeenCalledWith(
       "alice",
@@ -259,7 +278,7 @@ describe("InviteUserDialog", () => {
     expect(onInvite).toHaveBeenCalledWith("oidc-user", "", "", "");
   });
 
-  it("shows the OIDC-invite description when contactFieldsOptional is set", () => {
+  it("describes one-time setup rather than promising a separate sign-in provider", () => {
     render(
       <InviteUserDialog
         open
@@ -267,7 +286,8 @@ describe("InviteUserDialog", () => {
         contactFieldsOptional
       />,
     );
-    expect(screen.getByText(/Leave password blank/i)).toBeInTheDocument();
+    expect(screen.getByText(/Leave blank to send a one-time setup link/i)).toBeInTheDocument();
+    expect(screen.queryByText(/OIDC invite/i)).toBeNull();
   });
 
   it("preemptively disables submit when disableSubmitUntilValid is set and username is empty", () => {

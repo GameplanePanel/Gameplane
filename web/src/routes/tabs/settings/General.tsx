@@ -5,7 +5,7 @@ import { DESCRIPTION_ANNOTATION, type SectionProps } from "./types";
 import { Field } from "./Field";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
-export function GeneralSection({ draft, onChange, template }: SectionProps) {
+export function GeneralSection({ draft, onChange, template, canOverrideImage }: SectionProps & { canOverrideImage?: boolean }) {
   const intl = useOptionalIntl();
   const annotations = draft.metadata.annotations ?? {};
   const labels = draft.metadata.labels ?? {};
@@ -62,7 +62,7 @@ export function GeneralSection({ draft, onChange, template }: SectionProps) {
         />
       </Field>
 
-      <Field label={intl.formatMessage({ id: "web.routes.tabs.settings.general.image_override", defaultMessage: "Image override", description: "General: field label for an optional container image that replaces the template's image" })} hint={intl.formatMessage({ id: "web.routes.tabs.settings.general.pin_a_specific_game_container_image", defaultMessage: "Pin a specific game-container image. Leave blank to use the template default.", description: "General: hint under the image override field; leave it blank to use the template's default image" })}>
+      {canOverrideImage && <Field label={intl.formatMessage({ id: "web.routes.tabs.settings.general.image_override", defaultMessage: "Image override", description: "General: field label for an optional container image that replaces the template's image" })} hint={intl.formatMessage({ id: "web.routes.tabs.settings.general.pin_a_specific_game_container_image", defaultMessage: "Pin a specific game-container image. Leave blank to use the template default.", description: "General: hint under the image override field; leave it blank to use the template's default image" })}>
         <Input
           value={draft.spec.image ?? ""}
           onChange={(e) =>
@@ -74,7 +74,7 @@ export function GeneralSection({ draft, onChange, template }: SectionProps) {
           placeholder={template?.spec.image ?? intl.formatMessage({ id: "web.routes.tabs.settings.general.template_image", defaultMessage: "(template image)", description: "General: placeholder of the image override input when the template image is unknown" })}
           spellCheck={false}
         />
-      </Field>
+      </Field>}
 
       <Field label={intl.formatMessage({ id: "web.routes.tabs.settings.general.labels", defaultMessage: "Labels", description: "General: field label for the list of Kubernetes labels set on the server" })} hint={intl.formatMessage({ id: "web.routes.tabs.settings.general.free_form_kubernetes_labels", defaultMessage: "Free-form Kubernetes labels.", description: "General: hint under the labels field saying labels are free-form Kubernetes labels" })}>
         <div className="space-y-2">

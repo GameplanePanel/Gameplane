@@ -238,7 +238,7 @@ func main() {
 	// and isn't meant to be trusted with the console/files/RCON routes that
 	// cert would also unlock.
 
-	statusSource := status.New(rconClient, statusSpec)
+	statusSource := status.NewForGame(rconClient, statusSpec, gameName, rconProtocol)
 	routes := protectedRoutes{
 		dataRoot:       dataRoot,
 		gameLogPath:    gameLogPath,
@@ -246,7 +246,7 @@ func main() {
 		rconClient:     rconClient,
 		commands:       commands,
 		gameName:       gameName,
-		modsSpec:       modsSpec,
+		mountMods:      mods.Routes(dataRoot, modsSpec),
 		playerActions:  playerActions,
 		quiesceSpec:    quiesceSpec,
 		lifecycleSpec:  lifecycleSpec,
@@ -263,6 +263,9 @@ func main() {
 	r.Route("/v1/targets/{uid}", func(protected chi.Router) {
 		protected.Use(authCheck.Middleware, target.Guard(serverUID))
 		routes.mount(protected)
+		if !filesOnly {
+			statusSource.MountScoped(protected.With(middleware.Timeout(30 * time.Second)))
+		}
 	})
 	// A file-only pod serves no game routes, so the pod-bound backup routes
 	// (quiesce, identity) are not mounted there either.
@@ -413,7 +416,7 @@ type protectedRoutes struct {
 	rconClient     rcon.Executor
 	commands       *rcon.Commands
 	gameName       string
-	modsSpec       *caps.Mods
+	mountMods      func(chi.Router)
 	playerActions  *caps.PlayerActions
 	quiesceSpec    *caps.Quiesce
 	lifecycleSpec  *caps.Lifecycle
@@ -443,7 +446,7 @@ func (p protectedRoutes) mount(protected chi.Router) {
 	}
 	logs.Mount(protected, p.dataRoot, p.gameLogPath)
 	console.Mount(protected, p.rconClient)
-	mods.Mount(protected, p.dataRoot, p.modsSpec)
+	p.mountMods(protected)
 
 	protected.Group(func(bounded chi.Router) {
 		bounded.Use(middleware.Timeout(30 * time.Second))

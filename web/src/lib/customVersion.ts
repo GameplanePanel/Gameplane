@@ -2,7 +2,7 @@
 // module gameversion (gameversion/gameversion.go). The API and the operator
 // decide; this copy lets the wizard and Settings → Version show the result
 // (image, loader, mods volume) and refuse a version before saving.
-import type { CustomVersionRule, CustomVersionSelection, GameVersion } from "@/types";
+import type { CustomVersionRule, CustomVersionSelection, GameServer, GameVersion } from "@/types";
 
 // A parsed game version: a release (dotted numbers, compared on the numbers
 // only, so 1.21-pre1 sorts as 1.21) or a weekly snapshot (YYwNN plus an
@@ -52,7 +52,7 @@ export function compareVersions(a: ParsedVersion, b: ParsedVersion): number {
 export type CustomVersionProblem = "empty" | "invalid" | "unknown_loader" | "no_image" | "not_supported";
 
 export type CustomVersionResult =
-  | { ok: true; entry: GameVersion; image: string }
+  | { ok: true; entry: GameVersion; image: string; runtimeTag?: string }
   | { ok: false; problem: CustomVersionProblem };
 
 function compilePattern(pattern: string): RegExp | undefined {
@@ -64,30 +64,46 @@ function compilePattern(pattern: string): RegExp | undefined {
   }
 }
 
-// imageFor returns the image of the first range whose bound is above v, else
-// the open last range; undefined when no range covers v.
-export function imageFor(rule: CustomVersionRule, v: ParsedVersion): string | undefined {
+// Resolve the range itself so a projected rule can display a runtime tag
+// without the private image path or digest.
+function rangeFor(rule: CustomVersionRule, v: ParsedVersion) {
   const ranges = v.weekly ? (rule.snapshotImages ?? []) : rule.images;
   for (const r of ranges) {
-    if (!r.below) return r.image;
+    if (!r.below) return r;
     const bound = parseBound(r.below, v.weekly);
-    if (bound && compareVersions(v, bound) < 0) return r.image;
+    if (bound && compareVersions(v, bound) < 0) return r;
   }
   return undefined;
 }
 
-// customVersionId is the entry id the operator records: "<version>+<loader>".
+export function imageFor(rule: CustomVersionRule, v: ParsedVersion): string | undefined {
+  return rangeFor(rule, v)?.image;
+}
+
+type VersionChoice = Pick<GameServer["spec"], "version" | "customVersion">;
+
+export function selectedVersion(spec?: VersionChoice): string {
+  return spec?.customVersion ? customVersionId(spec.customVersion) : spec?.version ?? "";
+}
+
+export function versionChoice(id: string): VersionChoice {
+  const separator = id.lastIndexOf("+");
+  if (separator < 0) return { version: id || undefined, customVersion: undefined };
+  return { version: undefined, customVersion: { version: id.slice(0, separator), loader: id.slice(separator + 1) } };
+}
+
+// customVersionId is the entry ID used by the operator.
 export function customVersionId(sel: CustomVersionSelection): string {
   return `${sel.version}+${sel.loader}`;
 }
 
 // rangesValid mirrors gameversion's checkRanges: every entry has an image,
 // only the last entry is open, and the bounds parse and strictly increase.
-function rangesValid(ranges: CustomVersionRule["images"], weekly: boolean): boolean {
+function rangesValid(ranges: CustomVersionRule["images"], weekly: boolean, selectionOnly = false): boolean {
   let prev: ParsedVersion | undefined;
   for (let i = 0; i < ranges.length; i++) {
     const r = ranges[i];
-    if (!r.image) return false;
+    if (selectionOnly ? typeof r.runtimeTag !== "string" : !r.image) return false;
     const last = i === ranges.length - 1;
     if (!r.below) {
       if (!last) return false;
@@ -104,10 +120,10 @@ function rangesValid(ranges: CustomVersionRule["images"], weekly: boolean): bool
 // ruleValid mirrors gameversion.CheckRule except the pattern syntax check,
 // which is left to the API (contracts/ui.md). A broken rule offers nothing.
 function ruleValid(rule: CustomVersionRule): boolean {
-  if (!rule.pattern || !rule.versionEnv || rule.loaders.length === 0 || rule.images.length === 0) return false;
+  if (!rule.pattern || (!rule.selectionOnly && (!rule.versionEnv || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(rule.versionEnv))) || rule.loaders.length === 0 || rule.images.length === 0) return false;
   const names = rule.loaders.map((l) => l.loader);
-  if (names.some((n) => !n) || new Set(names).size !== names.length) return false;
-  return rangesValid(rule.images, false) && rangesValid(rule.snapshotImages ?? [], true);
+  if (names.some((n) => !n || n.length > 40 || !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(n)) || new Set(names).size !== names.length) return false;
+  return rangesValid(rule.images, false, rule.selectionOnly) && rangesValid(rule.snapshotImages ?? [], true, rule.selectionOnly);
 }
 
 // resolveCustomVersion mirrors gameversion.Resolve and the operator's
@@ -121,22 +137,23 @@ export function resolveCustomVersion(
   const version = sel.version.trim();
   if (version === "") return { ok: false, problem: "empty" };
   const re = compilePattern(rule.pattern);
-  if (re && !re.test(version)) return { ok: false, problem: "invalid" };
+  if (version.length > 32 || (re && !re.test(version))) return { ok: false, problem: "invalid" };
   const loader = rule.loaders.find((l) => l.loader === sel.loader);
   if (!loader) return { ok: false, problem: "unknown_loader" };
   const parsed = parseVersion(version);
-  const image = parsed ? imageFor(rule, parsed) : undefined;
-  if (!image) return { ok: false, problem: "no_image" };
+  const range = parsed ? rangeFor(rule, parsed) : undefined;
+  if (!range) return { ok: false, problem: "no_image" };
   return {
     ok: true,
-    image,
+    image: rule.selectionOnly ? "" : range.image ?? "",
+    ...(rule.selectionOnly && { runtimeTag: range.runtimeTag }),
     entry: {
       id: customVersionId({ version, loader: loader.loader }),
       displayName: `${version} · ${loader.displayName || loader.loader}`,
-      image,
+      ...(!rule.selectionOnly && { image: range.image }),
       loader: loader.loader,
       gameVersion: version,
-      env: [...(loader.env ?? []), { name: rule.versionEnv, value: version }],
+      ...(!rule.selectionOnly && rule.versionEnv && { env: [...(loader.env ?? []), { name: rule.versionEnv, value: version }] }),
       custom: true,
     },
   };

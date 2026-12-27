@@ -13,12 +13,14 @@ export function ModpackActiveCard({
   view,
   mcLabel,
   canManage,
+  canRemove = canManage,
   onChangeVersion,
   onRemove,
 }: {
   view: ModpackView;
   mcLabel: string;
   canManage: boolean;
+  canRemove?: boolean;
   onChangeVersion(): void;
   onRemove(): void;
 }) {
@@ -32,7 +34,6 @@ export function ModpackActiveCard({
   const transitional = phase === "Pending" || phase === "BackingUp" || phase === "Applying";
   // While a removal is queued the only useful action is retrying a failed backup.
   const removalBlocksActions = removing && !backupFailed;
-  const actionsDisabled = !canManage || transitional || removalBlocksActions;
   const notPinned = !active.pinned;
 
   let chip: { label: string; color: ChipColor };
@@ -71,8 +72,6 @@ export function ModpackActiveCard({
     ? intl.formatMessage({ id: "web.components.modpack_active_card.retry_remove", defaultMessage: "Retry remove", description: "Modpack active card: button that retries removing the modpack after its backup failed" })
     : intl.formatMessage({ id: "web.components.modpack_active_card.remove", defaultMessage: "Remove", description: "Modpack active card: button that removes the active modpack" });
 
-  const tooltip = canManage ? undefined : intl.formatMessage({ id: "web.routes.tabs.modpacks.requires_operator_role", defaultMessage: "Requires operator role", description: "Modpacks: tooltip on a disabled install control for users without the operator role" });
-
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4">
       <div className="text-[11px] font-medium uppercase tracking-wide text-muted">
@@ -93,18 +92,18 @@ export function ModpackActiveCard({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span title={tooltip} tabIndex={tooltip ? 0 : undefined}>
-          <Button variant="outline" size="sm" isDisabled={actionsDisabled} onPress={onChangeVersion}>
+        {canManage && (
+          <Button variant="outline" size="sm" isDisabled={transitional || removing} onPress={onChangeVersion}>
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             {changeLabel}
           </Button>
-        </span>
-        <span title={tooltip} tabIndex={tooltip ? 0 : undefined}>
-          <Button variant="danger" size="sm" isDisabled={actionsDisabled} onPress={onRemove}>
+        )}
+        {canRemove && (
+          <Button variant="danger" size="sm" isDisabled={transitional || removalBlocksActions} onPress={onRemove}>
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             {removeLabel}
           </Button>
-        </span>
+        )}
       </div>
     </section>
   );

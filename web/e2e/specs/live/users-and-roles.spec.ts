@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { loginIfNeeded, seedUser, deleteUser } from "./_seed";
 import { LoginPage } from "../../pages/LoginPage";
+import { expectPhoneDialog } from "../../pages/phoneDialog";
 
 // Live users-and-roles coverage: the Users & RBAC page (web/src/routes/Users.tsx)
 // driven against the REAL API. Covers invite -> role change -> persisted
@@ -50,17 +51,23 @@ test.describe("live: users and roles", () => {
   });
 
   // Opens the Edit dialog for the given username via its row actions menu.
-  async function openEditDialog(page: Page, username: string): Promise<void> {
+  async function openEditDialog(page: Page, username: string) {
     await page.getByRole("button", { name: `Actions for ${username}` }).click();
     await page.getByRole("menuitem", { name: "Edit user" }).click();
-    await expect(page.getByRole("heading", { name: "Edit user" })).toBeVisible();
+    // The row actions popover also has role="dialog" during its exit animation.
+    const edit = page.getByRole("dialog", { name: "Edit user", exact: true });
+    await expect(edit.getByRole("heading", { name: "Edit user", exact: true })).toBeVisible();
+    await expect(edit.getByText(username, { exact: true })).toBeVisible();
+    return edit;
   }
 
   test("invite, promote to operator, persist, and sign in with the new role", async ({ page, browser }) => {
-    // 1. Invite a user with the default role (viewer).
+    // The reviewer must explicitly choose the invited account’s panel role.
     await page.getByRole("button", { name: "Invite user", exact: true }).click();
     await page.locator("#invite-username").fill(uname);
     await page.locator("#invite-password").fill(pw);
+    await page.locator("#invite-role").click();
+    await page.getByRole("option",{name:"viewer",exact:true}).click();
     await page.getByRole("button", { name: "Create user", exact: true }).click();
 
     const grid = page.getByRole("grid", { name: "Users list" });
@@ -68,14 +75,24 @@ test.describe("live: users and roles", () => {
     await expect(row).toBeVisible({ timeout: 15_000 });
     await expect(row.getByText("viewer", { exact: true })).toBeVisible();
 
+    // Opening and dismissing credential recovery must leave the new password intact.
+    await page.getByRole("button", { name: `Actions for ${uname}` }).click();
+    await page.getByRole("menuitem", { name: "Reset password", exact: true }).click();
+    const reset = page.getByRole("dialog", { name: `Reset password for ${uname}` });
+    await expectPhoneDialog(reset);
+    await expect(reset.getByRole("button", { name: "Set new password" })).toBeDisabled();
+    await reset.getByRole("button", { name: "Cancel" }).click();
+    await expect(reset).toBeHidden();
+
     // 2. Promote to operator through the Edit dialog's primary role.
-    await openEditDialog(page, uname);
-    await page.locator("#edit-role").click();
+    const edit = await openEditDialog(page, uname);
+    await expectPhoneDialog(edit);
+    await edit.locator("#edit-role").click();
     await page.getByRole("option", { name: "operator", exact: true }).click();
-    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await edit.getByRole("button", { name: "Save changes", exact: true }).click();
     await expect(row.getByText("operator", { exact: true })).toBeVisible({ timeout: 15_000 });
     // A successful save closes the dialog (Users.tsx save.onSuccess -> setEditing(null)).
-    await expect(page.getByRole("dialog")).toBeHidden({ timeout: 15_000 });
+    await expect(edit).toBeHidden({ timeout: 15_000 });
 
     // 3. The change survives a reload.
     await page.reload();
@@ -124,16 +141,16 @@ test.describe("live: users and roles", () => {
     await expect(page.getByRole("grid", { name: "Users list" }).getByRole("row").filter({ hasText: ghostName })).toBeVisible({
       timeout: 15_000,
     });
-    await openEditDialog(page, ghostName);
+    const edit = await openEditDialog(page, ghostName);
 
     // Delete the user behind the open dialog, then try to change its role.
     await deleteUser(request, ghost.id);
 
-    await page.locator("#edit-role").click();
+    await edit.locator("#edit-role").click();
     await page.getByRole("option", { name: "operator", exact: true }).click();
-    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await edit.getByRole("button", { name: "Save changes", exact: true }).click();
 
-    await expect(page.getByRole("dialog").getByRole("alert").filter({ hasText: "user not found" })).toBeVisible({
+    await expect(edit.getByRole("alert").filter({ hasText: "user not found" })).toBeVisible({
       timeout: 15_000,
     });
   });

@@ -36,8 +36,10 @@ func (t *remoteResponseTransport) RoundTrip(req *http.Request) (*http.Response, 
 	subresource := kubernetesPodStream(req.URL.Path)
 	// SPDY adds the Upgrade header inside its own cloned request. Its explicit
 	// stream negotiation header is visible to the surrounding REST wrappers.
-	requestedUpgrade := req.Header.Get("Upgrade") != "" ||
-		(subresource != "" && subresource != "log" && req.Header.Get("X-Stream-Protocol-Version") != "")
+	upgrades := req.Header.Values("Upgrade")
+	requestedUpgrade := subresource != "" && subresource != "log" &&
+		(len(upgrades) == 0 && req.Header.Get("X-Stream-Protocol-Version") != "" ||
+			len(upgrades) == 1 && (strings.EqualFold(upgrades[0], "SPDY/3.1") || strings.EqualFold(upgrades[0], "websocket")))
 	if resp.StatusCode == http.StatusSwitchingProtocols && !requestedUpgrade {
 		// Client-go buffers responses before checking their status. Never let a
 		// remote turn an ordinary observation into an unbounded raw connection.

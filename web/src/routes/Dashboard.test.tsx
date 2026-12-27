@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse, delay } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
+import { createDashboardQueryClient } from "@/lib/queryClient";
 import {
   makeServer,
   makeBackup,
@@ -50,6 +51,42 @@ describe("DashboardPage", () => {
     expect(screen.getByText("Recent backups")).toBeInTheDocument();
     // Admin (default /users/me) has audit:read → activity card shown.
     expect(await screen.findByText("Recent activity")).toBeInTheDocument();
+  });
+
+  it("withdraws inventory, audit and backup data when a refresh is denied", async () => {
+    let denied = false;
+    let refusals = 0;
+    const respond = (data: object) => {
+      if (!denied) return HttpResponse.json(data);
+      refusals++;
+      return new HttpResponse(null, {status: 403});
+    };
+    const inventory = {
+      cluster: "local", name: "Central", view: makeClusterView({nodes: [{name: "private-node", status: "Ready"}]}),
+      stats: makeClusterStats({usedStorageBytes: 37 * 1024 ** 3, totalStorageBytes: 321 * 1024 ** 3}),
+    };
+    const target = {cluster: "local", namespace: "gameplane-games", name: "daily", uid: "daily-uid"};
+    const resource = makeBackup({metadata: {name: "daily"}, spec: {serverRef: {name: "protected-server"}}});
+    server.use(
+      http.get("/fleet/inventory", () => respond({items:[inventory], issues:[], partial:false, totalReturned:1})),
+      http.get("/fleet/backups", () => respond({items:[{target,resource,permissions:[]}], issues:[], partial:false, totalReturned:1})),
+      http.get("/admin/audit", () => respond([makeAudit({actor:"hidden-actor", method:"POST", path:"/api/v1/servers/mc:start", target:"mc"})])),
+    );
+    const {client} = renderWithQuery(<DashboardPage />, { client: createDashboardQueryClient() });
+    await screen.findByText("hidden-actor started mc");
+    for (const label of ["local / private-node","37 GiB","protected-server","View nodes"]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    denied = true;
+    await act(async () => {
+      await Promise.all([["fleet","inventory"], ["fleet","backups"], ["audit"]].map(queryKey => client.refetchQueries({queryKey})));
+    });
+    expect(refusals).toBe(3);
+    await waitFor(() => {
+      for (const label of ["local / private-node","37 GiB","protected-server","View nodes","Recent activity","hidden-actor started mc"]) {
+        expect(screen.queryByText(label)).not.toBeInTheDocument();
+      }
+    });
   });
 
   it("shows a loading state while queries are pending", () => {
@@ -245,6 +282,19 @@ describe("DashboardPage", () => {
     await screen.findByText("Recent backups");
     expect(await screen.findByText("valheim-01")).toBeInTheDocument();
     expect(screen.getByText("2.1 GiB")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting snapshot ID")).toBeInTheDocument();
+  });
+
+  it("does not wait for a restic snapshot ID on a successful CSI backup", async () => {
+    const backup = makeBackup({
+      spec: {strategy:"volume-snapshot", serverRef:{name:"csi-only"}},
+      status: {phase:"Succeeded", snapshotReady:false},
+    });
+    server.use(http.get("/backups", () => HttpResponse.json({items:[backup]})));
+    renderWithQuery(<DashboardPage />);
+    await screen.findByText("csi-only");
+    expect(screen.getByText("Succeeded")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting snapshot ID")).not.toBeInTheDocument();
   });
 
   it("humanizes audit events across action types", async () => {
@@ -308,8 +358,10 @@ describe("DashboardPage", () => {
     );
     renderWithQuery(<DashboardPage />);
     await screen.findByText("Cluster resources");
-    // Nodes KPI tile falls back to "no node data" and the node list is omitted.
-    expect(screen.getByText("no node data")).toBeInTheDocument();
+    const card = screen.getByText("Nodes ready").closest("div.card");
+    expect(card).toBeInstanceOf(HTMLElement);
+    expect(within(card as HTMLElement).getByText("inventory unavailable")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /view nodes/i })).not.toBeInTheDocument();
   });
 
   it("renders gracefully when cluster and backup endpoints fail", async () => {
@@ -372,9 +424,10 @@ describe("DashboardPage", () => {
   });
 
   it("renders nodes section only when nodes exist", async () => {
-    server.use(http.get("/cluster", () => HttpResponse.json(makeClusterView({ nodes: [] }))));
+    server.use(http.get("/cluster", () => HttpResponse.json(makeClusterView({ nodes: [], total: 0, ready: 0 }))));
     renderWithQuery(<DashboardPage />);
     await screen.findByText("Cluster resources");
+    expect(screen.getByText("no node data")).toBeInTheDocument();
     expect(screen.queryByText("Nodes")).not.toBeInTheDocument();
   });
 

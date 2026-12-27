@@ -3,9 +3,14 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // TestDestinations_ClusterDispatch_Isolation proves that the Destinations
@@ -13,45 +18,53 @@ import (
 // 400, an empty cluster returns a valid 200 with an empty list, and the
 // default local cluster returns 200.
 func TestDestinations_ClusterDispatch_Isolation(t *testing.T) {
-	t.Run("cluster=ghost is rejected with 400", func(t *testing.T) {
-		resp := doJSON(t, http.MethodGet, "/backup-destinations?cluster=ghost", nil)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("GET /backup-destinations?cluster=ghost status = %d, want 400; body=%s", resp.StatusCode, readBody(t, resp))
-		}
+	remote := uniqueResourceName("paired")
+	env := pairedDispatchEnv(t, remote)
+	r := destinationRouterFor(t, &access.Runtime{Store: env.store, Registry: env.registry})
+	name := uniqueResourceName("local-repo")
+	created := do(t, r, http.MethodPost, "/backup-destinations", destinationCreate{Name: name, URL: "s3:archive", Password: "private"})
+	if created.Code != http.StatusOK {
+		t.Fatalf("create local destination: %d %s", created.Code, created.Body)
+	}
+	t.Cleanup(func() {
+		_ = kubeC.Typed.CoreV1().Secrets(scope.DefaultNamespace).Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
-
-	t.Run("cluster=other returns empty list", func(t *testing.T) {
-		resp := doJSON(t, http.MethodGet, "/backup-destinations?cluster=other", nil)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET /backup-destinations?cluster=other status = %d, want 200; body=%s", resp.StatusCode, readBody(t, resp))
+	if resp := do(t, r, http.MethodGet, "/backup-destinations?cluster=ghost", nil); resp.Code != http.StatusBadRequest {
+		t.Fatalf("unknown cluster: %d %s", resp.Code, resp.Body)
+	}
+	for _, suffix := range []string{"", "?cluster=local", "?cluster=" + remote} {
+		resp := do(t, r, http.MethodGet, "/backup-destinations"+suffix, nil)
+		var listed destinationListResp
+		if err := json.Unmarshal(resp.Body.Bytes(), &listed); err != nil || resp.Code != http.StatusOK || listed.Items == nil {
+			t.Fatalf("destinations %s: %d %s", suffix, resp.Code, resp.Body)
 		}
-		var result map[string]any
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-			t.Fatalf("decode response: %v", err)
+		if suffix == "?cluster="+remote {
+			if len(listed.Items) != 0 {
+				t.Fatalf("paired cluster returned %v", listed.Items)
+			}
+			continue
 		}
-		resp.Body.Close()
-		items, _ := result["items"].([]any)
-		if len(items) != 0 {
-			t.Errorf("GET /backup-destinations?cluster=other returned %d items, want 0 (empty cluster should have no destinations)", len(items))
+		found := false
+		for _, item := range listed.Items {
+			if item.Name == name && item.UID != "" {
+				found = true
+			}
 		}
-	})
-
-	t.Run("no cluster param defaults to local", func(t *testing.T) {
-		resp := doJSON(t, http.MethodGet, "/backup-destinations", nil)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET /backup-destinations status = %d, want 200; body=%s", resp.StatusCode, readBody(t, resp))
+		if !found {
+			t.Fatalf("local destination missing from %s", suffix)
 		}
-		resp.Body.Close()
-	})
+	}
 }
 
 // TestEvents_ClusterDispatch_UnknownClusterRejected proves that the Events
 // handler (SSE stream) resolves the cluster BEFORE writing any response headers,
 // so an unknown ?cluster= yields a clean 400 instead of a half-open stream.
 func TestEvents_ClusterDispatch_UnknownClusterRejected(t *testing.T) {
-	resp := doJSON(t, http.MethodGet, "/events?cluster=ghost", nil)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("GET /events?cluster=ghost status = %d, want 400; body=%s", resp.StatusCode, readBody(t, resp))
+	rt := &access.Runtime{Store: secAuditStore(t), Registry: clusterTestRegistry(kubeC)}
+	admin := workloadTestActor(t, rt.Store, "event-admin", "admin")
+	r := eventSessionRouter(t, rt, admin.ID)
+	resp := do(t, r, http.MethodGet, "/events?cluster=ghost", nil)
+	if resp.Code != http.StatusBadRequest || resp.Header().Get("Content-Type") == "text/event-stream" {
+		t.Fatalf("unknown cluster opened a stream: %d %s", resp.Code, resp.Body)
 	}
-	resp.Body.Close()
 }

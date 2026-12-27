@@ -32,6 +32,22 @@ test.describe("server detail tabs", () => {
     await loginIfNeeded(page);
   });
 
+  test("keeps both Overview columns within a narrow phone screen", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    await new ServerDetailPage(page).goto("alpha");
+    const cards = page.locator('[data-slot="card"]');
+    for (const label of ["CPU", "Memory", "Disk", "Connection", "Game status"]) {
+      await expect(cards.filter({ has: page.getByText(label, { exact: true }) })).toBeVisible();
+    }
+    // Include cards below the fold. The tab strip above them scrolls independently.
+    const overflow = await cards.evaluateAll(elements => elements.flatMap(card => {
+      const { left, right } = card.getBoundingClientRect();
+      if (left >= 0 && right <= window.innerWidth && card.scrollWidth <= card.clientWidth) return [];
+      return [{ label: card.textContent?.trim().slice(0, 48), left, right, width: card.clientWidth, scroll: card.scrollWidth }];
+    }));
+    expect(overflow).toEqual([]);
+  });
+
   test("renders header and switches between tabs without errors", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(err.message));
@@ -54,9 +70,10 @@ test.describe("server detail tabs", () => {
     // Visit each tab in sequence. Console and Files lazy-load via
     // React.Suspense; allow time for the chunk to settle.
     // Slice 2b adds Mods and Modpacks tabs; both depend on template capabilities.
-    // Events and Capture are always present; Console, Mods, Modpacks are optional.
-    const labels = ["Overview", "Events", "Console", "Logs", "Files", "Players", "Mods", "Modpacks", "Backups", "Capture", "Settings"];
-    const optionalTabs = ["Console", "Mods", "Modpacks"];
+    const labels = ["Overview", "Console", "Logs", "Files", "Players", "Mods", "Modpacks", "Backups", "Capture", "Settings"];
+    const optionalTabs = ["Console", "Mods", "Modpacks", "Capture"];
+    await expect(page.getByRole("heading", {name: "Recent events"})).toBeVisible();
+    await expect(tabNav.getByRole("tab", {name: "Events", exact: true})).toHaveCount(0);
     for (const label of labels) {
       const tab = tabNav.getByRole("tab", { name: new RegExp(`^${label}$`) });
       if (optionalTabs.includes(label)) {
@@ -93,9 +110,9 @@ test.describe("server detail tabs", () => {
     // styling but are also <button> elements. Match by their text and
     // require visibility before clicking. Slice 2b adds Version, Scheduled backups,
     // Network capture, and Placement tabs.
-    const subTabs = ["General", "Version", "Resources", "Networking", "Environment", "Lifecycle", "Scheduled backups", "Network capture", "Placement", "RBAC & access", "Danger zone"];
+    const subTabs = ["General", "Version", "Resources", "Networking", "Environment", "Lifecycle", "Scheduled Backups", "Network Capture", "Placement", "Security", "Share Links", "Danger Zone"];
     for (const t of subTabs) {
-      const btn = page.getByRole("button", { name: new RegExp(`^${t}$`, "i") }).first();
+      const btn = page.getByRole("tab", { name: t, exact: true });
       // Some sub-tabs may not be present depending on settings module
       // shape; tolerate that gracefully — but if visible, clicking
       // must not throw.

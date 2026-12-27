@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -39,12 +38,15 @@ func gatewaySecretName(name string) string { return "cluster-" + name + "-gatewa
 
 func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
+	if !h.admitRegistration(w, req, name, "cluster:configureGateway") {
+		return
+	}
 	if name == h.reg.DefaultID() || !dnsLabelRE.MatchString(name) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("select a registered remote cluster"))
 		return
 	}
 	var in clusterGatewayRequest
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+	if !strictJSONBody(w, req, &in, 1<<20) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid gateway configuration"))
 		return
 	}
@@ -70,10 +72,11 @@ func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Reque
 		httperr.Write(w, req, err)
 		return
 	}
-	if registration.GetDeletionTimestamp() != nil {
+	if !h.registrationMatches(req.Context(), name, registration, "cluster:configureGateway") {
 		httperr.Write(w, req, apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name))
 		return
 	}
+	old := h.captureGatewayCredential(req.Context(), name, registration)
 	// Publish a new immutable credential object before switching the pointer.
 	// Concurrent rotations can never combine one request's URL with another's key.
 	nonce := make([]byte, 16)
@@ -83,7 +86,11 @@ func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Reque
 	}
 	secretName := gatewaySecretName(name) + "-" + hex.EncodeToString(nonce)
 	immutable := true
-	_, err = h.k.Secrets(h.namespace).Create(req.Context(), &corev1.Secret{
+	if !h.registrationMatches(req.Context(), name, registration, "cluster:configureGateway") {
+		http.NotFound(w, req)
+		return
+	}
+	created, err := h.k.Secrets(h.namespace).Create(req.Context(), &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: h.namespace, Labels: map[string]string{
 			clusterGatewayLabel: "true", ManagedByLabel: managedByValue,
 		}},
@@ -103,26 +110,30 @@ func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Reque
 	if err != nil {
 		// An update may have committed before a transport failure. Retain the
 		// credential when the live pointer cannot be checked safely.
-		current, readErr := h.k.Clusters().Get(cleanupCtx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(readErr) || (readErr == nil && gatewayCredentialName(current) != secretName) {
-			h.cleanupGatewayCredential(cleanupCtx, name, secretName)
-		}
+		h.cleanupGatewayCredential(cleanupCtx, name, created)
 		httperr.Write(w, req, err)
 		return
 	}
-	h.cleanupGatewayCredential(cleanupCtx, name, gatewayCredentialName(registration))
+	h.cleanupGatewayCredential(cleanupCtx, name, old)
 
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h clustersHandler) removeGateway(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
+	if !h.admitRegistration(w, req, name, "cluster:configureGateway") {
+		return
+	}
 	registration, err := h.k.Clusters().Get(req.Context(), name, metav1.GetOptions{})
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
-	secretName := gatewayCredentialName(registration)
+	if !h.registrationMatches(req.Context(), name, registration, "cluster:configureGateway") {
+		http.NotFound(w, req)
+		return
+	}
+	old := h.captureGatewayCredential(req.Context(), name, registration)
 	if err := h.updateGatewayRegistration(req.Context(), registration, nil); err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -130,7 +141,7 @@ func (h clustersHandler) removeGateway(w http.ResponseWriter, req *http.Request)
 
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), 5*time.Second)
 	defer cancel()
-	h.cleanupGatewayCredential(cleanupCtx, name, secretName)
+	h.cleanupGatewayCredential(cleanupCtx, name, old)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -139,18 +150,54 @@ func gatewayCredentialName(registration *unstructured.Unstructured) string {
 	return name
 }
 
-func (h clustersHandler) cleanupGatewayCredential(ctx context.Context, cluster, secretName string) {
+func ownedGatewayName(cluster, secretName string) bool {
 	// Preserve external references and support the original fixed-name API secret.
 	base := gatewaySecretName(cluster)
-	if secretName != base && (!strings.HasPrefix(secretName, base+"-") || len(secretName) != len(base)+33) {
+	if secretName == base {
+		return true
+	}
+	if !strings.HasPrefix(secretName, base+"-") || len(secretName) != len(base)+33 {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(secretName, base+"-"))
+	return err == nil
+}
+
+func (h clustersHandler) managedGatewayCredential(cluster, name string, secret *corev1.Secret) bool {
+	return ownedGatewayName(cluster, name) && identifiedCredential(secret, h.namespace, name) &&
+		secret.Labels[clusterGatewayLabel] == "true" && secret.Labels[ManagedByLabel] == managedByValue
+}
+
+// Capture the old identity while the original pointer is still live. Missing
+// or slow credentials prevent cleanup without blocking registration removal.
+func (h clustersHandler) captureGatewayCredential(ctx context.Context, cluster string, registration *unstructured.Unstructured) *corev1.Secret {
+	name := gatewayCredentialName(registration)
+	if !ownedGatewayName(cluster, name) {
+		return nil
+	}
+	check, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	secret, err := h.k.Secrets(h.namespace).Get(check, name, metav1.GetOptions{})
+	if err != nil || !h.managedGatewayCredential(cluster, name, secret) {
+		return nil
+	}
+	return secret
+}
+
+func (h clustersHandler) cleanupGatewayCredential(ctx context.Context, cluster string, captured *corev1.Secret) {
+	if captured == nil || !h.managedGatewayCredential(cluster, captured.Name, captured) {
 		return
 	}
-	if secretName != base {
-		if _, err := hex.DecodeString(strings.TrimPrefix(secretName, base+"-")); err != nil {
-			return
+	secretName := captured.Name
+	check := func(secret *corev1.Secret) error {
+		if !identifiedCredential(secret, h.namespace, secretName) ||
+			secret.UID != captured.UID || secret.ResourceVersion != captured.ResourceVersion ||
+			!h.credentialDetached(ctx, cluster, secretName) {
+			return apierrors.NewNotFound(corev1.Resource("secrets"), secretName)
 		}
+		return nil
 	}
-	if err := deleteManagedSecret(ctx, h.k, h.namespace, secretName, clusterGatewayLabel); err != nil && !apierrors.IsNotFound(err) {
+	if err := deleteManagedSecretIf(ctx, h.k, h.namespace, secretName, clusterGatewayLabel, check); err != nil && !apierrors.IsNotFound(err) {
 		slog.Warn("cluster gateway credential cleanup failed", "cluster", cluster)
 	}
 }
@@ -167,7 +214,7 @@ func (h clustersHandler) updateGatewayRegistration(ctx context.Context, original
 		if err != nil {
 			return err
 		}
-		if current.GetUID() != original.GetUID() || current.GetDeletionTimestamp() != nil {
+		if current == nil || current.GetUID() != original.GetUID() || !h.registrationMatches(ctx, original.GetName(), current, "cluster:configureGateway") {
 			return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), original.GetName())
 		}
 		live, _, err := unstructured.NestedMap(current.Object, "spec", "agentGateway")

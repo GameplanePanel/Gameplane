@@ -11,7 +11,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -41,7 +40,7 @@ func (r *GameServerReconciler) reconcileSentinelIsolation(ctx context.Context, g
 				if !apierrors.IsNotFound(err) {
 					return err
 				}
-			} else if metav1.IsControlledBy(&policy, gs) {
+			} else if hasSoleController(&policy, gs, "GameServer") {
 				ownedGrant = true
 			}
 		}
@@ -94,24 +93,12 @@ func (r *GameServerReconciler) reconcileSentinelIsolation(ctx context.Context, g
 		}
 		np := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-sentinel-" + suffix, Namespace: gs.Namespace}}
 		if !sentinelIsolated(tmpl) || len(ports) == 0 {
-			if err := r.Get(ctx, client.ObjectKeyFromObject(np), np); err != nil {
-				if client.IgnoreNotFound(err) != nil {
-					return err
-				}
-				continue
-			}
-			if metav1.IsControlledBy(np, gs) {
-				uid := np.UID
-				if err := client.IgnoreNotFound(r.Delete(ctx, np, &client.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})); err != nil {
-					return err
-				}
+			if err := r.deleteIfControlledBy(ctx, gs, np); err != nil {
+				return err
 			}
 			continue
 		}
-		_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
-			if np.ResourceVersion != "" && !metav1.IsControlledBy(np, gs) {
-				return fmt.Errorf("sentinel policy %s is not owned by this GameServer", np.Name)
-			}
+		err := r.reconcileServerChild(ctx, gs, np, func() error {
 			np.Spec = networkingv1.NetworkPolicySpec{PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{
 				"app.kubernetes.io/name": target, "app.kubernetes.io/instance": gs.Name,
 			}}}
@@ -125,7 +112,7 @@ func (r *GameServerReconciler) reconcileSentinelIsolation(ctx context.Context, g
 				np.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
 				np.Spec.Egress = []networkingv1.NetworkPolicyEgressRule{{To: peers, Ports: ports}}
 			}
-			return controllerutil.SetControllerReference(gs, np, r.Scheme)
+			return nil
 		})
 		if err != nil {
 			return err
@@ -155,7 +142,7 @@ func (r *GameServerReconciler) revokeInvalidSentinelIsolationExposure(ctx contex
 			}
 			continue
 		}
-		if !metav1.IsControlledBy(object, gs) {
+		if !hasSoleController(object, gs, "GameServer") {
 			continue
 		}
 		uid, version := object.GetUID(), object.GetResourceVersion()

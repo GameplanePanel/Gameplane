@@ -3,12 +3,9 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -80,35 +77,8 @@ func ssoRulesLoginOnce(t *testing.T, apiBase, idpBase, provider, sub, email stri
 	if startResp.StatusCode != http.StatusFound {
 		t.Fatalf("oidc start status = %d, want 302", startResp.StatusCode)
 	}
-	authorizeURL, err := url.Parse(startResp.Header.Get("Location"))
-	if err != nil {
-		t.Fatalf("parse start Location: %v", err)
-	}
-	idpURL, err := url.Parse(idpBase)
-	if err != nil {
-		t.Fatalf("parse idp base: %v", err)
-	}
-	authorizeURL.Scheme = idpURL.Scheme
-	authorizeURL.Host = idpURL.Host
-	q := authorizeURL.Query()
-	q.Set("redirect_uri", ssoRulesFakeIDPRedirect)
-	q.Set("sub", sub)
-	q.Set("email", email)
-	q.Set("groups", strings.Join(groups, ","))
-	authorizeURL.RawQuery = q.Encode()
-
-	authorizeResp := oidcDo(t, cli, http.MethodGet, authorizeURL.String(), nil)
-	_ = authorizeResp.Body.Close()
-	if authorizeResp.StatusCode != http.StatusFound {
-		t.Fatalf("fake idp authorize status = %d, want 302", authorizeResp.StatusCode)
-	}
-	callbackLoc, err := url.Parse(authorizeResp.Header.Get("Location"))
-	if err != nil {
-		t.Fatalf("parse authorize Location: %v", err)
-	}
-
-	cbResp := oidcDo(t, cli, http.MethodGet, apiBase+"/auth/oidc/"+provider+"/callback?"+callbackLoc.RawQuery, nil)
-	cbBody, _ := io.ReadAll(cbResp.Body)
+	query := oidcAuthorize(t, cli, startResp.Header.Get("Location"), idpBase, sub, email, groups, ssoRulesFakeIDPRedirect)
+	cbResp := oidcDo(t, cli, http.MethodGet, apiBase+"/auth/oidc/"+provider+"/callback?"+query, nil)
 	_ = cbResp.Body.Close()
 	if cbResp.StatusCode == http.StatusTooManyRequests {
 		return res, true, "callback returned 429"
@@ -116,24 +86,12 @@ func ssoRulesLoginOnce(t *testing.T, apiBase, idpBase, provider, sub, email stri
 	res.Status = cbResp.StatusCode
 	if cbResp.StatusCode != http.StatusFound {
 		if cbResp.StatusCode != http.StatusForbidden {
-			t.Fatalf("oidc callback status = %d, want 302 or 403: %s", cbResp.StatusCode, string(cbBody))
+			t.Fatalf("oidc callback status = %d, want 302 or 403", cbResp.StatusCode)
 		}
 		return res, false, ""
 	}
 
-	meResp := oidcDo(t, cli, http.MethodGet, apiBase+"/users/me", nil)
-	meBody, _ := io.ReadAll(meResp.Body)
-	_ = meResp.Body.Close()
-	if meResp.StatusCode != http.StatusOK {
-		t.Fatalf("/users/me %d: %s", meResp.StatusCode, string(meBody))
-	}
-	var me struct {
-		ID   int64  `json:"id"`
-		Role string `json:"role"`
-	}
-	if err := json.Unmarshal(meBody, &me); err != nil || me.ID == 0 {
-		t.Fatalf("decode /users/me: %v\n%s", err, string(meBody))
-	}
+	me := oidcCurrentUser(t, cli, apiBase)
 	res.UserID = me.ID
 	res.Role = me.Role
 	return res, false, ""
@@ -178,39 +136,15 @@ func ssoRulesUserByID(t *testing.T, admin *APIClient, id int64) ssoRulesUser {
 // the stable message key rather than the English text.
 func ssoRulesProblem(t *testing.T, admin *APIClient, method, path string, body any) (status int, messageID string, args map[string]any) {
 	t.Helper()
-	var br io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal body: %v", err)
-		}
-		br = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), method, admin.BaseURL+path, br)
-	if err != nil {
-		t.Fatalf("build %s %s: %v", method, path, err)
-	}
-	req.Header.Set("Accept", "application/problem+json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if isMutation(method) {
-		req.Header.Set("X-Gameplane-CSRF", admin.CSRF)
-	}
-	resp, err := admin.HTTP.Do(req)
-	if err != nil {
-		t.Fatalf("do %s %s: %v", method, path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	status, _, raw := rawDo(t, admin, method, path, body, "application/problem+json")
 	var p struct {
 		MessageID string         `json:"messageId"`
 		Args      map[string]any `json:"args"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
-		t.Fatalf("%s %s: response is not a problem document (status %d): %s", method, path, resp.StatusCode, string(raw))
+		t.Fatalf("%s %s: response is not a problem document (status %d)", method, path, status)
 	}
-	return resp.StatusCode, p.MessageID, p.Args
+	return status, p.MessageID, p.Args
 }
 
 // TestAPI_SSORoleRules covers spec 034 over the real API and the in-cluster
@@ -233,8 +167,8 @@ func TestAPI_SSORoleRules(t *testing.T) {
 	t.Parallel()
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
+	admin.retryMutationLimit = true
 	apiBase, idpBase := oidcHelmPorts(t)
 
 	stamp := time.Now().UnixNano()
@@ -302,16 +236,16 @@ func TestAPI_SSORoleRules(t *testing.T) {
 	var sections map[string]json.RawMessage
 	cfgResp, cfgBody, err := admin.Get("/admin/config")
 	if err != nil || cfgResp.StatusCode != http.StatusOK {
-		t.Fatalf("get config: err=%v body=%s", err, string(cfgBody))
+		t.Fatal("could not retrieve panel configuration")
 	}
 	_ = cfgResp.Body.Close()
 	if err := json.Unmarshal(cfgBody, &sections); err != nil {
-		t.Fatalf("decode config: %v\n%s", err, string(cfgBody))
+		t.Fatal("invalid panel configuration response")
 	}
 	general := map[string]any{}
 	if raw, ok := sections["general"]; ok {
 		if err := json.Unmarshal(raw, &general); err != nil {
-			t.Fatalf("decode general config: %v\n%s", err, string(raw))
+			t.Fatal("invalid general settings response")
 		}
 	}
 	if ext, _ := general["externalURL"].(string); ext == "" {
@@ -319,17 +253,17 @@ func TestAPI_SSORoleRules(t *testing.T) {
 		if ns, _ := general["defaultNamespace"].(string); ns == "" {
 			general["defaultNamespace"] = "gameplane-games"
 		}
-		resp, body, err := admin.Do(http.MethodPut, "/admin/config/general", general)
+		resp, _, err := admin.Do(http.MethodPut, "/admin/config/general", general)
 		if err != nil || resp.StatusCode != http.StatusOK {
-			t.Fatalf("set general config: err=%v body=%s", err, string(body))
+			t.Fatal("could not set general configuration")
 		}
 		_ = resp.Body.Close()
 	}
 
-	resp, body, err := admin.Do(http.MethodPut, "/admin/auth/providers/"+provider+"/secret",
+	resp, _, err := admin.Do(http.MethodPut, "/admin/auth/providers/"+provider+"/secret",
 		map[string]string{"clientSecret": "e2e-client-secret"})
 	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("put provider secret: err=%v body=%s", err, string(body))
+		t.Fatal("could not store the test provider secret")
 	}
 	_ = resp.Body.Close()
 
@@ -509,6 +443,43 @@ func TestAPI_SSORoleRules(t *testing.T) {
 		}
 		if u := ssoRulesUserByID(t, admin, user1); u.Role != roleA || u.RoleSource != "sso" {
 			t.Fatalf("after sign-in user = %+v, want role %s from sso", u, roleA)
+		}
+	})
+
+	t.Run("committed role decisions", func(t *testing.T) {
+		resp, raw, err := admin.Get("/admin/audit?limit=500")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		var events []struct {
+			Path, Target, Actor, Reason string
+			Status                      int
+		}
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &events) != nil {
+			t.Fatalf("read audit events: HTTP %d", resp.StatusCode)
+		}
+		seen := map[string]bool{}
+		matches := map[string]int{}
+		for _, event := range events {
+			if event.Path != "/auth/oidc/"+provider+"/callback" || event.Target != email2 {
+				continue
+			}
+			description, data, ok := strings.Cut(event.Reason, " provenance=")
+			var p struct {
+				OperationID, BeforeRole, AfterRole string
+				SubjectID                          int64
+			}
+			if !ok || json.Unmarshal([]byte(data), &p) != nil || p.SubjectID != user2 || p.OperationID == "" || seen[p.OperationID] || event.Actor == "" || event.Actor == "anonymous" || !strings.Contains(description, "provider="+provider+" ") {
+				t.Fatalf("incorrect OIDC audit row for subject %d: %+v", user2, event)
+			}
+			seen[p.OperationID] = true
+			matches[fmt.Sprintf("%s/%s/%d", p.BeforeRole, p.AfterRole, event.Status)]++
+		}
+		for _, transition := range []string{"new_user/" + roleA + "/200", roleA + "/" + roleB + "/200", roleB + "/" + roleB + "/403"} {
+			if matches[transition] != 1 {
+				t.Fatalf("signed-provider audit %s: got %d records", transition, matches[transition])
+			}
 		}
 	})
 }

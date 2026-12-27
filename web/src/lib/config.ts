@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, Config } from "@/lib/api";
+import { defineMessage } from "react-intl";
+import { api, Config, type ConfigUpdateResponse } from "@/lib/api";
 
 // Section schemas mirror api/internal/handlers/config.go validators.
 // Keep these in sync if you add or rename a field server-side.
@@ -80,6 +81,8 @@ export type NotifEventType =
   | "restore.succeeded";
 
 export interface NotifSink {
+  credentialReferenceConfigured?: boolean;
+  credentialReferenceManaged?: boolean;
   name: string;
   kind: SinkKind;
   enabled: boolean;
@@ -91,6 +94,39 @@ export interface NotifSink {
   // BCP 47 tag of a listed language the sink's messages are written in.
   // Omitted = the instance default (I18nCfg.defaultLanguage).
   language?: string;
+}
+
+export const sinkSecretPrefix = "gameplane-notify-";
+
+/** The API requires HTTPS for every URL that receives credentials. */
+export function isCredentialURL(value: string) {
+  if (!/^https:\/\/[^/\s]/i.test(value) || /\s/.test(value)) return false;
+  try {
+    return !!new URL(value).hostname;
+  } catch {
+    return false;
+  }
+}
+
+// A new row must not overwrite a stored row's Secret, even through a custom
+// reference or after the old row has been marked for deletion in this draft.
+export function reservedSecretNames(prefix: string, ...groups: { name: string; configRef?: string }[][]) {
+  const names = new Set<string>();
+  for (const row of groups.flat()) {
+    names.add(row.name);
+    if (row.configRef?.startsWith(prefix)) names.add(row.configRef.slice(prefix.length));
+  }
+  return names;
+}
+
+// Section readers receive flags in place of the Secret name.
+export function hasManagedSinkReference(sink: NotifSink, sinks: NotifSink[] = []): boolean {
+  if (sinks.filter(other => other.name === sink.name).length > 1 ||
+    sink.credentialReferenceManaged === false || sink.credentialReferenceConfigured === false) return false;
+  return sink.configRef !== undefined
+    ? sink.configRef === sinkSecretPrefix + sink.name &&
+      !sinks.some(other => other.name !== sink.name && other.configRef === sink.configRef)
+    : sink.credentialReferenceConfigured === true && sink.credentialReferenceManaged === true;
 }
 
 export interface NotificationsCfg {
@@ -125,6 +161,19 @@ export type KeyedRegistryProvider = "curseforge" | "steam" | "nexus";
 export interface ModRegistryEntry {
   provider: KeyedRegistryProvider;
   configRef?: string;
+  credentialReferenceConfigured?: boolean;
+  credentialReferenceManaged?: boolean;
+}
+
+export function hasManagedRegistryReference(entry: ModRegistryEntry, entries: ModRegistryEntry[] = []) {
+  const expected = `gameplane-modreg-${entry.provider}`;
+  if ((entry.configRef && entry.configRef !== expected) ||
+    entries.filter(other => other.provider === entry.provider).length > 1) return false;
+  if (entries.some(other => other.provider !== entry.provider && other.configRef === expected)) return false;
+  if (entry.credentialReferenceConfigured !== undefined || entry.credentialReferenceManaged !== undefined) {
+    return entry.credentialReferenceManaged === true;
+  }
+  return !entry.configRef || entry.configRef === expected;
 }
 
 export interface ModRegistriesCfg {
@@ -171,10 +220,24 @@ export interface AllConfig {
 
 const KEY = ["config"] as const;
 
+export const credentialCleanupFailed = defineMessage({
+  id: "web.routes.admin_settings.credential_cleanup_failed",
+  defaultMessage: "Settings were saved, but a credential could not be removed. Ask an administrator to check the stored credentials.",
+  description: "A configuration change succeeded, but it was unsafe or impossible to delete an unreferenced credential.",
+});
+
+/** A cleanup is never an unconditional delete, even with an older API. */
+export function cleanupVersion(result: ConfigUpdateResponse | undefined, section: string, name: string) {
+  const version = result?.cleanupVersions?.[name];
+  return result?.section === section && typeof version === "string" && /^"[!#-~]+"$/.test(version) ? version : undefined;
+}
+
 export function useConfig() {
   return useQuery({
     queryKey: KEY,
-    queryFn: () => api<AllConfig>("/admin/config"),
+    queryFn: ({ signal }) => api<AllConfig>("/admin/config", { signal }),
+    refetchOnMount: "always",
+    gcTime: 0,
   });
 }
 
@@ -185,7 +248,7 @@ export function useUpdateConfigSection<K extends keyof AllConfig>(section: K) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: AllConfig[K]) =>
-      api(`/admin/config/${section}`, { method: "PUT", body }),
+      api<ConfigUpdateResponse | undefined>(`/admin/config/${section}`, { method: "PUT", body }),
     onSuccess: async () => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: KEY }),

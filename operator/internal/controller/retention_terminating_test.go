@@ -23,6 +23,7 @@ func TestTrimBackups_IgnoresTerminatingBackups(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      name,
 				Namespace: "ns",
+				UID:       types.UID("backup-" + name),
 				Labels:    map[string]string{"gameplane.local/backup-schedule": "sched"},
 			},
 			Spec: gameplanev1alpha1.BackupSpec{

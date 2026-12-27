@@ -20,10 +20,14 @@ flowchart LR
         k8s["Kubernetes API"]
         gw["Gateway<br/>gateway subcommand, TCP 8443"]
         agent["Agent Service<br/>TCP 8090 agent, TCP 9091 capture"]
+        files["Stopped server files<br/>TCP 8090"]
+        workers["Archive export and receive<br/>TCP 9443"]
     end
     api -- "Kubernetes API: resources, logs, PTY, stdin" --> k8s
-    api -- "mTLS: agent operations and capture files" --> gw
+    api -- "mTLS agent, capture and archive operations" --> gw
     gw -- "mTLS, /v1/targets/{uid}" --> agent
+    gw -- "mTLS" --> files
+    gw -- "mTLS" --> workers
 ```
 
 ## Register the gateway with the central API
@@ -42,6 +46,18 @@ cluster. The gateway must have an HTTPS certificate valid for its configured URL
 and trust the central API's dedicated client certificate identity. Use separate
 trust material from the local agent CA. Restrict network access to the central API
 through private networking or an explicit firewall rule.
+
+Before switching the central API, test a file transfer on a stopped server in
+each paired cluster. Upgrade the gateway and the agent image used by file-only
+pods together. The gateway forwards `GET /scoped/files/ready` on the selected
+server's UID-bound route with an empty file policy. Only a matching UID response
+allows the API to proceed to the caller's file permission checks. There is no
+fallback to an unscoped file operation.
+
+Test a backup export and a staged upload on a disposable remote target
+before allowing production restores. Apply the [gateway network policy](gateway-install.md#private-networking)
+on each remote cluster. File-only pods use TCP 8090. Archive export and
+receive workers use TCP 9443. Keep capture access on the game pod.
 
 Create a Secret in the API credentials namespace (normally `gameplane-system-credentials`):
 
@@ -147,9 +163,11 @@ failure. Healthy streams and transfers have no fixed total-duration cap by
 default. Peer certificate expiration, caller cancellation and gateway shutdown
 still end them; operators can set `gateway.maxRequestDuration` to a positive
 duration to impose an additional limit. Ordinary operations and Kubernetes
-identity lookups retain 30-second timeouts. Existing streams can survive trust
-or permission removal until one of those termination conditions; reconnect
-performs fresh authorization and lookup.
+identity lookups retain 30-second timeouts. A change to gateway TLS trust can
+leave an existing stream open. The central API rechecks the caller's session
+and access on active streams. Revocation, a new Block or a failed recheck ends
+the affected stream within five seconds. Reconnecting verifies both access
+and the current gateway credentials.
 
 Gateway health and Kubernetes reachability are separate. The existing Cluster
 health field describes Kubernetes connectivity; it does not claim that the
@@ -167,9 +185,9 @@ ownership, completion state and retention before reaching the fixed local captur
 sidecar port (9091). The sidecar verifies the server and capture UIDs against
 persisted file identity, including after a restart. Remote deletion removes the
 file before deleting its NetworkCapture resource; an unavailable gateway leaves
-the resource available for retry. Old files without this identity binding cannot
-be fetched remotely. No arbitrary sidecar path, address or legacy fallback is
-accepted.
+the resource available for retry. Local and remote requests both require
+a file bound to the original UIDs. For older files or a local
+`fileCleanupUnconfirmed` warning, follow [capture cleanup recovery](gateway-install.md#capture-cleanup-recovery).
 
 `GET /servers/{name}/capabilities` reports the selected server identity and its
 cluster's capture support, enabled state, retention limits and start defaults.

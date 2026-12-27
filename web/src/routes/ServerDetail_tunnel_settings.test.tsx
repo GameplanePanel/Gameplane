@@ -1,12 +1,11 @@
-import { beforeEach, describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
-import { screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { makeServer, makeTemplate } from "@/test/factories";
-import type { GameServer } from "@/types";
 
 // Mock the tabs that won't be tested
 vi.mock("./tabs/Console", () => ({ ConsoleTab: () => <div>console-tab</div> }));
@@ -18,7 +17,7 @@ vi.mock("./tabs/Backups", () => ({ BackupsTab: () => <div>backups-tab</div> }));
 vi.mock("./tabs/Overview", () => ({ OverviewTab: () => <div>overview-tab</div> }));
 
 const navigate = vi.fn();
-let searchParams = {};
+const searchParams = {ns: "gameplane-games"};
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to, ...rest }: { children: ReactNode; to: string } & Record<string, unknown>) => (
     <a href={to} {...rest}>{children}</a>
@@ -28,378 +27,293 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigate,
 }));
 
+import type { GameServer, GameServerTunnel } from "@/types";
+import { resourceKey } from "@/lib/resourceTarget";
 import { ServerDetailPage } from "./ServerDetail";
 
+const target = {name: "tunnel-server", namespace: "gameplane-games", cluster: "local", uid: "tunnel-uid"};
+
+async function openNetworking(tunnel?: GameServerTunnel, stored = false) {
+  const user = userEvent.setup();
+  let live = makeServer({
+    metadata: { name: target.name, uid: target.uid, resourceVersion: "42" },
+    spec: { networking: { tunnel } },
+  });
+  const settings: GameServer[] = [];
+  const credentials: { method: string; query: URLSearchParams; body?: unknown }[] = [];
+  const requests: {action: string; selector?: {field?: string}; value?: unknown; operation:{name:string}}[] = [];
+  const denied = new Set<string>();
+  let configured = stored;
+  server.use(
+    http.get("/servers/tunnel-server", () => HttpResponse.json(live)),
+    http.put("/servers/tunnel-server", async ({request}) => {
+      const body = await request.json() as GameServer;
+      settings.push(body);
+      live = {...body, metadata:{...body.metadata,resourceVersion:"43"}};
+      return HttpResponse.json(live);
+    }),
+    http.get("/templates", () => HttpResponse.json({ items: [makeTemplate()] })),
+    http.post("/servers/tunnel-server/access/preview", async ({request}) => {
+      const body = await request.json() as {expectedUid:string; requests:typeof requests};
+      if (body.expectedUid !== target.uid) return new HttpResponse(null, {status:409});
+      requests.push(...body.requests);
+      return HttpResponse.json(body.requests.map(item => ({
+        status: denied.has(item.selector?.field ?? item.action) ? "denied" : "permitted",
+      })));
+    }),
+    http.all(/\/servers\/tunnel-server:tunnel-credentials$/, async ({request}) => {
+      const query = new URL(request.url).searchParams;
+      if (query.get("expectedUid") !== target.uid || query.get("namespace") !== target.namespace)
+        return new HttpResponse(null, {status:404});
+      if (request.method === "GET") {
+        if (denied.has("presence")) return new HttpResponse(null,{status:403});
+        return HttpResponse.json({configured, canReplace: !!live.spec.networking?.tunnel?.provider,
+          canRemove: configured && !live.spec.networking?.tunnel?.enabled});
+      }
+      const body = request.method === "PUT" ? await request.json() : undefined;
+      credentials.push({method:request.method, query, body});
+      if (query.get("resourceVersion") !== live.metadata.resourceVersion) return new HttpResponse(null,{status:409});
+      configured = request.method === "PUT";
+      live = {...live,metadata:{...live.metadata,resourceVersion:"44"}};
+      return new HttpResponse(null, {status:204});
+    }),
+  );
+  const {client} = renderWithQuery(<ServerDetailPage />);
+  await user.click(await screen.findByRole("tab", {name: /Settings/i}));
+  await user.click(await screen.findByRole("tab", {name: /Networking/i}));
+  const toggle = await screen.findByRole("switch", {name: "Enable tunnel"});
+  const save = await screen.findByRole("button", {name: "Save changes"});
+  const provider = await screen.findByRole("button", {name: /Provider/i});
+  const choose = async (name:string) => {
+    await waitFor(() => expect(provider).toBeEnabled());
+    await user.click(provider);
+    await user.click(await screen.findByRole("option", {name}));
+  };
+  return {user,client,toggle,save,provider,choose,settings,credentials,requests,denied};
+}
+
 describe("NetworkingSection tunnel configuration", () => {
-  beforeEach(() => {
-    server.use(
-      http.get("/servers/tunnel-server", () =>
-        HttpResponse.json(makeServer({ metadata: { name: "tunnel-server" } })),
-      ),
-      http.get("/templates", () =>
-        HttpResponse.json({ items: [makeTemplate()] }),
-      ),
-    );
+  it("shows a disabled enable switch and asks for a saved provider before credential entry", async () => {
+    const {toggle,choose,save,credentials} = await openNetworking();
+    expect(toggle).toBeDisabled();
+    expect(await screen.findByText(/Save the provider before storing credentials/)).toBeVisible();
+    await choose("Tailscale");
+    expect(screen.getByText("Tailnet only — not public")).toBeVisible();
+    expect(screen.getByText(/becomes reachable only from your Tailscale network/)).toBeVisible();
+    expect(screen.queryByLabelText("Tunnel credentials", {selector:"input"})).toBeNull();
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(credentials).toEqual([]);
   });
 
-  it("shows tunnel enable toggle in networking settings", async () => {
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
-
-    // Click Settings tab
-    const settingsButton = await screen.findByRole("tab", { name: /Settings/i });
-    await user.click(settingsButton);
-
-    // Click Networking tab
-    const networkingButton = await screen.findByRole("tab", { name: /Networking/i });
-    await user.click(networkingButton);
-
-    // Check for tunnel toggle
-    expect(
-      await screen.findByRole("switch", { name: /Enable tunnel/i }),
-    ).toBeInTheDocument();
+  it("shows the playit.gg runtime address note before activation", async () => {
+    const {choose} = await openNetworking();
+    await choose("playit.gg");
+    expect(screen.getByText("Public address assigned at runtime")).toBeVisible();
   });
 
-  it("renders Tailscale warning when Tailscale provider is selected", async () => {
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
+  it("saves the provider disabled before accepting a UID- and revision-bound credential", async () => {
+    const {user,choose,toggle,save,settings,credentials,requests} = await openNetworking();
+    expect(toggle).not.toBeChecked();
+    await choose("Tailscale");
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await waitFor(() => expect(settings[0]?.spec.networking?.tunnel).toEqual({provider:"tailscale",enabled:false}));
+    const provider = await screen.findByRole("combobox", {name:"Provider"});
+    await waitFor(() => expect(provider).toBeEnabled());
+    expect(within(provider).queryByRole("option",{name:"frp"})).toBeNull();
+    fireEvent.change(provider, {target:{value:"tailscale"}});
+    const input = screen.getByLabelText("Tunnel credentials", {selector:"input"});
+    expect(input).toHaveAttribute("type","password");
+    fireEvent.change(input,{target:{value:"tskey_private"}});
+    expect(screen.getByRole("switch", {name:"Enable tunnel"})).toBeDisabled();
+    expect(screen.getByRole("button", {name:"Save changes"})).toBeDisabled();
+    await user.click(screen.getByRole("button",{name:"Save credential"}));
+    await waitFor(() => expect(credentials).toHaveLength(1));
+    expect(credentials[0].query.get("resourceVersion")).toBe("43");
+    expect(credentials[0]).toMatchObject({method:"PUT",body:{provider:"tailscale",values:{authKey:"tskey_private"}}});
+    expect(JSON.stringify({settings,requests})).not.toContain("tskey_private");
+    expect(await screen.findByText("Configured")).toBeVisible();
+    const enabled = screen.getByRole("switch", {name:"Enable tunnel"});
+    await waitFor(() => expect(enabled).toBeEnabled());
+    await user.click(enabled);
+    await waitFor(() => expect(screen.getByRole("button", {name:"Save changes"})).toBeEnabled());
+    await user.click(screen.getByRole("button",{name:"Save changes"}));
+    await waitFor(() => expect(settings[1]?.spec.networking?.tunnel).toEqual({provider:"tailscale",enabled:true}));
+    expect(JSON.stringify(settings)).not.toMatch(/tskey_private|credentialsSecretRef/);
+    expect(screen.getByRole("switch",{name:"Enable tunnel"})).toBeChecked();
+  });
 
-    // Navigate to networking settings
-    const settingsButton = await screen.findByRole("tab", { name: /Settings/i });
-    await user.click(settingsButton);
-    const networkingButton = await screen.findByRole("tab", { name: /Networking/i });
-    await user.click(networkingButton);
+  it("withdraws a cached positive status and stops activation after the read is denied", async () => {
+    const {toggle,user,save,denied,client} = await openNetworking({provider:"tailscale",enabled:false}, true);
+    expect(await screen.findByText("Configured")).toBeVisible();
+    await user.click(toggle);
+    await waitFor(() => expect(save).toBeEnabled());
+    denied.add("presence");
+    await act(async () => { await client.invalidateQueries({queryKey:resourceKey(target,"tunnel-credential-presence")}); });
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(screen.queryByText("Configured")).toBeNull();
+    expect(screen.queryByRole("button",{name:"Save credential"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Remove tunnel credentials"})).toBeNull();
+  });
 
-    // Enable tunnel
-    const tunnelToggle = await screen.findByRole("switch", { name: /Enable tunnel/i });
-    await user.click(tunnelToggle);
+  it("disables before removing, preserving the provider and its settings", async () => {
+    const active: GameServerTunnel = {provider:"playit",enabled:true,playit:{tunnelName:"survival"}};
+    const {toggle,user,save,provider,settings,credentials} = await openNetworking(active,true);
+    expect(await screen.findByText("Configured")).toBeVisible();
+    expect(provider).toBeDisabled();
+    expect(screen.queryByRole("button",{name:"Remove tunnel credentials"})).toBeNull();
+    await user.click(toggle);
+    expect(screen.queryByRole("button",{name:"Remove tunnel credentials"})).toBeNull();
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    const remove = await screen.findByRole("button",{name:"Remove tunnel credentials"});
+    await waitFor(() => expect(remove).toBeEnabled());
+    expect(settings[0]?.spec.networking?.tunnel).toEqual({...active,enabled:false});
+    await user.click(remove);
+    expect(await screen.findByText("Not configured")).toBeVisible();
+    expect(credentials).toHaveLength(1);
+    expect(credentials[0].method).toBe("DELETE");
+    expect(credentials[0].query.get("resourceVersion")).toBe("43");
+    await waitFor(() => expect(screen.getByRole("button",{name:/Provider/i})).toBeEnabled());
+  });
 
-    // Select Tailscale provider
-    const providerTrigger = await screen.findByRole("button", { name: /frp/ });
-    await user.click(providerTrigger);
-    const tailscaleOption = await screen.findByRole("option", { name: /Tailscale/ });
-    await user.click(tailscaleOption);
-
-    // Check for warning
-    await waitFor(() => {
-      expect(
-        screen.getByText("Tailnet only — not public"),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(/becomes reachable only from your Tailscale network/),
-      ).toBeInTheDocument();
+  it("requires valid FRP mappings even on the disabled configuration and previews the exact edit", async () => {
+    const {choose,user,save,requests,toggle} = await openNetworking();
+    await choose("frp");
+    expect(screen.getByDisplayValue("7000")).toBeVisible();
+    fireEvent.change(screen.getByPlaceholderText("relay.example.com"), {target:{value:"relay.example.com"}});
+    expect(screen.getByText("At least one port mapping is required for frp")).toBeVisible();
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("button",{name:"Add port mapping"}));
+    const name = screen.getAllByPlaceholderText("game")[0];
+    const port = screen.getAllByPlaceholderText("8080")[0];
+    fireEvent.change(name,{target:{value:"game"}});
+    for (const value of ["0","65536","1.5",""]) {
+      fireEvent.change(port,{target:{value}});
+      expect(save).toBeDisabled();
+    }
+    fireEvent.change(port,{target:{value:"8080"}});
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(toggle).toBeDisabled();
+    expect(requests).toContainEqual({
+      action:"settings.networking.edit", operation:{transport:"HTTP",name:"PUT /servers/{name}"},
+      selector:{field:"tunnel.frp.remotePorts"},value:[{name:"game",remotePort:8080}],
     });
+    await user.click(screen.getByRole("button",{name:"Add port mapping"}));
+    expect(save).toBeDisabled();
+    expect(screen.getAllByPlaceholderText("8080")[0]).toHaveValue(8080);
   });
 
-  it("renders frp fields when frp provider is selected", async () => {
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
+  it("blocks an otherwise valid FRP save until the server address is supplied and sends the edited relay and ports", async () => {
+    const { choose, user, save, settings, client, requests } = await openNetworking();
+    await choose("frp");
+    fireEvent.change(screen.getByDisplayValue("7000"), { target: { value: "7100" } });
+    await user.click(screen.getByRole("button", { name: "Add port mapping" }));
+    fireEvent.change(screen.getByPlaceholderText("game"), { target: { value: "game" } });
+    fireEvent.change(screen.getByPlaceholderText("8080"), { target: { value: "25565" } });
 
-    // Navigate to networking settings
-    const settingsButton = await screen.findByRole("tab", { name: /Settings/i });
-    await user.click(settingsButton);
-    const networkingButton = await screen.findByRole("tab", { name: /Networking/i });
-    await user.click(networkingButton);
-
-    // Enable tunnel (defaults to frp)
-    const tunnelToggle = await screen.findByRole("switch", { name: /Enable tunnel/i });
-    await user.click(tunnelToggle);
-
-    // Check for frp-specific fields
+    // A pending or denied preview must not explain the disabled Save button.
+    const decisions = { queryKey: resourceKey(target, "decisions") };
+    const edit = { action: "settings.networking.edit", operation: { transport: "HTTP", name: "PUT /servers/{name}" } };
     await waitFor(() => {
-      expect(screen.getByPlaceholderText("relay.example.com")).toBeInTheDocument();
-      expect(screen.getByDisplayValue("7000")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Add port mapping/i })).toBeInTheDocument();
+      expect(client.isFetching(decisions)).toBe(0);
+      const current = client.getQueriesData<Record<string, boolean>>({ ...decisions, type: "active" });
+      expect(current.some(([, grants]) => grants?.["networking.tunnel.frp.serverPort"] === true &&
+        grants["networking.tunnel.frp.remotePorts"] === true)).toBe(true);
+      const previews = requests.filter(item => item.selector?.field?.startsWith("tunnel.frp."));
+      expect(previews).toContainEqual({ ...edit, selector: { field: "tunnel.frp.serverPort" }, value: 7100 });
+      expect(previews).toContainEqual({
+        ...edit, selector: { field: "tunnel.frp.remotePorts" }, value: [{ name: "game", remotePort: 25565 }],
+      });
     });
-  });
+    expect(screen.getByText("Server address is required for frp")).toBeVisible();
+    expect(save).toBeDisabled();
+    // HeroUI blocks pointer events on disabled buttons. jsdom lacks that CSS,
+    // so a synthetic pointerdown can consume the next enabled press.
+    fireEvent.click(save);
+    expect(client.getMutationCache().getAll()).toHaveLength(0);
+    expect(settings).toEqual([]);
 
-  it("renders playit.gg note when playit provider is selected", async () => {
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
-
-    // Navigate to networking settings
-    const settingsButton = await screen.findByRole("tab", { name: /Settings/i });
-    await user.click(settingsButton);
-    const networkingButton = await screen.findByRole("tab", { name: /Networking/i });
-    await user.click(networkingButton);
-
-    // Enable tunnel
-    const tunnelToggle = await screen.findByRole("switch", { name: /Enable tunnel/i });
-    await user.click(tunnelToggle);
-
-    // Select playit provider
-    const providerTrigger = await screen.findByRole("button", { name: /frp/ });
-    await user.click(providerTrigger);
-    const playitOption = await screen.findByRole("option", { name: /playit.gg/ });
-    await user.click(playitOption);
-
-    // Check for playit-specific note
+    fireEvent.change(screen.getByPlaceholderText("relay.example.com"), { target: { value: "frp.example.org" } });
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(requests).toContainEqual({ ...edit, selector: { field: "tunnel.frp.serverAddr" }, value: "frp.example.org" });
+    expect(screen.queryByText("Server address is required for frp")).toBeNull();
+    await user.click(save);
     await waitFor(() => {
-      expect(
-        screen.getByText("Public address assigned at runtime"),
-      ).toBeInTheDocument();
+      expect(settings).toHaveLength(1);
+      expect(client.isMutating()).toBe(0);
+      expect(screen.getByText("Saved.")).toBeVisible();
     });
-  });
-
-  it("shows credentials input field when tunnel is enabled", async () => {
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
-
-    // Navigate to networking settings
-    const settingsButton = await screen.findByRole("tab", { name: /Settings/i });
-    await user.click(settingsButton);
-    const networkingButton = await screen.findByRole("tab", { name: /Networking/i });
-    await user.click(networkingButton);
-
-    // Enable tunnel
-    const tunnelToggle = await screen.findByRole("switch", { name: /Enable tunnel/i });
-    await user.click(tunnelToggle);
-
-    // Check for credentials input field
-    await waitFor(() => {
-      const inputs = screen.getAllByPlaceholderText(/frp token|auth key|secret key/);
-      expect(inputs.length).toBeGreaterThan(0);
-    });
-  });
-
-  it("blocks save when tunnel is enabled but no credentials are provided or configured", async () => {
-    server.use(
-      http.get("/servers/tunnel-server:tunnel-credentials", () =>
-        HttpResponse.json({ configured: false, secretName: "", keys: [] }),
-      ),
-    );
-
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
-
-    // Navigate to networking settings
-    const settingsButton = await screen.findByRole("tab", { name: /Settings/i });
-    await user.click(settingsButton);
-    const networkingButton = await screen.findByRole("tab", { name: /Networking/i });
-    await user.click(networkingButton);
-
-    // Enable tunnel
-    const tunnelToggle = await screen.findByRole("switch", { name: /Enable tunnel/i });
-    await user.click(tunnelToggle);
-
-    // Select Tailscale so we only need to worry about credentials
-    const providerTrigger = await screen.findByRole("button", { name: /frp/ });
-    await user.click(providerTrigger);
-    const tailscaleOption = await screen.findByRole("option", { name: /Tailscale/ });
-    await user.click(tailscaleOption);
-
-    // Check that validation error is shown when no credentials are configured or entered
-    await waitFor(() => {
-      expect(screen.getByText("Tunnel credentials are required")).toBeInTheDocument();
-    });
-
-    // Verify Save button is disabled
-    const saveButton = await screen.findByRole("button", { name: /Save changes/i });
-    expect(saveButton).toBeDisabled();
-
-    // Type a credential value to satisfy validation
-    const credentialInput = screen.getByPlaceholderText("Tailscale auth key");
-    await user.type(credentialInput, "tskey_test123");
-
-    // After typing credential, error should disappear and Save should be enabled
-    await waitFor(() => {
-      expect(screen.queryByText("Tunnel credentials are required")).not.toBeInTheDocument();
-      expect(saveButton).not.toBeDisabled();
+    expect(settings[0].spec.networking?.tunnel).toEqual({
+      provider: "frp",
+      enabled: false,
+      frp: {
+        serverAddr: "frp.example.org",
+        serverPort: 7100,
+        remotePorts: [{ name: "game", remotePort: 25565 }],
+      },
     });
   });
 
-  it("blocks save for frp when no port mappings are configured", async () => {
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
-
-    // Navigate to networking settings
-    const settingsButton = await screen.findByRole("tab", { name: /Settings/i });
-    await user.click(settingsButton);
-    const networkingButton = await screen.findByRole("tab", { name: /Networking/i });
-    await user.click(networkingButton);
-
-    // Enable tunnel (defaults to frp)
-    const tunnelToggle = await screen.findByRole("switch", { name: /Enable tunnel/i });
-    await user.click(tunnelToggle);
-
-    // Fill in credentials and server address
-    const secretInput = screen.getByPlaceholderText("frp token");
-    await user.type(secretInput, "my-secret");
-    const serverAddrInput = screen.getByPlaceholderText("relay.example.com");
-    await user.type(serverAddrInput, "relay.example.com");
-
-    // Check that error about port mappings is shown
-    await waitFor(() => {
-      expect(
-        screen.getByText("At least one port mapping is required for frp"),
-      ).toBeInTheDocument();
-    });
-
-    // Verify Save button is disabled
-    const saveButton = await screen.findByRole("button", { name: /Save changes/i });
-    expect(saveButton).toBeDisabled();
-
-    // Add a port mapping
-    const addPortButton = screen.getByRole("button", { name: /Add port mapping/i });
-    await user.click(addPortButton);
-
-    // Fill in the port mapping
-    const portInputs = screen.getAllByPlaceholderText("8080");
-    const portInput = portInputs[portInputs.length - 1];
-    await user.type(portInput, "8080");
-
-    const portNameInputs = screen.getAllByPlaceholderText("game");
-    const portNameInput = portNameInputs[portNameInputs.length - 1];
-    await user.type(portNameInput, "game");
-
-    // Error should disappear and Save should be enabled
-    await waitFor(() => {
-      expect(
-        screen.queryByText("At least one port mapping is required for frp"),
-      ).not.toBeInTheDocument();
-      expect(saveButton).not.toBeDisabled();
+  it("requires a permitted removal of all FRP mappings before saving a different provider", async () => {
+    const {choose,save,denied,requests} = await openNetworking({provider:"frp",enabled:false,
+      frp:{serverAddr:"relay.example.com",remotePorts:[{name:"game",remotePort:8080}]}});
+    denied.add("tunnel.frp.remotePorts");
+    await choose("playit.gg");
+    expect(await screen.findByRole("alert")).toHaveTextContent("unavailable");
+    expect(save).toBeDisabled();
+    expect(requests).toContainEqual({
+      action:"settings.networking.edit", operation:{transport:"HTTP",name:"PUT /servers/{name}"},
+      selector:{field:"tunnel.frp.remotePorts"},value:null,
     });
   });
 
-  it("does not allow port 0 in port mappings", async () => {
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
-
-    // Navigate to networking settings
-    const settingsButton = await screen.findByRole("tab", { name: /Settings/i });
-    await user.click(settingsButton);
-    const networkingButton = await screen.findByRole("tab", { name: /Networking/i });
-    await user.click(networkingButton);
-
-    // Enable tunnel
-    const tunnelToggle = await screen.findByRole("switch", { name: /Enable tunnel/i });
-    await user.click(tunnelToggle);
-
-    // Fill in credentials and server address
-    const secretInput = screen.getByPlaceholderText("frp token");
-    await user.type(secretInput, "my-secret");
-    const serverAddrInput = screen.getByPlaceholderText("relay.example.com");
-    await user.type(serverAddrInput, "relay.example.com");
-
-    // Add a port mapping with port 0
-    const addPortButton = screen.getByRole("button", { name: /Add port mapping/i });
-    await user.click(addPortButton);
-
-    // Fill in port name
-    const portNameInputs = screen.getAllByPlaceholderText("game");
-    const portNameInput = portNameInputs[portNameInputs.length - 1];
-    await user.type(portNameInput, "game");
-
-    // Try to enter 0 in the port — it should be treated as empty
-    const portInputs = screen.getAllByPlaceholderText("8080");
-    const portInput = portInputs[portInputs.length - 1] as HTMLInputElement;
-    await user.type(portInput, "0");
-    await user.clear(portInput);
-
-    // Check that the validation error is shown
-    await waitFor(() => {
-      expect(
-        screen.getByText(/At least one port mapping is required for frp/),
-      ).toBeInTheDocument();
-    });
-
-    // Verify Save button is disabled
-    const saveButton = await screen.findByRole("button", { name: /Save changes/i });
-    expect(saveButton).toBeDisabled();
-
-    // Now enter a valid port
-    await user.type(portInput, "8080");
-
-    // Error should disappear
-    await waitFor(() => {
-      expect(
-        screen.queryByText(/At least one port mapping is required for frp/),
-      ).not.toBeInTheDocument();
-      expect(saveButton).not.toBeDisabled();
-    });
+  it("never merges activation onto another administrator’s replacement provider", async () => {
+    const {user,toggle,save,settings} = await openNetworking({provider:"tailscale",enabled:false},true);
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await user.click(toggle);
+    await waitFor(() => expect(save).toBeEnabled());
+    server.use(http.get("/servers/tunnel-server", () => HttpResponse.json(makeServer({
+      metadata:{name:target.name,uid:target.uid,resourceVersion:"45"},
+      spec:{networking:{tunnel:{provider:"playit",enabled:false}}},
+    }))));
+    await user.click(save);
+    expect(await screen.findByText(/Server changed since you opened this page/i)).toBeVisible();
+    expect(settings).toEqual([]);
+    expect(toggle).toBeChecked();
   });
 
-  it("allows save when tailscale tunnel is enabled with credentials secret only", async () => {
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
-
-    // Navigate to networking settings
-    const settingsButton = await screen.findByRole("tab", { name: /Settings/i });
-    await user.click(settingsButton);
-    const networkingButton = await screen.findByRole("tab", { name: /Networking/i });
-    await user.click(networkingButton);
-
-    // Enable tunnel
-    const tunnelToggle = await screen.findByRole("switch", { name: /Enable tunnel/i });
-    await user.click(tunnelToggle);
-
-    // Select Tailscale provider
-    const providerTrigger = await screen.findByRole("button", { name: /frp/ });
-    await user.click(providerTrigger);
-    const tailscaleOption = await screen.findByRole("option", { name: /Tailscale/ });
-    await user.click(tailscaleOption);
-
-    // Fill in credentials secret only
-    const secretInput = screen.getByPlaceholderText("Tailscale auth key");
-    await user.type(secretInput, "my-secret");
-
-    // Verify Save button is enabled (no error shown)
-    const saveButton = await screen.findByRole("button", { name: /Save changes/i });
-    await waitFor(() => {
-      expect(saveButton).not.toBeDisabled();
-    });
+  it("does not drop an incomplete mapping, clear the final one, or apply a denied remote port", async () => {
+    const {user,save,denied} = await openNetworking({provider:"frp",enabled:true,
+      frp:{serverAddr:"relay.example.com",serverPort:7000,remotePorts:[{name:"game",remotePort:8080}]}},true);
+    expect(await screen.findByText("Configured")).toBeVisible();
+    expect(screen.getByPlaceholderText("relay.example.com")).toBeDisabled();
+    expect(screen.getByDisplayValue("7000")).toBeDisabled();
+    expect(screen.getAllByRole("button",{name:"Remove"})[0]).toBeDisabled();
+    const port = screen.getAllByPlaceholderText("8080")[0];
+    denied.add("tunnel.frp.remotePorts");
+    fireEvent.change(port,{target:{value:"8081"}});
+    await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("button",{name:"Add port mapping"}));
+    fireEvent.change(screen.getAllByPlaceholderText("game")[0],{target:{value:""}});
+    expect(save).toBeDisabled();
   });
 
   it("keeps the frp CA certificate when another frp setting is edited", async () => {
     const caCertificate = "-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----\n";
-    const base = makeServer({ metadata: { name: "tunnel-server" } });
-    let saved: GameServer | undefined;
-    server.use(
-      http.get("/servers/tunnel-server", () =>
-        HttpResponse.json({
-          ...base,
-          spec: {
-            ...base.spec,
-            networking: {
-              ...base.spec.networking,
-              tunnel: {
-                enabled: true,
-                provider: "frp",
-                credentialsSecretRef: { name: "tunnel-server-tunnel-auth" },
-                frp: {
-                  serverAddr: "old.example.com",
-                  serverPort: 7000,
-                  caCertificate,
-                  remotePorts: [{ name: "game", remotePort: 25565 }],
-                },
-              },
-            },
-          },
-        }),
-      ),
-      http.put("/servers/tunnel-server", async ({ request }) => {
-        saved = (await request.json()) as GameServer;
-        return HttpResponse.json(saved);
-      }),
-    );
-    renderWithQuery(<ServerDetailPage />);
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole("tab", { name: /Settings/i }));
-    await user.click(await screen.findByRole("tab", { name: /Networking/i }));
-
-    const serverAddrInput = await screen.findByDisplayValue("old.example.com");
-    await user.clear(serverAddrInput);
-    await user.type(serverAddrInput, "new.example.com");
-    await user.click(await screen.findByRole("button", { name: /Save changes/i }));
-
-    await waitFor(() => {
-      expect(saved?.spec.networking?.tunnel?.frp).toEqual({
-        serverAddr: "new.example.com",
-        serverPort: 7000,
-        caCertificate,
-        remotePorts: [{ name: "game", remotePort: 25565 }],
-      });
-    });
+    const {user,save,settings} = await openNetworking({provider:"frp",enabled:false,
+      frp:{serverAddr:"old.example.com",serverPort:7000,caCertificate,remotePorts:[{name:"game",remotePort:25565}]}});
+    const address = await screen.findByDisplayValue("old.example.com");
+    await waitFor(() => expect(address).toBeEnabled());
+    fireEvent.change(address,{target:{value:"new.example.com"}});
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await waitFor(() => expect(settings[0]?.spec.networking?.tunnel?.frp).toEqual({
+      serverAddr:"new.example.com",
+      serverPort:7000,
+      caCertificate,
+      remotePorts:[{name:"game",remotePort:25565}],
+    }));
   });
 });

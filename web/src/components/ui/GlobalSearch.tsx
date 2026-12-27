@@ -8,6 +8,7 @@ import {
   PopoverContent,
 } from "@heroui/react";
 import { cn } from "@/lib/utils";
+import { appURL } from "@/lib/appURL";
 import { targetKey, targetLabel, targetSearch, useFleetServers, type FleetTarget } from "@/lib/fleet";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
@@ -20,7 +21,7 @@ export function GlobalSearch(): JSX.Element {
   const intl = useOptionalIntl();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
-  const [selectedIndex, setSelectedIndex] = useState(-1);
+  const [selectedKey, setSelectedKey] = useState<string>();
   const inputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navigate = useNavigate();
@@ -37,19 +38,18 @@ export function GlobalSearch(): JSX.Element {
   const matches =
     query.length > 0
       ? (data?.items ?? [])
-          .filter((s) => `${s.target.name} ${s.target.namespace} ${s.target.cluster}`.toLowerCase().includes(query))
+          .filter((s) => s.target.uid && `${s.target.name} ${s.target.namespace} ${s.target.cluster}`.toLowerCase().includes(query))
           .slice(0, 6)
       : [];
 
-  // Note: selectedIndex is reset to -1 directly in the value-change handler
-  // below (and in navigateToServer) whenever the query text changes — not in
-  // a useEffect here, since `matches` is a fresh array every render and
-  // setState-in-effect off that would cascade renders.
+  // Polls can reorder the matches or replace an identically named server.
+  // Preserve a deliberate selection only for the same server incarnation.
+  const selectedIndex = matches.findIndex(item => targetKey(item.target) === selectedKey);
 
   const navigateToServer = async (target: FleetTarget) => {
     setOpen(false);
     setQ("");
-    setSelectedIndex(-1);
+    setSelectedKey(undefined);
     await navigate({ to: "/servers/$name", params: { name: target.name }, search: targetSearch(target) });
   };
 
@@ -69,19 +69,19 @@ export function GlobalSearch(): JSX.Element {
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        setSelectedIndex((prev) =>
-          prev < matches.length - 1 ? prev + 1 : prev
-        );
+        if (selectedIndex < matches.length - 1) {
+          setSelectedKey(targetKey(matches[selectedIndex + 1].target));
+        }
         break;
       case "ArrowUp":
         e.preventDefault();
-        setSelectedIndex((prev) => (prev > 0 ? prev - 1 : -1));
+        setSelectedKey(selectedIndex > 0 ? targetKey(matches[selectedIndex - 1].target) : undefined);
         break;
       case "Enter":
         e.preventDefault();
         if (selectedIndex >= 0 && selectedIndex < matches.length) {
           void navigateToServer(matches[selectedIndex].target);
-        } else if (matches.length > 0) {
+        } else if (selectedKey === undefined) {
           void navigateToServer(matches[0].target);
         }
         break;
@@ -100,7 +100,7 @@ export function GlobalSearch(): JSX.Element {
         onChange={(value) => {
           setQ(value);
           setOpen(value.trim().length > 0);
-          setSelectedIndex(-1);
+          setSelectedKey(undefined);
         }}
         className="relative flex items-center rounded-full border border-border bg-surface"
       >
@@ -118,6 +118,7 @@ export function GlobalSearch(): JSX.Element {
               : ""
           }
           onFocus={() => {
+            if (timerRef.current) clearTimeout(timerRef.current);
             if (query.length > 0) setOpen(true);
           }}
           // Delay so a result click registers before the popover unmounts.
@@ -156,7 +157,7 @@ export function GlobalSearch(): JSX.Element {
                 id={`search-result-${targetKey(server.target)}`}
                 role="option"
                 aria-selected={selectedIndex === idx}
-                onMouseEnter={() => setSelectedIndex(idx)}
+                onMouseEnter={() => setSelectedKey(targetKey(server.target))}
                 className={cn(
                   "flex cursor-pointer items-center gap-2 px-3 py-2 text-sm",
                   selectedIndex === idx
@@ -167,7 +168,7 @@ export function GlobalSearch(): JSX.Element {
               >
                 <Server className="h-3.5 w-3.5 shrink-0 text-muted" />
                 <a
-                  href={`/servers/${encodeURIComponent(server.target.name)}?${new URLSearchParams(targetSearch(server.target))}`}
+                  href={appURL(`/servers/${encodeURIComponent(server.target.name)}?${new URLSearchParams(targetSearch(server.target))}`)}
                   onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); void navigateToServer(server.target); } }}
                   className="min-w-0 flex-1"
                 >

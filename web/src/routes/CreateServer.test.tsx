@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { makeUser } from "@/test/factories";
 import { renderWithQuery } from "@/test/render";
 import type { GameTemplate } from "@/types";
 
@@ -39,7 +40,7 @@ afterEach(() => {
 
 function jsonRes(status: number, body: unknown): Response {
   const list = body as { items?: GameTemplate[] };
-  if (Array.isArray(list?.items)) body = { items: [{ cluster: "local", namespace: "gameplane-games", templates: list.items }], partial: false, issues: [], totalReturned: 1 };
+  if (Array.isArray(list?.items)) body = { items: [{ cluster: "local", namespace: "gameplane-games", templatesLimited:false, templates: list.items }], partial: false, issues: [], totalReturned: 1 };
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
@@ -53,9 +54,11 @@ function jsonRes(status: number, body: unknown): Response {
 // template list.
 function routeFetch(opts: { templates?: GameTemplate[]; create?: Response } = {}) {
   fetchMock.mockImplementation((url: string, init?: FetchInit) => {
+    if (url.includes("/users/me")) return Promise.resolve(jsonRes(200, makeUser()));
     if (url.includes("/cluster")) return Promise.resolve(jsonRes(200, { nodes: [] }));
     if ((init?.method ?? "GET") === "POST") {
-      return Promise.resolve(opts.create ?? jsonRes(201, { metadata: { name: "mc-test" } }));
+      const { metadata } = JSON.parse(init?.body ?? "{}") as { metadata: { name: string } };
+      return Promise.resolve(opts.create ?? jsonRes(201, { metadata: { name: metadata.name, namespace: "gameplane-games", uid: "new-uid" } }));
     }
     return Promise.resolve(jsonRes(200, { items: opts.templates ?? [template()] }));
   });
@@ -171,16 +174,31 @@ describe("CreateServerWizard", () => {
     fireEvent.change(screen.getByPlaceholderText("mc-hardcore"), {
       target: { value: "mc-test" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Pin to node/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Pin to node/i }));
     fireEvent.click(screen.getByRole("button", { name: /Continue to Network/i }));
     fireEvent.click(screen.getByRole("button", { name: /Continue to Review/i }));
     fireEvent.click(screen.getByRole("button", { name: /Create server/i }));
 
-    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({
+      to: "/servers/$name", params: { name: "mc-test" }, search: { cluster: "local", ns: "gameplane-games", uid: "new-uid" },
+    }));
     const postCall = fetchMock.mock.calls.find((c) => (c[1] as FetchInit).method === "POST")!;
     const body = JSON.parse((postCall[1] as FetchInit).body as string);
     expect(body.kind).toBe("GameServer");
     expect(body.spec.nodeSelector).toEqual({ "gameplane.local/pinned": "true" });
+  });
+
+  it("returns to inventory after a 201 with no readable projection and never retries the write", async () => {
+    routeFetch({ create: new Response(null, { status: 201 }) });
+    renderWithQuery(<CreateServerWizard />);
+    await pickTemplate(template());
+    fireEvent.change(screen.getByPlaceholderText("mc-hardcore"), { target: { value: "mc-test" } });
+    fireEvent.click(screen.getByRole("button", { name: /Continue to Network/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue to Review/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Create server/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/servers" }));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 
   it("sends requests equal to limits (Guaranteed QoS)", async () => {

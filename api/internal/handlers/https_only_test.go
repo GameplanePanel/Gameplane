@@ -51,7 +51,7 @@ func TestMountClusters_CreateRefusesHTTPServer(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	k := fakeKubeClientWithClusters()
 	reg.Set("local", k)
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	kubeconfig := `apiVersion: v1
 kind: Config

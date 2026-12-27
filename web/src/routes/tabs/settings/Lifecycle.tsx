@@ -4,6 +4,7 @@ import type { IdleSpec, Probe, ProbeKind, ProbeSet } from "@/types";
 import { Field } from "./Field";
 import { GRACE_PERIOD_ANNOTATION, type SectionProps } from "./types";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { settingLabels, validShutdownGrace } from "@/lib/settingFields";
 
 // Mirrors the CRD's structural guard on IdleSpec.WakeWindows: a five (or six,
 // with seconds) whitespace-separated field cron expression, at least 9
@@ -209,9 +210,8 @@ export function LifecycleSection({ draft, onChange, template }: SectionProps) {
 
   const shutdown = draft.spec.terminationGracePeriodSeconds;
   const shutdownText = shutdown !== undefined ? String(shutdown) : "";
-  const shutdownInvalid =
-    shutdown !== undefined && (!Number.isInteger(shutdown) || shutdown < 1 || shutdown > 600);
-  const shutdownLabel = intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.shutdown_grace_period", defaultMessage: "Shutdown grace period", description: "Lifecycle: field label for the number of seconds the game gets to save and exit before its pod is killed; the same text is its accessible name" });
+  const shutdownInvalid = !validShutdownGrace(shutdown);
+  const shutdownLabel = intl.formatMessage(settingLabels.shutdown);
 
   // Mirrors graceInvalid: the CRD enforces 5–1440 at admission, so a value
   // outside it here would otherwise sail past Save and fail the whole PUT,
@@ -273,7 +273,9 @@ export function LifecycleSection({ draft, onChange, template }: SectionProps) {
           <Input
             aria-label={shutdownLabel}
             value={shutdownText}
-            onChange={(e) => setShutdown(e.target.value.replace(/[^0-9]/g, ""))}
+            onChange={(e) => {
+              if (/^\d*$/.test(e.target.value)) setShutdown(e.target.value);
+            }}
             placeholder={String(template?.spec.terminationGracePeriodSeconds ?? KUBERNETES_GRACE_SECONDS)}
             inputMode="numeric"
             aria-invalid={shutdownInvalid || undefined}
@@ -282,7 +284,7 @@ export function LifecycleSection({ draft, onChange, template }: SectionProps) {
           <span className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.seconds", defaultMessage: "seconds", description: "Lifecycle: unit label after the stop command timeout and shutdown grace period inputs" })}</span>
         </div>
         {shutdownInvalid && (
-          <div className="pt-1 text-xs text-danger">{intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_1_and_600", defaultMessage: "Must be an integer between 1 and 600.", description: "Lifecycle: validation error under the shutdown grace period field when the value is not a whole number from 1 to 600" })}</div>
+          <div className="pt-1 text-xs text-danger">{intl.formatMessage(settingLabels.shutdownRange)}</div>
         )}
       </Field>
 

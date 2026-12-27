@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -23,7 +22,6 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 const inventoryPoolAnnotationFixture = `{"provider":"openebs-lvm","namespace":"openebs","volumeGroup":"openebs-chicago-1","thinPool":"openebs-chicago-1_thinpool","storageClasses":["openebs-lvm"]}`
@@ -105,10 +103,11 @@ func inventoryPoolRequestFixture(t *testing.T, route string, remote *kube.Client
 	home.Typed = kubefake.NewClientset(readyNode("home-node", true, "4", "8Gi"), boundPV("home-only", "91Gi", true))
 	reg := clusterTestRegistry(home)
 	reg.Set("remote", remote)
-	router := chi.NewRouter()
-	router.Use(rbac.Middleware(reg))
+	if route == "/fleet/inventory" {
+		return inventoryRequest(t, fleetRouter(t, reg, user), user, http.MethodGet, route+"?cluster=remote"), home
+	}
+	router := liveClusterTestRouter(t, reg, nil)
 	MountCluster(router, reg, nil, "test", false, "")
-	MountFleet(router, reg, nil)
 	return inventoryRequest(t, router, user, http.MethodGet, route+"?cluster=remote"), home
 }
 
@@ -494,8 +493,13 @@ func TestStoragePoolInventory_RequiresClusterInventoryAuthority(t *testing.T) {
 					t.Fatalf("namespace grant probed pool inventory: %s", rr.Body)
 				}
 			}
-			if len(remote.Typed.(*kubefake.Clientset).Actions()) != 0 || len(remote.Dynamic.(*dynamicfake.FakeDynamicClient).Actions()) != 0 {
-				t.Fatal("namespace-only authority triggered a pool or node/PV lookup")
+			for _, a := range remote.Typed.(*kubefake.Clientset).Actions() {
+				if !a.Matches("get", "namespaces") {
+					t.Fatal("namespace-only authority triggered a node/PV lookup")
+				}
+			}
+			if len(remote.Dynamic.(*dynamicfake.FakeDynamicClient).Actions()) != 0 {
+				t.Fatal("namespace-only authority triggered a pool lookup")
 			}
 			inventoryPoolNoHomeReadFixture(t, home)
 		})

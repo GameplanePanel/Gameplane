@@ -13,6 +13,7 @@ import (
 	kubefake "k8s.io/client-go/kubernetes/fake"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
@@ -37,9 +38,9 @@ func TestLocalAgentRouteRejectsAuthorizedReplacement(t *testing.T) {
 
 func TestLocalAgentRoutePinsUIDWithoutMutatingSharedProxy(t *testing.T) {
 	k := &kube.Client{}
-	_ = streamTestRegistry(k)
+	reg := streamTestRegistry(k)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path != "/v1/targets/gs-uid/files/write" {
+		if req.URL.Path != "/v1/targets/gs-uid/scoped/files/write" {
 			t.Errorf("unbound path: %s", req.URL.Path)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -47,9 +48,10 @@ func TestLocalAgentRoutePinsUIDWithoutMutatingSharedProxy(t *testing.T) {
 	defer srv.Close()
 	p := &proxy{k: k, transport: testDirectTransport(srv)}
 	r := chi.NewRouter()
-	r.Post("/servers/{name}/files/write", p.agentHTTP("/files/write"))
+	r.Use(fileSession(t, reg, "local"))
+	r.Post("/servers/{name}/files/write", p.filesRoute("/files/write", defaultBodyLimit))
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), "POST", "/servers/alpha/files/write", strings.NewReader("data")))
+	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), "POST", "/servers/alpha/files/write?path=save", strings.NewReader("data")))
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}
@@ -90,9 +92,9 @@ func TestDirectTransportUIDRoutesRejectReplacementAgent(t *testing.T) {
 	}
 }
 
-func TestLocalAgentClientUsesOwnershipBoundUID(t *testing.T) {
+func TestLocalAgentClientUsesCurrentServerUID(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path != "/v1/targets/authorized-uid/mods" {
+		if req.URL.Path != "/v1/targets/gs-uid"+gatewayprotocol.ScopedMods {
 			t.Errorf("unbound path: %s", req.URL.Path)
 		}
 		_, _ = w.Write([]byte("[]"))
@@ -100,16 +102,16 @@ func TestLocalAgentClientUsesOwnershipBoundUID(t *testing.T) {
 	defer srv.Close()
 	client := testAgentClient(srv)
 	r := chi.NewRouter()
-	r.Use(rbac.Middleware(authorizationSnapshot{uid: "authorized-uid"}))
+	_, authorize := contentSession(t)
+	r.Use(authorize)
 	r.Get("/servers/{name}/mods", func(w http.ResponseWriter, req *http.Request) {
 		var mods []any
-		if err := client.GetJSON(req.Context(), "alpha", "gameplane-games", "/mods", &mods); err != nil {
+		if err := client.GetJSON(req.Context(), "alpha", "gameplane-games", gatewayprotocol.ScopedMods, &mods); err != nil {
 			t.Error(err)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/servers/alpha/mods", nil)
-	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 42}))
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, req)
 	if rr.Code != http.StatusNoContent {

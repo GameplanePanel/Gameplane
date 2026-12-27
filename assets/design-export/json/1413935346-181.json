@@ -1,0 +1,142 @@
+{
+  "file": "1413935346-181",
+  "name": "Gameplane/Server console — History loading and failure",
+  "type": "FRAME",
+  "x": 180,
+  "y": 139958,
+  "width": 960,
+  "height": 384,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "children": [
+    {
+      "name": "Console history pending",
+      "type": "FRAME",
+      "x": 24,
+      "y": 24,
+      "width": 912,
+      "height": 160,
+      "fills": [{"type": "SOLID", "color": "#0E0D10"}],
+      "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "children": [
+        {
+          "name": "Loading history…",
+          "type": "TEXT",
+          "x": 16,
+          "y": 16,
+          "width": 840,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Loading history…",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Divider",
+          "type": "FRAME",
+          "x": 0,
+          "y": 112,
+          "width": 912,
+          "height": 1,
+          "fills": [{"type": "SOLID", "color": "#3C3741"}]
+        },
+        {
+          "name": "›",
+          "type": "TEXT",
+          "x": 17,
+          "y": 120,
+          "width": 22,
+          "height": 30,
+          "fills": [{"type": "SOLID", "color": "#F78ABD"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "›",
+          "font": ["Geist", 600, 20],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Send command",
+          "type": "TEXT",
+          "x": 44,
+          "y": 125,
+          "width": 820,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Send command",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Console history unavailable",
+      "type": "FRAME",
+      "x": 24,
+      "y": 200,
+      "width": 912,
+      "height": 160,
+      "fills": [{"type": "SOLID", "color": "#0E0D10"}],
+      "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "children": [
+        {
+          "name": "Could not load log history.",
+          "type": "TEXT",
+          "x": 16,
+          "y": 16,
+          "width": 840,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F0CD8E"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Could not load log history.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Divider",
+          "type": "FRAME",
+          "x": 0,
+          "y": 112,
+          "width": 912,
+          "height": 1,
+          "fills": [{"type": "SOLID", "color": "#3C3741"}]
+        },
+        {
+          "name": "›",
+          "type": "TEXT",
+          "x": 17,
+          "y": 120,
+          "width": 22,
+          "height": 30,
+          "fills": [{"type": "SOLID", "color": "#F78ABD"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "›",
+          "font": ["Geist", 600, 20],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Send command",
+          "type": "TEXT",
+          "x": 44,
+          "y": 125,
+          "width": 820,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Send command",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    }
+  ]
+}

@@ -117,6 +117,13 @@ that content, whatever a tag points at. Without it, <registry>/<component>:<tag>
 {{- else -}}{{- include "gameplane.componentImage" (list . "sftp") -}}{{- end -}}
 {{- end -}}
 
+{{- /* gameplane.sftpTokenSecret names the Secret with the SFTP service token, for the SFTP pod and for the API that
+seeds it. useExistingLocalServiceToken keeps the reserved name, whatever serviceTokenSecret says. */ -}}
+{{- define "gameplane.sftpTokenSecret" -}}
+{{- if .Values.sftp.useExistingLocalServiceToken -}}gameplane-sftp-service-token
+{{- else -}}{{- .Values.sftp.serviceTokenSecret | default "gameplane-sftp-service-token" -}}{{- end -}}
+{{- end -}}
+
 {{- /* gameplane.quantityBytes converts a Kubernetes quantity (Ki Mi Gi Ti Pi, k K M G T P, or digits) to an
 integer byte count string. Helm has no quantity parser, so anything else fails the render. A YAML integer
 arrives as float64, so it is formatted without an exponent. */ -}}
@@ -260,7 +267,7 @@ mergeOverwrite preserves explicit zero/empty values so validation can reject the
 {{- /* helm upgrade --reuse-values can omit a values map introduced by a
 new chart. Preserve the privileges and watch behavior of that installation. */ -}}
 {{- define "gameplane.nativeRBAC" -}}
-{{- $defaults := dict "catalogAdmin" true "remoteClusters" true "gameSecretManagement" true "podAttach" true "operatorStopAttach" true "snapshotContentReclamation" true "runtimeSecretNames" (list) "additionalAPIGameNamespaces" (list) -}}
+{{- $defaults := dict "catalogAdmin" true "remoteClusters" true "gameSecretManagement" true "podAttach" true "operatorStopAttach" true "snapshotContentReclamation" true "runtimeSecretNames" (list) "backupDestinationNames" (list) "additionalAPIGameNamespaces" (list) -}}
 {{- $overrides := dict -}}
 {{- if hasKey .Values "nativeRBAC" }}{{ $overrides = .Values.nativeRBAC }}{{ end -}}
 {{- if not (kindIs "map" $overrides) }}{{ fail "nativeRBAC must be a map" }}{{ end -}}
@@ -271,7 +278,7 @@ new chart. Preserve the privileges and watch behavior of that installation. */ -
 {{- range $key := list "catalogAdmin" "remoteClusters" "gameSecretManagement" "podAttach" "operatorStopAttach" "snapshotContentReclamation" -}}
 {{- if not (kindIs "bool" (index $config $key)) }}{{ fail (printf "nativeRBAC.%s must be a boolean" $key) }}{{ end -}}
 {{- end -}}
-{{- range $key := list "additionalAPIGameNamespaces" "runtimeSecretNames" -}}
+{{- range $key := list "additionalAPIGameNamespaces" "runtimeSecretNames" "backupDestinationNames" -}}
 {{- if not (kindIs "slice" (index $config $key)) }}{{ fail (printf "nativeRBAC.%s must be a list" $key) }}{{ end -}}
 {{- end -}}
 {{- $config | toJson -}}

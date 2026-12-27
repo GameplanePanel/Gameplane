@@ -12,24 +12,34 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
-func mountDestRouter(k *kube.Client) *chi.Mux {
+func mountDestRouter(t *testing.T, k *kube.Client) *chi.Mux {
+	t.Helper()
+	assignCreatedSecretIdentity(k)
+	return destinationRouterFor(t, fleetTestRuntime(t, clusterTestRegistry(k)))
+}
+
+func destinationRouterFor(t *testing.T, rt *access.Runtime) *chi.Mux {
+	t.Helper()
+	actor := workloadTestActor(t, rt.Store, "destination-admin", "admin")
 	r := chi.NewRouter()
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	MountDestinations(r, reg)
+	r.Use(testRuntimeSession(rt, actor), rbac.MiddlewareWithServerAccess(rt, nil))
+	MountDestinations(r, rt.Registry)
 	return r
 }
 
 func newDestSecret(ns, name string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
+			Name: name,
+			UID:  types.UID("uid-" + name), ResourceVersion: "1",
 			Namespace: ns,
 			Labels:    map[string]string{destinationLabel: "true"},
 		},
@@ -49,7 +59,7 @@ func TestDestinations_List(t *testing.T) {
 			},
 		),
 	}
-	r := mountDestRouter(k)
+	r := mountDestRouter(t, k)
 	rr := do(t, r, "GET", "/backup-destinations/", nil)
 	if rr.Code != 200 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -71,7 +81,7 @@ func TestDestinations_Get(t *testing.T) {
 			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "wild", Namespace: "gameplane-games"}},
 		),
 	}
-	r := mountDestRouter(k)
+	r := mountDestRouter(t, k)
 
 	rr := do(t, r, "GET", "/backup-destinations/default", nil)
 	if rr.Code != 200 {
@@ -94,7 +104,7 @@ func TestDestinations_Create(t *testing.T) {
 		Dynamic: fakeKubeClient().Dynamic,
 		Typed:   kubefake.NewClientset(),
 	}
-	r := mountDestRouter(k)
+	r := mountDestRouter(t, k)
 
 	t.Run("happy path", func(t *testing.T) {
 		body := map[string]any{"name": "alpha", "url": "s3://x", "password": "p"}
@@ -189,7 +199,7 @@ func TestDestinations_Delete(t *testing.T) {
 			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: "gameplane-games"}},
 		),
 	}
-	r := mountDestRouter(k)
+	r := mountDestRouter(t, k)
 
 	t.Run("non-destination not found", func(t *testing.T) {
 		rr := do(t, r, "DELETE", "/backup-destinations/other", nil)

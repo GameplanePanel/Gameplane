@@ -20,8 +20,8 @@ func TestValidServerName(t *testing.T) {
 }
 
 func TestCreateAndCloneRejectUnusableServerNames(t *testing.T) {
-	k := fakeKubeClient(ownedServerObj("alpha", nil))
-	router := annotationRouter(k)
+	k := fakeKubeClient(redactTemplate(), ownedServerObj("alpha", nil))
+	router := adminWorkloadRoutes(t, k)
 
 	body := ownedServerObj("7d2d", nil)
 	if rr := doWithUser(t, router, http.MethodPost, "/servers/", body.Object, testAdminUser()); rr.Code != http.StatusUnprocessableEntity {

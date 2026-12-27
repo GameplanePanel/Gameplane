@@ -101,7 +101,7 @@ func TestCaptureStop_RepeatIsNoOp(t *testing.T) {
 		newCaptureServerObj("stopper", true),
 		newCaptureNetworkCapture("cap-stop", "stopper", "Running"),
 	)
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodPost, "/servers/stopper:capture-stop", map[string]any{"captureId": "cap-stop"})
 	if rr.Code != http.StatusOK {
@@ -133,7 +133,7 @@ func TestCaptureStop_RepeatIsNoOp(t *testing.T) {
 
 func TestCaptureStop_UnreconciledRequestsOperatorStop(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("stopper", true), newCaptureNetworkCapture("cap-new", "stopper", ""))
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
 	rr := do(t, r, http.MethodPost, "/servers/stopper:capture-stop", map[string]any{"captureId": "cap-new"})
 	if rr.Code != http.StatusOK {
 		t.Fatalf("stop=%d %s", rr.Code, rr.Body)

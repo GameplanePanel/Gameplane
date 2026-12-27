@@ -8,6 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -33,9 +34,13 @@ func uploadUserClaim(rs *gameplanev1alpha1.Restore, user string) *corev1.Persist
 func TestUploadReceiverRunsAsGameUserAndRecordsIt(t *testing.T) {
 	rs := topFolderRestore("plain", "", nil)
 	name := uploadObjectName(rs, uploadReceiverSuffix)
-	// An existing TLS Secret keeps the receiver setup from needing the CA.
-	tls := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: rs.Namespace}}
-	c := fake.NewClientBuilder().WithScheme(wipeScheme(t)).WithObjects(tls).Build()
+	// The restore's own TLS Secret keeps the receiver setup from needing the CA.
+	tls := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: rs.Namespace, UID: "tls"}}
+	scheme := wipeScheme(t)
+	if err := controllerutil.SetControllerReference(rs, tls, scheme); err != nil {
+		t.Fatal(err)
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tls).Build()
 	r := &RestoreReconciler{Client: c, Scheme: c.Scheme(), AgentImage: "agent:test"}
 	if err := r.ensureUploadReceiver(t.Context(), rs, uploadUserTarget(1000), "standard", nil); err != nil {
 		t.Fatal(err)

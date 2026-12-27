@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,9 +33,8 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// Env wraps the k8s clients + a kubectl shell helper. One Env is built
-// per test process via newEnv, called from the test suite TestMain
-// after the cluster is known to be up.
+// Env wraps the clients and test fixtures for one Kubernetes context.
+// Paired suites build one for each cluster.
 type Env struct {
 	Cfg *rest.Config
 	K8s kubernetes.Interface
@@ -49,6 +49,14 @@ type Env struct {
 	// "kind-<ClusterName>" for the local kind path; set GAMEPLANE_E2E_CONTEXT
 	// to target an existing (e.g. remote) cluster instead.
 	Context string
+
+	// Parallel callers share setup errors, but never a different cluster's setup.
+	restic struct {
+		credentialsOnce sync.Once
+		credentialsErr  error
+		repoOnce        sync.Once
+		repoErr         error
+	}
 }
 
 func newEnv() (*Env, error) {
@@ -174,13 +182,21 @@ func (e *Env) Kubectl(ctx context.Context, args ...string) (string, error) {
 // applies it via kubectl. Path is relative to the fixtures/ directory.
 func (e *Env) ApplyYAML(t *testing.T, fixturePath string) {
 	t.Helper()
+	if err := e.applyFixture(t.Context(), fixturePath); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Shared fixtures return the same failure to every parallel caller.
+func (e *Env) applyFixture(ctx context.Context, fixturePath string) error {
 	abs, err := filepath.Abs(filepath.Join("fixtures", fixturePath))
 	if err != nil {
-		t.Fatalf("resolve fixture path %s: %v", fixturePath, err)
+		return fmt.Errorf("resolve fixture path %s: %w", fixturePath, err)
 	}
-	if out, err := e.applyFile(t.Context(), abs); err != nil {
-		t.Fatalf("kubectl apply -f %s: %v\n%s", fixturePath, err, out)
+	if out, err := e.applyFile(ctx, abs); err != nil {
+		return fmt.Errorf("kubectl apply -f %s: %w\n%s", fixturePath, err, out)
 	}
+	return nil
 }
 
 // applyFile runs kubectl apply on one file. Parallel tests apply the same
@@ -383,12 +399,8 @@ func (e *Env) portForwardContext(ctx context.Context, t *testing.T, ns, target s
 // waits until the tunnel is usable. It returns the port and a stop func, or
 // an error if the forward never became ready (the caller retries).
 //
-// ctx (the caller's t.Context()) only bounds the child process's maximum
-// lifetime — it is not what tears the forward down in normal use. The
-// returned stop func is the real owner of the process's lifecycle: every
-// caller defers/cleanups it well before the test (and so ctx) ends. Binding
-// to anything shorter-lived than the test itself would risk killing the
-// tunnel out from under an in-flight caller.
+// The caller owns the forward until stop runs. Its context must cover
+// every dependent cleanup as well as the requests in the test body.
 func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort int) (int, func(), error) {
 	local, err := freePort(ctx)
 	if err != nil {
@@ -412,10 +424,10 @@ func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort 
 	if err := cmd.Start(); err != nil {
 		return 0, nil, fmt.Errorf("start port-forward: %w", err)
 	}
-	stop := func() {
+	stop := sync.OnceFunc(func() {
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	}
+		_ = cmd.Wait()
+	})
 	// kubectl opens the local listener before the pod tunnel is fully wired,
 	// so a single successful dial can still be followed by a "connection
 	// refused" on the first real request. Require two spaced successes for a
@@ -502,10 +514,13 @@ func (j *insecureCookieJar) Cookies(_ *url.URL) []*http.Cookie {
 // Mutations attach the X-Gameplane-CSRF header that the session
 // middleware demands; reads pass through unchanged.
 type APIClient struct {
-	BaseURL string
-	CSRF    string
-	HTTP    *http.Client
-	stop    func()
+	BaseURL            string
+	CSRF               string
+	HTTP               *http.Client
+	stop               func()
+	retryMutationLimit bool
+	serverUID          string
+	accept             string
 }
 
 // APIClient logs in as username/password against the in-cluster API
@@ -514,6 +529,22 @@ type APIClient struct {
 func (e *Env) APIClient(t *testing.T, username, password string) *APIClient {
 	t.Helper()
 	return e.apiClientContext(t.Context(), t, username, password)
+}
+
+// cleanupAPIClient keeps the port-forward usable for later t.Cleanup
+// callbacks. Go cancels t.Context before running them. Preserve the test
+// deadline, then reap the forward after the last dependent cleanup.
+func (e *Env) cleanupAPIClient(t *testing.T, username, password string) *APIClient {
+	t.Helper()
+	ctx := context.WithoutCancel(t.Context())
+	if deadline, ok := t.Deadline(); ok {
+		bounded, cancel := context.WithDeadline(ctx, deadline)
+		t.Cleanup(cancel)
+		ctx = bounded
+	}
+	cli := e.apiClientContext(ctx, t, username, password)
+	t.Cleanup(cli.Close)
+	return cli
 }
 
 func (e *Env) apiClientContext(ctx context.Context, t *testing.T, username, password string) *APIClient {
@@ -605,17 +636,47 @@ func (c *APIClient) Close() {
 	}
 }
 
-// Do performs an authenticated request. Body, when non-nil, is
-// marshalled as JSON and the Content-Type header is set. CSRF header is
-// attached for mutating methods.
+// gzipBody marks an already encoded module archive. Plain []byte arguments
+// retain their existing JSON encoding.
+type gzipBody []byte
+
+// Do performs an authenticated request. Non-nil bodies use JSON unless
+// marked as gzipBody. Mutations attach the session's CSRF header.
 func (c *APIClient) Do(method, path string, body any) (*http.Response, []byte, error) {
 	return c.DoContext(context.Background(), method, path, body)
 }
 
 // DoContext performs an authenticated request within the caller's lifetime.
 func (c *APIClient) DoContext(ctx context.Context, method, path string, body any) (*http.Response, []byte, error) {
+	if !c.retryMutationLimit || !isMutation(method) {
+		return c.doOnce(ctx, method, path, body)
+	}
+	deadline, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	for {
+		resp, data, err := c.doOnce(deadline, method, path, body)
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+			return resp, data, err
+		}
+		seconds, parseErr := strconv.Atoi(resp.Header.Get("Retry-After"))
+		if parseErr != nil || seconds < 1 || seconds > 90 {
+			return resp, data, err
+		}
+		select {
+		case <-deadline.Done():
+			return resp, data, deadline.Err()
+		case <-time.After(time.Duration(seconds) * time.Second):
+		}
+	}
+}
+
+func (c *APIClient) doOnce(ctx context.Context, method, path string, body any) (*http.Response, []byte, error) {
 	var br io.Reader
-	if body != nil {
+	contentType := "application/json"
+	if archive, ok := body.(gzipBody); ok {
+		br = bytes.NewReader(archive)
+		contentType = "application/gzip"
+	} else if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, nil, fmt.Errorf("marshal body: %w", err)
@@ -627,7 +688,13 @@ func (c *APIClient) DoContext(ctx context.Context, method, path string, body any
 		return nil, nil, fmt.Errorf("new request: %w", err)
 	}
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.accept != "" {
+		req.Header.Set("Accept", c.accept)
+	}
+	if c.serverUID != "" {
+		req.Header.Set("X-Gameplane-Server-UID", c.serverUID)
 	}
 	if isMutation(method) {
 		req.Header.Set("X-Gameplane-CSRF", c.CSRF)
@@ -717,8 +784,8 @@ func (e *Env) OCIPushFromFixture(t *testing.T, jobNS, jobName, fixture string) {
 // with time.UnixNano() so a re-run against a stateful gameplane-system DB
 // (the API PVC isn't wiped between local iterations) doesn't collide.
 //
-// The caller owns cleanup — register `t.Cleanup` to DELETE /users/{id}
-// (best-effort; swallow 404). The helper does not register cleanup
+// Use cleanupAPIClient and register t.Cleanup to DELETE /users/{id}.
+// This helper does not register cleanup
 // itself because some lifecycle tests want to assert on behavior across
 // the user's full lifetime, including delete.
 func (e *Env) CreateUser(t *testing.T, admin *APIClient, role, prefix string) (username, userPhrase, id string) {

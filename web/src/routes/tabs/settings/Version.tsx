@@ -2,6 +2,7 @@ import { AlertTriangle, Info } from "lucide-react";
 
 import { RadioGroup, Radio, Button, Chip } from "@heroui/react";
 import type { SectionProps } from "./types";
+import type { GameServer, GameTemplate } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { identityText, moduleIds } from "@/lib/i18n/moduleText";
 import { CustomVersionFields, newCustomSelection } from "@/components/server/CustomVersionFields";
@@ -16,20 +17,38 @@ const CUSTOM = "__custom__";
 // wizard offers, post-create. Saving rides the tab's read-merge-PUT; the
 // operator re-renders the StatefulSet (image/env/per-loader mod volume)
 // and the pod restarts on the new version.
-export function VersionSection({ draft, onChange, template, moduleText }: SectionProps) {
+export function VersionSection({ draft, onChange, template, moduleText, disabled, canOverrideImage }: SectionProps & {
+  disabled?: boolean;
+  canOverrideImage?: boolean;
+}) {
+  return <VersionPicker value={draft.spec} options={template?.spec}
+    moduleText={moduleText} disabled={disabled} canOverrideImage={canOverrideImage}
+    onChange={(change) => onChange({ ...draft, spec: { ...draft.spec, ...change } })} />;
+}
+
+type Selection = Pick<GameServer["spec"], "version" | "customVersion" | "image">;
+
+export function VersionPicker({ value, options, moduleText, onChange, disabled, canOverrideImage }: {
+  value: Selection;
+  options?: Pick<GameTemplate["spec"], "versions" | "customVersion" | "capabilities">;
+  moduleText?: SectionProps["moduleText"];
+  onChange: (change: Selection) => void;
+  disabled?: boolean;
+  canOverrideImage?: boolean;
+}) {
   const intl = useOptionalIntl();
-  const versions = template?.spec.versions ?? [];
+  const versions = options?.versions ?? [];
   const defaultId = versions.find((v) => v.default)?.id ?? versions[0]?.id ?? "";
-  const rule = template?.spec.customVersion;
-  const custom = draft.spec.customVersion;
-  const selectedId = custom ? CUSTOM : draft.spec.version || defaultId;
+  const rule = options?.customVersion;
+  const custom = value.customVersion;
+  const selectedId = custom ? CUSTOM : value.version || defaultId;
   const hasLoaderVolumes = Object.keys(
-    template?.spec.capabilities?.mods?.loaders ?? {},
+    options?.capabilities?.mods?.loaders ?? {},
   ).length > 0;
 
   if (versions.length === 0 && !rule) {
     return (
-      <p className="text-sm text-muted">{draft.spec.image
+      <p className="text-sm text-muted">{value.image
         ? intl.formatMessage({ id: "web.routes.tabs.settings.version.no_catalog_image_overridden", defaultMessage: "This template has no version catalog — the server always runs the template image (currently overridden below in General).", description: "Version: note shown when the template has no version catalog and the image is overridden in General" })
         : intl.formatMessage({ id: "web.routes.tabs.settings.version.no_catalog", defaultMessage: "This template has no version catalog — the server always runs the template image.", description: "Version: note shown when the template has no version catalog" })}
       </p>
@@ -39,11 +58,12 @@ export function VersionSection({ draft, onChange, template, moduleText }: Sectio
   // Picking a catalog entry clears customVersion; picking Custom clears
   // version (the API refuses both set).
   const pick = (id: string) => {
+    if (disabled) return;
     if (id === CUSTOM) {
-      if (rule && !custom) onChange({ ...draft, spec: { ...draft.spec, version: undefined, customVersion: newCustomSelection(rule) } });
+      if (rule && !custom) onChange({ version: undefined, customVersion: newCustomSelection(rule) });
       return;
     }
-    onChange({ ...draft, spec: { ...draft.spec, version: id, customVersion: undefined } });
+    onChange({ version: id, customVersion: undefined });
   };
 
   return (
@@ -53,7 +73,7 @@ export function VersionSection({ draft, onChange, template, moduleText }: Sectio
         <p className="pt-1 text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.version.pick_a_version_loader_from_the_template", defaultMessage: "Pick a version + loader from the template's catalog. Saving restarts the server on the new version.", description: "Version: hint under the game version heading saying the version and loader come from the template catalog and saving restarts the server" })}</p>
       </div>
 
-      <RadioGroup value={selectedId} onChange={pick} aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.version.game_version", defaultMessage: "Game version", description: "Version: heading of the game version section, where the version and loader are picked" })} className="space-y-2">
+      <RadioGroup isDisabled={disabled} value={selectedId} onChange={pick} aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.version.game_version", defaultMessage: "Game version", description: "Version: heading of the game version section, where the version and loader are picked" })} className="space-y-2">
         {versions.map((v) => (
           <Radio key={v.id} value={v.id}>
             <Radio.Content className="flex w-full items-start gap-3 rounded-lg border border-border px-3 py-3 transition-colors hover:bg-surface/60 data-[selected]:border-primary data-[selected]:bg-primary/5">
@@ -94,7 +114,8 @@ export function VersionSection({ draft, onChange, template, moduleText }: Sectio
             </Radio>
             {custom && (
               <div className="border-t border-primary/35 p-4">
-                <CustomVersionFields rule={rule} value={custom} onChange={(customVersion) => onChange({ ...draft, spec: { ...draft.spec, customVersion } })} />
+                <CustomVersionFields rule={rule} value={custom} disabled={disabled}
+                  onChange={(customVersion) => onChange({ version: undefined, customVersion })} />
               </div>
             )}
           </div>
@@ -108,20 +129,18 @@ export function VersionSection({ draft, onChange, template, moduleText }: Sectio
         </div>
       )}
 
-      {draft.spec.image && (
+      {value.image && (
         <div className="flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5">
           <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
           <p className="flex-1 text-xs text-muted">{intl.formatMessage(
             { id: "web.routes.tabs.settings.version.the_selected_version_s_image_is_ignored", defaultMessage: "Image override active ({image}) — the selected version's image is ignored until cleared.", description: "Version: warning under the version list when a custom image override is set; {image} is the override image reference, shown in monospace" },
-            { image: <code className="font-mono">{draft.spec.image}</code> },
+            { image: <code className="font-mono">{value.image}</code> },
           )}</p>
-          <Button
+          {canOverrideImage && <Button
             variant="outline"
             size="sm"
-            onPress={() =>
-              onChange({ ...draft, spec: { ...draft.spec, image: undefined } })
-            }
-          >{intl.formatMessage({ id: "web.routes.tabs.settings.version.clear_override", defaultMessage: "Clear override", description: "Button that removes the custom image override so the version image is used" })}</Button>
+            onPress={() => onChange({ image: undefined })}
+          >{intl.formatMessage({ id: "web.routes.tabs.settings.version.clear_override", defaultMessage: "Clear override", description: "Button that removes the custom image override so the version image is used" })}</Button>}
         </div>
       )}
 

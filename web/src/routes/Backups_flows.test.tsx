@@ -37,10 +37,10 @@ function serverSelect(): HTMLElement {
 describe("BackupsPage flows", () => {
   beforeEach(() => resetTestSearch());
   it("disables 'Run snapshot' and explains when no destination is configured", async () => {
-    server.use(http.get("/backup-destinations", () => HttpResponse.json({ items: [] })));
+    server.use(http.get("/servers/alpha/access/recovery-options", () => HttpResponse.json([])));
     renderWithQuery(<BackupsPage />);
     // "Back up now" lives in the page header and opens the snapshot dialog.
-    await userEvent.click(screen.getByRole("button", { name: /Back up now/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Back up now/i }));
     await userEvent.click(serverSelect());
     await userEvent.click(await screen.findByRole("option", { name: /^alpha · local \/ gameplane-games$/ }));
     expect(await screen.findByText(/No backup destinations configured/i)).toBeInTheDocument();
@@ -48,37 +48,39 @@ describe("BackupsPage flows", () => {
   });
 
   it("shows a destination lookup error without claiming the server has no destinations", async () => {
-    server.use(http.get("/backup-destinations", () => HttpResponse.text("Destination lookup failed", { status: 403 })));
+    server.use(http.get("/servers/alpha/access/recovery-options", () => HttpResponse.text("Destination lookup failed", { status: 403 })));
     renderWithQuery(<BackupsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Back up now/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Back up now/i }));
     await userEvent.click(serverSelect());
     await userEvent.click(await screen.findByRole("option", { name: /^alpha · local \/ gameplane-games$/ }));
     const dialog = within(screen.getByRole("dialog"));
-    expect(await dialog.findByText("Destination lookup failed")).toBeInTheDocument();
+    expect(await dialog.findByText(/do not have permission to view backup destinations/i)).toBeInTheDocument();
     expect(dialog.queryByText(/No backup destinations configured/i)).not.toBeInTheDocument();
     expect(dialog.queryByRole("link", { name: "Manage destinations" })).not.toBeInTheDocument();
     expect(dialog.getByRole("button", { name: /Run snapshot/i })).toBeDisabled();
   });
 
   it("clears cached destinations on the first denied refetch, even when retries are enabled", async () => {
-    const queryKey = ["backup-destinations", "local", "gameplane-games"];
+    const queryKey = ["resource","local","gameplane-games","collection","backup-destinations"];
     const client = makeClient();
     client.setQueryDefaults(queryKey, { retry: 3, retryDelay: 0 });
-    server.use(http.get("/backup-destinations", () => HttpResponse.json({
-      items: [makeDestination({ name: "private-repo" }), makeDestination({ name: "second-repo" })],
-    })));
+    server.use(http.get("/servers/alpha/access/recovery-options", () => HttpResponse.json([
+      makeDestination({ name: "private-repo" }), makeDestination({ name: "second-repo" }),
+    ])));
     renderWithQuery(<BackupsPage />, { client });
-    await userEvent.click(screen.getByRole("button", { name: /Back up now/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Back up now/i }));
     await userEvent.click(serverSelect());
     await userEvent.click(await screen.findByRole("option", { name: /^alpha · local \/ gameplane-games$/ }));
     const dialog = within(screen.getByRole("dialog"));
     const run = dialog.getByRole("button", { name: /Run snapshot/i });
+    await userEvent.click(await dialog.findByRole("button",{name:/Destination/i}));
+    await userEvent.click(await screen.findByRole("option",{name:"private-repo"}));
     await waitFor(() => expect(run).toBeEnabled());
     expect(dialog.getByRole("button", { name: /Destination/i })).toBeInTheDocument();
     const deniedRead = vi.fn(() => HttpResponse.text("Access withdrawn", { status: 403 }));
-    server.use(http.get("/backup-destinations", deniedRead));
+    server.use(http.get("/servers/alpha/access/recovery-options", deniedRead));
     await act(() => client.invalidateQueries({ queryKey }));
-    expect(await dialog.findByText("Access withdrawn")).toBeInTheDocument();
+    expect(await dialog.findByText(/do not have permission to view backup destinations/i)).toBeInTheDocument();
     expect(deniedRead).toHaveBeenCalledTimes(1);
     expect(dialog.queryByRole("button", { name: /Destination/i })).not.toBeInTheDocument();
     expect(dialog.queryByRole("link", { name: "Manage destinations" })).not.toBeInTheDocument();
@@ -91,14 +93,14 @@ describe("BackupsPage flows", () => {
     let items = [remaining, removed];
     let posted: unknown;
     server.use(
-      http.get("/backup-destinations", () => HttpResponse.json({ items })),
+      http.get("/servers/alpha/access/recovery-options", () => HttpResponse.json(items)),
       http.post("/backups", async ({ request }) => {
         posted = await request.json();
         return HttpResponse.json(makeBackup());
       }),
     );
     const { client } = renderWithQuery(<BackupsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Back up now/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Back up now/i }));
     await userEvent.click(serverSelect());
     await userEvent.click(await screen.findByRole("option", { name: /^alpha · local \/ gameplane-games$/ }));
     const dialog = within(screen.getByRole("dialog"));
@@ -107,10 +109,10 @@ describe("BackupsPage flows", () => {
     await userEvent.click(await screen.findByRole("option", { name: "archive-repo" }));
     expect(picker).toHaveTextContent("archive-repo");
     const run = dialog.getByRole("button", { name: /Run snapshot/i });
-    expect(run).toBeEnabled();
+    await waitFor(()=>expect(run).toBeEnabled());
 
     items = [remaining];
-    await act(() => client.invalidateQueries({ queryKey: ["backup-destinations", "local", "gameplane-games"] }));
+    await act(() => client.invalidateQueries({ queryKey:["resource","local","gameplane-games","collection","backup-destinations"] }));
     await waitFor(() => expect(run).toBeDisabled());
     await userEvent.click(run);
     expect(posted).toBeUndefined();
@@ -133,7 +135,7 @@ describe("BackupsPage flows", () => {
     );
     renderWithQuery(<BackupsPage />);
     await screen.findByText("alpha-2026-05-07"); // default backup row
-    await userEvent.click(screen.getByRole("button", { name: /Back up now/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Back up now/i }));
     await userEvent.click(serverSelect());
     const option = await screen.findByRole("option", { name: /^alpha · local \/ gameplane-games$/ });
     await userEvent.click(option);
@@ -189,6 +191,7 @@ describe("BackupsPage flows", () => {
     );
     renderWithQuery(<BackupsPage />);
     await userEvent.click(screen.getByRole("tab", { name: /^Schedules$/i }));
+    await screen.findByText("New schedule for");
     const select = serverSelect();
     await userEvent.click(select);
     const alphaOption = await screen.findByRole("option", { name: /^alpha · local \/ gameplane-games$/ });
@@ -220,7 +223,9 @@ describe("BackupsPage flows", () => {
     await waitFor(() => expect(patched).not.toBeNull());
 
     // Delete prompts a confirm dialog.
-    await userEvent.click(screen.getByRole("button", { name: /^Delete$/i }));
+    const deleteButton = await screen.findByRole("button", { name: /^Delete$/i });
+    await waitFor(()=>expect(deleteButton).toBeEnabled());
+    await userEvent.click(deleteButton);
     expect(await screen.findByText(/Delete schedule\?/i)).toBeInTheDocument();
   });
 });

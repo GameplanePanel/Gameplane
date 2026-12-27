@@ -2,11 +2,11 @@ package kube
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -27,6 +27,9 @@ type Registry struct {
 	controlPlaneNamespace string
 	operations            map[string]*registrationSequence
 	identities            map[string]credentialIdentity
+	// Shared stream lookups belong to the service, never to a subscriber.
+	streamLifetime context.Context
+	streamScopes   map[streamScopeKey]*streamScopeBatch
 }
 
 // Sequence credential loads per name, while the global lock protects only
@@ -142,20 +145,34 @@ func (r *Registry) SetManagement(c *Client) {
 func (r *Registry) Management() *Client {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	return r.managementLocked()
+}
+
+func (r *Registry) managementLocked() *Client {
 	if r.management != nil {
 		return r.management
 	}
 	return r.clients[r.defaultID]
 }
 
+// NewRegistryWithContext binds shared lookups to the API process lifetime.
+// Pass the service context here. Each request supplies its own deadline.
+func NewRegistryWithContext(ctx context.Context, defaultID string) *Registry {
+	reg := NewRegistry(defaultID)
+	reg.streamLifetime = ctx
+	return reg
+}
+
 // NewRegistry returns an empty Registry whose default cluster is defaultID.
 func NewRegistry(defaultID string) *Registry {
 	return &Registry{
-		clients:    map[string]*Client{},
-		uids:       map[string]types.UID{},
-		defaultID:  defaultID,
-		operations: map[string]*registrationSequence{},
-		identities: map[string]credentialIdentity{},
+		clients:        map[string]*Client{},
+		uids:           map[string]types.UID{},
+		defaultID:      defaultID,
+		operations:     map[string]*registrationSequence{},
+		identities:     map[string]credentialIdentity{},
+		streamLifetime: context.Background(),
+		streamScopes:   map[streamScopeKey]*streamScopeBatch{},
 	}
 }
 
@@ -261,26 +278,67 @@ func (r *Registry) IDs() []string {
 	return ids
 }
 
+// The registry can reload credentials at the same name and UID during a
+// read. Keep both client and registration identity through the final page.
+type workloadClient struct {
+	client      *Client
+	management  *Client
+	uid         types.UID
+	credentials credentialIdentity
+	tracked     bool
+}
+
+func (r *Registry) workloadClient(cluster string) workloadClient {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	credentials, tracked := r.identities[cluster]
+	return workloadClient{r.clients[cluster], r.managementLocked(), r.uids[cluster], credentials, tracked}
+}
+
 // GetServer fetches a GameServer from the named cluster, so callers like the
-// rbac middleware's owner/collaborator fallback can target the right cluster.
+// RBAC middleware can resolve the owner in the selected cluster.
 // Returns an error if the cluster is not registered.
 func (r *Registry) GetServer(ctx context.Context, cluster, ns, name string) (*unstructured.Unstructured, error) {
-	c, ok := r.Get(cluster)
-	if !ok {
+	start := r.workloadClient(cluster)
+	if start.client == nil || start.client.Dynamic == nil {
 		return nil, fmt.Errorf("cluster %q not registered", cluster)
 	}
-	return c.GetServer(ctx, ns, name)
+	if ns == "" || ns == "*" || name == "" || name == "*" {
+		return nil, errors.New("server lookup requires a concrete target")
+	}
+	row, err := start.client.GetServer(ctx, ns, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if row == nil || row.GetName() != name || row.GetNamespace() != ns || r.workloadClient(cluster) != start {
+		return nil, errors.New("server lookup identity changed")
+	}
+	return row, nil
 }
 
 // ListServers lists the GameServers of ns on the named cluster (rbac.ServerLister).
 func (r *Registry) ListServers(ctx context.Context, cluster, ns string) ([]unstructured.Unstructured, error) {
-	c, ok := r.Get(cluster)
-	if !ok {
+	start := r.workloadClient(cluster)
+	if start.client == nil || start.client.Dynamic == nil {
 		return nil, fmt.Errorf("cluster %q not registered", cluster)
 	}
-	list, err := c.Dynamic.Resource(GVRs["servers"]).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if ns == "" || ns == "*" {
+		return nil, errors.New("server list requires a concrete namespace")
+	}
+	resource := start.client.Dynamic.Resource(GVRs["servers"]).Namespace(ns)
+	var items []unstructured.Unstructured
+	_, err := WalkInventory(ctx, ns, 200, resource.List, func(row *unstructured.Unstructured) bool {
+		items = append(items, *row)
+		return true
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list servers: %w", err)
 	}
-	return list.Items, nil
+	if r.workloadClient(cluster) != start {
+		return nil, errors.New("server inventory client changed")
+	}
+	return items, nil
 }

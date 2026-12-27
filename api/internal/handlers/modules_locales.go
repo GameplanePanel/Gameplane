@@ -8,7 +8,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/i18n/pack"
 )
@@ -26,20 +25,50 @@ const localesConfigMapSuffix = "-locales"
 func (h modulesHandler) getLocales(w http.ResponseWriter, req *http.Request) {
 	name, tag := chi.URLParam(req, "name"), chi.URLParam(req, "tag")
 	ctx := req.Context()
-	if _, err := h.k.Dynamic.Resource(kube.GVRModule).Get(ctx, name, metav1.GetOptions{}); err != nil {
-		httperr.Write(w, req, err)
+	mod, err := h.k.Dynamic.Resource(kube.GVRModule).Get(ctx, name, metav1.GetOptions{})
+	if h.moduleActor(w, req, err) == nil {
 		return
 	}
+	entries := map[string]string{}
+	if identifiedCatalogObject(mod, name) {
+		entries, err = h.installedLocales(req, mod, tag)
+		if h.moduleActor(w, req, err) == nil {
+			return
+		}
+	}
+	writeJSON(w, entries)
+}
+
+// The operator owns each translation ConfigMap through the installed
+// GameTemplate. A filename or label cannot establish that ownership.
+func localeController(child, parent metav1.Object, kind string) bool {
+	ref := metav1.GetControllerOf(child)
+	return ref != nil && len(child.GetOwnerReferences()) == 1 && ref.APIVersion == "gameplane.local/v1alpha1" &&
+		ref.Kind == kind && ref.Name == parent.GetName() && ref.UID == parent.GetUID()
+}
+
+func (h modulesHandler) installedLocales(req *http.Request, mod metav1.Object, tag string) (map[string]string, error) {
+	empty := map[string]string{}
+	ctx, name := req.Context(), mod.GetName()
 	cm, err := h.k.Typed.CoreV1().ConfigMaps(h.namespace).Get(ctx, name+localesConfigMapSuffix, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		writeJSON(w, map[string]string{})
-		return
+		return empty, nil
 	}
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
+	if err != nil || cm == nil || cm.UID == "" || cm.DeletionTimestamp != nil || cm.Namespace != h.namespace || cm.Name != name+localesConfigMapSuffix {
+		return empty, err
 	}
-	writeJSON(w, resolveLocale(cm.Data, tag))
+	tmpl, err := h.k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return empty, nil
+	}
+	if err != nil || !identifiedCatalogObject(tmpl, name) || !localeController(tmpl, mod, "Module") || !localeController(cm, tmpl, "GameTemplate") {
+		return empty, err
+	}
+	live, err := h.k.Dynamic.Resource(kube.GVRModule).Get(ctx, name, metav1.GetOptions{})
+	if err != nil || !identifiedCatalogObject(live, name) || live.GetUID() != mod.GetUID() {
+		return empty, err
+	}
+	return resolveLocale(cm.Data, tag), nil
 }
 
 // resolveLocale picks the translation for tag from the ConfigMap data (keys

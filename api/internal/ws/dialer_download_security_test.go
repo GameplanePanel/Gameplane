@@ -11,6 +11,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
+
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
 // downloadHeaderTransport answers every HTTP operation with a fixed set of
@@ -74,12 +76,17 @@ func TestDownloadProxy_NonDownloadRouteUntouched(t *testing.T) {
 		"Content-Type": {"application/json"},
 	}}}
 	router := chi.NewRouter()
-	router.Get("/servers/{name}/files/list", p.httpProxy("/files/list"))
+	p.k = &kube.Client{}
+	router.Use(fileSession(t, streamTestRegistry(p.k), "local"))
+	router.Get("/servers/{name}/files/list", p.filesRoute("/files/list", defaultBodyLimit))
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/files/list", nil)
 	router.ServeHTTP(rr, req)
 
+	if rr.Code != http.StatusOK || rr.Body.String() != "archive-bytes" {
+		t.Fatalf("list status %d: %s", rr.Code, rr.Body)
+	}
 	if got := rr.Header().Get("Content-Disposition"); got != "" {
 		t.Fatalf("Content-Disposition = %q, want none", got)
 	}

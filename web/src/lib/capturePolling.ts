@@ -23,10 +23,11 @@ export function isCaptureActive(c: Pick<NetworkCapture, "phase">): boolean {
 export function captureListRefetchMs(
   list: NetworkCaptureList | undefined,
   stoppingId: string | null,
+  stoppingUID?: string,
 ): number {
   if (!stoppingId) return CAPTURE_LIST_POLL_MS;
   const stopping = (list?.captures ?? []).some(
-    (c) => c.captureId === stoppingId && isCaptureActive(c),
+    (c) => c.captureId === stoppingId && (!stoppingUID || c.uid === stoppingUID) && isCaptureActive(c),
   );
   return stopping ? CAPTURE_STOPPING_POLL_MS : CAPTURE_LIST_POLL_MS;
 }

@@ -1,0 +1,843 @@
+{
+  "file": "531700724-41",
+  "name": "Gameplane/Notifications — Replace and remove SMTP credentials",
+  "type": "FRAME",
+  "x": 180,
+  "y": 149523,
+  "width": 960,
+  "height": 766,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "children": [
+    {
+      "name": "Notifications",
+      "type": "FRAME",
+      "x": 24,
+      "y": 22,
+      "width": 34,
+      "height": 34,
+      "fills": [{"type": "SOLID", "color": "#33222C"}],
+      "cornerRadius": 9,
+      "children": [
+        {
+          "name": "Preview impact",
+          "type": "VECTOR",
+          "x": 9,
+          "y": 9,
+          "width": 14,
+          "height": 16,
+          "strokes": [{"type": "SOLID", "color": "#F78ABD"}],
+          "strokeWeight": 1.6
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "type": "TEXT",
+      "x": 72,
+      "y": 15,
+      "width": 860,
+      "height": 30,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Notifications",
+      "font": ["Geist", 600, 20],
+      "lineHeight": {"value": 30, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Admin settings  /  Notifications  /  Match alerts",
+      "type": "TEXT",
+      "x": 72,
+      "y": 44,
+      "width": 860,
+      "height": 21,
+      "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Admin settings  /  Notifications  /  Match alerts",
+      "font": ["Geist", 400, 14],
+      "lineHeight": {"value": 21, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "SMTP replacement",
+      "type": "FRAME",
+      "x": 24,
+      "y": 84,
+      "width": 494,
+      "height": 658,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#3A3640"}],
+      "strokeWeight": 1,
+      "cornerRadius": 12,
+      "children": [
+        {
+          "name": "match-alerts",
+          "type": "TEXT",
+          "x": 20,
+          "y": 18,
+          "width": 454,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "match-alerts",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "SMTP host",
+          "type": "TEXT",
+          "x": 20,
+          "y": 57,
+          "width": 454,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "SMTP host",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "SMTP host field",
+          "type": "FRAME",
+          "x": 20,
+          "y": 82,
+          "width": 454,
+          "height": 38,
+          "fills": [{"type": "SOLID", "color": "#161418"}],
+          "strokes": [{"type": "SOLID", "color": "#433D49"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "smtp.example.test",
+              "type": "TEXT",
+              "x": 13,
+              "y": 9,
+              "width": 428,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "smtp.example.test",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "SMTP port",
+          "type": "TEXT",
+          "x": 20,
+          "y": 133,
+          "width": 454,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "SMTP port",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "SMTP port field",
+          "type": "FRAME",
+          "x": 20,
+          "y": 158,
+          "width": 454,
+          "height": 38,
+          "fills": [{"type": "SOLID", "color": "#161418"}],
+          "strokes": [{"type": "SOLID", "color": "#433D49"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "587",
+              "type": "TEXT",
+              "x": 13,
+              "y": 9,
+              "width": 428,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "587",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "SMTP username",
+          "type": "TEXT",
+          "x": 20,
+          "y": 209,
+          "width": 454,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "SMTP username",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "SMTP username field",
+          "type": "FRAME",
+          "x": 20,
+          "y": 234,
+          "width": 454,
+          "height": 38,
+          "fills": [{"type": "SOLID", "color": "#161418"}],
+          "strokes": [{"type": "SOLID", "color": "#433D49"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "alerts@example.test",
+              "type": "TEXT",
+              "x": 13,
+              "y": 9,
+              "width": 428,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "alerts@example.test",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "SMTP password",
+          "type": "TEXT",
+          "x": 20,
+          "y": 285,
+          "width": 454,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "SMTP password",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "SMTP password field",
+          "type": "FRAME",
+          "x": 20,
+          "y": 310,
+          "width": 454,
+          "height": 38,
+          "fills": [{"type": "SOLID", "color": "#161418"}],
+          "strokes": [{"type": "SOLID", "color": "#433D49"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "•••••••••••••••",
+              "type": "TEXT",
+              "x": 13,
+              "y": 9,
+              "width": 428,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "•••••••••••••••",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Sender address",
+          "type": "TEXT",
+          "x": 20,
+          "y": 361,
+          "width": 454,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Sender address",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Sender address field",
+          "type": "FRAME",
+          "x": 20,
+          "y": 386,
+          "width": 454,
+          "height": 38,
+          "fills": [{"type": "SOLID", "color": "#161418"}],
+          "strokes": [{"type": "SOLID", "color": "#433D49"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "alerts@example.test",
+              "type": "TEXT",
+              "x": 13,
+              "y": 9,
+              "width": 428,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "alerts@example.test",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Recipient address",
+          "type": "TEXT",
+          "x": 20,
+          "y": 437,
+          "width": 454,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Recipient address",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Recipient address field",
+          "type": "FRAME",
+          "x": 20,
+          "y": 462,
+          "width": 454,
+          "height": 38,
+          "fills": [{"type": "SOLID", "color": "#161418"}],
+          "strokes": [{"type": "SOLID", "color": "#433D49"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "staff@example.test",
+              "type": "TEXT",
+              "x": 13,
+              "y": 9,
+              "width": 428,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "staff@example.test",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "TLS mode",
+          "type": "TEXT",
+          "x": 20,
+          "y": 513,
+          "width": 454,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "TLS mode",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "TLS mode field",
+          "type": "FRAME",
+          "x": 20,
+          "y": 538,
+          "width": 454,
+          "height": 38,
+          "fills": [{"type": "SOLID", "color": "#161418"}],
+          "strokes": [{"type": "SOLID", "color": "#433D49"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "starttls",
+              "type": "TEXT",
+              "x": 13,
+              "y": 9,
+              "width": 428,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "starttls",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Cancel",
+          "type": "FRAME",
+          "x": 193,
+          "y": 604,
+          "width": 94,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#27242C"}],
+          "strokes": [{"type": "SOLID", "color": "#403A46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Cancel",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 94,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Cancel",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Confirm change",
+          "type": "FRAME",
+          "x": 299,
+          "y": 604,
+          "width": 175,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Confirm change",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 175,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Confirm change",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Managed SMTP sink",
+      "type": "FRAME",
+      "x": 534,
+      "y": 84,
+      "width": 402,
+      "height": 158,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#3A3640"}],
+      "strokeWeight": 1,
+      "cornerRadius": 12,
+      "children": [
+        {
+          "name": "match-alerts",
+          "type": "TEXT",
+          "x": 18,
+          "y": 17,
+          "width": 364,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "match-alerts",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Test delivery",
+          "type": "FRAME",
+          "x": 18,
+          "y": 57,
+          "width": 136,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#27242C"}],
+          "strokes": [{"type": "SOLID", "color": "#403A46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Test delivery",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 136,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Test delivery",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Replace credential",
+          "type": "FRAME",
+          "x": 18,
+          "y": 102,
+          "width": 172,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#27242C"}],
+          "strokes": [{"type": "SOLID", "color": "#403A46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Replace credential",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 172,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Replace credential",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Remove credential",
+          "type": "FRAME",
+          "x": 200,
+          "y": 102,
+          "width": 176,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#27242C"}],
+          "strokes": [{"type": "SOLID", "color": "#403A46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Remove credential",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 176,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Remove credential",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Confirm removal",
+      "type": "FRAME",
+      "x": 534,
+      "y": 258,
+      "width": 402,
+      "height": 156,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#3A3640"}],
+      "strokeWeight": 1,
+      "cornerRadius": 12,
+      "children": [
+        {
+          "name": "match-alerts",
+          "type": "TEXT",
+          "x": 18,
+          "y": 17,
+          "width": 364,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "match-alerts",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Remove credential · match-alerts",
+          "type": "TEXT",
+          "x": 18,
+          "y": 57,
+          "width": 366,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Remove credential · match-alerts",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Cancel",
+          "type": "FRAME",
+          "x": 100,
+          "y": 103,
+          "width": 94,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#27242C"}],
+          "strokes": [{"type": "SOLID", "color": "#403A46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Cancel",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 94,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Cancel",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Confirm change",
+          "type": "FRAME",
+          "x": 206,
+          "y": 103,
+          "width": 176,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Confirm change",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 176,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Confirm change",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Delivery complete",
+      "type": "FRAME",
+      "x": 534,
+      "y": 430,
+      "width": 402,
+      "height": 198,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#3A3640"}],
+      "strokeWeight": 1,
+      "cornerRadius": 12,
+      "children": [
+        {
+          "name": "match-alerts",
+          "type": "TEXT",
+          "x": 18,
+          "y": 17,
+          "width": 364,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "match-alerts",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Test delivery",
+          "type": "FRAME",
+          "x": 18,
+          "y": 57,
+          "width": 136,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#27242C"}],
+          "strokes": [{"type": "SOLID", "color": "#403A46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Test delivery",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 136,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Test delivery",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Replace credential",
+          "type": "FRAME",
+          "x": 18,
+          "y": 102,
+          "width": 172,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#27242C"}],
+          "strokes": [{"type": "SOLID", "color": "#403A46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Replace credential",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 172,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Replace credential",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Remove credential",
+          "type": "FRAME",
+          "x": 200,
+          "y": 102,
+          "width": 176,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#27242C"}],
+          "strokes": [{"type": "SOLID", "color": "#403A46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Remove credential",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 176,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Remove credential",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Operation completed",
+          "type": "TEXT",
+          "x": 18,
+          "y": 153,
+          "width": 364,
+          "height": 22,
+          "fills": [{"type": "SOLID", "color": "#9FE5B8"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Operation completed",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Externally managed sink",
+      "type": "FRAME",
+      "x": 534,
+      "y": 644,
+      "width": 402,
+      "height": 98,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#3A3640"}],
+      "strokeWeight": 1,
+      "cornerRadius": 12,
+      "children": [
+        {
+          "name": "external-alerts",
+          "type": "TEXT",
+          "x": 18,
+          "y": 17,
+          "width": 364,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "external-alerts",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Test delivery",
+          "type": "FRAME",
+          "x": 18,
+          "y": 48,
+          "width": 136,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#27242C"}],
+          "strokes": [{"type": "SOLID", "color": "#403A46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Test delivery",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 136,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Test delivery",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

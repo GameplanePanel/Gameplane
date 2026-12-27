@@ -84,7 +84,9 @@ func TestPodHistoryRoutesAndContinuity(t *testing.T) {
 		}
 		return true, &runtime.Unknown{Raw: []byte(strings.Join(selected, "\n") + "\n")}, nil
 	})
+	_, authorize := logSession(t, registry, "local", "")
 	router := chi.NewRouter()
+	router.Use(authorize)
 	mountPodLogs(router, registry)
 	read := func(before string, want int) podHistoryPage {
 		rec := httptest.NewRecorder()

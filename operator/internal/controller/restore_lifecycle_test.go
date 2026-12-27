@@ -48,6 +48,7 @@ func restoreLifecycleFixture(t *testing.T, extras ...client.Object) (*RestoreRec
 		if !ok {
 			continue
 		}
+		objects = append(objects, testServerClaim(server))
 		found := false
 		for _, candidate := range extras {
 			if ss, ok := candidate.(*appsv1.StatefulSet); ok && ss.Name == server.Name {
@@ -79,15 +80,22 @@ func TestRestoreUsesGamePlacementOnlyForFirstVolumeConsumer(t *testing.T) {
 			policy.RecoveryPools = []string{"legacy.example/pool=games"}
 			tmpl.Name = "game-template"
 			tmpl.Spec.RequiredNodeArchitecture = "amd64"
-			extras := []client.Object{tmpl}
-			if state != "missing" {
-				pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "server-data"}}
-				if state == "bound" {
-					pvc.Spec.VolumeName = "legacy-arm64-volume"
+			r, gs, rs := restoreLifecycleFixture(t, tmpl)
+			pvc := testServerClaim(gs)
+			switch state {
+			case "missing":
+				if err := r.Delete(t.Context(), pvc); err != nil {
+					t.Fatal(err)
 				}
-				extras = append(extras, pvc)
+			case "bound":
+				if err := r.Get(t.Context(), client.ObjectKeyFromObject(pvc), pvc); err != nil {
+					t.Fatal(err)
+				}
+				pvc.Spec.VolumeName = "legacy-arm64-volume"
+				if err := r.Update(t.Context(), pvc); err != nil {
+					t.Fatal(err)
+				}
 			}
-			r, gs, rs := restoreLifecycleFixture(t, extras...)
 			r.GameWorkloadPolicy = policy
 			gs.Spec.TemplateRef.Name = tmpl.Name
 			gs.Spec.NodeSelector = map[string]string{"rack": "west"}
@@ -103,6 +111,16 @@ func TestRestoreUsesGamePlacementOnlyForFirstVolumeConsumer(t *testing.T) {
 			}
 			lifecyclePasses(t, r, "first", 10)
 			jobs := lifecycleJobs(t, r)
+			if state == "missing" {
+				if len(jobs) != 0 {
+					t.Fatal("restore worker admitted before a target claim existed")
+				}
+				if err := r.Create(t.Context(), pvc); err != nil {
+					t.Fatal(err)
+				}
+				lifecyclePasses(t, r, "first", 4)
+				jobs = lifecycleJobs(t, r)
+			}
 			if state == "conflict" {
 				if err := r.Get(t.Context(), client.ObjectKeyFromObject(rs), rs); err != nil {
 					t.Fatal(err)
@@ -134,6 +152,32 @@ func TestRestoreUsesGamePlacementOnlyForFirstVolumeConsumer(t *testing.T) {
 	}
 }
 
+func TestLegacyRestoreWorkerRequiresAnyRecordedTemplateRevision(t *testing.T) {
+	ctx := t.Context()
+	r, gs, _ := restoreLifecycleFixture(t)
+	gs.Spec.TemplateRef.Name = "retired"
+	gs.Spec.NodeSelector = map[string]string{"rack": "west"}
+	if err := r.Update(ctx, gs); err != nil {
+		t.Fatal(err)
+	}
+	for _, revision := range []string{"", "invalid", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"} {
+		pinned := gs.DeepCopy()
+		pinned.Annotations = map[string]string{effectiveTemplateAnnotation: revision}
+		if _, _, err := volumeWorkerTemplate(ctx, r.apiReader(), pinned); err == nil {
+			t.Fatalf("ignored missing or invalid pinned template %q", revision)
+		}
+	}
+	tmpl, found, err := volumeWorkerTemplate(ctx, r.apiReader(), gs)
+	if err != nil || found || tmpl == nil || tmpl.Name != "" {
+		t.Fatalf("legacy missing template: %+v found=%v err=%v", tmpl, found, err)
+	}
+	lifecyclePasses(t, r, "first", 10)
+	jobs := lifecycleJobs(t, r)
+	if len(jobs) != 1 || jobs[0].Spec.Template.Spec.NodeSelector["rack"] != "west" {
+		t.Fatalf("legacy restore lost server placement: %+v", jobs)
+	}
+}
+
 func TestLegacyTemplateRestoreUsesGamePlacementOnUnboundVolume(t *testing.T) {
 	policy, _, tmpl := gamePolicyFixture(t)
 	tmpl.Name = "legacy-template"
@@ -148,8 +192,7 @@ func TestLegacyTemplateRestoreUsesGamePlacementOnUnboundVolume(t *testing.T) {
 		{"administrator pool", policy, nil, policy.PoolLabel, policy.PoolValue},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "server-data"}}
-			r, gs, _ := restoreLifecycleFixture(t, tmpl.DeepCopy(), pvc)
+			r, gs, _ := restoreLifecycleFixture(t, tmpl.DeepCopy())
 			r.GameWorkloadPolicy = tc.policy
 			gs.Spec.TemplateRef.Name = tmpl.Name
 			gs.Spec.NodeSelector = tc.selector
@@ -282,7 +325,7 @@ func TestRestoreWaitsForObservedScaleDownAndPodTermination(t *testing.T) {
 			case "pending-writer-job":
 				extras = append(extras, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "server-wipe", Namespace: "ns"}, Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "server-data"}}}}}}}})
 			case "terminating-pod", "orphan-game-pod":
-				pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "server-0", Namespace: "ns", UID: "pod-uid", OwnerReferences: []metav1.OwnerReference{{Kind: "StatefulSet", Name: ss.Name, UID: ss.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+				pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "server-0", Namespace: "ns", UID: "pod-uid", OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: ss.Name, UID: ss.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
 				if state == "terminating-pod" {
 					now := metav1.Now()
 					pod.DeletionTimestamp = &now
@@ -355,7 +398,7 @@ func TestRestoresSerializeAndDoNotResumeWhileJobPodIsLive(t *testing.T) {
 	if err := r.Update(context.Background(), job); err != nil {
 		t.Fatal(err)
 	}
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "restore-worker", Namespace: "ns", Labels: job.Spec.Template.Labels, OwnerReferences: []metav1.OwnerReference{{Kind: "Job", Name: job.Name, UID: job.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "restore-worker", Namespace: "ns", Labels: job.Spec.Template.Labels, OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
 	if err := r.Create(context.Background(), pod); err != nil {
 		t.Fatal(err)
 	}
@@ -421,13 +464,13 @@ func TestRestoreLegacyJobIsCanceledBeforeGuardRelease(t *testing.T) {
 	if err := r.Status().Update(context.Background(), rs); err != nil {
 		t.Fatal(err)
 	}
-	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "restore-first", Namespace: "ns", UID: "legacy-job", OwnerReferences: []metav1.OwnerReference{{Kind: "Restore", Name: rs.Name, UID: rs.UID, Controller: ownerBoolPtr(true)}}}}
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "restore-first", Namespace: "ns", UID: "legacy-job", OwnerReferences: []metav1.OwnerReference{{APIVersion: gameplanev1alpha1.GroupVersion.String(), Kind: "Restore", Name: rs.Name, UID: rs.UID, Controller: ownerBoolPtr(true)}}}}
 	if err := r.Create(context.Background(), job); err != nil {
 		t.Fatal(err)
 	}
 	// Legacy workers lack the new UID label. Their Job owner must still
 	// keep the guard while foreground cancellation drains the pod.
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "legacy-worker", Namespace: "ns", OwnerReferences: []metav1.OwnerReference{{Kind: "Job", Name: job.Name, UID: job.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "legacy-worker", Namespace: "ns", OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
 	if err := r.Create(context.Background(), pod); err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +515,7 @@ func TestRestoreDeletionDrainsWorkersBeforeReleasingGuard(t *testing.T) {
 	lifecyclePasses(t, r, "first", 8)
 	jobs := lifecycleJobs(t, r)
 	job := jobs[0]
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "ns", Labels: job.Spec.Template.Labels, OwnerReferences: []metav1.OwnerReference{{Kind: "Job", Name: job.Name, UID: job.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "ns", Labels: job.Spec.Template.Labels, OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
 	if err := r.Create(context.Background(), pod); err != nil {
 		t.Fatal(err)
 	}
@@ -646,7 +689,7 @@ func TestRestoreStaleOwnerRecoveryWaitsForOrphanWorker(t *testing.T) {
 	r, _, rs := restoreLifecycleFixture(t, lifecycleRestore("second", "restore-second"))
 	lifecyclePasses(t, r, "first", 8)
 	job := lifecycleJobs(t, r)[0]
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "orphan-worker", Namespace: "ns", Labels: job.Spec.Template.Labels, OwnerReferences: []metav1.OwnerReference{{Kind: "Job", Name: job.Name, UID: job.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "orphan-worker", Namespace: "ns", Labels: job.Spec.Template.Labels, OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
 	if err := r.Create(context.Background(), pod); err != nil {
 		t.Fatal(err)
 	}

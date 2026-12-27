@@ -45,7 +45,7 @@ func rpcRestore(name string, uid types.UID) *gameplanev1alpha1.Restore {
 func rpcCleanupJob(t *testing.T, cl client.Client, rs *gameplanev1alpha1.Restore, takenAt time.Time) *batchv1.Job {
 	t.Helper()
 	creator := &RestoreReconciler{Client: cl}
-	if err := creator.ensureRecoveryPointCleanupJob(context.Background(), rs, rpcSnapshotID, "repo", takenAt); err != nil {
+	if err := creator.ensureRecoveryPointCleanupJob(context.Background(), rs, rpcSnapshotID, "repo", nil, takenAt); err != nil {
 		t.Fatal(err)
 	}
 	return rpcGetJob(t, cl, recoveryPointCleanupJobName(rs))
@@ -332,13 +332,13 @@ func TestRecoveryPointCleanup_ForeignJobWithCleanupNameIsRejected(t *testing.T) 
 	cl := rpcClient(t, foreign)
 	creator := &RestoreReconciler{Client: cl}
 
-	if err := creator.ensureRecoveryPointCleanupJob(context.Background(), victim, rpcSnapshotID, "repo", time.Now()); err == nil {
+	if err := creator.ensureRecoveryPointCleanupJob(context.Background(), victim, rpcSnapshotID, "repo", nil, time.Now()); err == nil {
 		t.Fatal("a foreign Job with the cleanup Job's name was accepted as the record")
 	}
 
 	own := rpcRestore("own", "uid-own")
 	rpcCleanupJob(t, cl, own, time.Now())
-	if err := creator.ensureRecoveryPointCleanupJob(context.Background(), own, rpcSnapshotID, "repo", time.Now()); err != nil {
+	if err := creator.ensureRecoveryPointCleanupJob(context.Background(), own, rpcSnapshotID, "repo", nil, time.Now()); err != nil {
 		t.Fatalf("existing record of the same Restore rejected: %v", err)
 	}
 }

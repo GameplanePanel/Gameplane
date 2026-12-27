@@ -11,10 +11,11 @@ games a node can run. That is the subject of
 
 ## Summary
 
-These results are for the next release. In v0.6.4 the operator handles one
-server at a time: it kept up with 100 servers, fell behind at 250, and at 500
-a new server was not `Running` within 5 minutes, even with 2 CPU and 1Gi. See
-[v0.6.4](#v064).
+The 250 to 1000 server measurements predate [per-server access](#per-server-access).
+Use them as a baseline when you repeat the test. The [v0.6.4 operator](#v064)
+handled one server at a time. It kept up at 100 servers and fell behind
+at 250. At 500 a new server had yet to reach `Running` after five minutes,
+even with 2 CPU and 1Gi.
 
 With chart defaults, on the test machine described below:
 
@@ -78,8 +79,8 @@ After the restart the operator's memory peaked at 240 MiB. No request failed.
 
 ## What limits the panel now
 
-1. **The API's memory limit.** With chart defaults the API exceeds 256Mi
-   somewhere between 500 and 1000 servers.
+1. **The API's memory limit.** In the test with chart defaults the API
+   stayed below 256Mi at 500 servers and exceeded it at 1000.
 2. **Live reads in the operator.** Each pass still makes about 14 single
    reads from the Kubernetes API, one list of the server's own data-wipe
    pods, one update of the StatefulSet and one status update. Every running
@@ -94,14 +95,51 @@ After a restart, the operator lists every pod of a namespace once. While a
 data-wipe pod from an older release still exists, that pod's server lists
 every pod on each pass.
 
+## Per-server access
+
+When you [repeat the test](#run-it-yourself), check the response body as
+well as latency. `GET /fleet/servers` can return HTTP 200 with `partial: true`.
+Compare the visible server UIDs with the expected inventory for that user.
+A missing row in a partial list cannot establish that access was revoked.
+Check that server directly with its current UID.
+
+The panel verifies multiple server UIDs in batches. Each distinct pinned
+template snapshot still needs a separate Kubernetes read. With the
+[default client limits](../api/specs.md#rest-surface-domain-level), a user
+who can see 2,000 such servers in one namespace needs at least 9.5 seconds
+for the reads alone, even with the initial burst of 100 and 200 reads per
+second after that. The five-second deadline for one scope expires first.
+Raising CPU or memory limits alone cannot close that gap.
+
+Test the largest namespace with the expected number of dashboard users,
+pinned revisions and remote clusters. The [monthly run](#monthly-run) stops
+at 100 simulated servers.
+
+Server role, Block and template reviews cover everyone affected by a change,
+including people with access to other servers. For multiple servers in one
+namespace the panel makes two paginated list passes. The first records names
+and UIDs and the second supplies current objects. A single server needs one
+list and one get. Within a pass, servers using the same catalog entry share
+its template and proof reads. Each pinned snapshot still needs a separate
+read. Template reviews also scan installations without running servers.
+
+For each matching server the API reads the current approvals, role
+contributions and proposed approval history once. It also computes the installed command
+definitions once. Each person's account, assignments, inherited roles and
+Blocks still need verification. A large review can therefore take longer
+when more people have access. Saving starts a fresh review to catch changes
+made since the preview.
+
 ## What to do today
 
-This advice is for the next release. On v0.6.4, higher limits do not help:
-stay near 100 running servers per panel.
+On v0.6.4, stay near 100 running servers per panel. For newer releases,
+size the panel against your busiest workload.
 
-- Up to about 500 running servers, chart defaults are enough for the panel.
-- From there, raise `api.resources.limits` and `operator.resources.limits`.
-  2 CPU and 1Gi each kept up with 1000 servers on the test machine.
+- Start with chart defaults and check [per-server access](#per-server-access)
+  under load before relying on the figures above.
+- Raise `api.resources.limits` and `operator.resources.limits` as the panel
+  approaches those limits. The earlier 1000-server test used 2 CPU and 1Gi
+  each.
 - Watch `workqueue_depth{name="gameserver"}` on the operator. A value that
   never returns to zero means that the operator has fallen behind. The
   `GameplaneOperatorWorkqueueBacklog` alert in the chart covers this. See

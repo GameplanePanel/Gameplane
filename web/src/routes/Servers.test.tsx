@@ -1,7 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -119,6 +119,19 @@ describe("ServersPage", () => {
     renderWithQuery(<ServersPage />);
     await screen.findByText("Storage provisioned");
     expect(await screen.findAllByText(/overcommitted/i)).not.toHaveLength(0);
+  });
+
+  it("withdraws storage inventory after the cluster read is denied", async () => {
+    const stats = makeClusterStats({usedStorageBytes:37 * 1024 ** 3,totalStorageBytes:321 * 1024 ** 3});
+    server.use(http.get("/fleet/inventory", () => HttpResponse.json({
+      items:[{cluster:"local",name:"Central",view:{},stats}], issues:[],partial:false,totalReturned:1,
+    })));
+    const {client} = renderWithQuery(<ServersPage />);
+    await screen.findByText("37 GiB");
+    server.use(http.get("/fleet/inventory", () => new HttpResponse(null,{status:403})));
+    await act(async () => { await client.refetchQueries({queryKey:["fleet","inventory"]}); });
+    await waitFor(() => expect(screen.queryByText("37 GiB")).not.toBeInTheDocument());
+    expect(screen.getAllByText("inventory unavailable")).toHaveLength(2);
   });
 
   it("filters by name via the search box", async () => {
@@ -589,9 +602,45 @@ describe("ServersPage", () => {
     expect(screen.queryByText("val-running")).not.toBeInTheDocument();
   });
 
-  // The asleep flag threads through serverRowData -> ServerRow ->
-  // ServerLifecycleActions untested before this — cover the Wake/Start
-  // swap and the :wake call the same way ServerDetail.test.tsx does.
+  it("allows only the restart verb granted to this fleet row", async () => {
+    const target = {cluster: "local", namespace: "gameplane-games", name: "survival", uid: "survival-uid"};
+    const item = { target, resource: makeServer({metadata: {name: "survival", namespace: target.namespace, uid: target.uid}, status: {phase: "Running"}}),
+      permissions: [], access: {power: ["restart"], canControl: true, canConsole: false, canWrite: false, canDelete: false, isOwner: false, isCollaborator: false} };
+    const restart = vi.fn(({request}: {request: Request}) => new HttpResponse(null, {status: request.headers.get("X-Gameplane-Server-UID") === target.uid ? 202 : 409}));
+    const stop = vi.fn(() => new HttpResponse(null, {status: 202}));
+    server.use(http.get("/fleet/servers", () => HttpResponse.json({items:[item], totalReturned:1, partial:false, issues:[]})), http.post(/\/servers\/survival:restart$/, restart), http.post(/\/servers\/survival:stop$/, stop));
+    renderWithQuery(<ServersPage />);
+    const row = (await screen.findByText("survival")).closest("tr")!;
+    const stopButton = within(row).getByRole("button", {name: "Stop"});
+    expect(stopButton).toBeDisabled();
+    await userEvent.click(stopButton);
+    expect(stop).not.toHaveBeenCalled();
+    await userEvent.click(within(row).getByRole("button", {name: "Restart"}));
+    await waitFor(() => expect(restart.mock.calls[0]?.[0].request.headers.get("X-Gameplane-Server-UID")).toBe(target.uid));
+  });
+
+  it.each([
+    ["missing verb projection", "current", undefined],
+    ["empty verb projection", "current", []],
+    ["replaced server", "former", ["restart"]],
+    ["unverified resource", "", ["restart"]],
+  ] as const)("denies lifecycle despite canControl on a row with %s", async (_case, uid, power) => {
+    const target = {cluster:"local", namespace:"gameplane-games", name:"survival", uid:"current"};
+    const resource = makeServer({metadata:{name:target.name,namespace:target.namespace,uid}});
+    const restart = vi.fn(() => new HttpResponse(null,{status:202}));
+    const item = {target,resource,permissions:["*"],access:{canControl:true,power}};
+    server.use(
+      http.get("/fleet/servers", () => HttpResponse.json({items:[item],totalReturned:1,partial:false,issues:[]})),
+      http.post(/\/servers\/survival:restart$/, restart),
+    );
+    renderWithQuery(<ServersPage />);
+    const row = (await screen.findByText("survival")).closest("tr")!;
+    const action = within(row).getByRole("button", {name:"Restart"});
+    expect(action).toBeDisabled();
+    await userEvent.click(action);
+    expect(restart).not.toHaveBeenCalled();
+  });
+
   it("shows Wake (not Start) on an asleep row and calls the :wake endpoint when clicked", async () => {
     const wakeHandler = vi.fn(() => new HttpResponse(null, { status: 202 }));
     server.use(
@@ -884,7 +933,7 @@ describe("ServersPage", () => {
     expect(filterButton.tagName).toBe("BUTTON");
     expect(filterButton.className).toContain("filter-trigger"); // globals.css: .button.filter-trigger { border-radius: 12px }
     expect(filterButton.className).not.toContain("rounded-[6px]");
-    filterButton.focus();
+    act(() => filterButton.focus());
     expect(filterButton).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("checkbox", { name: "minecraft-java" })).toBeInTheDocument();

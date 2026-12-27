@@ -9,7 +9,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -381,7 +380,7 @@ func backupLifecycleTransitionPending(ctx context.Context, reader client.Reader,
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
 		return true, client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&ss, gs) || ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.Replicas != 0 || ss.Status.ObservedGeneration < ss.Generation {
+	if !currentServerWorkload(&ss, gs) || ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.Replicas != 0 || ss.Status.ObservedGeneration < ss.Generation {
 		return true, nil
 	}
 	var pods corev1.PodList
@@ -447,7 +446,7 @@ func fenceBackupWorkload(ctx context.Context, c client.Client, reader client.Rea
 		}
 		return false, err
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return false, fmt.Errorf("backup StatefulSet is not controlled by the bound GameServer")
 	}
 	value := gs.Annotations[lifecycleOperationAnnotation]
@@ -492,7 +491,7 @@ func clearLifecycleOperation(ctx context.Context, c client.Client, reader client
 	if err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
-	if err == nil && metav1.IsControlledBy(&ss, gs) {
+	if err == nil && currentServerWorkload(&ss, gs) {
 		fence := ss.Annotations[lifecycleOperationAnnotation]
 		matches := fence == value
 		if !matches && op.RecoveringOrphanBackup && fence != "" {

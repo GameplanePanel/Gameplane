@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,6 +23,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 const (
@@ -69,6 +69,7 @@ type sftpLoginReq struct {
 }
 
 type sftpLoginTarget struct {
+	UID       string `json:"uid,omitempty"`
 	Namespace string `json:"namespace"`
 	Server    string `json:"server"`
 }
@@ -90,7 +91,7 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var body sftpLoginReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
@@ -145,83 +146,56 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 		target = &t
 	}
 
-	var (
-		userID     int64
-		credential string
-		epoch      int64
-	)
-	if body.Password != "" {
-		uid, ep, good, err := h.sessions.VerifySFTPPassword(ctx, base, body.Password)
-		if errors.Is(err, auth.ErrPasswordBusy) {
-			// Queue full: not a failed login, so no audit row.
-			w.Header().Set("Retry-After", "5")
-			httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
-			return
-		}
-		if err != nil || !good {
-			refuse("credential")
-			return
-		}
-		userID, epoch, credential = uid, ep, "password"
-	} else {
-		fp, err := auth.SFTPFingerprintForLogin(body.PublicKey)
-		if err != nil {
-			refuse("key")
-			return
-		}
-		keyUser, keyID, err := h.sessions.FindSFTPKey(ctx, fp)
-		if err != nil {
-			refuse("key")
-			return
-		}
-		userID, credential = keyUser, fmt.Sprintf("key:%d", keyID)
-	}
-
-	// The user row is read again for the permissions, and its session_epoch must match the one the
-	// credential check read, so a password reset during login invalidates the new session. A key must
-	// belong to the user named in the username.
-	user, dbEpoch, err := h.sessions.SFTPUserByName(ctx, base)
-	if err != nil || user.ID != userID || (credential == "password" && dbEpoch != epoch) {
-		refuse("account")
+	user, verified, err := h.sessions.VerifySFTPLogin(ctx, base, body.Password, body.PublicKey)
+	if errors.Is(err, auth.ErrPasswordBusy) {
+		// Queue full: not a failed login, so no audit row.
+		w.Header().Set("Retry-After", "5")
+		httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
 		return
 	}
-	epoch = dbEpoch
+	if err != nil {
+		refuse("credential")
+		return
+	}
 
+	var targetPolicy auth.SFTPPolicyCheck
 	if target != nil {
-		ref := rbac.FileTarget{Cluster: caller.Cluster, Namespace: target.Namespace, Server: target.Server}
-		if err := h.files.Allow(ctx, user, rbac.FileList, ref); err != nil {
+		// Pin a targeted login to a visible inventory entry before issuing the token.
+		visible, err := h.files.SFTPLoginTarget(ctx, user, caller.Cluster, target.Namespace, target.Server)
+		if err != nil || visible == nil {
 			refuse("no-access")
 			return
 		}
-		// A namespace-level servers:read passes Allow for any name, so the server must exist too.
-		exists, err := h.targetServerExists(ctx, user, caller.Cluster, target.Namespace, target.Server)
-		if err != nil || !exists {
-			refuse("no-access")
-			return
+		target.UID = visible.UID
+		if h.files.Runtime != nil {
+			targetPolicy = visible.CheckSFTPPolicy
 		}
 	}
 
-	token, expires, err := h.sessions.IssueSFTPSessionForToken(ctx, user.ID, caller.Cluster, credential, epoch, caller.ServiceTokenID)
+	token, expires, err := h.sessions.IssueSFTPLoginSession(ctx, verified, targetPolicy)
 	if err != nil {
 		refuse("issue")
 		return
 	}
-	h.sessions.TouchSFTPCredential(ctx, user.ID, credential)
 
 	auditTarget := caller.Cluster
 	if target != nil {
 		auditTarget = fmt.Sprintf("%s/%s/%s", caller.Cluster, target.Namespace, target.Server)
 	}
 	if err := h.aud.WriteSyncAs(ctx, user.Username, http.MethodPost, req.URL.Path, auditTarget, "", http.StatusOK); err != nil {
-		// Without a success row the session must not work: revoke it before refusing.
-		if rerr := h.sessions.RevokeSFTPSessionToken(ctx, token); rerr != nil {
-			slog.Error("sftp login: revoke unaudited session", "err", rerr)
+		// Cancellation can itself be the audit failure. Give cleanup its own
+		// bounded lifetime and revoke only this login's token.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if rerr := h.sessions.RevokeSFTPSessionToken(cleanup, token); rerr != nil {
+			slog.Error("sftp login: could not revoke unaudited session")
 		}
 		httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
 		return
 	}
 	audit.MarkRecorded(ctx)
 
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, sftpLoginResp{SessionToken: token, ExpiresAt: expires, User: user.Username, Target: target})
 }
 
@@ -234,47 +208,46 @@ func (h *sftpLoginHandler) auditLoginFailure(ctx context.Context, req *http.Requ
 	audit.MarkRecorded(ctx)
 }
 
-// targetServerExists reports whether the named server exists on cluster and is visible to user. The file
-// checker has no direct server getter, so it uses the visible-server listing, which covers every server
-// the user may reach through a namespace grant or through ownership.
-func (h *sftpLoginHandler) targetServerExists(ctx context.Context, user *auth.User, cluster, ns, name string) (bool, error) {
-	refs, err := h.files.VisibleServers(ctx, user, cluster)
-	if err != nil {
-		return false, fmt.Errorf("list sftp target servers: %w", err)
-	}
-	for _, ref := range refs {
-		if ref.Namespace == ns && ref.Name == name {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// check reports which of the endpoint's session tokens are no longer valid. Never audited.
-func (h *sftpLoginHandler) check(w http.ResponseWriter, req *http.Request) {
-	ctx := req.Context()
-	caller, ok := auth.SFTPCallerFromContext(ctx)
+func sftpSessionBatch(w http.ResponseWriter, req *http.Request) (string, []string, bool) {
+	caller, ok := auth.SFTPCallerFromContext(req.Context())
 	if !ok {
 		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
-		return
+		return "", nil, false
 	}
 	var body struct {
 		SessionTokens []string `json:"sessionTokens"`
 	}
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) || body.SessionTokens == nil {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
-		return
+		return "", nil, false
 	}
 	if len(body.SessionTokens) > sftpCheckMaxTokens {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
+		return "", nil, false
+	}
+	return caller.Cluster, body.SessionTokens, true
+}
+
+func sftpSessionError(w http.ResponseWriter, req *http.Request, err error) {
+	if errors.Is(err, auth.ErrCredentialSessionChanged) {
+		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+		return
+	}
+	httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
+}
+
+// check reports which of the endpoint's session tokens are no longer valid. Never audited.
+func (h *sftpLoginHandler) check(w http.ResponseWriter, req *http.Request) {
+	cluster, tokens, ok := sftpSessionBatch(w, req)
+	if !ok {
 		return
 	}
 
 	// A token without the session prefix can never be valid: it is reported, not rejected.
 	revoked := []string{}
-	byDigest := make(map[string]string, len(body.SessionTokens))
-	digests := make([]string, 0, len(body.SessionTokens))
-	for _, tok := range body.SessionTokens {
+	byDigest := make(map[string]string, len(tokens))
+	digests := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
 		if !strings.HasPrefix(tok, auth.SFTPSessionTokenPrefix) {
 			revoked = append(revoked, tok)
 			continue
@@ -287,9 +260,9 @@ func (h *sftpLoginHandler) check(w http.ResponseWriter, req *http.Request) {
 		digests = append(digests, d)
 	}
 
-	missing, err := h.sessions.CheckSFTPSessions(ctx, caller.Cluster, digests)
+	missing, err := h.sessions.CheckSFTPSessions(req.Context(), cluster, digests)
 	if err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
+		sftpSessionError(w, req, err)
 		return
 	}
 	for _, d := range missing {
@@ -297,36 +270,24 @@ func (h *sftpLoginHandler) check(w http.ResponseWriter, req *http.Request) {
 			revoked = append(revoked, tok)
 		}
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, map[string]any{"revoked": revoked})
 }
 
 // end revokes sessions the endpoint turned away. Unknown or foreign tokens are ignored.
 func (h *sftpLoginHandler) end(w http.ResponseWriter, req *http.Request) {
-	ctx := req.Context()
-	caller, ok := auth.SFTPCallerFromContext(ctx)
+	cluster, tokens, ok := sftpSessionBatch(w, req)
 	if !ok {
-		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 		return
 	}
-	var body struct {
-		SessionTokens []string `json:"sessionTokens"`
-	}
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
-		return
-	}
-	if len(body.SessionTokens) > sftpCheckMaxTokens {
-		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
-		return
-	}
-	digests := make([]string, 0, len(body.SessionTokens))
-	for _, tok := range body.SessionTokens {
+	digests := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
 		if strings.HasPrefix(tok, auth.SFTPSessionTokenPrefix) {
 			digests = append(digests, auth.SFTPTokenDigest(tok))
 		}
 	}
-	if err := h.sessions.EndSFTPSessions(ctx, caller.Cluster, digests); err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
+	if err := h.sessions.EndSFTPSessions(req.Context(), cluster, digests); err != nil {
+		sftpSessionError(w, req, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -337,6 +298,7 @@ type sftpServersHandler struct {
 }
 
 type sftpServerItem struct {
+	UID       string `json:"uid,omitempty"`
 	Namespace string `json:"namespace"`
 	Server    string `json:"server"`
 	// Write reports whether the file-access check lets the session change files on this server, so the
@@ -359,15 +321,31 @@ func (h *sftpServersHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	refs, err := h.files.VisibleServers(ctx, user, caller.Cluster)
 	if err != nil {
+		if errors.Is(err, auth.ErrCredentialSessionChanged) {
+			sftpSessionError(w, req, err)
+			return
+		}
 		httperr.Write(w, req, err)
 		return
 	}
 	items := make([]sftpServerItem, 0, len(refs))
 	for _, ref := range refs {
 		target := rbac.FileTarget{Cluster: ref.Cluster, Namespace: ref.Namespace, Server: ref.Name}
-		write := h.files.Allow(ctx, user, rbac.FileCreate, target) == nil
-		items = append(items, sftpServerItem{Namespace: ref.Namespace, Server: ref.Name, Write: write})
+		write := ref.CanUpload
+		if h.files.Runtime == nil {
+			write = h.files.Allow(ctx, user, rbac.FileCreate, target) == nil
+		}
+		items = append(items, sftpServerItem{UID: ref.UID, Namespace: ref.Namespace, Server: ref.Name, Write: write})
 	}
+	// The runtime verifies the session together with the final policy
+	// snapshot. The legacy adapter finishes its write checks here.
+	if h.files.Runtime == nil {
+		if err := auth.RevalidateSFTPDiscovery(ctx, nil); err != nil {
+			sftpSessionError(w, req, err)
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, map[string]any{"items": items})
 }
 
@@ -391,10 +369,11 @@ func validSFTPUsername(name string) bool {
 	return true
 }
 
-// splitSFTPUsername splits "name+target" at the last "+". The base is what authenticates.
+// splitSFTPUsername preserves tags in a bare panel email. A target suffix
+// follows the complete login name, including its domain.
 func splitSFTPUsername(raw string) (base, target string, hasTarget bool) {
 	i := strings.LastIndex(raw, "+")
-	if i < 0 {
+	if i < 0 || i < strings.LastIndexByte(raw, '@') && len(raw) <= utf8.UTFMax*sftpUsernameMaxRunes && bareEmail(raw) {
 		return raw, "", false
 	}
 	return raw[:i], raw[i+1:], true

@@ -31,6 +31,23 @@ describe("ConfigFieldInput (wizard variant)", () => {
     expect(onChange).toHaveBeenCalledWith("true");
   });
 
+  it.each([["1","true"],["True","true"],["t","true"],["F","false"],["0","false"],["FALSE","false"]])(
+    "displays the operator spelling %s as %s without creating an edit", (value, expected) => {
+      const change = vi.fn();
+      render(<ConfigFieldInput field={boolField} value={value} onChange={change}/>);
+      expect(screen.getByRole("combobox")).toHaveValue(expected);
+      expect(change).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not copy an inherited secret marker into a password field or offer to remove it", () => {
+    render(<ConfigFieldInput field={{...passField,default:CONFIG_REDACTED_MARKER}}
+      variant="settings" value={undefined} onChange={vi.fn()} onRemove={vi.fn()}/>);
+    expect(screen.getByLabelText("Server password")).toHaveValue("");
+    expect(document.body.innerHTML).not.toContain(CONFIG_REDACTED_MARKER);
+    expect(screen.queryByRole("button",{name:"Remove password"})).toBeNull();
+  });
+
   it("uses the schema default as the value, a numeric keyboard for ints, and shows the description", () => {
     const onChange = vi.fn();
     render(<ConfigFieldInput field={intField} value={undefined} onChange={onChange} />);

@@ -3,12 +3,15 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +90,101 @@ func TestBundledDB_ImageUpdate(t *testing.T) {
 	writer.verifyStored(t, prefix)
 }
 
+// Check both the desired and observed state. A newly created database must
+// never see a serving API before the old database has been restored and verified.
+func bundledDBPanelState(t *testing.T, ns string, replicas int32) corev1.PodSpec {
+	t.Helper()
+	ctx := t.Context()
+	protocol := "pending"
+	if replicas > 0 {
+		protocol = "1"
+	}
+	var template corev1.PodSpec
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		d, err := envInstance.K8s.AppsV1().Deployments(ns).Get(ctx, "gameplane-api", metav1.GetOptions{})
+		if err != nil || d.Spec.Replicas == nil || *d.Spec.Replicas != replicas ||
+			d.Annotations["gameplane.local/access-reset-protocol"] != protocol {
+			t.Fatalf("expected %d API replicas and protocol %s: %v", replicas, protocol, err)
+		}
+		if replicas == 0 {
+			pods, err := envInstance.K8s.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=gameplane-api"})
+			if err != nil {
+				t.Fatalf("list API Pods: %v", err)
+			}
+			for _, pod := range pods.Items {
+				// Completed Jobs may have borrowed the API label.
+				if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
+					t.Fatalf("API Pod %s is still present during maintenance", pod.Name)
+				}
+			}
+		}
+		// Helm can finish while the Deployment controller is still reporting
+		// the previous generation. Allow only the status fields to catch up.
+		template = d.Spec.Template.Spec
+		settled := d.Status.ObservedGeneration == d.Generation && d.Status.Replicas == replicas &&
+			d.Status.ReadyReplicas == replicas && d.Status.AvailableReplicas == replicas && d.Status.UpdatedReplicas == replicas
+		return settled, fmt.Sprintf("waiting for %d API replicas at generation %d: %+v", replicas, d.Generation, d.Status)
+	})
+	return template
+}
+
+// The runner holds the original checkpoint and key fingerprint independently
+// of the replacement database and the backup volume. Never refresh them from
+// the restored database. Return only the verified policy digest to Helm.
+type bundledDBVersionEvidence struct {
+	checkpoint, keyDigest []byte
+}
+
+func (e *bundledDBVersionEvidence) verify(p *standalonePanel, backup bool) (policy, dump string) {
+	t := p.t
+	t.Helper()
+	const ns = bundledDBVersionNamespace
+	template := bundledDBPanelState(t, ns, 0)
+	api := template.Containers[0]
+	if api.Name != "api" || !slices.Contains(api.Args, "--standalone") ||
+		!slices.Contains(api.Args, "--panel-key-file=/keys/panel.key") ||
+		template.AutomountServiceAccountToken == nil || *template.AutomountServiceAccountToken {
+		t.Fatal("expected a standalone panel with its original key and no Kubernetes token")
+	}
+	maintenance := startAccessMaintenanceIn(t, ns, template, api.Image)
+	defer maintenance.close()
+	run := func(op string, extra ...string) []byte {
+		return maintenance.run(p.password+"\n", append([]string{"/work/api", "access-reset", op, "--local-admin=admin",
+			"--standalone", "--namespace=" + ns, "--panel-key-file=/keys/panel.key"}, extra...)...)
+	}
+	key := maintenance.run("", "sha256sum", "/keys/panel.key")
+	if e.checkpoint == nil {
+		if !backup {
+			t.Fatal("cannot reopen the panel without the original checkpoint")
+		}
+		e.keyDigest = key
+		e.checkpoint = run("checkpoint")
+	}
+	if !bytes.Equal(e.keyDigest, key) {
+		t.Fatal("the panel key needed by the original PostgreSQL backup changed")
+	}
+	if backup {
+		dump = bundledDBBackupNow(t, ns)
+	}
+	maintenance.publishJSON(t, "/work/checkpoint.json", e.checkpoint)
+	verified := run("verify-recovery", "--checkpoint-file=/work/checkpoint.json")
+	if !bytes.Equal(verified, e.checkpoint) {
+		t.Fatal("the access policy or audit head changed across the PostgreSQL move")
+	}
+	var checkpoint struct {
+		Version                     int
+		Boundary, Policy, AuditHash string
+		AuditID                     int64
+	}
+	p.decode(verified, &checkpoint)
+	digest, err := hex.DecodeString(checkpoint.Policy)
+	if checkpoint.Version != 2 || checkpoint.Boundary == "" || checkpoint.AuditID <= 0 ||
+		len(checkpoint.AuditHash) != 64 || err != nil || len(digest) != 32 {
+		t.Fatal("incomplete PostgreSQL recovery checkpoint")
+	}
+	return checkpoint.Policy, dump
+}
+
 // TestBundledDB_PostgresVersion moves a database from PostgreSQL 17 to 18
 // (spec 055 US6, FR-024 and FR-026). The version changes only on request: an
 // upgrade that names no version keeps it, and a render that cannot see the
@@ -159,7 +257,8 @@ func TestBundledDB_PostgresVersion(t *testing.T) {
 	// A database on PostgreSQL 17, with an administrator and a backup.
 	mustHelm("install", "--create-namespace", "--set", "api.db.bundled.postgresVersion=17", "--wait", "--timeout", "10m")
 	bundledDBWaitHealthy(t, ns, 3, 5*time.Minute)
-	if out, err := envInstance.KubectlWithStdin(ctx, recoveryRandom(t)+"\n",
+	panel := &standalonePanel{t: t, password: recoveryRandom(t)}
+	if out, err := envInstance.KubectlWithStdin(ctx, panel.password+"\n",
 		"exec", "-i", "-n", ns, "deploy/gameplane-api", "-c", "api", "--",
 		"/api", "bootstrap-admin", "--username=admin", "--password-stdin", "--force"); err != nil {
 		t.Fatalf("bootstrap the administrator: %v: %s", err, out)
@@ -168,7 +267,17 @@ func TestBundledDB_PostgresVersion(t *testing.T) {
 	if version := query("SHOW server_version_num"); !strings.HasPrefix(version, "17") {
 		t.Fatalf("server_version_num = %s, want PostgreSQL 17", version)
 	}
-	preMove := bundledDBBackupNow(t, ns)
+	// Record a real audit event and avoid putting a live session in the dump.
+	signIn := func() {
+		t.Helper()
+		client := panel.loginIn(ns)
+		defer client.Close()
+		panel.expect(client, http.MethodPost, "/auth/logout", nil, http.StatusNoContent)
+	}
+	signIn()
+	if query("SELECT count(*) FROM sessions") != "0" {
+		t.Fatal("a live session would survive in the pre-move backup")
+	}
 
 	// An upgrade that names no version keeps 17, though the chart's default is 18.
 	mustHelm("upgrade", "--wait", "--timeout", "10m")
@@ -179,7 +288,7 @@ func TestBundledDB_PostgresVersion(t *testing.T) {
 	// the mark that somebody asked for it. Applying it is refused.
 	offline := filepath.Join(t.TempDir(), "database.yaml")
 	rendered := mustHelm("template", "--api-versions", "postgresql.cnpg.io/v1", "--api-versions", "postgresql.cnpg.io/v1/DatabaseRole",
-		"--show-only", "templates/database.yaml")
+		"--set", "api.accessMaintenance=true", "--show-only", "templates/database.yaml")
 	if !strings.Contains(rendered, ":18.") {
 		t.Fatalf("the offline render does not carry PostgreSQL 18:\n%s", rendered)
 	}
@@ -193,9 +302,35 @@ func TestBundledDB_PostgresVersion(t *testing.T) {
 		t.Fatalf("the refused render changed the image to %s", image)
 	}
 
+	// Keep the deployed major until requested. Use the same maintenance
+	// revision for the move and for the later replacement on the old major.
+	maintenance := func(version string) {
+		t.Helper()
+		args := []string{"--set", "api.accessMaintenance=true", "--set-string", "api.accessResetCheckpoint=", "--wait", "--timeout", "10m"}
+		if version != "" {
+			args = append(args, "--set", "api.db.bundled.postgresVersion="+version)
+		}
+		mustHelm("upgrade", args...)
+		bundledDBPanelState(t, ns, 0)
+	}
+	var evidence bundledDBVersionEvidence
+	bundledDBScaleAPI(t, ns, 0)
+	maintenance("")
+	_, preMove := evidence.verify(panel, true)
+	// bundledDBBackupNow accepts only the chart's timestamped dump names.
+	checksum := func() string {
+		t.Helper()
+		fields := strings.Fields(bundledDBOnVolume(t, ns, "sha256sum /backups/"+preMove))
+		if len(fields) != 2 || len(fields[0]) != 64 || fields[1] != "/backups/"+preMove {
+			t.Fatal("could not identify the original PostgreSQL 17 dump")
+		}
+		return fields[0]
+	}
+	original := checksum()
+
 	// The move, on request.
 	start := time.Now()
-	mustHelm("upgrade", "--set", "api.db.bundled.postgresVersion=18", "--timeout", "10m")
+	maintenance("18")
 	envInstance.Eventually(t, 10*time.Minute, func() (bool, string) {
 		_, _, _, primary := state()
 		version, err := bundledDBQuery(ctx, ns, primary, "SHOW server_version_num")
@@ -208,20 +343,32 @@ func TestBundledDB_PostgresVersion(t *testing.T) {
 		t.Fatalf("users differ after the move: %s, before %s", after, before)
 	}
 	query("ANALYZE")
-	bundledDBScaleAPI(t, ns, 1)
 
 	// A later upgrade without the value stays on 18, and a lower one stops.
-	mustHelm("upgrade", "--wait", "--timeout", "10m")
+	// Keep the API down even on 18 so startup tasks cannot advance the
+	// audit chain or change the credentials covered by the original dump.
+	maintenance("")
 	if image, major, requested, _ := state(); !strings.Contains(image, ":18.") || major != "18" || requested != "" {
 		t.Fatalf("after a later upgrade without a version: image %s, major %q, requested %q", image, major, requested)
 	}
-	if out, err := helm("upgrade", "--set", "api.db.bundled.postgresVersion=17"); err == nil || !strings.Contains(out, "PostgreSQL cannot go back") {
+	if out, err := helm("upgrade", "--set", "api.accessMaintenance=true", "--set", "api.db.bundled.postgresVersion=17"); err == nil || !strings.Contains(out, "PostgreSQL cannot go back") {
 		t.Fatalf("an upgrade to a lower version was not stopped: %v: %s", err, out)
 	}
 
-	// The way back: delete the database on purpose, create one on 17 and
-	// restore the backup taken before the move.
-	if err := clusters.Delete(ctx, bundledDBName, metav1.DeleteOptions{}); err != nil {
+	// The way back. Preserve a second backup, prove there are no later
+	// decisions to reconcile and confirm the older dump before deleting
+	// the test database. Keep the API down across the empty replacement.
+	_, safety := evidence.verify(panel, true)
+	if safety == preMove || checksum() != original {
+		t.Fatal("missing separate backups for the two PostgreSQL versions")
+	}
+	previous, err := clusters.Get(ctx, bundledDBName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := previous.GetUID()
+	bundledDBPanelState(t, ns, 0)
+	if err := clusters.Delete(ctx, bundledDBName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil {
 		t.Fatal(err)
 	}
 	claims := envInstance.K8s.CoreV1().PersistentVolumeClaims(ns)
@@ -235,9 +382,19 @@ func TestBundledDB_PostgresVersion(t *testing.T) {
 		left, err := claims.List(ctx, metav1.ListOptions{LabelSelector: "cnpg.io/cluster=" + bundledDBName})
 		return err == nil && len(left.Items) == 0, "database volumes are still there"
 	})
-	mustHelm("upgrade", "--set", "api.db.bundled.postgresVersion=17", "--timeout", "10m")
+	maintenance("17")
 	bundledDBWaitHealthy(t, ns, 3, 10*time.Minute)
-	bundledDBScaleAPI(t, ns, 0)
+	bundledDBPanelState(t, ns, 0)
+	replacement, err := clusters.Get(ctx, bundledDBName, metav1.GetOptions{})
+	if err != nil || replacement.GetUID() == uid {
+		t.Fatalf("expected a replacement database: %v", err)
+	}
+	if query("SELECT to_regclass('public.users') IS NULL AND to_regclass('public.access_reset_state') IS NULL") != "t" {
+		t.Fatal("the replacement database was initialized before restore")
+	}
+	if checksum() != original {
+		t.Fatal("the retained PostgreSQL 17 backup changed during replacement")
+	}
 	// The backup from before the move by name: a nightly one written during
 	// the test would be newer.
 	named := func(spec *batchv1.JobSpec) {
@@ -252,13 +409,24 @@ func TestBundledDB_PostgresVersion(t *testing.T) {
 	if ok, logs := bundledDBJob(t, ns, bundledDBRestoreJob, "bundled-db-restore-now", named); !ok || !strings.Contains(logs, "restored /backups/"+preMove) {
 		t.Fatalf("restore on the way back failed:\n%s", logs)
 	}
-	bundledDBScaleAPI(t, ns, 1)
+	bundledDBPanelState(t, ns, 0)
 	if version := query("SHOW server_version_num"); !strings.HasPrefix(version, "17") {
 		t.Fatalf("server_version_num after the way back = %s, want PostgreSQL 17", version)
 	}
 	if after := query(users); after != before {
 		t.Fatalf("users differ after the way back: %s, before %s", after, before)
 	}
+	if query("SELECT count(*) FROM sessions") != "0" {
+		t.Fatal("the restored database unexpectedly contains live sessions")
+	}
+	files := bundledDBBackupFiles(t, ns)
+	if !slices.Contains(files, preMove) || !slices.Contains(files, safety) {
+		t.Fatal("restore removed one of the two retained backups")
+	}
+	policy, _ := evidence.verify(panel, false)
+	mustHelm("upgrade", "--set", "api.accessMaintenance=false", "--set-string", "api.accessResetCheckpoint="+policy, "--wait", "--timeout", "10m")
+	bundledDBPanelState(t, ns, 1)
+	signIn()
 }
 
 // TestBundledDB_CloudNativePGUpgrade upgrades CloudNativePG from the previous
@@ -338,6 +506,42 @@ func bundledDBBootstrapImage(pod corev1.Pod) string {
 	return ""
 }
 
+// A Ready Pod can still report the result of a probe made before a
+// switchover. A sign-in writes a session, so wait for a current API ping
+// and a writable primary with a standby that can acknowledge the commit.
+func waitBundledDBSessionWrites(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	port, stop := envInstance.PortForward(t, bundledDBNamespace, "svc/gameplane-api", 80)
+	defer stop()
+	probe := &APIClient{BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port), HTTP: &http.Client{Timeout: 5 * time.Second}}
+	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
+		api, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		if api.Status.ReadyReplicas == 0 || api.Status.ReadyReplicas != api.Status.Replicas {
+			return false, fmt.Sprintf("API: %d of %d Pods ready", api.Status.ReadyReplicas, api.Status.Replicas)
+		}
+		cluster, err := bundledDBGet(ctx, bundledDBNamespace)
+		if err != nil {
+			return false, err.Error()
+		}
+		primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+		target, _, _ := unstructured.NestedString(cluster.Object, "status", "targetPrimary")
+		if primary == "" || primary != target {
+			return false, "the database is switching primary"
+		}
+		ready, err := bundledDBQuery(ctx, bundledDBNamespace, primary, `SELECT NOT pg_is_in_recovery()
+			AND current_setting('transaction_read_only') = 'off'
+			AND EXISTS (SELECT 1 FROM pg_stat_replication WHERE state='streaming' AND sync_state IN ('sync', 'quorum'))`)
+		if err != nil || ready != "t" {
+			return false, fmt.Sprintf("waiting for synchronous writes on %s: %s (%v)", primary, ready, err)
+		}
+		return haStatus(ctx, probe, "/readyz/postgres-ha", http.StatusOK)
+	})
+}
+
 // TestBundledDB_RenewedCA replaces the database's certificate authority while
 // the panel runs, as CloudNativePG does on its own about every 90 days, and
 // then closes every connection the panel holds. The panel must open new,
@@ -353,15 +557,7 @@ func TestBundledDB_RenewedCA(t *testing.T) {
 	requireBundledDB(t)
 	ctx := t.Context()
 	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
-	// The test before this one replaced every copy. The panel's readiness
-	// check asks the database, so the test starts when the panel reaches it.
-	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
-		api, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
-		if err != nil {
-			return false, err.Error()
-		}
-		return api.Status.ReadyReplicas > 0 && api.Status.ReadyReplicas == api.Status.Replicas, fmt.Sprintf("API: %d of %d Pods ready", api.Status.ReadyReplicas, api.Status.Replicas)
-	})
+	waitBundledDBSessionWrites(t)
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.APIClient(t, adminUsername, adminPassword)
 	defer admin.Close()
@@ -450,6 +646,7 @@ func TestBundledDB_RenewedCA(t *testing.T) {
 	if nowName != podName || nowUID != podUID || nowRestarts != restarts {
 		t.Fatalf("the API Pod was replaced or restarted: %s/%s/%d, was %s/%s/%d", nowName, nowUID, nowRestarts, podName, podUID, restarts)
 	}
+	waitBundledDBSessionWrites(t)
 	_, _, id := envInstance.CreateUser(t, stable, "viewer", "bdb-renewed-ca")
 	if id == "" {
 		t.Fatal("no write after the CA was replaced")

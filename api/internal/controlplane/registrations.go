@@ -49,12 +49,8 @@ func (b *backend) registerCluster(ctx context.Context, ns string, secret *corev1
 	}
 	// The absence check and possible legacy-orphan adoption occur in the
 	// same transaction as both writes. No failed registration strands a key.
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM management_objects WHERE kind = 'clusters' AND namespace = '' AND name = ?`, name).Scan(&count); err != nil {
-		return nil, fmt.Errorf("inspect cluster registration: %w", err)
-	}
-	if count != 0 {
-		return nil, apierrors.NewAlreadyExists(kube.GVRCluster.GroupResource(), name)
+	if err := b.checkRegistrationAvailable(ctx, tx, name, secret.Name); err != nil {
+		return nil, err
 	}
 	credentials := &objects{backend: b, kind: "secrets", ns: ns}
 	var uid, payload string
@@ -90,6 +86,32 @@ func (b *backend) registerCluster(ctx context.Context, ns string, secret *corev1
 		return nil, fmt.Errorf("commit cluster registration: %w", err)
 	}
 	return registration, nil
+}
+
+// Existing registrations can reserve an arbitrary credential name. In
+// particular, a dangling reference must not be reactivated through create.
+func (b *backend) checkRegistrationAvailable(ctx context.Context, tx *sql.Tx, target, secret string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT name, uid, version, payload FROM management_objects WHERE kind = 'clusters' AND namespace = ''`)
+	if err != nil {
+		return fmt.Errorf("inspect registration credential references: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	store := objects{backend: b, kind: "clusters"}
+	for rows.Next() {
+		var name, uid, payload string
+		var version int64
+		if err := rows.Scan(&name, &uid, &version, &payload); err != nil {
+			return fmt.Errorf("read registration credential reference: %w", err)
+		}
+		current, err := store.decode(name, uid, version, payload)
+		if err != nil || name == target || !kube.RegistrationExcludesCredential(current, secret) {
+			return apierrors.NewAlreadyExists(kube.GVRCluster.GroupResource(), target)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("enumerate registration credential references: %w", err)
+	}
+	return nil
 }
 
 func prepareRegistrationObject(obj *unstructured.Unstructured, ns string) (*unstructured.Unstructured, error) {

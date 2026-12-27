@@ -182,17 +182,16 @@ func TestGameServer_CascadingDelete(t *testing.T) {
 	ns := "gameplane-games"
 	tmpl := "e2e-cascade-tmpl"
 	gs := "e2e-cascade-target"
-	bkName := "e2e-cascade-backup"
+	bkName := fmt.Sprintf("e2e-cascade-backup-%d", time.Now().UnixNano())
 
-	envInstance.ApplyYAML(t, "backup-restic-secret.yaml")
+	ensureResticCredentials(t)
 
 	applyBusyboxTemplate(t, tmpl)
 	applyBusyboxGameServer(t, ns, gs, tmpl)
 	waitPVCBound(t, ns, gs+"-data", 90*time.Second)
 
-	// Independent Backup CR — never reaches Succeeded (no restic-server)
-	// but the CR shape exists in the namespace, which is enough for the
-	// "survives GameServer delete" assertion.
+	// The backup must outlive the GameServer regardless of whether a
+	// parallel test has started the repository server.
 	bk := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Backup",
@@ -205,7 +204,7 @@ func TestGameServer_CascadingDelete(t *testing.T) {
 		},
 	}}
 	if _, err := envInstance.Dyn.Resource(backupGVR).Namespace(ns).
-		Create(ctx, bk, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		Create(ctx, bk, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create backup CR: %v", err)
 	}
 	t.Cleanup(func() {

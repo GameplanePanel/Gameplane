@@ -87,7 +87,7 @@ func (r *GameServerReconciler) reconcileAgentTLS(
 		// user able to create Secrets in the games namespace could otherwise
 		// plant one under the predictable name and supply the agent's server
 		// key. Same rule as gameserver_rcon.go.
-		if !metav1.IsControlledBy(&existing, gs) {
+		if !r.generatedSecretAllowed(gs, &existing) {
 			r.recordAgentTLSSecretForeign(gs, name)
 			return fmt.Errorf("agent TLS Secret %s/%s: %w", gs.Namespace, name, errAgentTLSSecretNotOwned)
 		}
@@ -119,7 +119,7 @@ func (r *GameServerReconciler) reconcileAgentTLS(
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, sec, func() error {
 		// Re-check ownership on the freshly read object (guards a Secret that
 		// appeared between the Get above and this write).
-		if sec.ResourceVersion != "" && !metav1.IsControlledBy(sec, gs) {
+		if !r.generatedSecretAllowed(gs, sec) {
 			return errAgentTLSSecretNotOwned
 		}
 		sec.Type = corev1.SecretTypeTLS

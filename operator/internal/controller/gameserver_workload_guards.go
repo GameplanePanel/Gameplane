@@ -7,7 +7,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -65,10 +64,9 @@ func (r *GameServerReconciler) validateServiceAccountOverride(ctx context.Contex
 		}
 		return fmt.Errorf("get ServiceAccount %s/%s: %w", gs.Namespace, name, err)
 	}
-	if owner := metav1.GetControllerOf(&sa); owner != nil && owner.UID != gs.UID {
+	if sa.DeletionTimestamp != nil || len(sa.OwnerReferences) != 0 && !hasSoleController(&sa, gs, "GameServer") {
 		return workloadPolicyRejection{fmt.Errorf(
-			"spec.serviceAccountName %q is controlled by %s %q; choose a ServiceAccount created for this server",
-			name, owner.Kind, owner.Name)}
+			"spec.serviceAccountName %q is being deleted or has a conflicting owner; choose a ServiceAccount created for this server", name)}
 	}
 	if sa.Labels["app.kubernetes.io/managed-by"] == "Helm" {
 		return workloadPolicyRejection{fmt.Errorf(

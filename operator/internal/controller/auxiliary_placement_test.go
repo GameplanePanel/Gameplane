@@ -10,6 +10,41 @@ import (
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
+func TestVolumeWorkerWithoutLegacyTemplate(t *testing.T) {
+	r, gs, _ := revisionFixture(t)
+	policy, _, _ := gamePolicyFixture(t)
+	gs.Spec.NodeSelector = map[string]string{"rack": "west"}
+	gs.Spec.Tolerations = nil
+	place := func() (*corev1.PodSpec, error) {
+		pod := &corev1.PodSpec{Volumes: []corev1.Volume{{VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "future-claim"},
+		}}}}
+		return pod, policy.placeVolumeWorker(t.Context(), r.Client, gs, nil, pod, nil)
+	}
+	if _, err := place(); err == nil {
+		t.Fatal("a missing claim cannot establish first-consumer placement")
+	}
+	claim := testServerClaim(gs)
+	claim.Name = "future-claim"
+	if err := r.Create(t.Context(), claim); err != nil {
+		t.Fatal(err)
+	}
+	pod, err := place()
+	if err != nil || pod.NodeSelector["rack"] != "west" || pod.NodeSelector[policy.PoolLabel] != policy.PoolValue ||
+		len(pod.Tolerations) != 1 || pod.Tolerations[0] != workerPoolToleration(policy.PoolLabel, policy.PoolValue) {
+		t.Fatalf("missing first-consumer placement: %v %v %v", pod.NodeSelector, pod.Tolerations, err)
+	}
+	gs.Spec.NodeSelector[policy.PoolLabel] = "other"
+	if _, err := place(); err == nil {
+		t.Fatal("accepted a conflicting game pool without a catalog entry")
+	}
+	delete(gs.Spec.NodeSelector, policy.PoolLabel)
+	gs.Spec.Tolerations = []corev1.Toleration{{Operator: corev1.TolerationOpExists}}
+	if _, err := place(); err == nil {
+		t.Fatal("accepted an unrestricted toleration without a catalog entry")
+	}
+}
+
 func TestAuxiliaryWorkerPlacement(t *testing.T) {
 	for _, raw := range []string{"bad key=value", "pool=", "pool", "pool=a,b=c"} {
 		if _, err := ParseAuxiliaryWorkerPool(raw); err == nil {

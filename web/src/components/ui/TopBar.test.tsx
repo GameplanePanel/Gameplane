@@ -4,6 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { TopBar } from "./TopBar";
 import type { User } from "@/types";
+import { ASSIGNED_SERVERS_ONLY } from "@/lib/panelRole";
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
 // Mock Auth for logout
 vi.mock("@/lib/endpoints", () => ({
@@ -198,6 +202,28 @@ describe("TopBar", () => {
 
     expect(screen.getByText("Alice Developer")).toBeInTheDocument();
     expect(screen.getByText("admin")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["MCP tokens", "/settings/mcp-tokens"],
+    ["Theme & Appearance", "/settings/theme"],
+  ])("opens personal %s without a panel role", async (label, to) => {
+    const user = userEvent.setup();
+    renderWithQuery(
+      <TopBar
+        breadcrumbs={null}
+        clusterSelector={null}
+        search={null}
+        notifications={null}
+        user={{ ...mockUser, role: ASSIGNED_SERVERS_ONLY }}
+        onMenuClick={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /user menu/i }));
+    expect(screen.getByText("Assigned servers only")).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /theme sources/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: label }));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ to });
   });
 
   it("renders logout button in user menu", async () => {

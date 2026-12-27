@@ -89,12 +89,12 @@ Ignored for `type=mod`.
   absent or the provider has no `missingFilesPath`.
 - `missingFilesUnknown` true when no pod exists (server stopped or asleep), so the file
   cannot be read; the tab then says to start the server to check for missing files.
-- `backupAvailable` true when the server has a backup destination.
+- With full server and backup read access, `backupAvailable` reports the presence of a backup destination. A scoped response requires an eligible pack operation and permission to use the destination before offering a backup.
 - `backupDestination` (string, omitted when there is none): the name of the backup destination
   (a Secret labelled `gameplane.local/backup-destination=true` in the server's namespace) the
   pre-change backup goes to; the alphabetically first name when several exist, matching the
-  operator's choice. `backupAvailable` is true exactly when it is non-empty.
-- Triggers the lazy legacy adoption (research R6) when needed.
+  operator's choice. Only a usable destination has a `backupDestinationUid`. The API rechecks that UID on submission.
+- Reads never adopt a legacy pack. The leader performs adoption during its startup sweep (spec 039).
 
 ## POST /servers/{name}/modpack (changed)
 
@@ -110,24 +110,24 @@ Request:
   server's current version, the API checks the entry exists and that `version` is among the pack's
   versions for that entry's loader and Minecraft version, or else among the pack's versions for that
   loader with that entry as a closest entry (OD-15) (400 `server.modpack.server_version_mismatch`
-  otherwise; 403 `server.modpack.server_version_forbidden` without servers:write in the namespace, OD-14 A), then writes `spec.version` together with `spec.modpack` in one update (removing `spec.customVersion`). The audit row
+  otherwise; 403 `server.modpack.server_version_forbidden` without effective `settings.version.view` and `settings.version.edit` on `version` under spec 039), then writes `spec.version` together with `spec.modpack` in one update (removing `spec.customVersion`). The audit row
   records the old and new server version.
 - `customVersion` (optional, spec 050 FR-007): `{ "version", "loader" }`, never with `serverVersion`
   (400 `server.modpack.server_version_both_set`). When it differs from the server's current version, the
   API checks the template's rule accepts it and that `version` is among the pack's versions for that
-  loader and game version (400 `server.modpack.server_version_mismatch` otherwise; the servers:write check
+  loader and game version (400 `server.modpack.server_version_mismatch` otherwise; the same version access check
   above applies), then writes `spec.customVersion`, removes `spec.version` and writes `spec.modpack` in
-  one update.
+  one update. Even when the selection stays the same, check the release against that runtime. Only catalog entries are eligible for a closest match.
 - Same provider + project as the active pack = version change; else install. Neither
   empties the mods folder (OD-7 B); only DELETE does.
 - 409 `server.modpack.key_required` when the provider is blocked for this server (see
   `modpacksBlockedReason`).
-- 400 `server.modpack.backup_unavailable` when `backupFirst` and no destination.
+- 400 `server.modpack.backup_unavailable` when a caller with full server and backup read access selects `backupFirst` without a destination. Scoped requests lacking a usable destination receive 403.
 - 409 `server.modpack.change_in_progress` while `phase` is `Pending`, `BackingUp` or `Applying`
   (a change the operator has not picked up yet reads `Pending`).
 - 202 with the GET body (built from the server object just written, without the agent read, so
   `missingFiles` is `[]`). Its `phase` is `Pending` until the operator picks the change up.
-  Writes `spec.modpack` (and `spec.version` when `serverVersion` switches it); the operator applies it.
+  Writes `spec.modpack` and any authorized switch to a catalog or custom version; the operator applies it.
 
 ## DELETE /servers/{name}/modpack?backupFirst=true|false (new)
 

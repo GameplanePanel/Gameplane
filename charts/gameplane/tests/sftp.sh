@@ -6,14 +6,19 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 render() { # render <out> [helm --set args...]
   local out="$1"; shift
-  helm template gameplane charts/gameplane --set-string image.tag=dev --namespace gameplane-system "$@" > "$out"
+  helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --namespace gameplane-system "$@" > "$out"
 }
 render "$scratch/off.yaml" --set sftp.enabled=false
 render "$scratch/local.yaml" --set sftp.enabled=true
+render "$scratch/local-existing.yaml" --set sftp.enabled=true --set sftp.useExistingLocalServiceToken=true \
+  --set sftp.hostKeySecret=panel-host-key --set sftp.serviceTokenSecret=remote-only
 render "$scratch/nodeport.yaml" --set sftp.enabled=true --set sftp.serviceType=NodePort --set sftp.nodePort=30222 --set sftp.publicAddress=files.example.com:30222
 render "$scratch/lb.yaml" --set sftp.enabled=true --set sftp.serviceType=LoadBalancer --set sftp.loadBalancerIP=203.0.113.10
 render "$scratch/remote.yaml" --set api.enabled=false --set sftp.enabled=true \
   --set sftp.apiURL=https://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token
+render "$scratch/remote-ca.yaml" --set api.enabled=false --set sftp.enabled=true \
+  --set sftp.apiURL=https://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token \
+  --set-string sftp.apiCASecret=true
 render "$scratch/hostkey.yaml" --set sftp.enabled=true --set sftp.hostKeySecret=panel-host-key
 render "$scratch/metrics.yaml" --set sftp.enabled=true --set serviceMonitors.enabled=true \
   --set serviceMonitors.scrapeNamespaceSelector.matchLabels.name=monitoring
@@ -21,6 +26,15 @@ render "$scratch/metrics.yaml" --set sftp.enabled=true --set serviceMonitors.ena
 if render /dev/null --set api.enabled=false --set sftp.enabled=true \
   --set sftp.apiURL=http://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token 2>/dev/null; then
   echo 'sftp.apiURL=http:// rendered, want a failure' >&2
+  exit 1
+fi
+if render /dev/null --set sftp.enabled=true --set-string sftp.useExistingLocalServiceToken=false 2>/dev/null; then
+  echo 'a string must not silently suppress the local Secret' >&2
+  exit 1
+fi
+if render /dev/null --set sftp.enabled=true --set sftp.useExistingLocalServiceToken=true \
+  --set sftp.apiURL=https://panel.example.com --set sftp.serviceTokenSecret=remote-token 2>/dev/null; then
+  echo 'remote mode must not accept local enrollment' >&2
   exit 1
 fi
 python3 - "$scratch" <<'PY'
@@ -64,6 +78,20 @@ assert tok is not None and tok['metadata']['annotations']['helm.sh/resource-poli
 env=env_of(local)
 assert env['GAMEPLANE_SFTP_API_URL']=='http://gameplane-api.gameplane-system.svc', env
 assert env['GAMEPLANE_SFTP_SERVICE_TOKEN_FILE']=='/etc/gameplane/sftp-token/token', env
+# GitOps can supply both Secrets. Local mode must never enroll a remote token.
+existing=docs('local-existing.yaml')
+assert find(existing,'Secret','gameplane-sftp-service-token') is None
+assert find(existing,'Secret','gameplane-sftp-host-key') is None
+for rendered, host_key in [(local,'gameplane-sftp-host-key'), (existing,'panel-host-key')]:
+    api=find(rendered,'Deployment','gameplane-api')['spec']['template']['spec']
+    refs=[e['valueFrom']['secretKeyRef'] for c in api['containers'] for e in c.get('env') or []
+          if e['name']=='GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN']
+    assert refs==[{'name':'gameplane-sftp-service-token','key':'token'}], refs
+    daemon=find(rendered,'Deployment','gameplane-sftp')['spec']['template']['spec']
+    mounts=[v['secret'] for v in daemon['volumes'] if v['name']=='service-token']
+    assert mounts==[{'secretName':'gameplane-sftp-service-token','items':[{'key':'token','path':'token'}]}], mounts
+    host_mounts=[v['secret'] for v in daemon['volumes'] if v['name']=='host-key']
+    assert host_mounts==[{'secretName':host_key,'items':[{'key':'host_key','path':'host_key'}]}], host_mounts
 np=find(local,'NetworkPolicy','gameplane-sftp')
 assert np is not None, 'missing NetworkPolicy gameplane-sftp'
 assert np['spec']['ingress'][0]['ports']==[{'protocol':'TCP','port':2222}], np['spec']['ingress']
@@ -93,6 +121,12 @@ assert find(remote,'Secret','gameplane-sftp-service-token') is None, 'remote mod
 dep=find(remote,'Deployment','gameplane-sftp')
 vols={v['name']:v for v in dep['spec']['template']['spec']['volumes']}
 assert vols['service-token']['secret']['secretName']=='panel-sftp-token', vols['service-token']
+assert 'api-ca' not in vols and 'GAMEPLANE_SFTP_CA_FILE' not in env
+remote_ca=docs('remote-ca.yaml')
+assert env_of(remote_ca)['GAMEPLANE_SFTP_CA_FILE']=='/etc/gameplane/sftp-ca/ca.crt'
+ca_pod=find(remote_ca,'Deployment','gameplane-sftp')['spec']['template']['spec']
+ca_secrets=[v['secret'] for v in ca_pod['volumes'] if v['name']=='api-ca']
+assert ca_secrets==[{'secretName':'true','items':[{'key':'ca.crt','path':'ca.crt'}]}], ca_secrets
 np=find(remote,'NetworkPolicy','gameplane-sftp')
 egress_ports=[p['port'] for rule in np['spec']['egress'] for p in rule.get('ports') or []]
 assert 443 in egress_ports, egress_ports
@@ -100,9 +134,9 @@ assert 443 in egress_ports, egress_ports
 # 6. Host key Secret: the API reads it from the release namespace, so its Role must grant get on that
 #    Secret name only. The default name is rendered by the chart; a custom name is supplied by the operator
 #    and the API env and the Role both carry it.
-def api_env_of(all_docs):
-    dep=find(all_docs,'Deployment','gameplane-api')
-    assert dep is not None, 'missing Deployment gameplane-api'
+def api_env_of(all_docs, deployment='gameplane-api'):
+    dep=find(all_docs,'Deployment',deployment)
+    assert dep is not None, ('missing Deployment',deployment)
     return {e['name']:e.get('value') for c in dep['spec']['template']['spec']['containers'] for e in c.get('env') or []}
 
 def check_host_key_role(all_docs, secret_name):
@@ -125,6 +159,13 @@ env=api_env_of(hostkey)
 assert env['GAMEPLANE_SFTP_HOST_KEY_SECRET']=='panel-host-key', env
 check_host_key_role(hostkey, 'panel-host-key')
 assert find(hostkey,'Secret','gameplane-sftp-host-key') is None, 'custom hostKeySecret must not render the chart host key'
+
+# The operator reserves the configured host key when it validates game inputs.
+# It only needs the name. Keep the key material and endpoint token out of its pod.
+for rendered, name in [(off,None), (local,'gameplane-sftp-host-key'), (hostkey,'panel-host-key'), (remote,'gameplane-sftp-host-key')]:
+    op=api_env_of(rendered,'gameplane-operator')
+    assert op.get('GAMEPLANE_SFTP_HOST_KEY_SECRET')==name, op
+    assert not any(key.startswith('GAMEPLANE_SFTP_') and key!='GAMEPLANE_SFTP_HOST_KEY_SECRET' for key in op), op
 # 7. Transport and metrics hardening: only local mode may use plain HTTP to the API (pod network),
 #    /metrics is off unless a ServiceMonitor scrapes it, and the public Service never carries it.
 env=env_of(local)

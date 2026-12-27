@@ -814,7 +814,7 @@ func TestInsertChained_WritesAndUpdatesHead(t *testing.T) {
 // that prunes every row, including the one audit.head currently points at,
 // is legitimate housekeeping, not tail truncation. The checkpoint Prune
 // leaves behind already vouches for that row's content, so verifyHead must
-// treat a head at or before the checkpoint boundary as covered, not broken.
+// agree with the checkpoint's exact ID and hash.
 func TestVerify_FullTablePruneDoesNotFalsePositiveOnHead(t *testing.T) {
 	s := newStore(t)
 	a := New(s)

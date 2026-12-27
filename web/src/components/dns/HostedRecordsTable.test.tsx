@@ -2,7 +2,7 @@
 // of a provider zone, and add, edit, delete and import on a hosted zone.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -72,6 +72,22 @@ describe("HostedRecordsTable", () => {
     expect(await screen.findByText("boom")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Gameplane has not created any records in this zone yet.")).toBeInTheDocument();
+  });
+
+  it("withdraws a destructive confirmation when the records read is denied", async () => {
+    const path = "/dns/zones/games-example-org/records";
+    seedRecords(path,[mx]);
+    const {client} = renderWithQuery(<HostedRecordsTable zone={hosted} />);
+    await userEvent.click(await screen.findByRole("button",{name:"Delete MX record @"}));
+    await screen.findByRole("alertdialog");
+    server.use(http.get(path, () => new HttpResponse("forbidden",{status:403})));
+    await act(async () => { await client.refetchQueries({queryKey:["dns-records"]}); });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByTestId("dns-record-row")).toBeNull();
+    seedRecords(path,[mx]);
+    await act(async () => { await client.refetchQueries({queryKey:["dns-records"]}); });
+    await screen.findByTestId("dns-record-row");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("lets admin records of a hosted zone be edited and deleted, and keeps server records read-only", async () => {

@@ -7,7 +7,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -126,8 +125,8 @@ func (r *GameServerReconciler) reconcileExtraPVCs(
 		pvc := &corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{Name: extraPVCName(gs, ev.Name), Namespace: gs.Namespace},
 		}
-		_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, func() error {
-			if pvc.CreationTimestamp.IsZero() {
+		err := r.reconcileServerChild(ctx, gs, pvc, func() error {
+			if pvc.ResourceVersion == "" {
 				pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 				pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: ev.Size}
 				if sc != nil {
@@ -136,7 +135,7 @@ func (r *GameServerReconciler) reconcileExtraPVCs(
 					pvc.Spec.StorageClassName = ptr.To(r.DefaultStorageClassName)
 				}
 			}
-			return controllerutil.SetControllerReference(gs, pvc, r.Scheme)
+			return nil
 		})
 		if err != nil {
 			return fmt.Errorf("reconcile extra PVC %s/%s: %w", gs.Namespace, pvc.Name, err)

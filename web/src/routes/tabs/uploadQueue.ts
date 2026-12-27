@@ -8,6 +8,7 @@ export interface UploadItem {
   file: File;
   /** Folder the file goes into; captured when the file is picked. */
   dir: string;
+  existingFile?: boolean;
   status: UploadStatus;
   loaded: number;
   error?: unknown;

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -36,7 +38,7 @@ func newActionsFakeClient(t *testing.T, tmplSpec map[string]any) *kube.Client {
 	tmpl := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameTemplate",
-		"metadata":   map[string]any{"name": "tmplx"},
+		"metadata":   map[string]any{"name": "tmplx", "uid": "template-uid"},
 		"spec":       tmplSpec,
 	}}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
@@ -45,6 +47,17 @@ func newActionsFakeClient(t *testing.T, tmplSpec map[string]any) *kube.Client {
 			kube.GVRs["templates"]: "GameTemplateList",
 		}, gs, tmpl)
 	return &kube.Client{Dynamic: dyn}
+}
+
+func TestScopedActionReplyRequiresPositiveAcknowledgement(t *testing.T) {
+	for _, body := range []string{"", "{}", `{"ok":false}`, `{"ok":true,"OK":false}`, `{"ok":true}{}`} {
+		if got := scopedActionReply("SaveWorld", []byte(body)); got.OK || got.Raw != "" {
+			t.Errorf("accepted ambiguous or failed command response %q: %+v", body, got)
+		}
+	}
+	if got := scopedActionReply("SaveWorld", []byte(`{"ok":true,"raw":"private"}`)); !got.OK || got.Raw != "" {
+		t.Errorf("expected only a positive acknowledgement, got %+v", got)
+	}
 }
 
 // newActionsFakeClientNoTemplate builds a GameServer with no templateRef —
@@ -71,23 +84,30 @@ type fakeStdinWriter struct {
 	called             bool
 	ns, pod, container string
 	lines              []string
+	capture            bool
+	output             string
+	afterWrite         func()
 	err                error
 }
 
-func (f *fakeStdinWriter) WriteStdinLines(_ context.Context, ns, pod, container string, lines []string) error {
+func (f *fakeStdinWriter) WriteStdinLines(_ context.Context, ns, pod, container string, lines []string, capture bool) (string, error) {
 	f.called = true
 	f.ns, f.pod, f.container = ns, pod, container
 	f.lines = lines
-	return f.err
+	f.capture = capture
+	if f.afterWrite != nil {
+		f.afterWrite()
+	}
+	return f.output, f.err
 }
 
 // panicStdinWriter fails the test the instant it's invoked — used to prove
 // the rcon branch never reaches the stdin writer.
 type panicStdinWriter struct{ t *testing.T }
 
-func (p panicStdinWriter) WriteStdinLines(context.Context, string, string, string, []string) error {
+func (p panicStdinWriter) WriteStdinLines(context.Context, string, string, string, []string, bool) (string, error) {
 	p.t.Fatal("stdin writer was called for a request that should have taken the rcon branch")
-	return nil
+	return "", nil
 }
 
 // mountRunAction wires p.runAction behind the real route pattern so
@@ -111,6 +131,83 @@ func postAction(t *testing.T, r *chi.Mux, payload map[string]any) *httptest.Resp
 }
 
 // --- resolveTransport (pure function) -------------------------------------
+
+func TestScopedActionReplyFiltersMinecraftSaveAcknowledgement(t *testing.T) {
+	for _, tc := range []struct{ command, body, want string }{
+		{"save-all flush", `{"ok":true,"raw":"Saving the game (this may take a moment!)\nSaved the game"}`, "Saved the game"},
+		{"save-all flush", `{"ok":true,"raw":"Saving the game (this may take a moment!)Saved the game"}`, "Saved the game"},
+		{"save-all flush", `{"ok":true,"raw":"unrecognized status: Saved the game"}`, ""},
+		{"save-all flush", `{"ok":true,"raw":"internal detail"}`, ""},
+		{"save-all flush", `{"ok":false,"raw":"Saved the game"}`, ""},
+		{"other", `{"ok":true,"raw":"Saved the game"}`, ""},
+	} {
+		if got := scopedActionReply(tc.command, []byte(tc.body)); got.Raw != tc.want {
+			t.Fatalf("projected %q, want %q", got.Raw, tc.want)
+		}
+	}
+}
+
+func TestScopedBanActionRequiresOnePlayerTarget(t *testing.T) {
+	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/scoped/players" {
+			t.Errorf("unexpected agent request %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"fresh":true,"online":0,"players":[]}`)
+	}))
+	defer agent.Close()
+	p := &proxy{transport: testDirectTransport(agent)}
+	route := chi.NewRouteContext()
+	route.URLParams.Add("name", "alpha")
+	ctx := context.WithValue(t.Context(), chi.RouteCtxKey, route)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/alpha/actions/run", nil)
+	for _, tc := range []struct {
+		name   string
+		params map[string]string
+		status int
+	}{
+		{"omitted", nil, http.StatusBadRequest},
+		{"empty", map[string]string{}, http.StatusBadRequest},
+		{"ambiguous", map[string]string{"player": "Alex", "target": "ref"}, http.StatusBadRequest},
+		{"unknown reference", map[string]string{"target": "ref"}, http.StatusForbidden},
+		{"offline player", map[string]string{"player": "Alex"}, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			ok := p.preparePlayerAction(rr, req, access.Binding{}, "players.ban", tc.params)
+			if rr.Code != tc.status || ok != (tc.status == http.StatusOK) {
+				t.Fatalf("status = %d, accepted = %t", rr.Code, ok)
+			}
+		})
+	}
+}
+
+func TestActionSelectionAndBodyCheckedBeforeStdin(t *testing.T) {
+	k := newActionsFakeClient(t, stdinActionTemplate())
+	r := mountRunAction(&proxy{k: k, stdin: panicStdinWriter{t: t}})
+	for _, tc := range []struct {
+		body, uid string
+		scoped    bool
+	}{
+		{`{"id":"another","ID":"announce","params":{"message":"value"}}`, "", false},
+		{`{"id":"announce","params":{"message":"A","message":"B"}}`, "", false},
+		{`{"id":"announce","params":{"message":"value"}}`, "previous", false},
+		{`{"id":"announce","params":{"message":"value"}}`, "", true},
+	} {
+		ctx := t.Context()
+		if tc.scoped {
+			ctx = access.WithRuntime(ctx, &access.Runtime{})
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/alpha/actions/run", strings.NewReader(tc.body))
+		if tc.uid != "" {
+			req.Header.Set("X-Gameplane-Server-UID", tc.uid)
+		}
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		if rr.Code < 400 || rr.Code >= 500 {
+			t.Fatalf("status %d for %s", rr.Code, tc.body)
+		}
+	}
+}
 
 func TestResolveTransport(t *testing.T) {
 	cases := []struct {

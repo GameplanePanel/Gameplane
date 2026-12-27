@@ -34,18 +34,22 @@ func (s *SessionStore) EndSFTPSessions(ctx context.Context, cluster string, dige
 	if len(digests) > SFTPMaxEndDigests {
 		return fmt.Errorf("end sftp sessions: %d digests exceeds %d", len(digests), SFTPMaxEndDigests)
 	}
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	uid, err := s.sftpGeneration(ctx, cluster)
+	if err != nil {
+		return fmt.Errorf("resolve registration to end sftp sessions: %w", err)
+	}
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("end sftp sessions: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	now := sftpNow()
-	for _, d := range digests {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE sftp_sessions SET revoked_at = ? WHERE digest = ? AND cluster = ? AND revoked_at IS NULL`,
-			now, d, cluster); err != nil {
-			return fmt.Errorf("end sftp sessions: %w", err)
-		}
+	if err := verifySFTPService(ctx, tx, cluster, uid); err != nil {
+		return fmt.Errorf("authorize ending sftp sessions: %w", err)
+	}
+	stmt, args := sftpDigestBatch(`UPDATE sftp_sessions SET revoked_at=?
+		WHERE cluster=? AND registration_uid=? AND revoked_at IS NULL AND digest`, digests, sftpNow(), cluster, uid)
+	if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
+		return fmt.Errorf("end sftp sessions: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("end sftp sessions: commit: %w", err)

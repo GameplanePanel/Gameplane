@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Button,
   Chip,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -122,16 +121,16 @@ export function ModpackVersionPicker({
     enabled: open,
   });
 
-  const versions = versionsQ.data ?? [];
-  const selected = versions.find((v) => v.id === selectedId) ?? versions[0];
+  const versions = versionsQ.isSuccess
+    ? versionsQ.data.filter(v => allLoaders || !serverVersionSwitch(v, currentVersionId)) : [];
+  const selected = selectedId === undefined ? versions[0] : versions.find((v) => v.id === selectedId);
   const selectedOlder = selected ? isOlderThan(versions, selected.id, pinnedVersionId) : false;
   const dialogTitle = confirmLabel
     ? intl.formatMessage({ id: "web.components.modpack_version_picker.change_version", defaultMessage: "Change version", description: "Modpack version picker: dialog title when changing the version of the modpack already on the server" })
     : intl.formatMessage({ id: "web.components.modpack_version_picker.choose_a_version", defaultMessage: "Choose a version", description: "Modpack version picker: dialog title when choosing a version of a modpack to install" });
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop>
+    <ModalBackdrop isOpen={open} onOpenChange={onOpenChange}>
         <ModalContainer>
           <ModalDialog className="w-[520px] max-w-full">
             <ModalHeader>
@@ -144,7 +143,12 @@ export function ModpackVersionPicker({
               <p className="text-sm text-muted">
                 {allLoaders
                   ? intl.formatMessage({ id: "web.components.modpack_version_picker.showing_all_loaders", defaultMessage: "Showing every version this server can run, newest first.", description: "Modpack version picker: subtitle when All loaders is on; lists every pack version the server can run, whatever loader it needs, newest first" })
-                  : intl.formatMessage({ id: "web.components.modpack_version_picker.showing_versions", defaultMessage: "Showing versions for {mcLabel}, newest first.", description: "Modpack version picker: explains which Minecraft or game version and loader the listed versions match; {mcLabel} is that label" }, { mcLabel })}
+                  : mcLabel
+                    ? intl.formatMessage({ id: "web.components.modpack_version_picker.showing_versions", defaultMessage: "Showing versions for {mcLabel}, newest first.", description: "Modpack version picker: explains which Minecraft or game version and loader the listed versions match; {mcLabel} is that label" }, { mcLabel })
+                    : intl.formatMessage({
+                      id: "web.components.modpack_version_picker.showing_compatible", defaultMessage: "Showing compatible versions, newest first.",
+                      description: "Filtered modpack versions when the server's game version and loader are unavailable",
+                    })}
               </p>
               {versionsQ.isPending && (
                 <p className="text-sm text-muted">
@@ -168,7 +172,12 @@ export function ModpackVersionPicker({
               )}
               {versionsQ.isSuccess && versions.length === 0 && !allLoaders && (
                 <p className="text-sm text-muted">
-                  {intl.formatMessage({ id: "web.components.modpack_version_picker.no_versions", defaultMessage: "No versions of this pack match {mcLabel}.", description: "Modpack version picker: empty state when the modpack has no version for the server's game version and loader; {mcLabel} is that label" }, { mcLabel })}
+                  {mcLabel
+                    ? intl.formatMessage({ id: "web.components.modpack_version_picker.no_versions", defaultMessage: "No versions of this pack match {mcLabel}.", description: "Modpack version picker: empty state when the modpack has no version for the server's game version and loader; {mcLabel} is that label" }, { mcLabel })
+                    : intl.formatMessage({
+                      id: "web.components.modpack_version_picker.no_compatible", defaultMessage: "No compatible versions of this pack are available.",
+                      description: "Empty filtered modpack list when the server's version and loader are unavailable",
+                    })}
                 </p>
               )}
               {versions.length > 0 && (
@@ -225,7 +234,6 @@ export function ModpackVersionPicker({
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

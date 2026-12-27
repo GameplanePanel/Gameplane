@@ -33,12 +33,13 @@ func (t agentTarget) validate() error {
 // agentRequest contains only the agent operation, never a caller-supplied
 // destination URL. Proxy handlers remain responsible for body limits.
 type agentRequest struct {
-	target   agentTarget
-	method   string
-	path     string
-	rawQuery string
-	header   http.Header
-	body     io.Reader
+	target     agentTarget
+	filePolicy string
+	method     string
+	path       string
+	rawQuery   string
+	header     http.Header
+	body       io.Reader
 	// contentLength is the caller's declared body size. Zero means unknown,
 	// so the outgoing request keeps the length net/http derives from body.
 	contentLength int64
@@ -126,6 +127,9 @@ func (t *directAgentTransport) endpoint(target agentTarget, scheme, path, rawQue
 }
 
 func (t *directAgentTransport) Do(ctx context.Context, operation agentRequest) (*http.Response, error) {
+	if gatewayprotocol.Streaming(operation.path) {
+		return nil, errors.New("WebSocket upgrade required")
+	}
 	endpoint, err := t.endpoint(operation.target, "https", operation.path, operation.rawQuery)
 	if err != nil {
 		return nil, err
@@ -137,13 +141,23 @@ func (t *directAgentTransport) Do(ctx context.Context, operation agentRequest) (
 	operation.applyContentLength(req)
 	// Keep browser session material out of agents even for internal callers.
 	copyProxyHeaders(req.Header, operation.header)
+	operation.applyFilePolicy(req.Header)
 	return t.http.Do(req)
 }
 
+// Replay options only apply to the history-capable log endpoint.
+func streamQuery(path, raw string) string {
+	if path != "/logs/tail" {
+		return ""
+	}
+	return filterAllowedQueryParams(raw, []string{"from", "tail"})
+}
+
 func (t *directAgentTransport) Dial(ctx context.Context, target agentTarget, path string, rawQuery string) (*websocket.Conn, *http.Response, error) {
-	// Filter query parameters: only allow "from" and "tail" keys for agent operations.
-	filteredQuery := filterAllowedQueryParams(rawQuery, []string{"from", "tail"})
-	endpoint, err := t.endpoint(target, "wss", path, filteredQuery)
+	if !gatewayprotocol.Streaming(path) {
+		return nil, nil, errors.New("unsupported agent stream")
+	}
+	endpoint, err := t.endpoint(target, "wss", path, streamQuery(path, rawQuery))
 	if err != nil {
 		return nil, nil, err
 	}

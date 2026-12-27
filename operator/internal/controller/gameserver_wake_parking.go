@@ -9,7 +9,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -56,7 +55,7 @@ func (r *GameServerReconciler) parkWakeWorkload(ctx context.Context, gs *gamepla
 	if err != nil {
 		return err
 	}
-	if !metav1.IsControlledBy(&pod, ss) || pod.UID == "" {
+	if !soleWorkloadController(&pod, ss, "StatefulSet") || pod.UID == "" {
 		return fmt.Errorf("cannot withdraw wake: Pod %s/%s has an unexpected owner", pod.Namespace, pod.Name)
 	}
 	if !pod.DeletionTimestamp.IsZero() {

@@ -26,10 +26,10 @@ func sftpCredentialCount(t *testing.T, store *db.Store, uid int64) int {
 // SFTP key and password they may have added must go too.
 func TestUsers_ResetPasswordRemovesSFTPCredentials(t *testing.T) {
 	auth.SetFastHashParams(t)
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	sessions := auth.NewSessionStore(store)
-	reset := seedUser(t, store, "sftpreset", "viewer", "")
-	other := seedUser(t, store, "sftpother", "viewer", "")
+	reset := seedUser(t, store, "sftpreset", "viewer", "originalpw123")
+	other := seedUser(t, store, "sftpother", "viewer", "originalpw123")
 	for _, uid := range []int64{reset, other} {
 		if _, err := sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t)); err != nil {
 			t.Fatalf("add key: %v", err)
@@ -54,7 +54,7 @@ func TestUsers_ResetPasswordRemovesSFTPCredentials(t *testing.T) {
 // When the SFTP credentials cannot be removed, the whole reset is undone: the
 // admin sees an error and the old password still stands.
 func TestUsers_ResetPasswordUndoneWhenSFTPRemovalFails(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	uid := seedUser(t, store, "sftpfail", "viewer", "originalpw123")
 	pwHash := func() string {
 		t.Helper()

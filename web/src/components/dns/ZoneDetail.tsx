@@ -55,6 +55,12 @@ export function ZoneDetail({ name, cluster }: { name: string; cluster: string })
 
   const zoneQuery = useQuery({ ...dnsZoneQuery(name, cluster), enabled: !removed });
 
+  if (zoneQuery.isError) {
+    if (editing) setEditing(null);
+    if (disconnecting) setDisconnecting(null);
+    if (pageError) setPageError(null);
+    if (notice) setNotice(null);
+  }
   const backToList = () => void navigate({ to: "/admin", search: { section: "dnsZones" } });
 
   const actions = useZoneActions({

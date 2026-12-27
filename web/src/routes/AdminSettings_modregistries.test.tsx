@@ -22,7 +22,7 @@ function seedRegistries(modRegistries: ModRegistriesCfg) {
     http.get("/admin/config", () => HttpResponse.json(makeConfig({ modRegistries: state.modRegistries }))),
     http.put("/admin/config/modRegistries", async ({ request }) => {
       state.modRegistries = await request.json() as ModRegistriesCfg;
-      return new HttpResponse(null, { status: 204 });
+      return HttpResponse.json({ section: "modRegistries", value: state.modRegistries, cleanupVersions: {curseforge: '"curse-v2"'} });
     }),
   );
   return state;
@@ -115,7 +115,9 @@ describe("AdminSettings mod registries", () => {
     let deletedProvider: string | null = null;
     seedRegistries({ registries: [{ provider: "curseforge", configRef: "gameplane-modreg-curseforge" }] });
     server.use(
-      http.delete("/admin/registries/:provider/secret", ({ params }) => {
+      http.delete("/admin/registries/:provider/secret", ({ params, request }) => {
+        expect(new URL(request.url).search).toBe("?unreferenced=true");
+        expect(request.headers.get("If-Match")).toBe('"curse-v2"');
         deletedProvider = String(params.provider);
         return new HttpResponse(null, { status: 204 });
       }),
@@ -145,6 +147,7 @@ describe("AdminSettings mod registries", () => {
     renderWithQuery(<AdminSettingsPage />);
     await gotoModRegistries();
     await screen.findByText("Configured");
+    expect(screen.queryByRole("button", { name: /Replace/i })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /Remove/i }));
     expect(await screen.findByText("Saved")).toBeInTheDocument();
     expect(screen.getAllByText("Not configured")).toHaveLength(3);

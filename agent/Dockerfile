@@ -1,11 +1,14 @@
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 
-# netguard and gameaction are in-repo modules the agent depends on via local
-# replaces (../netguard, ../gameaction); copy them first so `go mod download`
-# and the build resolve them.
+# Docker builds run outside go.work. Copy the shared modules, including
+# gp-module's local dependencies, before downloading the module graph.
 COPY netguard/ ./netguard/
 COPY gameaction/ ./gameaction/
+COPY gameversion/ ./gameversion/
+COPY gp-module/ ./gp-module/
+COPY i18n/ ./i18n/
+COPY themepkg/ ./themepkg/
 COPY agent/go.mod agent/go.sum* ./agent/
 WORKDIR /src/agent
 RUN go mod download

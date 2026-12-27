@@ -183,19 +183,7 @@
               },
               "layoutAlignSelf": "STRETCH",
               "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
-              "texts": [
-                "Overview",
-                "Events",
-                "Console",
-                "Logs",
-                "Files",
-                "Mods",
-                "Modpacks",
-                "Players",
-                "Backups",
-                "Capture",
-                "Settings"
-              ]
+              "texts": ["Overview", "Console", "Logs", "Files", "Mods", "Modpacks", "Players", "Backups", "Settings"]
             },
             {
               "id": "1:1242",
@@ -861,9 +849,9 @@
                         {
                           "name": "Schedule actions",
                           "type": "FRAME",
-                          "x": 918,
+                          "x": 781,
                           "y": 9,
-                          "width": 198,
+                          "width": 335,
                           "height": 32,
                           "layout": {
                             "mode": "HORIZONTAL",
@@ -888,9 +876,37 @@
                               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                             },
                             {
+                              "name": "Pause schedule",
+                              "type": "FRAME",
+                              "x": 78,
+                              "y": 0,
+                              "width": 129,
+                              "height": 32,
+                              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                              "strokeWeight": 1,
+                              "cornerRadius": 7,
+                              "children": [
+                                {
+                                  "name": "Pause schedule",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 6,
+                                  "width": 129,
+                                  "height": 20,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "layoutAlignSelf": "STRETCH",
+                                  "text": "Pause schedule",
+                                  "font": ["Geist", 400, 14],
+                                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                                  "align": "CENTER",
+                                  "variables": {"fontFamily": "typography/font-sans"}
+                                }
+                              ]
+                            },
+                            {
                               "name": "Edit",
                               "type": "INSTANCE",
-                              "x": 78,
+                              "x": 215,
                               "y": 0,
                               "width": 48,
                               "height": 32,
@@ -921,7 +937,7 @@
                             {
                               "name": "Delete",
                               "type": "INSTANCE",
-                              "x": 134,
+                              "x": 271,
                               "y": 0,
                               "width": 64,
                               "height": 32,

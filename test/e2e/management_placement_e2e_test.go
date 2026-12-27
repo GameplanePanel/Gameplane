@@ -100,7 +100,9 @@ func TestManagementPlacementAndDisruption(t *testing.T) {
 	if err := os.WriteFile(valuesPath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rendered, err := exec.CommandContext(t.Context(), "helm", "template", ns, chart, "--namespace", ns, "--values", valuesPath, "--show-only", "templates/web.yaml", "--show-only", "templates/poddisruptionbudgets.yaml").CombinedOutput()
+	rendered, err := exec.CommandContext(t.Context(), "helm", "template", ns, chart, "--namespace", ns, "--values", valuesPath,
+		"--set-string", "api.accessResetCheckpoint=fresh",
+		"--show-only", "templates/web.yaml", "--show-only", "templates/poddisruptionbudgets.yaml").CombinedOutput()
 	if err != nil {
 		t.Fatalf("render placement chart: %v: %s", err, rendered)
 	}

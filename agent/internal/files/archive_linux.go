@@ -27,24 +27,31 @@ const (
 var errArchiveLimit = errors.New("selection exceeds archive limits")
 
 func (h *handler) archive(w http.ResponseWriter, req *http.Request) {
-	if !h.archiveLock.TryLock() {
+	if !h.volume().archiveLock.TryLock() {
 		http.Error(w, "another archive is in progress", http.StatusConflict)
 		return
 	}
-	defer h.archiveLock.Unlock()
+	defer h.volume().archiveLock.Unlock()
 	selected, prefix, err := h.archivePaths(req.URL.Query()["path"])
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
-	write := func(dst io.Writer) error {
-		files := selectionArchive{h: h, zip: zip.NewWriter(dst), ctx: req.Context(), names: make(map[string]bool)}
+	walk := func(writer *zip.Writer) error {
+		files := selectionArchive{h: h, zip: writer, ctx: req.Context(), names: make(map[string]bool)}
 		for _, components := range selected {
 			if err := files.add(components, strings.Join(components[prefix:], "/")); err != nil {
 				return err
 			}
 		}
-		return files.zip.Close()
+		return nil
+	}
+	write := func(dst io.Writer) error {
+		writer := zip.NewWriter(dst)
+		if err := walk(writer); err != nil {
+			return err
+		}
+		return writer.Close()
 	}
 	if req.Method == http.MethodPost {
 		dest, parseErr := h.components(req.URL.Query().Get("dest"))
@@ -62,9 +69,17 @@ func (h *handler) archive(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 		}
+		// createFile can make missing parents. Review all source effects
+		// before that first mutation and recheck when reading actual bytes.
+		if h.policy != nil {
+			if err := walk(nil); err != nil {
+				h.fail(w, err)
+				return
+			}
+		}
 		err = h.createFile(dest, write)
 		if err != nil {
-			h.archiveError(w, err)
+			h.fail(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
@@ -82,7 +97,7 @@ func (h *handler) archive(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if err = write(tmp); err != nil {
-		h.archiveError(w, err)
+		h.fail(w, err)
 		return
 	}
 	size, err := tmp.Seek(0, io.SeekCurrent)
@@ -93,14 +108,6 @@ func (h *handler) archive(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Disposition", "attachment; filename=\"selection.zip\"")
 	w.Header().Set("Content-Type", "application/zip")
 	http.ServeContent(w, req, "selection.zip", time.Time{}, io.NewSectionReader(tmp, 0, size))
-}
-
-func (h *handler) archiveError(w http.ResponseWriter, err error) {
-	if errors.Is(err, errArchiveLimit) {
-		http.Error(w, errArchiveLimit.Error(), http.StatusRequestEntityTooLarge)
-		return
-	}
-	h.fail(w, err)
 }
 
 func (h *handler) archivePaths(paths []string) ([][]string, int, error) {
@@ -155,10 +162,14 @@ func (a *selectionArchive) add(components []string, name string) error {
 	if a.names[name] {
 		return errBadPath
 	}
-	if len(a.names) >= maxArchiveEntries || len(components) > 128 {
+	if len(a.names) >= maxArchiveEntries || len(components) > maxFileDepth {
 		return errArchiveLimit
 	}
 	a.names[name] = true
+	source := relative(components)
+	if !a.h.allowed(source, a.h.operation, "read") || a.h.operation == "archiveDownload" && !a.h.allowed(source, "download") {
+		return os.ErrPermission
+	}
 	entry, err := a.h.openFile(components)
 	if err != nil {
 		return err
@@ -169,6 +180,9 @@ func (a *selectionArchive) add(components []string, name string) error {
 		return fmt.Errorf("stat archive entry: %w", err)
 	}
 	if info.IsDir() {
+		if !a.h.allowed(source, "list") {
+			return os.ErrPermission
+		}
 		return a.addFolder(components, name, entry, info)
 	}
 	if !info.Mode().IsRegular() {
@@ -178,6 +192,10 @@ func (a *selectionArchive) add(components []string, name string) error {
 		return errArchiveLimit
 	}
 	a.size += info.Size()
+	if a.zip == nil {
+		// An explicit access review checks descriptors, types and sizes without reading file data.
+		return nil
+	}
 	header := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: info.ModTime()}
 	dst, err := a.zip.CreateHeader(header)
 	if err != nil {
@@ -195,10 +213,12 @@ func (a *selectionArchive) add(components []string, name string) error {
 }
 
 func (a *selectionArchive) addFolder(components []string, name string, folder *os.File, info fs.FileInfo) error {
-	header := &zip.FileHeader{Name: name + "/", Modified: info.ModTime()}
-	header.SetMode(fs.ModeDir | 0o755)
-	if _, err := a.zip.CreateHeader(header); err != nil {
-		return fmt.Errorf("create archive directory: %w", err)
+	if a.zip != nil {
+		header := &zip.FileHeader{Name: name + "/", Modified: info.ModTime()}
+		header.SetMode(fs.ModeDir | 0o755)
+		if _, err := a.zip.CreateHeader(header); err != nil {
+			return fmt.Errorf("create archive directory: %w", err)
+		}
 	}
 	for {
 		names, err := folder.Readdirnames(128)

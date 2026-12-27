@@ -196,6 +196,38 @@ func TestRemoteResponseRejectsUnsolicitedUpgradeWithoutReading(t *testing.T) {
 	}
 }
 
+func TestRemoteResponseRejectsAmbiguousUpgradeRequests(t *testing.T) {
+	for _, tc := range []struct {
+		path     string
+		upgrades []string
+	}{
+		{"/version", []string{"websocket"}},
+		{"/api/v1/namespaces/games/pods/game/log", []string{"websocket"}},
+		{"/api/v1/namespaces/games/pods/game/exec", []string{"SPDY/3.1", ""}},
+		{"/api/v1/namespaces/games/pods/game/attach", []string{"", "websocket"}},
+		{"/api/v1/namespaces/games/pods/game/portforward", []string{"h2c"}},
+	} {
+		body := &countedResponse{Reader: strings.NewReader("never forwarded")}
+		transport := boundedRemoteTransport(responseRoundTripper(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusSwitchingProtocols, Header: http.Header{}, Body: body}, nil
+		}))
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://cluster.example"+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header["Upgrade"] = tc.upgrades
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("X-Stream-Protocol-Version", "v4.channel.k8s.io")
+		resp, err := transport.RoundTrip(req)
+		if err == nil || resp != nil || !body.closed || body.read != 0 {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			t.Errorf("upgrade on %s (%q) was accepted", tc.path, tc.upgrades)
+		}
+	}
+}
+
 func TestRemoteResponsePreservesRequestedUpgrade(t *testing.T) {
 	body := &countedResponse{Reader: strings.NewReader("upgraded stream")}
 	transport := boundedRemoteTransport(responseRoundTripper(func(*http.Request) (*http.Response, error) {

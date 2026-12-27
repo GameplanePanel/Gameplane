@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
+import { expectPhoneDialog } from "../pages/phoneDialog";
 
 // Restore-flow e2e. The Backups page renders one row per backup with a
 // "Restore" button on Succeeded backups. Clicking it opens the
@@ -27,6 +28,7 @@ test.describe("restore from backup", () => {
   );
 
   test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem("gameplane-e2e-dataset", "restore"));
     await loginIfNeeded(page);
   });
 
@@ -36,20 +38,18 @@ test.describe("restore from backup", () => {
 
     // The MSW seed has alpha-2026-05-07 (Succeeded) and alpha-2026-05-06
     // (Failed). The Succeeded one's row carries an enabled Restore
-    // button; the Failed one's button is disabled.
+    // button. The failed backup is not a restore source.
     const succeededRow = page
       .locator("tr", { has: page.getByText("alpha-2026-05-07") });
     await expect(succeededRow).toBeVisible();
     await succeededRow.getByRole("button", { name: /^restore$/i }).click();
 
-    // Radix Dialog mounts at the document root.
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
+  await expectPhoneDialog(dialog);
     await expect(dialog.getByText(/restore backup/i)).toBeVisible();
 
-    // Pick the target server from the HeroUI Popover + ListBox. MSW seeds
-    // two servers, alpha and beta — we restore alpha→alpha (the typical case).
-    // RestoreDialog.tsx lines 135-146 (PopoverTrigger with id="target-server").
+    // Pick the verified target of this in-place restore.
     await dialog.locator("#target-server").click();
     await page.getByRole("option", { name: "alpha" }).click();
 
@@ -58,6 +58,9 @@ test.describe("restore from backup", () => {
     );
     await dialog.getByRole("button", { name: /^restore$/i }).click();
     const req = await created;
+    expect(req.headers()["x-gameplane-server-uid"]).toBe("server-uid");
+    expect(req.headers()["x-gameplane-backup-uid"]).toBe("backup-uid");
+    expect(req.headers()["x-gameplane-destination-uid"]).toBe("default-uid");
     const requestURL = new URL(req.url());
     expect(requestURL.searchParams.get("cluster") ?? "local").toBe("local");
     expect(requestURL.searchParams.get("namespace")).toBe("gameplane-games");
@@ -68,13 +71,13 @@ test.describe("restore from backup", () => {
     expect(body.spec?.serverRef?.name).toBe("alpha");
   });
 
-  test("Restore button is disabled on Failed backups", async ({ page }) => {
+  test("Restore is unavailable on a failed backup", async ({ page }) => {
     await page.goto("/backups");
     await page.waitForLoadState("domcontentloaded");
 
     const failedRow = page
       .locator("tr", { has: page.getByText("alpha-2026-05-06") });
     await expect(failedRow).toBeVisible();
-    await expect(failedRow.getByRole("button", { name: /^restore$/i })).toBeDisabled();
+    await expect(failedRow.getByRole("button", { name: /^restore$/i })).toHaveCount(0);
   });
 });

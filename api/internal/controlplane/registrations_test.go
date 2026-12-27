@@ -85,6 +85,42 @@ func TestRegistrationCancellationAndConflictLeaveNoCredential(t *testing.T) {
 	}
 }
 
+func TestRegistrationRecoversMatchingOrphanOnlyAfterReferencesRemoved(t *testing.T) {
+	_, client, _ := managementFixture(t)
+	checkOrphanReferences(t, client)
+}
+
+func checkOrphanReferences(t *testing.T, client *kube.Client) {
+	t.Helper()
+	ctx := t.Context()
+	secret, target := registrationObjects()
+	other := target.DeepCopy()
+	other.SetName("other")
+	if _, err := client.Clusters().Create(ctx, other, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := client.Secrets("panel").Create(ctx, secret, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.RegisterCluster(ctx, "panel", secret, target); !apierrors.IsAlreadyExists(err) {
+		t.Fatalf("adopted an in-use credential: %v", err)
+	}
+	if _, err := client.Clusters().Get(ctx, target.GetName(), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("registered an occupied credential: %v", err)
+	}
+	if err := client.Clusters().Delete(ctx, "other", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.RegisterCluster(ctx, "panel", secret, target); err != nil {
+		t.Fatalf("could not recover detached credential: %v", err)
+	}
+	current, err := client.Secrets("panel").Get(ctx, secret.Name, metav1.GetOptions{})
+	if err != nil || current.UID != created.UID || current.ResourceVersion != created.ResourceVersion || !bytes.Equal(current.Data["kubeconfig"], created.Data["kubeconfig"]) {
+		t.Fatal("credential changed during conflict or recovery")
+	}
+}
+
 func TestRegistrationRecoversOnlyMatchingLegacyOwnedOrphan(t *testing.T) {
 	for _, mutation := range []string{"matching", "external", "different-credential", "different-name"} {
 		t.Run(mutation, func(t *testing.T) {

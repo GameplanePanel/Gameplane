@@ -54,7 +54,7 @@ func (r *GameServerReconciler) advertisedRouteReady(ctx context.Context, gs *gam
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &service); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if service.Spec.Type != gameServiceType(gs) || service.UID == "" || !metav1.IsControlledBy(&service, gs) || !service.DeletionTimestamp.IsZero() || service.Spec.PublishNotReadyAddresses ||
+	if service.Spec.Type != gameServiceType(gs) || service.UID == "" || !hasSoleController(&service, gs, "GameServer") || !service.DeletionTimestamp.IsZero() || service.Spec.PublishNotReadyAddresses ||
 		service.Spec.ClusterIP == "" || service.Spec.ClusterIP == corev1.ClusterIPNone || len(service.Spec.IPFamilies) == 0 || !maps.Equal(service.Spec.Selector, serviceRouteSelector(gs, target)) {
 		return false, nil
 	}
@@ -74,7 +74,10 @@ func (r *GameServerReconciler) advertisedRouteReady(ctx context.Context, gs *gam
 	for i := range list.Items {
 		slice := &list.Items[i]
 		family := corev1.IPFamily(slice.AddressType)
-		if !slices.Contains(service.Spec.IPFamilies, family) || !metav1.IsControlledBy(slice, &service) || !slice.DeletionTimestamp.IsZero() {
+		ref := metav1.GetControllerOf(slice)
+		if !slices.Contains(service.Spec.IPFamilies, family) || !slice.DeletionTimestamp.IsZero() ||
+			ref == nil || len(slice.OwnerReferences) != 1 || ref.APIVersion != "v1" || ref.Kind != "Service" ||
+			ref.Name != service.Name || ref.UID != service.UID {
 			return false, nil
 		}
 		hasBackend := false
@@ -165,7 +168,7 @@ func (r *GameServerReconciler) serviceRoutePods(ctx context.Context, gs *gamepla
 	if err := reader.Get(ctx, key, workload); err != nil {
 		return nil, "", client.IgnoreNotFound(err)
 	}
-	if workload.GetUID() == "" || !metav1.IsControlledBy(workload, gs) || !workload.GetDeletionTimestamp().IsZero() {
+	if workload.GetUID() == "" || !hasSoleController(workload, gs, "GameServer") || !workload.GetDeletionTimestamp().IsZero() {
 		return nil, "The workload is being deleted or its owner has changed.", nil
 	}
 	var list corev1.PodList
@@ -190,18 +193,14 @@ func (r *GameServerReconciler) serviceRoutePods(ctx context.Context, gs *gamepla
 			continue // Unready Pods cannot satisfy any published endpoint below.
 		}
 		if target == sentinelValue {
-			owner := metav1.GetControllerOf(pod)
-			if owner == nil || owner.Kind != "ReplicaSet" || owner.APIVersion != "apps/v1" || !sentinelPodHasListenerProbe(pod, tmpl) {
+			owned, err := sentinelPodControlledBy(ctx, reader, pod, workload)
+			if err != nil {
+				return nil, "", err
+			}
+			if !owned || !sentinelPodHasListenerProbe(pod, tmpl) {
 				return nil, "A selected Pod lacks the expected sentinel owner or listener readiness probe.", nil
 			}
-			var rs appsv1.ReplicaSet
-			if err := reader.Get(ctx, client.ObjectKey{Namespace: pod.Namespace, Name: owner.Name}, &rs); err != nil {
-				return nil, "", client.IgnoreNotFound(err)
-			}
-			if rs.UID == "" || rs.UID != owner.UID || !rs.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(&rs, workload) {
-				return nil, "The selected Pod's ReplicaSet is no longer owned by the sentinel Deployment.", nil
-			}
-		} else if !metav1.IsControlledBy(pod, workload) || !gamePodHasRoutePorts(pod, svcPortsFromTemplate(tmpl, gs)) {
+		} else if !soleWorkloadController(pod, workload, "StatefulSet") || !gamePodHasRoutePorts(pod, svcPortsFromTemplate(tmpl, gs)) {
 			return nil, "The selected game Pod lacks the expected owner or advertised ports.", nil
 		}
 		pods[pod.UID] = pod
@@ -210,6 +209,64 @@ func (r *GameServerReconciler) serviceRoutePods(ctx context.Context, gs *gamepla
 		detail = ""
 	}
 	return pods, detail, nil
+}
+
+func sentinelPodControlledBy(ctx context.Context, reader client.Reader, pod *corev1.Pod, dep client.Object) (bool, error) {
+	owner := metav1.GetControllerOf(pod)
+	if owner == nil || len(pod.OwnerReferences) != 1 || owner.Kind != "ReplicaSet" || owner.APIVersion != "apps/v1" || owner.Name == "" {
+		return false, nil
+	}
+	var rs appsv1.ReplicaSet
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: pod.Namespace, Name: owner.Name}, &rs); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return rs.DeletionTimestamp == nil && soleWorkloadController(pod, &rs, "ReplicaSet") && soleWorkloadController(&rs, dep, "Deployment"), nil
+}
+
+// Selectors can match an earlier server's Pods. Only a live workload
+// controlled by this GameServer may supply endpoint addresses or health.
+// A draining game Pod can still establish the last Hostport node.
+func serverListenerPods(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, target string, pods []corev1.Pod) ([]corev1.Pod, error) {
+	if len(pods) == 0 {
+		return nil, nil
+	}
+	key := client.ObjectKeyFromObject(gs)
+	var workload client.Object
+	switch target {
+	case "gameplane-game":
+		workload = &appsv1.StatefulSet{}
+	case sentinelValue:
+		workload = &appsv1.Deployment{}
+		key.Name += "-waker"
+	default:
+		return nil, nil
+	}
+	if err := reader.Get(ctx, key, workload); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	if workload.GetUID() == "" || workload.GetDeletionTimestamp() != nil || !hasSoleController(workload, gs, "GameServer") {
+		return nil, nil
+	}
+	var current []corev1.Pod
+	for i := range pods {
+		pod := &pods[i]
+		if pod.UID == "" {
+			continue
+		}
+		if target == sentinelValue {
+			owned, err := sentinelPodControlledBy(ctx, reader, pod, workload)
+			if err != nil {
+				return nil, err
+			}
+			if !owned {
+				continue
+			}
+		} else if pod.Name != gs.Name+"-0" || !soleWorkloadController(pod, workload, "StatefulSet") {
+			continue
+		}
+		current = append(current, *pod)
+	}
+	return current, nil
 }
 
 func serviceRoutePodWait(pod *corev1.Pod) string {

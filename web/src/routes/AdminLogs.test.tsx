@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AdminLogsPage, capBuffer } from "./AdminLogs";
+import { bindBrowserSession } from "@/lib/browserSession";
 
 // Stream behavior tests use the combined-installation capability; standalone
 // capability loading and absence of log requests are covered in Standalone.test.
@@ -103,6 +104,92 @@ describe("AdminLogsPage", () => {
     expect(screen.queryByText(/api says hi/)).toBeNull();
   });
 
+  it("ignores a final chunk from a reader that outlives a source switch", async () => {
+    const prior = pushableRes("api-pod");
+    fetchMock.mockResolvedValueOnce(prior.res).mockResolvedValueOnce(logRes("now operator\n", "operator-pod"));
+    render(<AdminLogsPage />);
+    await screen.findByText("api-pod");
+    fireEvent.click(screen.getByText("Operator"));
+    await screen.findByText("now operator");
+    await act(async () => {
+      prior.push("obsolete data\n");
+      prior.close();
+    });
+    expect(screen.queryByText(/obsolete/)).toBeNull();
+    expect(screen.getByText("operator-pod")).toBeInTheDocument();
+  });
+
+  it("drops a log chunk and scrubs earlier output when a new login rebinds the tab", async () => {
+    const prior = pushableRes("old-pod");
+    fetchMock.mockResolvedValueOnce(prior.res);
+    bindBrowserSession();
+    try {
+      render(<AdminLogsPage />);
+      await screen.findByText("old-pod");
+      await act(async () => prior.push("before login\n"));
+      await screen.findByText("before login");
+      document.cookie = "gameplane_csrf=next; Path=/";
+      bindBrowserSession();
+      await act(async () => prior.push("private old output\n"));
+      await waitFor(() => expect(screen.queryByText("old-pod")).toBeNull());
+      expect(screen.queryByText(/before login|private old output/)).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
+  });
+
+  it("renders non-object JSON log lines as text", async () => {
+    fetchMock.mockResolvedValueOnce(logRes("null\n[1,2]\n", "api-pod"));
+    render(<AdminLogsPage />);
+    await screen.findByText("null");
+    expect(screen.getByText("[1,2]")).toBeInTheDocument();
+  });
+
+  it.each([401, 403, 404, 409])("withdraws the current pod, output and download on %d", async status => {
+    const live = pushableRes("private-pod");
+    fetchMock.mockResolvedValueOnce(live.res).mockResolvedValueOnce(new Response("withdrawn", { status }));
+    render(<AdminLogsPage />);
+    live.push("before refusal\n");
+    await screen.findByText("before refusal");
+    const download = screen.getByRole("button", { name: /download/i });
+    fireEvent.click(download);
+    await waitFor(() => expect(download).toBeDisabled());
+    expect(screen.queryByText("private-pod")).not.toBeInTheDocument();
+    expect(screen.queryByText("before refusal")).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+    await act(async () => {
+      live.push("after refusal\n");
+      live.close();
+    });
+    expect(screen.queryByText(/after refusal/)).toBeNull();
+  });
+
+  it("does not download a late response from a previous source", async () => {
+    const delayed = pushableRes("api-pod");
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    try {
+      fetchMock.mockResolvedValueOnce(logRes("api output\n", "api-pod"))
+        .mockResolvedValueOnce(delayed.res)
+        .mockResolvedValueOnce(logRes("operator output\n", "operator-pod"));
+      render(<AdminLogsPage />);
+      await screen.findByText("api output");
+      fireEvent.click(screen.getByRole("button", { name: /download/i }));
+      await waitFor(() => expect(delayed.res.bodyUsed).toBe(true));
+      fireEvent.click(screen.getByText("Operator"));
+      await screen.findByText("operator output");
+      await act(async () => {
+        delayed.push("old output\n");
+        delayed.close();
+      });
+      expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
+      expect(click).not.toHaveBeenCalled();
+    } finally {
+      click.mockRestore();
+    }
+  });
+
   it("changing tail refetches with the new tailLines", async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(() =>
@@ -189,6 +276,8 @@ describe("AdminLogsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /download/i }));
 
     expect(await screen.findByText("network down")).toBeInTheDocument();
+    expect(screen.getByText("ok line")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /download/i })).toBeEnabled();
   });
 
   it("parses the timestamp from slog's `time` key", async () => {

@@ -49,7 +49,7 @@ func TestInstallationNameRefreshesAfterConfigSave(t *testing.T) {
 	store := newTestStore(t)
 	router := chi.NewRouter()
 	MountInstallation(router, store, true, "v0.4.1")
-	MountConfig(router, store, nil, false, "", nil)
+	MountConfig(router.With(settingsAdminSession(t, store, fakeKubeClient())), store, nil, false, "", nil)
 	for _, name := range []string{"First name", "Renamed instance"} {
 		saved := httptest.NewRecorder()
 		body := `{"instanceName":"` + name + `","defaultNamespace":"games"}`

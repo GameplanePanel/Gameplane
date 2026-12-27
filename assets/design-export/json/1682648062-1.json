@@ -1,0 +1,188 @@
+{
+  "file": "1682648062-1",
+  "name": "Gameplane/Account — Private access change notice",
+  "type": "FRAME",
+  "x": 160,
+  "y": 141585,
+  "width": 1228,
+  "height": 296,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "children": [
+    {
+      "name": "Desktop",
+      "type": "TEXT",
+      "x": 24,
+      "y": 16,
+      "width": 860,
+      "height": 20,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Desktop",
+      "font": ["Geist", 600, 15],
+      "lineHeight": {"value": 20, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Desktop · above page content",
+      "type": "FRAME",
+      "x": 24,
+      "y": 48,
+      "width": 1180,
+      "height": 56,
+      "fills": [{"type": "SOLID", "color": "#17151A"}],
+      "children": [
+        {
+          "name": "Your access changed during the upgrade.",
+          "type": "TEXT",
+          "x": 24,
+          "y": 18,
+          "width": 299,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Your access changed during the upgrade.",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Contact a panel administrator if you need access restored.",
+          "type": "TEXT",
+          "x": 318,
+          "y": 18,
+          "width": 620,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Contact a panel administrator if you need access restored.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Dismiss",
+          "type": "FRAME",
+          "x": 1068,
+          "y": 12,
+          "width": 88,
+          "height": 32,
+          "cornerRadius": 7,
+          "children": [
+            {
+              "name": "Dismiss",
+              "type": "TEXT",
+              "x": 0,
+              "y": 6,
+              "width": 88,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Dismiss",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Bottom divider",
+          "type": "FRAME",
+          "x": 0,
+          "y": 55,
+          "width": 1180,
+          "height": 1,
+          "fills": [{"type": "SOLID", "color": "#2C2932"}]
+        }
+      ]
+    },
+    {
+      "name": "Mobile",
+      "type": "TEXT",
+      "x": 24,
+      "y": 126,
+      "width": 860,
+      "height": 20,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Mobile",
+      "font": ["Geist", 600, 15],
+      "lineHeight": {"value": 20, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Mobile · above page content",
+      "type": "FRAME",
+      "x": 24,
+      "y": 156,
+      "width": 375,
+      "height": 120,
+      "fills": [{"type": "SOLID", "color": "#17151A"}],
+      "children": [
+        {
+          "name": "Your access changed during the upgrade.",
+          "type": "TEXT",
+          "x": 16,
+          "y": 12,
+          "width": 343,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Your access changed during the upgrade.",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Contact a panel administrator if you need access restored.",
+          "type": "TEXT",
+          "x": 16,
+          "y": 35,
+          "width": 335,
+          "height": 44,
+          "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Contact a panel administrator if you need access restored.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Dismiss",
+          "type": "FRAME",
+          "x": 271,
+          "y": 78,
+          "width": 88,
+          "height": 32,
+          "cornerRadius": 7,
+          "children": [
+            {
+              "name": "Dismiss",
+              "type": "TEXT",
+              "x": 0,
+              "y": 6,
+              "width": 88,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Dismiss",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Bottom divider",
+          "type": "FRAME",
+          "x": 0,
+          "y": 119,
+          "width": 375,
+          "height": 1,
+          "fills": [{"type": "SOLID", "color": "#2C2932"}]
+        }
+      ]
+    }
+  ]
+}

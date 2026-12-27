@@ -72,6 +72,12 @@ var serverEntries = []Entry{
 		Status:      http.StatusBadRequest,
 	},
 	{
+		ID:          "server.content.legacy_override",
+		English:     "Use the Mods or Modpacks controls. Ask a Kubernetes administrator to migrate legacy content overrides before copying or changing this selection.",
+		Description: "A legacy setting would install or remove content outside the protected Mods or Modpacks workflow.",
+		Status:      http.StatusForbidden,
+	},
+	{
 		ID:          "server.generic.415",
 		English:     "The request type is not supported.",
 		Description: "Generic sentence shown before the detail text for an HTTP 415 response.",

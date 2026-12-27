@@ -6,17 +6,20 @@ import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { makeBackup, makeRestore } from "@/test/factories";
+import { fixtureActions } from "@/test/serverActions";
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import { DOWNLOAD_NOTE_MS } from "@/components/backups/DownloadStartedNote";
 import { BackupsTab } from "./Backups";
 
 function renderTab(permissions: string[], props: { cluster?: string; ns?: string } = {}): ReturnType<typeof baseRenderWithQuery> {
+  const namespace = props.ns ?? "gameplane-games";
+  const cluster = props.cluster ?? "local";
   const ui: ReactElement = (
     <ResourceTargetProvider
-      target={{ cluster: props.cluster ?? "local", name: "alpha", namespace: props.ns }}
-      access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions }}
+      target={{ cluster, name: "alpha", namespace, uid:[cluster,namespace,"alpha"].join("/") }}
+      access={{ availableActions: fixtureActions(key => permissions.includes(key), false), canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions }}
     >
-      <BackupsTab name="alpha" ns={props.ns} />
+      <BackupsTab name="alpha" ns={namespace} />
     </ResourceTargetProvider>
   );
   return baseRenderWithQuery(ui);
@@ -52,7 +55,7 @@ describe("BackupsTab download action", () => {
     expect(dialog).toHaveTextContent("1.4 GB");
     expect(screen.getByRole("radio", { name: /^\.tar\.gz/ })).toBeChecked();
     await userEvent.click(within(dialog).getByRole("button", { name: /^download$/i }));
-    expect(clicked).toEqual(["/backups/alpha-2026-05-07:download?format=tar.gz&namespace=gameplane-games|true"]);
+    expect(clicked).toEqual(["/backups/alpha-2026-05-07:download?format=tar.gz&expectedUID=alpha-2026-05-07-uid&namespace=gameplane-games|true"]);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(await screen.findByText("Download started.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));
@@ -61,13 +64,13 @@ describe("BackupsTab download action", () => {
 
   it("downloads a .zip when chosen, with the cluster and namespace of the server", async () => {
     const clicked = captureDownloads();
-    server.use(http.get("/backups", () => HttpResponse.json({ items: [makeBackup({ status: { phase: "Succeeded", snapshotID: "s1" } })] })));
+    server.use(http.get("/backups", () => HttpResponse.json({ items: [makeBackup({ metadata:{name:"alpha-2026-05-07",namespace:"games"},accessTarget:{name:"alpha",uid:"east/games/alpha"}, status: { phase: "Succeeded", snapshotID: "s1" } })] })));
     renderTab(READ, { cluster: "east", ns: "games" });
     await userEvent.click(await screen.findByRole("button", { name: /^download$/i }));
     await userEvent.click(await screen.findByRole("radio", { name: /^\.zip/ }));
     expect(screen.getByRole("radio", { name: /^\.zip/ })).toBeChecked();
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^download$/i }));
-    expect(clicked).toEqual(["/backups/alpha-2026-05-07:download?format=zip&namespace=games&cluster=east|true"]);
+    expect(clicked).toEqual(["/backups/alpha-2026-05-07:download?format=zip&expectedUID=alpha-2026-05-07-uid&namespace=games&cluster=east|true"]);
   });
 
   it("shows a dash for the estimated size when the backup has none", async () => {
@@ -121,6 +124,36 @@ describe("BackupsTab download action", () => {
     expect(await screen.findByText("pending-1")).toBeInTheDocument();
     expect(screen.getByText("awaiting-1")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^download$/i })).not.toBeInTheDocument();
+  });
+
+  it("withdraws the open dialog when a same-named backup is replaced", async () => {
+    const clicked = captureDownloads();
+    let uid = "original";
+    server.use(http.get("/backups", () => HttpResponse.json({items:[makeBackup({metadata:{name:"nightly",uid}})]})));
+    const {client} = renderTab(READ);
+    await userEvent.click(await screen.findByRole("button", {name:"Download"}));
+    await screen.findByRole("dialog");
+    uid = "new";
+    await act(() => client.invalidateQueries({queryKey:["resource","local","gameplane-games","collection","backups"]}));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(clicked).toEqual([]);
+  });
+
+  it("removes row and dialog controls after an explicit denial", async () => {
+    const clicked = captureDownloads();
+    let grant = true;
+    server.use(http.post("/servers/alpha/access/preview",async ({request})=>{
+      const {requests} = await request.json() as {requests:{action:string}[]};
+      return HttpResponse.json(requests.map(r=>({status:grant && r.action==="backups.download" ? "permitted":"denied"})));
+    }));
+    const {client} = renderTab(READ);
+    await userEvent.click(await screen.findByRole("button", {name:"Download"}));
+    await screen.findByRole("dialog");
+    grant = false;
+    await act(() => client.invalidateQueries({queryKey:["resource","local","gameplane-games","alpha","local/gameplane-games/alpha","decisions"]}));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button",{name:"Download"})).toBeNull();
+    expect(clicked).toEqual([]);
   });
 
   it("lists an upload restore by its file name", async () => {

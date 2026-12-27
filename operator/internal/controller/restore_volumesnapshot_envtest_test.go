@@ -4,12 +4,15 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -180,8 +183,8 @@ func TestVolumeSnapshotRestore_FailsOnUnownedRef(t *testing.T) {
 		if r.Status.Phase != gameplanev1alpha1.RestorePhaseFailed {
 			return false, describeRestoreStatus(r)
 		}
-		if r.Status.Message == "" {
-			return false, "Failed but no message"
+		if !strings.Contains(r.Status.Message, errRefNotOwned.Error()) || !strings.Contains(r.Status.Message, foreignSecret.Name) {
+			t.Fatalf("expected a refusal for the unowned Secret, got %q", r.Status.Message)
 		}
 		return true, ""
 	})
@@ -191,8 +194,8 @@ func TestVolumeSnapshotRestore_FailsOnUnownedRef(t *testing.T) {
 	var gs gameplanev1alpha1.GameServer
 	err := k8sClient.Get(context.Background(),
 		types.NamespacedName{Namespace: ns, Name: "smp2-restored"}, &gs)
-	if err == nil {
-		t.Error("restored gameserver should not have been created when a ref is unowned")
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("expected no target server after refusing the unowned Secret, got %v", err)
 	}
 }
 
@@ -220,37 +223,46 @@ func TestVolumeSnapshotRestore_FailsAfterDeadline(t *testing.T) {
 	deleteCleanup(t, &gameplanev1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Name: "smp3-vs", Namespace: ns}})
 	markBackupSucceededVolumeSnapshot(t, ns, "smp3-vs", "snap-3", "snapcontent-smp3-vs")
 
-	if err := k8sClient.Create(context.Background(), buildRestore(ns, "rs-3", "smp3-vs", "smp3-restored")); err != nil {
+	rs := buildRestore(ns, "rs-3", "smp3-vs", "smp3-restored")
+	if err := k8sClient.Create(t.Context(), rs); err != nil {
 		t.Fatalf("create restore: %v", err)
 	}
 	deleteCleanup(t, &gameplanev1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Name: "rs-3", Namespace: ns}})
 
-	// Wait for StartTime to be recorded (it is set on the pass that creates
-	// the restored server, just before Create) — envtest runs no kubelet,
-	// so the server never reaches Running and the Restore just keeps
-	// polling from here.
+	// StartTime precedes the copy plan, finalizer and target binding. Wait
+	// for the controller to record the new server before moving the clock.
+	var target string
 	eventually(t, func() (bool, string) {
-		r := getRestore(t, ns, "rs-3")
-		return r.Status.StartTime != nil, "waiting for restore StartTime to be recorded"
+		r := getRestore(t, ns, rs.Name)
+		if r.Status.StartTime == nil || r.Annotations[restoreTargetAnnotation] == "" {
+			return false, describeRestoreStatus(r)
+		}
+		gs := getGameServer(t, ns, "smp3-restored")
+		target = restoreIdentityJSON(gs.Name, gs.UID)
+		return r.Annotations[restoreTargetAnnotation] == target, "restore did not bind the created server UID"
 	})
 
-	// Backdate StartTime past the deadline.
-	if err := retry3(func() error {
-		r := getRestore(t, ns, "rs-3")
-		past := metav1.NewTime(time.Now().Add(-(VolumeSnapshotRestoreDeadline + time.Minute)))
+	past := metav1.NewTime(time.Now().Add(-VolumeSnapshotRestoreDeadline - time.Minute).Truncate(time.Second))
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		r := getRestore(t, ns, rs.Name)
+		if r.UID != rs.UID || r.Annotations[restoreTargetAnnotation] != target {
+			t.Fatal("restore or target replaced before backdating")
+		}
 		r.Status.StartTime = &past
-		return k8sClient.Status().Update(context.Background(), r)
+		return k8sClient.Status().Update(t.Context(), r)
 	}); err != nil {
 		t.Fatalf("backdate restore start time: %v", err)
 	}
 
 	eventually(t, func() (bool, string) {
-		r := getRestore(t, ns, "rs-3")
+		r := getRestore(t, ns, rs.Name)
 		if r.Status.Phase != gameplanev1alpha1.RestorePhaseFailed {
 			return false, describeRestoreStatus(r)
 		}
-		if r.Status.Message == "" {
-			return false, "Failed but no deadline message"
+		if r.Status.StartTime == nil || !r.Status.StartTime.Time.Equal(past.Time) || r.Status.CompletionTime == nil ||
+			!strings.Contains(r.Status.Message, "restore did not complete within "+VolumeSnapshotRestoreDeadline.String()) ||
+			!strings.Contains(r.Status.Message, "smp3-restored") {
+			t.Fatalf("expected the restored server to time out, got %+v", r.Status)
 		}
 		return true, ""
 	})
@@ -260,22 +272,9 @@ func TestVolumeSnapshotRestore_FailsAfterDeadline(t *testing.T) {
 // the reconciler updates the object concurrently in these tests.
 func retryUpdateGameServer(t *testing.T, ns, name string, mutate func(*gameplanev1alpha1.GameServer)) error {
 	t.Helper()
-	return retry3(func() error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		gs := getGameServer(t, ns, name)
 		mutate(gs)
-		return k8sClient.Update(context.Background(), gs)
+		return k8sClient.Update(t.Context(), gs)
 	})
-}
-
-// retry3 retries fn up to 3 times, which is enough to ride out the
-// occasional envtest resourceVersion conflict without pulling in
-// client-go's retry package for a one-off status update in these tests.
-func retry3(fn func() error) error {
-	var err error
-	for i := 0; i < 3; i++ {
-		if err = fn(); err == nil {
-			return nil
-		}
-	}
-	return err
 }

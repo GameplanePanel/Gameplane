@@ -42,7 +42,7 @@ func newUploadSource(name string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "ModuleSource",
-		"metadata":   map[string]any{"name": name},
+		"metadata":   map[string]any{"name": name, "uid": "uid-" + name, "resourceVersion": "1"},
 		"spec":       map[string]any{"type": "upload"},
 	}}
 }
@@ -99,7 +99,7 @@ func validBundleFiles() map[string]string {
 func TestUploadBundle(t *testing.T) {
 	t.Run("tar.gz happy path writes labeled configmap", func(t *testing.T) {
 		k := fakeKubeClient(newUploadSource("uploads"))
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 
 		rr := doBytes(t, r, "POST", "/modules/sources/uploads/upload", bundleTarGz(t, validBundleFiles()))
 		if rr.Code != http.StatusCreated {
@@ -125,7 +125,7 @@ func TestUploadBundle(t *testing.T) {
 
 	t.Run("zip with flat layout", func(t *testing.T) {
 		k := fakeKubeClient(newUploadSource("uploads"))
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 		flat := map[string]string{"module.yaml": uploadModuleYAML, "template.yaml": uploadTemplateYAML}
 		rr := doBytes(t, r, "POST", "/modules/sources/uploads/upload", bundleZip(t, flat))
 		if rr.Code != http.StatusCreated {
@@ -135,7 +135,7 @@ func TestUploadBundle(t *testing.T) {
 
 	t.Run("re-upload updates the configmap", func(t *testing.T) {
 		k := fakeKubeClient(newUploadSource("uploads"))
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 		if rr := doBytes(t, r, "POST", "/modules/sources/uploads/upload", bundleTarGz(t, validBundleFiles())); rr.Code != http.StatusCreated {
 			t.Fatalf("first upload: %d", rr.Code)
 		}
@@ -152,7 +152,7 @@ func TestUploadBundle(t *testing.T) {
 
 	t.Run("dry run validates without writing", func(t *testing.T) {
 		k := fakeKubeClient(newUploadSource("uploads"))
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 		rr := doBytes(t, r, "POST", "/modules/sources/uploads/upload?dryRun=true", bundleTarGz(t, validBundleFiles()))
 		if rr.Code != http.StatusOK {
 			t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -173,7 +173,7 @@ func TestUploadBundle(t *testing.T) {
 			newUploadSource("uploads"),
 			newSource("registry", nil), // not upload-typed
 		)
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 
 		cases := []struct {
 			name string
@@ -213,7 +213,7 @@ func TestUploadBundle(t *testing.T) {
 func TestDeleteUpload(t *testing.T) {
 	seed := func(t *testing.T, k *kube.Client) {
 		t.Helper()
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 		if rr := doBytes(t, r, "POST", "/modules/sources/uploads/upload", bundleTarGz(t, validBundleFiles())); rr.Code != http.StatusCreated {
 			t.Fatalf("seed upload: %d", rr.Code)
 		}
@@ -222,7 +222,7 @@ func TestDeleteUpload(t *testing.T) {
 	t.Run("removes the configmap", func(t *testing.T) {
 		k := fakeKubeClient(newUploadSource("uploads"))
 		seed(t, k)
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 		if rr := doBytes(t, r, "DELETE", "/modules/sources/uploads/upload/factorio", nil); rr.Code != http.StatusNoContent {
 			t.Fatalf("got %d %s", rr.Code, rr.Body)
 		}
@@ -238,7 +238,7 @@ func TestDeleteUpload(t *testing.T) {
 			newModule("factorio", map[string]any{"source": map[string]any{"name": "uploads"}, "name": "factorio"}),
 		)
 		seed(t, k)
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 		if rr := doBytes(t, r, "DELETE", "/modules/sources/uploads/upload/factorio", nil); rr.Code != http.StatusConflict {
 			t.Fatalf("got %d %s", rr.Code, rr.Body)
 		}
@@ -246,7 +246,7 @@ func TestDeleteUpload(t *testing.T) {
 
 	t.Run("missing bundle is 404", func(t *testing.T) {
 		k := fakeKubeClient(newUploadSource("uploads"))
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 		if rr := doBytes(t, r, "DELETE", "/modules/sources/uploads/upload/ghost", nil); rr.Code != http.StatusNotFound {
 			t.Fatalf("got %d %s", rr.Code, rr.Body)
 		}
@@ -353,7 +353,7 @@ func TestExtractUploadArchive_SkippedTarEntriesCountTowardBudget(t *testing.T) {
 // refused with 400 and nothing is stored.
 func TestUploadBundle_RejectsArchiveOverTotalExtractedBudget(t *testing.T) {
 	k := fakeKubeClient(newUploadSource("uploads"))
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 
 	files := validBundleFiles()
 	for name, content := range overBudgetPadding("factorio/extra/") {

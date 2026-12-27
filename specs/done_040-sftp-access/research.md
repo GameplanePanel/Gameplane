@@ -30,7 +30,7 @@ Facts read from `origin/master` at `71a2db19` on 2026-11-22. Each item states wh
 
 - Spec 037 added personal MCP tokens: `api/internal/auth/mcptokens.go` (prefix `gpmcp_`, SHA-256 digest, `session_epoch`, route allow-list guard `MCPTokenGuard`), table `mcp_tokens` (`migrations/common/023_mcp_tokens.sql`).
 - Passwords are argon2id (`api/internal/auth/password.go`); login rate limiting lives in `api/internal/auth/ratelimit.go`.
-- Usernames match `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$` (`api/internal/handlers/validate.go:17`), so `+` never appears in one.
+- Local usernames match `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`. An SSO panel username can be an email containing `+` before the `@`. The [login contract](contracts/api.md#post-sftpv1login) preserves those tags and uses the last `+` after the login name for a server target (FR-005a).
 
 **Decision**: new tables `sftp_ssh_keys` and `sftp_passwords` (migration `024_sftp_credentials.sql`). SFTP passwords are argon2id hashes (they are user-held secrets typed by hand, unlike 256-bit tokens). The SFTP server authenticates itself to the API with a per-cluster **SFTP service token** (`gpsftps_…`) and calls `POST /sftp/v1/login`; the API checks the credential, rate limits, and returns a short-lived **SFTP session token** (`gpsftp_…`, 15 min, renewed while active) scoped to one user and one cluster. File operations use the normal `/servers/{name}/files/*` routes with `?cluster=<cluster>` and that bearer token; a guard like `MCPTokenGuard` allows only the file routes and the server list. Revocation, disable and password reset (`session_epoch`) invalidate session tokens at once; the SFTP server checks its sessions every 30 s through `POST /sftp/v1/sessions/check` and closes revoked ones (FR-007).
 
@@ -38,7 +38,7 @@ Facts read from `origin/master` at `71a2db19` on 2026-11-22. Each item states wh
 
 - A remote cluster runs the operator and the gateway (`docs/gateway-install.md`); the central API reaches it, never the reverse.
 
-**Decision**: the SFTP chart template renders on any install with `sftp.enabled`. On the panel's own cluster it reaches the API through the in-cluster Service and the chart generates its service token Secret. On a remote cluster, values give `sftp.apiURL`, an optional CA bundle and the name of a Secret holding a service token that an admin creates for that cluster in the central panel (`POST /clusters/{name}/sftp-token`, `cluster:manage`). The service token binds the endpoint to its cluster, so a remote endpoint cannot list another cluster's servers.
+**Decision**: The SFTP chart renders when `sftp.enabled` is true. The local daemon reaches the in-cluster API and uses the reserved `gameplane-sftp-service-token` Secret. Helm creates it by default. For a stable Secret managed outside Helm, name it in `sftp.serviceTokenSecret`, or set `sftp.useExistingLocalServiceToken=true` to supply the reserved name. Remote clusters use `sftp.apiURL`, an optional CA bundle and `sftp.serviceTokenSecret` for a token issued by the central panel (`POST /clusters/{name}/sftp-token`). The API binds each token to one registration and retains its digest after revocation. See [the enrollment and rotation procedure](../../docs/sftp.md#local-service-token).
 
 ## R6. SFTP library
 

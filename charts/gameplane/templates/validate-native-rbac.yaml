@@ -8,8 +8,13 @@
 {{- if and $rbac.remoteClusters $rbac.runtimeSecretNames -}}
 {{- fail "nativeRBAC.runtimeSecretNames only restricts credential reads when remoteClusters=false" -}}
 {{- end -}}
-{{- range $name := $rbac.runtimeSecretNames -}}
+{{- if and $rbac.gameSecretManagement $rbac.backupDestinationNames -}}
+{{- fail "nativeRBAC.backupDestinationNames only restricts destination reads when gameSecretManagement=false" -}}
+{{- end -}}
+{{- range $key := list "runtimeSecretNames" "backupDestinationNames" -}}
+{{- range $name := index $rbac $key -}}
 {{- if or (not (kindIs "string" $name)) (gt (len (toString $name)) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" (toString $name))) -}}
-{{- fail "nativeRBAC.runtimeSecretNames requires explicit Kubernetes Secret names" -}}
+{{- fail (printf "nativeRBAC.%s requires explicit Kubernetes Secret names" $key) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}

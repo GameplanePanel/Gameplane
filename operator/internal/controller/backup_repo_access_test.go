@@ -93,6 +93,24 @@ func TestAddRepoSSH(t *testing.T) {
 	}
 }
 
+func TestApplyRepoAccessRequiresLiveApproval(t *testing.T) {
+	s := pointRepository("repo", "approved")
+	s.Data["AWS_ACCESS_KEY_ID"] = []byte("fixture")
+	c := fake.NewClientBuilder().WithObjects(s).Build()
+	for _, tc := range []struct {
+		name, uid string
+		ok        bool
+	}{
+		{"repo", "approved", true}, {"repo", "other", false}, {"repo", "", false}, {"deleted", "approved", false},
+	} {
+		spec := resticTestSpec()
+		err := applyRepoAccess(t.Context(), c, "ns", tc.name, map[string]string{accessDestinationUID: tc.uid}, &spec, "agent", corev1.PullAlways)
+		if (err == nil) != tc.ok || hasEnv(&spec.Containers[0], "AWS_ACCESS_KEY_ID") != tc.ok {
+			t.Fatalf("repository %q UID %q approved=%t: %v", tc.name, tc.uid, tc.ok, err)
+		}
+	}
+}
+
 func TestApplyRepoSSH(t *testing.T) {
 	ctx := context.Background()
 	c := fake.NewClientBuilder().WithObjects(
@@ -101,23 +119,23 @@ func TestApplyRepoSSH(t *testing.T) {
 	).Build()
 
 	spec := resticTestSpec()
-	if err := applyRepoAccess(ctx, c, "games", "s3", &spec, "agent", corev1.PullAlways); err != nil {
+	if err := applyRepoAccess(ctx, c, "games", "s3", nil, &spec, "agent", corev1.PullAlways); err != nil {
 		t.Fatal(err)
 	}
 	if len(spec.Volumes) != 0 || len(spec.InitContainers) != 2 {
 		t.Fatalf("s3 repository changed the pod: %+v", spec)
 	}
-	if err := applyRepoAccess(ctx, c, "games", "nas", &spec, "agent", corev1.PullAlways); err != nil {
+	if err := applyRepoAccess(ctx, c, "games", "nas", nil, &spec, "agent", corev1.PullAlways); err != nil {
 		t.Fatal(err)
 	}
 	if spec.InitContainers[0].Name != "repo-ssh-tools" || spec.InitContainers[0].ImagePullPolicy != corev1.PullAlways {
 		t.Fatalf("sftp repository: %+v", spec.InitContainers[0])
 	}
-	if err := applyRepoAccess(ctx, c, "games", "nas", &corev1.PodSpec{}, "", ""); err == nil || !strings.Contains(err.Error(), "no agent image") {
+	if err := applyRepoAccess(ctx, c, "games", "nas", nil, &corev1.PodSpec{}, "", ""); err == nil || !strings.Contains(err.Error(), "no agent image") {
 		t.Fatalf("no agent image: %v", err)
 	}
 	missing := corev1.PodSpec{}
-	if err := applyRepoAccess(ctx, c, "games", "missing", &missing, "agent", ""); err != nil || len(missing.InitContainers) != 0 || len(missing.Volumes) != 0 {
+	if err := applyRepoAccess(ctx, c, "games", "missing", nil, &missing, "agent", ""); err != nil || len(missing.InitContainers) != 0 || len(missing.Volumes) != 0 {
 		t.Fatalf("missing Secret: err=%v, spec=%+v", err, missing)
 	}
 }
@@ -130,7 +148,7 @@ func TestAddRepoCredentials(t *testing.T) {
 	})).Build()
 	spec := resticTestSpec()
 	for range 2 { // idempotent
-		if err := applyRepoAccess(ctx, c, "games", "nas", &spec, "", ""); err != nil {
+		if err := applyRepoAccess(ctx, c, "games", "nas", nil, &spec, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

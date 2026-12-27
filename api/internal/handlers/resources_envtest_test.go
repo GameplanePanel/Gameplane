@@ -26,6 +26,7 @@ import (
 // the dynamic client path end-to-end against a real apiserver with
 // the Gameplane CRDs installed.
 func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("smp")
 
 	body := map[string]any{
@@ -38,21 +39,21 @@ func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
 	}
 
 	// CREATE.
-	resp := doJSON(t, http.MethodPost, "/servers", body)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /servers status = %d, want 201; body=%s", resp.StatusCode, readBody(t, resp))
+	resp := request(http.MethodPost, "/servers", body)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /servers status = %d, want 201; body=%s", resp.StatusCode, raw)
 	}
 
 	// GET.
-	resp = doJSON(t, http.MethodGet, "/servers/"+name, nil)
+	resp = request(http.MethodGet, "/servers/"+name, nil)
+	raw := readBody(t, resp)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /servers/%s status = %d", name, resp.StatusCode)
 	}
 	var got map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	resp.Body.Close()
 
 	if got["spec"].(map[string]any)["templateRef"].(map[string]any)["name"] != "minecraft" {
 		t.Fatalf("GET round-trip lost templateRef: %#v", got["spec"])
@@ -63,9 +64,9 @@ func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
 	// confirm the on-cluster object reflects it. Changing templateRef via
 	// PUT is covered separately by TestResources_GameServerUpdate_TemplateRefImmutable.
 	got["spec"].(map[string]any)["suspend"] = true
-	resp = doJSON(t, http.MethodPut, "/servers/"+name, got)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("PUT /servers/%s status = %d; body=%s", name, resp.StatusCode, readBody(t, resp))
+	resp = request(http.MethodPut, "/servers/"+name, got)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /servers/%s status = %d; body=%s", name, resp.StatusCode, raw)
 	}
 
 	gs := getDynamic(t, gvrServers(), scope.DefaultNamespace, name)
@@ -75,9 +76,9 @@ func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
 	}
 
 	// DELETE.
-	resp = doJSON(t, http.MethodDelete, "/servers/"+name, nil)
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE /servers/%s status = %d; body=%s", name, resp.StatusCode, readBody(t, resp))
+	resp = request(http.MethodDelete, "/servers/"+name, nil)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE /servers/%s status = %d; body=%s", name, resp.StatusCode, raw)
 	}
 
 	if _, err := kubeC.Dynamic.Resource(gvrServers()).
@@ -88,6 +89,9 @@ func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
 }
 
 func TestScheduleDeletePreconditions(t *testing.T) {
+	r, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
+	server := uniqueResourceName("scheduled-server")
+	createServerForLifecycleTest(t, server)
 	name := uniqueResourceName("scheduled")
 	path := "/schedules/" + name
 	schedule := map[string]any{
@@ -95,27 +99,27 @@ func TestScheduleDeletePreconditions(t *testing.T) {
 		"kind":       "BackupSchedule",
 		"metadata":   map[string]any{"name": name},
 		"spec": map[string]any{
-			"serverRef": map[string]any{"name": "alpha"},
+			"serverRef": map[string]any{"name": server},
 			"schedule":  "0 3 * * *",
 			"strategy":  "volume-snapshot",
 		},
 	}
 	create := func() unstructured.Unstructured {
 		t.Helper()
-		resp := doJSON(t, http.MethodPost, "/schedules", schedule)
-		defer resp.Body.Close()
+		resp := doWithUser(t, r, http.MethodPost, "/schedules", schedule, admin).Result()
+		raw := readBody(t, resp)
 		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("create schedule: %d %s", resp.StatusCode, readBody(t, resp))
+			t.Fatalf("create schedule: %d %s", resp.StatusCode, raw)
 		}
 		var obj unstructured.Unstructured
-		if err := json.NewDecoder(resp.Body).Decode(&obj); err != nil {
+		if err := json.Unmarshal([]byte(raw), &obj); err != nil {
 			t.Fatal(err)
 		}
 		return obj
 	}
 	remove := func(query string, want int) {
 		t.Helper()
-		resp := doJSON(t, http.MethodDelete, path+query, nil)
+		resp := doWithUser(t, r, http.MethodDelete, path+query, nil, admin).Result()
 		if body := readBody(t, resp); resp.StatusCode != want {
 			t.Fatalf("DELETE %s%s = %d, want %d: %s", path, query, resp.StatusCode, want, body)
 		}
@@ -131,8 +135,10 @@ func TestScheduleDeletePreconditions(t *testing.T) {
 		}
 	})
 	uid, version := string(first.GetUID()), first.GetResourceVersion()
-	first.SetLabels(map[string]string{"changed": "true"})
-	resp := doJSON(t, http.MethodPut, path, first.Object)
+	if err := unstructured.SetNestedField(first.Object, "0 4 * * *", "spec", "schedule"); err != nil {
+		t.Fatal(err)
+	}
+	resp := doWithUser(t, r, http.MethodPut, path, first.Object, admin).Result()
 	if body := readBody(t, resp); resp.StatusCode != http.StatusOK {
 		t.Fatalf("update schedule: %d %s", resp.StatusCode, body)
 	}
@@ -149,6 +155,7 @@ func TestScheduleDeletePreconditions(t *testing.T) {
 
 // Both REST write endpoints must return the CRD's field-specific error.
 func TestResources_ProbeHosts(t *testing.T) {
+	serverRoutes, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
 	for _, tc := range []struct {
 		kind, path string
 		spec       map[string]any
@@ -162,9 +169,13 @@ func TestResources_ProbeHosts(t *testing.T) {
 			tc.spec["probes"] = map[string]any{"readiness": map[string]any{"httpGet": httpGet}}
 			obj := map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": tc.kind,
 				"metadata": map[string]any{"name": name}, "spec": tc.spec}
+			write := func(method, path string, payload map[string]any) *http.Response {
+				t.Helper()
+				return doWithUser(t, serverRoutes, method, path, payload, admin).Result()
+			}
 			assertInvalid := func(method, path string, payload map[string]any, field string) {
 				t.Helper()
-				resp := doJSON(t, method, path, payload)
+				resp := write(method, path, payload)
 				defer resp.Body.Close()
 				body, err := io.ReadAll(resp.Body)
 				if err != nil || resp.StatusCode != http.StatusUnprocessableEntity || !bytes.Contains(body, []byte("spec.probes."+field)) {
@@ -173,7 +184,7 @@ func TestResources_ProbeHosts(t *testing.T) {
 			}
 			assertInvalid(http.MethodPost, tc.path, obj, "readiness.httpGet.host")
 			httpGet["host"] = ""
-			resp := doJSON(t, http.MethodPost, tc.path, obj)
+			resp := write(http.MethodPost, tc.path, obj)
 			if resp.StatusCode != http.StatusCreated {
 				t.Fatalf("creating pod-local probe: %d: %s", resp.StatusCode, readBody(t, resp))
 			}
@@ -183,7 +194,12 @@ func TestResources_ProbeHosts(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := tc.path + "/" + name
-			defer func() { doJSON(t, http.MethodDelete, path, nil).Body.Close() }()
+			defer func() {
+				cleanup := write(http.MethodDelete, path, nil)
+				if raw := readBody(t, cleanup); cleanup.StatusCode != http.StatusNoContent {
+					t.Errorf("delete probe fixture %s: %d %s", path, cleanup.StatusCode, raw)
+				}
+			}()
 			probe := map[string]any{"tcpSocket": map[string]any{"port": "health", "host": "localhost"}}
 			if err := unstructured.SetNestedMap(created.Object, probe, "spec", "probes", "startup"); err != nil {
 				t.Fatal(err)
@@ -198,6 +214,7 @@ func TestResources_ProbeHosts(t *testing.T) {
 // (409, before the request ever reaches the apiserver's CEL rule) with a
 // clear message, and the on-cluster object is left untouched (F-047).
 func TestResources_GameServerUpdate_TemplateRefImmutable(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("smp")
 
 	body := map[string]any{
@@ -208,9 +225,9 @@ func TestResources_GameServerUpdate_TemplateRefImmutable(t *testing.T) {
 			"templateRef": map[string]any{"name": "minecraft"},
 		},
 	}
-	resp := doJSON(t, http.MethodPost, "/servers", body)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /servers status = %d, want 201; body=%s", resp.StatusCode, readBody(t, resp))
+	resp := request(http.MethodPost, "/servers", body)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /servers status = %d, want 201; body=%s", resp.StatusCode, raw)
 	}
 	t.Cleanup(func() {
 		_ = kubeC.Dynamic.Resource(gvrServers()).
@@ -218,11 +235,13 @@ func TestResources_GameServerUpdate_TemplateRefImmutable(t *testing.T) {
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 
+	stored := getDynamic(t, gvrServers(), scope.DefaultNamespace, name)
+	body["metadata"].(map[string]any)["resourceVersion"] = stored.GetResourceVersion()
 	body["spec"].(map[string]any)["templateRef"] = map[string]any{"name": "valheim"}
-	resp = doJSON(t, http.MethodPut, "/servers/"+name, body)
-	if resp.StatusCode != http.StatusConflict {
+	resp = request(http.MethodPut, "/servers/"+name, body)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusConflict {
 		t.Fatalf("PUT /servers/%s (templateRef change) status = %d, want 409; body=%s",
-			name, resp.StatusCode, readBody(t, resp))
+			name, resp.StatusCode, raw)
 	}
 
 	gs := getDynamic(t, gvrServers(), scope.DefaultNamespace, name)
@@ -253,16 +272,15 @@ func TestResources_TemplateIsClusterScoped(t *testing.T) {
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 
-	resp := doJSON(t, http.MethodPost, "/templates", body)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /templates status = %d, want 201; body=%s", resp.StatusCode, readBody(t, resp))
+	resp := catalogEnvRequest(t, http.MethodPost, "/templates", body)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /templates status = %d, want 201; body=%s", resp.StatusCode, raw)
 	}
 
-	resp = doJSON(t, http.MethodGet, "/templates/"+name, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /templates/%s status = %d", name, resp.StatusCode)
+	resp = catalogEnvRequest(t, http.MethodGet, "/templates/"+name, nil)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /templates/%s status = %d: %s", name, resp.StatusCode, raw)
 	}
-	resp.Body.Close()
 
 	// Verify cluster-scoped on apiserver: list returns it without ns.
 	list, err := kubeC.Dynamic.Resource(gvrTemplates()).
@@ -286,52 +304,53 @@ func TestResources_TemplateIsClusterScoped(t *testing.T) {
 
 // TestResources_RejectsBadNamespace — a request with a namespace
 // outside scope.AllowedNamespaces is rejected (resolveNS short-circuits
-// with an error). We can't 100% predict the response code (it depends
-// on httperr.Write's mapping), but it MUST be 4xx and the resource
-// MUST NOT have been created.
+// with a forbidden response) before the resource reaches the cluster.
 func TestResources_RejectsBadNamespace(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("bad")
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
 		"metadata":   map[string]any{"name": name},
-		"spec":       map[string]any{"templateRef": map[string]any{"name": "x"}},
+		"spec":       map[string]any{"templateRef": map[string]any{"name": "minecraft"}},
 	}
-	resp := doJSON(t, http.MethodPost, "/servers?namespace=not-on-allowlist", body)
-	if resp.StatusCode < 400 || resp.StatusCode >= 500 {
-		t.Fatalf("expected 4xx, got %d; body=%s", resp.StatusCode, readBody(t, resp))
+	resp := request(http.MethodPost, "/servers?namespace=not-on-allowlist", body)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d; body=%s", resp.StatusCode, raw)
 	}
 
 	if _, err := kubeC.Dynamic.Resource(gvrServers()).
 		Namespace("not-on-allowlist").
-		Get(context.Background(), name, metav1.GetOptions{}); err == nil {
-		t.Error("forbidden request created a resource")
+		Get(t.Context(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("expected absent resource after forbidden request, got %v", err)
 	}
 }
 
 // TestResources_GetMissingResource404 — GET on a name that doesn't
-// exist returns a 4xx, not a 5xx.
+// exist returns the same 404 as a hidden resource.
 func TestResources_GetMissingResource404(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("ghost")
-	resp := doJSON(t, http.MethodGet, "/servers/"+name, nil)
-	if resp.StatusCode < 400 || resp.StatusCode >= 500 {
-		t.Fatalf("GET missing got %d, want 4xx; body=%s", resp.StatusCode, readBody(t, resp))
+	resp := request(http.MethodGet, "/servers/"+name, nil)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET missing got %d, want 404; body=%s", resp.StatusCode, raw)
 	}
 }
 
 // TestResources_ListReturnsCreated — POST creates one, then LIST
 // includes it.
 func TestResources_ListReturnsCreated(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("listed")
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
 		"metadata":   map[string]any{"name": name},
-		"spec":       map[string]any{"templateRef": map[string]any{"name": "x"}},
+		"spec":       map[string]any{"templateRef": map[string]any{"name": "minecraft"}},
 	}
-	resp := doJSON(t, http.MethodPost, "/servers", body)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST status = %d, want 201; body=%s", resp.StatusCode, readBody(t, resp))
+	resp := request(http.MethodPost, "/servers", body)
+	if raw := readBody(t, resp); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST status = %d, want 201; body=%s", resp.StatusCode, raw)
 	}
 	t.Cleanup(func() {
 		_ = kubeC.Dynamic.Resource(gvrServers()).
@@ -339,15 +358,15 @@ func TestResources_ListReturnsCreated(t *testing.T) {
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 
-	resp = doJSON(t, http.MethodGet, "/servers", nil)
+	resp = request(http.MethodGet, "/servers", nil)
+	data := readBody(t, resp)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("LIST status = %d", resp.StatusCode)
 	}
 	var raw map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	if err := json.Unmarshal([]byte(data), &raw); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	resp.Body.Close()
 	items, _ := raw["items"].([]any)
 	found := false
 	for _, it := range items {
@@ -409,6 +428,9 @@ func doJSON(t *testing.T, method, path string, body any) *http.Response {
 func readBody(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
 	return strings.TrimSpace(string(b))
 }

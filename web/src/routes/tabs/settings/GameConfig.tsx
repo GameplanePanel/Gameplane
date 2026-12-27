@@ -20,7 +20,9 @@ const INVALID_CONFIG_PREFIX = "invalid config:";
 // draft until the user types, and the PUT then keeps the stored value. An
 // optional stored password is cleared only through the explicit Remove button
 // (spec 021 OD-2); emptying a typed value still returns to "unchanged".
-export function GameConfigSection({ draft, onChange, template, moduleText, storedConfig, onValidityChange }: SectionProps) {
+export function GameConfigSection({ draft, onChange, template, moduleText, storedConfig, onValidityChange, locked, removalOnly }: SectionProps & {
+  locked?: ReadonlySet<string>; removalOnly?: ReadonlySet<string>;
+}) {
   const intl = useOptionalIntl();
   const access = useResourceAccess();
   const canWrite = access?.canWrite === true;
@@ -28,7 +30,7 @@ export function GameConfigSection({ draft, onChange, template, moduleText, store
   const values = useMemo(() => draft.spec.config ?? {}, [draft.spec.config]);
 
   const jvm = useMemo(() => jvmStartup(template, draft, intl), [template, draft, intl]);
-  const errors = useMemo(() => [...validateConfig(schema, values, intl), ...jvm.errors], [schema, values, intl, jvm]);
+  const errors = useMemo(() => [...validateConfig(schema, values, intl, storedConfig), ...jvm.errors], [schema, values, intl, storedConfig, jvm]);
   const ordinary = schema.filter((f) => !jvm.fields.includes(f));
   const edited = schema.filter((f) => values[f.name] !== storedConfig?.[f.name]);
   const relevant = edited.length ? edited : schema;
@@ -58,8 +60,8 @@ export function GameConfigSection({ draft, onChange, template, moduleText, store
     }
   }, [schema, values]);
 
-  // Stored optional passwords marked for removal: the saved server holds the
-  // marker but the draft has no key (the API deletes an optional password when
+  // Optional passwords and legacy content overrides marked for removal. A
+  // stored password holds the marker but the draft has no key (the API deletes an optional password when
   // its key is missing). Derived, so it survives switching Settings sections;
   // Discard and a successful save change the saved config or the draft.
   const removing = useMemo(
@@ -68,14 +70,13 @@ export function GameConfigSection({ draft, onChange, template, moduleText, store
         schema
           .filter(
             (f) =>
-              f.type === "password" &&
-              !f.required &&
-              storedConfig?.[f.name] === CONFIG_REDACTED_MARKER &&
+              ((f.type === "password" && !f.required && storedConfig?.[f.name] === CONFIG_REDACTED_MARKER) ||
+                (removalOnly?.has(f.name) && storedConfig?.[f.name] !== undefined)) &&
               values[f.name] === undefined,
           )
           .map((f) => f.name),
       ),
-    [schema, storedConfig, values],
+    [schema, storedConfig, values, removalOnly],
   );
 
   const known = useMemo(() => new Set(schema.map((f) => f.name)), [schema]);
@@ -110,18 +111,18 @@ export function GameConfigSection({ draft, onChange, template, moduleText, store
     commit(next);
   };
 
-  const removePassword = (name: string) => {
+  const removeOverride = (name: string) => {
     const next = { ...values };
     delete next[name];
     commit(next);
   };
 
-  const undoRemovePassword = (name: string) => {
+  const undoRemoveOverride = (name: string) => {
     // Put the key back where the saved config had it: Settings compares the
     // draft to the baseline by JSON, so key order decides "dirty".
     const next: Record<string, string> = {};
     for (const key of Object.keys(storedConfig ?? {})) {
-      if (key === name) next[key] = CONFIG_REDACTED_MARKER;
+      if (key === name) next[key] = storedConfig?.[name] ?? CONFIG_REDACTED_MARKER;
       else if (key in values) next[key] = values[key];
     }
     for (const key of Object.keys(values)) {
@@ -188,9 +189,11 @@ export function GameConfigSection({ draft, onChange, template, moduleText, store
           disabled={!canWrite}
           text={moduleText}
           errors={errorText}
+          locked={locked}
+          removalOnly={removalOnly}
           removing={removing}
-          onRemove={removePassword}
-          onUndo={undoRemovePassword}
+          onRemove={removeOverride}
+          onUndo={undoRemoveOverride}
         />
 
         {orphans.map((key) => (

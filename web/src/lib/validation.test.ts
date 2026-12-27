@@ -217,14 +217,18 @@ describe("validateConfig value checks", () => {
   });
 
   it("checks string length in bytes", () => {
-    expect(validateConfig(schema, { ...ok, MOTD: "a" })[0].text).toBe("Must be at least 2 characters.");
-    expect(validateConfig(schema, { ...ok, MOTD: "abcdef" })[0].text).toBe("Must be at most 5 characters.");
+    expect(validateConfig(schema, { ...ok, MOTD: "é" })).toEqual([]);
+    expect(validateConfig(schema, { ...ok, MOTD: "ééa" })).toEqual([]);
+    expect(validateConfig(schema, { ...ok, MOTD: "a" })[0].text).toBe("Must be at least 2 bytes in UTF-8.");
+    expect(validateConfig(schema, { ...ok, MOTD: "abcdef" })[0].text).toBe("Must be at most 5 bytes in UTF-8.");
     // two 2-byte characters + 2 ASCII = 6 bytes > 5
-    expect(validateConfig(schema, { ...ok, MOTD: "ééab" })[0].text).toBe("Must be at most 5 characters.");
+    expect(validateConfig(schema, { ...ok, MOTD: "ééab" })[0].text).toBe("Must be at most 5 bytes in UTF-8.");
   });
 
   it("checks password length but treats the redaction marker as unchanged", () => {
-    expect(validateConfig(schema, { PASS: "short" })[0].text).toBe("Must be at least 8 characters.");
+    expect(validateConfig(schema, { PASS: "é".repeat(4) })).toEqual([]);
+    expect(validateConfig(schema, { PASS: "éééa" })[0].text).toBe("Must be at least 8 bytes in UTF-8.");
+    expect(validateConfig(schema, { PASS: "short" })[0].text).toBe("Must be at least 8 bytes in UTF-8.");
     expect(validateConfig(schema, { PASS: CONFIG_REDACTED_MARKER })).toEqual([]);
   });
 

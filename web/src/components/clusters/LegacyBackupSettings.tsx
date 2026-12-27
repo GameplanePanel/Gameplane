@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Clusters } from "@/lib/endpoints";
+import { destinationPermissions, DESTINATION_NAMESPACE } from "@/lib/destinations";
+import type { User } from "@/types";
 import { useCurrentCluster } from "@/lib/cluster";
 import { useInstallation } from "@/lib/useInstallation";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -9,7 +11,7 @@ import { LoadingCard } from "@/components/ui/LoadingCard";
 import { ClusterSection } from "./ClusterSection";
 
 /** Preserve saved /admin?section=backups URLs without issuing workload requests. */
-export function LegacyBackupSettings() {
+export function LegacyBackupSettings({me}: {me: User}) {
   const intl = useOptionalIntl();
   const selected = useCurrentCluster();
   const installation = useInstallation();
@@ -22,7 +24,8 @@ export function LegacyBackupSettings() {
   const targetId = !installation.data.standalone && installation.data.localCluster
     ? "local"
     : installation.data.standalone && selected !== "local" ? selected : "";
-  const target = registry.data.items.find((cluster) => cluster.name === targetId);
+  const target = registry.data.items.find(cluster => cluster.name === targetId &&
+    destinationPermissions(me, cluster.name, DESTINATION_NAMESPACE).read);
   return <ClusterSection title={intl.formatMessage({ id: "web.cluster_configuration.backups_moved", defaultMessage: "Backup destinations moved", description: "Legacy admin backup destination deep link title" })} subtitle={intl.formatMessage({ id: "web.cluster_configuration.backups_moved_description", defaultMessage: "Backup destinations belong to each cluster. Open the cluster's Configuration tab to manage them.", description: "Legacy backup settings guidance" })}>
     {target ? <Link to="/clusters/$clusterId" params={{ clusterId: target.name }} search={{ tab: "configuration" }} className="text-sm text-primary">{intl.formatMessage({ id: "web.cluster_configuration.open_named_configuration", defaultMessage: "Open {name} configuration", description: "Legacy backup settings link to selected cluster configuration" }, { name: target.displayName || target.name })}</Link> : <Link to="/clusters" className="text-sm text-primary">{intl.formatMessage({ id: "web.cluster_configuration.choose_cluster", defaultMessage: "Choose a cluster", description: "Legacy backup settings link to cluster directory when no valid target exists" })}</Link>}
   </ClusterSection>;

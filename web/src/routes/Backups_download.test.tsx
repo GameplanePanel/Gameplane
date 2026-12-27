@@ -41,7 +41,7 @@ describe("BackupsPage download action", () => {
     expect(dialog).toHaveTextContent("restic-1 · alpha");
     await userEvent.click(within(dialog).getByRole("button", { name: /^download$/i }));
     expect(clicked).toHaveLength(1);
-    expect(clicked[0]).toContain("/backups/restic-1:download?format=tar.gz");
+    expect(clicked[0]).toContain("/backups/restic-1:download?format=tar.gz&expectedUID=restic-1-uid");
     expect(await screen.findByText("Download started.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });

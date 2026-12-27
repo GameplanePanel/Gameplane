@@ -10,8 +10,6 @@ import {
   Input,
   Label,
   ListBox,
-  ListBoxItem,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -25,6 +23,7 @@ import {
 } from "@heroui/react";
 import { Loader2 } from "lucide-react";
 import type { MessageDescriptor } from "react-intl";
+import { TextOption } from "@/components/ui/TextOption";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { ThemeSource, ThemeSourceInput, ThemeSourceType, ThemeSourceVerify } from "@/types";
 import { themeSourcesMessages as M } from "./messages";
@@ -215,10 +214,12 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
   );
 
   return (
-    <Modal isOpen onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px]">
+          <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
             <ModalHeader>
               <ModalHeading>{label(editing ? M.editTitle : M.addTitle)}</ModalHeading>
               <p className="text-xs text-muted">{label(editing ? M.editDescription : M.addDescription)}</p>
@@ -242,7 +243,7 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
                   <Select.Popover className="rounded border border-border">
                     <ListBox aria-label={label(M.fieldType)}>
                       {TYPE_OPTIONS.map((opt) => (
-                        <ListBoxItem key={opt.value} id={opt.value}>{label(opt.label)}</ListBoxItem>
+                        <TextOption key={opt.value} id={opt.value}>{label(opt.label)}</TextOption>
                       ))}
                     </ListBox>
                   </Select.Popover>
@@ -272,7 +273,7 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
                       <Select.Popover className="rounded border border-border">
                         <ListBox aria-label={label(M.fieldVerify)}>
                           {VERIFY_OPTIONS.map((opt) => (
-                            <ListBoxItem key={opt.value} id={opt.value}>{label(opt.label)}</ListBoxItem>
+                            <TextOption key={opt.value} id={opt.value}>{label(opt.label)}</TextOption>
                           ))}
                         </ListBox>
                       </Select.Popover>
@@ -313,7 +314,7 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
               {touched && !filled && <p role="alert" className="text-xs text-danger">{label(M.fieldRequired)}</p>}
               {error && <p role="alert" className="text-xs text-danger">{error}</p>}
             </ModalBody>
-            <ModalFooter className="gap-2">
+            <ModalFooter className="flex-wrap gap-2">
               <Button variant="ghost" size="sm" className="text-xs" onPress={() => onOpenChange(false)} isDisabled={busy}>{label(M.cancel)}</Button>
               <Button variant="primary" size="sm" className="text-xs" isDisabled={busy} onPress={submit}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -322,7 +323,6 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

@@ -49,6 +49,11 @@ func TestInjectModCreds_FactorioWithCredentials(t *testing.T) {
 	if u.Query().Get("version") != "1.1" {
 		t.Errorf("existing query parameter lost; version=%q", u.Query().Get("version"))
 	}
+	for _, insecure := range []string{"http://mods.factorio.com/mod", "https://user@mods.factorio.com/mod", "https://mods.factorio.com:8080/mod"} {
+		if got := injectModCreds(insecure, "factorio"); got != insecure {
+			t.Error("credentials attached to an untrusted transport")
+		}
+	}
 }
 
 // TestInjectModCreds_FactorioMissingUsername verifies that missing username
@@ -260,6 +265,7 @@ func TestModMetaProvider(t *testing.T) {
 // downloadTemp does not contain the token. This ensures credentials can
 // never be exposed in logs.
 func TestDownloadTemp_CredentialsNotLeaked(t *testing.T) {
+	allowLoopback(t)
 	// Create a server that immediately closes the connection on any request.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		// Hijack the connection to force a client-side error.
@@ -289,6 +295,8 @@ func TestDownloadTemp_CredentialsNotLeaked(t *testing.T) {
 		t.Fatalf("parse server URL: %v", err)
 	}
 	h := &handler{
+		dataRoot: tmpDir,
+		allowed:  []string{testURL.Hostname()},
 		dir:      tmpDir,
 		maxBytes: 256 << 20,
 		client:   newSafeClient([]string{testURL.Hostname()}),
@@ -298,7 +306,12 @@ func TestDownloadTemp_CredentialsNotLeaked(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, _, err = h.downloadTemp(ctx, credentialedURL)
+	root, err := h.openModsRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	_, _, err = h.downloadToTemp(ctx, root, credentialedURL)
 	if err == nil {
 		t.Fatal("expected downloadTemp to fail when server closes connection")
 	}
@@ -317,6 +330,7 @@ func TestDownloadTemp_CredentialsNotLeaked(t *testing.T) {
 // TestDownloadTemp_EmptyTokenNotLeaked verifies the symmetric case: when
 // an empty token is used in a credentialed URL, the error doesn't leak it.
 func TestDownloadTemp_EmptyTokenNotLeaked(t *testing.T) {
+	allowLoopback(t)
 	// Create a server that immediately closes the connection.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hj, ok := w.(http.Hijacker)
@@ -342,6 +356,8 @@ func TestDownloadTemp_EmptyTokenNotLeaked(t *testing.T) {
 		t.Fatalf("parse server URL: %v", err)
 	}
 	h := &handler{
+		dataRoot: tmpDir,
+		allowed:  []string{testURL.Hostname()},
 		dir:      tmpDir,
 		maxBytes: 256 << 20,
 		client:   newSafeClient([]string{testURL.Hostname()}),
@@ -350,7 +366,12 @@ func TestDownloadTemp_EmptyTokenNotLeaked(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, _, err = h.downloadTemp(ctx, credentialedURL)
+	root, err := h.openModsRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	_, _, err = h.downloadToTemp(ctx, root, credentialedURL)
 	if err == nil {
 		t.Fatal("expected downloadTemp to fail when server closes connection")
 	}

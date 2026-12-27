@@ -75,7 +75,8 @@ func TestUploadFetcher_IndexAndPull(t *testing.T) {
 }
 
 func TestUploadFetcher_StringDataAndWarnings(t *testing.T) {
-	// kubectl apply with stringData lands in .data — both shapes index.
+	// Hand-applied text files live in ConfigMap.data. The panel writes
+	// binaryData. Both encodings must produce the same content digest.
 	stringCM := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "bundle-string",
@@ -83,6 +84,16 @@ func TestUploadFetcher_StringDataAndWarnings(t *testing.T) {
 			Labels:    map[string]string{gameplanev1alpha1.LabelModuleUpload: "true"},
 		},
 		Data: validModuleFiles("valheim", "0.9.0"),
+	}
+	text := newUpload(uploadClient(stringCM), "gameplane-system", nil)
+	encoded := newUpload(uploadClient(uploadCM("bundle-binary", stringCM.Data)), "gameplane-system", nil)
+	plain, err := text.Pull(t.Context(), "valheim", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := encoded.Pull(t.Context(), "valheim", "0.9.0")
+	if err != nil || plain.Digest == "" || binary.Digest != plain.Digest {
+		t.Fatalf("different content for the same files: %s, %+v, %v", plain.Digest, binary, err)
 	}
 	broken := uploadCM("bundle-broken", map[string]string{FileMetadata: "name: broken\n"})
 	dup := uploadCM("zz-bundle-dup", validModuleFiles("valheim", "2.0.0"))

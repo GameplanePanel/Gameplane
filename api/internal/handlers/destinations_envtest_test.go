@@ -13,25 +13,26 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 func TestDestinations_CreateGetListDelete(t *testing.T) {
+	router := destinationRouterFor(t, &access.Runtime{Store: secAuditStore(t), Registry: clusterTestRegistry(kubeC)})
 	name := uniqueResourceName("dest")
 
-	resp := doJSON(t, http.MethodPost, "/backup-destinations", map[string]string{
+	resp := do(t, router, http.MethodPost, "/backup-destinations", map[string]string{
 		"name":     name,
 		"url":      "s3:s3.example.com/bucket",
 		"password": "supersecret",
 	})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST status = %d; body=%s", resp.StatusCode, readBody(t, resp))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("POST status = %d; body=%s", resp.Code, resp.Body.String())
 	}
 	var created destinationView
 	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
 		t.Fatalf("decode create: %v", err)
 	}
-	resp.Body.Close()
 	if created.Name != name || created.URL != "s3:s3.example.com/bucket" || !created.HasPassword {
 		t.Errorf("create projection wrong: %+v", created)
 	}
@@ -42,30 +43,28 @@ func TestDestinations_CreateGetListDelete(t *testing.T) {
 	})
 
 	// GET roundtrip
-	resp = doJSON(t, http.MethodGet, "/backup-destinations/"+name, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET status = %d; body=%s", resp.StatusCode, readBody(t, resp))
+	resp = do(t, router, http.MethodGet, "/backup-destinations/"+name, nil)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("GET status = %d; body=%s", resp.Code, resp.Body.String())
 	}
 	var got destinationView
 	_ = json.NewDecoder(resp.Body).Decode(&got)
-	resp.Body.Close()
 	if got.Name != name || got.URL != "s3:s3.example.com/bucket" {
 		t.Errorf("get projection wrong: %+v", got)
 	}
 
 	// LIST includes our destination
-	resp = doJSON(t, http.MethodGet, "/backup-destinations", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("LIST status = %d; body=%s", resp.StatusCode, readBody(t, resp))
+	resp = do(t, router, http.MethodGet, "/backup-destinations", nil)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("LIST status = %d; body=%s", resp.Code, resp.Body.String())
 	}
 	var listed destinationListResp
 	_ = json.NewDecoder(resp.Body).Decode(&listed)
-	resp.Body.Close()
 	found := false
 	for _, d := range listed.Items {
 		if d.Name == name {
 			found = true
-			if d.HasPassword == false {
+			if !d.HasPassword {
 				t.Errorf("listed entry %q has no password flag", name)
 			}
 		}
@@ -75,51 +74,51 @@ func TestDestinations_CreateGetListDelete(t *testing.T) {
 	}
 
 	// DELETE returns 204
-	resp = doJSON(t, http.MethodDelete, "/backup-destinations/"+name, nil)
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE status = %d; body=%s", resp.StatusCode, readBody(t, resp))
+	resp = do(t, router, http.MethodDelete, "/backup-destinations/"+name, nil)
+	if resp.Code != http.StatusNoContent {
+		t.Fatalf("DELETE status = %d; body=%s", resp.Code, resp.Body.String())
 	}
 
 	// Subsequent GET is 404
-	resp = doJSON(t, http.MethodGet, "/backup-destinations/"+name, nil)
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("post-delete GET status = %d, want 404; body=%s", resp.StatusCode, readBody(t, resp))
+	resp = do(t, router, http.MethodGet, "/backup-destinations/"+name, nil)
+	if resp.Code != http.StatusNotFound {
+		t.Errorf("post-delete GET status = %d, want 404; body=%s", resp.Code, resp.Body.String())
 	}
 }
 
 // Plain GET on /backup-destinations must NOT return the password value
 // in any field of the projection.
 func TestDestinations_PasswordIsRedacted(t *testing.T) {
+	router := destinationRouterFor(t, &access.Runtime{Store: secAuditStore(t), Registry: clusterTestRegistry(kubeC)})
 	name := uniqueResourceName("redact")
 	const pw = "the-password-must-not-leak"
 
-	resp := doJSON(t, http.MethodPost, "/backup-destinations", map[string]string{
+	resp := do(t, router, http.MethodPost, "/backup-destinations", map[string]string{
 		"name":     name,
 		"url":      "s3:repo.example.com/x",
 		"password": pw,
 	})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST status = %d; body=%s", resp.StatusCode, readBody(t, resp))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("POST status = %d; body=%s", resp.Code, resp.Body.String())
 	}
 	t.Cleanup(func() {
 		_ = kubeC.Typed.CoreV1().Secrets(scope.DefaultNamespace).
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
-	resp.Body.Close()
 
 	for _, path := range []string{"/backup-destinations", "/backup-destinations/" + name} {
-		r := doJSON(t, http.MethodGet, path, nil)
-		body := readBody(t, r)
+		r := do(t, router, http.MethodGet, path, nil)
+		body := r.Body.String()
 		if strings.Contains(body, pw) {
 			t.Errorf("response body for %s leaks password: %s", path, body)
 		}
-		_ = r.Body.Close()
 	}
 }
 
 // A non-Gameplane Secret (no destinationLabel) is invisible to /backup-destinations.
 // This protects against the route accidentally exposing arbitrary cluster secrets.
 func TestDestinations_HidesUnlabeledSecrets(t *testing.T) {
+	router := destinationRouterFor(t, &access.Runtime{Store: secAuditStore(t), Registry: clusterTestRegistry(kubeC)})
 	name := uniqueResourceName("foreign")
 	_, err := kubeC.Typed.CoreV1().Secrets(scope.DefaultNamespace).Create(
 		context.Background(),
@@ -138,26 +137,23 @@ func TestDestinations_HidesUnlabeledSecrets(t *testing.T) {
 	})
 
 	// LIST must not include the foreign secret.
-	resp := doJSON(t, http.MethodGet, "/backup-destinations", nil)
-	body := readBody(t, resp)
+	resp := do(t, router, http.MethodGet, "/backup-destinations", nil)
+	body := resp.Body.String()
 	if strings.Contains(body, name) {
 		t.Errorf("list exposed unlabeled secret %q: %s", name, body)
 	}
-	_ = resp.Body.Close()
 
 	// GET must return 404 even though the Secret exists.
-	resp = doJSON(t, http.MethodGet, "/backup-destinations/"+name, nil)
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("GET unlabeled = %d, want 404", resp.StatusCode)
+	resp = do(t, router, http.MethodGet, "/backup-destinations/"+name, nil)
+	if resp.Code != http.StatusNotFound {
+		t.Errorf("GET unlabeled = %d, want 404", resp.Code)
 	}
-	resp.Body.Close()
 
 	// DELETE must also refuse to nuke the foreign secret.
-	resp = doJSON(t, http.MethodDelete, "/backup-destinations/"+name, nil)
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("DELETE unlabeled = %d, want 404", resp.StatusCode)
+	resp = do(t, router, http.MethodDelete, "/backup-destinations/"+name, nil)
+	if resp.Code != http.StatusNotFound {
+		t.Errorf("DELETE unlabeled = %d, want 404", resp.Code)
 	}
-	resp.Body.Close()
 	if _, err := kubeC.Typed.CoreV1().Secrets(scope.DefaultNamespace).
 		Get(context.Background(), name, metav1.GetOptions{}); apierrors.IsNotFound(err) {
 		t.Errorf("foreign secret was deleted via /backup-destinations DELETE")
@@ -167,18 +163,18 @@ func TestDestinations_HidesUnlabeledSecrets(t *testing.T) {
 // Repeating a POST for an existing destination updates the password
 // in-place rather than failing with AlreadyExists.
 func TestDestinations_RecreateIsRotation(t *testing.T) {
+	router := destinationRouterFor(t, &access.Runtime{Store: secAuditStore(t), Registry: clusterTestRegistry(kubeC)})
 	name := uniqueResourceName("rotate")
 
 	for i, pw := range []string{"first-password", "second-password"} {
-		resp := doJSON(t, http.MethodPost, "/backup-destinations", map[string]string{
+		resp := do(t, router, http.MethodPost, "/backup-destinations", map[string]string{
 			"name":     name,
 			"url":      "s3:s3.example.com/rot",
 			"password": pw,
 		})
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("POST iteration %d status = %d; body=%s", i, resp.StatusCode, readBody(t, resp))
+		if resp.Code != http.StatusOK {
+			t.Fatalf("POST iteration %d status = %d; body=%s", i, resp.Code, resp.Body.String())
 		}
-		resp.Body.Close()
 	}
 	t.Cleanup(func() {
 		_ = kubeC.Typed.CoreV1().Secrets(scope.DefaultNamespace).

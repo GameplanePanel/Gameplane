@@ -35,8 +35,13 @@ import (
 // MountModules wires the /modules surface onto r. namespace holds the
 // uploaded bundle and translation ConfigMaps.
 func MountModules(r chi.Router, k *kube.Client, namespace string) {
+	mountModules(r, nil, k, namespace)
+}
+
+func mountModules(r chi.Router, reg *kube.Registry, k *kube.Client, namespace string) {
 	h := modulesHandler{k: k, namespace: namespace}
 	r.Route("/modules", func(r chi.Router) {
+		r.Use(catalogAccess(reg, nil, k))
 		r.Get("/", h.listInstalled)
 		r.Post("/", h.install)
 		r.Get("/sources", h.listSources)
@@ -68,8 +73,10 @@ type modulesHandler struct {
 // SourceRef names one ModuleSource offering a catalog entry, with its
 // type so the UI can badge where the module comes from.
 type SourceRef struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name          string   `json:"name"`
+	Type          string   `json:"type"`
+	Versions      []string `json:"versions"`
+	LatestVersion string   `json:"latestVersion,omitempty"`
 }
 
 // CatalogEntry is one row in the merged catalog response.
@@ -124,7 +131,8 @@ type catalogResponse struct {
 }
 
 type sourceListResponse struct {
-	Items []*unstructured.Unstructured `json:"items"`
+	Items             []*unstructured.Unstructured `json:"items"`
+	CanLinkCredential bool                         `json:"canLinkCredential"`
 }
 
 type installRequest struct {
@@ -145,22 +153,26 @@ type upgradeRequest struct {
 
 func (h modulesHandler) listSources(w http.ResponseWriter, req *http.Request) {
 	list, err := h.k.Dynamic.Resource(kube.GVRModuleSource).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	u := h.moduleActor(w, req, err)
+	if u == nil {
 		return
 	}
 	out := sourceListResponse{Items: make([]*unstructured.Unstructured, 0, len(list.Items))}
+	out.CanLinkCredential = isPanelSession(req.Context()) && u.IsPrimaryAdmin()
 	for i := range list.Items {
-		out.Items = append(out.Items, &list.Items[i])
+		out.Items = append(out.Items, publicModuleSource(&list.Items[i]))
 	}
 	writeJSON(w, out)
 }
 
 func (h modulesHandler) listInstalled(w http.ResponseWriter, req *http.Request) {
 	list, err := h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	u := h.moduleActor(w, req, err)
+	if u == nil {
 		return
+	}
+	for i := range list.Items {
+		list.Items[i] = *publicInstallation(req, u, &list.Items[i])
 	}
 	writeJSON(w, list)
 }
@@ -168,17 +180,16 @@ func (h modulesHandler) listInstalled(w http.ResponseWriter, req *http.Request) 
 func (h modulesHandler) getInstalled(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
 	mod, err := h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	u := h.moduleActor(w, req, err)
+	if u == nil {
 		return
 	}
-	writeJSON(w, mod)
+	writeJSON(w, publicInstallation(req, u, mod))
 }
 
 func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 	var in installRequest
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		httperr.Write(w, req, err)
+	if !decodeAccessRequest(w, req, &in) {
 		return
 	}
 	if in.Source == "" || in.Module == "" {
@@ -193,6 +204,15 @@ func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("name must be a DNS label (lowercase, digits, hyphens)"))
 		return
 	}
+	release := h.beginModuleWrite(w, req)
+	if release == nil {
+		return
+	}
+	defer release()
+	sourceUID, ok := h.installationSource(w, req, in.Source, in.Module, in.Version)
+	if !ok {
+		return
+	}
 
 	desired := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
@@ -204,94 +224,46 @@ func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 			"version": in.Version,
 		},
 	}}
-	created, err := h.k.Dynamic.Resource(kube.GVRModule).Create(req.Context(), desired, metav1.CreateOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
+	if sourceUID != "" {
+		desired.SetAnnotations(map[string]string{"gameplane.local/approved-source-uid": sourceUID})
 	}
-	writeJSONCreated(w, created)
+	created, err := h.k.Dynamic.Resource(kube.GVRModule).Create(req.Context(), desired, metav1.CreateOptions{})
+	if u := h.moduleActor(w, req, err); u != nil {
+		writeJSONCreated(w, publicInstallation(req, u, created))
+	}
 }
 
 func (h modulesHandler) upgrade(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
 	var in upgradeRequest
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		httperr.Write(w, req, err)
+	if !decodeAccessRequest(w, req, &in) {
 		return
 	}
-	patch := map[string]any{"spec": map[string]any{"version": in.Version}}
+	current, err := h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		h.moduleActor(w, req, err)
+		return
+	}
+	if !identifiedCatalogObject(current, name) {
+		http.Error(w, "module unavailable", http.StatusConflict)
+		return
+	}
+	uid, ok := h.installationSource(w, req, strAt(current, "spec", "source", "name"), strAt(current, "spec", "name"), in.Version)
+	if !ok {
+		return
+	}
+	metadata := map[string]any{"uid": current.GetUID(), "resourceVersion": current.GetResourceVersion()}
+	if uid != "" {
+		metadata["annotations"] = map[string]any{"gameplane.local/approved-source-uid": uid}
+	}
+	patch := map[string]any{"metadata": metadata, "spec": map[string]any{"version": in.Version}}
 	body, _ := json.Marshal(patch)
 	updated, err := h.k.Dynamic.Resource(kube.GVRModule).Patch(
 		req.Context(), name, types.MergePatchType, body, metav1.PatchOptions{},
 	)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
+	if u := h.moduleActor(w, req, err); u != nil {
+		writeJSON(w, publicInstallation(req, u, updated))
 	}
-	writeJSON(w, updated)
-}
-
-func (h modulesHandler) uninstall(w http.ResponseWriter, req *http.Request) {
-	name := chi.URLParam(req, "name")
-	// Surface the in-use blocker (set by the operator's finalizer) as a
-	// 409 so the UI can render a useful error. Otherwise the Delete call
-	// would succeed (DeletionTimestamp set) and the user would never be
-	// told the resource is stuck on a finalizer.
-	if blocker, err := h.uninstallBlocker(req, name); err == nil && blocker != "" {
-		httperr.WriteCode(w, req, http.StatusConflict, errors.New(blocker))
-		return
-	}
-	if err := h.k.Dynamic.Resource(kube.GVRModule).Delete(req.Context(), name, metav1.DeleteOptions{}); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// uninstallBlocker returns a non-empty string when the Module is still
-// blocking its template's removal — typically a GameServer references
-// the GameTemplate. The operator surfaces this on Module.status.lastError
-// + Conditions[type=Ready].
-func (h modulesHandler) uninstallBlocker(req *http.Request, name string) (string, error) {
-	mod, err := h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		return "", err
-	}
-	// We only refuse early when the Module has already been observed to
-	// be in-use AND a delete is being initiated; checking Phase=Failed
-	// reason=InUse would be authoritative once a delete is in flight,
-	// but pre-delete we use Status.AppliedTemplate + GameServer scan.
-	tmpl, _, _ := unstructured.NestedString(mod.Object, "status", "appliedTemplate")
-	if tmpl == "" {
-		tmpl = name
-	}
-	servers, err := h.k.Dynamic.Resource(kube.GVRs["servers"]).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		return "", err
-	}
-	var users []string
-	for i := range servers.Items {
-		ref, _, _ := unstructured.NestedString(servers.Items[i].Object, "spec", "templateRef", "name")
-		if ref == tmpl {
-			ns := servers.Items[i].GetNamespace()
-			users = append(users, ns+"/"+servers.Items[i].GetName())
-		}
-	}
-	if len(users) == 0 {
-		return "", nil
-	}
-	return "GameTemplate \"" + tmpl + "\" is still in use by: " + joinNames(users), nil
-}
-
-func joinNames(in []string) string {
-	out := ""
-	for i, s := range in {
-		if i > 0 {
-			out += ", "
-		}
-		out += s
-	}
-	return out
 }
 
 // readyConditionReason returns the machine-readable reason of the Module's
@@ -314,38 +286,30 @@ func readyConditionReason(obj map[string]any) string {
 	return ""
 }
 
-//   - every Module CR (installed state)
-//
-// into a single per-name aggregate.
+// catalog merges available packages by name. Only callers with installation
+// read access receive the cluster's installed versions and status.
 func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 	sources, err := h.k.Dynamic.Resource(kube.GVRModuleSource).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	u := h.moduleActor(w, req, err)
+	if u == nil {
 		return
 	}
-	mods, err := h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
+	mods := &unstructured.UnstructuredList{}
+	if canReadInstallations(req, u) {
+		mods, err = h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
+		if u = h.moduleActor(w, req, err); u == nil {
+			return
+		}
+		if !canReadInstallations(req, u) {
+			mods = &unstructured.UnstructuredList{}
+		}
 	}
 
 	merged := map[string]*CatalogEntry{}
 	for i := range sources.Items {
 		src := &sources.Items[i]
-		srcType, _, _ := unstructured.NestedString(src.Object, "spec", "type")
-		if srcType == "" {
-			srcType = "oci"
-		}
-		entries, _, _ := unstructured.NestedSlice(src.Object, "status", "modules")
-		for _, raw := range entries {
-			m, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
+		for _, m := range sourcePackages(src) {
 			name, _ := m["name"].(string)
-			if name == "" {
-				continue
-			}
 			e, ok := merged[name]
 			if !ok {
 				e = &CatalogEntry{Name: name}
@@ -365,16 +329,12 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 			if ic, _ := m["icon"].(string); ic != "" && e.Icon == "" {
 				e.Icon = ic
 			}
-			e.Sources = appendUniqueSource(e.Sources, SourceRef{Name: src.GetName(), Type: srcType})
-			vers, _, _ := unstructured.NestedStringSlice(m, "versions")
-			e.Versions = mergeVersions(e.Versions, vers)
-			if lv, _ := m["latestVersion"].(string); lv != "" {
-				if e.LatestVersion == "" || semverDescending(lv, e.LatestVersion) {
-					e.LatestVersion = lv
-					if d, _ := m["digest"].(string); d != "" {
-						e.Digest = d
-					}
-				}
+			offering := moduleOffering(src, m)
+			e.Sources = appendUniqueSource(e.Sources, offering)
+			e.Versions = mergeVersions(e.Versions, offering.Versions)
+			if lv := offering.LatestVersion; lv != "" && (e.LatestVersion == "" || semverDescending(lv, e.LatestVersion)) {
+				e.LatestVersion = lv
+				e.Digest, _ = m["digest"].(string)
 			}
 		}
 	}
@@ -385,7 +345,6 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 		srcName, _, _ := unstructured.NestedString(mod.Object, "spec", "source", "name")
 		appliedVersion, _, _ := unstructured.NestedString(mod.Object, "status", "appliedVersion")
 		phase, _, _ := unstructured.NestedString(mod.Object, "status", "phase")
-		lastError, _, _ := unstructured.NestedString(mod.Object, "status", "lastError")
 		appliedDigest, _, _ := unstructured.NestedString(mod.Object, "status", "appliedDigest")
 		verifiedDigest, _, _ := unstructured.NestedString(mod.Object, "status", "verifiedDigest")
 		verifyPolicy, _, _ := unstructured.NestedString(mod.Object, "status", "verifyPolicy")
@@ -410,7 +369,8 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 		e.InstalledFrom = srcName
 		e.ModuleName = mod.GetName()
 		e.Phase = phase
-		e.LastError = lastError
+		// Free-text errors can contain upstream URLs or server names.
+		// The machine-readable reason is safe to return across scopes.
 		e.AppliedDigest = appliedDigest
 		e.VerifiedDigest = verifiedDigest
 		e.VerifyPolicy = verifyPolicy
@@ -451,7 +411,9 @@ func mergeVersions(a, b []string) []string {
 		seen[v] = struct{}{}
 	}
 	for _, v := range b {
-		seen[v] = struct{}{}
+		if v != "" {
+			seen[v] = struct{}{}
+		}
 	}
 	out := make([]string, 0, len(seen))
 	for v := range seen {

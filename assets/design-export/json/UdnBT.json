@@ -481,7 +481,7 @@
                               "height": 17,
                               "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                               "layoutAlignSelf": "STRETCH",
-                              "text": "At least one identity provider must stay enabled — the last enabled provider can't be turned off.",
+                              "text": "Keep one provider enabled. For a new issuer or client, choose a new name. Verify sign-in before removing the old provider.",
                               "font": ["Geist", 400, 12],
                               "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
                               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
@@ -1924,7 +1924,7 @@
                                           "height": 16,
                                           "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                                           "layoutAlignSelf": "STRETCH",
-                                          "text": "Used when no rule matches. Users whose role was set by hand are always let in.",
+                                          "text": "Used when no rule matches. An active account with a manually assigned role keeps that role.",
                                           "font": ["Geist", 400, 12],
                                           "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                                         }
@@ -2017,6 +2017,19 @@
                           "layoutAlignSelf": "STRETCH",
                           "children": [
                             {
+                              "name": "Role verification failed",
+                              "type": "TEXT",
+                              "x": 20,
+                              "y": 16,
+                              "width": 684,
+                              "height": 20,
+                              "fills": [{"type": "SOLID", "color": "#F7B750"}],
+                              "layoutGrow": 1,
+                              "text": "Unable to verify the selected roles. Refresh and review the rules.",
+                              "font": ["Geist", 400, 14],
+                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "warning/soft-foreground"}
+                            },
+                            {
                               "id": "1:11411",
                               "name": "Btn Save Changes",
                               "type": "INSTANCE",
@@ -2024,6 +2037,7 @@
                               "y": 8,
                               "width": 124,
                               "height": 36,
+                              "opacity": 0.5,
                               "component": "Gameplane/Button/Default",
                               "componentId": "1:306",
                               "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
@@ -3748,7 +3762,7 @@
                                       "height": 16,
                                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                                       "layoutAlignSelf": "STRETCH",
-                                      "text": "Used when no rule matches. Users whose role was set by hand are always let in.",
+                                      "text": "Used when no rule matches. An active account with a manually assigned role keeps that role.",
                                       "font": ["Geist", 400, 12],
                                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                                     }
@@ -3798,6 +3812,7 @@
                               "y": 8,
                               "width": 114,
                               "height": 32,
+                              "opacity": 0.5,
                               "component": "Gameplane/Button/Outline",
                               "componentId": "1:770",
                               "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],

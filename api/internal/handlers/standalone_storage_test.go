@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -21,7 +20,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 const standaloneTestNamespace = "gameplane-system"
@@ -57,9 +55,9 @@ func standaloneHandlerStore(t *testing.T) (*db.Store, *kube.Client, *kube.Regist
 	return store, home, reg, keyPath
 }
 
-func standaloneClustersRouter(home *kube.Client, reg *kube.Registry) http.Handler {
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
+func standaloneClustersRouter(t *testing.T, store *db.Store, home *kube.Client, reg *kube.Registry) http.Handler {
+	t.Helper()
+	r := liveClusterTestRouter(t, reg, store)
 	MountClusters(r, reg, home, standaloneTestNamespace)
 	return r
 }
@@ -82,9 +80,11 @@ func assertManagementCiphertext(t *testing.T, store *db.Store, name string, sens
 
 func TestStandaloneClusterHTTPRegistrationPersistsEncryptedAndDeletesCleanly(t *testing.T) {
 	store, home, reg, keyPath := standaloneHandlerStore(t)
-	router := standaloneClustersRouter(home, reg)
+	router := standaloneClustersRouter(t, store, home, reg)
 	empty := doClusters(t, router, http.MethodGet, "/clusters/", nil)
-	if empty.Code != http.StatusOK || strings.TrimSpace(empty.Body.String()) != `{"items":[]}` {
+	var collection clustersListResp
+	if empty.Code != http.StatusOK || json.Unmarshal(empty.Body.Bytes(), &collection) != nil ||
+		collection.Items == nil || len(collection.Items) != 0 || !collection.CanRegister {
 		t.Fatalf("new standalone discovery: %d %s", empty.Code, empty.Body)
 	}
 	created := doClusters(t, router, http.MethodPost, "/clusters/", clusterCreateReq{Name: "remote", DisplayName: "Remote cluster", Kubeconfig: standaloneTestKubeconfig})
@@ -105,7 +105,7 @@ func TestStandaloneClusterHTTPRegistrationPersistsEncryptedAndDeletesCleanly(t *
 	}
 	reg = kube.NewRegistry("local")
 	reg.SetManagement(home)
-	router = standaloneClustersRouter(home, reg)
+	router = standaloneClustersRouter(t, store, home, reg)
 	stored, err := home.Secrets(standaloneTestNamespace).Get(t.Context(), clusterKubeconfigSecretName("remote"), metav1.GetOptions{})
 	if err != nil || string(stored.Data["kubeconfig"]) != standaloneTestKubeconfig {
 		t.Fatalf("reopened credential: %v", err)
@@ -119,13 +119,21 @@ func TestStandaloneClusterHTTPRegistrationPersistsEncryptedAndDeletesCleanly(t *
 		t.Fatalf("list: %d %s", listed.Code, listed.Body)
 	}
 	var out clustersListResp
-	if err := json.Unmarshal(listed.Body.Bytes(), &out); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(listed.Body.Bytes()))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&out); err != nil {
 		t.Fatal(err)
 	}
 	if len(out.Items) != 1 || out.Items[0].Name != "remote" || out.Items[0].DisplayName != "Remote cluster" {
 		t.Fatalf("unexpected discovery: %+v", out.Items)
 	}
-	for _, forbidden := range []string{"secret-standalone", "kubeconfig", "remote.example.invalid", `"name":"local"`} {
+	// Registration readers get presence booleans. The credential itself,
+	// the Secret reference and the remote endpoint remain private.
+	if p := out.Items[0].Credentials; p == nil || !p.Kubeconfig || p.Gateway {
+		t.Fatalf("unexpected credential presence: %+v", p)
+	}
+	for _, forbidden := range []string{"secret-standalone", clusterKubeconfigSecretName("remote"), "remote.example.invalid",
+		base64.StdEncoding.EncodeToString([]byte(standaloneTestKubeconfig)), `"name":"local"`} {
 		if strings.Contains(listed.Body.String(), forbidden) {
 			t.Fatalf("discovery leaked %q", forbidden)
 		}
@@ -148,8 +156,8 @@ func TestStandaloneClusterHTTPRegistrationPersistsEncryptedAndDeletesCleanly(t *
 func TestStandaloneRegistrationRejectsRemoteOnlyWorkloadPermissions(t *testing.T) {
 	for _, permission := range []string{"servers:write", "cluster:read"} {
 		t.Run(permission, func(t *testing.T) {
-			_, home, reg, _ := standaloneHandlerStore(t)
-			router := standaloneClustersRouter(home, reg)
+			store, home, reg, _ := standaloneHandlerStore(t)
+			router := standaloneClustersRouter(t, store, home, reg)
 			created := doClusters(t, router, http.MethodPost, "/clusters/", clusterCreateReq{Name: "remote", Kubeconfig: standaloneTestKubeconfig})
 			if created.Code != http.StatusCreated {
 				t.Fatalf("fixture registration: %d %s", created.Code, created.Body)
@@ -166,7 +174,11 @@ func TestStandaloneRegistrationRejectsRemoteOnlyWorkloadPermissions(t *testing.T
 				req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), user), request.method, request.path, bytes.NewBufferString(`{}`))
 				rr := httptest.NewRecorder()
 				router.ServeHTTP(rr, req)
-				if rr.Code != http.StatusForbidden {
+				want := http.StatusNotFound
+				if request.method == http.MethodPost {
+					want = http.StatusForbidden
+				}
+				if rr.Code != want {
 					t.Errorf("remote-only %s allowed %s %s: %d %s", permission, request.method, request.path, rr.Code, rr.Body)
 				}
 			}
@@ -177,51 +189,50 @@ func TestStandaloneRegistrationRejectsRemoteOnlyWorkloadPermissions(t *testing.T
 	}
 }
 
-type replaceCredentialBeforeDelete struct {
-	kube.SecretStore
-	replace func(context.Context, string) error
-}
-
-func (s *replaceCredentialBeforeDelete) Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error {
-	if err := s.replace(ctx, name); err != nil {
-		return err
-	}
-	return s.SecretStore.Delete(ctx, name, opts)
-}
-
 func TestStandaloneCredentialCleanupDoesNotDeleteConcurrentReplacement(t *testing.T) {
 	for _, feature := range []string{clusterGatewayLabel, kube.ClusterKubeconfigLabel} {
 		t.Run(feature, func(t *testing.T) {
-			_, home, _, _ := standaloneHandlerStore(t)
-			name := gatewaySecretName("remote")
-			if feature == kube.ClusterKubeconfigLabel {
-				name = clusterKubeconfigSecretName("remote")
+			store, home, reg, _ := standaloneHandlerStore(t)
+			router := standaloneClustersRouter(t, store, home, reg)
+			created := doClusters(t, router, http.MethodPost, "/clusters", clusterCreateReq{Name: "remote", Kubeconfig: standaloneTestKubeconfig})
+			if created.Code != http.StatusCreated {
+				t.Fatalf("register: %d %s", created.Code, created.Body)
 			}
-			underlying := home.Secrets(standaloneTestNamespace)
-			_, err := underlying.Create(t.Context(), &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{feature: "true", ManagedByLabel: managedByValue}}}, metav1.CreateOptions{})
+			name := clusterKubeconfigSecretName("remote")
+			if feature == clusterGatewayLabel {
+				configured := doClusters(t, router, http.MethodPut, "/clusters/remote/gateway", gatewayCertificateRequest(t))
+				if configured.Code != http.StatusNoContent {
+					t.Fatalf("configure gateway: %d %s", configured.Code, configured.Body)
+				}
+				registration, err := home.Clusters().Get(t.Context(), "remote", metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				name = gatewayCredentialName(registration)
+			}
+			probe := observeCredentialDeletion(t, home, name)
+			original, err := probe.Get(t.Context(), name, metav1.GetOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			home.SecretStore = func(string) kube.SecretStore {
-				return &replaceCredentialBeforeDelete{SecretStore: underlying, replace: func(ctx context.Context, name string) error {
-					if err := underlying.Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
-						return err
-					}
-					_, err := underlying.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name}, StringData: map[string]string{"owner": "external-replacement"}}, metav1.CreateOptions{})
+			probe.before = func(ctx context.Context) error {
+				if err := probe.SecretStore.Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
 					return err
-				}}
+				}
+				_, err := probe.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name}, StringData: map[string]string{"owner": "external-replacement"}}, metav1.CreateOptions{})
+				return err
 			}
-			if feature == kube.ClusterKubeconfigLabel {
-				err = deleteClusterKubeconfigSecret(t.Context(), home, standaloneTestNamespace, "remote", name)
-			} else {
-				err = deleteManagedSecret(t.Context(), home, standaloneTestNamespace, name, feature)
+			deleted := doClusters(t, router, http.MethodDelete, "/clusters/remote", nil)
+			if deleted.Code != http.StatusNoContent {
+				t.Fatalf("remove registration: %d %s", deleted.Code, deleted.Body)
 			}
-			if !apierrors.IsConflict(err) {
-				t.Fatalf("cleanup did not reject replaced credential: %v", err)
+			probe.assertPinned(t, original)
+			if !apierrors.IsConflict(probe.result) {
+				t.Fatalf("cleanup did not reject replaced credential: %v", probe.result)
 			}
-			replacement, err := underlying.Get(t.Context(), name, metav1.GetOptions{})
-			if err != nil || string(replacement.Data["owner"]) != "external-replacement" {
-				t.Fatalf("replacement was deleted: %v", err)
+			replacement, err := probe.Get(t.Context(), name, metav1.GetOptions{})
+			if err != nil || replacement.UID == original.UID || string(replacement.Data["owner"]) != "external-replacement" {
+				t.Fatalf("failed to preserve replacement: %v", err)
 			}
 		})
 	}

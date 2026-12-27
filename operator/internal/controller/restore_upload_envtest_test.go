@@ -11,7 +11,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -44,21 +43,11 @@ func bootstrapUploadFixtures(t *testing.T, ns string) {
 	if err := k8sClient.Create(ctx, buildGameTemplate("minecraft")); err != nil && !apierrors.IsAlreadyExists(err) {
 		t.Fatalf("create template: %v", err)
 	}
-	if err := k8sClient.Create(ctx, buildGameServer(ns, "smp", "minecraft")); err != nil {
+	gs := buildGameServer(ns, "smp", "minecraft")
+	if err := k8sClient.Create(ctx, gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: "smp-data", Namespace: ns},
-		Spec: corev1.PersistentVolumeClaimSpec{
-			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-			Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{
-				corev1.ResourceStorage: resource.MustParse("1Gi"),
-			}},
-		},
-	}
-	if err := k8sClient.Create(ctx, pvc); err != nil {
-		t.Fatalf("create data claim: %v", err)
-	}
+	seedOwnedDataClaim(t, gs)
 }
 
 // buildUploadRestore returns an upload Restore against the "smp" server.
@@ -172,6 +161,62 @@ func TestRestoreUpload_NoStagingStorageClassFailsBeforeTouchingServer(t *testing
 	if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: "rs-up-staging"}, &pvc); !apierrors.IsNotFound(err) {
 		t.Fatalf("staging claim created without a storage class: %v", err)
 	}
+}
+
+func TestRestoreUpload_ReceiverPublicationFollowsReadiness(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	const name = "rs-cold"
+	if err := k8sClient.Create(t.Context(), buildUploadRestore(ns, name, "")); err != nil {
+		t.Fatal(err)
+	}
+	waitForService := func(want string) {
+		t.Helper()
+		eventually(t, func() (bool, string) {
+			r := getRestore(t, ns, name)
+			if r.Status.Phase != gameplanev1alpha1.RestorePhaseReceiving || r.Status.Upload == nil {
+				return false, describeRestoreStatus(r)
+			}
+			up := r.Status.Upload
+			return up.StagingClaimName == name+"-staging" && up.ReceiverService == want,
+				"staging claim " + up.StagingClaimName + ", receiver " + up.ReceiverService
+		})
+		requireServerNotFenced(t, ns)
+	}
+	setReady := func(status corev1.ConditionStatus) {
+		t.Helper()
+		pod, err := getPodIfPresent(ns, name+"-receive")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pod.Status.Phase = corev1.PodRunning
+		pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: status}}
+		if err := k8sClient.Status().Update(t.Context(), pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitForService("")
+	setReady(corev1.ConditionTrue)
+	waitForService(name + "-receive")
+	setReady(corev1.ConditionFalse)
+	waitForService("")
+	// A Ready pod alone is insufficient if the Service has lost its UID selector.
+	var svc corev1.Service
+	if err := k8sClient.Get(t.Context(), types.NamespacedName{Namespace: ns, Name: name + "-receive"}, &svc); err != nil {
+		t.Fatal(err)
+	}
+	delete(svc.Spec.Selector, archiveWorkerUIDLabel)
+	if err := k8sClient.Update(t.Context(), &svc); err != nil {
+		t.Fatal(err)
+	}
+	setReady(corev1.ConditionTrue)
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, name)
+		return r.Status.Phase == gameplanev1alpha1.RestorePhaseFailed &&
+			strings.Contains(r.Status.Message, "no longer selects this upload"), describeRestoreStatus(r)
+	})
+	requireServerNotFenced(t, ns)
 }
 
 // TestRestoreUpload_WrongGameRefusedServerUntouched checks FR-013: a

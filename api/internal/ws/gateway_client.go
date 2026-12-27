@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -33,6 +34,7 @@ var errGatewayUnavailable = errors.New("agent gateway not configured")
 // only from the central API's configured credentials namespace. Files authorizes
 // the rename body (see filesRename); MaxUploadBytes caps files/stream (0 = 20 GiB).
 type AgentGatewayOptions struct {
+	ResolveContent access.ContentResolver
 	Namespace      string
 	Files          *rbac.FileChecker
 	MaxUploadBytes int64
@@ -50,6 +52,10 @@ type agentGatewayResolver struct {
 // and its credential Secret are read for every new operation: deletion or
 // rotation must never leave a cached credential/route silently usable.
 func (r *agentGatewayResolver) resolve(ctx context.Context, cluster string, target agentTarget) (*kube.Client, *gatewayAgentTransport, error) {
+	return r.resolveRegistered(ctx, cluster, target, "")
+}
+
+func (r *agentGatewayResolver) resolveRegistered(ctx context.Context, cluster string, target agentTarget, expectedRegistration string) (*kube.Client, *gatewayAgentTransport, error) {
 	k, ok := r.registry.Get(cluster)
 	if !ok || k == nil {
 		return nil, nil, scope.ErrForbiddenCluster
@@ -61,6 +67,15 @@ func (r *agentGatewayResolver) resolve(ctx context.Context, cluster string, targ
 	registration, err := home.Clusters().Get(ctx, cluster, metav1.GetOptions{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("get gateway registration: %w", err)
+	}
+	if registration.GetDeletionTimestamp() != nil || expectedRegistration != "" && expectedRegistration != string(registration.GetUID()) {
+		return nil, nil, scope.ErrForbiddenCluster
+	}
+	if b, ok := access.ServerFrom(ctx); ok {
+		t := b.Server.Target
+		if t.Cluster != cluster || t.RegistrationUID == "" || t.RegistrationUID != string(registration.GetUID()) {
+			return nil, nil, scope.ErrForbiddenCluster
+		}
 	}
 	endpoint, _, err := unstructured.NestedString(registration.Object, "spec", "agentGateway", "url")
 	if err != nil {
@@ -88,7 +103,7 @@ func (r *agentGatewayResolver) resolve(ctx context.Context, cluster string, targ
 	if err != nil {
 		return nil, nil, fmt.Errorf("read gateway credentials: %w", err)
 	}
-	if secret.Labels[gatewayCredentialsLabel] != "true" {
+	if secret.DeletionTimestamp != nil || secret.Labels[gatewayCredentialsLabel] != "true" {
 		return nil, nil, errors.New("gateway credential Secret is not labeled for gateway access")
 	}
 	cert, err := tls.X509KeyPair(secret.Data["tls.crt"], secret.Data["tls.key"])
@@ -106,8 +121,8 @@ func (r *agentGatewayResolver) resolve(ctx context.Context, cluster string, targ
 	if err := rbac.ValidateServerIdentity(ctx, cluster, target.namespace, target.name, string(server.GetUID())); err != nil {
 		return nil, nil, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), target.name)
 	}
-	if server.GetUID() == "" {
-		return nil, nil, errors.New("gateway target has no UID")
+	if server.GetUID() == "" || server.GetDeletionTimestamp() != nil || target.uid != "" && target.uid != string(server.GetUID()) {
+		return nil, nil, errors.New("gateway target has no active matching UID")
 	}
 	transport := &gatewayAgentTransport{
 		base:   base,
@@ -147,10 +162,10 @@ func (t *gatewayAgentTransport) endpoint(target agentTarget, method, path, rawQu
 	if err := target.validate(); err != nil {
 		return "", err
 	}
-	if target.name != t.target.Name || target.namespace != t.target.Namespace {
+	if target.name != t.target.Name || target.namespace != t.target.Namespace || target.uid != "" && target.uid != t.target.UID {
 		return "", errors.New("gateway target mismatch")
 	}
-	if _, ok := gatewayprotocol.Allowed(method, path); !ok {
+	if _, ok := gatewayprotocol.Allowed(method, path); !ok || gatewayprotocol.Streaming(path) != websocketRoute {
 		return "", errors.New("unsupported gateway operation")
 	}
 	gatewayPath, err := gatewayprotocol.Path(t.target, path)
@@ -172,6 +187,22 @@ func (t *gatewayAgentTransport) endpoint(target agentTarget, method, path, rawQu
 	return u.String(), nil
 }
 
+// The gateway may not send headers until a transfer finishes or a
+// WebSocket upgrade is ready. Keep the original client and ordinary
+// deadlines intact, including when these requests run concurrently.
+func (t *gatewayAgentTransport) operationClient(method, path string) *http.Client {
+	transport, ok := t.http.Transport.(*http.Transport)
+	if !ok || !gatewayprotocol.LongRunningOperation(method, path) || transport.ResponseHeaderTimeout == 0 {
+		return t.http
+	}
+	client := *t.http
+	transport = transport.Clone()
+	transport.ResponseHeaderTimeout = 0
+	transport.DisableKeepAlives = true
+	client.Transport = transport
+	return &client
+}
+
 func (t *gatewayAgentTransport) Do(ctx context.Context, operation agentRequest) (*http.Response, error) {
 	endpoint, err := t.endpoint(operation.target, operation.method, operation.path, operation.rawQuery, false)
 	if err != nil {
@@ -183,21 +214,8 @@ func (t *gatewayAgentTransport) Do(ctx context.Context, operation agentRequest) 
 	}
 	operation.applyContentLength(req)
 	copyProxyHeaders(req.Header, operation.header)
-	client := t.http
-	if gatewayprotocol.LongRunningOperation(operation.method, operation.path) {
-		if transport, ok := client.Transport.(*http.Transport); ok {
-			// A slow install may not send headers until extraction completes.
-			// Clone before changing policy so concurrent ordinary requests keep
-			// their header limit and all requests keep their TLS/redirect policy.
-			transport = transport.Clone()
-			transport.ResponseHeaderTimeout = 0
-			defer transport.CloseIdleConnections()
-			copyClient := *client
-			copyClient.Transport = transport
-			client = &copyClient
-		}
-	}
-	resp, err := client.Do(req)
+	operation.applyFilePolicy(req.Header)
+	resp, err := t.operationClient(operation.method, operation.path).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("send gateway agent request: %w", err)
 	}
@@ -205,13 +223,11 @@ func (t *gatewayAgentTransport) Do(ctx context.Context, operation agentRequest) 
 }
 
 func (t *gatewayAgentTransport) Dial(ctx context.Context, target agentTarget, path string, rawQuery string) (*websocket.Conn, *http.Response, error) {
-	// Filter query parameters: only allow "from" and "tail" keys for agent operations.
-	filteredQuery := filterAllowedQueryParams(rawQuery, []string{"from", "tail"})
-	endpoint, err := t.endpoint(target, http.MethodGet, path, filteredQuery, true)
+	endpoint, err := t.endpoint(target, http.MethodGet, path, streamQuery(path, rawQuery), true)
 	if err != nil {
 		return nil, nil, err
 	}
-	return websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: t.http})
+	return websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: t.operationClient(http.MethodGet, path)})
 }
 
 // agentRoute resolves one immutable proxy per request, keeping concurrent local
@@ -274,14 +290,29 @@ func (p *proxy) agentRoute(handler func(*proxy) http.HandlerFunc) http.HandlerFu
 	}
 }
 
-func (p *proxy) agentHTTP(path string) http.HandlerFunc {
-	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.httpProxy(path) })
+// Require the exact dispatch before resolving any upstream metadata,
+// including the client Secret of a paired cluster.
+func (p *proxy) logRoute(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		pinned := rbac.LogClient(req)
+		if pinned == nil || scope.RequestedCluster(req) == scope.DefaultCluster && pinned != p.k ||
+			p.gateway != nil && p.gateway.registry != access.RuntimeFrom(req.Context()).Registry {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		next(w, req)
+	}
 }
-func (p *proxy) agentHTTPLimit(path string, limit int64) http.HandlerFunc {
-	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.httpProxyLimit(path, limit) })
+
+func (p *proxy) agentHTTP(path string) http.HandlerFunc {
+	route := p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.httpProxy(path) })
+	if strings.HasPrefix(path, "/logs/") {
+		return p.logRoute(route)
+	}
+	return route
 }
 func (p *proxy) agentWS(path string) http.HandlerFunc {
-	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.wsProxy(path) })
+	return p.logRoute(p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.wsProxy(path) }))
 }
 func (p *proxy) agentAction() http.HandlerFunc {
 	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.runAction })

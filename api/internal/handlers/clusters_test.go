@@ -2,21 +2,21 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
-
-	"github.com/go-chi/chi/v5"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
+	ktesting "k8s.io/client-go/testing"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -24,7 +24,32 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func TestRegisteredClusterAccessScopesFollowReadDuties(t *testing.T) {
+	home := fakeKubeClientWithClusters(fixtureRegistration("east", nil, nil), fixtureRegistration("west", nil, nil))
+	reg := kube.NewRegistry("local")
+	reg.Set("local", home)
+	reg.Set("east", fakeKubeClient())
+	reg.Set("west", fakeKubeClient())
+	r := mountClustersRouter(t, home, reg)
+	u := inventoryUser("east", scope.DefaultNamespace, "bindings:read")
+	u.Perms["west"] = map[string]map[string]struct{}{"*": {"cluster:read": {}}}
+	rr := inventoryRequest(t, r, u, http.MethodGet, "/clusters/")
+	var result clustersListResp
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); rr.Code != http.StatusOK || err != nil || len(result.Items) != 2 {
+		t.Fatalf("expected both visible registrations: %d %s", rr.Code, rr.Body)
+	}
+	if scopes := result.Items[0].AccessScopes; len(scopes) != 1 || scopes[0] != scope.DefaultNamespace || len(result.Items[1].AccessScopes) != 0 {
+		t.Fatalf("unexpected scopes for exact grant: %+v", result.Items)
+	}
+	u.Perms["east"]["*"] = map[string]struct{}{"scopeRoles:read": {}}
+	rr = inventoryRequest(t, r, u, http.MethodGet, "/clusters/")
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); rr.Code != http.StatusOK || err != nil || len(result.Items) != 2 || len(result.Items[0].AccessScopes) != 1+len(scope.AllowedNamespaces) || result.Items[0].AccessScopes[0] != "*" {
+		t.Fatalf("missing whole cluster or managed namespaces: %s", rr.Body)
+	}
+}
 
 // fakeKubeClientWithClusters builds a kube.Client with custom GVR mappings
 // for both dynamic and typed surfaces, including cluster CRDs.
@@ -33,10 +58,25 @@ func fakeKubeClientWithClusters(objs ...runtime.Object) *kube.Client {
 	_ = scheme.AddToScheme(scm)
 
 	gvkr := map[schema.GroupVersionResource]string{
-		kube.GVRCluster: "ClusterList",
+		kube.GVRCluster:      "ClusterList",
+		kube.GVRs["servers"]: "GameServerList",
 	}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scm, gvkr, objs...)
-	return &kube.Client{Dynamic: dyn, Typed: kubefake.NewClientset()}
+	client := kubefake.NewClientset()
+	// The fake tracker does not generate the identity used by conditional deletes.
+	sequence := 0
+	client.PrependReactor("create", "secrets", func(action ktesting.Action) (bool, runtime.Object, error) {
+		secret := action.(ktesting.CreateAction).GetObject().(*corev1.Secret)
+		sequence++
+		if secret.UID == "" {
+			secret.UID = types.UID("secret-" + strconv.Itoa(sequence))
+		}
+		if secret.ResourceVersion == "" {
+			secret.ResourceVersion = strconv.Itoa(sequence)
+		}
+		return false, nil, nil
+	})
+	return &kube.Client{Dynamic: dyn, Typed: client}
 }
 
 func newCluster(name string, spec, status map[string]any) *unstructured.Unstructured {
@@ -56,8 +96,9 @@ func newCluster(name string, spec, status map[string]any) *unstructured.Unstruct
 	return u
 }
 
-func mountClustersRouter(k *kube.Client, reg *kube.Registry) http.Handler {
-	r := chi.NewRouter()
+func mountClustersRouter(t *testing.T, k *kube.Client, reg *kube.Registry) http.Handler {
+	t.Helper()
+	r := liveClusterTestRouter(t, reg, nil)
 	MountClusters(r, reg, k, "gameplane-system")
 	return r
 }
@@ -69,7 +110,7 @@ func doClusters(t *testing.T, h http.Handler, method, path string, body any) *ht
 		b, _ := json.Marshal(body)
 		buf = bytes.NewReader(b)
 	}
-	u := &auth.User{Perms: map[string]map[string]map[string]struct{}{"*": {"*": {"*": {}}}}}
+	u := testAdminUser()
 	req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), u), method, path, buf)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
@@ -81,7 +122,7 @@ func TestMountClusters_ListLocal(t *testing.T) {
 	k := fakeKubeClientWithClusters()
 	reg.Set("local", k)
 
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 	rr := doClusters(t, r, "GET", "/clusters/", nil)
 
 	if rr.Code != 200 {
@@ -108,7 +149,7 @@ func TestMountClusters_ListLocal(t *testing.T) {
 func TestMountClusters_ListWithRemote(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	k := fakeKubeClientWithClusters(
-		newCluster("remote1", map[string]any{
+		fixtureRegistration("remote1", map[string]any{
 			"displayName": "Remote Cluster 1",
 			"kubeconfigSecret": map[string]any{
 				"name": "cluster-remote1-kubeconfig",
@@ -123,7 +164,7 @@ func TestMountClusters_ListWithRemote(t *testing.T) {
 	reg.Set("local", k)
 	reg.Set("remote1", k) // Simulate the watcher having loaded it.
 
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 	rr := doClusters(t, r, "GET", "/clusters/", nil)
 
 	if rr.Code != 200 {
@@ -163,7 +204,7 @@ func TestMountClusters_CreateSuccess(t *testing.T) {
 	k := fakeKubeClientWithClusters()
 	reg.Set("local", k)
 
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	kubeconfig := `apiVersion: v1
 kind: Config
@@ -212,7 +253,7 @@ func TestMountClusters_CreateBadName(t *testing.T) {
 	k := fakeKubeClientWithClusters()
 	reg.Set("local", k)
 
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	t.Run("invalid dns label", func(t *testing.T) {
 		body := map[string]any{
@@ -244,7 +285,7 @@ func TestMountClusters_CreateBadKubeconfig(t *testing.T) {
 	k := fakeKubeClientWithClusters()
 	reg.Set("local", k)
 
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	body := map[string]any{
 		"name":        "bad",
@@ -263,7 +304,7 @@ func TestMountClusters_DeleteLocal(t *testing.T) {
 	k := fakeKubeClientWithClusters()
 	reg.Set("local", k)
 
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	rr := doClusters(t, r, "DELETE", "/clusters/local", nil)
 
@@ -277,7 +318,7 @@ func TestMountClusters_DeleteMissing(t *testing.T) {
 	k := fakeKubeClientWithClusters()
 	reg.Set("local", k)
 
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	rr := doClusters(t, r, "DELETE", "/clusters/missing", nil)
 
@@ -289,7 +330,7 @@ func TestMountClusters_DeleteMissing(t *testing.T) {
 func TestMountClusters_DeleteSuccess(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	k := fakeKubeClientWithClusters(
-		newCluster("remote", map[string]any{
+		fixtureRegistration("remote", map[string]any{
 			"kubeconfigSecret": map[string]any{
 				"name": "cluster-remote-kubeconfig",
 			},
@@ -309,14 +350,19 @@ func TestMountClusters_DeleteSuccess(t *testing.T) {
 			"kubeconfig": []byte("fake"),
 		},
 	}
-	_, _ = k.Typed.CoreV1().Secrets("gameplane-system").Create(context.Background(), secret, metav1.CreateOptions{})
+	if _, err := k.Typed.CoreV1().Secrets("gameplane-system").Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	rr := doClusters(t, r, "DELETE", "/clusters/remote", nil)
 
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("delete remote: expected 204, got %d %s", rr.Code, rr.Body)
+	}
+	if _, err := k.Typed.CoreV1().Secrets("gameplane-system").Get(t.Context(), secret.Name, metav1.GetOptions{}); err != nil {
+		t.Fatal("removal touched an unmarked Secret", err)
 	}
 }
 
@@ -342,7 +388,7 @@ func TestMountClusters_CreateMarksKubeconfigSecretAsAPIManaged(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	k := fakeKubeClientWithClusters()
 	reg.Set("local", k)
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	kubeconfig := `apiVersion: v1
 kind: Config
@@ -384,7 +430,7 @@ users:
 func TestMountClusters_DeleteRemovesAPIManagedKubeconfigSecret(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	k := fakeKubeClientWithClusters(
-		newCluster("remote", map[string]any{
+		fixtureRegistration("remote", map[string]any{
 			"kubeconfigSecret": map[string]any{"name": "cluster-remote-kubeconfig"},
 		}, nil),
 	)
@@ -393,7 +439,7 @@ func TestMountClusters_DeleteRemovesAPIManagedKubeconfigSecret(t *testing.T) {
 		kube.ClusterKubeconfigLabel: "true",
 		ManagedByLabel:              managedByValue,
 	})
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	rr := doClusters(t, r, "DELETE", "/clusters/remote", nil)
 	if rr.Code != http.StatusNoContent {
@@ -419,13 +465,13 @@ func TestMountClusters_DeleteKeepsSecretsNotManagedByTheAPI(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			reg := kube.NewRegistry("local")
 			k := fakeKubeClientWithClusters(
-				newCluster("remote", map[string]any{
+				fixtureRegistration("remote", map[string]any{
 					"kubeconfigSecret": map[string]any{"name": "control-plane-secret"},
 				}, nil),
 			)
 			reg.Set("local", k)
 			createClusterTestSecret(t, k, "control-plane-secret", labels)
-			r := mountClustersRouter(k, reg)
+			r := mountClustersRouter(t, k, reg)
 
 			rr := doClusters(t, r, "DELETE", "/clusters/remote", nil)
 			if rr.Code != http.StatusNoContent {
@@ -444,13 +490,13 @@ func TestMountClusters_DeleteKeepsSecretsNotManagedByTheAPI(t *testing.T) {
 func TestMountClusters_DeleteDropsClusterClientImmediately(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	k := fakeKubeClientWithClusters(
-		newCluster("remote", map[string]any{
+		fixtureRegistration("remote", map[string]any{
 			"kubeconfigSecret": map[string]any{"name": "cluster-remote-kubeconfig"},
 		}, nil),
 	)
 	reg.Set("local", k)
 	reg.Set("remote", k) // As loaded by the cluster watch.
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	rr := doClusters(t, r, "DELETE", "/clusters/remote", nil)
 	if rr.Code != http.StatusNoContent {
@@ -467,7 +513,7 @@ func TestMountClusters_DeleteDropsClusterClientImmediately(t *testing.T) {
 func TestMountClusters_DeleteRemovesKubeconfigSecretWithoutManagedByLabel(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	k := fakeKubeClientWithClusters(
-		newCluster("remote", map[string]any{
+		fixtureRegistration("remote", map[string]any{
 			"kubeconfigSecret": map[string]any{"name": "cluster-remote-kubeconfig"},
 		}, nil),
 	)
@@ -475,7 +521,7 @@ func TestMountClusters_DeleteRemovesKubeconfigSecretWithoutManagedByLabel(t *tes
 	createClusterTestSecret(t, k, "cluster-remote-kubeconfig", map[string]string{
 		kube.ClusterKubeconfigLabel: "true",
 	})
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	rr := doClusters(t, r, "DELETE", "/clusters/remote", nil)
 	if rr.Code != http.StatusNoContent {
@@ -490,7 +536,7 @@ func TestMountClusters_DeleteRemovesKubeconfigSecretWithoutManagedByLabel(t *tes
 func TestMountClusters_DeleteKeepsAnotherClustersKubeconfigSecret(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	k := fakeKubeClientWithClusters(
-		newCluster("b", map[string]any{
+		fixtureRegistration("b", map[string]any{
 			"kubeconfigSecret": map[string]any{"name": "cluster-a-kubeconfig"},
 		}, nil),
 	)
@@ -499,7 +545,7 @@ func TestMountClusters_DeleteKeepsAnotherClustersKubeconfigSecret(t *testing.T) 
 		kube.ClusterKubeconfigLabel: "true",
 		ManagedByLabel:              managedByValue,
 	})
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	rr := doClusters(t, r, "DELETE", "/clusters/b", nil)
 	if rr.Code != http.StatusNoContent {
@@ -514,7 +560,7 @@ func TestMountClusters_DeleteKeepsAnotherClustersKubeconfigSecret(t *testing.T) 
 func TestMountClusters_DeleteKeepsGeneratedNameSecretWithoutKubeconfigLabel(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	k := fakeKubeClientWithClusters(
-		newCluster("remote", map[string]any{
+		fixtureRegistration("remote", map[string]any{
 			"kubeconfigSecret": map[string]any{"name": "cluster-remote-kubeconfig"},
 		}, nil),
 	)
@@ -522,7 +568,7 @@ func TestMountClusters_DeleteKeepsGeneratedNameSecretWithoutKubeconfigLabel(t *t
 	createClusterTestSecret(t, k, "cluster-remote-kubeconfig", map[string]string{
 		ManagedByLabel: managedByValue,
 	})
-	r := mountClustersRouter(k, reg)
+	r := mountClustersRouter(t, k, reg)
 
 	rr := doClusters(t, r, "DELETE", "/clusters/remote", nil)
 	if rr.Code != http.StatusNoContent {

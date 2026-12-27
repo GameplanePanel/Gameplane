@@ -11,14 +11,15 @@ import (
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -31,16 +32,12 @@ const gameContainer = "game"
 const podLogPollInterval = time.Second
 
 // mountPodLogs streams a server's startup-through-runtime output over a
-// WebSocket via the Kubernetes pod-log API. Unlike the agent's /logs/tail
-// — which tails the configured game log file — this surfaces everything
-// the pod prints. Like PTY attach it uses the selected cluster's
+// WebSocket via the Kubernetes pod-log API. It uses the selected cluster's
 // kubeconfig, so it works even when agent mTLS isn't configured.
 //
-// from=start (the default, used while a server provisions) stitches the
-// full timeline: each init/setup container's logs in order, then the game
-// container — so the install/setup step is visible (and a setup *failure*
-// shows its output) instead of a blank panel. from=end tails only the
-// running game container's recent lines.
+// Live-only access follows new game output. With history, from=start
+// (the default) stitches the permitted startup timeline in pod order,
+// and from=end tails the running game container's recent lines.
 //
 // Each log line is delivered as a text WS frame, matching the agent
 // /logs/tail protocol so the dashboard's Logs tab renders both sources
@@ -85,6 +82,7 @@ func (h *podLogProxy) handle(w http.ResponseWriter, req *http.Request) {
 
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
+	go keepWebSocketAlive(ctx, conn, webSocketPingInterval)
 
 	// Drain the read side so a client-initiated close cancels ctx and tears
 	// the log stream(s) down promptly.
@@ -106,11 +104,15 @@ func (h *podLogProxy) handle(w http.ResponseWriter, req *http.Request) {
 	}
 	h.podUID = pod.UID
 
-	if fromEnd {
-		// Tail the running game container only — replaying setup logs makes
-		// no sense for "follow a running server".
-		tail := int64(200)
-		if serr := h.streamContainer(ctx, conn, ns, podName, gameContainer, &tail); serr != nil && ctx.Err() == nil {
+	replay := rbac.LogReplayAllowed(ctx)
+	if fromEnd || !replay {
+		// A nil TailLines reads the entire log. Live-only streams must
+		// explicitly request zero lines before following the game.
+		var tail int64
+		if replay {
+			tail = 200
+		}
+		if serr := h.streamContainer(ctx, conn, ns, podName, gameContainer, &tail, false); serr != nil && ctx.Err() == nil {
 			_ = conn.Close(websocket.StatusTryAgainLater, "pod logs unavailable")
 		}
 		return
@@ -119,7 +121,7 @@ func (h *podLogProxy) handle(w http.ResponseWriter, req *http.Request) {
 	h.streamTimeline(ctx, conn, ns, podName)
 }
 
-// streamTimeline streams every init/setup container's logs in pod order,
+// streamTimeline streams permitted init/setup containers' logs in pod order,
 // then the game container, over the one connection.
 func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, ns, podName string) {
 	pod, err := h.readPod(ctx, ns, podName)
@@ -135,8 +137,10 @@ func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, 
 		isInit bool
 	}
 	steps := make([]step, 0, len(pod.Spec.InitContainers)+1)
-	for i := range pod.Spec.InitContainers {
-		steps = append(steps, step{name: pod.Spec.InitContainers[i].Name, isInit: true})
+	if rbac.SetupLogsAllowed(ctx) {
+		for i := range pod.Spec.InitContainers {
+			steps = append(steps, step{name: pod.Spec.InitContainers[i].Name, isInit: true})
+		}
 	}
 	steps = append(steps, step{name: gameContainer})
 	// Phase markers only help when there's more than one phase to label.
@@ -146,12 +150,9 @@ func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, 
 		if !h.waitForStart(ctx, ns, podName, s.name, s.isInit) {
 			return // ctx cancelled or pod vanished
 		}
-		if multi {
-			h.writeMarker(ctx, conn, s.name)
-		}
 		// Follow to EOF: an init container's stream ends when it terminates;
 		// the game container's follows until exit or client disconnect.
-		if serr := h.streamContainer(ctx, conn, ns, podName, s.name, nil); serr != nil && ctx.Err() != nil {
+		if serr := h.streamContainer(ctx, conn, ns, podName, s.name, nil, multi); serr != nil {
 			return
 		}
 		if s.isInit && h.containerFailed(ctx, ns, podName, s.name) {
@@ -165,9 +166,15 @@ func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, 
 // streamContainer copies one container's log lines to the WebSocket. A nil
 // tail streams from the start; a non-nil tail limits to the recent lines
 // before following.
-func (h *podLogProxy) streamContainer(ctx context.Context, conn *websocket.Conn, ns, podName, container string, tail *int64) error {
+func (h *podLogProxy) streamContainer(ctx context.Context, conn *websocket.Conn, ns, podName, container string, tail *int64, marker bool) error {
 	if _, err := h.readPod(ctx, ns, podName); err != nil {
 		return err
+	}
+	// An init container may have taken minutes to start. Recheck before
+	// opening its logs and again after the Kubernetes handoff.
+	if !StreamAuthorized(ctx) {
+		_ = conn.Close(websocket.StatusPolicyViolation, "stream access changed")
+		return rbac.ErrServerIdentityChanged
 	}
 	opts := &corev1.PodLogOptions{Container: container, Follow: true, TailLines: tail}
 	stream, err := h.k.Typed.CoreV1().Pods(ns).GetLogs(podName, opts).Stream(ctx)
@@ -176,6 +183,19 @@ func (h *podLogProxy) streamContainer(ctx context.Context, conn *websocket.Conn,
 	}
 	defer func() { _ = stream.Close() }()
 
+	// Kubernetes addresses the pod log subresource by name, without UID
+	// preconditions. Verify the actual pod again after opening the stream
+	// and before publishing even the setup container's name.
+	if _, err := h.readPod(ctx, ns, podName); err != nil {
+		return err
+	}
+	if !StreamAuthorized(ctx) {
+		_ = conn.Close(websocket.StatusPolicyViolation, "stream access changed")
+		return rbac.ErrServerIdentityChanged
+	}
+	if marker {
+		h.writeMarker(ctx, conn, container)
+	}
 	sc := bufio.NewScanner(stream)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -228,14 +248,19 @@ func (h *podLogProxy) containerFailed(ctx context.Context, ns, podName, containe
 	return failed
 }
 
-// readPod stops a timeline when the pod is replaced. A reconnect verifies
-// the complete owner chain again before opening streams for the new pod.
+// readPod stops a timeline when the pod is replaced or no longer belongs
+// to the selected GameServer. Log subrequests are addressed only by name.
 func (h *podLogProxy) readPod(ctx context.Context, ns, name string) (*corev1.Pod, error) {
-	pod, err := h.k.Typed.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
+	b, bound := access.ServerFrom(ctx)
+	t := b.Server.Target
+	if !bound || t.UID == "" || t.Namespace != ns || t.Name+"-0" != name {
+		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name)
+	}
+	pod, err := h.k.ServerPod(ctx, ns, t.Name, types.UID(t.UID))
 	if err != nil {
 		return nil, err
 	}
-	if pod.UID != h.podUID {
+	if pod.UID != h.podUID || pod.DeletionTimestamp != nil {
 		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name)
 	}
 	return pod, nil

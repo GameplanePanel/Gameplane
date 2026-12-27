@@ -16,7 +16,10 @@ How it works inside is described in
    The default is 30.
 4. Choose how the server wakes (see below), then save.
 
-You need `servers:write`. Owning the server is not enough to save its settings.
+To save these settings, you need `server.view` and both
+`settings.lifecycle.view` and `settings.lifecycle.edit` for each field you
+change. Check `idle.enabled`, `idle.afterMinutes`, `idle.wakeWindows` and
+`idle.wakeOnConnect` in the access preview. Ownership alone cannot save them.
 
 The same in YAML:
 
@@ -37,12 +40,13 @@ See [server shutdown time](server-shutdown.md).
 
 | Way | How |
 | --- | --- |
-| By hand | Select **Wake** at the top of the server's page. Needs `servers:write`, or being the server's owner or a collaborator. |
+| By hand | Select **Wake** at the top of the server's page. You need `server.view` and `power.wake`. |
 | On a schedule | Add up to 8 **Wake windows**. Each is a five-field cron expression. The times are in UTC. |
 | When a player joins | Turn on **Wake on connect**. |
-| With a link | Create a share link with **Allow starting the server**. The person needs no account. See [share links](server-tasks.md#share-a-status-link). |
+| With a link | The owner can allow a visitor to wake an idle server. The owner must still have `server.view`, `power.wake` and access to read `suspend`. A manual stop prevents this wake. See [share links](server-tasks.md#share-a-status-link). |
 
-Waking takes as long as a normal start.
+A Block on a required permission prevents that action, including a wake
+through the owner's share link. Waking takes as long as a normal start.
 
 A wake window only marks when to wake. It does not keep the server awake: if
 nobody joins, the server sleeps again after the **Sleep after** time.

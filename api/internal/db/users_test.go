@@ -99,6 +99,128 @@ func TestDeleteUser_UnknownIDIsNoOp(t *testing.T) {
 	}
 }
 
+func TestDeleteUser_RemovesUserBlocksAndPreviewReceipts(t *testing.T) {
+	ctx := t.Context()
+	s := newShareLinksStore(t)
+	gone := insertTestUser(t, s, "deleted-blocked-person")
+	kept := insertTestUser(t, s, "other-blocked-person")
+	for _, row := range []struct {
+		name string
+		id   int64
+	}{{"deleted", gone}, {"kept", kept}} {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace)
+			VALUES (?, 'supplemental', ?, 'local', '*')`, row.name, row.id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+			VALUES (?,?,'local','reg','games','ns','server.view','[]')`, row.name, row.id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO workload_preview_receipts(token,actor_id,proposal,reviewed,expires_at)
+			VALUES (?,?,'{}','{}',0)`, row.name, row.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace,disposition,decided_by,decided_at,evidence)
+		VALUES ('resolved','collaborator',?,'local','games','keep-removed',?,'previous','{"serverUid":"old"}')`, gone, kept); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.BeginUserManagement(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteUserAsTx(ctx, tx, gone, kept); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM access_reset_review WHERE subject_id=? AND disposition='pending'", gone).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("deletion rollback changed review: %d %v", n, err)
+	}
+	if err := s.DeleteUser(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`SELECT COUNT(*) FROM access_reset_review WHERE subject_id=? AND disposition='pending'`,
+		"SELECT COUNT(*) FROM access_blocks WHERE subject_user=?", "SELECT COUNT(*) FROM workload_preview_receipts WHERE actor_id=?"} {
+		for _, check := range []struct {
+			id   int64
+			want int
+		}{{gone, 0}, {kept, 1}} {
+			var count int
+			if err := s.DB.QueryRowContext(ctx, query, check.id).Scan(&count); err != nil || count != check.want {
+				t.Fatalf("%s for %d returned %d, %v, want %d", query, check.id, count, err, check.want)
+			}
+		}
+	}
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE subject_id=? AND
+		((id='deleted' AND disposition='account-deleted' AND decided_by IS NULL AND decided_at<>'') OR
+		(id='resolved' AND disposition='keep-removed' AND decided_by=? AND decided_at='previous' AND evidence='{"serverUid":"old"}'))`, gone, kept).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("missing deletion closure or changed prior decision: %d %v", n, err)
+	}
+}
+
+func TestDeleteUser_RemovesReceivedAndInvalidatesIssuedMemberInvitations(t *testing.T) {
+	ctx := t.Context()
+	s := newShareLinksStore(t)
+	gone := insertTestUser(t, s, "deleted-member")
+	recipient := insertTestUser(t, s, "recipient")
+	issuer := insertTestUser(t, s, "issuer")
+	unrelated := insertTestUser(t, s, "unrelated-member")
+	renewed := insertTestUser(t, s, "renewed-account")
+
+	invitations := []struct{ recipient, issuer int64 }{
+		{recipient: gone, issuer: issuer},
+		{recipient: recipient, issuer: gone},
+		{recipient: unrelated, issuer: issuer},
+	}
+	for _, invite := range invitations {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO member_account_invitations
+			(user_id, issuer_id, registration_uid, namespace_uid, server_uid, email, session_epoch)
+			VALUES (?, ?, 'registration', 'namespace', 'server', '', 0)`, invite.recipient, invite.issuer); err != nil {
+			t.Fatalf("seed invitation: %v", err)
+		}
+	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO member_account_invitations
+		(user_id, issuer_id, registration_uid, namespace_uid, server_uid, email, session_epoch, primary_role, targets, token_issuer_id)
+		VALUES (?, ?, '', '', '', '', 0, 'viewer', '[]', ?)`, renewed, issuer, gone); err != nil {
+		t.Fatalf("seed general invitation renewed by deleted account: %v", err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE member_account_invitations
+		SET token_hash='digest-'||user_id,expires_at=4102444800,attempted_at=31,delivered=1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteUser(ctx, gone); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+
+	var affected int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
+		WHERE user_id = ? OR issuer_id = ? OR token_issuer_id = ?`, gone, gone, gone).Scan(&affected); err != nil {
+		t.Fatalf("count invitations linked to deleted user: %v", err)
+	}
+	if affected != 0 {
+		t.Errorf("invitations linked to deleted user = %d, want 0", affected)
+	}
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
+		WHERE ((user_id=? AND issuer_id IS NULL) OR (user_id=? AND issuer_id=?))
+		AND token_hash IS NULL AND expires_at=0 AND attempted_at=0 AND delivered=0 AND token_issuer_id IS NULL`,
+		recipient, renewed, issuer).Scan(&affected); err != nil || affected != 2 {
+		t.Fatalf("pending invitation records retained = %d, want 2: %v", affected, err)
+	}
+	var kept int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
+		WHERE user_id = ? AND issuer_id = ? AND token_hash IS NOT NULL AND delivered=1 AND expires_at=4102444800`, unrelated, issuer).Scan(&kept); err != nil {
+		t.Fatalf("count unrelated invitation: %v", err)
+	}
+	if kept != 1 {
+		t.Errorf("unrelated invitations = %d, want 1", kept)
+	}
+}
+
 func TestMigrate_AccountCleanupClearsRowsOfRemovedUsers(t *testing.T) {
 	s := newShareLinksStore(t)
 	ctx := context.Background()

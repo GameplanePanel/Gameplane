@@ -15,6 +15,7 @@ package scope
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -34,23 +35,66 @@ func SetControlPlaneNamespace(ns string) {
 	ControlPlaneNamespace = strings.TrimSpace(ns)
 }
 
-// AllowedNamespaces returns the list of namespaces the API will act in.
-// Computed once from env; small enough that a linear scan is fine.
-var AllowedNamespaces = func() []string {
-	extra := strings.Split(os.Getenv("GAMEPLANE_EXTRA_NAMESPACES"), ",")
+// AllowedNamespaces lists each configured namespace once, default first.
+var AllowedNamespaces = configuredNamespaces(os.Getenv("GAMEPLANE_EXTRA_NAMESPACES"))
+
+func configuredNamespaces(extra string) []string {
 	out := []string{DefaultNamespace}
-	for _, n := range extra {
+	for _, n := range strings.Split(extra, ",") {
 		n = strings.TrimSpace(n)
-		if n != "" && n != DefaultNamespace {
+		if n != "" && !contains(out, n) {
 			out = append(out, n)
 		}
 	}
 	return out
-}()
+}
 
 // ErrForbiddenNamespace is returned when the requested namespace is
 // not on the allow-list.
 var ErrForbiddenNamespace = errors.New("namespace not permitted")
+
+// ValidTargetQuery rejects ambiguous selectors before either authorization or
+// dispatch. URL.Query silently discards malformed fields, which could turn a
+// requested remote target into the default cluster or namespace.
+func ValidTargetQuery(req *http.Request) bool {
+	_, ok := targetQuery(req)
+	return ok
+}
+
+func targetQuery(req *http.Request) (url.Values, bool) {
+	if req == nil || req.URL == nil {
+		return nil, false
+	}
+	q, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil || len(q["cluster"]) > 1 || len(q["namespace"]) > 1 {
+		return nil, false
+	}
+	for key := range q {
+		if key != "cluster" && strings.EqualFold(key, "cluster") || key != "namespace" && strings.EqualFold(key, "namespace") {
+			return nil, false
+		}
+	}
+	return q, true
+}
+
+// OptionalVersion reads a single opaque selection. Only an absent header
+// means the caller did not supply a precondition. A proxy can combine
+// multiple fields into one comma-separated value, so refuse those too.
+func OptionalVersion(req *http.Request, header string) (string, bool) {
+	values := req.Header.Values(header)
+	if len(values) == 0 {
+		return "", true
+	}
+	if len(values) != 1 || values[0] == "" {
+		return "", false
+	}
+	for _, c := range values[0] {
+		if c < '!' || c > '~' || c == ',' {
+			return "", false
+		}
+	}
+	return values[0], true
+}
 
 // Resolve returns the namespace to use for this request. If the request
 // has no `namespace` query param, DefaultNamespace is used. Any provided
@@ -58,7 +102,11 @@ var ErrForbiddenNamespace = errors.New("namespace not permitted")
 // namespaces a user may act in) is enforced separately by the rbac
 // middleware via the caller's permission bindings.
 func Resolve(req *http.Request) (string, error) {
-	requested := strings.TrimSpace(req.URL.Query().Get("namespace"))
+	q, ok := targetQuery(req)
+	if !ok {
+		return "", ErrForbiddenNamespace
+	}
+	requested := strings.TrimSpace(q.Get("namespace"))
 	if requested == "" {
 		return DefaultNamespace, nil
 	}

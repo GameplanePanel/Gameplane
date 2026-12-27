@@ -90,28 +90,27 @@ func (s *SessionStore) SFTPLoginName(ctx context.Context, userID int64) (name st
 // another account holds as its panel username, chosen name or display name is refused with
 // ErrSFTPLoginNameTaken, so a login name never names two accounts.
 func (s *SessionStore) SetSFTPLoginName(ctx context.Context, userID int64, name string) error {
-	if name == "" {
-		if _, err := s.db.DB.ExecContext(ctx, `UPDATE users SET sftp_username = NULL WHERE id = ?`, userID); err != nil {
-			return fmt.Errorf("clear sftp login name: %w", err)
-		}
-		return nil
-	}
-	if !ValidSFTPLoginName(name) {
+	if name != "" && !ValidSFTPLoginName(name) {
 		return ErrSFTPLoginNameInvalid
 	}
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("set sftp login name: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	n, err := nameClaims(ctx, tx, name, userID)
-	if err != nil {
-		return err
+	if _, err := credentialEpoch(ctx, tx, userID); err != nil {
+		return fmt.Errorf("authorize sftp login name: %w", err)
 	}
-	if n > 0 {
-		return ErrSFTPLoginNameTaken
+	if name != "" {
+		n, err := nameClaims(ctx, tx, name, userID)
+		if err != nil {
+			return fmt.Errorf("check sftp login name: %w", err)
+		}
+		if n > 0 {
+			return ErrSFTPLoginNameTaken
+		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET sftp_username = ? WHERE id = ?`, name, userID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET sftp_username = NULLIF(?, '') WHERE id = ?`, name, userID); err != nil {
 		// The unique index refuses a concurrent claim of the same chosen name.
 		return fmt.Errorf("set sftp login name: %w", err)
 	}

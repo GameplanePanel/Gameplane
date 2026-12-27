@@ -10,7 +10,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -283,7 +282,7 @@ func readAppliedSecurity(ctx context.Context, reader client.Reader, gs *gameplan
 		}
 		return nil, fmt.Errorf("read statefulset for applied security: %w", err)
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return nil, nil
 	}
 	if raw := ss.Annotations[securityAppliedObservedAnnotation]; raw != "" {
@@ -359,7 +358,7 @@ func (r *GameServerReconciler) recordObservedSecurity(ctx context.Context, gs *g
 	if !setObservedSecurityAnnotation(ss, value) {
 		return nil
 	}
-	if err := r.Patch(ctx, ss, client.MergeFrom(base)); err != nil {
+	if err := r.Patch(ctx, ss, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("record observed security on statefulset: %w", err)
 	}
 	return nil
@@ -387,7 +386,7 @@ func (r *GameServerReconciler) setRestrictedSecurityRefused(
 		}
 	}
 	markFailed(gs, msg)
-	return errors.Join(readErr, r.Status().Patch(ctx, gs, client.MergeFrom(base)))
+	return errors.Join(readErr, r.Status().Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})))
 }
 
 // restoreContainerSecurityContext keeps the named container's run-as user and
@@ -568,7 +567,7 @@ func securityAppliedRecorded(ctx context.Context, reader client.Reader, gs *game
 		}
 		return false, false, fmt.Errorf("read statefulset for applied security: %w", err)
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return false, false, nil
 	}
 	recorded = ss.Annotations[securityAppliedObservedAnnotation] != "" || ss.Spec.Template.Annotations[securityAppliedAnnotation] != ""

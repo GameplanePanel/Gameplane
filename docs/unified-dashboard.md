@@ -31,11 +31,14 @@ The interface uses the existing Gameplane/HeroUI components and theme tokens.
 
 ## Data and authorization contract
 
-Authenticated fleet reads return items with explicit `{cluster, namespace, name, uid}` targets, a resource payload, applicable target-scoped action capabilities, and separate completeness information. Namespace/cluster permissions and existing owner/collaborator rules remain the authorization authority; a global union of permission names cannot authorize a row in another cluster. Backup permissions remain independent of server ownership.
+Authenticated fleet reads return items with explicit `{cluster, namespace, name, uid}` targets, a filtered resource, applicable actions and completeness information. For each target, the API checks effective views from ownership, direct membership, inherited roles and retained fleet grants, then applies Blocks and credential limits. Backup details require the backup metadata view.
 
 Collection reads use bounded concurrency, timeouts and response limits. They return explicit partial/error/truncation indicators and stable identity ordering. Unauthorized registrations must not leak through counts or error messages. An authoritative empty result, a denied scope and an unavailable scope are different states. No failed remote query falls back to local data.
 
-Filters issue a narrower backend read rather than only hiding rows from a capped combined response. Scope metadata exposes explicitly permitted scopes and scopes containing returned owned/collaborating servers, allowing stable Cluster / namespace choices without revealing unrelated registrations.
+Changing a filter sends a narrower request to the API. Cluster and namespace
+choices include authorized collections and scopes with visible results.
+A direct server grant can reveal its own placement. A hidden sibling must
+not reveal another placement through a count or an error.
 
 Authenticated fleet reads such as `GET /fleet/servers` follow the flow below. Each
 scope is read independently, so one unavailable site yields partial data rather
@@ -63,7 +66,7 @@ Existing per-target mutation and stream APIs remain in use. Every client operati
 1. The default dashboard, server list, backups and search include both permitted test clusters without changing a global selector; filters narrow their results consistently.
 2. Same names in different clusters and namespaces remain independently addressable. Direct links and fresh browser tabs ignore unrelated stored cluster selections.
 3. Row actions, files, streams and delayed follow-up mutations reach the originating target. Switching filters or opening another server cannot retarget them.
-4. Per-row actions use target-scoped capabilities. Namespace-only and owner/collaborator users see only their permitted resources; they do not gain inventory or backup permissions.
+4. Each row uses its target's effective capabilities. Direct members see the resources and controls their assignments allow. Cluster inventory, backup metadata and archive download have separate views or actions.
 5. A disconnected site or bounded-list limit produces a visible partial-data state. Aggregates remain mathematically meaningful, with unknown metrics displayed as unknown.
 6. Desktop and narrow mobile layouts retain usable filters, distinct identity labels and reachable actions without horizontal clipping.
 

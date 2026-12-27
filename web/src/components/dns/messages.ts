@@ -32,7 +32,7 @@ export const dnsCommonMessages = plain(defineMessages({
   recordPublished: { id: "web.components.dns.common.record_published", defaultMessage: "Published", description: "DNS record state badge: Gameplane wrote the record to the zone" },
   recordPresent: { id: "web.components.dns.common.record_present", defaultMessage: "Present", description: "DNS record state badge: a record Gameplane does not own already has the wanted values" },
   recordNotPublished: { id: "web.components.dns.common.record_not_published", defaultMessage: "Not published", description: "DNS record state badge: the record cannot be published" },
-  notAdmin: { id: "web.components.dns.common.not_admin", defaultMessage: "Only administrators of a cluster can manage its DNS zones.", description: "DNS zones: text shown instead of the zone list to a user who is not an administrator" },
+  notAdmin: { id: "web.components.dns.common.not_admin", defaultMessage: "Only primary panel administrators can manage DNS zones.", description: "DNS zones: text shown instead of the zone list to a user who is not an administrator" },
 }));
 
 export const zoneListMessages = plain(defineMessages({

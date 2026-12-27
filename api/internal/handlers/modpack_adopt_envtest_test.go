@@ -3,15 +3,22 @@
 package handlers
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func (e *modpackEnv) sweep(t *testing.T) {
+	t.Helper()
+	reg := kube.NewRegistry(scope.DefaultCluster)
+	reg.Set(scope.DefaultCluster, e.home)
+	RunModpackAdoptSweep(t.Context(), reg, e.files, slog.Default())
+}
 
 func legacyServer(o *unstructured.Unstructured) {
 	_ = unstructured.SetNestedSlice(o.Object, []any{
@@ -27,7 +34,7 @@ func TestModpackAdoption_SweepReadsVersionThroughAgent(t *testing.T) {
 	gs := e.server(t, "1.21.1-neoforge", legacyServer)
 	setServerStatus(t, gs.GetName(), map[string]any{"phase": "Running"})
 
-	sweepModpackAdoption(context.Background(), e.home, scope.DefaultCluster, e.files, slog.Default())
+	e.sweep(t)
 
 	got := getServerObj(t, gs.GetName())
 	spec, _, _ := unstructured.NestedMap(got.Object, "spec", "modpack")
@@ -43,7 +50,7 @@ func TestModpackAdoption_SweepReadsVersionThroughAgent(t *testing.T) {
 	}
 	// Second sweep is a no-op (not a candidate any more): resourceVersion stays.
 	rv := got.GetResourceVersion()
-	sweepModpackAdoption(context.Background(), e.home, scope.DefaultCluster, e.files, slog.Default())
+	e.sweep(t)
 	if after := getServerObj(t, gs.GetName()); after.GetResourceVersion() != rv {
 		t.Errorf("second sweep rewrote the server (%s -> %s)", rv, after.GetResourceVersion())
 	}
@@ -51,12 +58,19 @@ func TestModpackAdoption_SweepReadsVersionThroughAgent(t *testing.T) {
 
 func TestModpackAdoption_UnreadableLeavesPackUnpinned(t *testing.T) {
 	e := newModpackEnv(t, "servers:read", "servers:write")
-	// Stopped server: no pod, so the agent must not even be asked. The lazy
-	// retry on GET does the adoption.
+	// A GET must not migrate a server. The leader handles a stopped server
+	// without calling the agent.
 	gs := e.server(t, "1.21.1-neoforge", legacyServer)
 	setServerStatus(t, gs.GetName(), map[string]any{"phase": "Stopped"})
 
-	rr := modpackReq(t, e.router, http.MethodGet, "/servers/"+gs.GetName()+"/modpack", nil)
+	before := getServerObj(t, gs.GetName())
+	path := "/servers/" + gs.GetName() + "/modpack"
+	rr := modpackReq(t, e.router, http.MethodGet, path, nil)
+	if got := getServerObj(t, gs.GetName()); rr.Code != http.StatusOK || got.GetResourceVersion() != before.GetResourceVersion() {
+		t.Fatalf("GET status %d, server revision %s -> %s", rr.Code, before.GetResourceVersion(), got.GetResourceVersion())
+	}
+	e.sweep(t)
+	rr = modpackReq(t, e.router, http.MethodGet, path, nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("GET status %d: %s", rr.Code, rr.Body)
 	}
@@ -88,7 +102,7 @@ func TestModpackAdoption_BadManifestAndManagedServersAreSkipped(t *testing.T) {
 	removed := e.server(t, "1.21.1-neoforge", legacyServer)
 	setServerStatus(t, removed.GetName(), map[string]any{"phase": "Running", "modpack": map[string]any{"phase": "Applied"}})
 
-	sweepModpackAdoption(context.Background(), e.home, scope.DefaultCluster, e.files, slog.Default())
+	e.sweep(t)
 
 	if spec, _, _ := unstructured.NestedMap(getServerObj(t, bad.GetName()).Object, "spec", "modpack"); spec["project"] != "cobblemon" || spec["version"] != nil {
 		t.Errorf("unparsable manifest: spec.modpack = %v, want cobblemon without version", spec)

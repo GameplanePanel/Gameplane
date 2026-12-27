@@ -73,10 +73,7 @@ test.describe("backups page", () => {
     await dialog.getByRole("button", { name: /select a server/i }).click();
     await page.getByRole("option", { name: "alpha · local / gameplane-games", exact: true }).click();
 
-    // The button only enables once both the server (we just set) AND
-    // the backup destination (auto-set by useEffect once destinations
-    // resolve from /backup-destinations) are populated. Wait for that
-    // state rather than racing the effect.
+    // Wait for the target-specific destination and the job preview.
     const runBtn = dialog.getByRole("button", { name: /run snapshot/i });
     await expect(runBtn).toBeEnabled({ timeout: 10_000 });
 
@@ -85,6 +82,8 @@ test.describe("backups page", () => {
     );
     await runBtn.click();
     const req = await created;
+    expect(req.headers()["x-gameplane-server-uid"]).toBe("local/gameplane-games/alpha");
+    expect(req.headers()["x-gameplane-destination-uid"]).toBe("default-uid");
     const requestURL = new URL(req.url());
     expect(requestURL.searchParams.get("cluster") ?? "local").toBe("local");
     expect(requestURL.searchParams.get("namespace")).toBe("gameplane-games");

@@ -1,5 +1,18 @@
 # Install
 
+**Upgrading an existing panel to per-server access?** Follow the
+[fenced upgrade procedure](upgrades/per-server-access.md) before starting
+the new API. Back up the policy and workload metadata, enter maintenance,
+activate the reset and record the checkpoint before reopening the panel.
+
+When rendering the API offline with `helm template`, a client-side dry run
+or Argo CD, declare the database state explicitly. Use
+`--set-string api.accessResetCheckpoint=fresh` only for an empty database.
+For an activated database use the policy digest from `access-reset checkpoint`.
+During the cutover use `--set api.accessMaintenance=true` with no checkpoint.
+A live Helm install can inspect the cluster and needs no extra flag for a
+new installation.
+
 For a central dashboard/API on a host without Kubernetes, use the
 [standalone panel guide](standalone-panel.md), including Docker Compose and a
 panel-only Helm profile. The instructions below describe the default combined
@@ -147,22 +160,19 @@ install the OCI chart at the matching release version as shown above.
 
 ## First-time setup
 
-Seed an initial admin user. Passwords must be at least 12 characters.
-
-```sh
-kubectl -n gameplane-system exec deploy/gameplane-api -- \
-  /api bootstrap-admin --username admin --password "<choose>"
-```
-
-To avoid the password landing in your shell history, pipe it on stdin:
+On a new installation, seed an initial admin user. Read a password of at least
+12 characters from protected storage into `ADMIN_PASSWORD` and pipe it on stdin.
 
 ```sh
 printf '%s' "$ADMIN_PASSWORD" | kubectl -n gameplane-system exec -i deploy/gameplane-api -- \
   /api bootstrap-admin --username admin --password-stdin
 ```
 
-If a user with that name already exists, pass `--force` to rotate the
-password, promote them to `admin`, and end their existing sessions.
+For an existing account, verify the identity before using `--force` to rotate
+the password, promote the user to `admin` and end their sessions. The upgraded
+command refuses pending invitations and databases awaiting activation. For a
+cutover, prepare [local recovery on the deployed release](upgrades/per-server-access.md#prepare-the-inventory)
+before stopping the old API.
 
 Open `https://<ingress.host>` and log in.
 
@@ -177,9 +187,12 @@ database. `api.db.driver` chooses it at install time:
 | `api.db.driver=postgres` and nothing else | A PostgreSQL database the chart creates, with 3 copies, run by CloudNativePG | Experimental |
 | `api.db.driver=postgres` with `api.db.existingSecret` or `api.db.dsn` | Your own PostgreSQL server | Experimental |
 
-Choose before the first install. No tool moves the data of an existing panel
-from SQLite to PostgreSQL, and an upgrade never changes the database of an
-existing install.
+Choose before the first install. Helm selects the database from the values
+supplied on each upgrade. It does not move data between databases. Omitting
+`api.db.driver` can select the default SQLite volume. Keeping `postgres` but
+dropping the external connection can select a new bundled database. Preserve
+the driver, volume or connection Secret and key, TLS settings and any bundled
+database settings through maintenance and reopening.
 
 ### Bundled PostgreSQL database
 
@@ -277,24 +290,58 @@ Argo CD) cannot know that version, so an admission policy refuses a change of
 major version that `postgresVersion` did not ask for: set
 `api.db.bundled.postgresVersion` to the running version in such a setup. To move:
 
-1. [Take a backup by hand](panel-recovery.md#what-is-backed-up-and-where) and
-   check that it completed.
-2. Set `api.db.bundled.postgresVersion` to the new version and upgrade. The
-   database is stopped while it moves, about two minutes for a small panel,
-   and the panel is away for that time. Game servers keep running.
-3. PostgreSQL does not carry its planner statistics over. Rebuild them:
+1. Record the running major version and the release settings. Fence ingress
+   and other writers, pause automatic reconciliation and stop all API replicas.
+   Keep the current major version and upgrade with `api.accessMaintenance=true`
+   and `api.accessResetCheckpoint=""`. Confirm the API Deployment reports zero
+   replicas, the access protocol is `pending` and no API Pods remain.
+2. Use the [bundled maintenance environment](upgrades/per-server-access.md#bundled-postgresql)
+   to [record the access checkpoint](upgrades/per-server-access.md#refresh-the-recovery-checkpoint).
+   [Take a manual backup](panel-recovery.md#what-is-backed-up-and-where) and
+   verify the checkpoint again. Keep the exact dump name, SHA-256, checkpoint
+   and audit head outside the cluster with the backup. For a standalone
+   panel, protect the matching management key separately.
+3. Keep maintenance on, set `api.db.bundled.postgresVersion` to the new
+   version and upgrade. The database is stopped while it moves, about two
+   minutes for a small panel. Game servers keep running.
+4. Wait for all database instances to become healthy. Rebuild the planner
+   statistics, which PostgreSQL does not carry over.
 
    ```sh
    kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
      psql -d gameplane -c "ANALYZE"
    ```
 
+5. Run `access-reset verify-recovery` against the independent checkpoint from
+   step 2 before starting the API. On success, upgrade with
+   `api.accessMaintenance=false` and set `api.accessResetCheckpoint` to the
+   verified policy digest. Keep the chosen PostgreSQL version. Verify sign-in
+   and the panel data before reopening traffic or resuming reconciliation.
+
 PostgreSQL cannot go back to a lower major version, and the chart stops an
-upgrade that asks for one. If the move fails before the new version runs, set
-the old version again. After that, the way back is a new database: delete the
-`Cluster` and its volumes as in [Removing the bundled database](#removing-the-bundled-database),
-upgrade with the old version set, and [restore](panel-recovery.md#restore) the
-backup of step 1. A backup made on the new version cannot be read by the old one.
+upgrade that asks for one. If the move fails before the new version runs,
+confirm the data is still on the old version, set that version again under
+maintenance and repeat the verification. Once the new version has run, going
+back requires a replacement database. The old version cannot read a backup
+made on the new one.
+
+1. Reinstate the fence from step 1 on the running version. Confirm there are
+   zero API replicas. Preserve a separate backup and checkpoint for the newer
+   database. Verify the original dump's SHA-256 and confirm you can restore
+   it on the old version in isolation. Account for every change since that
+   backup, including revocations. Stop if evidence is missing.
+2. Prefer a separate recovery environment so you can keep the current
+   database intact. If you deliberately replace it in place, verify the
+   cluster identity first. [Deleting the database](#removing-the-bundled-database)
+   destroys its data volumes. Keep the release, backup volume and panel
+   key. Recreate the database on the old major with maintenance still on
+   and the checkpoint value empty. Confirm the API remains at zero.
+3. Follow the [restore procedure](panel-recovery.md#restore) using the exact
+   pre-move dump or snapshot. Keep the Helm maintenance fence throughout,
+   skipping manual replica changes. Verify the old checkpoint before
+   credential cleanup. Reconcile later changes under the fence and retain
+   a new matching backup and checkpoint. Use the verified digest to reopen
+   through Helm as in step 5 above. Never use `fresh` for this recovery.
 
 **CloudNativePG itself** is upgraded with its own Helm command, the one from
 the install with a newer `--version`. It then restarts the copies of every
@@ -387,7 +434,9 @@ For an existing native installation:
    these workloads. Set `podSecurity.enforceRestricted=true` explicitly on
    upgrades that reuse older values. Keep `clusterOps.enabled` and
    `capture.nodeDiagnostics.enabled` false for untrusted workloads.
-6. Upgrade the chart and its matching API/operator images together. Confirm the
+6. Upgrade the chart and its matching API/operator images together. If this
+   also crosses the access boundary, perform this step through the
+   [fenced cutover](upgrades/per-server-access.md). Confirm the
    API cannot read the signer or create token Secrets, a privileged or hostPath
    Pod fails admission in each managed game namespace, and an ordinary game
    reports fresh heartbeats. Test dashboard OIDC login, remote-cluster health,
@@ -473,7 +522,7 @@ Top-level knobs (see `values.yaml` for the full list):
   GameServer enters Pending with a `PVCProvisioningFailed` condition (visible in
   the dashboard); no pod starts until resolved. Example:
   `--set operator.gameDataStorage.storageClassName=fast-nvme`
-- `api.db.driver` — `sqlite` (default, production-tested) or `postgres` (experimental). With `postgres` and neither `api.db.existingSecret` nor a PostgreSQL `api.db.dsn`, the chart creates the database itself (`api.db.bundled.*`, see [Database](#database)). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The CI `api (postgres)` job and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
+- `api.db.driver` — `sqlite` (default, production-tested) or `postgres` (experimental). With `postgres` and neither `api.db.existingSecret` nor a PostgreSQL `api.db.dsn`, the chart creates the database itself (`api.db.bundled.*`, see [Database](#database)). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The two `api (postgres)` CI jobs and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
 - `api.db.dsn` — connection string; SQLite default persists to a PVC
 - `api.db.existingSecret` and `api.db.secretKey` — name of a pre-provisioned Secret in the release namespace and the key holding the complete DSN (default key `dsn`). A Secret reference takes precedence over the literal DSN for both the API and `bootstrap-admin`. A missing Secret or key prevents the API container from starting.
 - `api.storage.existingClaim` — pre-existing PVC for the API's SQLite database (default `""`). PostgreSQL standalone deployments create no local database PVC or mount. The chart annotates `gameplane-api-data` with `helm.sh/resource-policy: keep` so switching to an existing claim preserves the previous PVC.
@@ -649,11 +698,10 @@ Top-level knobs (see `values.yaml` for the full list):
 - `operator.templateHostnames` — default player hostnames keyed by GameTemplate
   name for NodePort and LoadBalancer servers. Each server can override its
   template default in Networking settings. See [Default player hostname per game template](networking.md#default-player-hostname-per-game-template).
-- `capture.enabled` — the optional network packet capture sidecar [optional] for GameServers
-  (default `false`). When enabled cluster-wide, admins can opt individual GameServers
-  into live AF_PACKET capture with BPF filtering and download PCAPNG files. Captures
-  are always opt-in per server via `spec.capture.enabled` and admin-only (`captures:manage`
-  permission). Key sub-values:
+- `capture.enabled` enables packet capture at the cluster level (default
+  `false`). Each server starts with capture off. Authorize the recorder's
+  metadata view and the operation separately. Node diagnostics also require
+  explicit opt-in. See [capture permissions](network-capture.md#permissions).
   - `capture.defaultRetentionSeconds` — how long a completed capture is kept before
     automatic deletion (default `86400` = 24 hours).
   - `capture.maxRetentionSeconds` — cluster-wide maximum retention, clamping per-server
@@ -774,14 +822,29 @@ delivery health is visible at `/metrics` as
 
 ### Audit log
 
-Every mutating API request is recorded to the `audit_events` table and served at
-`GET /admin/audit` (and `GET /admin/audit/export` for a full CSV/JSON dump).
-Beyond the database, the trail can be fanned out to external systems — each sink
-**mirrors**, it never gates: events always land in the database regardless, and
-a slow or down sink never blocks or fails a request.
+Open **Audit log** in the dashboard. With `audit:read`, you can inspect the panel
+trail at `GET /admin/audit`, verify its chain and download CSV or JSON at
+`GET /admin/audit/export`. The [CSV download](security.md#audit-log-integrity) marks
+possible spreadsheet formulas with `[text] `. For the original field
+values, request `GET /admin/audit/export?format=json`.
 
-- `api.audit.retentionDays` — prune events older than N days (`0` = keep
-  forever, the default).
+To review one workload, assign `audit:scope:read` in **Cluster → Roles & permissions**.
+Choose the cluster or namespace under **Audit scope**. The event list and total
+come from `GET /scope-audit`. For example,
+`GET /scope-audit?cluster=eu&namespace=staging` shows only events attributed to
+that registration and the current Staging namespace. For the whole cluster, use
+`namespace=*` with a cluster-wide grant.
+
+A scoped reviewer can see the operation, affected resource, method, result and time.
+The view leaves out actors, IP addresses and raw request paths. Use **Older** and
+**Newer** to turn pages or **Refresh** to return to the newest events. A reviewer
+with both grants can switch to **Entire panel**. If access changes, select an
+available scope to resume the review.
+
+- `api.audit.retentionDays` — `0` keeps all events. A positive value enables a daily
+  sweep in event ID order. It stops at the first timestamp at or after the cutoff
+  or one it cannot parse. Older events with later IDs can therefore stay longer.
+  See [audit log integrity](security.md#audit-log-integrity) before investigating a stalled sweep.
 - `api.audit.retentionKeepUndelivered` — set `true` so retention never deletes
   an event the audit webhook or the S3 sink has not delivered yet, however old.
   A long outage then grows the audit table instead of losing events; they are
@@ -1128,12 +1191,17 @@ agent mTLS. In each allowed game namespace the registered kubeconfig needs:
 | core | `pods/log` | `get` | Stream init and game container logs |
 | core | `pods/attach` | `create` | Interactive PTY input/output over SPDY |
 
-These are the minimum **streaming** permissions, in addition to any CRD management
-permissions used by other dashboard operations. Attach is write-capable and
-requires Gameplane's `servers:console` permission; logs use `servers:read`. Bind
-Kubernetes permissions only in the intended game namespaces. The chart adds the
-StatefulSet read permission for the local API; existing custom remote credentials
-must be updated too.
+These Kubernetes rights cover streaming. Bind them only in the intended
+game namespaces. The chart grants the local API the StatefulSet read.
+Update existing remote credentials too.
+
+For the person using the panel, check `server.view` on the selected server.
+Interactive console input needs `console.send` and `logs.live`. Live-only
+readers start at the end. Earlier output and log downloads have separate
+permissions. See [everyday server tasks](server-tasks.md#who-can-do-what).
+
+For either registration path, grant the remote kubeconfig identity [`get` on each managed Namespace by name](gateway-install.md#remote-workload-identity). A cluster can report healthy while its workloads remain hidden if the API cannot verify their namespace UIDs. Include namespaced Service reads to verify LoadBalancer addresses on personal share links.
+
 
 ### Optional remote agent access
 
@@ -1314,12 +1382,13 @@ default manager (`kubectl`). The hook takes those fields over with
 
 ### RBAC and permissions
 
-Registering a cluster grants no dashboard user access to its workloads. The
-central API stores user roles and cluster/namespace grants in its database.
-In **Users & RBAC**, create a custom workload role, then add a grant for the
-intended user and remote cluster. Use **All namespaces** for inventory, module,
-and template permissions, or a specific game namespace for namespaced access.
-A change to a user's grants keeps them signed in. It applies to new requests at once; an open stream (console, logs) is re-checked every 5 seconds and closed when its permissions changed.
+The built-in primary panel administrator can reach newly registered clusters.
+To grant someone else workload access, open the cluster's **Access** tab.
+Choose the whole cluster for inventory, module and template permissions or a
+game namespace for narrower access. Select a role, preview the assignment and
+confirm it. The user's current session picks up the change on its next request.
+The API periodically rechecks open console and log streams and closes them
+if the user loses access.
 
 Remote roles cannot contain central administration permissions or the built-in
 admin wildcard. Keep the user's primary panel role when adding remote grants.
@@ -1332,16 +1401,26 @@ credential's identity; they do not create Gameplane user grants.
 
 ## Upgrading
 
-These Helm commands upgrade a combined installation. For Compose and panel-only
-Helm releases, use [standalone upgrades](standalone-panel.md#upgrading).
+**Crossing from the old access model?** Follow the [fenced upgrade procedure](upgrades/per-server-access.md)
+before using a routine upgrade command. This includes v0.6.2 and v0.6.4. <!-- doc-versions: historical -->
+Use the same database values for the maintenance release and the verified
+restart. A pending or scaled-to-zero API needs the checkpoint from the
+trusted, activated database before it can reopen. Never use `fresh` to reopen it.
+
+For Compose and panel-only Helm releases, use [standalone upgrades](standalone-panel.md#upgrading).
 When crossing the native API namespace change, first follow the
 [credential migration](#upgrading-native-api-credentials).
 
+For a running, activated combined installation, set `VERSION` to the target
+chart version and `RELEASE_VALUES` to your existing values file. Repeat `-f`
+for each additional file, including database and HA settings, and carry over
+any command-line overrides. Update pinned image references to the target release.
+
 ```sh
 helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
-  --version <new-version> \
+  --version "${VERSION:?set the target chart version}" \
   --namespace gameplane-system \
-  --reuse-values
+  -f "${RELEASE_VALUES:?set the path to your release values}"
 ```
 
 CRDs are brought up to date automatically by the chart's pre-install/pre-upgrade hook —
@@ -1370,16 +1449,23 @@ and roll out the new agent before relying on per-server readings.
 
 ### What upgrades are tested
 
-CI runs an end-to-end upgrade on PRs whose changes select the upgrade suite (`e2e upgrade`, on both amd64 and
-arm64): it installs the **previous release's published chart and published
-GHCR images** into a fresh cluster, seeds a running GameServer with data on
-its PVC and an admin user in the database, then upgrades to the chart under
-test and asserts that
+When selected, CI installs published charts and images in fresh clusters and
+upgrades to the chart under review. The starting points differ by database.
 
-- the CRD schema was actually updated by the pre-upgrade hook,
-- the GameServer survives and the bytes on its volume are unchanged,
-- the pre-upgrade admin can still log in — i.e. the new binary's database
-  migrations ran against the populated SQLite volume without data loss.
+| Database | Published starting versions | Runner |
+| --- | --- | --- |
+| SQLite | v0.3.0 <!-- doc-versions: historical --> | amd64 |
+| SQLite | v0.6.2 and v0.6.4 <!-- doc-versions: historical --> | arm64 |
+| External PostgreSQL | v0.6.2 and v0.6.4 <!-- doc-versions: historical --> | amd64 |
+
+Both [SQLite](../test/e2e/upgrade_e2e_test.go) and [PostgreSQL](../test/e2e/postgres_upgrade_e2e_test.go)
+exercise the [fenced reset](../test/e2e/upgrade_access_reset_test.go) with
+a populated database, a backup, a dry run, activation, an idempotent retry
+and checkpoint verification. The SQLite fixture also checks the workload.
+
+- The pre-upgrade hook updates the CRD schema.
+- The GameServer survives and the bytes on its volume are unchanged.
+- The pre-upgrade administrator can still sign in.
 
 The release workflow also pulls the signed chart and release images from GHCR
 on a fresh amd64 runner using anonymous access and the public signing key.
@@ -1401,14 +1487,12 @@ and `TAG` set to the published tag, run
 consumer, which uses the tagged publisher's component list and reports chart and image digests
 in its Actions summary. Omit `published_release` to run the ordinary full CI suite.
 
-See `test/e2e/upgrade_e2e_test.go`. The amd64 CI job starts from
-v0.3.0 instead of the previous release, so one jump over several <!-- doc-versions: historical -->
-releases is covered. Other jumps are not tested: upgrade one release at a time.
-
-The `postgres-upgrade` bucket upgrades a populated PostgreSQL install from the
-previous published release, on amd64. The `postgres-availability` bucket tests a
+Upgrade one release at a time unless your exact path has been qualified.
+The `postgres-upgrade` bucket checks the external connection Secret and the
+surviving accounts, roles and configuration. The `postgres-availability` bucket tests a
 PostgreSQL combined-install deployment-strategy change and outage recovery
-using the working-tree chart. Postgres remains an experimental driver (see [`roadmap.md`](roadmap.md)).
+using the working-tree chart. The [bundled PostgreSQL major upgrade](#bundled-postgresql-database)
+uses a separate fixture. PostgreSQL remains experimental (see [`roadmap.md`](roadmap.md)).
 Take a backup before upgrading production either way.
 
 ### SQLite database adoption (Kestrel → Gameplane)
@@ -1447,10 +1531,12 @@ Recreate controls normal Kubernetes rollouts; it does not fence a writer on a
 partitioned node after forced Pod deletion. Stop or fence that old process
 before allowing a replacement to access the database.
 
-For the native API with PostgreSQL, provision a shared writable PostgreSQL
-endpoint through `api.db.existingSecret`. Supply at least as many eligible
-worker nodes as API replicas. Back up PostgreSQL and test recovery before
-changing writers. To upgrade an existing release, perform two distinct syncs:
+For the native API, use a shared writable PostgreSQL endpoint through
+`api.db.existingSecret` or the bundled database. Supply at least as many
+eligible worker nodes as API replicas. Back up PostgreSQL and test recovery
+before changing writers. Keep the existing writer configuration during the
+[access cutover](upgrades/per-server-access.md). To enable HA on a singleton,
+complete the two stages separately.
 
 1. Deploy the HA-capable chart and API image with `api.replicas=1` and
    `api.postgresHA.enabled=false`. Wait for `kubectl -n gameplane-system
@@ -1476,7 +1562,10 @@ changing the application version. HA Pods pass `--postgres-ha-protocol=1`;
 older images exit at flag parsing before connecting to the database. A Helm
 rollback reapplies the target revision's recorded manifests, including its own
 strategy and arguments. Complete the singleton transition and confirm all old
-HA Pods have terminated before rolling back to a chart that predates the flag.
+HA Pods have terminated before any compatible rollback to a chart that predates
+the HA flag. Never roll back to a pre-cutover API on an activated database.
+Follow [recovery under a fence](upgrades/per-server-access.md#restore-under-a-fence)
+if the target release cannot read the current schema or authorization state.
 
 ### Moving a PostgreSQL DSN into a Secret
 

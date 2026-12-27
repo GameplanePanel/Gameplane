@@ -98,6 +98,7 @@ func (a *attachProxy) handle(w http.ResponseWriter, req *http.Request) {
 	// stream from the executor side. Either side closing collapses both.
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
+	go keepWebSocketAlive(ctx, wsConn, webSocketPingInterval)
 
 	url := a.k.Typed.CoreV1().RESTClient().Post().
 		Resource("pods").
@@ -120,6 +121,13 @@ func (a *attachProxy) handle(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	// The browser upgrade and executor setup can outlive this pod.
+	// Kubernetes addresses attach by name, so check its UID again here.
+	live, err := serverPod(ctx, a.k, ns, name)
+	if err != nil || live.UID != pod.UID || !StreamAuthorized(ctx) {
+		_ = wsConn.Close(websocket.StatusPolicyViolation, "stream access changed")
+		return
+	}
 	stdinR, stdinW := io.Pipe()
 	stdoutR, stdoutW := io.Pipe()
 	sizes := newTermSizeQueue()

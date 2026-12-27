@@ -163,6 +163,27 @@ func TestDoReturnsRequestBuildErrors(t *testing.T) {
 	}
 }
 
+func TestWorkerRetryRequiresFailureBeforeConnect(t *testing.T) {
+	missing := &net.DNSError{IsNotFound: true}
+	for _, tt := range []struct {
+		op    string
+		cause error
+		retry bool
+	}{
+		{"dial", missing, true},
+		{"dial", &net.DNSError{IsTemporary: true}, true},
+		{"dial", &net.DNSError{Err: "invalid name"}, false},
+		{"read", missing, false},
+		{"write", syscall.ECONNREFUSED, false},
+		{"dial", context.Canceled, false},
+	} {
+		err := &url.Error{Op: "Put", URL: "https://worker:9443/", Err: &net.OpError{Op: tt.op, Net: "tcp", Err: tt.cause}}
+		if dialFailed(err) != tt.retry {
+			t.Errorf("dialFailed(%v) = %t, want %t", err, !tt.retry, tt.retry)
+		}
+	}
+}
+
 func TestDoRetriesDialTimeout(t *testing.T) {
 	calls := 0
 	send := func(*http.Request) (*http.Response, error) {

@@ -56,7 +56,7 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 	if err := r.backupAPIReader().Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
 		return false, err
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return false, fmt.Errorf("%w: stopped workload owner", errBackupSourceChanged)
 	}
 	if s.Stage == "Admitted" {
@@ -77,7 +77,7 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 			return false, err
 		}
 		if err == nil {
-			if !metav1.IsControlledBy(&pod, &ss) {
+			if !soleWorkloadController(&pod, &ss, "StatefulSet") {
 				return false, fmt.Errorf("%w: original pod owner", errBackupSourceChanged)
 			}
 			s.OriginalPodUID = pod.UID
@@ -113,7 +113,7 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 		var pod corev1.Pod
 		err := r.backupAPIReader().Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-0"}, &pod)
 		if err == nil {
-			if !metav1.IsControlledBy(&pod, &ss) || s.writerChanged(&pod) {
+			if !soleWorkloadController(&pod, &ss, "StatefulSet") || s.writerChanged(&pod) {
 				return false, fmt.Errorf("%w: game writer changed while stopping", errBackupSourceChanged)
 			}
 			game := stoppedGameContainer(&pod)
@@ -203,7 +203,7 @@ func stoppedBackupCleanup(ctx context.Context, c client.Client, reader client.Re
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if ss.UID != s.WorkloadUID || !metav1.IsControlledBy(&ss, gs) {
+	if ss.UID != s.WorkloadUID || !currentServerWorkload(&ss, gs) {
 		return false, fmt.Errorf("stopped backup workload replaced; recovery intervention required")
 	}
 	if ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.Replicas != 0 || ss.Status.ObservedGeneration < ss.Generation {

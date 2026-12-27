@@ -1,19 +1,23 @@
 package handlers
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/netguard"
 )
 
@@ -30,11 +34,23 @@ const sinkSecretPrefix = "gameplane-notify-"
 // tight rate limit on top of the global mutation cap — and the managed
 // credential Secret the Add-sink form writes values into.
 func MountNotifications(r chi.Router, n *notify.Notifier, k *kube.Client, controlNS string) {
-	h := notificationsHandler{k: k, ns: controlNS}
+	h := notificationsHandler{k: k, ns: controlNS, notifier: n}
 	r.With(auth.NotifyTestLimiter.Middleware).
 		Post("/admin/notifications/sinks/{name}/test", func(w http.ResponseWriter, req *http.Request) {
-			err := n.DeliverTest(req.Context(), chi.URLParam(req, "name"))
+			authorize := func(ctx context.Context) error {
+				if !currentCredentialTarget(ctx, k) || !n.UsesCredentials(access.RuntimeFrom(ctx).Store, k, controlNS) ||
+					!rbac.SectionAllowed(currentSettingsActor(ctx, nil), "notifications", "test") {
+					return errSectionCredential
+				}
+				return nil
+			}
+			err := authorize(req.Context())
+			if err == nil {
+				err = n.DeliverTestWhen(req.Context(), chi.URLParam(req, "name"), authorize)
+			}
 			switch {
+			case errors.Is(err, errSectionCredential):
+				accountDenied(w, req)
 			case err == nil:
 				writeJSON(w, map[string]any{"delivered": true})
 			case errors.Is(err, notify.ErrUnknownSink):
@@ -42,10 +58,9 @@ func MountNotifications(r chi.Router, n *notify.Notifier, k *kube.Client, contro
 			case errors.Is(err, notify.ErrSinkNotConfigured):
 				httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
 			default:
-				// Sink exists and is configured but delivery failed — relay
-				// the (URL-sanitized) cause so the admin can fix the endpoint
-				// or the Secret.
-				http.Error(w, err.Error(), http.StatusBadGateway)
+				// Lookup errors include hidden Secret references and delivery
+				// failures may include recipients or a remote server's reply.
+				http.Error(w, "notification test delivery failed", http.StatusBadGateway)
 			}
 		})
 	r.Put("/admin/notifications/sinks/{name}/secret", h.putSecret)
@@ -53,14 +68,14 @@ func MountNotifications(r chi.Router, n *notify.Notifier, k *kube.Client, contro
 }
 
 type notificationsHandler struct {
-	k  *kube.Client
-	ns string
+	k        *kube.Client
+	ns       string
+	notifier *notify.Notifier
 }
 
 // sinkSecretBody carries the credential material for one sink, keyed by
-// kind. Only the fields for the given kind are honored; the full key set
-// for that kind is always written (empty for unset optionals) so a
-// re-save fully replaces the previous values.
+// kind. Empty SMTP passwords preserve a hidden password only when the
+// delivery settings match. Removal uses the dedicated DELETE operation.
 type sinkSecretBody struct {
 	Kind string `json:"kind"`
 
@@ -84,30 +99,35 @@ type sinkSecretBody struct {
 // sinkSecretData validates b for its kind and returns the exact Secret
 // key set the notify package's delivery paths read.
 func sinkSecretData(b sinkSecretBody) (map[string]string, error) {
-	// Sink URLs carry the Authorization value, ntfy token or a capability
-	// token in the path: plain http is refused, with no opt-in.
-	requireURL := func() error {
-		if err := netguard.RequireHTTPS(b.URL); err != nil {
-			return errors.New("url must be an https URL")
-		}
-		return nil
+	// Decoding into a union of all sink fields must not silently discard a
+	// credential meant for another kind or replace it with a placeholder.
+	if redactedCredential(b.Username, b.Password, b.Token, b.Host, b.From, b.To, b.Port) ||
+		redactedCredential(strings.Fields(b.Authorization)...) {
+		return nil, errors.New("a redacted notification credential cannot be saved")
 	}
+	wrongFields := errors.New("supply only fields for the selected sink kind")
 	switch b.Kind {
-	case "discord", "slack", "webhook":
-		if err := requireURL(); err != nil {
-			return nil, err
+	case "discord", "slack", "webhook", "ntfy":
+		// Sink URLs carry the Authorization value, ntfy token or a capability
+		// token in the path. Always check the transport before the fields.
+		if err := netguard.RequireHTTPS(b.URL); err != nil {
+			return nil, errors.New("url must be an https URL")
 		}
-		return map[string]string{"url": b.URL, "authorization": b.Authorization}, nil
-	case "ntfy":
-		if err := requireURL(); err != nil {
-			return nil, err
+		if b.Host != "" || b.Port != "" || b.Username != "" || b.Password != "" || b.From != "" || b.To != "" || b.TLS != "" {
+			return nil, wrongFields
 		}
-		auth := ""
+		if b.Kind == "ntfy" && b.Authorization != "" || b.Kind != "ntfy" && b.Token != "" {
+			return nil, wrongFields
+		}
+		authorization := b.Authorization
 		if b.Token != "" {
-			auth = "Bearer " + b.Token
+			authorization = "Bearer " + b.Token
 		}
-		return map[string]string{"url": b.URL, "authorization": auth}, nil
+		return map[string]string{"url": b.URL, "authorization": authorization}, nil
 	case "smtp":
+		if b.URL != "" || b.Authorization != "" || b.Token != "" {
+			return nil, wrongFields
+		}
 		if b.Host == "" || b.From == "" || b.To == "" {
 			return nil, errors.New("host, from and to are required for smtp")
 		}
@@ -120,8 +140,35 @@ func sinkSecretData(b sinkSecretBody) (map[string]string, error) {
 			"from": b.From, "to": b.To, "tls": b.TLS,
 		}, nil
 	default:
-		return nil, fmt.Errorf("unknown sink kind %q", b.Kind)
+		return nil, errors.New("unknown sink kind")
 	}
+}
+
+var errFreshSMTPPassword = errors.New("supply a new SMTP password before changing delivery settings")
+
+func prepareSinkUpdate(existing *corev1.Secret, data map[string]string) error {
+	if existing.Labels[ManagedByLabel] != managedByValue || existing.DeletionTimestamp != nil {
+		return errNotManagedSecret
+	}
+	old := func(key string) string {
+		value, _ := secretField(existing, key)
+		return value
+	}
+	if data["host"] == "" || data["password"] != "" || old("password") == "" {
+		return nil
+	}
+	oldPort, oldTLS := notify.SMTPTransport(old("port"), old("tls"))
+	port, tls := notify.SMTPTransport(data["port"], data["tls"])
+	if port != oldPort || tls != oldTLS {
+		return errFreshSMTPPassword
+	}
+	for _, key := range []string{"host", "username", "from", "to"} {
+		if old(key) != data[key] {
+			return errFreshSMTPPassword
+		}
+	}
+	delete(data, "password")
+	return nil
 }
 
 func (h notificationsHandler) putSecret(w http.ResponseWriter, req *http.Request) {
@@ -136,7 +183,7 @@ func (h notificationsHandler) putSecret(w http.ResponseWriter, req *http.Request
 		return
 	}
 	var body sinkSecretBody
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
@@ -145,22 +192,7 @@ func (h notificationsHandler) putSecret(w http.ResponseWriter, req *http.Request
 		httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
 		return
 	}
-	if err := upsertLabelledSecret(req.Context(), h.k, h.ns, secretName, notify.SinkSecretLabel, data); err != nil {
-		if errors.Is(err, errNotManagedSecret) {
-			httperr.WriteCode(w, req, http.StatusConflict, err)
-			return
-		}
-		httperr.Write(w, req, err)
-		return
-	}
-	keys := make([]string, 0, len(data))
-	for k := range data {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	// Never echo values — the response only confirms which keys landed
-	// and the configRef the sink row should carry.
-	writeJSON(w, map[string]any{"name": secretName, "keys": keys})
+	credentialEndpoint{k: h.k, ns: h.ns, section: "notifications", key: name, sinkKind: body.Kind, notifier: h.notifier}.mutate(w, req, data)
 }
 
 func (h notificationsHandler) deleteSecret(w http.ResponseWriter, req *http.Request) {
@@ -169,9 +201,5 @@ func (h notificationsHandler) deleteSecret(w http.ResponseWriter, req *http.Requ
 		httperr.WriteMessage(w, req, messages.New("server.notifications.sink_name_not_dns_label", nil))
 		return
 	}
-	if err := deleteManagedSecret(req.Context(), h.k, h.ns, sinkSecretPrefix+name, notify.SinkSecretLabel); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	credentialEndpoint{k: h.k, ns: h.ns, section: "notifications", key: name, notifier: h.notifier}.mutate(w, req, nil)
 }

@@ -7,7 +7,7 @@ import type {
   Page,
 } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { loginIfNeeded, seedServer, seedTemplate } from "./_seed";
+import { loginIfNeeded, seedServer, seedTemplate, writeWithBudget } from "./_seed";
 
 // Live: feature 016 user theme customization (specs/done_016-user-theme-customization).
 // This is the Playwright tier of the feature's E2E coverage per quickstart.md
@@ -123,10 +123,29 @@ async function getPrefs(ctx: APIRequestContext): Promise<ThemePrefs> {
 }
 
 async function putPrefs(ctx: APIRequestContext, body: Record<string, unknown>): Promise<APIResponse> {
-  return ctx.put("/users/me/preferences", {
+  return writeWithBudget(async () => ctx.put("/users/me/preferences", {
     headers: await csrfHeaders(ctx),
     data: body,
+  }));
+}
+
+// A retry starts a fresh worker after the old worker has reset the shared
+// profile. Establish the required data explicitly even when run in isolation.
+async function ensureOverlay(ctx: APIRequestContext, fullSetup = false): Promise<void> {
+  const prefs = await getPrefs(ctx);
+  const themeType = fullSetup ? "custom_colors" : "preset";
+  const presetId = fullSetup ? "legacy" : "pink";
+  if (
+    prefs.customCssEnabled && prefs.customCss === OVERLAY_RULE &&
+    prefs.themeType === themeType && prefs.presetId === presetId &&
+    (!fullSetup || prefs.customColors?.accent.toLowerCase() === EMERALD_ACCENT)
+  ) return;
+  const put = await putPrefs(ctx, {
+    themeType, presetId, appearanceMode: "dark",
+    ...(fullSetup ? { customColors: { accent: EMERALD_ACCENT, surface: "#1e293b" } } : {}),
+    customCssEnabled: true, customCss: OVERLAY_RULE,
   });
+  expect(put.ok(), await put.text()).toBeTruthy();
 }
 
 // Creates a local viewer user as the admin. Any authenticated user may read
@@ -137,10 +156,10 @@ async function createLocalUser(
   username: string,
   password: string,
 ): Promise<{ id: number }> {
-  const res = await request.post("/users", {
+  const res = await writeWithBudget(async () => request.post("/users", {
     headers: await csrfHeaders(request),
     data: { username, displayName: username, password, role: "viewer" },
-  });
+  }));
   expect(res.ok(), await res.text().catch(() => "")).toBeTruthy();
   const dto = (await res.json()) as { id: number };
   return { id: dto.id };
@@ -199,11 +218,26 @@ async function openThemeSettings(page: Page): Promise<void> {
   });
 }
 
+async function submitTheme(page: Page, click: () => Promise<void>, reset = false) {
+  const path = reset ? "/users/me/preferences/reset" : "/users/me/preferences";
+  return writeWithBudget(async () => {
+    const [result] = await Promise.all([
+      page.waitForResponse((response) =>
+        new URL(response.url()).pathname === path &&
+        response.request().method() === (reset ? "POST" : "PUT"),
+      ),
+      click(),
+    ]);
+    return result;
+  });
+}
+
 async function saveThemeSettings(page: Page): Promise<void> {
-  // theme-ui.md §2: the actions row's primary Save persists to the server;
-  // changes above it apply live for preview. /^save/i also matches the
-  // transient "Saving…" label while the PUT is in flight.
-  await page.getByRole("button", { name: /^save/i }).click();
+  const result = await submitTheme(page, () =>
+    page.getByRole("button", { name: "Save", exact: true }).click(),
+  );
+  expect(result.ok(), await result.text()).toBeTruthy();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
 }
 
 // Same button, but a no-op when the draft already matches the last-saved
@@ -216,7 +250,7 @@ async function saveThemeSettings(page: Page): Promise<void> {
 async function saveIfDirty(page: Page): Promise<void> {
   const button = page.getByRole("button", { name: /^save/i });
   if (await button.isDisabled()) return;
-  await button.click();
+  await saveThemeSettings(page);
 }
 
 // The Preset theme card's radio cards (theme-ui.md §3.1): Modern Pink,
@@ -364,7 +398,10 @@ async function confirmResetDialog(page: Page): Promise<void> {
   await expect(
     dialog.getByText(/this deletes your custom colors and custom css/i),
   ).toBeVisible();
-  await dialog.getByRole("button", { name: /^(continue|confirm|delete|reset)$/i }).click();
+  const result = await submitTheme(page, () =>
+    dialog.getByRole("button", { name: /^(continue|confirm|delete|reset)$/i }).click(), true,
+  );
+  expect(result.ok(), await result.text()).toBeTruthy();
 }
 
 test.describe("live: theme customization", () => {
@@ -389,39 +426,32 @@ test.describe("live: theme customization", () => {
   const tmplName = `e2e-pw-theme-tmpl-${stamp}`;
   const serverName = `e2e-pw-theme-${stamp}`;
 
-  let userIds: number[] = [];
-  let cleanups: Array<(request: APIRequestContext) => Promise<void>> = [];
+  const userIds = new Map<string, number>();
+  const cleanups: Array<(request: APIRequestContext) => Promise<void>> = [];
 
-  test.beforeAll(async ({ request }) => {
-    const a = await createLocalUser(request, legacyUser.username, legacyUser.password);
-    const b = await createLocalUser(request, freshUser.username, freshUser.password);
-    const c = await createLocalUser(request, roundTripUser.username, roundTripUser.password);
-    userIds = [a.id, b.id, c.id];
-    const tmpl = await seedTemplate(request, tmplName);
-    const server = await seedServer(request, {
-      name: serverName,
-      template: tmplName,
-      description: "Live theme-customization probe",
-    });
-    cleanups = [server.cleanup, tmpl.cleanup];
-  });
+  async function ensureUser(request: APIRequestContext, user: SeededUser) {
+    if (userIds.has(user.username)) return;
+    const { id } = await createLocalUser(request, user.username, user.password);
+    userIds.set(user.username, id);
+  }
 
   test.afterAll(async ({ request }) => {
     // Restore the shared admin account to factory styling so any later live
     // spec starts from the default Pink preset no matter where this file
     // (or a retried test in it) left off.
     try {
-      const res = await request.post("/users/me/preferences/reset", {
+      const res = await writeWithBudget(async () => request.post("/users/me/preferences/reset", {
         headers: await csrfHeaders(request),
         data: { presetId: "pink", appearanceMode: "system" },
-      });
+      }));
       await res.dispose();
     } catch {
       // best effort — a leaked theme choice must not fail the run
     }
-    for (const id of userIds) {
-      await request
-        .delete(`/users/${id}`, { headers: await csrfHeaders(request) })
+    for (const id of userIds.values()) {
+      await writeWithBudget(async () =>
+        request.delete(`/users/${id}`, { headers: await csrfHeaders(request) }),
+      )
         .catch(() => undefined);
     }
     for (const cleanup of cleanups) await cleanup(request);
@@ -507,7 +537,10 @@ test.describe("live: theme customization", () => {
   test("a pre-migration-seeded account lands on Legacy while a freshly created account lands on Pink", async ({
     browser,
     playwright,
+    request,
   }) => {
+    await ensureUser(request, legacyUser);
+    await ensureUser(request, freshUser);
     // Seed the "pre-migration" user's stored state. Legacy is what migration
     // 011 wrote into existing users' rows; the synthesized no-row default
     // for post-migration users is Pink (contracts §1.1 note).
@@ -615,7 +648,16 @@ test.describe("live: theme customization", () => {
   test("/login and a public share link always render Pink with no custom CSS (FR-011)", async ({
     page,
     browser,
+    request,
   }) => {
+    const tmpl = await seedTemplate(request, tmplName);
+    cleanups.push(tmpl.cleanup);
+    const server = await seedServer(request, {
+      name: serverName,
+      template: tmplName,
+      description: "Live theme-customization probe",
+    });
+    cleanups.unshift(server.cleanup);
     // Mint a real share for the seeded server as the admin (owner).
     await gotoApp(page);
     const createRes = await page.request.post(`/servers/${serverName}:shares`, {
@@ -800,9 +842,11 @@ test.describe("live: theme customization", () => {
     page,
     request,
   }) => {
+    await ensureOverlay(request);
     await gotoApp(page);
     await openThemeSettings(page);
 
+    await expectOverlayApplied(page);
     await setOverlayEnabled(page, request, false);
     await expect(page.locator("#gameplane-custom-css")).toHaveCount(0);
     let prefs = await getPrefs(request);
@@ -819,9 +863,9 @@ test.describe("live: theme customization", () => {
     page,
     request,
   }) => {
+    await ensureOverlay(request);
     await gotoApp(page);
     await openThemeSettings(page);
-    // Precondition from the overlay scenario: the lime rule is live.
     await expect(page.locator("#gameplane-custom-css")).toBeAttached();
 
     // With invalid CSS in the draft the Save button is disabled (the editor
@@ -851,6 +895,7 @@ test.describe("live: theme customization", () => {
     page,
     request,
   }) => {
+    await ensureOverlay(request);
     await gotoApp(page);
     await openThemeSettings(page);
 
@@ -875,9 +920,8 @@ test.describe("live: theme customization", () => {
     page,
     request,
   }) => {
+    await ensureOverlay(request);
     await gotoApp(page);
-    // Precondition: overlay enabled with the lime rule (server-side state
-    // persisted by the earlier scenarios).
     await expect(page.locator("#gameplane-custom-css")).toBeAttached();
 
     await page.goto("/?safe-mode=1");
@@ -1021,6 +1065,7 @@ test.describe("live: theme customization", () => {
     expect(doc.preferences.customCss).toContain("lime");
 
     // Import on the second account: paste, preview, apply.
+    await ensureUser(request, roundTripUser);
     const bApi = await loginUserApi(playwright, roundTripUser.username, roundTripUser.password);
     try {
       const bCtx = await browserContextFor(bApi, browser);
@@ -1038,7 +1083,10 @@ test.describe("live: theme customization", () => {
         await expect(bPage.getByText(/import preview/i)).toBeVisible({ timeout: 10_000 });
         await expect(bPage.getByText(/preset:\s*legacy orange/i)).toBeVisible();
 
-        await bPage.getByRole("button", { name: /apply import/i }).click();
+        const result = await submitTheme(bPage, () =>
+          bPage.getByRole("button", { name: /apply import/i }).click(),
+        );
+        expect(result.ok(), await result.text()).toBeTruthy();
 
         // The stored setup reproduces wholesale (no merge).
         await expect
@@ -1073,9 +1121,12 @@ test.describe("live: theme customization", () => {
   test("an import hand-edited to contain @import is rejected server-side with a 400", async ({
     browser,
     playwright,
+    request,
   }) => {
+    await ensureUser(request, roundTripUser);
     const bApi = await loginUserApi(playwright, roundTripUser.username, roundTripUser.password);
     try {
+      await ensureOverlay(bApi, true);
       // A valid gameplane-theme v1 document whose customCss was hand-edited
       // to smuggle in an @import. Client import validation (theme-export.ts)
       // checks shape/enums/size — not FR-013 — so the PUT must reach the
@@ -1101,13 +1152,9 @@ test.describe("live: theme customization", () => {
           .getByRole("textbox", { name: /paste theme json/i })
           .fill(JSON.stringify(poisoned));
 
-        const putPromise = bPage.waitForResponse(
-          (res) =>
-            res.url().includes("/users/me/preferences") && res.request().method() === "PUT",
-          { timeout: 15_000 },
+        const put = await submitTheme(bPage, () =>
+          bPage.getByRole("button", { name: /apply import/i }).click(),
         );
-        await bPage.getByRole("button", { name: /apply import/i }).click();
-        const put = await putPromise;
         expect(put.status(), await put.text().catch(() => "")).toBe(400);
 
         // The server message naming the rule is surfaced inline…
@@ -1129,9 +1176,8 @@ test.describe("live: theme customization", () => {
     page,
     request,
   }) => {
+    await ensureOverlay(request, true);
     await gotoApp(page);
-    // Precondition: the full setup from the export scenario is still active
-    // (Legacy + Emerald custom colors + lime overlay).
     await expect(page.locator("#gameplane-custom-css")).toBeAttached();
 
     await page.goto("/?safe-mode=1");

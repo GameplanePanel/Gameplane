@@ -274,8 +274,13 @@ func (s *Store) InsertNoticeAck(ctx context.Context, userID int64, action string
 
 // HasNoticeAck reports whether userID has dismissed the notice.
 func (s *Store) HasNoticeAck(ctx context.Context, userID int64) (bool, error) {
+	return HasNoticeAckIn(ctx, s.DB, userID)
+}
+
+// HasNoticeAckIn reads a user's dismissal in the same snapshot as a notice action.
+func HasNoticeAckIn(ctx context.Context, q Reader, userID int64) (bool, error) {
 	var one int
-	err := s.DB.QueryRowContext(ctx,
+	err := q.QueryRowContext(ctx,
 		`SELECT 1 FROM telemetry_notice_acks WHERE user_id = ?`, userID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

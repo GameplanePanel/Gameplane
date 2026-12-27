@@ -136,21 +136,21 @@ func (r *RestoreReconciler) preflightRecoveryWithBuild(ctx context.Context, rs *
 // A ready Pod proves the claims are mounted. PVC protection prevents deletion
 // and name reuse until all Pods mounting that claim are gone. UID revalidation
 // after readiness closes the pre-scheduling replacement gap.
-func validateMountedRecoveryClaims(ctx context.Context, reader client.Reader, namespace string, volumes []v1.BackupVolumeCoverage) error {
+func validateMountedRecoveryClaims(ctx context.Context, reader client.Reader, gs *v1.GameServer, volumes []v1.BackupVolumeCoverage) error {
 	for _, v := range volumes {
 		if !v.Included {
 			continue
 		}
 		var pvc corev1.PersistentVolumeClaim
-		if err := reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: v.ClaimName}, &pvc); err != nil {
+		if err := reader.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: v.ClaimName}, &pvc); err != nil {
 			return err
 		}
 		protected := false
 		for _, finalizer := range pvc.Finalizers {
 			protected = protected || finalizer == "kubernetes.io/pvc-protection"
 		}
-		if string(pvc.UID) != v.ClaimUID || !pvc.DeletionTimestamp.IsZero() || pvc.Status.Phase != corev1.ClaimBound || pvc.Spec.VolumeName == "" || !protected {
-			return fmt.Errorf("mounted claim %s is replaced, unbound, deleting or lacks PVC protection", v.ClaimName)
+		if !hasSoleController(&pvc, gs, "GameServer") || pvc.UID == "" || string(pvc.UID) != v.ClaimUID || !pvc.DeletionTimestamp.IsZero() || pvc.Status.Phase != corev1.ClaimBound || pvc.Spec.VolumeName == "" || !protected {
+			return fmt.Errorf("mounted claim %s is not exclusively owned, replaced, unbound, deleting or lacks PVC protection", v.ClaimName)
 		}
 	}
 	return nil
@@ -161,7 +161,7 @@ func restoreStartName(rs *v1.Restore) string {
 func (r *RestoreReconciler) restoreRecoveryGate(ctx context.Context, rs *v1.Restore) (*corev1.ConfigMap, error) {
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: restoreStartName(rs), Namespace: rs.Namespace}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
-		if !cm.CreationTimestamp.IsZero() && !metav1.IsControlledBy(cm, rs) {
+		if !newOrControlledBy(cm, rs, "Restore") {
 			return fmt.Errorf("foreign restore gate")
 		}
 		if cm.Data == nil {
@@ -176,7 +176,7 @@ func (r *RestoreReconciler) revokeRecoveryRestore(ctx context.Context, rs *v1.Re
 	if err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: rs.Namespace, Name: restoreStartName(rs)}, &cm); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&cm, rs) || cm.Data[backupStartTokenKey] == "" {
+	if !hasSoleController(&cm, rs, "Restore") || cm.Data[backupStartTokenKey] == "" {
 		return nil
 	}
 	cm.Data[backupStartTokenKey] = ""
@@ -244,7 +244,7 @@ func (r *RestoreReconciler) authorizeRecoveryRestore(ctx context.Context, rs *v1
 	if err != nil || worker == nil {
 		return false, err
 	}
-	if err := validateMountedRecoveryClaims(ctx, r.apiReader(), rs.Namespace, rs.Status.RecoveryPlan.Volumes); err != nil {
+	if err := validateMountedRecoveryClaims(ctx, r.apiReader(), gs, rs.Status.RecoveryPlan.Volumes); err != nil {
 		return false, err
 	}
 	// Recheck other writers, excluding only this exact Restore's worker.
@@ -308,7 +308,7 @@ func (r *RestoreReconciler) recoveryRestoreWritersDrained(ctx context.Context, r
 	own := map[string]bool{}
 	for i := range jobs.Items {
 		job := &jobs.Items[i]
-		if metav1.IsControlledBy(job, rs) {
+		if hasSoleController(job, rs, "Restore") {
 			own[string(job.UID)] = true
 			continue
 		}

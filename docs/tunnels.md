@@ -83,6 +83,22 @@ reports it back. No VPS needed.
 
 ## Setup
 
+### Save the provider and credentials
+
+1. Create the server with the tunnel **disabled**. In **Settings → Networking**, save the provider and its settings. For frp, include the relay address, port and at least one advertised port mapping. The examples below show this starting state.
+2. Save the credential for that provider. The panel creates `<server>-tunnel-auth` with the live GameServer as its sole owner and records the reference. To automate this, call `PUT /servers/{name}:tunnel-credentials` with the provider and the one key shown below. Send the cluster, namespace, `expectedUid` and `resourceVersion` of the reviewed server. Keep credentials out of URLs, command lines and logs.
+3. Refresh the server and check `GET /servers/{name}:tunnel-credentials`. A `configured` result requires a usable key for the saved provider. The panel shows the permitted actions using `canReplace` and `canRemove`. It never returns the credential. Enable the tunnel, save and check the GameServer's `TunnelReady` condition.
+
+Credential replacement and removal each require the corresponding server permission and the credential field view. Enabling and disabling require the tunnel switch's own view and edit permissions. A Block on either field applies to that field's operations. Rotating a key preserves inactive providers' keys when the editor lacks removal authority. The operator mounts just the active key.
+
+**Changing provider, frp relay or trusted CA.** Disable the tunnel and save. Remove the credential with **Remove tunnel credentials** or `DELETE /servers/{name}:tunnel-credentials`. Save the new provider, relay settings and trust bundle before supplying a fresh credential. A disabled tunnel retains its credential until you remove it.
+
+The `tunnel.frp.caCertificate` field has its own Networking view and edit permissions. Paste public PEM certificates only, up to 16 KiB in total. The API rejects malformed certificates and private keys. It hides an invalid legacy bundle and refuses to link a fresh credential to it. To replace one, disable the tunnel, remove its credential, and enter the verified CA certificate in **Settings → Networking**.
+
+**After an interrupted save or removal.** The panel writes the Secret and the GameServer separately. A conflict or a change in your access between writes can leave a Secret without a link to the server. Refresh **Settings → Networking** and check the saved provider and credential status before retrying. To reconnect, supply a fresh credential for that provider. If you intended to remove it, ask a cluster administrator to verify the Secret's owner UID and other consumers before cleaning up the unlinked Secret.
+
+**Repairing a refused credential.** Check the Secret's name, purpose and owner UID against the current GameServer. A reused server name does not establish ownership. The panel refuses foreign, shared or differently named references. Have a cluster administrator verify consumers and detach an incorrect reference while the tunnel is disabled. Preserve the original Secret until its ownership is known. If you administer a Secret directly, set a single `metadata.ownerReferences` entry with `apiVersion: gameplane.local/v1alpha1`, `kind: GameServer`, and the live server's name and UID. Keep the credential separate from environment, backup, registry and RCON inputs.
+
 ### frp
 
 #### 1. Deploy frps on a VPS
@@ -133,10 +149,8 @@ spec:
   networking:
     expose: ClusterIP
     tunnel:
-      enabled: true
+      enabled: false
       provider: frp
-      credentialsSecretRef:
-        name: minecraft-tunneled-tunnel-auth
       frp:
         serverAddr: frp.example.com
         serverPort: 7000
@@ -144,8 +158,6 @@ spec:
           - name: game
             remotePort: 25565
 ```
-
-The `credentialsSecretRef.name` is the name that the dashboard or API write after you provide the credential.
 
 #### 3. Check the frp server's identity (recommended)
 
@@ -194,29 +206,7 @@ signed by it and names `serverAddr`. If you pin your own tunnel image with
 
 #### 4. Provide the credential
 
-The operator only mounts a credentials Secret whose `ownerReference` matches this GameServer's name **and UID** — a plain `kubectl create secret generic` Secret has none, and a Secret left over from a deleted same-name GameServer has a stale UID, so the operator refuses it and the GameServer's `TunnelReady` status condition
-reports `False` with reason `TunnelCredentialRefused`, naming the Secret (never
-its contents). The tunnel pod starts without credentials until the credential is
-provided (the Secret does not exist yet). Use one of these instead:
-
-- **Dashboard:** open the server's Networking tab and enter the credential
-  there — it creates the Secret with the correct ownerReference for you.
-- **API:** `PUT /servers/{name}:tunnel-credentials` with body
-  `{"provider": "frp", "values": {"token": "your-secure-token-here"}}`.
-- **kubectl, with an explicit ownerReference:** if you must create the Secret
-  directly, get the GameServer's UID with `kubectl -n gameplane-games get gameserver minecraft-tunneled -o jsonpath='{.metadata.uid}'`,
-  then set `metadata.ownerReferences` to point at the GameServer
-  (`apiVersion: gameplane.local/v1alpha1`, `kind: GameServer`, matching `name`
-  and `uid`) so the operator accepts it.
-
-To repair a Secret that is already refused: the dashboard and API always write
-`<server>-tunnel-auth`, so they fix a refused Secret with any other name by
-creating an owned one and pointing `credentialsSecretRef` at it. If the refused
-Secret is itself named `<server>-tunnel-auth`, they answer `409 Conflict`
-instead — add the ownerReference to it, or delete it and save the credential
-again.
-
-Players connect to `frp.example.com:25565`.
+[Save the frp token and enable the tunnel](#save-the-provider-and-credentials). The credential request body is `{"provider":"frp","values":{"token":"<frps-token>"}}`. Once the tunnel is ready, players connect to `frp.example.com:25565`.
 
 ### Tailscale
 
@@ -239,10 +229,8 @@ spec:
   networking:
     expose: ClusterIP
     tunnel:
-      enabled: true
+      enabled: false
       provider: tailscale
-      credentialsSecretRef:
-        name: minecraft-tailnet-tunnel-auth
       tailscale:
         hostname: my-minecraft-server
         tags:
@@ -250,7 +238,7 @@ spec:
           - tag:minecraft
 ```
 
-The pod joins your tailnet and is reachable via MagicDNS under the hostname you
+After you enable the tunnel, the pod joins your tailnet and is reachable via MagicDNS under the hostname you
 specify in `spec.networking.tunnel.tailscale.hostname` (or defaults to the
 GameServer name if left empty). Port 25565 is available to devices on your
 tailnet.
@@ -277,35 +265,13 @@ carries each port's TCP/UDP protocol. See the
 [disposable tailnet integration procedure](tailscale-forwarding-integration.md)
 for traffic, access-policy and restart checks.
 
-The `credentialsSecretRef.name` is the name that the dashboard or API write after you provide the credential.
-
 > **Private only.** The server is not exposed to the public internet — only to
 > devices on your Tailscale network. This is suitable for playing with friends
 > or family who are all on your tailnet.
 
 #### 3. Provide the credential
 
-The operator only mounts a credentials Secret whose `ownerReference` matches this GameServer's name **and UID** — a plain `kubectl create secret generic` Secret has none, and a Secret left over from a deleted same-name GameServer has a stale UID, so the operator refuses it and the GameServer's `TunnelReady` status condition
-reports `False` with reason `TunnelCredentialRefused`, naming the Secret (never
-its contents). The tunnel pod starts without credentials until the credential is
-provided (the Secret does not exist yet). Use one of these instead:
-
-- **Dashboard:** open the server's Networking tab and enter the credential
-  there — it creates the Secret with the correct ownerReference for you.
-- **API:** `PUT /servers/{name}:tunnel-credentials` with body
-  `{"provider": "tailscale", "values": {"authKey": "tskey-client-xxxxx"}}`.
-- **kubectl, with an explicit ownerReference:** if you must create the Secret
-  directly, get the GameServer's UID with `kubectl -n gameplane-games get gameserver minecraft-tailnet -o jsonpath='{.metadata.uid}'`,
-  then set `metadata.ownerReferences` to point at the GameServer
-  (`apiVersion: gameplane.local/v1alpha1`, `kind: GameServer`, matching `name`
-  and `uid`) so the operator accepts it.
-
-To repair a Secret that is already refused: the dashboard and API always write
-`<server>-tunnel-auth`, so they fix a refused Secret with any other name by
-creating an owned one and pointing `credentialsSecretRef` at it. If the refused
-Secret is itself named `<server>-tunnel-auth`, they answer `409 Conflict`
-instead — add the ownerReference to it, or delete it and save the credential
-again.
+[Save the reusable auth key and enable the tunnel](#save-the-provider-and-credentials). The credential request body is `{"provider":"tailscale","values":{"authKey":"<tailscale-key>"}}`.
 
 ### playit.gg
 
@@ -328,38 +294,14 @@ spec:
   networking:
     expose: ClusterIP
     tunnel:
-      enabled: true
+      enabled: false
       provider: playit
-      credentialsSecretRef:
-        name: minecraft-playit-tunnel-auth
       playit: {}
 ```
 
-The `credentialsSecretRef.name` is the name that the dashboard or API write after you provide the credential.
-
 #### 3. Provide the credential
 
-The operator only mounts a credentials Secret whose `ownerReference` matches this GameServer's name **and UID** — a plain `kubectl create secret generic` Secret has none, and a Secret left over from a deleted same-name GameServer has a stale UID, so the operator refuses it and the GameServer's `TunnelReady` status condition
-reports `False` with reason `TunnelCredentialRefused`, naming the Secret (never
-its contents). The tunnel pod starts without credentials until the credential is
-provided (the Secret does not exist yet). Use one of these instead:
-
-- **Dashboard:** open the server's Networking tab and enter the credential
-  there — it creates the Secret with the correct ownerReference for you.
-- **API:** `PUT /servers/{name}:tunnel-credentials` with body
-  `{"provider": "playit", "values": {"secretKey": "<your-secret-key>"}}`.
-- **kubectl, with an explicit ownerReference:** if you must create the Secret
-  directly, get the GameServer's UID with `kubectl -n gameplane-games get gameserver minecraft-playit -o jsonpath='{.metadata.uid}'`,
-  then set `metadata.ownerReferences` to point at the GameServer
-  (`apiVersion: gameplane.local/v1alpha1`, `kind: GameServer`, matching `name`
-  and `uid`) so the operator accepts it.
-
-To repair a Secret that is already refused: the dashboard and API always write
-`<server>-tunnel-auth`, so they fix a refused Secret with any other name by
-creating an owned one and pointing `credentialsSecretRef` at it. If the refused
-Secret is itself named `<server>-tunnel-auth`, they answer `409 Conflict`
-instead — add the ownerReference to it, or delete it and save the credential
-again.
+[Save the playit secret key and enable the tunnel](#save-the-provider-and-credentials). The credential request body is `{"provider":"playit","values":{"secretKey":"<playit-key>"}}`.
 
 Wait for the pod to reach `Running` state. Once the tunnel pod connects and
 reports the assigned address, it appears in `status.endpoints`. The address
@@ -495,9 +437,10 @@ If you want to avoid reconnects on wake, consider:
    the server's certificate was refused: it is not signed by that CA, does not
    name `serverAddr`, or has expired.
 
-3. **Verify the credential Secret:**
+3. **Check ownership and key names without printing credential values.** Replace the example names with your server and Secret.
    ```bash
-   kubectl -n gameplane-games get secret <secret-name> -o yaml
+   kubectl -n gameplane-games get gameserver minecraft-tunneled -o jsonpath='{.metadata.uid}{"\n"}'
+   kubectl -n gameplane-games get secret minecraft-tunneled-tunnel-auth -o go-template='{{range .metadata.ownerReferences}}{{println .apiVersion .kind .name .uid}}{{end}}{{range $key, $_ := .data}}{{println $key}}{{end}}'
    ```
    Ensure the keys match the provider's requirements (`token` for frp, `authKey`
    for Tailscale, `secretKey` for playit). If the Secret lacks an ownerReference

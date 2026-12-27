@@ -20,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -55,6 +56,9 @@ const lifecycleConflictRetry = time.Second
 type GameServerReconciler struct {
 	client.Client
 	APIReader client.Reader
+	// captureIndex is the manager cache with the pending capture owner index.
+	// Standalone reconcilers without an index always use live discovery.
+	captureIndex client.Reader
 	// WakeStartLimit caps simultaneous idle cold starts across managed namespaces.
 	WakeStartLimit     int
 	WakeStartNamespace string
@@ -735,6 +739,9 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		logger.Error(err, "reconcile node placement")
 	}
 	if err := r.reconcileCapture(ctx, &gs); err != nil {
+		if apierrors.IsConflict(err) {
+			return requeueOnConflict(ctrl.Result{}, err)
+		}
 		logger.Error(err, "reconcile capture")
 		return ctrl.Result{}, err
 	}
@@ -824,6 +831,10 @@ const gameServerWorkers = 8
 
 // SetupWithManager configures the controller manager to watch GameServer and its owned resources.
 func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &gameplanev1alpha1.NetworkCapture{}, captureStopOwnerIndex, captureStopOwner); err != nil {
+		return fmt.Errorf("index capture stop candidates: %w", err)
+	}
+	r.captureIndex = mgr.GetCache()
 	b := ctrl.NewControllerManagedBy(mgr).
 		WithOptions(controller.Options{MaxConcurrentReconciles: gameServerWorkers}).
 		For(&gameplanev1alpha1.GameServer{}).
@@ -935,7 +946,7 @@ func (r *GameServerReconciler) reconcilePVC(
 	// carries the explicit re-attach annotation for this GameServer.
 	reattached := false
 	mutate := func() error {
-		if pvc.CreationTimestamp.IsZero() {
+		if pvc.ResourceVersion == "" {
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 			pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: size}
 			if gs.Spec.Storage != nil && gs.Spec.Storage.StorageClassName != nil {
@@ -952,11 +963,7 @@ func (r *GameServerReconciler) reconcilePVC(
 			// size is >= the snapshot's restoreSize by construction (the
 			// snapshot came from a PVC of that size).
 			if gs.Spec.Storage != nil && gs.Spec.Storage.DataSource != nil {
-				reader := r.APIReader
-				if reader == nil {
-					reader = r.Client
-				}
-				if err := validateBackupSnapshotSource(ctx, reader, gs.Namespace, gs.Spec.Storage.DataSource.Name); err != nil {
+				if err := validateBackupSnapshotSource(ctx, r.wipeReader(), gs.Namespace, gs.Spec.Storage.DataSource.Name, gs.Annotations); err != nil {
 					return err
 				}
 				apiGroup := "snapshot.storage.k8s.io"
@@ -1015,7 +1022,7 @@ func (r *GameServerReconciler) reconcileService(
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace},
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
+	err := r.reconcileServerChild(ctx, gs, svc, func() error {
 		wasLoadBalancer := svc.ResourceVersion != "" && svc.Spec.Type == corev1.ServiceTypeLoadBalancer
 		svc.Spec.Type = gameServiceType(gs)
 		// The class can only be set as the Service becomes a LoadBalancer
@@ -1068,7 +1075,7 @@ func (r *GameServerReconciler) reconcileService(
 			labels[PortPoolServiceLabel] = rec.pool
 		}
 		applyManagedServiceLabels(svc, labels)
-		return controllerutil.SetControllerReference(gs, svc, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -1110,13 +1117,13 @@ func (r *GameServerReconciler) replaceServiceForClassChange(
 		(svc.Spec.LoadBalancerClass != nil && *svc.Spec.LoadBalancerClass == *want) {
 		return nil
 	}
-	if !metav1.IsControlledBy(&svc, gs) {
+	if !hasSoleController(&svc, gs, "GameServer") {
 		return nil
 	}
 	// The UID precondition keeps the delete to the Service checked above, not
 	// a same-name one that replaced it in the meantime.
 	uid := svc.UID
-	if err := r.Delete(ctx, &svc, client.Preconditions{UID: &uid}); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.Delete(ctx, &svc, client.Preconditions{UID: &uid, ResourceVersion: &svc.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete Service for a loadBalancerClass change: %w", err)
 	}
 	return errServiceReplaced
@@ -1489,7 +1496,7 @@ func (r *GameServerReconciler) reconcileAgentService(
 	if serving {
 		selector = filesPodLabels(gs)
 	}
-	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
+	err = r.reconcileServerChild(ctx, gs, svc, func() error {
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
 		// The agent must be reachable while the game container is still
 		// starting (console/files/logs during long world generation), so
@@ -1517,7 +1524,7 @@ func (r *GameServerReconciler) reconcileAgentService(
 				Protocol:   corev1.ProtocolTCP,
 			},
 		}
-		return controllerutil.SetControllerReference(gs, svc, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -1573,14 +1580,7 @@ func (r *GameServerReconciler) reconcileNetworkPolicy(
 		// template advertises no ports. Only delete when the policy exists
 		// and we actually own it — never remove one a human or another
 		// controller created out-of-band.
-		var existing networkingv1.NetworkPolicy
-		if err := r.Get(ctx, client.ObjectKeyFromObject(np), &existing); err != nil {
-			return client.IgnoreNotFound(err)
-		}
-		if !metav1.IsControlledBy(&existing, gs) {
-			return nil
-		}
-		return client.IgnoreNotFound(r.Delete(ctx, &existing))
+		return r.deleteIfControlledBy(ctx, gs, np)
 	}
 
 	from := make([]networkingv1.NetworkPolicyPeer, 0, len(r.GameIngressFromCIDRs)+len(r.GameIngressFromSelectors))
@@ -1591,7 +1591,7 @@ func (r *GameServerReconciler) reconcileNetworkPolicy(
 	}
 	from = append(from, r.GameIngressFromSelectors...)
 
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
+	err := r.reconcileServerChild(ctx, gs, np, func() error {
 		np.Spec.PodSelector = metav1.LabelSelector{
 			MatchLabels: map[string]string{
 				"app.kubernetes.io/name":     "gameplane-game",
@@ -1603,7 +1603,7 @@ func (r *GameServerReconciler) reconcileNetworkPolicy(
 			From:  from,
 			Ports: ports,
 		}}
-		return controllerutil.SetControllerReference(gs, np, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -1731,7 +1731,7 @@ func (r *GameServerReconciler) desiredReplicas(
 		if err != nil {
 			return 0, 0, err
 		}
-		if !metav1.IsControlledBy(&ss, gs) {
+		if !currentServerWorkload(&ss, gs) {
 			return 0, 0, fmt.Errorf("protected StatefulSet belongs to another GameServer")
 		}
 		if ss.Spec.Replicas == nil {
@@ -1904,6 +1904,9 @@ func (r *GameServerReconciler) softStop(
 	case err != nil:
 		return 0, 0, err
 	}
+	if !currentServerWorkload(&ss, gs) {
+		return 0, 0, fmt.Errorf("cannot stop an unrelated or terminating StatefulSet")
+	}
 	if ss.Status.ReadyReplicas == 0 {
 		return 0, 0, nil
 	}
@@ -2001,23 +2004,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 	image := resolveImage(gs, tmpl, ver)
 	workers := wipeInventory(inventory)
 
-	// Validate gs.Spec.Env secret and configmap references: any SecretKeyRef
-	// or ConfigMapKeyRef must target a server-owned resource. Referencing
-	// resources belonging to other subsystems (destinations, auth, other servers)
-	// is refused to prevent data exfiltration.
-	if err := r.validateServerEnvSources(ctx, gs); err != nil {
-		return err
-	}
-	// Template and version env come from module content, which may be third
-	// party; hold their Secret and ConfigMap references to the same rule.
-	if err := r.validateTemplateEnvSources(ctx, gs, tmpl, ver); err != nil {
-		return err
-	}
-
 	ss := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace},
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, ss, func() error {
+	err := r.reconcileServerChild(ctx, gs, ss, func() error {
 		labels := map[string]string{
 			"app.kubernetes.io/name":     "gameplane-game",
 			"app.kubernetes.io/instance": gs.Name,
@@ -2040,14 +2030,19 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		if live.Annotations[effectiveTemplateAnnotation] != gs.Annotations[effectiveTemplateAnnotation] {
 			return fmt.Errorf("effective template changed before StatefulSet mutation")
 		}
-		if owner := metav1.GetControllerOf(ss); owner != nil && owner.UID != live.UID {
-			return fmt.Errorf("StatefulSet belongs to a different GameServer identity")
-		}
 		if gs.Annotations[wakeStartParkedAnnotation] != live.Annotations[wakeStartParkedAnnotation] || gs.Annotations[wakeStartEpisodeAnnotation] != live.Annotations[wakeStartEpisodeAnnotation] {
 			return fmt.Errorf("wake reservation changed before StatefulSet mutation")
 		}
-		grantErr := r.reconcileExternalRCON(ctx, &live, resolveRCON(gs, tmpl))
-		if grantErr != nil && (ss.ResourceVersion == "" || !metav1.IsControlledBy(ss, &live)) {
+		var grantErr error
+		if live.Generation != gs.Generation || live.DeletionTimestamp != nil ||
+			!apiequality.Semantic.DeepEqual(live.Status.Modpack, gs.Status.Modpack) ||
+			live.Annotations[gameplanev1alpha1.ModpackRemoveAnnotation] != gs.Annotations[gameplanev1alpha1.ModpackRemoveAnnotation] ||
+			live.Annotations[gameplanev1alpha1.ModpackAdoptedAnnotation] != gs.Annotations[gameplanev1alpha1.ModpackAdoptedAnnotation] {
+			grantErr = fmt.Errorf("GameServer changed before credential projection: %w", errLifecycleGenerationChanged)
+		} else {
+			grantErr = r.workloadCredentials(ctx, gs, tmpl, ver)
+		}
+		if grantErr != nil && ss.ResourceVersion == "" {
 			return grantErr
 		}
 		if live.Annotations[wakeStartParkedAnnotation] != "" && live.Annotations[lifecycleOperationAnnotation] == "" {
@@ -2501,7 +2496,7 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		// /statm are world-readable, so no extra capabilities are needed.
 		shareProcess := true
 		ss.Spec.Template.Spec.ShareProcessNamespace = &shareProcess
-		return controllerutil.SetControllerReference(gs, ss, r.Scheme)
+		return nil
 	})
 	if err != nil {
 		return err
@@ -2762,8 +2757,9 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 		return r.patchCaptureStatus(ctx, gs, base)
 	}
 
+	reader := r.wipeReader()
 	var pod corev1.Pod
-	podErr := r.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: gs.Name + "-0"}, &pod)
+	podErr := reader.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: gs.Name + "-0"}, &pod)
 	switch {
 	case apierrors.IsNotFound(podErr):
 		// No pod yet (still provisioning) — nothing to inject into and
@@ -2772,6 +2768,16 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 		return r.patchCaptureStatus(ctx, gs, base)
 	case podErr != nil:
 		return fmt.Errorf("get game pod for capture reconciliation: %w", podErr)
+	}
+	owned, err := capturePodOwnedBy(ctx, reader, gs, &pod)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !owned {
+		return nil
 	}
 
 	if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] == "restricted" || (gs.Spec.Capture != nil && gs.Spec.Capture.NodeDiagnostic) {
@@ -2826,24 +2832,33 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 // the annotation, so replaying an already-stopped capture on every
 // reconcile can't keep bumping it and churning the status patch forever.
 func (r *GameServerReconciler) stopActiveCaptures(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
-	var captures gameplanev1alpha1.NetworkCaptureList
-	if err := r.List(ctx, &captures, client.InNamespace(gs.Namespace)); err != nil {
+	captures, err := r.captureStopCandidates(ctx, gs)
+	if err != nil {
 		return fmt.Errorf("list network captures for %s: %w", gs.Name, err)
 	}
 
 	now := metav1.Now()
-	for i := range captures.Items {
-		nc := &captures.Items[i]
-		if nc.Spec.ServerRef.Name != gs.Name || isTerminalCapturePhase(nc.Status.Phase) {
+	for i := range captures {
+		nc := &captures[i]
+		if isTerminalCapturePhase(nc.Status.Phase) || !captureOwnerMatches(nc, gs) {
 			continue
 		}
 		if _, requested := nc.Annotations[stopRequestedAnnotation]; !requested {
+			// A stale disabled observation must not stop a newly enabled
+			// server's capture, even if the server name and UID still match.
+			var live gameplanev1alpha1.GameServer
+			if err := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(gs), &live); err != nil {
+				return fmt.Errorf("verify disabled capture on %s: %w", gs.Name, err)
+			}
+			if live.UID != gs.UID || live.Generation != gs.Generation || live.Spec.Capture != nil && live.Spec.Capture.Enabled {
+				return captureChanged(nc)
+			}
 			base := nc.DeepCopy()
 			if nc.Annotations == nil {
 				nc.Annotations = map[string]string{}
 			}
 			nc.Annotations[stopRequestedAnnotation] = now.UTC().Format(time.RFC3339)
-			if err := r.Patch(ctx, nc, client.MergeFrom(base)); err != nil {
+			if err := r.Patch(ctx, nc, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 				return fmt.Errorf("request stop of capture %s: %w", nc.Name, err)
 			}
 			gs.Status.Capture.LastCaptureTime = &now
@@ -2859,10 +2874,36 @@ func (r *GameServerReconciler) stopActiveCaptures(ctx context.Context, gs *gamep
 // function never clobbers fields other reconcile steps concurrently own
 // (e.g. the agent sidecar's status.agent heartbeat).
 func (r *GameServerReconciler) patchCaptureStatus(ctx context.Context, gs, base *gameplanev1alpha1.GameServer) error {
-	// Patch responses contain the full GameServer, even for a no-op patch.
-	// Keep the caller's snapshot coherent with its already-derived idle state
-	// so a fresh response cannot turn an older idle clock into a stale write.
-	if err := r.Status().Patch(ctx, gs.DeepCopy(), client.MergeFrom(base)); err != nil {
+	if apiequality.Semantic.DeepEqual(gs.Status.Capture, base.Status.Capture) {
+		return nil
+	}
+	// Keep the caller's snapshot coherent with its already-derived idle state.
+	// A heartbeat, idle clock update or rollout annotation may have advanced
+	// resourceVersion. Rebase only this field once, never a stale observation
+	// about a different capture, server or generation.
+	write := func(from, to *gameplanev1alpha1.GameServer) error {
+		patch := client.MergeFromWithOptions(from, client.MergeFromWithOptimisticLock{})
+		return r.Status().Patch(ctx, to, patch)
+	}
+	patched := gs.DeepCopy()
+	err := write(base, patched)
+	if err == nil {
+		gs.ResourceVersion = patched.ResourceVersion
+	}
+	if apierrors.IsConflict(err) {
+		var current gameplanev1alpha1.GameServer
+		if readErr := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(base), &current); readErr != nil {
+			return fmt.Errorf("refresh %s for capture status: %w", gs.Name, readErr)
+		}
+		if current.UID != "" && current.UID == base.UID && current.DeletionTimestamp.IsZero() &&
+			current.Generation == base.Generation && apiequality.Semantic.DeepEqual(current.Spec.Capture, base.Spec.Capture) &&
+			apiequality.Semantic.DeepEqual(current.Status.Capture, base.Status.Capture) {
+			next := current.DeepCopy()
+			next.Status.Capture = gs.Status.Capture.DeepCopy()
+			err = write(&current, next)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("patch capture status for %s: %w", gs.Name, err)
 	}
 	return nil
@@ -3089,17 +3130,24 @@ func gameContainerSecurityContextResolved(runAsUser, runAsGroup *int64) *corev1.
 // gs.Name and gs.UID. Referencing unowned Secrets or ConfigMaps (such as restic credentials,
 // auth provider secrets, or other servers' secrets/configmaps) is refused.
 func (r *GameServerReconciler) validateServerEnvSources(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
-	for _, ev := range gs.Spec.Env {
+	return r.validateEnvSources(ctx, gs, nil, gs.Spec.Env)
+}
+
+func (r *GameServerReconciler) validateEnvSources(ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, env []corev1.EnvVar) error {
+	if err := checkInputPurpose(gs, tmpl, env); err != nil {
+		return err
+	}
+	for _, ev := range env {
 		if ev.ValueFrom == nil {
 			continue
 		}
 		if ev.ValueFrom.SecretKeyRef != nil {
 			secName := ev.ValueFrom.SecretKeyRef.Name
 			var sec corev1.Secret
-			if err := r.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: secName}, &sec); err != nil {
+			if err := r.wipeReader().Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: secName}, &sec); err != nil {
 				return fmt.Errorf("secret reference %q in spec.env: %w", secName, err)
 			}
-			if !isServerOwnedSecret(&sec, gs) {
+			if !canMountServerSecret(&sec, gs) {
 				return fmt.Errorf("secret reference %q in spec.env is not owned by GameServer %s/%s",
 					secName, gs.Namespace, gs.Name)
 			}
@@ -3107,7 +3155,7 @@ func (r *GameServerReconciler) validateServerEnvSources(ctx context.Context, gs 
 		if ev.ValueFrom.ConfigMapKeyRef != nil {
 			cmName := ev.ValueFrom.ConfigMapKeyRef.Name
 			var cm corev1.ConfigMap
-			if err := r.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: cmName}, &cm); err != nil {
+			if err := r.wipeReader().Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: cmName}, &cm); err != nil {
 				return fmt.Errorf("configmap reference %q in spec.env: %w", cmName, err)
 			}
 			if !isServerOwnedConfigMap(&cm, gs) {
@@ -3120,8 +3168,8 @@ func (r *GameServerReconciler) validateServerEnvSources(ctx context.Context, gs 
 }
 
 // validateTemplateEnvSources applies validateServerEnvSources' ownership rule
-// to the env entries the GameTemplate and the selected GameVersion add, so a
-// module can't read another server's or a backup destination's Secret.
+// to the GameTemplate, selected catalog or custom version, and applied pack.
+// A pack waiting on a backup may still be rendering the previous provider.
 func (r *GameServerReconciler) validateTemplateEnvSources(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer,
 	tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion,
@@ -3130,9 +3178,8 @@ func (r *GameServerReconciler) validateTemplateEnvSources(
 	if ver != nil {
 		env = append(env, ver.Env...)
 	}
-	probe := gs.DeepCopy()
-	probe.Spec.Env = env
-	if err := r.validateServerEnvSources(ctx, probe); err != nil {
+	env = append(env, modpackPackEnv(gs, tmpl)...)
+	if err := r.validateEnvSources(ctx, gs, tmpl, env); err != nil {
 		return fmt.Errorf("template %s env: %w", tmpl.Name, err)
 	}
 	return nil
@@ -3143,46 +3190,26 @@ func (r *GameServerReconciler) validateServerEnvSecrets(ctx context.Context, gs 
 	return r.validateServerEnvSources(ctx, gs)
 }
 
-// isServerOwnedSecret reports whether the given Secret belongs to gs by checking
-// for an OwnerReference matching the GameServer's Kind, Name, and UID.
-// Canonical name suffixes and user-settable labels are NOT treated as proof of ownership.
-func isServerOwnedSecret(sec *corev1.Secret, gs *gameplanev1alpha1.GameServer) bool {
-	if sec == nil || gs == nil || gs.Name == "" {
+// The same live GameServer must be the sole owner. A name, label, external
+// kind with the same spelling, or two absent UIDs cannot establish ownership.
+func ownedServerInput(obj metav1.Object, gs *gameplanev1alpha1.GameServer) bool {
+	if gs == nil || gs.Name == "" || gs.UID == "" || gs.Namespace == "" ||
+		gs.DeletionTimestamp != nil || obj.GetDeletionTimestamp() != nil || obj.GetNamespace() != gs.Namespace {
 		return false
 	}
-	for _, ref := range sec.OwnerReferences {
-		if ref.Kind == "GameServer" && ref.Name == gs.Name {
-			if gs.UID != "" && ref.UID != gs.UID {
-				continue
-			}
-			if gs.UID == "" && ref.UID != "" {
-				continue
-			}
-			return true
-		}
-	}
-	return false
+	return hasSoleOwner(obj, gs, "GameServer")
 }
 
-// isServerOwnedConfigMap reports whether the given ConfigMap belongs to gs by checking
-// for an OwnerReference matching the GameServer's Kind, Name, and UID.
-// Canonical name suffixes and user-settable labels are NOT treated as proof of ownership.
+func isServerOwnedSecret(sec *corev1.Secret, gs *gameplanev1alpha1.GameServer) bool {
+	return sec != nil && sec.Labels[backupDestinationLabel] != "true" && ownedServerInput(sec, gs)
+}
+
 func isServerOwnedConfigMap(cm *corev1.ConfigMap, gs *gameplanev1alpha1.GameServer) bool {
-	if cm == nil || gs == nil || gs.Name == "" {
-		return false
-	}
-	for _, ref := range cm.OwnerReferences {
-		if ref.Kind == "GameServer" && ref.Name == gs.Name {
-			if gs.UID != "" && ref.UID != gs.UID {
-				continue
-			}
-			if gs.UID == "" && ref.UID != "" {
-				continue
-			}
-			return true
-		}
-	}
-	return false
+	return cm != nil && ownedServerInput(cm, gs)
+}
+
+func canMountServerSecret(sec *corev1.Secret, gs *gameplanev1alpha1.GameServer) bool {
+	return isServerOwnedSecret(sec, gs) && !serviceSecret(sec) && (gs.Spec.BackupPolicy == nil || sec.Name != gs.Spec.BackupPolicy.RepoRef.Name)
 }
 
 // gamePodSecurityContext returns the pod-level SecurityContext for the
@@ -3358,24 +3385,16 @@ func (r *GameServerReconciler) reconcileBackupSchedule(
 		return r.deleteIfControlledBy(ctx, gs, bs)
 	}
 
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, bs, func() error {
-		bs.Spec.ServerRef = gameplanev1alpha1.LocalObjectRef{Name: gs.Name}
-		bs.Spec.PowerPolicy = gs.Spec.BackupPolicy.PowerPolicy
-		bs.Spec.VolumePolicy = gs.Spec.BackupPolicy.VolumePolicy
-		bs.Spec.Schedule = gs.Spec.BackupPolicy.Schedule
-		bs.Spec.RepoRef = &gs.Spec.BackupPolicy.RepoRef
-		bs.Spec.Retention = gs.Spec.BackupPolicy.Retention
-		bs.Spec.Suspend = gs.Spec.BackupPolicy.Suspend
-		// InlineBackupPolicy exposes no quiesce field, so this is the only
-		// place that sets it. bs.Spec.Quiesce has no `omitempty` (see its
-		// doc comment), so leaving it unset here would send an explicit
-		// `false` on every Create/Update via the typed client and defeat
-		// the CRD's `default: true` (F-045) — always send the true the CRD
-		// documents as the default.
-		bs.Spec.Quiesce = true
-		return controllerutil.SetControllerReference(gs, bs, r.Scheme)
+	err := r.reconcileServerChild(ctx, gs, bs, func() error {
+		if err := setInlineSchedule(bs, gs); err != nil {
+			return err
+		}
+		return nil
 	})
-	return err
+	if err != nil {
+		return fmt.Errorf("reconcile inline backup schedule: %w", err)
+	}
+	return nil
 }
 
 // setPhase updates the GameServer status phase and ready condition message.
@@ -3386,7 +3405,7 @@ func (r *GameServerReconciler) setPhase(
 	// written status.agent — see reconcileStatus for the full rationale.
 	base := gs.DeepCopy()
 	markFailed(gs, msg)
-	return r.Status().Patch(ctx, gs, client.MergeFrom(base))
+	return r.Status().Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
 
 // markFailed sets the Failed phase and the Ready=False condition with msg on
@@ -3467,14 +3486,16 @@ func (r *GameServerReconciler) listServiceEvents(
 		}
 	}
 
+	*events = nil
+	reader := r.wipeReader()
 	var svc corev1.Service
-	svcKnown := r.Get(ctx, types.NamespacedName{Name: gs.Name, Namespace: gs.Namespace}, &svc) == nil
-
-	var eventList corev1.EventList
-	reader := r.APIReader
-	if reader == nil {
-		reader = r.Client
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &svc); err != nil {
+		return client.IgnoreNotFound(err)
 	}
+	if svc.UID == "" || svc.DeletionTimestamp != nil || !hasSoleController(&svc, gs, "GameServer") {
+		return nil
+	}
+	var eventList corev1.EventList
 	if err := reader.List(ctx, &eventList, client.InNamespace(gs.Namespace)); err != nil {
 		return fmt.Errorf("list events in namespace %s: %w", gs.Namespace, err)
 	}
@@ -3482,14 +3503,8 @@ func (r *GameServerReconciler) listServiceEvents(
 	matched := make([]corev1.Event, 0, len(eventList.Items))
 	for i := range eventList.Items {
 		ev := eventList.Items[i]
-		if ev.InvolvedObject.Kind != "Service" || ev.InvolvedObject.Name != gs.Name {
-			continue
-		}
-		// When the live Service is readable, pin the match to its UID so
-		// events left over from a previous Service of the same name are not
-		// attributed to the current one. If it is not readable, fall back to
-		// the name match rather than dropping every event.
-		if svcKnown && ev.InvolvedObject.UID != "" && ev.InvolvedObject.UID != svc.UID {
+		if ev.InvolvedObject.Kind != "Service" || ev.InvolvedObject.Name != gs.Name ||
+			ev.InvolvedObject.UID != svc.UID || ev.InvolvedObject.Namespace != gs.Namespace {
 			continue
 		}
 		matched = append(matched, ev)

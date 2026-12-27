@@ -2,9 +2,11 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +19,12 @@ import (
 
 func seedConfigRow(t *testing.T, s *db.Store, key, blob string) {
 	t.Helper()
-	_, err := s.DB.ExecContext(context.Background(),
+	seedConfigRowContext(t.Context(), t, s, key, blob)
+}
+
+func seedConfigRowContext(ctx context.Context, t *testing.T, s *db.Store, key, blob string) {
+	t.Helper()
+	_, err := s.DB.ExecContext(ctx,
 		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, blob, db.NowTimestamp())
 	if err != nil {
@@ -70,21 +77,80 @@ func TestRegistry_DefaultsWithoutRow(t *testing.T) {
 	}
 }
 
-// A malformed row falls back to local login on SQLite. PostgreSQL fails closed on purpose (see
-// Registry.snapshot), so there the row must not silently bring local login back.
-func TestRegistry_MalformedRowFailsOpen(t *testing.T) {
-	s := newAuthDB(t)
-	seedConfigRow(t, s, "auth", `{not json`)
-	reg := NewRegistry(s, staticSecrets(nil), nil, "", nil)
-	got := reg.LocalEnabled(context.Background())
-	if s.Driver == "postgres" {
-		if got {
-			t.Fatal("malformed auth row must fail closed on PostgreSQL")
-		}
-		return
+func TestRegistryMalformedPolicyDeniesLocalAndOIDC(t *testing.T) {
+	store := newAuthDB(t)
+	ctx := t.Context()
+	idp := newFakeIDP(t, "gameplane")
+	idp.nonce = "helm-after-config-change"
+	helm, err := NewOIDCWithPolicy(ctx, idp.issuer(), "gameplane", "secret", "https://panel.example/callback", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !got {
-		t.Fatal("malformed auth row must degrade to local login, not a lockout")
+	reg := NewRegistry(store, staticSecrets(secretFor("corp")), helm, "", nil)
+	sessions := NewSessionStore(store)
+	for _, row := range []string{
+		`{not json`, `null`, `{}`, `{"providers":null}`, `{"providers":[{}]}`,
+		`{"providers":[{"kind":"local","enabled":false,"Enabled":true}]}`,
+		`{"providers":[{"kind":"local","enabled":true}],"helmOverride":{"roleRules":true}}`,
+	} {
+		seedConfigRow(t, store, "auth", row)
+		if reg.LocalEnabled(ctx) || len(reg.Enabled(ctx)) != 0 {
+			t.Fatal("malformed policy exposed a sign-in method")
+		}
+		if _, err := reg.HelmRoleOverrides(ctx); err == nil {
+			t.Fatal("malformed policy dropped the Helm restrictions")
+		}
+		for _, name := range []string{HelmProviderName, "corp"} {
+			if client, err := reg.OIDCFor(ctx, name); client != nil || err == nil {
+				t.Fatalf("malformed policy resolved %q", name)
+			}
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, "POST", "/auth/login", nil)
+		NewLocal(store).HandleLogin(sessions, reg).ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("local login under malformed policy = %d", rec.Code)
+		}
+	}
+	if rec := callbackViaIDP(t, helm, sessions, idp.nonce); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("in-flight Helm callback status = %d", rec.Code)
+	}
+	var created bool
+	if err := store.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users) OR EXISTS(SELECT 1 FROM sessions)").Scan(&created); err != nil || created {
+		t.Fatalf("malformed policy created an account or session: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if reg.LocalEnabled(ctx) || len(reg.Enabled(ctx)) != 0 {
+		t.Fatal("failed configuration read restored local login")
+	}
+	if _, err := reg.HelmRoleOverrides(ctx); err == nil {
+		t.Fatal("failed configuration read dropped Helm restrictions")
+	}
+}
+
+func TestRegistryHelmOnlyPolicyDoesNotEnableLocal(t *testing.T) {
+	store := newAuthDB(t)
+	ctx := t.Context()
+	helm := &OIDC{}
+	reg := NewRegistry(store, nil, helm, "", nil)
+	withoutHelm := NewRegistry(store, nil, nil, "", nil)
+	for _, row := range []string{`{"providers":[]}`, `{"helmOverride":{"defaultRole":"deny"}}`} {
+		seedConfigRow(t, store, "auth", row)
+		if methods := reg.Enabled(ctx); len(methods) != 1 || methods[0].Name != HelmProviderName || reg.LocalEnabled(ctx) {
+			t.Fatal("valid Helm-only policy lost Helm or enabled local")
+		}
+		if client, err := reg.OIDCFor(ctx, HelmProviderName); client != helm || err != nil {
+			t.Fatalf("valid Helm provider unavailable: %v", err)
+		}
+		if withoutHelm.LocalEnabled(ctx) || len(withoutHelm.Enabled(ctx)) != 0 {
+			t.Fatal("missing Helm issuer restored local login")
+		}
+	}
+	seedConfigRow(t, store, "auth", `{"providers":[{"kind":"oidc","name":"corp","enabled":true,"issuer":"https://example.test","clientID":"panel"}]}`)
+	if !withoutHelm.LocalEnabled(ctx) {
+		t.Fatal("legacy non-empty list without local lost the implicit login method")
 	}
 }
 
@@ -166,14 +232,185 @@ func TestRegistry_UnknownDisabledLocal(t *testing.T) {
 	}
 }
 
-func TestRegistryPostgresCacheTracksProviderCredentialsAndRedirect(t *testing.T) {
+func TestRegistryRejectsAmbiguousOrIncompleteProviders(t *testing.T) {
+	store := newAuthDB(t)
+	seedExternalURL(t, store)
+	idp := newFakeIDP(t, "gameplane")
+	valid := providerRow("corp", idp.issuer(), true)
+	reg := NewRegistry(store, staticSecrets(secretFor("corp")), nil, "", nil)
+	for _, row := range []string{
+		authRow(providerRow("corp", "", true)),
+		authRow(strings.Replace(valid, "gameplane", " ", 1)),
+		authRow(strings.Replace(valid, "oidc", "unknown", 1)),
+		authRow(valid, valid),
+	} {
+		seedConfigRow(t, store, "auth", row)
+		if client, err := reg.OIDCFor(t.Context(), "corp"); client != nil || !errors.Is(err, ErrUnknownProvider) {
+			t.Fatalf("incomplete provider resolved: %v", err)
+		}
+	}
+	seedConfigRow(t, store, "auth", authRow(valid))
+	if client, err := NewRegistry(store, nil, nil, "", nil).OIDCFor(t.Context(), "corp"); client != nil || err == nil {
+		t.Fatalf("missing Secret reader: %v", err)
+	}
+	if idp.discoveryHits.Load() != 0 {
+		t.Fatal("invalid recipient reached issuer discovery")
+	}
+}
+
+func TestRegistryChecksStagedSecretRecipientBeforeUsingCachedClient(t *testing.T) {
+	store := newAuthDB(t)
+	seedExternalURL(t, store)
+	idp := newFakeIDP(t, "gameplane")
+	issuer := idp.issuer()
+	seedConfigRow(t, store, "auth", authRow(providerRow("corp", issuer, true)))
+	secrets := secretFor("corp")
+	data := secrets["gameplane-auth-corp"]
+	reg := NewRegistry(store, staticSecrets(secrets), nil, "", nil)
+	legacy, err := reg.OIDCFor(t.Context(), "corp")
+	if err != nil || legacy == nil {
+		t.Fatalf("legacy provider: %v", err)
+	}
+	want := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf(`["oidc",%q,"gameplane"]`, issuer))))
+	for _, digest := range []string{
+		"", "not-a-digest", strings.ToUpper(want),
+		ProviderRecipientSHA256("google", issuer, "gameplane"),
+		ProviderRecipientSHA256("oidc", issuer+"/other", "gameplane"),
+		ProviderRecipientSHA256("oidc", issuer, "other"),
+	} {
+		data["authRecipientSHA256"] = []byte(digest)
+		if client, err := reg.OIDCFor(t.Context(), "corp"); err == nil || client != nil || strings.Contains(err.Error(), string(data["clientSecret"])) {
+			t.Fatal("mismatched staged Secret returned a cached client or exposed a credential")
+		}
+	}
+	data["authRecipientSHA256"] = []byte(want)
+	data["clientSecret"] = []byte("rotated")
+	if client, err := reg.OIDCFor(t.Context(), "corp"); err != nil || client == legacy || client.oauth.ClientSecret != "rotated" {
+		t.Fatalf("matching staged Secret did not rotate: %v", err)
+	}
+}
+
+func TestRegistryRevalidatesIssuerAndRolePolicyDuringCallback(t *testing.T) {
+	store := newAuthDB(t)
+	seedExternalURL(t, store)
+	idp := newFakeIDP(t, "gameplane")
+	idp.nonce = "current-policy"
+	idp.groups = []string{"operators"}
+	enabled := providerRow("corp", idp.issuer(), true)
+	disabled := providerRow("corp", idp.issuer(), false)
+	admin := strings.TrimSuffix(enabled, "}") + `,"roleRules":[{"group":"operators","role":"admin"}]}`
+	seedConfigRow(t, store, "auth", authRow(admin))
+	reg := NewRegistry(store, staticSecrets(secretFor("corp")), nil, "", nil)
+	client, err := reg.OIDCFor(t.Context(), "corp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := NewSessionStore(store)
+	login := func(status, users, count int) {
+		t.Helper()
+		rr := callbackViaIDP(t, client, sessions, idp.nonce)
+		if rr.Code != status {
+			t.Fatalf("stale client login status %d, want %d", rr.Code, status)
+		}
+		var gotUsers, gotSessions int
+		if err := store.DB.QueryRowContext(t.Context(), "SELECT (SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM sessions)").Scan(&gotUsers, &gotSessions); err != nil || gotUsers != users || gotSessions != count {
+			t.Fatalf("users=%d sessions=%d, want %d and %d: %v", gotUsers, gotSessions, users, count, err)
+		}
+	}
+	for _, replacement := range []string{
+		disabled, enabled, providerRow("corp", "https://replacement.example", true),
+		strings.Replace(admin, "gameplane", "new-client", 1), providerRow("other", idp.issuer(), true),
+	} {
+		seedConfigRow(t, store, "auth", authRow(replacement))
+		login(http.StatusForbidden, 0, 0)
+	}
+	// The provider can also be disabled after a valid role decision commits
+	// but before session issuance obtains the management lock.
+	seedConfigRow(t, store, "auth", authRow(admin))
+	client.AttachAuditWriteSyncFunc(func(ctx context.Context, _, _, _, _ string, _ int) error {
+		seedConfigRowContext(ctx, t, store, "auth", authRow(disabled))
+		return nil
+	})
+	login(http.StatusForbidden, 1, 0)
+	client.AttachAuditWriteSyncFunc(nil)
+	seedConfigRow(t, store, "auth", authRow(admin, providerRow("other", idp.issuer(), false)))
+	login(http.StatusFound, 1, 1)
+}
+
+func TestHelmPolicyChangedAfterRoleDecisionRefusesSession(t *testing.T) {
+	store := newAuthDB(t)
+	idp := newFakeIDP(t, "gameplane")
+	idp.nonce = "helm-policy"
+	idp.groups = []string{"operators"}
+	base := &ProviderPolicy{Rules: []RoleRule{{Group: "operators", Role: "admin"}}}
+	client, err := NewOIDCWithPolicy(t.Context(), idp.issuer(), "gameplane", "secret", "https://panel.example/callback", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = NewRegistry(store, nil, client, "", base)
+	client.SetProviderName(HelmProviderName)
+	client.AttachAuditWriteSyncFunc(func(ctx context.Context, _, _, _, _ string, _ int) error {
+		seedConfigRowContext(ctx, t, store, "auth", `{"providers":[{"name":"local","kind":"local","enabled":true}],"helmOverride":{"roleRules":[{"group":"operators","role":"viewer"}]}}`)
+		return nil
+	})
+	if rr := callbackViaIDP(t, client, NewSessionStore(store), idp.nonce); rr.Code != http.StatusForbidden {
+		t.Fatalf("old Helm policy issued session with status %d", rr.Code)
+	}
+	var sessions int
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sessions").Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("unexpected sessions %d: %v", sessions, err)
+	}
+	client.AttachAuditWriteSyncFunc(nil)
+	if rr := callbackViaIDP(t, client, NewSessionStore(store), idp.nonce); rr.Code != http.StatusFound {
+		t.Fatalf("fresh Helm policy status %d", rr.Code)
+	}
+	var role string
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT role FROM users").Scan(&role); err != nil || role != "viewer" {
+		t.Fatalf("new Helm policy was not applied: %q %v", role, err)
+	}
+}
+
+type loginBody struct {
+	io.Reader
+	beforeRead func()
+}
+
+func (b *loginBody) Read(dst []byte) (int, error) {
+	if b.beforeRead != nil {
+		b.beforeRead()
+		b.beforeRead = nil
+	}
+	return b.Reader.Read(dst)
+}
+
+func TestLocalDisabledAfterInitialLoginCheckRefusesSession(t *testing.T) {
+	store := newAuthDB(t)
+	reg := NewRegistry(store, nil, nil, "", nil)
+	seedUser(t, store, "registry-switch", "strong-login-password", "viewer")
+	body := &loginBody{
+		Reader: strings.NewReader(`{"username":"registry-switch","password":"strong-login-password"}`),
+		beforeRead: func() {
+			seedConfigRow(t, store, "auth", `{"providers":[{"name":"local","kind":"local","enabled":false}]}`)
+		},
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/login", body)
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	NewLocal(store).HandleLogin(NewSessionStore(store), reg).ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden || body.beforeRead != nil {
+		t.Fatalf("disabled local login status %d", rr.Code)
+	}
+	var issued bool
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT EXISTS(SELECT 1 FROM sessions) OR EXISTS(SELECT 1 FROM users WHERE last_sign_in_at IS NOT NULL)").Scan(&issued); err != nil || issued {
+		t.Fatalf("login registered during provider deactivation: %v", err)
+	}
+}
+
+func TestRegistryCacheTracksProviderCredentialsAndRedirect(t *testing.T) {
 	s := newAuthDB(t)
 	seedExternalURL(t, s)
 	idp := newFakeIDP(t, "gameplane")
 	seedConfigRow(t, s, "auth", authRow(providerRow("corp", idp.issuer(), true)))
-	// The registry uses portable config queries. Select its PostgreSQL cache
-	// policy here so fake issuer discovery and credential rotation run in unit CI.
-	s.Driver = "postgres"
 	secrets := secretFor("corp")
 	registries := []*Registry{
 		NewRegistry(s, staticSecrets(secrets), nil, "", nil),
@@ -210,10 +447,10 @@ func TestRegistryPostgresCacheTracksProviderCredentialsAndRedirect(t *testing.T)
 	}
 	seedConfigRow(t, s, "auth", "malformed")
 	if registries[0].LocalEnabled(t.Context()) {
-		t.Fatal("malformed PostgreSQL policy enabled local login")
+		t.Fatal("malformed policy enabled local login")
 	}
 	if _, err := registries[1].HelmRoleOverrides(t.Context()); err == nil {
-		t.Fatal("malformed PostgreSQL row removed Helm restrictions")
+		t.Fatal("malformed row removed Helm restrictions")
 	}
 }
 

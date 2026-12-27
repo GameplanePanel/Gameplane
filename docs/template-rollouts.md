@@ -1,5 +1,16 @@
 # Adopting template updates
 
+In the dashboard, open **Settings → Version → Template updates**. Choose
+**On request** and save before updating the Module. To adopt a revision,
+check the installed digest, select **Request this revision** and save.
+If a newer revision arrives during review, refresh and review that digest
+before requesting it. An update can restart the game.
+
+Delegate this control with the `templateRollout` field of
+`settings.version.view` and `settings.version.edit`. The `version` field
+controls the game's own version and loader. A server with no selectable
+game versions can still have a template update policy.
+
 Installing a Module updates its shared GameTemplate. Each GameServer now retains
 an immutable copy of the template content it has admitted. The default
 `Automatic` policy adopts installed changes as before, with lifecycle exclusion

@@ -9,6 +9,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -25,7 +26,7 @@ func MountModulesWithRegistry(r chi.Router, reg *kube.Registry, namespace string
 					next.ServeHTTP(w, req)
 				})
 			})
-			MountModules(local, reg.Default(), namespace)
+			mountModules(local, reg, reg.Default(), namespace)
 		})
 		return
 	}
@@ -35,22 +36,18 @@ func MountModulesWithRegistry(r chi.Router, reg *kube.Registry, namespace string
 			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("select a registered cluster for modules"))
 			return
 		}
-		permission := "modules:read"
-		if req.Method != http.MethodGet {
-			permission = "modules:manage"
-		}
 		u := auth.UserFromContext(req.Context())
-		if u == nil || !u.Can(permission, true, id, "") {
+		if matched, allowed := rbac.InfrastructureRoute(u, req); u == nil || !matched || !allowed {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveAccessCluster(w, req, reg)
 		if !ok {
 			return
 		}
 		// A request owns its handler/client; never mutate shared selection.
 		selected := chi.NewRouter()
-		MountModules(selected, k, namespace)
+		mountModules(selected, reg, k, namespace)
 		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, chi.NewRouteContext())
 		selected.ServeHTTP(w, req.WithContext(ctx))
 	}

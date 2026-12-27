@@ -1026,7 +1026,7 @@
                           "type": "FRAME",
                           "x": 0,
                           "y": 0,
-                          "width": 305.5,
+                          "width": 627,
                           "height": 77,
                           "layout": {
                             "mode": "VERTICAL",
@@ -1055,7 +1055,7 @@
                               "type": "FRAME",
                               "x": 0,
                               "y": 22,
-                              "width": 305.5,
+                              "width": 627,
                               "height": 36,
                               "layout": {
                                 "mode": "HORIZONTAL",
@@ -1122,7 +1122,7 @@
                               "type": "TEXT",
                               "x": 0,
                               "y": 62,
-                              "width": 305.5,
+                              "width": 627,
                               "height": 15,
                               "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                               "layoutAlignSelf": "STRETCH",
@@ -1141,6 +1141,7 @@
                           "y": 0,
                           "width": 305.5,
                           "height": 77,
+                          "visible": false,
                           "layout": {
                             "mode": "VERTICAL",
                             "gap": 4,
@@ -2078,7 +2079,7 @@
               },
               "layoutAlignSelf": "STRETCH",
               "variables": {"strokes/0/color": "border/border"},
-              "texts": ["Docs: Creating game servers", "Cancel", "Continue to Version"]
+              "texts": ["Docs: Creating game servers", "Cancel", "Continue to Network"]
             }
           ]
         }

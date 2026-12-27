@@ -3,7 +3,7 @@
 // public mappings, and the DNS records card follows status.dns.
 import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { makeServer } from "@/test/factories";
@@ -19,6 +19,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 import { NetworkingSection } from "./Networking";
+import { networkingChanges } from "./useTunnelPresence";
 
 const base = makeServer();
 
@@ -67,6 +68,30 @@ describe("NetworkingSection DNS", () => {
     );
     await userEvent.click(screen.getByRole("switch", { name: "Publish to DNS" }));
     expect(lastDraft(onChange).spec.networking?.dns).toEqual({ publish: false, publicMappings });
+  });
+
+  it("preserves explicit publishing and empty mappings when previewing a hostname-only edit", () => {
+    const draft = withNetworking({ hostname: "old.example.com", dns: { publish: true, publicMappings: [] } });
+    const onChange = vi.fn();
+    renderWithQuery(<NetworkingSection draft={draft} onChange={onChange} />);
+    fireEvent.change(screen.getByPlaceholderText("mc.example.com"), { target: { value: "play.example.com" } });
+    const after = lastDraft(onChange).spec.networking;
+    expect(after?.dns).toStrictEqual({ publish: true, publicMappings: [] });
+    const changes = networkingChanges(draft.spec.networking, after);
+    expect(Object.keys(changes)).toEqual(["networking.hostname"]);
+    expect(changes["networking.hostname"]).toMatchObject({ selector: { field: "hostname" }, value: "play.example.com" });
+  });
+
+  it.each([true, false])("previews only the publish change with empty mappings and publish=%s", async (publish) => {
+    const draft = withNetworking({ dns: { publish, publicMappings: [] } });
+    const onChange = vi.fn();
+    renderWithQuery(<NetworkingSection draft={draft} onChange={onChange} />);
+    await userEvent.click(screen.getByRole("switch", { name: "Publish to DNS" }));
+    const after = lastDraft(onChange).spec.networking;
+    expect(after?.dns).toStrictEqual(publish ? { publish: false, publicMappings: [] } : { publicMappings: [] });
+    const changes = networkingChanges(draft.spec.networking, after);
+    expect(Object.keys(changes)).toEqual(["networking.dns.publish"]);
+    expect(changes["networking.dns.publish"]).toMatchObject({ selector: { field: "dns.publish" }, value: publish ? false : null });
   });
 
   it("lists the records the operator reports", () => {

@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -32,6 +31,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/netguard"
 )
 
@@ -498,6 +498,43 @@ func (a *Auditor) insertChainedEvent(ctx context.Context, e Event) error {
 	})
 }
 
+// CommitChange appends one policy event and commits it with the change.
+// The external sinks and the HTTP middleware see it only after commit.
+func (a *Auditor) CommitChange(ctx context.Context, tx *sql.Tx, e Event) error {
+	e.IP = middleware.GetClientIP(ctx)
+	if err := a.commitEvent(ctx, tx, e); err != nil {
+		return err
+	}
+	MarkRecorded(ctx)
+	return nil
+}
+
+// CommitReceipt emits a previously journaled Kubernetes decision with its
+// original actor, network origin and target. A recovery request may have its
+// own outcome, so recording the receipt leaves its middleware flag alone.
+func (a *Auditor) CommitReceipt(ctx context.Context, tx *sql.Tx, e Event, target Attribution) error {
+	ctx = withAttribution(ctx)
+	attribute(ctx, target)
+	return a.commitEvent(ctx, tx, e)
+}
+
+func (a *Auditor) commitEvent(ctx context.Context, tx *sql.Tx, e Event) error {
+	if a.db.Driver == "postgres" {
+		if _, err := tx.ExecContext(ctx, "LOCK TABLE audit_events IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return fmt.Errorf("lock audit chain: %w", err)
+		}
+	}
+	e.TS = time.Now().UTC().Format(time.RFC3339Nano)
+	if err := a.appendEvent(ctx, tx, e); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit audit event: %w", err)
+	}
+	a.deliverCommitted(e)
+	return nil
+}
+
 // nullIfEmpty binds an empty string as SQL NULL, so dashboard rows keep source NULL.
 func nullIfEmpty(s string) any {
 	if s == "" {
@@ -533,6 +570,11 @@ func (a *Auditor) appendEvent(ctx context.Context, tx *sql.Tx, e Event) error {
 		return fmt.Errorf("read new audit row id: %w", err)
 	}
 
+	if a := currentAttribution(ctx); a.Scope.Verified() {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO audit_scope_targets(event_id,registration_uid,namespace_uid,operation,subject,server_uid) VALUES(?,?,?,?,?,?)", newID, a.Scope.RegistrationUID, a.Scope.NamespaceUID, a.Operation, a.Subject, a.ServerUID); err != nil {
+			return fmt.Errorf("index scoped audit event: %w", err)
+		}
+	}
 	head, err := json.Marshal(chainHead{LastID: newID, Hash: hash})
 	if err != nil {
 		return fmt.Errorf("encode audit head: %w", err)
@@ -612,18 +654,31 @@ func (a *Auditor) previousHash(ctx context.Context, tx *sql.Tx) (string, error) 
 		return "", nil
 	}
 
-	raw, ok, err := db.ConfigValueTx(ctx, tx, chainConfigKey)
+	cp, err := loadChainCheckpoint(ctx, tx)
 	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", nil
-	}
-	var cp chainCheckpoint
-	if err := json.Unmarshal([]byte(raw), &cp); err != nil {
-		return "", fmt.Errorf("decode audit checkpoint: %w", err)
+		return "", fmt.Errorf("read previous audit position: %w", err)
 	}
 	return cp.Hash, nil
+}
+
+func loadChainCheckpoint(ctx context.Context, tx *sql.Tx) (chainCheckpoint, error) {
+	var cp chainCheckpoint
+	raw, ok, err := db.ConfigValueTx(ctx, tx, chainConfigKey)
+	if err != nil {
+		return cp, fmt.Errorf("load audit checkpoint: %w", err)
+	}
+	if ok && (!strictjson.Decode([]byte(raw), &cp) || cp.ID <= 0 || !validChainHash(cp.Hash)) {
+		return chainCheckpoint{}, errors.New("invalid audit retention checkpoint")
+	}
+	return cp, nil
+}
+
+func validChainHash(hash string) bool {
+	if len(hash) != 2*sha256.Size {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil
 }
 
 // VerifyResult is the outcome of walking the audit_events hash chain.
@@ -658,25 +713,21 @@ func (a *Auditor) Verify(ctx context.Context) (VerifyResult, error) {
 		return VerifyResult{}, fmt.Errorf("begin audit verification: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	expectedPrev := ""
-	var afterID int64
+	return VerifySnapshot(ctx, tx)
+}
 
-	if raw, ok, err := db.ConfigValueTx(ctx, tx, chainConfigKey); err != nil {
-		return VerifyResult{}, fmt.Errorf("load audit checkpoint: %w", err)
-	} else if ok {
-		var cp chainCheckpoint
-		if err := json.Unmarshal([]byte(raw), &cp); err != nil {
-			return VerifyResult{}, fmt.Errorf("decode audit checkpoint: %w", err)
-		}
-		expectedPrev = cp.Hash
-		afterID = cp.ID
+// VerifySnapshot checks the retained audit chain inside the caller's stable
+// transaction so recovery and the policy digest see exactly the same events.
+func VerifySnapshot(ctx context.Context, tx *sql.Tx) (VerifyResult, error) {
+	cp, err := loadChainCheckpoint(ctx, tx)
+	if err != nil {
+		return VerifyResult{}, fmt.Errorf("read verification boundary: %w", err)
 	}
+	expectedPrev := cp.Hash
 
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, ts, actor, method, path, COALESCE(target,''), status, COALESCE(ip,''), COALESCE(reason,''), COALESCE(source,''), COALESCE(prev_hash,''), COALESCE(hash,'')
-		 FROM audit_events
-		 WHERE id > ? AND hash IS NOT NULL AND hash <> ''
-		 ORDER BY id ASC`, afterID,
+		 FROM audit_events ORDER BY id ASC`,
 	)
 	if err != nil {
 		return VerifyResult{}, fmt.Errorf("query audit chain: %w", err)
@@ -689,6 +740,12 @@ func (a *Auditor) Verify(ctx context.Context) (VerifyResult, error) {
 		var prevHash, hash string
 		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Method, &e.Path, &e.Target, &e.Status, &e.IP, &e.Reason, &e.Source, &prevHash, &hash); err != nil {
 			return VerifyResult{}, fmt.Errorf("scan audit row: %w", err)
+		}
+		if e.ID <= cp.ID {
+			return VerifyResult{FirstBadID: e.ID, Checked: checked, Message: "retained event overlaps the audit checkpoint"}, nil
+		}
+		if hash == "" && prevHash == "" && expectedPrev == "" {
+			continue // Only a leading pre-chain prefix may lack hashes.
 		}
 		checked++
 		if prevHash != expectedPrev {
@@ -713,7 +770,7 @@ func (a *Auditor) Verify(ctx context.Context) (VerifyResult, error) {
 		return VerifyResult{}, fmt.Errorf("close audit chain rows: %w", err)
 	}
 
-	if brk, err := verifyHead(ctx, tx, afterID, checked); err != nil {
+	if brk, err := verifyHead(ctx, tx, cp, checked); err != nil {
 		return VerifyResult{}, err
 	} else if brk != nil {
 		return *brk, nil
@@ -730,44 +787,47 @@ func (a *Auditor) Verify(ctx context.Context) (VerifyResult, error) {
 // or its content no longer matches, the tail was truncated (or otherwise
 // altered) after the fact.
 //
-// checkpointID is the current audit.checkpoint boundary (0 if none). A head
-// at or before that boundary refers to a row a legitimate Prune has since
-// checkpointed and removed — the checkpoint itself already vouches for that
-// row, so it is not treated as a break (this is what makes a full-table
-// prune, which deletes even the row the head points at, a non-event rather
-// than a false positive).
-func verifyHead(ctx context.Context, tx *sql.Tx, checkpointID, checked int64) (*VerifyResult, error) {
+// After a full prune the exact checkpoint must agree with the head.
+func verifyHead(ctx context.Context, tx *sql.Tx, cp chainCheckpoint, checked int64) (*VerifyResult, error) {
 	raw, ok, err := db.ConfigValueTx(ctx, tx, headConfigKey)
 	if err != nil {
 		return nil, fmt.Errorf("load audit head: %w", err)
 	}
 	if !ok {
-		// Fresh install, or a legacy DB with no post-migration insert yet:
-		// nothing to anchor against.
-		return nil, nil
+		var hashed bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM audit_events WHERE hash IS NOT NULL AND hash<>'')").Scan(&hashed); err != nil {
+			return nil, fmt.Errorf("inspect unanchored history: %w", err)
+		}
+		if hashed || cp.ID > 0 {
+			return &VerifyResult{Checked: checked, Message: "missing audit head"}, nil
+		}
+		return nil, nil // Fresh or entirely pre-chain.
 	}
 	var head chainHead
-	if err := json.Unmarshal([]byte(raw), &head); err != nil {
-		return nil, fmt.Errorf("decode audit head: %w", err)
-	}
-	if head.LastID <= checkpointID {
-		return nil, nil
+	if !strictjson.Decode([]byte(raw), &head) || head.LastID <= 0 || !validChainHash(head.Hash) {
+		return nil, errors.New("invalid audit head")
 	}
 
+	var id int64
 	var hash string
 	err = tx.QueryRowContext(ctx,
-		`SELECT COALESCE(hash,'') FROM audit_events WHERE id = ?`, head.LastID,
-	).Scan(&hash)
+		"SELECT id,COALESCE(hash,'') FROM audit_events ORDER BY id DESC LIMIT 1",
+	).Scan(&id, &hash)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		if cp.ID == head.LastID && cp.Hash == head.Hash {
+			return nil, nil
+		}
+	case err != nil:
+		return nil, fmt.Errorf("read audit head row: %w", err)
+	}
+	if id < head.LastID {
 		return &VerifyResult{
 			OK: false, FirstBadID: head.LastID, Checked: checked,
 			Message: fmt.Sprintf("row %d: recorded as the chain's newest row but is now missing (the tail was truncated)", head.LastID),
 		}, nil
-	case err != nil:
-		return nil, fmt.Errorf("read audit head row: %w", err)
 	}
-	if hash != head.Hash {
+	if id != head.LastID || hash != head.Hash {
 		return &VerifyResult{
 			OK: false, FirstBadID: head.LastID, Checked: checked,
 			Message: fmt.Sprintf("row %d: recorded as the chain's newest row but its hash no longer matches (the row was modified)", head.LastID),
@@ -863,6 +923,7 @@ func Middleware(a *Auditor) func(http.Handler) http.Handler {
 			// context never propagates back up here, which is why audit
 			// rows used to record "anonymous" for authenticated actions.
 			ctx, holder := auth.WithActorHolder(req.Context())
+			ctx = withAttribution(ctx)
 			recorded := new(atomic.Bool)
 			ctx = context.WithValue(ctx, recordedKey{}, recorded)
 			unrouted := new(atomic.Bool)
@@ -999,6 +1060,23 @@ func (a *Auditor) WriteSync(ctx context.Context, method, path, target, reason st
 	return a.writeSync(ctx, actor, method, path, target, reason, status)
 }
 
+// CommitRoleDecision persists the OIDC decision with the user's primary role.
+func (a *Auditor) CommitRoleDecision(ctx context.Context, tx *sql.Tx, method, path, target, reason string, status int) error {
+	p, ok := auth.RoleAuditFromContext(ctx)
+	if !ok || p.OperationID == "" {
+		return errors.New("missing OIDC role decision provenance")
+	}
+	provenance, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	actor := "anonymous"
+	if u := auth.UserFromContext(ctx); u != nil && u.Username != "" {
+		actor = u.Username
+	}
+	return a.CommitChange(ctx, tx, Event{Actor: actor, Method: method, Path: path, Target: target, Reason: reason + " provenance=" + string(provenance), Status: status})
+}
+
 // WriteSyncAs is WriteSync with an explicit actor, for unauthenticated routes that still know who
 // acted (the SFTP login names the account in the request body). Source is derived like WriteSync.
 func (a *Auditor) WriteSyncAs(ctx context.Context, actor, method, path, target, reason string, status int) error {
@@ -1032,19 +1110,22 @@ func (a *Auditor) writeSync(ctx context.Context, actor, method, path, target, re
 		return fmt.Errorf("audit write: %w", err)
 	}
 
-	// Best-effort fan-out to external sinks (same as Middleware).
+	a.deliverCommitted(ev)
+	return nil
+}
+
+// deliverCommitted fans a successfully persisted event out to configured sinks.
+func (a *Auditor) deliverCommitted(ev Event) {
 	if a.sink != nil {
 		attrs := []any{
-			"actor", actor, "method", method, "path", path,
-			"target", target, "status", status, "ip", clientIP, "reason", reason}
-		if source != "" {
-			attrs = append(attrs, "source", source)
+			"actor", ev.Actor, "method", ev.Method, "path", ev.Path,
+			"target", ev.Target, "status", ev.Status, "ip", ev.IP, "reason", ev.Reason}
+		if ev.Source != "" {
+			attrs = append(attrs, "source", ev.Source)
 		}
 		a.sink.Info("audit", attrs...)
 	}
 	a.notifySinks(ev, true)
-
-	return nil
 }
 
 func shouldLog(req *http.Request) bool {
@@ -1093,6 +1174,9 @@ type responseRecorder struct {
 	status int
 }
 
+// Unwrap lets a response controller interrupt a blocked export write.
+func (r *responseRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 func (r *responseRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
@@ -1133,6 +1217,8 @@ type Event struct {
 	Reason string `json:"reason,omitempty"`
 	// Source is the request source: "sftp" for SFTP endpoint requests, empty for dashboard requests.
 	Source string `json:"source,omitempty"`
+	// attribution is the verified scope of an event that waits for a late write.
+	attribution Attribution
 }
 
 // Page returns the most recent events, oldest-first within the page.
@@ -1146,128 +1232,54 @@ func (a *Auditor) Page(req *http.Request, limit int, before int64) ([]Event, err
 	rows, err := a.db.DB.QueryContext(req.Context(),
 		`SELECT id, ts, actor, method, path, COALESCE(target,''), status, COALESCE(ip,''), COALESCE(reason,''), COALESCE(source,'')
 		 FROM audit_events
-		 WHERE (? = 0 OR id < ?)
+		 WHERE (CAST(? AS BIGINT) = 0 OR id < ?)
 		 ORDER BY id DESC
 		 LIMIT ?`, before, before, pageSize,
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query audit page: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := make([]Event, 0, pageSize)
 	for rows.Next() {
 		var e Event
 		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Method, &e.Path, &e.Target, &e.Status, &e.IP, &e.Reason, &e.Source); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read audit page: %w", err)
 		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
-}
-
-// StreamFilter narrows an export. The zero value streams everything.
-//
-// It deliberately mirrors the dashboard's audit-page filters so an export
-// contains exactly the rows the operator is looking at — the page filters
-// client-side over the pages it has scrolled, which is a different (and
-// smaller) set than the table holds.
-type StreamFilter struct {
-	Since  string // RFC3339 lower bound, inclusive; "" = unbounded
-	Until  string // RFC3339 upper bound, inclusive; "" = unbounded
-	Actor  string // case-insensitive substring; "" = any
-	Method string // exact HTTP method; "" = any
-	// StatusMin/StatusMax bound the HTTP status inclusively. StatusMax == 0 means no status filter.
-	StatusMin int
-	StatusMax int
-}
-
-// likeEscape neutralizes the LIKE wildcards so an actor containing "%" or
-// "_" matches literally instead of broadening the export.
-func likeEscape(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
-}
-
-// Stream invokes fn for every audit event matching f, oldest-first. It
-// iterates rows rather than buffering, so the whole table can be exported
-// without holding it in memory. ts is stored as fixed-width RFC3339 (see
-// Middleware), so the lexicographic comparison is chronological — no per-row
-// parsing, and it stays portable across the sqlite and pgx drivers.
-func (a *Auditor) Stream(ctx context.Context, f StreamFilter, fn func(Event) error) error {
-	actorPattern := "%" + likeEscape(strings.ToLower(f.Actor)) + "%"
-	rows, err := a.db.DB.QueryContext(ctx,
-		`SELECT id, ts, actor, method, path, COALESCE(target,''), status, COALESCE(ip,''), COALESCE(reason,''), COALESCE(source,'')
-		 FROM audit_events
-		 WHERE (? = '' OR ts >= ?) AND (? = '' OR ts <= ?)
-		   AND (? = '' OR LOWER(actor) LIKE ? ESCAPE '\')
-		   AND (? = '' OR method = ?)
-		   AND (? = 0 OR (status >= ? AND status <= ?))
-		 ORDER BY id ASC`,
-		f.Since, f.Since, f.Until, f.Until,
-		f.Actor, actorPattern,
-		f.Method, f.Method,
-		f.StatusMax, f.StatusMin, f.StatusMax,
-	)
-	if err != nil {
-		return err
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate audit page: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var e Event
-		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Method, &e.Path, &e.Target, &e.Status, &e.IP, &e.Reason, &e.Source); err != nil {
-			return err
-		}
-		if err := fn(e); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
+	return out, nil
 }
 
 // ---- retention ----
 
-// Prune deletes audit events whose ts predates the cutoff and returns the
-// number of rows removed. ts is stored as RFC3339 (see Middleware), a
-// fixed-width zero-padded UTC format, so a lexicographic "<" comparison is
-// also a chronological one — no per-row time parsing needed, and the query
-// stays portable across the sqlite and postgres drivers.
-//
-// Before deleting, it checkpoints the newest row about to be removed (see
-// chainCheckpoint) so Verify can still validate the hash-chain link into the
-// first surviving row after the boundary row itself is gone.
+// Prune removes the verified prefix strictly older than the cutoff. A fresh
+// or uncertain timestamp retains that event and every later ID for review.
 func (a *Auditor) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
-	var deleted int64
-	sinks := a.durableSinks()
+	var prefix retentionPrefix
 	err := a.chainTransaction(ctx, "prune", 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
-		cutoffStr := cutoff.UTC().Format(time.RFC3339)
-		maxID := int64(math.MaxInt64)
-		for i := range sinks {
-			n, lastID, err := sinks[i].position.undeliveredBeforeTx(ctx, tx, cutoffStr)
-			if err != nil {
-				return err
-			}
-			sinks[i].undelivered = n
-			if a.keepUndelivered {
-				maxID = min(maxID, lastID)
-			}
-		}
 		var err error
-		deleted, err = pruneBefore(ctx, tx, cutoffStr, maxID)
+		prefix, err = a.purgeExpired(ctx, tx, cutoff)
 		return err
 	})
 	if err != nil {
 		return 0, err
 	}
-	for _, s := range sinks {
+	for _, s := range prefix.sinks {
 		s.reportUndelivered(a.keepUndelivered)
 	}
-	return deleted, nil
+	return prefix.count, nil
 }
 
 // retentionSink is what a retention sweep needs to know about a durable sink.
 type retentionSink struct {
 	position deliveryPosition
 	events   *prometheus.CounterVec
+	// delivered is the id of the last row the sink is done with.
+	delivered int64
 	// undelivered counts the rows past the cutoff the sink still had to deliver.
 	undelivered int64
 }
@@ -1298,55 +1310,6 @@ func (s retentionSink) reportUndelivered(kept bool) {
 		s.events.WithLabelValues("dropped").Add(float64(s.undelivered))
 		slog.Warn("audit retention removed events the "+s.position.name+" had not delivered", "events", s.undelivered)
 	}
-}
-
-// pruneBefore deletes the rows older than cutoffStr whose id is at most maxID
-// (math.MaxInt64 when no row must be kept for a sink).
-func pruneBefore(ctx context.Context, tx *sql.Tx, cutoffStr string, maxID int64) (int64, error) {
-	var boundaryID int64
-	var boundaryHash sql.NullString
-	err := tx.QueryRowContext(ctx,
-		`SELECT id, hash FROM audit_events WHERE ts < ? AND id <= ? ORDER BY id DESC LIMIT 1`,
-		cutoffStr, maxID,
-	).Scan(&boundaryID, &boundaryHash)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		// Nothing to prune.
-		return 0, nil
-	case err != nil:
-		return 0, fmt.Errorf("find prune boundary: %w", err)
-	}
-
-	// A NULL boundary hash means every row up to the cutoff predates the
-	// chain (migration 005 hasn't shipped a hash for anything this old yet);
-	// there's no live link to preserve, so skip the checkpoint write.
-	//
-	// This only ever writes chainConfigKey ("audit.checkpoint"), never
-	// headConfigKey ("audit.head") — the two anchors bound the surviving
-	// chain from opposite ends and must not clobber each other. Pruning
-	// never touches the head even when it deletes the row the head
-	// currently points at (a full-table prune): Verify treats a head at or
-	// before the checkpoint boundary as already covered by the checkpoint,
-	// not as tail truncation (see verifyHead).
-	if boundaryHash.Valid && boundaryHash.String != "" {
-		cp, mErr := json.Marshal(chainCheckpoint{ID: boundaryID, Hash: boundaryHash.String})
-		if mErr != nil {
-			return 0, fmt.Errorf("encode audit checkpoint: %w", mErr)
-		}
-		if err := writeConfigTx(ctx, tx, chainConfigKey, string(cp)); err != nil {
-			return 0, fmt.Errorf("write audit checkpoint: %w", err)
-		}
-	}
-
-	res, err := tx.ExecContext(ctx, `DELETE FROM audit_events WHERE ts < ? AND id <= ?`, cutoffStr, maxID)
-	if err != nil {
-		return 0, fmt.Errorf("prune audit events: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("prune audit events: %w", err)
-	}
-	return n, nil
 }
 
 // RunRetention periodically prunes audit events older than the retention

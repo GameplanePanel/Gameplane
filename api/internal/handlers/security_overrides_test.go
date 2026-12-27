@@ -7,13 +7,13 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-// Unit tests for validateSecurityOverride (T012 cases 1 to 3, T013).
-// No cluster is involved: the function is called directly with a context
-// that carries the test user, and the objects are plain unstructured maps.
+// Check the field gate against persisted roles and registered workloads.
 
 // secOverrideObj builds a GameServer-shaped object whose spec.security is
 // security. A nil security leaves the field absent.
@@ -25,42 +25,30 @@ func secOverrideObj(security map[string]any) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "sec-unit", "namespace": "gameplane"},
+		"metadata":   map[string]any{"name": "sec-unit", "namespace": scope.DefaultNamespace},
 		"spec":       spec,
 	}}
 }
 
-// secOverrideCtx returns a context carrying u (nil means no user).
-func secOverrideCtx(u *auth.User) context.Context {
-	ctx := context.Background()
+func secOverrideCtx(t *testing.T, u *auth.User) context.Context {
+	t.Helper()
+	reg := clusterTestRegistry(fakeKubeClient())
+	reg.Set("remote", fakeKubeClient())
+	rt := fleetTestRuntime(t, reg)
+	ctx := access.WithRuntime(t.Context(), rt)
 	if u == nil {
 		return ctx
 	}
+	seedFleetActor(t, rt, u)
 	return auth.WithUser(ctx, u)
 }
 
-// secOverrideWriter holds servers:write only.
 func secOverrideWriter() *auth.User {
-	return &auth.User{
-		ID:       201,
-		Username: "sec-writer",
-		Role:     "operator",
-		Perms: map[string]map[string]map[string]struct{}{
-			"*": {"*": {"servers:write": {}}},
-		},
-	}
+	return compatPrincipal(scope.DefaultNamespace, "servers:write")
 }
 
-// secOverrideSecurityHolder holds servers:write and servers:security.
 func secOverrideSecurityHolder() *auth.User {
-	return &auth.User{
-		ID:       202,
-		Username: "sec-holder",
-		Role:     "operator",
-		Perms: map[string]map[string]map[string]struct{}{
-			"*": {"*": {"servers:write": {}, "servers:security": {}}},
-		},
-	}
+	return compatPrincipal(scope.DefaultNamespace, "servers:write", "servers:security")
 }
 
 // secOverrideAdmin is the built-in admin wildcard.
@@ -94,12 +82,12 @@ func secOverrideRequested() map[string]any {
 }
 
 func TestSecurityOverride_Case1_UnchangedAcceptedWithoutPermission(t *testing.T) {
-	ctx := secOverrideCtx(secOverrideWriter())
+	ctx := secOverrideCtx(t, secOverrideWriter())
 
 	t.Run("both absent", func(t *testing.T) {
 		desired := secOverrideObj(nil)
 		live := secOverrideObj(nil)
-		if err := validateSecurityOverride(ctx, "", "gameplane", desired, live); err != nil {
+		if err := validateSecurityOverride(ctx, scope.DefaultCluster, scope.DefaultNamespace, desired, live); err != nil {
 			t.Fatalf("both absent: unexpected error %v", err)
 		}
 	})
@@ -107,7 +95,7 @@ func TestSecurityOverride_Case1_UnchangedAcceptedWithoutPermission(t *testing.T)
 	t.Run("equal with int64 live and float64 request", func(t *testing.T) {
 		desired := secOverrideObj(secOverrideRequested())
 		live := secOverrideObj(secOverrideStored())
-		if err := validateSecurityOverride(ctx, "", "gameplane", desired, live); err != nil {
+		if err := validateSecurityOverride(ctx, scope.DefaultCluster, scope.DefaultNamespace, desired, live); err != nil {
 			t.Fatalf("equal values: unexpected error %v", err)
 		}
 		// The request value must not have been rewritten.
@@ -128,11 +116,11 @@ func TestSecurityOverride_Case1_UnchangedAcceptedWithoutPermission(t *testing.T)
 }
 
 func TestSecurityOverride_Case2_AbsentInRequestIsRestored(t *testing.T) {
-	ctx := secOverrideCtx(secOverrideWriter())
+	ctx := secOverrideCtx(t, secOverrideWriter())
 	desired := secOverrideObj(nil)
 	live := secOverrideObj(secOverrideStored())
 
-	if err := validateSecurityOverride(ctx, "", "gameplane", desired, live); err != nil {
+	if err := validateSecurityOverride(ctx, scope.DefaultCluster, scope.DefaultNamespace, desired, live); err != nil {
 		t.Fatalf("restore: unexpected error %v", err)
 	}
 	got, found, err := unstructured.NestedMap(desired.Object, "spec", "security")
@@ -151,11 +139,11 @@ func TestSecurityOverride_Case2_AbsentInRequestIsRestored(t *testing.T) {
 }
 
 func TestSecurityOverride_Case2_HolderMayRemove(t *testing.T) {
-	ctx := secOverrideCtx(secOverrideSecurityHolder())
+	ctx := secOverrideCtx(t, secOverrideSecurityHolder())
 	desired := secOverrideObj(nil)
 	live := secOverrideObj(secOverrideStored())
 
-	if err := validateSecurityOverride(ctx, "", "gameplane", desired, live); err != nil {
+	if err := validateSecurityOverride(ctx, scope.DefaultCluster, scope.DefaultNamespace, desired, live); err != nil {
 		t.Fatalf("holder removing override: unexpected error %v", err)
 	}
 	if _, found, _ := unstructured.NestedFieldNoCopy(desired.Object, "spec", "security"); found {
@@ -180,7 +168,7 @@ func TestSecurityOverride_Case3_ForbiddenWithoutPermission(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateSecurityOverride(secOverrideCtx(tc.user), "", "gameplane", tc.desired, tc.live)
+			err := validateSecurityOverride(secOverrideCtx(t, tc.user), scope.DefaultCluster, scope.DefaultNamespace, tc.desired, tc.live)
 			if err == nil {
 				t.Fatal("expected server.security.forbidden, got nil")
 			}
@@ -203,11 +191,11 @@ func TestSecurityOverride_Case3_AdminAndHolderAllowed(t *testing.T) {
 	changed := map[string]any{"runAsUser": map[string]any{"value": float64(3000)}}
 
 	for _, u := range []*auth.User{secOverrideAdmin(), secOverrideSecurityHolder()} {
-		ctx := secOverrideCtx(u)
-		if err := validateSecurityOverride(ctx, "", "gameplane", secOverrideObj(changed), secOverrideObj(stored)); err != nil {
+		ctx := secOverrideCtx(t, u)
+		if err := validateSecurityOverride(ctx, scope.DefaultCluster, scope.DefaultNamespace, secOverrideObj(changed), secOverrideObj(stored)); err != nil {
 			t.Errorf("user %s update: unexpected error %v", u.Username, err)
 		}
-		if err := validateSecurityOverride(ctx, "", "gameplane", secOverrideObj(secOverrideRequested()), nil); err != nil {
+		if err := validateSecurityOverride(ctx, scope.DefaultCluster, scope.DefaultNamespace, secOverrideObj(secOverrideRequested()), nil); err != nil {
 			t.Errorf("user %s create: unexpected error %v", u.Username, err)
 		}
 	}

@@ -5,7 +5,7 @@
   "type": "FRAME",
   "x": 11480,
   "y": 32554,
-  "width": 520,
+  "width": 556,
   "height": 220,
   "fills": [{"type": "SOLID", "color": "#121114"}],
   "clips": true,
@@ -47,7 +47,7 @@
       "type": "INSTANCE",
       "x": 244,
       "y": 61,
-      "width": 191,
+      "width": 269,
       "height": 24,
       "component": "Tooltip",
       "componentId": "1:5495",
@@ -63,7 +63,7 @@
         "sizing": ["HUG", "HUG"]
       },
       "variables": {"cornerRadius": "radius/xl", "fills/0/color": "overlay"},
-      "texts": ["Requires server owner or admin"]
+      "texts": ["Requires server owner or primary panel admin"]
     }
   ]
 }

@@ -142,11 +142,11 @@ func TestPerformanceBoundsDirectCapabilitiesAndDeduplicatesIDs(t *testing.T) {
 	for range 30 {
 		spec.Metrics = append(spec.Metrics, spec.Metrics[0])
 	}
-	if compiled := compile(spec.Metrics); len(compiled) != 2 {
+	if compiled := compile(spec.Metrics, "test-game", "source"); len(compiled) != 2 {
 		t.Fatalf("duplicate IDs expanded cardinality: %d", len(compiled))
 	}
 	spec.Metrics[0].Command = string(make([]byte, maxCommandBytes+1))
-	if len(compile(spec.Metrics[:1])) != 0 {
+	if len(compile(spec.Metrics[:1], "test-game", "source")) != 0 {
 		t.Fatal("oversized command accepted")
 	}
 }

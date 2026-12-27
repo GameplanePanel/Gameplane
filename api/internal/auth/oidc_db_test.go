@@ -38,6 +38,31 @@ func TestResolveOrLinkUser_FirstLoginCreatesUser(t *testing.T) {
 	}
 }
 
+func TestLinkedOIDCAccountWithNullableProfile(t *testing.T) {
+	store := newAuthDB(t)
+	o := &OIDC{}
+	o.AttachStore(store)
+	ctx := t.Context()
+	login := func(email, name string) *User {
+		t.Helper()
+		u, _, err := o.resolveOrLinkUser(ctx, "https://idp", "oidc-sub", email, name, "viewer", "none", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	first := login("", "")
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET display_name=NULL,email=NULL WHERE id=?", first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if next := login("", ""); next.ID != first.ID || next.DisplayName != "" || next.Email != "" {
+		t.Fatalf("empty claims changed linked account: %+v", next)
+	}
+	if next := login("player@example.org", "Player"); next.ID != first.ID || next.DisplayName != "Player" || next.Email != "player@example.org" {
+		t.Fatalf("profile refresh changed account or lost claims: %+v", next)
+	}
+}
+
 // TestResolveOrLinkUser_FallsBackToSubWhenEmailEmpty covers the
 // `if baseUsername == "" { baseUsername = sub }` branch.
 func TestResolveOrLinkUser_FallsBackToSubWhenEmailEmpty(t *testing.T) {

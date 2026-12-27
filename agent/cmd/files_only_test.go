@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/agent/internal/mods"
 	"github.com/GameplanePanel/gameplane/agent/internal/rcon"
 	"github.com/GameplanePanel/gameplane/agent/internal/status"
 )
@@ -18,8 +19,10 @@ func newTestRoutes(t *testing.T, filesOnly bool) http.Handler {
 	t.Helper()
 	transport := rcon.Disabled{}
 	r := chi.NewRouter()
+	dataRoot := t.TempDir()
 	protectedRoutes{
-		dataRoot:       t.TempDir(),
+		dataRoot:       dataRoot,
+		mountMods:      mods.Routes(dataRoot, nil),
 		maxUploadBytes: 1 << 20,
 		rconClient:     transport,
 		commands:       rcon.NewCommands(transport),
@@ -41,7 +44,7 @@ func serve(t *testing.T, h http.Handler, method, target string) int {
 func TestFilesOnlyRouterServesOnlyFiles(t *testing.T) {
 	h := newTestRoutes(t, true)
 
-	for _, target := range []string{"/console", "/players", "/mods", "/logs/tail", "/status", "/lifecycle", "/actions"} {
+	for _, target := range []string{"/console", "/players", "/mods", "/logs/tail", "/logs/live", "/status", "/lifecycle", "/actions"} {
 		if code := serve(t, h, http.MethodGet, target); code != http.StatusNotFound {
 			t.Errorf("files-only GET %s code=%d, want 404", target, code)
 		}
@@ -53,6 +56,9 @@ func TestFilesOnlyRouterServesOnlyFiles(t *testing.T) {
 
 func TestFullRouterKeepsGameRoutes(t *testing.T) {
 	h := newTestRoutes(t, false)
+	if code := serve(t, h, http.MethodGet, "/mods"); code != http.StatusOK {
+		t.Errorf("full GET /mods code=%d, want mounted mod routes", code)
+	}
 
 	if code := serve(t, h, http.MethodGet, "/status"); code == http.StatusNotFound {
 		t.Errorf("full GET /status code=404, want the status route mounted")

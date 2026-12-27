@@ -7,6 +7,7 @@ export interface ConfirmAdminMappingDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   adminGroups: string[];
+  adminFallback?: boolean;
   busy?: boolean;
   onConfirm: () => void;
 }
@@ -15,6 +16,7 @@ export function ConfirmAdminMappingDialog({
   open,
   onOpenChange,
   adminGroups,
+  adminFallback,
   busy,
   onConfirm,
 }: ConfirmAdminMappingDialogProps) {
@@ -25,7 +27,9 @@ export function ConfirmAdminMappingDialog({
         <AlertTriangle className="h-4 w-4 text-warning-soft-foreground flex-shrink-0 mt-0.5" />
         <div className="text-xs">
           <div className="font-medium text-warning-soft-foreground mb-1">{intl.formatMessage({ id: "web.components.ui.confirm_admin_mapping_dialog.full_admin_access", defaultMessage: "Full admin access", description: "Confirm admin mapping dialog: bold warning heading shown above the explanation of mapping users to the admin role" })}</div>
-          <p className="text-warning-soft-foreground">{intl.formatMessage({ id: "web.components.ui.confirm_admin_mapping_dialog.mapping_users_to_the_admin_role_grants", defaultMessage: "Mapping users to the admin role grants full cluster control. Ensure the mapped group contains only authorized personnel. Anyone in these groups gets full admin access from their next login.", description: "Confirm admin mapping dialog: warning that the admin role grants full cluster control, so only trusted people belong in the mapped groups; applies at next sign-in" })}</p>
+          <p className="text-warning-soft-foreground">{adminFallback
+            ? intl.formatMessage({ id: "web.components.ui.confirm_admin_mapping_dialog.admin_fallback", defaultMessage: "Users who match no rule will get full admin access at their next sign-in. Review the fallback and any listed groups before continuing.", description: "Confirm admin mapping dialog: warning when a provider grants administrator rights by default to users not matching a group rule." })
+            : intl.formatMessage({ id: "web.components.ui.confirm_admin_mapping_dialog.mapping_users_to_the_admin_role_grants", defaultMessage: "Mapping users to the admin role grants full cluster control. Ensure the mapped group contains only authorized personnel. Anyone in these groups gets full admin access from their next login.", description: "Confirm admin mapping dialog: warning that the admin role grants full cluster control, so only trusted people belong in the mapped groups; applies at next sign-in" })}</p>
         </div>
       </div>
       {adminGroups.length > 0 && (
@@ -35,7 +39,7 @@ export function ConfirmAdminMappingDialog({
             {adminGroups.map((group) => (
               <span
                 key={group}
-                className="px-2 py-1 rounded text-xs bg-[#94949426] text-muted"
+                className="max-w-full break-all px-2 py-1 rounded text-xs bg-[#94949426] text-muted"
               >
                 {group}
               </span>

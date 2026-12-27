@@ -6,9 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -24,41 +24,89 @@ func (a authorizationSnapshot) GetServer(context.Context, string, string, string
 
 func TestStreamOwnershipCannotRebindToReplacementServer(t *testing.T) {
 	k := &kube.Client{}
-	_ = streamTestRegistry(k)
-	// The current objects are valid but belong to a newer GameServer identity.
-	if _, err := serverPod(t.Context(), k, "gameplane-games", "alpha"); err != nil {
-		t.Fatal(err)
-	}
-	handler := rbac.Middleware(authorizationSnapshot{uid: "previous-server-uid"})(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if _, err := serverPod(req.Context(), k, "gameplane-games", "alpha"); err == nil {
-			t.Error("ownership authorization rebound to a same-named replacement")
+	reg := streamTestRegistry(k)
+	_, authorize := logSession(t, reg, "local", liveLogGrants)
+	handler := authorize(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
+		const ns = "gameplane-games"
+		if _, err := serverPod(ctx, k, ns, "alpha"); err != nil {
+			t.Fatal(err)
+		}
+		// Replace the server and repair its entire ownership chain. The same
+		// name is a valid workload again, but the original grant must fail.
+		gs := streamTestServer()
+		gs.SetUID("replacement")
+		if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Update(ctx, gs, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		sets := k.Typed.AppsV1().StatefulSets(ns)
+		ss, err := sets.Get(ctx, "alpha", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ss.OwnerReferences[0].UID = gs.GetUID()
+		if _, err := sets.Update(ctx, ss, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := k.ServerPod(ctx, ns, "alpha", gs.GetUID()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := serverPod(ctx, k, ns, "alpha"); err == nil || StreamAuthorized(ctx) {
+			t.Fatal("authorization rebound to a same-named replacement")
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/logs/pod?cluster=remote", nil)
-	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 42}))
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, req)
+	handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/logs/pod", nil))
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("authorization fixture did not reach handler: %d", response.Code)
 	}
 }
 
-func TestStreamClientCannotChangeOwnershipAuthorizedCluster(t *testing.T) {
-	reg := kube.NewRegistry("local")
-	reg.Set("local", &kube.Client{})
-	reg.Set("remote", &kube.Client{})
-	handler := rbac.Middleware(authorizationSnapshot{uid: "original-uid"})(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		req.URL.RawQuery = "cluster=local"
-		if _, ok := streamClient(w, req, reg); ok {
-			t.Error("cluster changed after ownership authorization")
-		}
-	}))
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/logs/pod?cluster=remote", nil)
-	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 42}))
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, req)
-	if response.Code != http.StatusNotFound {
-		t.Fatalf("status = %d", response.Code)
+func TestStreamDispatchCannotChangeOperationOrPlacement(t *testing.T) {
+	k := &kube.Client{}
+	reg := streamTestRegistry(k)
+	other := &kube.Client{}
+	otherReg := streamTestRegistry(other)
+	reg.Set("remote", other)
+	_, authorize := logSession(t, reg, "local", "")
+	if rbac.LogReplayAllowed(t.Context()) || rbac.SetupLogsAllowed(t.Context()) {
+		t.Fatal("missing dispatch granted history or setup output")
+	}
+	for _, change := range []string{"query", "path", "client", "registry", "non-stream"} {
+		t.Run(change, func(t *testing.T) {
+			path := "/ws/servers/alpha/logs/pod"
+			if change == "non-stream" {
+				path = "/servers/alpha"
+			}
+			rec := httptest.NewRecorder()
+			called := false
+			authorize(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				called = true
+				if change != "non-stream" && rbac.LogClient(req) != k {
+					t.Fatal("missing authorized client")
+				}
+				selected := reg
+				switch change {
+				case "query":
+					req.URL.RawQuery = "cluster=remote"
+				case "path":
+					req.URL.Path = "/ws/servers/alpha/console-pty"
+				case "client":
+					reg.Set("local", other)
+					defer reg.Set("local", k)
+				case "registry":
+					selected = otherReg
+				case "non-stream":
+					req.URL.Path = "/ws/servers/alpha/logs/pod"
+				}
+				if _, ok := streamClient(w, req, selected); ok {
+					t.Error("accepted different stream operation or cluster")
+				}
+			})).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+			if !called || rec.Code != http.StatusForbidden {
+				t.Fatalf("called=%v, status=%d", called, rec.Code)
+			}
+		})
 	}
 }

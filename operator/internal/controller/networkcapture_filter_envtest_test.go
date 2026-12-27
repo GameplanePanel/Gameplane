@@ -62,9 +62,7 @@ func TestNetworkCapture_NoFilterUsesTemplateAdvertisedPorts(t *testing.T) {
 	if err := k8sClient.Create(ctx, gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	if err := k8sClient.Create(ctx, buildCapturePod(ns, "cap-default-srv")); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	seedCaptureTestWorkload(t, gs)
 	nc := buildNetworkCapture(ns, "cap-default-001", "cap-default-srv", "")
 	nc.Spec.Filter = nil
 	if err := k8sClient.Create(ctx, nc); err != nil {
@@ -125,9 +123,7 @@ func TestNetworkCapture_NoFilterWithoutAdvertisedPortsFails(t *testing.T) {
 	if err := k8sClient.Create(ctx, gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	if err := k8sClient.Create(ctx, buildCapturePod(ns, "cap-quiet-srv")); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	seedCaptureTestWorkload(t, gs)
 	nc := buildNetworkCapture(ns, "cap-quiet-001", "cap-quiet-srv", "")
 	nc.Spec.Filter = nil
 	if err := k8sClient.Create(ctx, nc); err != nil {

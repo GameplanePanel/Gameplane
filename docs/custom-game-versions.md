@@ -87,9 +87,15 @@ The version can have at most 32 characters and the loader at most 40.
 
 ## Permissions
 
-A custom version needs the same permission as a listed one: `servers:write`, both
-to create a server and to change its version. Owning the server is not enough to
-save its settings.
+The panel checks listed and custom versions the same way. For a new server,
+you need permission to create at that placement (`servers:create` or
+`servers:write`) and to select the template (`templates:use` for that UID
+or `templates:read` for the cluster).
+
+To switch an existing server, you need `server.view`, `settings.version.view`
+and `settings.version.edit` for the `version` field. A whole-server update
+also needs `servers:write`. Check any [pack changes](modpacks.md#permissions)
+before saving. A Block on the field view or edit prevents the switch.
 
 ## Troubleshooting
 

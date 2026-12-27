@@ -82,6 +82,13 @@ func rpWaitForRecoveryJob(t *testing.T, r *RestoreReconciler) *batchv1.Job {
 // controller and kubelet would.
 func rpFinishRecoveryJob(t *testing.T, r *RestoreReconciler, job *batchv1.Job, message string) {
 	t.Helper()
+	// The fake client does not assign Kubernetes UIDs automatically.
+	if job.UID == "" {
+		job.UID = "current-worker"
+		if err := r.Update(t.Context(), job); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "recovery-point-first-abcde", Namespace: "ns",
@@ -364,6 +371,18 @@ func TestRestoreRecoveryPoint_IgnoresForeignPods(t *testing.T) {
 	}
 	if _, err := r.recoveryPointSnapshotID(context.Background(), job); err == nil {
 		t.Fatal("snapshot ID accepted from a Pod of another Job")
+	}
+	// An earlier Job with the same name must not supply this run's receipt.
+	job.UID = "current"
+	foreign.Name = "prior"
+	foreign.ResourceVersion = ""
+	foreign.OwnerReferences[0].Name = job.Name
+	foreign.Status.Phase = corev1.PodSucceeded
+	if err := r.Create(t.Context(), foreign); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.recoveryPointSnapshotID(t.Context(), job); err == nil {
+		t.Fatal("snapshot ID accepted from an earlier Job with the same name")
 	}
 }
 

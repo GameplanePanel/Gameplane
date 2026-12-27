@@ -80,24 +80,18 @@ func (p deliveryPosition) ensureTx(ctx context.Context, tx *sql.Tx, newID int64)
 	return nil
 }
 
-// undeliveredBeforeTx returns how many rows older than cutoffStr the sink has
-// not delivered, and the id of the last row it is done with. Without a
-// position nothing is waiting: the count is 0 and the id math.MaxInt64.
-func (p deliveryPosition) undeliveredBeforeTx(ctx context.Context, tx *sql.Tx, cutoffStr string) (count, lastID int64, err error) {
+// deliveredTx returns the id of the last row the sink is done with. Without a
+// position nothing is waiting: the id is math.MaxInt64.
+func (p deliveryPosition) deliveredTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 	raw, found, err := db.ConfigValueTx(ctx, tx, p.key)
 	cur, ok, err := p.decode(raw, found, err)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	if !ok {
-		return 0, math.MaxInt64, nil
+		return math.MaxInt64, nil
 	}
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM audit_events WHERE ts < ? AND id > ?`, cutoffStr, cur.LastID,
-	).Scan(&count); err != nil {
-		return 0, 0, fmt.Errorf("count undelivered audit events: %w", err)
-	}
-	return count, cur.LastID, nil
+	return cur.LastID, nil
 }
 
 // deliveryLease is one replica's access to a position.

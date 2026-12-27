@@ -165,7 +165,7 @@ func (r *GameServerReconciler) settledWipeFailure(ctx context.Context, gs *gamep
 		return false
 	}
 	job := state.job
-	return !state.busy && job != nil && metav1.IsControlledBy(job, gs) &&
+	return !state.busy && job != nil && hasSoleController(job, gs, "GameServer") &&
 		job.Labels[wipeTokenLabel] == guard && job.Status.Succeeded == 0 && jobPermanentlyFailed(job)
 }
 
@@ -193,7 +193,7 @@ func inventoryWipeWorkers(ctx context.Context, reader client.Reader, gs *gamepla
 		state.job = &job
 		state.legacy = job.Spec.Template.Labels[wipeUIDLabel] != string(gs.UID)
 	}
-	if state.job != nil && metav1.IsControlledBy(&job, gs) {
+	if state.job != nil && hasSoleController(&job, gs, "GameServer") {
 		state.jobs = append(state.jobs, &job)
 		if job.UID != "" {
 			ownedUIDs[job.UID] = true
@@ -319,7 +319,7 @@ func (r *GameServerReconciler) wipeTargetStopped(ctx context.Context, gs *gamepl
 	if err != nil {
 		return false, err
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return false, fmt.Errorf("wipe target StatefulSet is not controlled by this GameServer")
 	}
 	// The workload reconciler owns graceful scale-down, including while game
@@ -377,7 +377,7 @@ func (r *GameServerReconciler) clearWipeWorkloadGuard(ctx context.Context, gs *g
 	if err != nil {
 		return err
 	}
-	if metav1.IsControlledBy(&ss, gs) && ss.Annotations[wipeGuardAnnotation] == token {
+	if currentServerWorkload(&ss, gs) && ss.Annotations[wipeGuardAnnotation] == token {
 		delete(ss.Annotations, wipeGuardAnnotation)
 		return r.Update(ctx, &ss)
 	}

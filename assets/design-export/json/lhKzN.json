@@ -1,7 +1,7 @@
 {
   "file": "lhKzN",
   "id": "1:7634",
-  "name": "Create Server — Step 4 Network · Tunnel disabled",
+  "name": "Create Server — Step 4 Network · Post-creation setup",
   "type": "FRAME",
   "x": 3280,
   "y": 29484,
@@ -670,6 +670,20 @@
                       ]
                     },
                     {
+                      "name": "Configure tunnel credentials in Networking settings after creation.",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 101,
+                      "width": 627,
+                      "height": 18,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Configure tunnel credentials in Networking settings after creation.",
+                      "font": ["Geist", 400, 12],
+                      "lineHeight": {"value": 18, "unit": "PIXELS"},
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    },
+                    {
                       "id": "1:7648",
                       "name": "Checkbox Enable Tunnel",
                       "type": "INSTANCE",
@@ -677,6 +691,7 @@
                       "y": 101,
                       "width": 115,
                       "height": 18,
+                      "visible": false,
                       "component": "Checkbox/Unchecked",
                       "componentId": "1:2237",
                       "layout": {
@@ -1060,7 +1075,7 @@
               },
               "layoutAlignSelf": "STRETCH",
               "variables": {"strokes/0/color": "border/border"},
-              "texts": ["Docs: Creating game servers", "Back", "Continue to Version"]
+              "texts": ["Docs: Creating game servers", "Back", "Continue to Review"]
             }
           ]
         }

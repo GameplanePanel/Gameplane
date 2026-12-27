@@ -188,7 +188,7 @@ func TestDeliverNtfy(t *testing.T) {
 }
 
 // fakeSMTP runs a minimal single-connection SMTP server good enough for a
-// tls=none, unauthenticated exchange. It sends the received DATA payload on
+// tls=none exchange. It refuses AUTH and sends the received DATA payload on
 // the returned channel once the client QUITs.
 func fakeSMTP(t *testing.T) (addr string, msgs <-chan string) {
 	t.Helper()
@@ -224,7 +224,9 @@ func fakeSMTP(t *testing.T) (addr string, msgs <-chan string) {
 			}
 			switch cmd := strings.ToUpper(strings.TrimSpace(line)); {
 			case strings.HasPrefix(cmd, "EHLO"), strings.HasPrefix(cmd, "HELO"):
-				fmt.Fprintf(conn, "250-fake\r\n250 OK\r\n")
+				fmt.Fprintf(conn, "250-fake\r\n250 AUTH PLAIN\r\n")
+			case strings.HasPrefix(cmd, "AUTH"):
+				fmt.Fprintf(conn, "535 echoed-secret\r\n")
 			case strings.HasPrefix(cmd, "DATA"):
 				inData = true
 				fmt.Fprintf(conn, "354 go ahead\r\n")
@@ -283,5 +285,22 @@ func TestSendSMTPMissingKeys(t *testing.T) {
 		if !errors.Is(err, errPermanent) {
 			t.Errorf("%s: err = %v, want errPermanent", tc.name, err)
 		}
+	}
+}
+
+func TestSendSMTPRedactsAuthReply(t *testing.T) {
+	addr, _ := fakeSMTP(t)
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := map[string][]byte{
+		"host": []byte(host), "port": []byte(port), "tls": []byte("none"),
+		"from": []byte("from@example.org"), "to": []byte("to@example.org"),
+		"username": []byte("sender"), "password": []byte("echoed-secret"),
+	}
+	err = sendSMTP(t.Context(), secret, Event{Type: EventTest})
+	if !errors.Is(err, errPermanent) || !strings.Contains(err.Error(), "auth") || strings.Contains(err.Error(), "echoed-secret") {
+		t.Fatal("SMTP authentication failure should be permanent and omit the server reply")
 	}
 }

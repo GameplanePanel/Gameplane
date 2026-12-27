@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -154,8 +153,7 @@ func TestMountSystemLogs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := chi.NewRouter()
-			MountSystemLogs(r, k8sClient, namespace)
+			r, _ := systemLogRoutes(t, k8sClient, namespace, testAdminUser())
 
 			// Build query params
 			query := ""
@@ -206,8 +204,7 @@ func TestMountSystemLogsNoPods(t *testing.T) {
 
 	namespace := "gameplane-system"
 
-	r := chi.NewRouter()
-	MountSystemLogs(r, k8sClient, namespace)
+	r, _ := systemLogRoutes(t, k8sClient, namespace, testAdminUser())
 
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/admin/system-logs/api", nil)
 	w := httptest.NewRecorder()
@@ -267,8 +264,7 @@ func TestMountSystemLogsPreferRunning(t *testing.T) {
 		t.Fatalf("create running pod: %v", err)
 	}
 
-	r := chi.NewRouter()
-	MountSystemLogs(r, k8sClient, namespace)
+	r, _ := systemLogRoutes(t, k8sClient, namespace, testAdminUser())
 
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/admin/system-logs/api", nil)
 	w := httptest.NewRecorder()
@@ -313,8 +309,7 @@ func TestMountSystemLogsFallbackNoRunning(t *testing.T) {
 		t.Fatalf("create pending pod: %v", err)
 	}
 
-	r := chi.NewRouter()
-	MountSystemLogs(r, k8sClient, namespace)
+	r, _ := systemLogRoutes(t, k8sClient, namespace, testAdminUser())
 
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/admin/system-logs/api", nil)
 	w := httptest.NewRecorder()

@@ -131,7 +131,7 @@ func TestValidateDestinationSSH(t *testing.T) {
 func TestDestinations_CreateSFTP(t *testing.T) {
 	key, _, line := sshTestKeys(t)
 	typed := kubefake.NewClientset()
-	r := mountDestRouter(&kube.Client{Dynamic: fakeKubeClient().Dynamic, Typed: typed})
+	r := mountDestRouter(t, &kube.Client{Dynamic: fakeKubeClient().Dynamic, Typed: typed})
 
 	rr := do(t, r, "POST", "/backup-destinations/", map[string]string{
 		"name": "nas", "url": "sftp:backup@nas.lan:/srv", "password": "pw",
@@ -164,14 +164,14 @@ func TestDestinations_CreateSFTP(t *testing.T) {
 
 func TestDestinations_UpdateAwayFromSFTPDropsKeys(t *testing.T) {
 	existing := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "nas", Namespace: "gameplane-games", Labels: map[string]string{destinationLabel: "true"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "nas", Namespace: "gameplane-games", UID: "nas-uid", ResourceVersion: "1", Labels: map[string]string{destinationLabel: "true"}},
 		Data: map[string][]byte{
 			"repo": []byte("sftp:backup@nas.lan:/srv"), "password": []byte("pw"),
 			destinationSSHKeyKey: []byte("key"), destinationKnownHostsKey: []byte("hosts"),
 		},
 	}
 	typed := kubefake.NewClientset(existing)
-	r := mountDestRouter(&kube.Client{Dynamic: fakeKubeClient().Dynamic, Typed: typed})
+	r := mountDestRouter(t, &kube.Client{Dynamic: fakeKubeClient().Dynamic, Typed: typed})
 	if v := project(existing); !v.HasSSHKey {
 		t.Fatal("hasSSHKey false for a Secret with both keys")
 	}
@@ -239,7 +239,7 @@ func TestValidateDestinationCredentials(t *testing.T) {
 
 func TestDestinations_CredentialsStoredAndDropped(t *testing.T) {
 	typed := kubefake.NewClientset()
-	r := mountDestRouter(&kube.Client{Dynamic: fakeKubeClient().Dynamic, Typed: typed})
+	r := mountDestRouter(t, &kube.Client{Dynamic: fakeKubeClient().Dynamic, Typed: typed})
 	rr := do(t, r, "POST", "/backup-destinations/", map[string]any{
 		"name": "minio", "url": "s3:https://minio.lan:9000/b", "password": "pw",
 		"credentials": map[string]string{"AWS_ACCESS_KEY_ID": "id", "AWS_SECRET_ACCESS_KEY": "topsecret"},
@@ -260,11 +260,11 @@ func TestDestinations_CredentialsStoredAndDropped(t *testing.T) {
 	}
 
 	existing := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "old", Namespace: "gameplane-games", Labels: map[string]string{destinationLabel: "true"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "old", Namespace: "gameplane-games", UID: "old-uid", ResourceVersion: "1", Labels: map[string]string{destinationLabel: "true"}},
 		Data:       map[string][]byte{"repo": []byte("s3:h/b"), "password": []byte("pw"), "AWS_ACCESS_KEY_ID": []byte("id"), "AWS_SECRET_ACCESS_KEY": []byte("s"), "keep-me": []byte("x")},
 	}
 	typed = kubefake.NewClientset(existing)
-	r = mountDestRouter(&kube.Client{Dynamic: fakeKubeClient().Dynamic, Typed: typed})
+	r = mountDestRouter(t, &kube.Client{Dynamic: fakeKubeClient().Dynamic, Typed: typed})
 	if !project(existing).HasCredentials {
 		t.Fatal("hasCredentials false for a Secret with AWS keys")
 	}

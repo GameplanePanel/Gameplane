@@ -439,7 +439,7 @@
                       "type": "FRAME",
                       "x": 0,
                       "y": 0,
-                      "width": 1000,
+                      "width": 816,
                       "height": 41,
                       "layout": {
                         "mode": "VERTICAL",
@@ -456,7 +456,7 @@
                           "type": "TEXT",
                           "x": 0,
                           "y": 0,
-                          "width": 1000,
+                          "width": 816,
                           "height": 20,
                           "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                           "layoutAlignSelf": "STRETCH",
@@ -470,7 +470,7 @@
                           "type": "TEXT",
                           "x": 0,
                           "y": 24,
-                          "width": 1000,
+                          "width": 816,
                           "height": 17,
                           "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                           "layoutAlignSelf": "STRETCH",
@@ -480,6 +480,38 @@
                           "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                         }
                       ]
+                    },
+                    {
+                      "name": "Edit destination",
+                      "type": "INSTANCE",
+                      "x": 832,
+                      "y": 2.5,
+                      "width": 168,
+                      "height": 36,
+                      "component": "Button/Outline/MD",
+                      "componentId": "1:1794",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [8, 16, 8, 16],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "itemSpacing": "spacing/2",
+                        "paddingRight": "spacing/4",
+                        "paddingLeft": "spacing/4",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Edit nightly-backups"]
                     },
                     {
                       "name": "Delete destination",
@@ -537,7 +569,7 @@
                       "type": "FRAME",
                       "x": 0,
                       "y": 0,
-                      "width": 1000,
+                      "width": 881,
                       "height": 41,
                       "layout": {
                         "mode": "VERTICAL",
@@ -554,7 +586,7 @@
                           "type": "TEXT",
                           "x": 0,
                           "y": 0,
-                          "width": 1000,
+                          "width": 881,
                           "height": 20,
                           "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                           "layoutAlignSelf": "STRETCH",
@@ -568,7 +600,7 @@
                           "type": "TEXT",
                           "x": 0,
                           "y": 24,
-                          "width": 1000,
+                          "width": 881,
                           "height": 17,
                           "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                           "layoutAlignSelf": "STRETCH",
@@ -578,6 +610,38 @@
                           "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                         }
                       ]
+                    },
+                    {
+                      "name": "Edit destination",
+                      "type": "INSTANCE",
+                      "x": 897,
+                      "y": 2.5,
+                      "width": 103,
+                      "height": 36,
+                      "component": "Button/Outline/MD",
+                      "componentId": "1:1794",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [8, 16, 8, 16],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "itemSpacing": "spacing/2",
+                        "paddingRight": "spacing/4",
+                        "paddingLeft": "spacing/4",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Edit offsite"]
                     },
                     {
                       "name": "Delete destination",

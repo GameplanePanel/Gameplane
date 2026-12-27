@@ -74,7 +74,7 @@ func TestValidateServerEnvSecrets(t *testing.T) {
 	// 5. A valid server-owned secret with OwnerReference to alpha with matching UID
 	ownedSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "alpha-rcon",
+			Name:      "alpha-login",
 			Namespace: "games",
 			OwnerReferences: []metav1.OwnerReference{
 				{
@@ -241,7 +241,7 @@ func TestValidateServerEnvSecrets(t *testing.T) {
 				Name: "RCON_PW",
 				ValueFrom: &corev1.EnvVarSource{
 					SecretKeyRef: &corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{Name: "alpha-rcon"},
+						LocalObjectReference: corev1.LocalObjectReference{Name: "alpha-login"},
 						Key:                  "password",
 					},
 				},

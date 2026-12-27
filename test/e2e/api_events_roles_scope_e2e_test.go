@@ -33,8 +33,7 @@ func TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions(t *testing.T) {
 	gsName := fmt.Sprintf("e2e-scope-gs-%d", suffix)
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	// Registered before the user so it runs after the user is deleted
 	// (a role that is still bound can't be deleted).
@@ -47,7 +46,7 @@ func TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions(t *testing.T) {
 	resp, body, err := admin.Post("/roles", map[string]any{
 		"name":        roleName,
 		"description": "e2e: server reads plus user and role management",
-		"permissions": []string{"servers:read", "users:manage", "roles:manage"},
+		"permissions": []string{"servers:read", "users:manage", "roles:read", "roles:manage"},
 	})
 	if err != nil {
 		t.Fatalf("create role: %v", err)
@@ -110,14 +109,15 @@ func TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions(t *testing.T) {
 
 	t.Run("role edit may not remove the caller's own user management", func(t *testing.T) {
 		resp, body, err := user.Patch("/roles/"+roleName, map[string]any{
-			"permissions": []string{"servers:read", "roles:manage"},
+			"permissions": []string{"servers:read", "roles:read", "roles:manage"},
 		})
 		if err != nil {
 			t.Fatalf("PATCH own role: %v", err)
 		}
 		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("PATCH own role dropping users:manage: status=%d want=400 body=%s", resp.StatusCode, string(body))
+		// Editing a primary role containing protected management grants requires a primary administrator.
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("PATCH own protected role dropping users:manage: status=%d want=403 body=%s", resp.StatusCode, string(body))
 		}
 
 		lr, lb, err := admin.Get("/roles")
@@ -145,8 +145,8 @@ func TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions(t *testing.T) {
 }
 
 // streamEventKinds reads GET /events as cli and returns the set of event
-// kinds it received. When match reports true for a frame, it keeps
-// reading for grace (0 = stop at once); otherwise it stops after 30s.
+// kinds it received. The callback inspects every frame, including frames
+// during the grace period after the first match (0 = stop at once).
 // changes keeps both permitted and forbidden kinds active while connecting and
 // reading; its worker is cancelled and joined before the helper returns.
 // found reports whether match was ever true.
@@ -191,8 +191,8 @@ func streamEventKinds(t *testing.T, cli *APIClient, ns string, match func(kind, 
 		t.Fatalf("open events stream: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("events stream: status=%d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("events stream: status=%d, type=%q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 
 	kinds := map[string]bool{}
@@ -212,17 +212,20 @@ func streamEventKinds(t *testing.T, cli *APIClient, ns string, match func(kind, 
 				} `json:"metadata"`
 			} `json:"object"`
 		}
-		if json.Unmarshal([]byte(data), &frame) != nil {
-			continue
+		if err := json.Unmarshal([]byte(data), &frame); err != nil || frame.Kind == "" || frame.Object.Metadata.Name == "" {
+			t.Fatalf("malformed event: %v %q", err, data)
 		}
 		kinds[frame.Kind] = true
-		if !found && match(frame.Kind, frame.Object.Metadata.Name) {
+		if match(frame.Kind, frame.Object.Metadata.Name) && !found {
 			found = true
 			if grace <= 0 {
 				break
 			}
 			time.AfterFunc(grace, cancel)
 		}
+	}
+	if grace > 0 && found && ctx.Err() == nil {
+		t.Fatalf("event stream closed during observation: %v", sc.Err())
 	}
 	return kinds, found
 }

@@ -2,7 +2,6 @@ import { useState } from "react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { Loader2 } from "lucide-react";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -16,9 +15,11 @@ import {
   Description,
   Select,
   ListBox,
-  ListBoxItem,
   Checkbox,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
+import { ModuleSourceCredential, sourceTransport } from "./ModuleSourceCredential";
+import { validModuleName } from "@/lib/modulePermissions";
 import { APIError } from "@/lib/api";
 import type { ModuleSource, ModuleSourceSpec, ModuleSourceType } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -30,6 +31,8 @@ interface SourceDialogProps {
   source: ModuleSource | null;
   onConfirm: (args: { name: string; spec: ModuleSourceSpec }) => Promise<void> | void;
   busy?: boolean;
+  disabled?: boolean;
+  canLinkCredential?: boolean;
 }
 
 const TYPE_LABELS = defineMessages({
@@ -79,6 +82,7 @@ interface form {
   verifyKeySecret: string;
   verifyIssuer: string;
   verifyIdentity: string;
+  requireTransparencyLog?: boolean;
 }
 
 const emptyForm: form = {
@@ -118,7 +122,12 @@ function formFrom(source: ModuleSource): form {
     verifyKeySecret: verify?.key?.name ?? "",
     verifyIssuer: verify?.keyless?.issuer ?? "",
     verifyIdentity: verify?.keyless?.identity ?? "",
+    requireTransparencyLog: verify?.requireTransparencyLog,
   };
+}
+
+function validRepositoryPath(name: string) {
+  return !/[\\?#%:@]/.test(name) && name.split("/").every(part => part && part !== "." && part !== "..");
 }
 
 function splitList(raw: string): string[] {
@@ -151,6 +160,7 @@ export function specFrom(f: form): ModuleSourceSpec {
           keyless: { issuer: f.verifyIssuer.trim(), identity: f.verifyIdentity.trim() },
         };
       }
+      if (spec.verify && f.requireTransparencyLog) spec.verify.requireTransparencyLog = true;
       break;
     case "git":
       spec.git = {
@@ -177,8 +187,8 @@ export function specFrom(f: form): ModuleSourceSpec {
 }
 
 // SourceDialog adds or edits a ModuleSource: a type selector plus the
-// fields that type needs. Admin-only on the server side.
-export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: SourceDialogProps) {
+// fields that type needs. The caller checks create and edit independently.
+export function SourceDialog({ open, onOpenChange, source, onConfirm, busy, disabled, canLinkCredential = false }: SourceDialogProps) {
   const intl = useOptionalIntl();
   const editing = source !== null;
   const [name, setName] = useState("");
@@ -203,43 +213,29 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
 
   const set = (patch: Partial<form>) => setF((prev) => ({ ...prev, ...patch }));
 
-  // canSubmit mirrors the required-field checks in submit() below (kept in
-  // sync manually) so the primary button reflects backend-required fields
-  // without duplicating or changing the validation error messages there.
-  const canSubmit =
-    name.trim().length > 0 &&
-    (f.type === "upload" || f.type === "local" || f.url.trim().length > 0) &&
-    (f.type !== "oci" || splitList(f.modules).length > 0) &&
-    (f.type !== "oci" || f.verifyMode !== "keyed" || f.verifyKeySecret.trim().length > 0) &&
-    (f.type !== "oci" ||
-      f.verifyMode !== "keyless" ||
-      (f.verifyIssuer.trim().length > 0 && f.verifyIdentity.trim().length > 0));
+  const saved = source ? formFrom(source) : undefined;
+  const transport = sourceTransport(f, saved, !!source?.urlRedacted, canLinkCredential);
+  const credentials = <ModuleSourceCredential current={f} saved={saved} canLink={canLinkCredential}
+    sameRecipient={transport.sameRecipient} onChange={(secretName) => set({ secretName })} />;
+  function changeURL(url: string) {
+    if (transport.sameSecret) return;
+    const restored = !!source?.urlRedacted && saved?.type === f.type && saved.url === url.trim();
+    set({ url, insecure: restored ? saved.insecure : f.insecure });
+  }
+
+  const modules = splitList(f.modules);
+  const requiredField =
+    !name.trim() ? intl.formatMessage({ id: "web.components.modules.source_dialog.name_required", defaultMessage: "name is required", description: "Source dialog: validation error when the source name is empty" }) :
+    f.type !== "upload" && f.type !== "local" && !f.url.trim() ? intl.formatMessage({ id: "web.components.modules.source_dialog.url_required", defaultMessage: "url is required", description: "Source dialog: validation error when the source URL is empty" }) :
+    f.type === "oci" && modules.length === 0 ? intl.formatMessage({ id: "web.components.modules.source_dialog.oci_modules_required", defaultMessage: "OCI sources need at least one module name", description: "Source dialog: validation error when an OCI source lists no module names" }) :
+    f.type === "oci" && f.verifyMode === "keyed" && !f.verifyKeySecret.trim() ? intl.formatMessage({ id: "web.components.modules.source_dialog.keyed_secret_required", defaultMessage: "keyed verification needs a public key secret name", description: "Source dialog: validation error when keyed verification has no public key secret name" }) :
+    f.type === "oci" && f.verifyMode === "keyless" && (!f.verifyIssuer.trim() || !f.verifyIdentity.trim())
+      ? intl.formatMessage({ id: "web.components.modules.source_dialog.keyless_identity_required", defaultMessage: "keyless verification needs an issuer and identity", description: "Source dialog: validation error when keyless verification has no issuer or identity" }) : null;
+  const canSubmit = !requiredField && transport.allowed && validModuleName(name.trim()) &&
+    (f.type !== "oci" || modules.every(validRepositoryPath));
 
   async function submit() {
-    if (!name.trim()) {
-      setError(intl.formatMessage({ id: "web.components.modules.source_dialog.name_required", defaultMessage: "name is required", description: "Source dialog: validation error when the source name is empty" }));
-      return;
-    }
-    if (f.type !== "upload" && f.type !== "local" && !f.url.trim()) {
-      setError(intl.formatMessage({ id: "web.components.modules.source_dialog.url_required", defaultMessage: "url is required", description: "Source dialog: validation error when the source URL is empty" }));
-      return;
-    }
-    if (f.type === "oci" && splitList(f.modules).length === 0) {
-      setError(intl.formatMessage({ id: "web.components.modules.source_dialog.oci_modules_required", defaultMessage: "OCI sources need at least one module name", description: "Source dialog: validation error when an OCI source lists no module names" }));
-      return;
-    }
-    if (f.type === "oci" && f.verifyMode === "keyed" && !f.verifyKeySecret.trim()) {
-      setError(intl.formatMessage({ id: "web.components.modules.source_dialog.keyed_secret_required", defaultMessage: "keyed verification needs a public key secret name", description: "Source dialog: validation error when keyed verification has no public key secret name" }));
-      return;
-    }
-    if (
-      f.type === "oci" &&
-      f.verifyMode === "keyless" &&
-      (!f.verifyIssuer.trim() || !f.verifyIdentity.trim())
-    ) {
-      setError(intl.formatMessage({ id: "web.components.modules.source_dialog.keyless_identity_required", defaultMessage: "keyless verification needs an issuer and identity", description: "Source dialog: validation error when keyless verification has no issuer or identity" }));
-      return;
-    }
+    if (disabled || busy || !canSubmit) return;
     setError(null);
     try {
       await onConfirm({ name: name.trim(), spec: specFrom(f) });
@@ -249,10 +245,12 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
   }
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px]">
+          <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
           <ModalHeader>
             <ModalHeading>
               {editing ? intl.formatMessage({ id: "web.components.modules.source_dialog.edit_source_title", defaultMessage: "Edit source {name}", description: "Source dialog: title when editing; {name} is the source name" }, { name: source.metadata.name }) : intl.formatMessage({ id: "web.components.modules.source_dialog.add_source_title", defaultMessage: "Add module source", description: "Source dialog: title when adding a source" })}
@@ -279,7 +277,8 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
               <Select
                 className="flex flex-col gap-1.5"
                 value={f.type}
-                onChange={(v) => set({ type: v as ModuleSourceType })}
+                isDisabled={transport.sameSecret}
+                onChange={(v) => { if (v && v !== f.type && !transport.sameSecret) set({ type: v as ModuleSourceType, url: "", insecure: false, secretName: "" }); }}
                 aria-label={intl.formatMessage({ id: "web.components.modules.source_dialog.type", defaultMessage: "Type", description: "Source dialog: label above the source type dropdown that picks the kind of source; also the screen-reader name of that dropdown" })}
               >
                 <Label className="text-xs leading-4 font-normal text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.type", defaultMessage: "Type", description: "Source dialog: label above the source type dropdown that picks the kind of source; also the screen-reader name of that dropdown" })}</Label>
@@ -292,9 +291,9 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
                 <Select.Popover className="rounded border border-border">
                   <ListBox aria-label={intl.formatMessage({ id: "web.components.modules.source_dialog.type_options", defaultMessage: "Type options", description: "Source dialog: screen-reader name of the list of source type choices; not visible on screen" })}>
                     {TYPE_OPTIONS.map((opt) => (
-                      <ListBoxItem key={opt.value} id={opt.value}>
+                      <TextOption key={opt.value} id={opt.value}>
                         {intl.formatMessage(opt.label)}
-                      </ListBoxItem>
+                      </TextOption>
                     ))}
                   </ListBox>
                 </Select.Popover>
@@ -308,7 +307,8 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
                   <Input
                     id="oci-url"
                     value={f.url}
-                    onChange={(e) => set({ url: e.target.value })}
+                    disabled={transport.sameSecret}
+                    onChange={(e) => changeURL(e.target.value)}
                     placeholder={intl.formatMessage({ id: "web.components.modules.source_dialog.ghcr_io_gameplanepanel_gameplane_modules", defaultMessage: "ghcr.io/gameplanepanel/gameplane-modules", description: "Source dialog: example value shown inside the empty registry URL field; a sample registry address, keep it as written" })}
                   />
                 </div>
@@ -324,21 +324,13 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
                   <Description className="text-[11px] leading-[14px] text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.comma_separated_module_names_registries", defaultMessage: "Comma-separated module names (registries can't be enumerated).", description: "Source dialog: hint under the modules field saying the names are comma-separated and that registries cannot be listed in full" })}</Description>
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="oci-secret" className="text-xs leading-4 font-normal text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.pull_secret", defaultMessage: "Pull secret", description: "Source dialog: label above the pull secret name field for registry sources; the secret holds registry credentials" })}</Label>
-                  <Input
-                    id="oci-secret"
-                    value={f.secretName}
-                    onChange={(e) => set({ secretName: e.target.value })}
-                    placeholder={intl.formatMessage({ id: "web.components.modules.source_dialog.registry_creds", defaultMessage: "registry-creds", description: "Source dialog: example value shown inside the empty pull secret field; a sample secret name, not a default value" })}
-                  />
-                  <Description className="text-[11px] leading-[14px] text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.dockerconfigjson_secret_in_the_operator", defaultMessage: "dockerconfigjson Secret in the operator namespace (optional).", description: "Source dialog: hint under the pull secret field saying it is an optional dockerconfigjson Secret in the operator namespace; dockerconfigjson is a technical term, usually left untranslated" })}</Description>
-                </div>
+                {credentials}
 
                 <Checkbox
                   id="oci-insecure"
                   isSelected={f.insecure}
-                  onChange={(isSelected) => set({ insecure: isSelected })}
+                  isDisabled={transport.lockTLS}
+                  onChange={(isSelected) => { if (!transport.lockTLS) set({ insecure: isSelected }); }}
                   className="flex-row items-center gap-2"
                 >
                   <Checkbox.Control>
@@ -364,9 +356,9 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
                     <Select.Popover className="rounded border border-border">
                       <ListBox aria-label={intl.formatMessage({ id: "web.components.modules.source_dialog.signature_verification_options", defaultMessage: "Signature verification options", description: "Source dialog: screen-reader name of the list of signature verification choices; not visible on screen" })}>
                         {VERIFY_OPTIONS.map((opt) => (
-                          <ListBoxItem key={opt.value} id={opt.value}>
+                          <TextOption key={opt.value} id={opt.value}>
                             {intl.formatMessage(opt.label)}
-                          </ListBoxItem>
+                          </TextOption>
                         ))}
                       </ListBox>
                     </Select.Popover>
@@ -422,7 +414,8 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
                   <Input
                     id="git-url"
                     value={f.url}
-                    onChange={(e) => set({ url: e.target.value })}
+                    disabled={transport.sameSecret}
+                    onChange={(e) => changeURL(e.target.value)}
                     placeholder={intl.formatMessage({ id: "web.components.modules.source_dialog.https_github_com_example_gameplane", defaultMessage: "https://github.com/example/gameplane-modules", description: "Source dialog: example value shown inside the empty clone URL field; a sample repository address, keep it as written" })}
                   />
                 </div>
@@ -449,16 +442,7 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
                   <Description className="text-[11px] leading-[14px] text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.scan_only_this_path_inside_the_repo", defaultMessage: "Scan only this path inside the repo (optional).", description: "Source dialog: hint under the subdirectory field saying only this path inside the repository is scanned and that the field is optional" })}</Description>
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="git-secret" className="text-xs leading-4 font-normal text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.credentials_secret", defaultMessage: "Credentials secret", description: "Source dialog: label above the credentials secret name field, shown for git and archive sources; the secret holds access credentials" })}</Label>
-                  <Input
-                    id="git-secret"
-                    value={f.secretName}
-                    onChange={(e) => set({ secretName: e.target.value })}
-                    placeholder={intl.formatMessage({ id: "web.components.modules.source_dialog.gh_creds", defaultMessage: "gh-creds", description: "Source dialog: example value shown inside the empty credentials secret field; a sample secret name, not a default value" })}
-                  />
-                  <Description className="text-[11px] leading-[14px] text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.secret_with_token_username_password", defaultMessage: "Secret with token / username+password (https) or ssh-privatekey + known_hosts (ssh). Optional.", description: "Source dialog: hint under the credentials secret field saying the secret holds a token or username and password for https, or an SSH key and known hosts for ssh; the field is optional" })}</Description>
-                </div>
+                {credentials}
               </>
             )}
 
@@ -469,27 +453,20 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
                   <Input
                     id="http-url"
                     value={f.url}
-                    onChange={(e) => set({ url: e.target.value })}
+                    disabled={transport.sameSecret}
+                    onChange={(e) => changeURL(e.target.value)}
                     placeholder={intl.formatMessage({ id: "web.components.modules.source_dialog.https_example_com_modules_tar_gz", defaultMessage: "https://example.com/modules.tar.gz", description: "Source dialog: example value shown inside the empty archive URL field; a sample address, keep it as written" })}
                   />
                   <Description className="text-[11px] leading-[14px] text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.a_tar_gz_or_zip_of_module_directories", defaultMessage: "A .tar.gz or .zip of module directories.", description: "Source dialog: hint under the archive URL field saying the archive is a .tar.gz or .zip of module directories; file extensions are kept as written" })}</Description>
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="http-secret" className="text-xs leading-4 font-normal text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.credentials_secret", defaultMessage: "Credentials secret", description: "Source dialog: label above the credentials secret name field, shown for git and archive sources; the secret holds access credentials" })}</Label>
-                  <Input
-                    id="http-secret"
-                    value={f.secretName}
-                    onChange={(e) => set({ secretName: e.target.value })}
-                    placeholder={intl.formatMessage({ id: "web.components.modules.source_dialog.archive_creds", defaultMessage: "archive-creds", description: "Source dialog: example value shown inside the empty credentials secret field for archive sources; a sample secret name, not a default value" })}
-                  />
-                  <Description className="text-[11px] leading-[14px] text-muted">{intl.formatMessage({ id: "web.components.modules.source_dialog.secret_with_token_bearer_or_username", defaultMessage: "Secret with token (Bearer) or username+password. Optional.", description: "Source dialog: hint under the archive credentials secret field saying the secret holds a Bearer token or a username and password; the field is optional" })}</Description>
-                </div>
+                {credentials}
 
                 <Checkbox
                   id="http-insecure"
                   isSelected={f.insecure}
-                  onChange={(isSelected) => set({ insecure: isSelected })}
+                  isDisabled={transport.lockTLS}
+                  onChange={(isSelected) => { if (!transport.lockTLS) set({ insecure: isSelected }); }}
                   className="flex-row items-center gap-2"
                 >
                   <Checkbox.Control>
@@ -546,7 +523,7 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
             )}
           </ModalBody>
 
-          <ModalFooter className="gap-2">
+          <ModalFooter className="flex-wrap gap-2">
             <Button
               variant="ghost"
               size="sm"
@@ -558,8 +535,9 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
               variant="primary"
               size="sm"
               className="text-xs"
-              isDisabled={busy || !canSubmit}
-              onPress={submit}
+              aria-description={requiredField ?? undefined}
+              isDisabled={disabled || busy || !canSubmit}
+              onPress={() => void submit()}
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {editing ? intl.formatMessage({ id: "web.components.modules.source_dialog.save", defaultMessage: "Save", description: "Source dialog: submit button label when editing an existing source" }) : intl.formatMessage({ id: "web.components.modules.source_dialog.add_source", defaultMessage: "Add source", description: "Source dialog: submit button label when adding a source" })}
@@ -567,7 +545,6 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy }: So
           </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

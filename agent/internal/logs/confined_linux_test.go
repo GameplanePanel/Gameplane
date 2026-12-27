@@ -292,7 +292,7 @@ func TestRotation_ReopenRejectsSwapAfterProbe(t *testing.T) {
 	if err := os.Symlink(secret, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := streamFile(t.Context(), nil, source, false, 0); err == nil {
+	if err := streamFile(t.Context(), nil, source, "start", 0); err == nil {
 		t.Fatal("reopen accepted the symlink after a successful rotation probe")
 	}
 }

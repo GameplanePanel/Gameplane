@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -1436,7 +1437,7 @@ func metalLBIPAddressPoolFixture(namespace, name string) *unstructured.Unstructu
 //     AllocationFailed latch must survive here.
 func TestReconcileStatus_AllocationFailedSurvivesEventExpiry(t *testing.T) {
 	gs := &gameplanev1alpha1.GameServer{
-		ObjectMeta: metav1.ObjectMeta{Name: "smp", Namespace: "games", Generation: 1},
+		ObjectMeta: metav1.ObjectMeta{Name: "smp", Namespace: "games", UID: "smp-uid", Generation: 1},
 		Spec: gameplanev1alpha1.GameServerSpec{
 			Networking: gameplanev1alpha1.GameServerNetworking{
 				Expose:      "LoadBalancer",
@@ -1445,7 +1446,7 @@ func TestReconcileStatus_AllocationFailedSurvivesEventExpiry(t *testing.T) {
 		},
 	}
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: "smp", Namespace: "games"},
+		ObjectMeta: metav1.ObjectMeta{Name: "smp", Namespace: "games", OwnerReferences: serverTestOwner(gs)},
 		Spec: corev1.ServiceSpec{
 			Type:  corev1.ServiceTypeLoadBalancer,
 			Ports: []corev1.ServicePort{{Name: "game", Port: 25565, Protocol: corev1.ProtocolTCP}},
@@ -1496,7 +1497,7 @@ func TestReconcileStatus_AllocationFailedSurvivesEventExpiry(t *testing.T) {
 // waiting for the address to be assigned or the request to change.
 func TestReconcileStatus_PoolNotFoundClearsWhenPoolCreated(t *testing.T) {
 	gs := &gameplanev1alpha1.GameServer{
-		ObjectMeta: metav1.ObjectMeta{Name: "smp", Namespace: "games", Generation: 1},
+		ObjectMeta: metav1.ObjectMeta{Name: "smp", Namespace: "games", UID: "smp-uid", Generation: 1},
 		Spec: gameplanev1alpha1.GameServerSpec{
 			Networking: gameplanev1alpha1.GameServerNetworking{
 				Expose:      "LoadBalancer",
@@ -1505,7 +1506,7 @@ func TestReconcileStatus_PoolNotFoundClearsWhenPoolCreated(t *testing.T) {
 		},
 	}
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: "smp", Namespace: "games"},
+		ObjectMeta: metav1.ObjectMeta{Name: "smp", Namespace: "games", OwnerReferences: serverTestOwner(gs)},
 		Spec: corev1.ServiceSpec{
 			Type:  corev1.ServiceTypeLoadBalancer,
 			Ports: []corev1.ServicePort{{Name: "game", Port: 25565, Protocol: corev1.ProtocolTCP}},
@@ -1553,15 +1554,16 @@ func TestReconcileStatus_PoolNotFoundClearsWhenPoolCreated(t *testing.T) {
 // the current pod, selected by name rather than by position.
 func TestGameContainerStartedAt(t *testing.T) {
 	started := metav1.NewTime(time.Date(2026, 10, 4, 21, 36, 8, 0, time.UTC))
-	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "mc", Namespace: "games"}}
+	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "mc", Namespace: "games", UID: "mc-uid"}}
+	ss := wipeStoppedSet(gs)
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "mc-0", Namespace: "games"},
+		ObjectMeta: metav1.ObjectMeta{Name: "mc-0", Namespace: "games", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}},
 		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{
 			{Name: "agent", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(started.Add(-time.Hour))}}},
 			{Name: gameContainerName, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}}},
 		}},
 	}
-	r := newTestGameServerReconciler(t, pod)
+	r := newTestGameServerReconciler(t, ss, pod)
 	if got := r.gameContainerStartedAt(t.Context(), gs); got == nil || !got.Equal(&started) {
 		t.Fatalf("gameContainerStartedAt = %v, want %v", got, started)
 	}

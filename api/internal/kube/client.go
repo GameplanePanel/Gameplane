@@ -25,6 +25,7 @@ type Client struct {
 	ClusterStore     ClusterStore
 	RegisterCluster  ClusterRegistrar
 	RemoteAccess     *RemoteAccessPolicy
+	records          *accessRecords
 	kubeconfigDigest [32]byte
 }
 
@@ -62,13 +63,18 @@ var (
 
 // New creates a Kubernetes client from the given rest.Config.
 func New(cfg *rest.Config) (*Client, error) {
-	dyn, err := dynamic.NewForConfig(cfg)
+	dashboard, recordConfig := clientConfigs(cfg)
+	dyn, err := dynamic.NewForConfig(dashboard)
 	if err != nil {
 		return nil, err
 	}
-	typed, err := kubernetes.NewForConfig(cfg)
+	typed, err := kubernetes.NewForConfig(dashboard)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{Dynamic: dyn, Typed: typed, Config: cfg}, nil
+	records, err := newAccessRecords(recordConfig, typed.CoreV1())
+	if err != nil {
+		return nil, err
+	}
+	return &Client{Dynamic: dyn, Typed: typed, Config: cfg, records: records}, nil
 }

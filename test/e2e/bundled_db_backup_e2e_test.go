@@ -150,8 +150,7 @@ func bundledDBScaleAPI(t *testing.T, namespace string, replicas int32) {
 		if err != nil {
 			return false, err.Error()
 		}
-		// A finished Pod of a Job that borrowed the API's labels to reach the
-		// database (the key rotation) is not an API Pod.
+		// Ignore completed Jobs that borrowed the API's labels to reach the database.
 		var running int32
 		for _, pod := range pods.Items {
 			if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {

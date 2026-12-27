@@ -4,9 +4,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/go-chi/chi/v5"
+	"k8s.io/apimachinery/pkg/watch"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // nonFlushingWriter is an http.ResponseWriter that does NOT implement
@@ -22,34 +30,78 @@ func (n *nonFlushingWriter) Header() http.Header         { return n.header }
 func (n *nonFlushingWriter) Write(b []byte) (int, error) { return len(b), nil }
 func (n *nonFlushingWriter) WriteHeader(c int)           { n.code = c }
 
-// MountEvents wires the SSE handler under /events and depends on a real
-// http.Flusher to send frames. The streaming-success path is exercised
-// by the e2e tier (real cluster + real kube-watch); here we only assert
-// the no-Flusher 500 branch deterministically.
+// Force every test frame through the browser's admission and revalidation
+// path. A long interval makes the handoff and per-frame checks deterministic.
+func eventSessionRouter(t *testing.T, rt *access.Runtime, userID int64) http.Handler {
+	t.Helper()
+	sessions := auth.NewSessionStore(rt.Store)
+	sessions.SetWorkloadPolicy(rt.Registry, rbac.WorkloadPermissionAllowed)
+	token, _, err := sessions.Create(t.Context(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(rt, nil),
+		sessions.RevalidateStreams(func(*http.Request) bool { return true }, time.Hour, rbac.StreamGrantValidator(rt.Registry)))
+	MountEvents(r, rt.Registry)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		r.ServeHTTP(w, req)
+	})
+}
+
+func eventFixture(t *testing.T, reg *kube.Registry, caller *auth.User) http.Handler {
+	t.Helper()
+	rt := fleetTestRuntime(t, reg)
+	seedFleetActor(t, rt, caller)
+	return eventSessionRouter(t, rt, caller.ID)
+}
+
 func TestEvents_StreamingUnsupported(t *testing.T) {
-	k := fakeKubeClient()
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
+	r := eventFixture(t, clusterTestRegistry(fleetTestClient()), testAdminUser())
 	w := &nonFlushingWriter{header: http.Header{}}
-	req := httptest.NewRequestWithContext(t.Context(), "GET", "/events", nil)
-	eventsHandler(reg)(w, req)
+	r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/events", nil))
 	if w.code != http.StatusInternalServerError {
 		t.Fatalf("got %d", w.code)
 	}
 }
 
-// TestEvents_RejectsForbiddenNamespace — the stream must run requests
-// through scope.Resolve before watching anything. A namespace the caller
-// may not use is rejected (403) rather than silently watched, closing the
-// old metav1.NamespaceAll cross-namespace leak.
 func TestEvents_RejectsForbiddenNamespace(t *testing.T) {
-	k := fakeKubeClient()
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	rr := httptest.NewRecorder() // implements http.Flusher → past the 500 branch
-	req := httptest.NewRequestWithContext(t.Context(), "GET", "/events?namespace=forbidden", nil)
-	eventsHandler(reg)(rr, req)
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("got %d, want 403 for a non-permitted namespace", rr.Code)
+	r := eventFixture(t, clusterTestRegistry(fleetTestClient()), testAdminUser())
+	forbidden := do(t, r, "GET", "/events?namespace=forbidden", nil)
+	missing := do(t, r, "GET", "/events?cluster=absent", nil)
+	if forbidden.Code != http.StatusBadRequest || forbidden.Body.String() != missing.Body.String() {
+		t.Fatalf("forbidden namespace disclosed its status: %d %s", forbidden.Code, forbidden.Body)
+	}
+}
+
+func TestEventsRequireScopeAndStreamMiddlewareInOrder(t *testing.T) {
+	k := fleetTestClient()
+	rt := fleetTestRuntime(t, clusterTestRegistry(k))
+	user := workloadTestActor(t, rt.Store, "event-admin", "admin")
+	sessions := auth.NewSessionStore(rt.Store)
+	token, _, err := sessions.Create(t.Context(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := false
+	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependWatchReactor("*", func(ktesting.Action) (bool, watch.Interface, error) {
+		opened = true
+		return true, watch.NewEmptyWatch(), nil
+	})
+	admit := rbac.MiddlewareWithServerAccess(rt, nil)
+	stream := sessions.RevalidateStreams(func(*http.Request) bool { return true }, time.Hour, rbac.StreamGrantValidator(rt.Registry))
+	raw := eventsHandler(rt.Registry)
+	for name, handler := range map[string]http.Handler{
+		"legacy": raw, "session without admission": stream(raw), "admission without timer": admit(raw),
+		"timer before admission": stream(admit(raw)),
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), "GET", "/events", nil)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		w := httptest.NewRecorder()
+		sessions.Authenticate(handler).ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden || opened {
+			t.Fatalf("%s opened a watch or returned HTTP %d", name, w.Code)
+		}
 	}
 }

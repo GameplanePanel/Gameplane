@@ -34,48 +34,36 @@ func TestOwnedBy(t *testing.T) {
 			Name: "alpha",
 		},
 	}
-	t.Run("matching ref", func(t *testing.T) {
-		obj := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				OwnerReferences: []metav1.OwnerReference{
-					{Kind: "Module", UID: "uid-1"},
-				},
-			},
-		}
-		if !ownedBy(obj, owner) {
-			t.Fatal("expected match")
-		}
-	})
-	t.Run("wrong UID", func(t *testing.T) {
-		obj := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				OwnerReferences: []metav1.OwnerReference{
-					{Kind: "Module", UID: "uid-other"},
-				},
-			},
-		}
-		if ownedBy(obj, owner) {
-			t.Fatal("uid mismatch should not match")
-		}
-	})
-	t.Run("wrong Kind", func(t *testing.T) {
-		obj := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				OwnerReferences: []metav1.OwnerReference{
-					{Kind: "Other", UID: "uid-1"},
-				},
-			},
-		}
-		if ownedBy(obj, owner) {
-			t.Fatal("Kind mismatch should not match")
-		}
-	})
-	t.Run("no owner refs", func(t *testing.T) {
-		obj := &corev1.ConfigMap{}
-		if ownedBy(obj, owner) {
-			t.Fatal("empty refs should not match")
-		}
-	})
+	valid := *metav1.NewControllerRef(owner, gameplanev1alpha1.GroupVersion.WithKind("Module"))
+	for _, tc := range []string{"valid", "wrong uid", "wrong kind", "wrong api", "wrong name", "noncontroller", "absent", "shared", "missing identity"} {
+		t.Run(tc, func(t *testing.T) {
+			mod := owner.DeepCopy()
+			obj := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{valid}}}
+			ref := &obj.OwnerReferences[0]
+			switch tc {
+			case "wrong uid":
+				ref.UID = "other"
+			case "wrong kind":
+				ref.Kind = "Other"
+			case "wrong api":
+				ref.APIVersion = "foreign/v1"
+			case "wrong name":
+				ref.Name = "other"
+			case "noncontroller":
+				ref.Controller = nil
+			case "absent":
+				obj.OwnerReferences = nil
+			case "shared":
+				obj.OwnerReferences = append(obj.OwnerReferences, metav1.OwnerReference{Kind: "Other", UID: "other"})
+			case "missing identity":
+				mod.UID = ""
+				ref.UID = ""
+			}
+			if got := ownedBy(obj, mod); got != (tc == "valid") {
+				t.Fatalf("ownership = %t", got)
+			}
+		})
+	}
 }
 
 func TestOperatorTooOld(t *testing.T) {

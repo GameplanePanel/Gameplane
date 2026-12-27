@@ -14,7 +14,7 @@ import { getCurrentCluster, setCurrentCluster } from "@/lib/cluster";
 
 afterEach(() => { setCurrentCluster("local"); navigate.mockClear(); });
 
-const handlers = { onInstall: vi.fn(), onUpgrade: vi.fn(), onUninstall: vi.fn() };
+const handlers = { canDeploy:true, onInstall: vi.fn(), onUpgrade: vi.fn(), onUninstall: vi.fn() };
 
 describe("ModuleCard", () => {
   it("deploys an explicitly targeted module to that remote cluster", async () => {

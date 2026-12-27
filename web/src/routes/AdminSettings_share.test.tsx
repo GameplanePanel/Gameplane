@@ -83,7 +83,9 @@ describe("AdminSettings CurseForge key share switch", () => {
       http.get("/admin/config", () =>
         HttpResponse.json(makeConfig({ modRegistries: { registries: managedKey ? [{ provider: "curseforge", configRef: "gameplane-modreg-curseforge" }] : [] } })),
       ),
-      http.put("/admin/config/modRegistries", () => new HttpResponse(null, { status: 204 })),
+      http.put("/admin/config/modRegistries", () => HttpResponse.json({
+        section: "modRegistries", value: {registries: []}, cleanupVersions: {curseforge: '"key-v9"'},
+      })),
       http.delete("/admin/registries/:provider/secret", () => {
         managedKey = false;
         return new HttpResponse(null, { status: 204 });

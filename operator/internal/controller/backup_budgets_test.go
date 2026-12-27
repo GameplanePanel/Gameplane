@@ -88,6 +88,9 @@ func TestBackupWorkerPreparesBeforeQuiesceAndPinsAuthorization(t *testing.T) {
 	if volumes := b.Status.CaptureManifest.Volumes; len(volumes) != 1 || volumes[0].ClaimName != "server-data" || !volumes[0].Included || volumes[0].Classification != "data" {
 		t.Fatalf("prepared worker lost capture-time coverage: %+v", volumes)
 	}
+	if m := b.Status.CaptureManifest; m.TemplateName != "" || m.TemplateRevision != "" || m.GameVersion != "" {
+		t.Fatalf("missing catalog entry invented template provenance: %+v", m)
+	}
 	deadline := b.Annotations[backupQuiesceDeadlineAnnotation]
 	freezeDeadline, err := time.Parse(time.RFC3339Nano, deadline)
 	if err != nil || time.Until(freezeDeadline) > r.QuiesceTimeout {
@@ -478,16 +481,27 @@ func TestBackupRawSourceWaitsForInitialScheduling(t *testing.T) {
 	}
 }
 
-func TestStoppedBackupFirstConsumerUsesGameArchitecture(t *testing.T) {
+func firstConsumerBackupFixture(t *testing.T) *BackupReconciler {
+	t.Helper()
 	r, _ := stoppedBackupFixture(t, true)
 	tmpl := &gameplanev1alpha1.GameTemplate{ObjectMeta: metav1.ObjectMeta{Name: "template"},
 		Spec: gameplanev1alpha1.GameTemplateSpec{RequiredNodeArchitecture: "amd64"}}
-	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "server-data", Namespace: "ns"}}
-	for _, obj := range []client.Object{tmpl, pvc} {
-		if err := r.Create(t.Context(), obj); err != nil {
-			t.Fatal(err)
-		}
+	var pvc corev1.PersistentVolumeClaim
+	if err := r.Get(t.Context(), client.ObjectKey{Name: "server-data", Namespace: "ns"}, &pvc); err != nil {
+		t.Fatal(err)
 	}
+	pvc.Spec.VolumeName = ""
+	if err := r.Update(t.Context(), &pvc); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Create(t.Context(), tmpl); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestStoppedBackupFirstConsumerUsesGameArchitecture(t *testing.T) {
+	r := firstConsumerBackupFixture(t)
 	budgetPass(t, r, "first")
 	var job batchv1.Job
 	if err := r.Get(t.Context(), client.ObjectKey{Namespace: "ns", Name: "first"}, &job); err != nil {
@@ -499,12 +513,7 @@ func TestStoppedBackupFirstConsumerUsesGameArchitecture(t *testing.T) {
 }
 
 func TestStoppedBackupReleasesGuardOnFirstConsumerConflict(t *testing.T) {
-	r, _ := stoppedBackupFixture(t, true)
-	tmpl := &gameplanev1alpha1.GameTemplate{ObjectMeta: metav1.ObjectMeta{Name: "template"},
-		Spec: gameplanev1alpha1.GameTemplateSpec{RequiredNodeArchitecture: "amd64"}}
-	if err := r.Create(t.Context(), tmpl); err != nil {
-		t.Fatal(err)
-	}
+	r := firstConsumerBackupFixture(t)
 	policy, _, _ := gamePolicyFixture(t)
 	policy.PoolLabel, policy.PoolValue = corev1.LabelArchStable, "arm64"
 	r.GameWorkloadPolicy = policy

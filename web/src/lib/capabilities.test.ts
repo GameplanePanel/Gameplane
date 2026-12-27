@@ -118,6 +118,17 @@ const modpackMods = {
 };
 
 describe("serverHasModpacks", () => {
+  it("uses the active loader hint without exposing a default or stale version", () => {
+    const mods = { ...modpackMods, activeLoader: "forge" };
+    const t = tmpl({ versions, capabilities: { mods } });
+    expect(activeVersion(t, gsWith("1.21.4-paper"))).toBeUndefined();
+    expect(resolveModVolume(t, gsWith())).toMatchObject({ path: "mods", loader: "forge", versionLabel: undefined });
+    expect(serverHasModpacks(t, gsWith())).toBe(true);
+    mods.activeLoader = "";
+    expect(resolveModVolume(t, gsWith())).toBeUndefined();
+    expect(serverHasModpacks(t, gsWith())).toBe(false);
+  });
+
   it("is false when no provider offers modpacks", () => {
     const noModpacks = { loaders: { forge: { path: "mods" } }, registry: { providers: [{ provider: "modrinth" as const }] } };
     expect(serverHasModpacks(tmpl({ versions, capabilities: { mods: noModpacks } }), gsWith("1.21.4-forge"))).toBe(false);

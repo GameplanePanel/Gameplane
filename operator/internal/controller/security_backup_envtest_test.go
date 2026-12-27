@@ -20,6 +20,7 @@ import (
 func secBackupStoppedSS(t *testing.T, ns, name string, observedGroup int64) {
 	t.Helper()
 	gs := getGameServer(t, ns, name)
+	seedOwnedDataClaim(t, gs)
 	raw, err := encodeSecurityAnnotation(gameplanev1alpha1.SecuritySettings{
 		FSGroup: gameplanev1alpha1.SecurityIDStatus{Value: secSettingsInt64(observedGroup), Source: gameplanev1alpha1.SecuritySourceOverride},
 	})
@@ -30,16 +31,10 @@ func secBackupStoppedSS(t *testing.T, ns, name string, observedGroup int64) {
 	labels := map[string]string{"app": name}
 	ss := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   ns,
-			Annotations: map[string]string{securityAppliedObservedAnnotation: raw},
-			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: gameplanev1alpha1.GroupVersion.String(),
-				Kind:       "GameServer",
-				Name:       name,
-				UID:        gs.UID,
-				Controller: ownerBoolPtr(true),
-			}},
+			Name:            name,
+			Namespace:       ns,
+			Annotations:     map[string]string{securityAppliedObservedAnnotation: raw},
+			OwnerReferences: serverTestOwner(gs),
 		},
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:    &zero,
@@ -104,7 +99,8 @@ func TestRestore_UsesAppliedFSGroupNotPendingOverride(t *testing.T) {
 	eventually(t, func() (bool, string) {
 		j, ok := getJob(t, ns, "restore-rs-1")
 		if !ok {
-			return false, "job not yet created"
+			rs := getRestore(t, ns, "rs-1")
+			return false, "waiting for restore job in phase " + string(rs.Status.Phase) + ": " + rs.Status.Message
 		}
 		ps = j.Spec.Template.Spec
 		return true, ""

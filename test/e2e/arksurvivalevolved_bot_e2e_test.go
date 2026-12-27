@@ -11,7 +11,7 @@ import (
 )
 
 // TestGameServer_ArkSurvivalEvolvedBot_Query boots an ARK: Survival Evolved dedicated server
-// and connects via A2S query to verify QUERY depth readiness.
+// and verifies both A2S readiness and an administrator RCON round trip.
 //
 // ASE is in the HEAVY game set due to massive SteamCMD download and >30Gi storage requirements.
 // This test DELIBERATELY NEVER RUNS IN CI. It is validated only by maintainer hand-run:
@@ -21,6 +21,7 @@ func TestGameServer_ArkSurvivalEvolvedBot_Query(t *testing.T) {
 	skipUnlessGameInScope(t, "ark-survival-evolved")
 	t.Parallel()
 
+	const listPlayers = "ListPlayers"
 	runGameBotTest(t, gameBotSpec{
 		Game:        "ark-survival-evolved",
 		Template:    fmt.Sprintf("e2e-ase-bot-%d", time.Now().UnixNano()),
@@ -58,19 +59,22 @@ func TestGameServer_ArkSurvivalEvolvedBot_Query(t *testing.T) {
 			"passwordEnv": "ADMIN_PASSWORD",
 		},
 		ConsoleMode: "rcon",
+		// The public ARK template has no roster action. Include a synthetic
+		// button to verify the API still refuses this unreviewed mapping.
 		Actions: []any{
 			map[string]any{
 				"id":          "list-players",
 				"displayName": "List players",
-				"command":     "ListPlayers",
+				"command":     listPlayers,
 			},
 		},
 		// ARK answers ListPlayers on an empty server with "No Players
 		// Connected"; a broadcast (ServerChat) reply would be empty.
 		Control: pathAControl{
-			Mode:      "rcon",
-			Action:    "list-players",
-			ExpectRaw: "No Players Connected",
+			Mode:           "console",
+			Action:         "list-players",
+			ConsoleCommand: listPlayers,
+			ExpectRaw:      "No Players Connected",
 		},
 	})
 }

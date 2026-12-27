@@ -16,7 +16,7 @@ import (
 
 func TestModIDsRemoteReadsAndUpdatesOnlySelectedServer(t *testing.T) {
 	home, remote := modClusterFixture("local"), modClusterFixture("remote")
-	router := mountClusterModRouter(modClusterClients(home, remote), &recordingRegistrySet{provider: &fakeProvider{}}, modRouteUser("remote", "servers:read", "servers:write"), nil)
+	router := mountClusterModRouter(t, modClusterClients(home, remote), &recordingRegistrySet{provider: remoteVersionProvider()}, modRouteUser("remote", "servers:read", "servers:write"), nil)
 	path := "/servers/alpha/mods/ids?cluster=remote"
 	response := do(t, router, http.MethodGet, path, nil)
 	var got []ModID
@@ -28,7 +28,7 @@ func TestModIDsRemoteReadsAndUpdatesOnlySelectedServer(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil || response.Code != http.StatusOK || !reflect.DeepEqual(got, want) {
 		t.Fatalf("write wrong list: status=%d list=%v err=%v", response.Code, got, err)
 	}
-	if kubeClientCalls(t, home) != 0 {
+	if modWorkloadCalls(t, home) != 0 {
 		t.Fatal("remote route accessed local namesake")
 	}
 	gs, err := remote.GetServer(t.Context(), scope.DefaultNamespace, "alpha")
@@ -54,10 +54,10 @@ func TestModIDsRemoteCapabilityComesFromRemoteTemplate(t *testing.T) {
 	if _, err := remote.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), tmpl, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	router := mountClusterModRouter(modClusterClients(home, remote), &recordingRegistrySet{provider: &fakeProvider{}}, modRouteUser("remote", "servers:read", "servers:write"), nil)
+	router := mountClusterModRouter(t, modClusterClients(home, remote), &recordingRegistrySet{provider: remoteVersionProvider()}, modRouteUser("remote", "servers:read", "servers:write"), nil)
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
 		response := do(t, router, method, "/servers/alpha/mods/ids?cluster=remote", []ModID{{ID: "new"}})
-		if response.Code != http.StatusNotImplemented || kubeClientCalls(t, home) != 0 {
+		if response.Code != http.StatusNotImplemented || modWorkloadCalls(t, home) != 0 {
 			t.Fatalf("%s borrowed local capability: status=%d", method, response.Code)
 		}
 	}
@@ -73,10 +73,10 @@ func TestRemoteModWritesRejectInvalidInputsWithoutMutating(t *testing.T) {
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			home, remote := modClusterFixture("local"), modClusterFixture("remote")
-			router := mountClusterModRouter(modClusterClients(home, remote), &recordingRegistrySet{provider: &fakeProvider{}}, modRouteUser("remote", "servers:write"), nil)
+			router := mountClusterModRouter(t, modClusterClients(home, remote), &recordingRegistrySet{provider: remoteVersionProvider()}, modRouteUser("remote", "servers:read", "servers:write"), nil)
 			response := do(t, router, test.method, test.path+"?cluster=remote", test.body)
-			if response.Code != http.StatusBadRequest || kubeClientCalls(t, home) != 0 {
-				t.Fatalf("invalid input status=%d home calls=%d", response.Code, kubeClientCalls(t, home))
+			if response.Code != http.StatusBadRequest || modWorkloadCalls(t, home) != 0 {
+				t.Fatalf("invalid input status=%d home calls=%d", response.Code, modWorkloadCalls(t, home))
 			}
 			for _, action := range remote.Dynamic.(*dynamicfake.FakeDynamicClient).Actions() {
 				if action.GetVerb() != "get" {

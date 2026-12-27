@@ -10,6 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -46,7 +48,7 @@ func secRootRegistry(cmValue string, noClient bool) *kube.Registry {
 	}
 	var objs []*corev1.ConfigMap
 	if cmValue != "" {
-		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: securitySettingsConfigMap, Namespace: secRootNamespace}}
+		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: securitySettingsConfigMap, Namespace: secRootNamespace, UID: "policy-uid", ResourceVersion: "1"}}
 		if cmValue != "-" {
 			cm.Data = map[string]string{securitySettingsKey: cmValue}
 		}
@@ -58,8 +60,15 @@ func secRootRegistry(cmValue string, noClient bool) *kube.Registry {
 			panic(err)
 		}
 	}
-	reg.Set(scope.DefaultCluster, &kube.Client{Typed: cs})
+	reg.Set(scope.DefaultCluster, &kube.Client{Typed: cs, Dynamic: fakeKubeClient().Dynamic})
 	return reg
+}
+
+func secRootContext(t *testing.T, reg *kube.Registry) context.Context {
+	t.Helper()
+	rt := fleetTestRuntime(t, reg)
+	admin := workloadTestActor(t, rt.Store, "root-admin", "admin")
+	return auth.WithUser(access.WithRuntime(t.Context(), rt), admin)
 }
 
 // secRootRefusedSetting returns the setting named by a root refusal, or "" when err is nil.
@@ -149,7 +158,7 @@ func TestSecurityRootRule_Cases(t *testing.T) {
 			if tc.desired == nil {
 				desired = secRootObj(nil)
 			}
-			err := validateSecurityRootRule(context.Background(), reg, scope.DefaultCluster, desired, live)
+			err := validateSecurityRootRule(secRootContext(t, reg), reg, scope.DefaultCluster, desired, live)
 			if got := secRootRefusedSetting(t, err); got != tc.wantBlock {
 				t.Errorf("refused setting = %q, want %q (err=%v)", got, tc.wantBlock, err)
 			}
@@ -164,7 +173,7 @@ func TestSecurityRootRule_UnrelatedSaveWithStoredRootPasses(t *testing.T) {
 	live := secRootObj(map[string]any{"runAsUser": map[string]any{"value": int64(0)}})
 	desired := secRootObj(map[string]any{"runAsUser": map[string]any{"value": int64(0)}})
 	desired.SetLabels(map[string]string{"sec-test": "unrelated"})
-	if err := validateSecurityRootRule(context.Background(), reg, scope.DefaultCluster, desired, live); err != nil {
+	if err := validateSecurityRootRule(secRootContext(t, reg), reg, scope.DefaultCluster, desired, live); err != nil {
 		t.Fatalf("unrelated save with stored root = %v, want accepted", err)
 	}
 }
@@ -172,13 +181,13 @@ func TestSecurityRootRule_UnrelatedSaveWithStoredRootPasses(t *testing.T) {
 // A request in a cluster with no home control-plane namespace fails closed.
 func TestSecurityRootRule_UnsetNamespaceFailsClosed(t *testing.T) {
 	cs := k8sfake.NewSimpleClientset(&corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: securitySettingsConfigMap, Namespace: secRootNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: securitySettingsConfigMap, Namespace: secRootNamespace, UID: "policy-uid", ResourceVersion: "1"},
 		Data:       map[string]string{securitySettingsKey: "true"},
 	})
 	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, &kube.Client{Typed: cs})
+	reg.Set(scope.DefaultCluster, &kube.Client{Typed: cs, Dynamic: fakeKubeClient().Dynamic})
 	desired := secRootObj(map[string]any{"runAsUser": map[string]any{"value": int64(0)}})
-	err := validateSecurityRootRule(context.Background(), reg, scope.DefaultCluster, desired, nil)
+	err := validateSecurityRootRule(secRootContext(t, reg), reg, scope.DefaultCluster, desired, nil)
 	if got := secRootRefusedSetting(t, err); got != "runAsUser" {
 		t.Errorf("unset namespace refused setting = %q, want runAsUser", got)
 	}

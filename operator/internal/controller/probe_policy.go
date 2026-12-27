@@ -8,8 +8,6 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -40,21 +38,14 @@ func (r *GameServerReconciler) reconcileProbePolicy(
 	if !r.ProbeIngressPolicyEnabled || len(ports) == 0 || len(r.ProbeIngressFromCIDRs) == 0 {
 		// Get from the cache first so heartbeat-driven reconciles don't send a
 		// DELETE every time, and never remove a policy we don't own.
-		var existing networkingv1.NetworkPolicy
-		if err := r.Get(ctx, client.ObjectKeyFromObject(np), &existing); err != nil {
-			return client.IgnoreNotFound(err)
-		}
-		if !metav1.IsControlledBy(&existing, gs) {
-			return nil
-		}
-		return client.IgnoreNotFound(r.Delete(ctx, &existing))
+		return r.deleteIfControlledBy(ctx, gs, np)
 	}
 
 	from := make([]networkingv1.NetworkPolicyPeer, 0, len(r.ProbeIngressFromCIDRs))
 	for _, cidr := range r.ProbeIngressFromCIDRs {
 		from = append(from, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
+	err := r.reconcileServerChild(ctx, gs, np, func() error {
 		np.Spec.PodSelector = metav1.LabelSelector{
 			MatchLabels: map[string]string{
 				"app.kubernetes.io/name":     "gameplane-game",
@@ -63,7 +54,7 @@ func (r *GameServerReconciler) reconcileProbePolicy(
 		}
 		np.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
 		np.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{From: from, Ports: ports}}
-		return controllerutil.SetControllerReference(gs, np, r.Scheme)
+		return nil
 	})
 	return err
 }

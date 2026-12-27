@@ -7,6 +7,10 @@ import { server } from "@/test/server";
 import type { AllConfig, ModRegistriesCfg } from "./config";
 import { useModRegistrySave } from "./useModRegistrySave";
 
+const removal = () => HttpResponse.json({
+  section: "modRegistries", value: {registries: []}, cleanupVersions: {steam: '"steam-v1"'},
+});
+
 function renderSave(initial: AllConfig = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   client.setQueryData(["config"], initial);
@@ -92,7 +96,7 @@ describe("immediate mod registry persistence", () => {
       http.put("/admin/config/modRegistries", async ({ request }) => {
         calls.push("config");
         expect(await request.json()).toEqual({ registries: [] });
-        return new HttpResponse(null, { status: 204 });
+        return removal();
       }),
       http.delete("/admin/registries/steam/secret", () => { calls.push("delete"); return new HttpResponse(null, { status: 204 }); }),
     );
@@ -101,11 +105,37 @@ describe("immediate mod registry persistence", () => {
     expect(calls).toEqual(configRef === "external-secret" ? ["config"] : ["config", "delete"]);
   });
 
+  it.each([true, false])("trusts the projected registry management flag for cleanup (%s)", async managed => {
+    let cleanups = 0;
+    const expected = { provider: "steam" as const, credentialReferenceConfigured: true, credentialReferenceManaged: managed };
+    server.use(
+      http.get("/admin/config", () => HttpResponse.json({ modRegistries: { registries: [expected] } })),
+      http.put("/admin/config/modRegistries", removal),
+      http.delete("/admin/registries/steam/secret", () => { cleanups++; return new HttpResponse(null, { status: 204 }); }),
+    );
+    const { result } = renderSave();
+    await act(() => result.current.mutateAsync({ kind: "remove", provider: "steam", expected }));
+    expect(cleanups).toBe(managed ? 1 : 0);
+  });
+
+  it("does not overwrite a default key referenced by another registration", async () => {
+    let writes = 0;
+    server.use(
+      http.get("/admin/config", () => HttpResponse.json({
+        modRegistries: { registries: [{provider: "nexus", configRef: "gameplane-modreg-steam"}] },
+      })),
+      http.put("/admin/registries/steam/secret", () => { writes++; return HttpResponse.json({}); }),
+    );
+    const { result } = renderSave();
+    await act(async () => { await expect(result.current.mutateAsync({ kind: "set", provider: "steam", apiKey: "key" })).rejects.toThrow("Configuration changed."); });
+    expect(writes).toBe(0);
+  });
+
   it("reports cleanup failure while keeping the successfully removed row absent", async () => {
     const expected = { provider: "steam" as const, configRef: "gameplane-modreg-steam" };
     server.use(
       http.get("/admin/config", () => HttpResponse.json({ modRegistries: { registries: [expected] } })),
-      http.put("/admin/config/modRegistries", () => new HttpResponse(null, { status: 204 })),
+      http.put("/admin/config/modRegistries", removal),
       http.delete("/admin/registries/steam/secret", () => HttpResponse.text("cleanup failed", { status: 500 })),
     );
     const { result, client } = renderSave();

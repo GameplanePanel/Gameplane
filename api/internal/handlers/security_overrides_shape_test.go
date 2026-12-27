@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // T028 unit tests for the shape step (case 4) of validateSecurityOverride
-// (contracts/api-server-security.md). Like security_overrides_test.go, no
-// cluster is involved: the function is called directly with an admin context
-// and plain unstructured maps. Requests decode numbers as float64.
+// (contracts/api-server-security.md). Use an authorized account so permission
+// checks pass before shape validation. Request numbers decode as float64.
 
 // shapeInvalidCase is one request block that must be refused with 422.
 type shapeInvalidCase struct {
@@ -84,10 +84,11 @@ func shapeInvalidCases() []shapeInvalidCase {
 // is refused with server.security.invalid, status 422 and the offending
 // setting in args, for an admin (so case 3 cannot hide the shape error).
 func TestSecurityOverrideShape_InvalidRefusedWith422(t *testing.T) {
+	ctx := secOverrideCtx(t, secOverrideAdmin())
 	for _, tc := range shapeInvalidCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			desired := secOverrideObj(tc.block)
-			err := validateSecurityOverride(secOverrideCtx(secOverrideAdmin()), "cl", "gameplane", desired, nil)
+			err := validateSecurityOverride(ctx, scope.DefaultCluster, scope.DefaultNamespace, desired, nil)
 			if err == nil {
 				t.Fatalf("shape %v accepted, want refusal", tc.block)
 			}
@@ -114,6 +115,7 @@ func TestSecurityOverrideShape_InvalidRefusedWith422(t *testing.T) {
 // TestSecurityOverrideShape_ValidAccepted checks shapes that must pass,
 // including the int64 numbers the dynamic client returns and the range bounds.
 func TestSecurityOverrideShape_ValidAccepted(t *testing.T) {
+	ctx := secOverrideCtx(t, secOverrideAdmin())
 	valid := map[string]map[string]any{
 		"value 2000": {"runAsUser": map[string]any{"value": float64(2000)}},
 		"value 0 is root but a valid shape": {
@@ -135,7 +137,7 @@ func TestSecurityOverrideShape_ValidAccepted(t *testing.T) {
 	for name, block := range valid {
 		t.Run(name, func(t *testing.T) {
 			desired := secOverrideObj(block)
-			if err := validateSecurityOverride(secOverrideCtx(secOverrideAdmin()), "cl", "gameplane", desired, nil); err != nil {
+			if err := validateSecurityOverride(ctx, scope.DefaultCluster, scope.DefaultNamespace, desired, nil); err != nil {
 				t.Fatalf("shape %v refused: %v", block, err)
 			}
 		})
@@ -146,7 +148,7 @@ func TestSecurityOverrideShape_ValidAccepted(t *testing.T) {
 // without servers:security gets 403 for a bad shape, not 422.
 func TestSecurityOverrideShape_ForbiddenBeforeShape(t *testing.T) {
 	desired := secOverrideObj(map[string]any{"runAsUser": map[string]any{"value": float64(-1)}})
-	err := validateSecurityOverride(secOverrideCtx(secOverrideWriter()), "cl", "gameplane", desired, nil)
+	err := validateSecurityOverride(secOverrideCtx(t, secOverrideWriter()), scope.DefaultCluster, scope.DefaultNamespace, desired, nil)
 	var m *httperr.Message
 	if !errors.As(err, &m) || m.ID != "server.security.forbidden" {
 		t.Fatalf("error = %v, want server.security.forbidden", err)
@@ -160,7 +162,7 @@ func TestSecurityOverrideShape_UnchangedNotChecked(t *testing.T) {
 	stored := map[string]any{"runAsUser": map[string]any{"value": int64(-1)}}
 	desired := secOverrideObj(block)
 	live := secOverrideObj(stored)
-	if err := validateSecurityOverride(secOverrideCtx(secOverrideAdmin()), "cl", "gameplane", desired, live); err != nil {
+	if err := validateSecurityOverride(secOverrideCtx(t, secOverrideAdmin()), scope.DefaultCluster, scope.DefaultNamespace, desired, live); err != nil {
 		t.Fatalf("unchanged block refused: %v", err)
 	}
 }

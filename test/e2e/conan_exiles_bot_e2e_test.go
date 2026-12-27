@@ -17,6 +17,7 @@ import (
 func TestGameServer_ConanExilesBot_Query(t *testing.T) {
 	skipUnlessGameInScope(t, "conan-exiles")
 
+	const listPlayers = "listplayers"
 	runGameBotTest(t, gameBotSpec{
 		Game:        "conan-exiles",
 		Template:    "e2e-conan-exiles",
@@ -47,9 +48,9 @@ func TestGameServer_ConanExilesBot_Query(t *testing.T) {
 		ExpectDepth:      joindepth.QUERY,
 		RCON:             map[string]any{"protocol": "source", "port": int64(25575), "passwordEnv": "RCON_PASSWORD"},
 		Actions: []any{
-			map[string]any{"id": "list-players", "displayName": "List players", "command": "listplayers"},
+			map[string]any{"id": "list-players", "displayName": "List players", "command": listPlayers},
 		},
 		// The reply always starts with the table header, also with nobody online.
-		Control: pathAControl{Mode: "rcon", Action: "list-players", ExpectRaw: "Char name"},
+		Control: pathAControl{Mode: "console", Action: "list-players", ConsoleCommand: listPlayers, ExpectRaw: "Char name"},
 	})
 }

@@ -7,6 +7,7 @@ import {
 } from "@heroui/react";
 import { ShieldCheck, Copy, Check } from "lucide-react";
 import { APIError, Shares } from "@/lib/api";
+import { retryAfterMs } from "@/lib/retryAfter";
 import { connectionAddress } from "@/lib/connectionAddress";
 import { enforceUnauthenticatedTheme } from "@/lib/enforceUnauthenticatedTheme";
 import type { ShareLinkPublic } from "@/types";
@@ -49,6 +50,7 @@ type State = "loading" | "up" | "asleep-start" | "asleep-viewonly" | "starting" 
 // Public endpoints share a 20/minute per-IP budget. Five seconds between
 // completed requests leaves room for the initial resolve and Start action.
 const POLL_INTERVAL_MS = 5000;
+const SHARE_REFRESH_MS = 30000;
 const MAX_BACKOFF_MS = 60000;
 const START_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -72,15 +74,7 @@ function isTransient(err: unknown): boolean {
 
 function retryDelay(err: unknown, failures: number): number {
   const backoff = Math.min(MAX_BACKOFF_MS, POLL_INTERVAL_MS * 2 ** Math.min(failures, 4));
-  if (!(err instanceof APIError) || !err.retryAfter?.trim()) return backoff;
-  const header = err.retryAfter.trim();
-  const seconds = Number(header);
-  const retryAfter = Number.isFinite(seconds) && seconds >= 0
-    ? seconds * 1000 : Date.parse(header) - Date.now();
-  // Do not let an oversized Retry-After overflow the browser's timer and cause
-  // an immediate retry. HTTP-date and delta-seconds forms are both accepted.
-  return Number.isFinite(retryAfter)
-    ? Math.min(2147483647, Math.max(backoff, retryAfter)) : backoff;
+  return err instanceof APIError ? retryAfterMs(err.retryAfter, backoff) : backoff;
 }
 
 // LanguageCorner pins the browser-local language picker to a shared card's
@@ -149,7 +143,7 @@ function ShareView({ token }: { token: string }) {
     applyTheme(mode);
   }, []);
 
-  // Initial resolve + polling for Starting state
+  // Initial resolve. Never render identity data from a rejected token.
   useEffect(() => {
     let active = true;
     let failures = 0;
@@ -161,8 +155,9 @@ function ShareView({ token }: { token: string }) {
         const result = await Shares.resolve(token, controller.signal);
         if (!active) return;
 
-        setData(result);
-        setState(resolvedState(result));
+        const next = resolvedState(result);
+        setData(next === "invalid" ? null : result);
+        setState(next);
       } catch (err) {
         if (!active) return;
         if (!isTransient(err)) {
@@ -185,10 +180,15 @@ function ShareView({ token }: { token: string }) {
     };
   }, [token]);
 
-  // Polling when Starting
+  // The owner's policy can change after a valid response, including on a
+  // running server. Refresh settled cards more slowly than a pending wake.
   useEffect(() => {
-    if (state !== "starting") return;
+    if (state === "loading" || state === "invalid" || state === "timed-out" || isStarting || startRetryDelay !== null) return;
+    const starting = state === "starting";
+    const interval = starting ? POLL_INTERVAL_MS : SHARE_REFRESH_MS;
     let active = true;
+    let busy = false;
+    let resumeAt = starting ? Date.now() + POLL_INTERVAL_MS : 0;
     let failures = 0;
     let timeout: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
@@ -198,51 +198,74 @@ function ShareView({ token }: { token: string }) {
     };
 
     const poll = async () => {
+      if (!active || busy || startRequestRef.current) return;
+      clearTimeout(timeout);
+      busy = true;
       try {
         const result = await Shares.resolve(token, controller.signal);
-        if (!active) return;
+        if (!active || startRequestRef.current) return;
 
-        setData(result);
         const nextState = resolvedState(result, acceptedWakeRef.current);
-        if (nextState !== "starting") {
+        if (nextState !== "starting") acceptedWakeRef.current = false;
+        setData(nextState === "invalid" ? null : result);
+        if (nextState !== state) {
           setState(nextState);
           return;
         }
         failures = 0;
-        schedule(POLL_INTERVAL_MS);
+        resumeAt = Date.now() + POLL_INTERVAL_MS;
+        schedule(interval);
       } catch (err) {
-        if (!active) return;
+        if (!active || startRequestRef.current) return;
         if (!isTransient(err)) {
+          setData(null);
           setState("invalid");
           return;
         }
         // Keep the last validated public view. A busy API or interrupted
         // connection does not mean that this token was revoked or expired.
         failures++;
-        schedule(retryDelay(err, failures));
+        const delay = retryDelay(err, failures);
+        resumeAt = Date.now() + delay;
+        schedule(delay);
+      } finally {
+        busy = false;
       }
     };
 
+    const refresh = (event: Event) => {
+      if (event.type === "visibilitychange" && document.hidden) return;
+      if (event.type === "pageshow" && !("persisted" in event && event.persisted)) return;
+      if (Date.now() >= resumeAt) void poll();
+    };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    document.addEventListener("visibilitychange", refresh);
+
     // Independent of request completion and Retry-After: even a hung request
     // or a long server backoff must not leave the visitor waiting forever.
-    const deadline = setTimeout(() => {
+    const deadline = starting ? setTimeout(() => {
       active = false;
       clearTimeout(timeout);
       controller.abort();
+      setData(null);
       setState("timed-out");
-    }, START_TIMEOUT_MS);
-    schedule(POLL_INTERVAL_MS);
+    }, START_TIMEOUT_MS) : undefined;
+    schedule(interval);
 
     return () => {
       active = false;
       clearTimeout(timeout);
       clearTimeout(deadline);
       controller.abort();
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+      document.removeEventListener("visibilitychange", refresh);
     };
-  }, [state, token]);
+  }, [state, token, isStarting, startRetryDelay]);
 
   const handleStart = async () => {
-    if (isStarting || startRetryDelay !== null) return;
+    if (isStarting || startRequestRef.current || startRetryDelay !== null) return;
     const controller = new AbortController();
     startRequestRef.current = controller;
     setIsStarting(true);
@@ -262,9 +285,11 @@ function ShareView({ token }: { token: string }) {
         setState("asleep-start");
         setStartRetryDelay(retryDelay(err, 0));
       } else {
+        setData(null);
         setState("invalid");
       }
     } finally {
+      startRequestRef.current = null;
       if (!controller.signal.aborted) setIsStarting(false);
     }
   };
@@ -367,11 +392,11 @@ function ShareView({ token }: { token: string }) {
         </Card>
       )}
 
-      {(state === "asleep-viewonly" || state === "stopped" || state === "timed-out") && data && (
+      {(state === "asleep-viewonly" || state === "stopped" || state === "timed-out") && (
         <Card className={serverCardClass}>
           <LanguageCorner />
           <div className="mb-6">
-            <ShareIdentity server={data} />
+            <ShareIdentity server={data ?? undefined} />
             <div className="mt-3 flex justify-center">
               <span className="status-focus inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium">
                 <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />{state === "stopped"

@@ -38,6 +38,8 @@ func TestReconcileStatus_NodePortPlayerAddress(t *testing.T) {
 		{"sleeping service selects the waker", "", sentinelValue, "192.0.2.10", "192.0.2.20", corev1.ServiceTypeNodePort},
 		{"no external IP", "", "gameplane-game", "", "", corev1.ServiceTypeNodePort},
 		{"external IP in a different address family", "", "gameplane-game", "2001:db8::10", "", corev1.ServiceTypeNodePort},
+		{"foreign game", "", "gameplane-game", "192.0.2.10", "", corev1.ServiceTypeNodePort},
+		{"foreign sentinel", "", sentinelValue, "192.0.2.10", "", corev1.ServiceTypeNodePort},
 		{"no selected pod", "", "unmatched", "192.0.2.10", "", corev1.ServiceTypeNodePort},
 		{"selected node lost contact", "", "lost", "192.0.2.10", "", corev1.ServiceTypeNodePort},
 		{"missing service clears previous ports", "mc.example.org", "", "", "", ""},
@@ -46,7 +48,7 @@ func TestReconcileStatus_NodePortPlayerAddress(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			gs := &gameplanev1alpha1.GameServer{
-				ObjectMeta: metav1.ObjectMeta{Name: "minecraft", Namespace: "games"},
+				ObjectMeta: metav1.ObjectMeta{Name: "minecraft", Namespace: "games", UID: "minecraft-uid"},
 				Spec: gameplanev1alpha1.GameServerSpec{Networking: gameplanev1alpha1.GameServerNetworking{
 					Expose: "NodePort", Hostname: tc.hostname, Tunnel: &gameplanev1alpha1.GameServerTunnel{Provider: "frp"},
 				}},
@@ -78,15 +80,23 @@ func TestReconcileStatus_NodePortPlayerAddress(t *testing.T) {
 			scheme := testScheme(t)
 			waker := pod("minecraft-waker-new", sentinelValue, "worker-waker")
 			waker.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
-			builder := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(gs).WithObjects(gs,
-				pod("minecraft-0", "gameplane-game", "worker-game"), waker, pod("lost-pod", "lost", "worker-lost"),
-				pod("minecraft-waker-earlier", sentinelValue, "worker-game"))
-			nodeReader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			game := pod("minecraft-0", "gameplane-game", "worker-game")
+			game.UID, game.OwnerReferences = "game-pod", workloadTestOwner(gs)
+			dep, rs := testListenerOwner(gs, waker)
+			if tc.name == "foreign game" {
+				game.OwnerReferences[0].UID = "other"
+			}
+			if tc.name == "foreign sentinel" {
+				rs.OwnerReferences[0].UID = "other"
+			}
+			builder := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(gs).WithObjects(gs, wipeStoppedSet(gs), dep, rs,
+				game, waker, pod("lost-pod", "lost", "worker-lost"),
+				pod("minecraft-waker-earlier", sentinelValue, "worker-game"),
 				node("worker-game", tc.nodeIP, corev1.ConditionTrue), node("worker-waker", "192.0.2.20", corev1.ConditionTrue),
-				node("worker-lost", "192.0.2.30", corev1.ConditionUnknown)).Build()
+				node("worker-lost", "192.0.2.30", corev1.ConditionUnknown))
 			if tc.svcType != "" {
 				builder.WithObjects(&corev1.Service{
-					ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace},
+					ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace, OwnerReferences: serverTestOwner(gs)},
 					Spec: corev1.ServiceSpec{
 						Type: tc.svcType, ClusterIP: clusterIP, IPFamilies: []corev1.IPFamily{corev1.IPv4Protocol},
 						Selector: labels(tc.selectedApp), Ports: []corev1.ServicePort{
@@ -97,7 +107,7 @@ func TestReconcileStatus_NodePortPlayerAddress(t *testing.T) {
 				})
 			}
 			cl := builder.Build()
-			r := &GameServerReconciler{Client: cl, APIReader: nodeReader, Scheme: scheme}
+			r := &GameServerReconciler{Client: cl, APIReader: cl, Scheme: scheme}
 			if err := cl.Get(ctx, client.ObjectKeyFromObject(gs), gs); err != nil {
 				t.Fatal(err)
 			}
@@ -165,6 +175,7 @@ func TestReconcileTemplateHostname(t *testing.T) {
 			}
 			svc := udpLBService(corev1.LoadBalancerIngress{IP: "192.0.2.10"})
 			svc.Name, svc.Namespace, svc.Spec.Type = gs.Name, gs.Namespace, serviceType
+			svc.OwnerReferences = serverTestOwner(gs)
 			port, address, discovered := int32(2456), "192.0.2.10", "192.0.2.10"
 			if serviceType == corev1.ServiceTypeNodePort {
 				svc.Status.LoadBalancer = corev1.LoadBalancerStatus{}

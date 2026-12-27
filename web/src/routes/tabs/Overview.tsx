@@ -1,5 +1,5 @@
-import { useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
-import { useEffect, useState, useMemo, type ReactNode } from "react";
+import { useResourceClient, useResourceTarget, resourceKey, hasServerAction, useResourceAccess } from "@/lib/resourceTarget";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, Cpu, HardDrive, MemoryStick, AlertCircle } from "lucide-react";
 import type { GameServer, GameTemplate, PlayersResp } from "@/types";
@@ -9,14 +9,13 @@ import { Sparkline } from "@/components/ui/Sparkline";
 import { ServerActionsCard } from "@/components/server/ServerActionsCard";
 import { ServerStatusCard } from "@/components/server/ServerStatusCard";
 import { ServerSleepCard } from "@/components/server/ServerSleepCard";
-import { EventList } from "@/components/server/EventList";
 import { formatBytes, ignoreRejection } from "@/lib/utils";
 import { assignmentAddress, connectionAddress, hostlessNodePort } from "@/lib/connectionAddress";
-import { mapServerEvent, type NormalizedServerEvent } from "@/lib/events";
 import { playerRows } from "@/lib/players";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { conditionMessageText } from "@/lib/i18n/conditionMessage";
 import { defineMessages } from "react-intl";
+import { ServerEvents } from "./Events";
 
 const OVERVIEW_TEXT = defineMessages({
   empty_value: { id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" },
@@ -27,43 +26,33 @@ export function OverviewTab({
   name,
   tmpl,
   ns,
-  onViewAllEvents,
+  revealEvents,
   onOpenConsole,
 }: {
   gs?: GameServer;
   name: string;
   tmpl?: GameTemplate;
   ns?: string;
-  onViewAllEvents?: () => void;
+  revealEvents?: boolean;
   onOpenConsole?: () => void;
 }) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
-  const { data: roster } = useQuery({
-    queryKey: resourceKey(resourceTarget, "players", name, "overview", ns),
+  const access = useResourceAccess();
+  const mayCount = hasServerAction(access, "players.count");
+  const mayRoster = hasServerAction(access, "players.roster");
+  const maySeePlayers = mayCount || mayRoster;
+  const showLive = maySeePlayers && !!name && gs?.status?.phase === "Running";
+  const maySeeEvents = hasServerAction(access, "events.view");
+  const snapshot = useQuery({
+    queryKey: resourceKey(resourceTarget, "players", name, "overview", ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.snapshot(name, ns),
-    enabled: !!name && (gs?.status?.phase === "Running"),
+    enabled: showLive,
+    gcTime: 0,
     refetchInterval: 10_000,
     retry: false,
   });
-
-  // Kubernetes events for the pod/StatefulSet/GameServer — image pull,
-  // scheduling, crash-loops. Poll faster while not Running so provisioning
-  // diagnostics stay fresh; back off once the server is up.
-  const { data: rawEvents } = useQuery({
-    queryKey: resourceKey(resourceTarget, "events", name, ns),
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.events(name, ns),
-    enabled: !!name,
-    refetchInterval: gs?.status?.phase === "Running" ? 30_000 : 5_000,
-    retry: false,
-  });
-
-  // ⚡ Bolt: Memoize raw events mapping to prevent unnecessary array recreation
-  // Expected impact: Eliminates O(N) mapping on every render cycle when polling
-  const events: NormalizedServerEvent[] = useMemo(() => {
-    return (Array.isArray(rawEvents) ? rawEvents : []).map(mapServerEvent);
-  }, [rawEvents]);
 
   if (!gs) return <div className="p-6 text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.loading", defaultMessage: "Loading…", description: "Overview tab: loading text shown until the server status is available" })}</div>;
 
@@ -91,13 +80,11 @@ export function OverviewTab({
   const requestedStorage = gs?.spec.storage?.size;
   const diskPct = diskKnown && diskTotal ? (diskUsed / diskTotal) * 100 : 0;
 
-  // Player count is shown in the Players card (sidebar). null/undefined
-  // means "unknown" (RCON unavailable or a stale heartbeat the API
-  // blanked); fall back to 0 for the card's header.
-  const players =
-    typeof agent?.playersOnline === "number" && agent.playersOnline >= 0
-      ? (agent.playersOnline as number)
-      : 0;
+  // Use a single authorized count across both cards. A failed live read
+  // must not fall back to a previously projected agent heartbeat.
+  const roster = showLive && snapshot.isFetchedAfterMount && snapshot.isSuccess ? snapshot.data : undefined;
+  const count = showLive ? roster?.online : agent?.playersOnline;
+  const online = mayCount && typeof count === "number" && count >= 0 ? count : -1;
   const endpoints = status.endpoints ?? [];
   const primary = endpoints[0];
   const expose = gs.spec.networking?.expose;
@@ -119,7 +106,7 @@ export function OverviewTab({
   );
 
   return (
-    <div className="space-y-5 p-8">
+    <div className="min-w-0 space-y-5 p-4 wrap-anywhere sm:p-8">
       {/* Provisioning failure alert */}
       {provisioningFailure && (
         <Alert
@@ -129,16 +116,16 @@ export function OverviewTab({
           <Alert.Indicator className="mt-0.5">
             <AlertCircle className="h-5 w-5 shrink-0 text-warning" />
           </Alert.Indicator>
-          <Alert.Content className="flex flex-1 flex-col gap-1">
+          <Alert.Content className="flex min-w-0 flex-1 flex-col gap-1">
             <Alert.Title className="font-semibold text-sm">{intl.formatMessage({ id: "web.routes.tabs.overview.waiting_on_storage_the_server_can_t", defaultMessage: "Waiting on storage — the server can't provision yet", description: "Overview tab: title of the alert shown while the server waits for storage before it can be created; the line below gives the ready condition" })}</Alert.Title>
             <Alert.Description className="text-sm">{intl.formatMessage({ id: "web.routes.tabs.overview.ready_condition_reason_message", defaultMessage: "Ready condition: {reason} — {message}", description: "Overview: alert text for the Ready condition; {reason} is the condition reason and {message} the condition message" }, { reason: provisioningFailure.reason, message: conditionMessageText(intl, provisioningFailure, status.conditionArgs) })}</Alert.Description>
           </Alert.Content>
         </Alert>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
-        <div className="space-y-6">
-          <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-6">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <ResourceCard
               label={intl.formatMessage({ id: "web.routes.tabs.overview.cpu", defaultMessage: "CPU", description: "Overview tab: label of the CPU usage card; technical term, usually left untranslated" })}
               icon={<Cpu className="h-4 w-4" />}
@@ -180,26 +167,10 @@ export function OverviewTab({
             />
           </div>
 
-          <Card className="border border-border bg-card p-0">
-            <CardHeader className="flex flex-col gap-0 border-b border-border px-6 pb-5 pt-5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[1px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.recent_events", defaultMessage: "Recent events", description: "Overview tab: small uppercase heading of the recent events card" })}</h3>
-                <button
-                  className="text-xs text-accent hover:underline"
-                  onClick={onViewAllEvents}
-                >{intl.formatMessage({ id: "web.routes.tabs.overview.view_all", defaultMessage: "View all", description: "Overview tab: link-style button in the recent events heading that opens the full events list; keep it short" })}</button>
-              </div>
-            </CardHeader>
-            <CardContent className="px-0">
-              <EventList
-                events={events}
-                emptyMessage={intl.formatMessage({ id: "web.routes.tabs.overview.no_events_yet_lifecycle_backup_and", defaultMessage: "No events yet. Lifecycle, backup, and agent activity will appear here.", description: "Overview tab: empty-state text in the recent events card shown when there are no events yet" })}
-              />
-            </CardContent>
-          </Card>
+          {maySeeEvents && <ServerEvents name={name} ns={ns} gs={gs} reveal={revealEvents} />}
         </div>
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <ServerSleepCard gs={gs} />
 
           <Card className="border border-border bg-card p-0">
@@ -213,9 +184,9 @@ export function OverviewTab({
                 <EndpointRow label={intl.formatMessage({ id: "web.routes.tabs.overview.tunnel", defaultMessage: "Tunnel", description: "Overview tab: label of the tunnel address row, shown only when a tunnel endpoint exists" })}>
                   {tunnelAddress ? (
                     <>
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:flex-wrap">
                         <span
-                          className="truncate font-mono text-foreground"
+                          className="min-w-0 font-mono text-foreground sm:truncate"
                           title={tunnelAddress}
                         >
                           {tunnelAddress}
@@ -244,7 +215,7 @@ export function OverviewTab({
                 {externalAddress ? (
                   <>
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-mono text-foreground" title={externalAddress}>{externalAddress}</span>
+                      <span className="min-w-0 font-mono text-foreground sm:truncate" title={externalAddress}>{externalAddress}</span>
                       {primary?.pool && (
                         <span className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.pool_pool", defaultMessage: "pool: {pool}", description: "Overview: load balancer address pool line; {pool} is the pool name" }, { pool: primary.pool })}</span>
                       )}
@@ -278,10 +249,10 @@ export function OverviewTab({
                 <div className="space-y-2">
                   <div className="px-1 text-xs font-medium text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.cluster_address", defaultMessage: "Cluster Address", description: "Overview tab: small heading above the cluster-internal address group, shown when it differs from the external address" })}</div>
                   <EndpointRow label={intl.formatMessage({ id: "web.routes.tabs.overview.host", defaultMessage: "Host", description: "Overview tab: label of the host name row in an address group" })}>
-                    <span className="truncate font-mono text-foreground" title={clusterEndpoint.host}>{clusterEndpoint.host}</span>
+                    <span className="min-w-0 font-mono text-foreground sm:truncate" title={clusterEndpoint.host}>{clusterEndpoint.host}</span>
                     <button
                       className="rounded p-1 text-muted hover:bg-border hover:text-foreground"
-                      onClick={() => navigator.clipboard?.writeText(clusterEndpoint.host)}
+                      onClick={() => ignoreRejection(navigator.clipboard?.writeText(clusterEndpoint.host))}
                       title={intl.formatMessage({ id: "web.routes.tabs.overview.copy", defaultMessage: "Copy", description: "Overview tab: icon-only button tooltip that copies the address to the clipboard; keep it short" })}
                     >
                       <Copy className="h-3.5 w-3.5" />
@@ -297,9 +268,14 @@ export function OverviewTab({
             </CardContent>
           </Card>
 
-          <PlayersCard roster={roster} fallbackOnline={players} />
+          {maySeePlayers && <PlayersCard
+            roster={roster}
+            online={online}
+            mayRoster={mayRoster}
+            identities={hasServerAction(access, "players.identityDetails")}
+          />}
 
-          <ServerStatusCard name={name} ns={ns} tmpl={tmpl} running={running} gs={gs} />
+          <ServerStatusCard name={name} ns={ns} tmpl={tmpl} running={running} gs={gs} playerCount={online} />
 
           <ServerActionsCard name={name} tmpl={tmpl} gs={gs} ns={ns} onOpenConsole={onOpenConsole} />
         </div>
@@ -357,7 +333,7 @@ function ResourceCard({
   }[accent ?? "primary"];
   const history = useMetricHistory(trend);
   return (
-    <Card className="flex flex-col gap-2 border border-border bg-card p-4">
+    <Card className="flex min-w-0 flex-col gap-2 border border-border bg-card p-4">
       <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.5px] text-muted">
         <span>{label}</span>
         <span className="text-muted">{icon}</span>
@@ -381,26 +357,29 @@ function ResourceCard({
 // bordered rows for each connection value, most with a copy affordance.
 function EndpointRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5">
-      <span className="shrink-0 text-[13px] text-muted">{label}</span>
-      <div className="flex min-w-0 items-center justify-end gap-2">{children}</div>
+    <div className="flex flex-col gap-1 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+      <span className="text-[13px] text-muted sm:shrink-0">{label}</span>
+      <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-end">{children}</div>
     </div>
   );
 }
 
 function PlayersCard({
   roster,
-  fallbackOnline,
+  online,
+  mayRoster,
+  identities,
 }: {
   roster?: PlayersResp;
-  fallbackOnline: number;
+  online: number;
+  mayRoster: boolean;
+  identities: boolean;
 }) {
   const intl = useOptionalIntl();
-  const online = roster?.online ?? fallbackOnline;
   // A negative online count is the agent's "unknown" sentinel (RCON
   // unavailable or a stale heartbeat) — render "—", matching the Players tab.
   const onlineUnknown = online < 0;
-  const rows = playerRows(roster);
+  const rows = mayRoster ? playerRows(roster, identities) : [];
   const supported =
     roster === undefined || roster.capabilities !== undefined;
 
@@ -418,7 +397,7 @@ function PlayersCard({
       <CardContent className="px-6 pb-6">
         {!supported ? (
           <p className="text-[13px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.player_list_not_supported_for_this_game", defaultMessage: "Player list not supported for this game.", description: "Overview tab: text in the players card saying this game does not provide a player list" })}</p>
-        ) : onlineUnknown ? (
+        ) : onlineUnknown && rows.length === 0 ? (
           <p className="text-[13px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.player_count_unknown", defaultMessage: "Player count unknown.", description: "Overview tab: text in the players card shown when the online player count cannot be read" })}</p>
         ) : online === 0 ? (
           <p className="text-[13px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.no_players_connected", defaultMessage: "No players connected.", description: "Overview tab: text in the players card shown when no player is connected" })}</p>
@@ -426,12 +405,12 @@ function PlayersCard({
           <p className="text-[13px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.online_online_names_not_yet_available", defaultMessage: "{online} online · names not yet available.", description: "Overview: note under the players card; {online} is the number of players online" }, { online: online })}</p>
         ) : (
           <ul className="space-y-2 text-sm">
-            {rows.slice(0, 5).map((r) => (
-              <li key={r.id} className="flex items-center gap-2">
+            {rows.slice(0, 5).map((r, index) => (
+              <li key={JSON.stringify([index, r.id])} className="flex items-center gap-2">
                 <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface font-mono text-[10px] text-muted">
                   {r.label.slice(0, 2).toUpperCase()}
                 </div>
-                <span className="truncate font-mono text-foreground">{r.label}</span>
+                <span className="min-w-0 font-mono text-foreground sm:truncate">{r.label}</span>
               </li>
             ))}
             {rows.length > 5 && (

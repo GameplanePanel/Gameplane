@@ -16,9 +16,8 @@ export function resolveConsoleMode(tmpl: GameTemplate | undefined): ConsoleMode 
   return "none";
 }
 
-// rconAvailable reports whether the template exposes a live RCON
-// connection — required for module actions and status metrics, which run
-// over RCON.
+// Only request live readings from a protocol that can return replies.
+// The agent can send named commands over its CLI pipe, but gets no output.
 export function rconAvailable(tmpl: GameTemplate | undefined): boolean {
   const proto = tmpl?.spec.rcon?.protocol;
   return !!proto && proto !== "none" && proto !== "cli";
@@ -33,14 +32,22 @@ export function activeVersion(
   tmpl: GameTemplate | undefined,
   gs: GameServer | undefined,
 ): GameVersion | undefined {
-  const custom = gs?.spec?.customVersion;
+  if (tmpl?.spec.capabilities?.mods?.activeLoader !== undefined) return undefined;
+  return resolveGameVersion(tmpl?.spec, gs?.spec);
+}
+
+export function resolveGameVersion(
+  options: Pick<GameTemplate["spec"], "versions" | "customVersion"> | undefined,
+  selection: Pick<GameServer["spec"], "version" | "customVersion"> | undefined,
+): GameVersion | undefined {
+  const custom = selection?.customVersion;
   if (custom) {
-    const res = resolveCustomVersion(tmpl?.spec.customVersion, custom);
+    const res = resolveCustomVersion(options?.customVersion, custom);
     return res.ok ? res.entry : undefined;
   }
-  const versions = tmpl?.spec.versions;
+  const versions = options?.versions;
   if (!versions || versions.length === 0) return undefined;
-  const chosen = gs?.spec?.version;
+  const chosen = selection?.version;
   if (chosen) return versions.find((v) => v.id === chosen);
   return versions.find((v) => v.default) ?? versions[0];
 }
@@ -65,13 +72,14 @@ export function resolveModVolume(
   if (!mods) return undefined;
   const loaders = mods.loaders;
   const ver = activeVersion(tmpl, gs);
+  const loader = mods.activeLoader ?? ver?.loader;
   if (loaders && Object.keys(loaders).length > 0) {
-    const entry = ver?.loader ? loaders[ver.loader] : undefined;
+    const entry = loader && Object.hasOwn(loaders, loader) ? loaders[loader] : undefined;
     if (!entry) return undefined;
-    return { path: entry.path, displayName: entry.displayName, loader: ver?.loader, versionLabel: ver?.displayName };
+    return { path: entry.path, displayName: entry.displayName, loader, versionLabel: ver?.displayName };
   }
   if (mods.path) {
-    return { path: mods.path, loader: ver?.loader, versionLabel: ver?.displayName };
+    return { path: mods.path, loader, versionLabel: ver?.displayName };
   }
   return undefined;
 }
@@ -109,8 +117,8 @@ export function serverHasModpacks(
   const loaders = tmpl?.spec.capabilities?.mods?.loaders;
   // Per-loader model (e.g. Minecraft): gate on a modpack-capable loader.
   if (loaders && Object.keys(loaders).length > 0) {
-    const loader = activeVersion(tmpl, gs)?.loader;
-    return loader !== undefined && MODPACK_LOADERS.has(loader);
+    const loader = tmpl?.spec.capabilities?.mods?.activeLoader ?? activeVersion(tmpl, gs)?.loader;
+    return !!loader && Object.hasOwn(loaders, loader) && MODPACK_LOADERS.has(loader);
   }
   // No per-loader model → keep the prior template-level behavior.
   return true;

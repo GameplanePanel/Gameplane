@@ -11,12 +11,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"reflect"
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 const (
@@ -29,6 +29,9 @@ const (
 var (
 	errSessionInvalid = errors.New("session invalid")
 	errSessionExpired = errors.New("session expired")
+	// ErrCredentialSessionChanged means the account was disabled or the
+	// issuing session was invalidated while the request was in flight.
+	ErrCredentialSessionChanged = errors.New("credential session changed")
 )
 
 type ctxKey int
@@ -54,12 +57,18 @@ type User struct {
 
 	// sessionEpoch is users.session_epoch as read together with the
 	// password hash at login, so the session is bound to that credential.
-	sessionEpoch int64
+	sessionEpoch  int64
+	browserDigest string
+	mcpDigest     string
+	suspended     bool
+	pendingSetup  bool
 }
 
 // SessionStore manages session lifecycle for authenticated users.
 type SessionStore struct {
-	db *db.Store
+	db               *db.Store
+	workloads        scope.WorkloadResolver
+	workloadEligible WorkloadEligibility
 
 	// mcpAuditFn records MCP token events; nil until AttachMCPAudit runs.
 	mcpAuditFn func(ctx context.Context, method, path, target, reason string, status int) error
@@ -81,31 +90,90 @@ func sessionDigest(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// FileEditOwner gives the agent an opaque identity for this credential on
+// one registration and namespace. An edit ID alone never authorizes resuming
+// a different browser or SFTP session's unpublished work.
+func FileEditOwner(req *http.Request, registrationUID, namespaceUID string) string {
+	ctx := req.Context()
+	u := UserFromContext(ctx)
+	if _, mcp := MCPTokenFromContext(ctx); mcp || u == nil || u.ID <= 0 || u.mcpDigest != "" || registrationUID == "" || namespaceUID == "" {
+		return ""
+	}
+	digest := u.browserDigest
+	caller, sftp := SFTPCallerFromContext(ctx)
+	if sftp {
+		token, ok := bearerSFTPSession(req)
+		if !ok || caller.SessionID <= 0 || digest != "" {
+			return ""
+		}
+		digest = sessionDigest(token)
+	}
+	if digest == "" {
+		return ""
+	}
+	return sessionDigest(fmt.Sprintf("file-edit\x00%s\x00%s\x00%d\x00%d\x00%d\x00%s",
+		registrationUID, namespaceUID, u.ID, u.sessionEpoch, caller.SessionID, digest))
+}
+
 // Create writes a new session row for the given user and returns the
 // values that need to go back on the response (raw session cookie value +
 // CSRF token). Only the digest of the session value is persisted.
 func (s *SessionStore) Create(ctx context.Context, userID int64) (session, csrf string, err error) {
-	session = randomToken()
-	csrf = randomToken()
-	_, err = s.db.DB.ExecContext(ctx,
-		`INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch)
-		 VALUES (?, ?, ?, ?, (SELECT session_epoch FROM users WHERE id = ?))`,
-		sessionDigest(session), userID, csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), userID,
-	)
-	return
+	return insertBrowserSession(ctx, s.db.DB, userID, nil)
 }
 
-// createAtEpoch is Create for a password login: the session carries the
-// session_epoch read together with the verified password hash, so a reset
-// that lands while the login is running invalidates it.
-func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64) (session, csrf string, err error) {
+func insertBrowserSession(ctx context.Context, ex db.Execer, userID int64, epoch *int64) (session, csrf string, err error) {
 	session = randomToken()
 	csrf = randomToken()
-	_, err = s.db.DB.ExecContext(ctx,
-		`INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch) VALUES (?, ?, ?, ?, ?)`,
-		sessionDigest(session), userID, csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), epoch,
-	)
-	return
+	query := `INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch)
+		SELECT ?,id,?,?,session_epoch FROM users u WHERE u.id=? AND ` + activeAccountSQL
+	args := []any{sessionDigest(session), csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), userID}
+	if epoch != nil {
+		query += " AND u.session_epoch=?"
+		args = append(args, *epoch)
+	}
+	result, err := ex.ExecContext(ctx, query, args...)
+	if err != nil {
+		return "", "", fmt.Errorf("create browser session: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return "", "", fmt.Errorf("check browser sign-in: %w", err)
+	}
+	if n != 1 {
+		return "", "", errSessionInvalid
+	}
+	return session, csrf, nil
+}
+
+// createAtEpoch issues a local or SSO browser session bound to the epoch seen
+// at authentication. The recorded sign-in survives expiry and logout.
+func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64, checks ...signInCheck) (session, csrf string, err error) {
+	tx, err := s.db.BeginUserManagement(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("begin browser sign-in: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, check := range checks {
+		if err := check(ctx, tx); err != nil {
+			return "", "", fmt.Errorf("verify sign-in policy: %w", err)
+		}
+	}
+	signedIn := db.NowTimestamp()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET last_sign_in_at = ? WHERE id = ? AND session_epoch = ? AND suspended = 0
+		 AND (last_sign_in_at IS NULL OR last_sign_in_at < ?)`,
+		signedIn, userID, epoch, signedIn); err != nil {
+		return "", "", fmt.Errorf("record browser sign-in: %w", err)
+	}
+	session, csrf, err = insertBrowserSession(ctx, tx, userID, &epoch)
+	if err != nil {
+		return "", "", fmt.Errorf("authorize browser session: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", "", fmt.Errorf("commit browser sign-in: %w", err)
+	}
+	return session, csrf, nil
 }
 
 // StartGC launches a background goroutine that deletes expired session
@@ -149,12 +217,15 @@ func (s *SessionStore) DeleteForUser(ctx context.Context, userID int64) error {
 	return s.DeleteForUserWith(ctx, s.db.DB, userID)
 }
 
-// DeleteForUserWith deletes every session of userID through ex, so a caller
-// can end sessions inside its own transaction. It also revokes the user's SFTP
-// sessions (spec 040), so a privilege change ends SFTP access as well.
+// DeleteForUserWith deletes browser sessions, revokes SFTP sessions and
+// marks any MCP tokens invalidated by a changed account epoch as revoked.
 func (s *SessionStore) DeleteForUserWith(ctx context.Context, ex db.Execer, userID int64) error {
 	if _, err := ex.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID); err != nil {
-		return err
+		return fmt.Errorf("delete browser sessions: %w", err)
+	}
+	if _, err := ex.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL
+		AND session_epoch<>(SELECT session_epoch FROM users WHERE id=?)`, time.Now().UTC().Format(time.RFC3339), userID, userID); err != nil {
+		return fmt.Errorf("revoke invalidated MCP tokens: %w", err)
 	}
 	if err := s.RevokeSFTPSessions(ctx, ex, userID, ""); err != nil {
 		return fmt.Errorf("delete sessions: sftp: %w", err)
@@ -182,14 +253,12 @@ func (s *SessionStore) gcOnce(ctx context.Context) {
 		`DELETE FROM mcp_tokens WHERE expires_at < ? OR revoked_at < ?`, mcpCutoff, mcpCutoff); err != nil {
 		slog.Warn("mcp token gc", "err", err)
 	}
-	// SFTP sessions: drop rows an hour after they expired or were revoked (the 30 s session check
-	// treats a missing row as revoked). Revoked service tokens are kept 30 days like MCP tokens.
+	// An expired or revoked SFTP session can be forgotten after an hour.
+	// Keep service token revocations permanently. At startup a deployment
+	// Secret with an unknown digest would be registered as a fresh seed.
 	sftpCutoff := now.Add(-time.Hour).Format(time.RFC3339)
 	if _, err := s.db.DB.ExecContext(ctx, `DELETE FROM sftp_sessions WHERE expires_at < ? OR revoked_at < ?`, sftpCutoff, sftpCutoff); err != nil {
 		slog.Warn("sftp session gc", "err", err)
-	}
-	if _, err := s.db.DB.ExecContext(ctx, `DELETE FROM sftp_service_tokens WHERE revoked_at < ?`, mcpCutoff); err != nil {
-		slog.Warn("sftp service token gc", "err", err)
 	}
 }
 
@@ -237,81 +306,6 @@ func (s *SessionStore) Authenticate(next http.Handler) http.Handler {
 	})
 }
 
-// RevalidateStreams bounds how long a stream can outlive its session, SQL
-// permissions, or a resource grant bound by the preceding RBAC middleware.
-func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, interval time.Duration, grantValid func(context.Context, int64) bool) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if !isStream(req) {
-				next.ServeHTTP(w, req)
-				return
-			}
-			initial := UserFromContext(req.Context())
-			recheck, ok := s.streamRecheck(req)
-			if !ok || initial == nil {
-				httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
-				return
-			}
-			ctx, cancel := context.WithCancel(req.Context())
-			defer cancel()
-			go func() {
-				ticker := time.NewTicker(interval)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-ticker.C:
-						check, stop := context.WithTimeout(ctx, interval)
-						active, found := recheck(check)
-						valid := found && active.ID == initial.ID && active.Role == initial.Role &&
-							reflect.DeepEqual(active.Perms, initial.Perms) && grantValid(check, active.ID)
-						stop()
-						if !valid {
-							cancel()
-							return
-						}
-					}
-				}
-			}()
-			next.ServeHTTP(w, req.WithContext(ctx))
-		})
-	}
-}
-
-// streamRecheck returns the lookup RevalidateStreams repeats for a stream: the browser session cookie,
-// or, for an SFTP session transfer, the bearer SFTP session token the request was authenticated with.
-// SFTP requests carry no cookie, so their transfers are re-checked against the SFTP session row, which
-// revocation, expiry and the owner's session epoch all reach. ok is false when the request carries
-// neither credential.
-func (s *SessionStore) streamRecheck(req *http.Request) (func(context.Context) (*User, bool), bool) {
-	if caller, isSFTP := SFTPCallerFromContext(req.Context()); isSFTP && caller.SessionID != 0 {
-		raw, ok := bearerSFTPSession(req)
-		if !ok {
-			return nil, false
-		}
-		sessionID := caller.SessionID
-		return func(ctx context.Context) (*User, bool) {
-			u, sess, err := s.LookupSFTPSessionToken(ctx, raw)
-			if err != nil || sess.ID != sessionID {
-				return nil, false
-			}
-			// A running transfer is use of the session: slide it (at most once a minute), so a
-			// long upload or download is not cut when the 15-minute lifetime runs out mid-stream.
-			s.slideSFTPSession(ctx, sessionID)
-			return u, true
-		}, true
-	}
-	cookie, err := req.Cookie(sessionCookie)
-	if err != nil {
-		return nil, false
-	}
-	return func(ctx context.Context) (*User, bool) {
-		u, _, err := s.lookup(ctx, cookie.Value)
-		return u, err == nil
-	}, true
-}
-
 func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string, error) {
 	digest := sessionDigest(token)
 	var (
@@ -320,10 +314,10 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 		expires string
 	)
 	err := s.db.DB.QueryRowContext(ctx, `
-		SELECT u.id, u.username, u.display_name, u.email, u.role, s.csrf_token, s.expires_at
+		SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, s.csrf_token, s.expires_at, s.session_epoch
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token = ? AND s.session_epoch = u.session_epoch`, digest,
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires)
+		WHERE s.token = ? AND s.session_epoch = u.session_epoch AND `+activeAccountSQL, digest,
+	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires, &u.sessionEpoch)
 	if err != nil {
 		return nil, "", err
 	}
@@ -336,7 +330,7 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 		_, _ = s.db.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, digest)
 		return nil, "", errSessionInvalid
 	}
-	if time.Now().After(exp) {
+	if !time.Now().Before(exp) {
 		_, _ = s.db.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, digest)
 		return nil, "", errSessionExpired
 	}
@@ -345,6 +339,7 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 		return nil, "", perr
 	}
 	u.Perms = perms
+	u.browserDigest = digest
 	return &u, csrf, nil
 }
 

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -14,8 +13,9 @@ import {
   Description,
   Select,
   ListBox,
-  ListBoxItem,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
+import { packageVersions, validModuleName } from "@/lib/modulePermissions";
 import { APIError } from "@/lib/api";
 import type { CatalogEntry } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -26,6 +26,7 @@ interface InstallDialogProps {
   entry: CatalogEntry | null;
   onConfirm: (args: { source: string; version: string; name: string }) => Promise<void> | void;
   busy?: boolean;
+  disabled?: boolean;
 }
 
 // InstallDialog asks the user which source + version to install from
@@ -33,7 +34,7 @@ interface InstallDialogProps {
 // has multiple available versions. The "name" defaults to the module's
 // canonical name but can be edited so the same bundle can be installed
 // twice under different names (e.g. for staging/prod side-by-side).
-export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy }: InstallDialogProps) {
+export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy, disabled }: InstallDialogProps) {
   const intl = useOptionalIntl();
   const [source, setSource] = useState("");
   const [version, setVersion] = useState("");
@@ -52,18 +53,20 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy }: In
     setResetFor({ open, entry });
     if (open && entry) {
       setError(null);
-      setSource(entry.sources[0]?.name ?? "");
-      setVersion(entry.latestVersion ?? entry.versions?.[0] ?? "");
+      const initial = entry.sources.find(s => packageVersions(entry, s).length) ?? entry.sources[0];
+      setSource(initial?.name ?? "");
+      setVersion(packageVersions(entry, initial)[0] ?? "");
       setName(entry.name);
     }
   }
 
   if (!entry) return null;
 
-  const versions = entry.versions ?? (entry.latestVersion ? [entry.latestVersion] : []);
+  const versions = packageVersions(entry, entry.sources.find(s => s.name === source));
 
   async function submit() {
-    if (!source || !version || !name) {
+    if (disabled || busy) return;
+    if (!source || !versions.includes(version) || !validModuleName(name)) {
       setError(intl.formatMessage({ id: "web.components.modules.install_dialog.fields_required", defaultMessage: "source, version, and name are all required", description: "Install dialog: validation error when the source, version or name is missing" }));
       return;
     }
@@ -76,8 +79,10 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy }: In
   }
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog>
           <ModalHeader>
@@ -94,7 +99,13 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy }: In
                 <div className="space-y-1">
                   <Select
                     selectedKey={source}
-                    onSelectionChange={(v) => setSource(String(v))}
+                    onSelectionChange={(v) => {
+                      const chosen = entry.sources.find(s => s.name === v);
+                      setSource(chosen?.name ?? "");
+                      setVersion(packageVersions(entry, chosen)[0] ?? "");
+                      setError(null);
+                    }}
+                    isDisabled={busy}
                   >
                     <Label className="text-xs">{intl.formatMessage({ id: "web.components.modules.install_dialog.source", defaultMessage: "Source", description: "Install dialog: label above the source field, which is a dropdown or a fixed read-only box depending on the available sources" })}</Label>
                     <Select.Trigger className="w-full rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80">
@@ -104,9 +115,9 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy }: In
                     <Select.Popover className="rounded border border-border">
                       <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.components.modules.install_dialog.source", defaultMessage: "Source", description: "Install dialog: label above the source field, which is a dropdown or a fixed read-only box depending on the available sources" })}>
                         {entry.sources.map((s) => (
-                          <ListBoxItem key={s.name} id={s.name}>
+                          <TextOption key={s.name} id={s.name}>
                             {intl.formatMessage({ id: "web.components.modules.install_dialog.source_label", defaultMessage: "{name} ({type})", description: "Install dialog: module source name and type; {name} is the source name, {type} is the source type" }, { name: s.name, type: s.type })}
-                          </ListBoxItem>
+                          </TextOption>
                         ))}
                       </ListBox>
                     </Select.Popover>
@@ -128,6 +139,7 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy }: In
                 <div className="space-y-1">
                   <Select
                     selectedKey={version}
+                    isDisabled={busy}
                     onSelectionChange={(v) => setVersion(String(v))}
                   >
                     <Label className="text-xs">{intl.formatMessage({ id: "web.components.modules.install_dialog.version", defaultMessage: "Version", description: "Install dialog: label above the version field, a dropdown of module versions or a fixed read-only box depending on what is available" })}</Label>
@@ -138,9 +150,9 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy }: In
                     <Select.Popover className="rounded border border-border">
                       <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.components.modules.install_dialog.version", defaultMessage: "Version", description: "Install dialog: label above the version field, a dropdown of module versions or a fixed read-only box depending on what is available" })}>
                         {versions.map((v) => (
-                          <ListBoxItem key={v} id={v}>
+                          <TextOption key={v} id={v}>
                             {v}
-                          </ListBoxItem>
+                          </TextOption>
                         ))}
                       </ListBox>
                     </Select.Popover>
@@ -160,6 +172,7 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy }: In
                 <Label htmlFor="install-name" className="text-xs">{intl.formatMessage({ id: "web.components.modules.install_dialog.install_as", defaultMessage: "Install as", description: "Install dialog: label above the name field that sets the name the installed module will get" })}</Label>
                 <Input
                   id="install-name"
+                  disabled={busy}
                   value={name}
                   onChange={(e) => setName(e.target.value.toLowerCase())}
                   placeholder={entry.name}
@@ -189,13 +202,12 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy }: In
             <Button
               size="sm"
               variant="primary"
-              isDisabled={busy}
-              onPress={submit}
+              isDisabled={busy || disabled || !versions.includes(version) || (!!name && !validModuleName(name))}
+              onPress={() => void submit()}
             >{intl.formatMessage({ id: "web.components.modules.install_dialog.install", defaultMessage: "Install", description: "Install dialog: the word Install used as the dialog title, followed by the module name, and as the confirm button; keep it short" })}</Button>
           </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

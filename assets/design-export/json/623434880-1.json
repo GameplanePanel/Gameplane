@@ -1,0 +1,974 @@
+{
+  "file": "623434880-1",
+  "name": "Gameplane/Server logs — Independent permissions",
+  "type": "FRAME",
+  "x": 0,
+  "y": 147641,
+  "width": 1180,
+  "height": 688,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "children": [
+    {
+      "name": "Live output only",
+      "type": "TEXT",
+      "x": 24,
+      "y": 24,
+      "width": 1120,
+      "height": 24,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Live output only",
+      "font": ["Geist", 600, 16],
+      "lineHeight": {"value": 24, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Logs Toolbar",
+      "type": "FRAME",
+      "x": 24,
+      "y": 64,
+      "width": 1132,
+      "height": 96,
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 8,
+        "padding": [8, 0, 8, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "variables": {"strokes/0/color": "border/border"},
+      "children": [
+        {
+          "name": "Toolbar Row 1",
+          "type": "FRAME",
+          "x": 0,
+          "y": 8,
+          "width": 1132,
+          "height": 36,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "SPACE_BETWEEN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "clips": true,
+          "children": [
+            {
+              "name": "Source Switch",
+              "type": "FRAME",
+              "x": 0,
+              "y": 2,
+              "width": 181,
+              "height": 32,
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "variables": {
+                "topLeftRadius": "radius/xl",
+                "topRightRadius": "radius/xl",
+                "bottomLeftRadius": "radius/xl",
+                "bottomRightRadius": "radius/xl",
+                "strokes/0/color": "border/border"
+              },
+              "children": [
+                {
+                  "name": "Container output",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 112,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#2C1926"}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 8, 0, 8],
+                    "primary": "CENTER",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "topLeftRadius": "radius/xl",
+                    "topRightRadius": "radius/xl",
+                    "bottomLeftRadius": "radius/xl",
+                    "bottomRightRadius": "radius/xl",
+                    "fills/0/color": "accent/soft"
+                  },
+                  "children": [
+                    {
+                      "name": "Label",
+                      "type": "TEXT",
+                      "x": 8,
+                      "y": 8,
+                      "width": 96,
+                      "height": 16,
+                      "fills": [{"type": "SOLID", "color": "#FF8AC4"}],
+                      "text": "Container output",
+                      "font": ["Geist", 500, 12],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "accent/soft-foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Game log",
+                  "type": "FRAME",
+                  "x": 112,
+                  "y": 0,
+                  "width": 69,
+                  "height": 32,
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 8, 0, 8],
+                    "primary": "CENTER",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "topLeftRadius": "radius/xl",
+                    "topRightRadius": "radius/xl",
+                    "bottomLeftRadius": "radius/xl",
+                    "bottomRightRadius": "radius/xl",
+                    "strokes/0/color": "border/border"
+                  },
+                  "children": [
+                    {
+                      "name": "Label",
+                      "type": "TEXT",
+                      "x": 8,
+                      "y": 8,
+                      "width": 53,
+                      "height": 16,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "text": "Game log",
+                      "font": ["Geist", 400, 12],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Toolbar Row 2",
+          "type": "FRAME",
+          "x": 0,
+          "y": 52,
+          "width": 1132,
+          "height": 36,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 8,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "clips": true,
+          "children": [
+            {
+              "name": "Log Filter",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 0,
+              "width": 280,
+              "height": 36,
+              "component": "Gameplane/Search Input",
+              "componentId": "1:975",
+              "fills": [{"type": "SOLID", "color": "#17151A"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 6,
+                "padding": [0, 12, 0, 12],
+                "primary": "MIN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "FIXED"]
+              },
+              "variables": {
+                "cornerRadius": "radius/xl",
+                "fills/0/color": "field/background",
+                "strokes/0/color": "field/border"
+              },
+              "texts": ["Filter lines…"]
+            },
+            {
+              "name": "Level Filters",
+              "type": "FRAME",
+              "x": 288,
+              "y": 4,
+              "width": 440,
+              "height": 28,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "CENTER",
+                "sizing": ["HUG", "HUG"]
+              },
+              "children": [
+                {
+                  "name": "Level — All",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 89,
+                  "height": 28,
+                  "fills": [{"type": "SOLID", "color": "#2C1926"}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 6,
+                    "padding": [0, 6, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "clips": true,
+                  "variables": {"fills/0/color": "accent/soft"},
+                  "children": [
+                    {
+                      "name": "Chip — All",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 39,
+                      "height": 28,
+                      "component": "Gameplane/Filter Pill/Selected",
+                      "componentId": "1:729",
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [6, 12, 6, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "texts": ["All"]
+                    },
+                    {
+                      "name": "Count",
+                      "type": "INSTANCE",
+                      "x": 45,
+                      "y": 5.5,
+                      "width": 38,
+                      "height": 17,
+                      "component": "Chip/Soft/Default/SM",
+                      "componentId": "1:1002",
+                      "fills": [{"type": "SOLID", "color": "#232128"}],
+                      "cornerRadius": 16,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 2,
+                        "padding": [2, 4, 2, 4],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "default/default"},
+                      "texts": ["5,736"]
+                    }
+                  ]
+                },
+                {
+                  "name": "Level — Info",
+                  "type": "FRAME",
+                  "x": 93,
+                  "y": 0,
+                  "width": 87,
+                  "height": 28,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 6,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "clips": true,
+                  "children": [
+                    {
+                      "name": "Chip — Info",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 45,
+                      "height": 28,
+                      "component": "Gameplane/Filter Pill/Default",
+                      "componentId": "1:732",
+                      "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [6, 12, 6, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "texts": ["Info"]
+                    },
+                    {
+                      "name": "Count",
+                      "type": "INSTANCE",
+                      "x": 51,
+                      "y": 5.5,
+                      "width": 36,
+                      "height": 17,
+                      "component": "Chip/Soft/Default/SM",
+                      "componentId": "1:1002",
+                      "fills": [{"type": "SOLID", "color": "#3B82F6", "opacity": 0.2}],
+                      "cornerRadius": 16,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 2,
+                        "padding": [2, 4, 2, 4],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "stat/players"},
+                      "texts": ["1,067"]
+                    }
+                  ]
+                },
+                {
+                  "name": "Level — Warn",
+                  "type": "FRAME",
+                  "x": 184,
+                  "y": 0,
+                  "width": 89,
+                  "height": 28,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 6,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "clips": true,
+                  "children": [
+                    {
+                      "name": "Chip — Warn",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 53,
+                      "height": 28,
+                      "component": "Gameplane/Filter Pill/Default",
+                      "componentId": "1:732",
+                      "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [6, 12, 6, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "texts": ["Warn"]
+                    },
+                    {
+                      "name": "Count",
+                      "type": "INSTANCE",
+                      "x": 59,
+                      "y": 5.5,
+                      "width": 30,
+                      "height": 17,
+                      "component": "Chip/Soft/Warning/SM",
+                      "componentId": "1:3082",
+                      "fills": [{"type": "SOLID", "color": "#F7B750", "opacity": 0.15}],
+                      "cornerRadius": 16,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 2,
+                        "padding": [2, 4, 2, 4],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "warning/soft"},
+                      "texts": ["648"]
+                    }
+                  ]
+                },
+                {
+                  "name": "Level — Error",
+                  "type": "FRAME",
+                  "x": 277,
+                  "y": 0,
+                  "width": 79,
+                  "height": 28,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 6,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "clips": true,
+                  "children": [
+                    {
+                      "name": "Chip — Error",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 51,
+                      "height": 28,
+                      "component": "Gameplane/Filter Pill/Default",
+                      "componentId": "1:732",
+                      "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [6, 12, 6, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "texts": ["Error"]
+                    },
+                    {
+                      "name": "Count",
+                      "type": "INSTANCE",
+                      "x": 57,
+                      "y": 5.5,
+                      "width": 22,
+                      "height": 17,
+                      "component": "Chip/Soft/Danger/SM",
+                      "componentId": "1:760",
+                      "fills": [{"type": "SOLID", "color": "#2E1317"}],
+                      "cornerRadius": 16,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 2,
+                        "padding": [2, 4, 2, 4],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "danger/soft"},
+                      "texts": ["62"]
+                    }
+                  ]
+                },
+                {
+                  "name": "Level — Debug",
+                  "type": "FRAME",
+                  "x": 360,
+                  "y": 0,
+                  "width": 80,
+                  "height": 28,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 6,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "clips": true,
+                  "children": [
+                    {
+                      "name": "Chip — Debug",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 61,
+                      "height": 28,
+                      "component": "Gameplane/Filter Pill/Default",
+                      "componentId": "1:732",
+                      "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [6, 12, 6, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "texts": ["Debug"]
+                    },
+                    {
+                      "name": "Count",
+                      "type": "INSTANCE",
+                      "x": 67,
+                      "y": 5.5,
+                      "width": 13,
+                      "height": 17,
+                      "component": "Chip/Soft/Default/SM",
+                      "componentId": "1:1002",
+                      "fills": [{"type": "SOLID", "color": "#94A3B8", "opacity": 0.2}],
+                      "cornerRadius": 16,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 2,
+                        "padding": [2, 4, 2, 4],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "stat/nodes"},
+                      "texts": ["1"]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "Spacer",
+              "type": "FRAME",
+              "x": 736,
+              "y": 17.5,
+              "width": 329,
+              "height": 1,
+              "layoutGrow": 1,
+              "clips": true
+            },
+            {
+              "name": "Line Count",
+              "type": "TEXT",
+              "x": 1073,
+              "y": 10,
+              "width": 59,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "text": "5,736 lines",
+              "font": ["Geist", 400, 12],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/muted"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Log Lines",
+      "type": "FRAME",
+      "x": 24,
+      "y": 168,
+      "width": 1132,
+      "height": 152,
+      "fills": [{"type": "SOLID", "color": "#0B0B0D"}],
+      "cornerRadius": 12,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [8, 16, 8, 16],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "clips": true,
+      "children": [
+        {
+          "name": "Log Line 1",
+          "type": "TEXT",
+          "x": 16,
+          "y": 8,
+          "width": 482,
+          "height": 15,
+          "fills": [{"type": "SOLID", "color": "#3B82F6"}],
+          "text": "[17:50:57] [Server thread/INFO]: Starting minecraft server version 1.21.4",
+          "font": ["JetBrains Mono", 400, 11],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "stat/players"}
+        },
+        {
+          "name": "Log Line 2",
+          "type": "TEXT",
+          "x": 16,
+          "y": 23,
+          "width": 542,
+          "height": 15,
+          "fills": [{"type": "SOLID", "color": "#94A3B8"}],
+          "text": "[17:50:57] [Server thread/DEBUG]: Preparing level 'world' (chunk cache 32 regions)",
+          "font": ["JetBrains Mono", 400, 11],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "stat/nodes"}
+        },
+        {
+          "name": "Log Line 3",
+          "type": "TEXT",
+          "x": 16,
+          "y": 38,
+          "width": 377,
+          "height": 15,
+          "fills": [{"type": "SOLID", "color": "#3B82F6"}],
+          "text": "[17:51:06] [Worker-Main-2/INFO]: Preparing spawn area: 2%",
+          "font": ["JetBrains Mono", 400, 11],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "stat/players"}
+        },
+        {
+          "name": "Log Line 4",
+          "type": "TEXT",
+          "x": 16,
+          "y": 53,
+          "width": 627,
+          "height": 15,
+          "fills": [{"type": "SOLID", "color": "#F59F0A"}],
+          "text": "[17:51:07] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 2203ms behind",
+          "font": ["JetBrains Mono", 400, 11],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "warning/warning"}
+        },
+        {
+          "name": "Log Line 5",
+          "type": "TEXT",
+          "x": 16,
+          "y": 68,
+          "width": 383,
+          "height": 15,
+          "fills": [{"type": "SOLID", "color": "#3B82F6"}],
+          "text": "[17:51:08] [Worker-Main-2/INFO]: Preparing spawn area: 52%",
+          "font": ["JetBrains Mono", 400, 11],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "stat/players"}
+        },
+        {
+          "name": "Log Line 6",
+          "type": "TEXT",
+          "x": 16,
+          "y": 83,
+          "width": 660,
+          "height": 15,
+          "fills": [{"type": "SOLID", "color": "#E0304F"}],
+          "text": "[17:51:09] [Worker-Main-2/ERROR]: Failed to load chunk [-12, 7]: region file corrupted, regenerating",
+          "font": ["JetBrains Mono", 400, 11],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "danger/danger"}
+        },
+        {
+          "name": "Log Line 7",
+          "type": "TEXT",
+          "x": 16,
+          "y": 98,
+          "width": 462,
+          "height": 15,
+          "fills": [{"type": "SOLID", "color": "#3B82F6"}],
+          "text": "[17:51:11] [Server thread/INFO]: Done (14.618s)! For help, type 'help'",
+          "font": ["JetBrains Mono", 400, 11],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "stat/players"}
+        },
+        {
+          "name": "Log Line 8",
+          "type": "TEXT",
+          "x": 16,
+          "y": 113,
+          "width": 535,
+          "height": 15,
+          "fills": [{"type": "SOLID", "color": "#F59F0A"}],
+          "text": "[17:51:11] [Server thread/WARN]: RCON password is empty, using default (insecure)",
+          "font": ["JetBrains Mono", 400, 11],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "warning/warning"}
+        },
+        {
+          "name": "Log Line 9",
+          "type": "TEXT",
+          "x": 16,
+          "y": 128,
+          "width": 456,
+          "height": 15,
+          "fills": [{"type": "SOLID", "color": "#3B82F6"}],
+          "text": "[17:52:11] [Server thread/INFO]: Server empty for 60 seconds, pausing",
+          "font": ["JetBrains Mono", 400, 11],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "stat/players"}
+        }
+      ]
+    },
+    {
+      "name": "Earlier output only",
+      "type": "TEXT",
+      "x": 24,
+      "y": 366,
+      "width": 1120,
+      "height": 24,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Earlier output only",
+      "font": ["Geist", 600, 16],
+      "lineHeight": {"value": 24, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Logs Toolbar",
+      "type": "FRAME",
+      "x": 24,
+      "y": 406,
+      "width": 1132,
+      "height": 52,
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 8,
+        "padding": [8, 0, 8, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "variables": {"strokes/0/color": "border/border"},
+      "children": [
+        {
+          "name": "Toolbar Row 1",
+          "type": "FRAME",
+          "x": 0,
+          "y": 8,
+          "width": 1132,
+          "height": 36,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "SPACE_BETWEEN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "clips": true,
+          "children": [
+            {
+              "name": "Source Switch",
+              "type": "FRAME",
+              "x": 0,
+              "y": 2,
+              "width": 181,
+              "height": 32,
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "variables": {
+                "topLeftRadius": "radius/xl",
+                "topRightRadius": "radius/xl",
+                "bottomLeftRadius": "radius/xl",
+                "bottomRightRadius": "radius/xl",
+                "strokes/0/color": "border/border"
+              },
+              "children": [
+                {
+                  "name": "Container output",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 112,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#2C1926"}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 8, 0, 8],
+                    "primary": "CENTER",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "topLeftRadius": "radius/xl",
+                    "topRightRadius": "radius/xl",
+                    "bottomLeftRadius": "radius/xl",
+                    "bottomRightRadius": "radius/xl",
+                    "fills/0/color": "accent/soft"
+                  },
+                  "children": [
+                    {
+                      "name": "Label",
+                      "type": "TEXT",
+                      "x": 8,
+                      "y": 8,
+                      "width": 96,
+                      "height": 16,
+                      "fills": [{"type": "SOLID", "color": "#FF8AC4"}],
+                      "text": "Container output",
+                      "font": ["Geist", 500, 12],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "accent/soft-foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Game log",
+                  "type": "FRAME",
+                  "x": 112,
+                  "y": 0,
+                  "width": 69,
+                  "height": 32,
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 8, 0, 8],
+                    "primary": "CENTER",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "topLeftRadius": "radius/xl",
+                    "topRightRadius": "radius/xl",
+                    "bottomLeftRadius": "radius/xl",
+                    "bottomRightRadius": "radius/xl",
+                    "strokes/0/color": "border/border"
+                  },
+                  "children": [
+                    {
+                      "name": "Label",
+                      "type": "TEXT",
+                      "x": 8,
+                      "y": 8,
+                      "width": 53,
+                      "height": 16,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "text": "Game log",
+                      "font": ["Geist", 400, 12],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Earlier output",
+      "type": "FRAME",
+      "x": 24,
+      "y": 458,
+      "width": 1132,
+      "height": 32,
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [8, 16, 8, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "variables": {"strokes/0/color": "border/border"},
+      "children": [
+        {
+          "name": "text",
+          "type": "TEXT",
+          "x": 0,
+          "y": 8,
+          "width": 75,
+          "height": 16,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "text": "Earlier output",
+          "font": ["Geist", 400, 12],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+        }
+      ]
+    },
+    {
+      "name": "Game log download only",
+      "type": "TEXT",
+      "x": 24,
+      "y": 550,
+      "width": 1120,
+      "height": 24,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Game log download only",
+      "font": ["Geist", 600, 16],
+      "lineHeight": {"value": 24, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Logs Toolbar",
+      "type": "FRAME",
+      "x": 24,
+      "y": 590,
+      "width": 1132,
+      "height": 52,
+      "children": [
+        {
+          "name": "Game log",
+          "type": "TEXT",
+          "x": 0,
+          "y": 16,
+          "width": 182,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Game log",
+          "font": ["Geist", 400, 13],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Btn Download",
+          "type": "INSTANCE",
+          "x": 1028,
+          "y": 10,
+          "width": 104,
+          "height": 32,
+          "component": "Gameplane/Button/Small/Outline",
+          "componentId": "1:740",
+          "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "variables": {"strokes/0/color": "border/border"},
+          "texts": ["Download"]
+        },
+        {
+          "name": "Bottom divider",
+          "type": "FRAME",
+          "x": 0,
+          "y": 51,
+          "width": 1132,
+          "height": 1,
+          "fills": [{"type": "SOLID", "color": "#2C2932"}]
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,10 +17,13 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Annotations shared with the operator (controller.FilesRequestedAtAnnotation and
@@ -47,7 +51,7 @@ var errFilesStarting = errors.New("files are starting")
 // filesRoute wraps a file proxy so a stopped or asleep server gets a file-only pod first.
 // The route-level RBAC has already run, so unauthorized callers never reach ensureFiles.
 func (p *proxy) filesRoute(path string, limit int64) http.HandlerFunc {
-	return p.agentRoute(func(selected *proxy) http.HandlerFunc {
+	return p.transferRoute(true, func(selected *proxy) http.HandlerFunc {
 		inner := selected.httpProxyLimit(path, limit)
 		return func(w http.ResponseWriter, req *http.Request) {
 			if !selected.ensureFiles(w, req) {
@@ -118,6 +122,14 @@ func (p *proxy) refreshFilesStamp(ctx context.Context, ns, name string, at time.
 // ensureFiles makes sure a stopped server answers file operations. It returns true when
 // the proxy may continue. Otherwise it has already written the response.
 func (p *proxy) ensureFiles(w http.ResponseWriter, req *http.Request) bool {
+	if !p.matchesSelection(req) {
+		httperr.WriteCode(w, req, http.StatusConflict, errors.New("server identity changed"))
+		return false
+	}
+	if policy, ok := rbac.BoundFilePolicy(req.Context()); !ok || policy.UID != p.remoteUID {
+		http.Error(w, "file policy unavailable", http.StatusForbidden)
+		return false
+	}
 	return p.ensureFilesClocked(w, req, time.Now, time.Sleep)
 }
 
@@ -178,12 +190,19 @@ func filesServerStopped(gs *unstructured.Unstructured) bool {
 // is the only write: spec and every wake annotation are left alone, so a file request never
 // wakes a server.
 func (p *proxy) requestFilesPod(ctx context.Context, gs *unstructured.Unstructured, at time.Time) error {
+	policy, ok := rbac.BoundFilePolicy(ctx)
+	if !ok || policy.UID != p.remoteUID || p.remoteUID == "" || string(gs.GetUID()) != p.remoteUID ||
+		gs.GetResourceVersion() == "" || gs.GetDeletionTimestamp() != nil || !StreamAuthorized(ctx) {
+		return apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), gs.GetName())
+	}
 	if filesRequestFresh(gs.GetAnnotations()[filesRequestedAtAnnotation], at) {
 		return nil
 	}
 	body, err := json.Marshal(map[string]any{
 		"metadata": map[string]any{
-			"annotations": map[string]string{filesRequestedAtAnnotation: at.UTC().Format(time.RFC3339)},
+			"uid":             string(gs.GetUID()),
+			"resourceVersion": gs.GetResourceVersion(),
+			"annotations":     map[string]string{filesRequestedAtAnnotation: at.UTC().Format(time.RFC3339)},
 		},
 	})
 	if err != nil {
@@ -225,24 +244,39 @@ func (p *proxy) awaitFilesPod(ctx context.Context, ns, name string, now func() t
 	}
 }
 
-// filesReady is true when the game pod <name>-0 is NotFound (its volume is free) and the
-// agent answers a stat of the root. Any error or 5xx means not ready yet.
+// Wait for an affirmative reply from the UID-guarded scoped route. A
+// generic gateway response must not start a transfer. No file permissions
+// are needed to answer the probe.
 func (p *proxy) filesReady(ctx context.Context, ns, name string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	_, err := p.k.Typed.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{})
 	if err == nil || !apierrors.IsNotFound(err) {
 		return false
 	}
+	policy, ok := rbac.BoundFilePolicy(ctx)
+	if !ok || policy.UID != p.remoteUID {
+		return false
+	}
+	empty, err := (sa.FilePolicy{UID: policy.UID, Allow: map[string][]sa.Selector{}}).Encode()
+	if err != nil {
+		return false
+	}
 	resp, err := p.transport.Do(ctx, agentRequest{
 		target: agentTarget{name: name, namespace: ns, uid: p.remoteUID},
-		method: http.MethodGet,
-		path:   "/files/stat",
-		// The root always exists, so a healthy agent answers below 500.
-		rawQuery: "path=%2F",
+		method: http.MethodGet, path: gatewayprotocol.ScopedFilesReady, filePolicy: empty,
 	})
 	if err != nil {
 		return false
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-	_ = resp.Body.Close()
-	return resp.StatusCode < http.StatusInternalServerError
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	want, err := json.Marshal(map[string]string{"uid": p.remoteUID})
+	if err != nil {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(len(want)+2)))
+	return err == nil && len(data) <= len(want)+1 && bytes.Equal(bytes.TrimSpace(data), want) && ctx.Err() == nil
 }

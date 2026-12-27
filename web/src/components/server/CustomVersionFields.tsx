@@ -55,11 +55,13 @@ export function CustomVersionFields({
   value,
   onChange,
   className,
+  disabled,
 }: {
   rule: CustomVersionRule;
   value: CustomVersionSelection;
   onChange: (next: CustomVersionSelection) => void;
   className?: string;
+  disabled?: boolean;
 }) {
   const intl = useOptionalIntl();
   const versionId = useId();
@@ -82,6 +84,7 @@ export function CustomVersionFields({
           <label htmlFor={versionId} className="block text-xs">{intl.formatMessage({ id: "web.components.server.custom_version_fields.version", defaultMessage: "Version", description: "Custom version: label of the typed game version field" })}</label>
           <Input
             id={versionId}
+            disabled={disabled}
             value={value.version}
             placeholder={rule.placeholder}
             aria-invalid={versionError || undefined}
@@ -98,6 +101,7 @@ export function CustomVersionFields({
           <div className="relative">
             <select
               id={loaderId}
+              disabled={disabled}
               className={cn(SELECT_BASE, !loader && "border-danger")}
               value={value.loader}
               onChange={(e) => onChange({ ...value, loader: e.target.value })}
@@ -112,10 +116,10 @@ export function CustomVersionFields({
           <p className={cn("text-xs", !loader ? "text-danger" : "text-muted")}>{!loader ? error : intl.formatMessage({ id: "web.components.server.custom_version_fields.loader_helper", defaultMessage: "Loaders this template offers", description: "Custom version: hint under the loader select" })}</p>
         </div>
       </div>
-      {result.ok && (
+      {result.ok && result.runtimeTag !== "" && (
         <p className="text-xs text-muted">{intl.formatMessage(
           { id: "web.components.server.custom_version_fields.runs_on", defaultMessage: "Starts as if {version} · {loader} were in the list, on image {tag}. Gameplane does not check that the version exists.", description: "Custom version: note under the fields once the typed version is accepted; {version} is the version, {loader} the loader name and {tag} the image tag it runs on" },
-          { version: value.version.trim(), loader: loader?.displayName || value.loader, tag: imageTag(result.image) },
+          { version: value.version.trim(), loader: loader?.displayName || value.loader, tag: result.runtimeTag ?? imageTag(result.image) },
         )}</p>
       )}
       {!result.ok && result.problem === "not_supported" && <p className="text-xs text-danger">{error}</p>}
