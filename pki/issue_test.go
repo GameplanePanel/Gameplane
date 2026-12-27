@@ -83,6 +83,8 @@ func TestCurrent(t *testing.T) {
 	foreign := issue(t, newCA(t), apiRequest())
 	renamed := apiRequest()
 	renamed.DNSNames = []string{"elsewhere"}
+	shorter, longer := apiRequest(), apiRequest()
+	shorter.Lifetime, longer.Lifetime = apiRequest().Lifetime/2, 2*apiRequest().Lifetime
 	for name, tc := range map[string]struct {
 		m    Material
 		r    Request
@@ -95,6 +97,9 @@ func TestCurrent(t *testing.T) {
 		"another CA":       {foreign, apiRequest(), testNow, ReasonOtherCA},
 		"another bundle":   {Material{Cert: good.Cert, Key: good.Key, CA: foreign.CA}, apiRequest(), testNow, ReasonOtherCA},
 		"another DNS name": {good, renamed, testNow, ReasonOtherRequest},
+		"shorter lifetime": {good, shorter, testNow, ReasonTooLong},
+		"longer lifetime":  {good, longer, testNow, ""},
+		"clock behind":     {good, apiRequest(), testNow.Add(-lifetimeTolerance), ""},
 		"31 days left":     {good, apiRequest(), testNow.Add(59 * 24 * time.Hour), ""},
 		"29 days left":     {good, apiRequest(), testNow.Add(61 * 24 * time.Hour), ReasonExpiring},
 	} {

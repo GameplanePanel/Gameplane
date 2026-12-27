@@ -32,6 +32,9 @@ it was set before spec 057, still counts.
 {{- if lt $lifetimeSeconds 3600 -}}
 {{- fail (printf "pki.certificateLifetime must be at least 1h (got %s)" $lifetime) -}}
 {{- end -}}
+{{- if lt $renewSeconds 600 -}}
+{{- fail (printf "pki.renewBefore must be at least 10m, the time a new certificate needs to reach every Pod (got %s)" $renew) -}}
+{{- end -}}
 {{- if gt (mul $renewSeconds 2) $lifetimeSeconds -}}
 {{- fail (printf "pki.renewBefore (%s) must be at most half of pki.certificateLifetime (%s)" $renew $lifetime) -}}
 {{- end -}}
