@@ -30,7 +30,7 @@ The same three rules hold for every add-on:
 - **The namespace is the one of the `gameplane` release.** Another namespace is refused.
 - **The version is the version of the main chart.** A different minor version is refused.
 
-The add-on reads the rest from the main install: image registry and tag, namespaces, and whether network policies are on. The panel notices the add-on within two minutes, without a restart.
+The add-on reads the rest from the main install: image registry, tag and pull secrets, namespaces, and whether network policies are on. The panel notices the add-on within two minutes, without a restart.
 
 **Admin settings, Add-ons** lists the seven with their version, and has the command to copy for each one that is missing or needs an upgrade.
 
