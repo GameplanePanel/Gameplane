@@ -1448,7 +1448,7 @@ jobs:
           "${monitoring[@]}" \
             --set-json "$scrape_ns" \
             --show-only templates/servicemonitors.yaml > /tmp/servicemonitors.yaml
-          awk '/kind: PodMonitor/,0' /tmp/servicemonitors.yaml > /tmp/podmonitors.yaml
+          awk 'BEGIN { RS = "---\n" } /kind: PodMonitor/' /tmp/servicemonitors.yaml > /tmp/podmonitors.yaml
           for want in 'port: metrics-tls' 'scheme: https' 'cert: { secret: { name: gameplane-pki-monitoring, key: tls.crt } }'; do
             if [ "$(grep -cF "$want" /tmp/podmonitors.yaml)" -ne 2 ]; then
               echo "::error::the agent and tunnel PodMonitors must both have '$want'"
@@ -1457,8 +1457,12 @@ jobs:
           done
           "${receiver[@]}" \
             --set serviceMonitor.enabled=true \
+            --set dashboard.tokenSecretRef.name=receiver-dashboard \
             --set-json "$receiver_scrape_ns" > /tmp/telemetry-receiver-scrape.yaml
-          awk '/kind: ServiceMonitor/,/^---$/' /tmp/telemetry-receiver-scrape.yaml > /tmp/receiver-servicemonitor.yaml
+          "${receiver[@]}" \
+            --set serviceMonitor.enabled=true \
+            --set-json "$receiver_scrape_ns" > /tmp/servicemonitors-notoken.yaml
+          awk '/kind: ServiceMonitor/,/^---$/' /tmp/servicemonitors-notoken.yaml > /tmp/receiver-servicemonitor.yaml
           grep -q 'name: gameplane-telemetry-receiver' /tmp/receiver-servicemonitor.yaml
           # The receiver has a port of its own for /metrics, with the
           # certificate instead of the dashboard token.
