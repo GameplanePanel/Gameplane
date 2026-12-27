@@ -128,12 +128,15 @@ const (
 // Decision preserves independently supplying grants and the full prerequisite
 // tree. A handler should expose only its caller-visible projection.
 type Decision struct {
-	Request Request    `json:"request"`
-	Status  string     `json:"status"`
-	Grants  []Source   `json:"grants,omitempty"`
-	Blocks  []Source   `json:"blocks,omitempty"`
-	Missing []string   `json:"missing,omitempty"`
-	Needed  []Decision `json:"needed,omitempty"`
+	Request Request `json:"request"`
+	Status  string  `json:"status"`
+	// ConsoleShortcut distinguishes live console I/O from a delegated
+	// action. Only a fresh server-side decision may select this path.
+	ConsoleShortcut bool       `json:"-"`
+	Grants          []Source   `json:"grants,omitempty"`
+	Blocks          []Source   `json:"blocks,omitempty"`
+	Missing         []string   `json:"missing,omitempty"`
+	Needed          []Decision `json:"needed,omitempty"`
 	// Only the membership picker exposes a hint for a failed server-only preview.
 	AvailabilityHint string `json:"availabilityHint,omitempty"`
 	unavailableCheck string
@@ -157,10 +160,14 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 	}
 	visiting[req] = true
 	defer delete(visiting, req)
-	if req.Action == "actions.run" && !s.commandAuthorized(gates.server, req.Selector) {
-		d.Status = Unavailable
-		return d
+	if req.Action == "actions.run" {
+		return s.commandDecision(req, a, gates, visiting)
 	}
+	return s.decideEffects(req, a, gates, visiting)
+}
+
+func (s Snapshot) decideEffects(req Request, a sa.Action, gates Gates, visiting map[Request]bool) Decision {
+	d := Decision{Request: req, Status: Denied}
 	d.Grants = s.sources(req)
 	d.Blocks = s.blockSources(req)
 	if a.ViewField != "" {
@@ -179,6 +186,7 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 			d.Status = Unavailable
 			return d
 		}
+		var ok bool
 		needs, ok = gates.Resolve(req, a)
 		if !ok && gates.server != nil && isModeration(req.Action) {
 			ok = s.MappedModeration(*gates.server, req.Action) != ""

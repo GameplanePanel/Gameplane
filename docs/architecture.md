@@ -648,15 +648,16 @@ flowchart LR
   (`netguard/`) refuses cloud-metadata and other unroutable-for-the-caller
   addresses — permissive for the operator's admin-configured ModuleSource
   fetches, strict for the agent's user-triggered mod-install downloads.
-- **Agent/API → game console (module actions)**. The API checks the
-  [named action](module-authoring.md#actions) against the server UID,
-  approved implementation, exact grant and any additional permissions.
-  It validates parameters with `gameaction.Resolve` before dispatch.
-  The RCON agent compares the implementation digest with its loaded
-  command and parameters and validates them independently. The API
-  filters the reply. For stdin the API renders the command and writes
-  to the verified game pod. Player moderation reasons use the same
-  character checks through `gameaction.CheckText`.
+- **Agent/API → game console (module actions)**. The API binds each
+  [quick action](module-authoring.md#actions) to the credential, placement,
+  server UID, effective definition and transport. Full console access
+  authorizes shortcuts on verified installed Modules. Delegation requires
+  the exact reviewed grant and its prerequisites. Both paths enforce Blocks
+  and validate parameters with `gameaction.Resolve`. The RCON agent checks
+  the implementation digest and validates parameters independently. For
+  stdin the API renders the command and writes to the verified game pod.
+  The API rechecks access before returning console output or a restricted
+  delegated reply. Moderation reasons use `gameaction.CheckText`.
 - **DNS hub → managers [optional]**: HTTPS with mutual TLS (TLS 1.3, port 8443)
   from the hub to each DNS manager, with certificates from a chart-generated CA.
   Provider credentials are read only by the manager of that provider and never

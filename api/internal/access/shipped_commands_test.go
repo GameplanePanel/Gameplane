@@ -15,40 +15,31 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// Exercise the actual checkout used by this build. Keep the list of withheld
-// controls explicit so an unavailable game command cannot disappear silently.
+// Exercise the actual checkout used by this build, including each native
+// console action that lacks a safe roster or moderation mapping for delegation.
 func TestInstalledGameActions(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "modules", "*", "template.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	withheld := map[string]bool{
-		// Raw roster and ban-list replies are private.
-		"conan-exiles/list-players": true, "conan-exiles/list-bans": true,
-		"minecraft-bedrock/list-players": true, "unturned/list-players": true,
-		"vintage-story/list-players": true,
-		// No approved target mapping, fresh roster or matching list view.
-		"ark-survival-ascended/kick-player": true,
-		"ark-survival-ascended/ban-player":  true,
-		"ark-survival-evolved/kick-player":  true,
-		"conan-exiles/kick-player":          true,
-		"conan-exiles/ban-player":           true,
-		"dayz/kick-player":                  true,
-		"factorio/ban-player":               true,
-		"factorio/unban-player":             true,
-		"left-4-dead-2/kick-player":         true,
-		"minecraft-bedrock/allow-player":    true,
-		"minecraft-bedrock/disallow-player": true,
-		"minecraft-bedrock/kick-player":     true,
-		"project-zomboid/kick-player":       true,
-		"project-zomboid/ban-player":        true,
-		"project-zomboid/unban-player":      true,
-		"squad/kick-player":                 true,
-		"terraria/kick-player":              true,
-		"terraria/ban-player":               true,
-		"the-isle/kick-player":              true,
-		"unturned/kick-player":              true,
-		"vintage-story/kick-player":         true,
+	native := map[string]string{}
+	register := func(action, effects string, games ...string) {
+		for _, game := range games {
+			native[game+"/"+action] = effects
+		}
+	}
+	register("kick-player", "players.kick players.roster",
+		"ark-survival-ascended", "ark-survival-evolved", "conan-exiles", "dayz", "left-4-dead-2", "minecraft-bedrock",
+		"project-zomboid", "squad", "terraria", "the-isle", "unturned", "vintage-story")
+	register("ban-player", "players.ban players.bans players.roster",
+		"ark-survival-ascended", "conan-exiles", "factorio", "project-zomboid", "terraria")
+	register("unban-player", "players.unban players.bans", "factorio", "project-zomboid")
+	register("list-players", "players.roster players.identityDetails", "conan-exiles", "minecraft-bedrock", "unturned", "vintage-story")
+	register("list-bans", "players.bans players.banDetails", "conan-exiles")
+	register("allow-player", "allowlist.add allowlist.view", "minecraft-bedrock")
+	register("disallow-player", "allowlist.remove allowlist.view", "minecraft-bedrock")
+	if len(native) != 26 {
+		t.Fatalf("expected 26 native player and list actions, got %d", len(native))
 	}
 	// Keep every game-specific dependency represented even when another
 	// module gains a new action with the same ID.
@@ -64,6 +55,7 @@ func TestInstalledGameActions(t *testing.T) {
 		checks[key] = "power.restart"
 	}
 	games, checked := 0, 0
+	sawNonConsole := false
 	for _, path := range paths {
 		game := filepath.Base(filepath.Dir(path))
 		srv := installedGameServer(t, path, game)
@@ -73,48 +65,93 @@ func TestInstalledGameActions(t *testing.T) {
 		}
 		games++
 		admin := Snapshot{Target: srv.Target, enabled: true, PrimaryAdmin: true, UserID: 1}
-		ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
-		display, _, err := unstructured.NestedSlice(srv.DisplayTemplate(ctx, admin), "spec", "capabilities", "actions")
-		if err != nil {
-			t.Fatal(err)
+		console := Snapshot{Target: srv.Target, enabled: true, UserID: 2,
+			allows: []assignment{{grants: []sa.Grant{{Action: "server.view"}, {Action: "logs.live"}, {Action: "console.send"}}}},
 		}
-		shown := map[string]bool{}
-		for _, raw := range display {
-			row := raw.(map[string]any)
-			id := row["id"].(string)
-			if row["command"] != nil || row["commands"] != nil || shown[id] {
-				t.Fatalf("%s/%s: repeated action or leaked command", game, id)
-			}
-			shown[id] = true
+		broad := Snapshot{Target: srv.Target, enabled: true, UserID: 3,
+			fleet: []fleetGrant{{key: "servers:read"}, {key: "servers:write"}},
 		}
+		asAdmin := shippedActionChecks(t, srv, admin)
+		asConsole := shippedActionChecks(t, srv, console)
+		asBroad := shippedActionChecks(t, srv, broad)
 		for _, id := range ids {
 			key := game + "/" + id
 			checked++
 			req := srv.Request("actions.run", sa.Selector{ActionID: id}, Projection("actions.run"))
-			want := !withheld[key]
-			delete(withheld, key)
-			gates := srv.Gates(ctx)
-			d := admin.Decide(req, gates)
-			if (d.Status == Permitted) != want || shown[id] != want {
-				t.Errorf("%s: decision %s, shown %v, want %v, missing %v", key, d.Status, shown[id], want, d.Missing)
+			// Farming Simulator declares consoleMode none. Its installed save
+			// remains classified for administrators without a console shortcut.
+			shortcut := key != "farming-simulator-25/save-world"
+			if !shortcut {
+				sawNonConsole = true
 			}
-			if !want {
-				continue
+			effects := "server.view actions.run " + checks[key]
+			if extra, ok := native[key]; ok {
+				asBroad(key, req, false, false, "")
+				effects += " " + extra
+				delete(native, key)
 			}
-			required := strings.Fields("server.view actions.run " + checks[key])
 			delete(checks, key)
-			for _, action := range required {
-				blocked := admin
-				blocked.blocks = []block{{action: action}}
-				if blocked.Decide(req, gates).Status == Permitted {
-					t.Errorf("%s bypassed %s Block", key, action)
-				}
+			asAdmin(key, req, true, shortcut, effects)
+			asConsole(key, req, shortcut, shortcut, effects+" console.send logs.live")
+		}
+	}
+	if len(paths) < 35 || games < 26 || checked < 124 || !sawNonConsole || len(native) != 0 || len(checks) != 0 {
+		t.Fatalf("found %d modules, checked %d games and %d actions, saw non-console save %v, missing native %v and required %v", len(paths), games, checked, sawNonConsole, native, checks)
+	}
+}
+
+// Reuse a projection only within one server, actor and Block combination.
+func shippedActionChecks(t *testing.T, srv Server, actor Snapshot) func(string, Request, bool, bool, string) {
+	t.Helper()
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: actor.UserID})
+	gates := srv.Gates(ctx)
+	views := map[string]map[string]bool{}
+	return func(key string, req Request, permitted, shortcut bool, effects string) {
+		t.Helper()
+		for _, denied := range append([]string{""}, strings.Fields(effects)...) {
+			user := actor
+			if denied != "" {
+				user.blocks = []block{{action: denied}}
+			}
+			shown := views[denied]
+			if shown == nil {
+				shown = shippedActionShortcuts(t, key, srv.DisplayTemplate(ctx, user))
+				views[denied] = shown
+			}
+			want, wantShortcut := permitted && denied == "", shortcut && denied == ""
+			d := user.Decide(req, gates)
+			displayedShortcut, visible := shown[req.Selector.ActionID]
+			if (d.Status == Permitted) != want || d.ConsoleShortcut != wantShortcut || visible != want || displayedShortcut != wantShortcut {
+				t.Errorf("%s user %d Block %q: status %s, shown %v, shortcut decision %v display %v, want permitted %v shortcut %v, missing %v",
+					key, actor.UserID, denied, d.Status, visible, d.ConsoleShortcut, displayedShortcut, want, wantShortcut, d.Missing)
 			}
 		}
 	}
-	if len(paths) < 35 || games < 26 || checked < 124 || len(withheld) != 0 || len(checks) != 0 {
-		t.Fatalf("found %d modules, checked %d games and %d actions, missing withheld %v and required %v", len(paths), games, checked, withheld, checks)
+}
+
+func shippedActionShortcuts(t *testing.T, key string, template map[string]any) map[string]bool {
+	t.Helper()
+	display, _, err := unstructured.NestedSlice(template, "spec", "capabilities", "actions")
+	if err != nil {
+		t.Fatal(err)
 	}
+	shown := map[string]bool{}
+	for _, raw := range display {
+		row, _ := raw.(map[string]any)
+		id, _ := row["id"].(string)
+		if _, exists := shown[id]; exists || id == "" {
+			t.Fatalf("%s: missing or repeated action ID %q", key, id)
+		}
+		_, single := row["command"]
+		_, sequence := row["commands"]
+		_, moderation := row["moderation"]
+		shortcut := row["consoleShortcut"] == true
+		if single || sequence || shortcut && moderation {
+			t.Fatalf("%s: projected action %q exposed a command or shortcut moderation hint", key, id)
+		}
+		shown[id] = shortcut
+	}
+	return shown
 }
 
 func installedGameServer(t *testing.T, path, game string) Server {

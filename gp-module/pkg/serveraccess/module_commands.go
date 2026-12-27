@@ -16,54 +16,11 @@ var (
 // fixed verb alone cannot establish the behavior of a game or plugin. Callers
 // still need to authorize the exact reviewed definition and any extra effect.
 func moduleCommand(spec, action map[string]any, original CommandMapping) CommandMapping {
+	params, lines, ok := commandShape(spec, action, original.Transport)
+	if !ok {
+		return original
+	}
 	game, _ := spec["game"].(string)
-	id, _ := action["id"].(string)
-	if game == "" || game != strings.TrimSpace(game) || id == "" || id != strings.TrimSpace(id) {
-		return original
-	}
-	switch original.Transport {
-	case "rcon":
-		rcon, _ := spec["rcon"].(map[string]any)
-		protocol, _ := rcon["protocol"].(string)
-		if protocol == "" || protocol != strings.TrimSpace(protocol) || strings.EqualFold(protocol, "none") {
-			return original
-		}
-	case "stdin":
-		if ConsoleMode(spec) != "pty" {
-			return original
-		}
-	default:
-		return original
-	}
-
-	params := make(map[string]map[string]any)
-	if raw, present := action["params"]; present {
-		list, ok := raw.([]any)
-		if !ok {
-			return original
-		}
-		for _, entry := range list {
-			param, _ := entry.(map[string]any)
-			name, _ := param["name"].(string)
-			if !moduleName.MatchString(name) || params[name] != nil {
-				return original
-			}
-			params[name] = param
-		}
-	}
-
-	single, hasSingle := action["command"]
-	sequence, hasSequence := action["commands"]
-	if hasSingle == hasSequence {
-		return original
-	}
-	lines, _ := sequence.([]any)
-	if hasSingle {
-		lines = []any{single}
-	}
-	if len(lines) == 0 {
-		return original
-	}
 	effect := ""
 	for _, entry := range lines {
 		line, _ := entry.(string)
@@ -76,6 +33,57 @@ func moduleCommand(spec, action map[string]any, original CommandMapping) Command
 		}
 	}
 	return CommandMapping{Transport: original.Transport, Effect: effect, Supported: true}
+}
+
+// Both console shortcuts and narrowly delegated commands need an unambiguous
+// implementation and a usable transport. Only delegation needs the grammar.
+func commandShape(spec, action map[string]any, transport string) (map[string]map[string]any, []any, bool) {
+	game, _ := spec["game"].(string)
+	id, _ := action["id"].(string)
+	if game == "" || game != strings.TrimSpace(game) || id == "" || id != strings.TrimSpace(id) {
+		return nil, nil, false
+	}
+	switch transport {
+	case "rcon":
+		rcon, _ := spec["rcon"].(map[string]any)
+		protocol, _ := rcon["protocol"].(string)
+		if protocol == "" || protocol != strings.TrimSpace(protocol) || strings.EqualFold(protocol, "none") {
+			return nil, nil, false
+		}
+	case "stdin":
+		if ConsoleMode(spec) != "pty" {
+			return nil, nil, false
+		}
+	default:
+		return nil, nil, false
+	}
+
+	params := make(map[string]map[string]any)
+	if raw, present := action["params"]; present {
+		list, ok := raw.([]any)
+		if !ok {
+			return nil, nil, false
+		}
+		for _, entry := range list {
+			param, _ := entry.(map[string]any)
+			name, _ := param["name"].(string)
+			if !moduleName.MatchString(name) || params[name] != nil {
+				return nil, nil, false
+			}
+			params[name] = param
+		}
+	}
+
+	single, hasSingle := action["command"]
+	sequence, hasSequence := action["commands"]
+	if hasSingle == hasSequence {
+		return nil, nil, false
+	}
+	lines, _ := sequence.([]any)
+	if hasSingle {
+		lines = []any{single}
+	}
+	return params, lines, len(lines) > 0
 }
 
 func moduleLine(game, line string, params map[string]map[string]any) (string, bool) {
@@ -139,16 +147,14 @@ func reservedModuleVerb(verb string) bool {
 		return r == ':' || r == '.' || r == '-' || r == '_'
 	})
 	for _, word := range append(parts, strings.Join(parts, "")) {
-		if canonicalCommandEffect(word) != "" {
+		if canonicalCommandEffect(word) != "" || len(consoleVerbEffects(word, nil)) != 0 {
 			return true
 		}
 		switch word {
-		case "banip", "pardonip", "svshutdown", "cancelshutdown", "op", "deop", "mute", "unmute",
-			"list", "listplayers", "players", "listbans", "roster", "stats", "status", "playerlist", "getplayerlist",
-			"allowlist", "whitelist", "execute", "alias", "rcon", "eval", "script", "exec", "macro", "vstr", "bind",
+		case "op", "deop", "mute", "unmute",
+			"stats", "status", "execute", "alias", "rcon", "eval", "script", "exec", "macro", "vstr", "bind",
 			"execifexists", "lua", "runcommand", "dispatchcommand", "sendcommand", "cmd", "call",
-			"function", "schedule", "c", "sc", "command", "silentcommand", "commands", "users", "banlist", "bans",
-			"listpids", "listadmins", "admins", "listplayersids", "showplayers", "saveconfig", "luarun", "dofile",
+			"function", "schedule", "c", "sc", "command", "silentcommand", "commands", "saveconfig", "luarun", "dofile",
 			"loadstring", "run", "servercommand", "rconcommand", "serverexec", "concommand", "setconvar",
 			"execwithwhitelist", "execasync", "kickall", "removeip", "addip", "forcekick":
 			return true

@@ -32,13 +32,15 @@ func (s Server) DisplayTemplate(ctx context.Context, snapshot Snapshot) map[stri
 	for _, raw := range definitions {
 		row, _ := raw.(map[string]any)
 		id, _ := row["id"].(string)
-		if id == "" || !can("actions.run", sa.Selector{ActionID: id}) {
+		req := s.Request("actions.run", sa.Selector{ActionID: id}, Projection("actions.run"))
+		decision := snapshot.Decide(req, gates)
+		if id == "" || decision.Status != Permitted {
 			continue
 		}
 		action := displayFields(row, "id", "displayName", "description", "icon", "transport", "group", "danger", "confirm")
 		// Classify only the permitted command. Never expose command text or
 		// trust a button ID or display metadata to assert a moderation effect.
-		s.addModerationHint(action, id)
+		s.addCommandHint(action, decision)
 		params, _, _ := unstructured.NestedSlice(row, "params")
 		fields := []any{}
 		for _, p := range params {
@@ -90,8 +92,12 @@ func (s Server) addActiveLoader(mods map[string]any) {
 	mods["activeLoader"] = loader
 }
 
-func (s Server) addModerationHint(row map[string]any, id string) {
-	if effect, ok := s.NamedCommand(id); ok && isModeration(effect) {
+func (s Server) addCommandHint(row map[string]any, decision Decision) {
+	if decision.ConsoleShortcut {
+		row["consoleShortcut"] = true
+		return
+	}
+	if effect, ok := s.NamedCommand(decision.Request.Selector.ActionID); ok && isModeration(effect) {
 		row["moderation"] = strings.TrimPrefix(effect, "players.")
 	}
 }
@@ -127,13 +133,14 @@ func (b Binding) WithControlHints(ctx context.Context, tmpl *unstructured.Unstru
 	for _, raw := range rows {
 		row, _ := raw.(map[string]any)
 		delete(row, "moderation")
+		delete(row, "consoleShortcut")
 		id, _ := row["id"].(string)
 		if id == "" || !b.Server.SameCommand(tmpl, id) {
 			continue
 		}
 		req := b.Server.Request("actions.run", sa.Selector{ActionID: id}, Projection("actions.run"))
-		if b.Snapshot.Decide(req, gates).Status == Permitted {
-			b.Server.addModerationHint(row, id)
+		if decision := b.Snapshot.Decide(req, gates); decision.Status == Permitted {
+			b.Server.addCommandHint(row, decision)
 		}
 	}
 	mods, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "capabilities", "mods")

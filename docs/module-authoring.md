@@ -671,12 +671,12 @@ membership manager can assign separately.
 
 Run `gp-module validate` against the module directory. For `actions.run`,
 set `selector.actionId` to a unique ID in `capabilities.actions`. Check
-the [supported command templates](#actions) before submitting a mapping.
+the [delegation rules](#actions) before submitting a mapping.
 A `metrics.view` selector needs a unique `capabilities.status.metrics`
 ID in `field`. Use the key from `configSchema[].name` for a setting,
 including one exported under another `envName`. A field with `target: file`
-is available through Game configuration only. Every command needs a review
-of its in-game effects. Grant moderation through the matching player action.
+is available through Game configuration only. Before delegating a command,
+review its in-game effects and grant any matching player permissions.
 
 Choose a literal data-relative path with `mode: exact` or `mode: subtree`.
 An entire subtree includes files rendered into it by `configFiles`, so
@@ -1738,12 +1738,22 @@ capabilities:
 
 #### Actions
 
-Define each action in `spec.capabilities.actions`. Primary panel admins can
-run supported controls on servers using the installed Module. To delegate
-a new command, declare the corresponding `actions.run` permission and
-submit it for [approval](#server-permissions-specserveraccess). For example,
-the following Minecraft Java fragment offers two independent permissions
-on a template with working RCON.
+Define each quick action in `spec.capabilities.actions` with a unique ID
+and either one `command` or a nonempty `commands` sequence.
+
+**Full console access** means `server.view`, `console.send` and `logs.live`
+on a server with an interactive console. These users can run every valid
+quick action from a verified installed Module, including new game commands.
+This covers primary panel admins and owners or Power Users with those
+permissions. There is no separate list of action IDs to maintain and no
+per-command grant or roster integration is needed. Check the target ID or
+connection number in the game before using a moderation shortcut.
+
+**Narrow delegation** lets someone run a reviewed action without granting
+console access. Declare the corresponding `actions.run` permission and
+submit it for [approval](#server-permissions-specserveraccess). This
+Minecraft Java example offers two independent permissions on a template
+with working RCON.
 
 ```yaml
 spec:
@@ -1774,16 +1784,18 @@ spec:
         selector: {actionId: save-world}
 ```
 
-The panel checks `server.view`, `actions.run`, the current definition and
-any extra permissions on that GameServer UID. Review the transport, input
-schema, game commands and effects before approving a permission. A Block
-on the action or a required operation still applies. The primary admin's
-installation access depends on a live template or pinned copy with a
-single controlling Module and verified access evidence. A manually created
-template still needs an approved mapping. Installing a module grants
-nothing to a server Administrator, owner or fleet writer.
+Grant `server.view`, the exact reviewed `actions.run` permission and access
+to each required effect on the intended server. Review the transport, input
+schema, game commands and effects before approval. A manually created
+template still needs an approved mapping.
 
-**Which commands can I propose?** A module can supply its own game verbs.
+Both paths check the caller's credentials, cluster and namespace, server
+UID, current action definition, parameters and transport. Explicit Blocks
+on the action or a required effect still apply. To verify an installation,
+the panel checks the live template or pinned revision for one controlling
+Module and valid origin and access history.
+
+**Which commands can I delegate?** A module can supply its own game verbs.
 For example, `SaveWorld` and `weather {{.Params.weather}}` can be separate
 permissions. Use a fixed verb and simple arguments separated by spaces.
 An argument can be a literal or a declared `{{.Params.name}}` placeholder,
@@ -1807,35 +1819,39 @@ parameter names shown here.
 | `stats` | Only `game: vintage-story`, action ID `server-stats`, Source RCON, no parameters and `players.count`. |
 | `exec {{.Params.cfg}}`, `op {{.Params.player}}`, `/mute {{.Params.player}}` | Require `console.send` on the server's console and `logs.live`. |
 
-Kick and Ban check a fresh roster before dispatch. Prefer the
+Delegated Kick and Ban check a fresh roster before dispatch. Prefer the
 [standard player controls](../specs/039-per-server-access/contracts/permission-catalog.md#operations)
 for moderation and the power controls for stops and restarts. The validator
-rejects attempts to publish bare `kick`, `ban`, `pardon` or `shutdown` as
+rejects attempts to delegate bare `kick`, `ban`, `pardon` or `shutdown` as
 ordinary buttons. Renaming an action or putting the command in a metric
 does not authorize its effects.
 
-Use one `command` or a nonempty `commands` sequence. The panel checks every
-step before dispatch. A sequence cannot mix different protected effects
-or perform moderation. Minecraft Java's installed announce/save/stop
-sequence requires `power.stop`. The supported restart controls in Rust,
-Palworld and V Rising require `power.restart`. A round restart in CS2
-changes the match only. Use the dedicated power controls when delegating
-server lifecycle changes.
+The panel checks every step before dispatch. A delegated sequence cannot
+mix different protected effects or perform moderation. Minecraft Java's
+installed announce/save/stop sequence requires `power.stop`. The supported
+restart controls in Rust, Palworld and V Rising require `power.restart`.
+A round restart in CS2 changes the match only. Use the dedicated power
+controls when delegating server lifecycle changes.
 
-Raw player lists, ban lists and actions without a usable target check stay
-unavailable. A new spelling of a kick command cannot establish support for
-that game's player identifiers. Use a supported player list and the exact
-moderation mapping. Review changed permissions again before delegating
-them, even if only the panel's interpretation of the effect has changed.
+Keep raw player and ban lists out of delegated actions. To delegate
+moderation, provide a supported player lookup and an exact target mapping.
+Review changed permissions again before delegating them, even if only
+the panel's interpretation of the effect has changed.
 
 **Transport and replies.** Set `transport` to `rcon` or `stdin`. If omitted,
 the panel uses RCON when `rcon.protocol` is set to a value other than
 `none`, otherwise stdin. Stdin requires a PTY console and uses pod attach.
-A successful stdin write acknowledges delivery only. RCON normally returns
-an acknowledgement too. The panel can return `Saved the game` for a
-recognized flush acknowledgement or `Players online: N / M` for the
-authorized Vintage Story query. The rest of the game's reply stays private.
-Reading console output requires separate access.
+The API rechecks access to the same server UID and command before returning
+output.
+
+- A console shortcut can return raw RCON output, including player IDs and
+  ban details. A PTY shortcut shows up to 64 KiB from the start of the
+  live output and can include unrelated lines. Capture ends about one
+  second after the commands drain. With no reply, the panel confirms only
+  that it sent the command. Check the live **Console** for delayed output.
+- A delegated action normally returns an acknowledgement. The panel can
+  return `Saved the game` for a recognized Minecraft Java flush reply or
+  `Players online: N / M` for the authorized Vintage Story query.
 
 **Parameters and presentation.** Use Go `text/template` expressions such
 as `{{.Params.message}}`. The API validates declared values before dispatch.
@@ -1856,32 +1872,14 @@ back to the default. The user needs access to that metric separately.
 
 ##### Quick action exceptions
 
-Even a primary panel admin cannot use these buttons. The [module revision
-reviewed for the cutover](https://github.com/GameplanePanel/module/tree/3e3197ec30f73cb1a4b0da52f16c971614872e9c)
-declares 124 actions across 26 games. The [panel checks](../api/internal/access/shipped_commands_test.go)
-cover each action and withhold the 26 below. A Block, a missing prerequisite
-or an unavailable transport can hide more actions on a particular server.
+Without an interactive console, console grants alone cannot enable a
+shortcut. Primary panel admins can still run classified actions from a
+verified installation, such as Farming Simulator 25's `save-world`.
 
-| Module | Withheld action IDs | Reason |
-| --- | --- | --- |
-| `ark-survival-ascended` | `kick-player`, `ban-player` | The panel cannot verify the EOS ID against a current roster. |
-| `ark-survival-evolved` | `kick-player` | The game command has no verified target mapping. |
-| `conan-exiles` | `list-players`, `list-bans`, `kick-player`, `ban-player` | Both lists return raw data. The moderation commands lack verified target mappings. |
-| `dayz` | `kick-player` | The numbered kick command lacks a verified mapping to a live connection. |
-| `factorio` | `ban-player`, `unban-player` | Both require a ban list. This module provides an online roster only. |
-| `left-4-dead-2` | `kick-player` | The user argument lacks a verified target mapping. |
-| `minecraft-bedrock` | `list-players`, `allow-player`, `disallow-player`, `kick-player` | The roster is raw. The panel lacks a verified allowlist view and kick target. |
-| `project-zomboid` | `kick-player`, `ban-player`, `unban-player` | The game commands lack verified target mappings and a ban list. |
-| `squad` | `kick-player` | The admin command lacks a verified target mapping. |
-| `terraria` | `kick-player`, `ban-player` | The panel cannot check a fresh roster or a ban list. |
-| `the-isle` | `kick-player` | The user argument lacks a verified target mapping. |
-| `unturned` | `list-players`, `kick-player` | The roster is raw and the kick command lacks a verified target mapping. |
-| `vintage-story` | `list-players`, `kick-player` | The client list is raw and the kick command lacks a verified target mapping. |
-
-Use the scoped player controls where available. Raw output requires separate
-console access. To add a moderation action, provide a supported command and
-player lookup, verify the intended target on the running server and test the
-required views and Blocks. Granting `actions.run` alone cannot enable it.
+For delegation, only the matching verified Team Fortress 2 `broadcast`
+definition has a bundled review. It still needs a grant. The
+[panel checks](../api/internal/access/shipped_commands_test.go) cover
+every action in the [module revision reviewed for the cutover](https://github.com/GameplanePanel/module/tree/3e3197ec30f73cb1a4b0da52f16c971614872e9c).
 
 #### Status
 

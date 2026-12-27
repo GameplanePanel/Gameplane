@@ -33,7 +33,13 @@ func (s Server) SameCommand(tmpl *unstructured.Unstructured, id string) bool {
 // NamedCommand identifies the canonical effects of an exact supported command.
 // Execution requires separate authorization for the current definition.
 func (s Server) NamedCommand(id string) (effect string, supported bool) {
-	actions, _, _ := unstructured.NestedSlice(s.templateSpec, "capabilities", "actions")
+	command := sa.ClassifyNamedCommand(s.templateSpec, s.commandEntry(id))
+	return command.Effect, command.Supported
+}
+
+func (s Server) commandEntry(id string) map[string]any {
+	caps, _ := s.templateSpec["capabilities"].(map[string]any)
+	actions, _ := caps["actions"].([]any)
 	var matched map[string]any
 	for _, raw := range actions {
 		a, _ := raw.(map[string]any)
@@ -41,12 +47,19 @@ func (s Server) NamedCommand(id string) (effect string, supported bool) {
 			continue
 		}
 		if matched != nil {
-			return "", false
+			return nil
 		}
 		matched = a
 	}
-	command := sa.ClassifyNamedCommand(s.templateSpec, matched)
-	return command.Effect, command.Supported
+	return matched
+}
+
+func (s Server) consoleRequest() Request {
+	op := Projection("console.send")
+	if s.consoleMode() == "pty" {
+		op = sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"}
+	}
+	return Request{Action: "console.send", Operation: op}
 }
 
 func (s Server) gameGate(r Request) ([]Request, bool) {
@@ -104,13 +117,13 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 		if !ok || r.Selector.Definition == "" {
 			return nil, false
 		}
+		if effect == "console.send" {
+			return []Request{s.consoleRequest()}, true
+		}
 		if effect != "" {
 			op := r.Operation
 			if !isModeration(effect) {
 				op = Projection(effect)
-				if effect == "console.send" && s.consoleMode() == "pty" {
-					op = sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"}
-				}
 			}
 			return []Request{{Action: effect, Operation: op}}, true
 		}
@@ -120,6 +133,10 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 }
 
 func (s Snapshot) commandAuthorized(server *Server, sel sa.Selector) bool {
+	return s.currentCommand(server, sel) && (s.reviewedCommand(sel) || s.PrimaryAdmin && server.installedCommands())
+}
+
+func (s Snapshot) currentCommand(server *Server, sel sa.Selector) bool {
 	if server != nil {
 		got, want := server.Target, s.Target
 		if got.Cluster != want.Cluster || got.RegistrationUID != want.RegistrationUID ||
@@ -132,15 +149,12 @@ func (s Snapshot) commandAuthorized(server *Server, sel sa.Selector) bool {
 			return false
 		}
 	}
-	if s.reviewedCommand(sel) {
-		return true
-	}
-	// Primary administrators may use an installed Module's own commands on
-	// this exact server. Canonical effects, Blocks and credentials still apply.
-	if !s.PrimaryAdmin || server == nil || server.moduleUID == "" || server.templateUID == "" {
-		return false
-	}
-	return server.Candidate.Identity != "" && server.Candidate.Identity == s.Target.Template
+	return true
+}
+
+func (s *Server) installedCommands() bool {
+	return s != nil && s.moduleUID != "" && s.templateUID != "" &&
+		s.Candidate.Identity != "" && s.Candidate.Identity == s.Target.Template
 }
 
 func (s Snapshot) reviewedCommand(sel sa.Selector) bool {

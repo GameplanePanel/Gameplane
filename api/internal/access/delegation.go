@@ -189,6 +189,9 @@ func PreviewRequests(before, after Snapshot, gates Gates) []Request {
 	seen := map[Request]bool{}
 	add := func(id string, sel sa.Selector) {
 		r := Request{Action: id, Selector: sel, Operation: Projection(id)}
+		if id == "console.send" && gates.server != nil {
+			r = gates.server.consoleRequest()
+		}
 		if !seen[r] {
 			out = append(out, r)
 			seen[r] = true
@@ -197,6 +200,16 @@ func PreviewRequests(before, after Snapshot, gates Gates) []Request {
 	for _, a := range sa.Catalog() {
 		if a.SelectorKind == sa.NoSelector {
 			add(a.ID, sa.Selector{})
+		}
+	}
+	// A console grant can change the installed buttons without contributing
+	// any named selectors of its own. Include those exact commands in impact.
+	if server := gates.server; server.installedCommands() {
+		for _, id := range server.CommandIDs() {
+			r := server.Request("actions.run", sa.Selector{ActionID: id}, Projection("actions.run"))
+			if r.Selector.Definition != "" {
+				add(r.Action, r.Selector)
+			}
 		}
 	}
 	for _, s := range []Snapshot{before, after} {

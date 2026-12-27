@@ -14,7 +14,7 @@ those grants on that server. Old collaborator entries no longer grant access.
 | Open the server | `server.view` on this server |
 | Start, stop, restart or wake | The corresponding `power.start`, `power.stop`, `power.restart` or `power.wake` action |
 | Send console input | `console.send` and `logs.live` |
-| Use a quick action | `actions.run` for that control, its prerequisites and a supported game command |
+| Use a quick action | Full console access to a verified installed Module or the reviewed `actions.run` grant for that control and its prerequisites |
 | Edit settings | View and edit access for each field you change |
 | Transfer, wipe or delete | `server.view` and either ownership or primary panel administrator authority |
 
@@ -28,10 +28,20 @@ The **Console** tab sends commands to the game. It is missing when the game has 
 console or when you may not use it.
 
 **Start**, **Stop**, **Restart** and **Wake** are at the top of the server's
-page when available. On the Overview tab, **Quick actions** shows the
-game controls you can use. A primary panel administrator can run supported
-controls from an installed Module. [Player safeguards](module-authoring.md#quick-action-exceptions)
-still apply. Running a named command does not grant raw console access.
+page when available. On **Overview**, open **Quick actions** to see which
+controls you can use.
+
+With full console access, you can run all valid actions from a verified
+installed Module. Check the game's current player ID or connection number
+before using a shortcut. RCON replies can include player IDs and ban
+details. A PTY excerpt can include other activity. Check the live
+**Console** for delayed output.
+
+A delegated action grants no console access. Kick and Ban still check a
+fresh roster on the **Players** tab and when delegated individually.
+Primary panel admins can also run classified actions on verified
+installations without an interactive console. See the
+[quick action rules](module-authoring.md#actions).
 
 ## Read logs
 

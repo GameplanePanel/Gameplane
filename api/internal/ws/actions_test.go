@@ -73,23 +73,30 @@ type fakeStdinWriter struct {
 	called             bool
 	ns, pod, container string
 	lines              []string
+	capture            bool
+	output             string
+	afterWrite         func()
 	err                error
 }
 
-func (f *fakeStdinWriter) WriteStdinLines(_ context.Context, ns, pod, container string, lines []string) error {
+func (f *fakeStdinWriter) WriteStdinLines(_ context.Context, ns, pod, container string, lines []string, capture bool) (string, error) {
 	f.called = true
 	f.ns, f.pod, f.container = ns, pod, container
 	f.lines = lines
-	return f.err
+	f.capture = capture
+	if f.afterWrite != nil {
+		f.afterWrite()
+	}
+	return f.output, f.err
 }
 
 // panicStdinWriter fails the test the instant it's invoked — used to prove
 // the rcon branch never reaches the stdin writer.
 type panicStdinWriter struct{ t *testing.T }
 
-func (p panicStdinWriter) WriteStdinLines(context.Context, string, string, string, []string) error {
+func (p panicStdinWriter) WriteStdinLines(context.Context, string, string, string, []string, bool) (string, error) {
 	p.t.Fatal("stdin writer was called for a request that should have taken the rcon branch")
-	return nil
+	return "", nil
 }
 
 // mountRunAction wires p.runAction behind the real route pattern so

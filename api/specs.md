@@ -283,24 +283,39 @@ All cluster-dispatch routes accept `?cluster={name}` (validates against register
 `POST /servers/{name}/actions/run` accepts an action `id` and optional
 string-valued `params`. Select the cluster and namespace with query
 parameters. Send the GameServer UID in the `X-Gameplane-Server-UID` header.
-The API resolves the current `actions.run` selector, checks `server.view`
-and applies Blocks and all command prerequisites. A primary panel admin
-can use the actions of an installed Module without publishing grants.
-The effective template must have one controlling Module, a current UID
-and a valid origin and access history. A pinned revision uses its recorded
-owner and proof. Manual templates still require review. Other users need
-a reviewed mapping and an effective grant for that selector.
-The approval preview reports the resolved transport, classification and
-unconditional prerequisites. Dispatch also checks the target, including
-a fresh roster for Kick and Ban. See [module actions](../docs/module-authoring.md#actions).
+The API checks the credential, placement, UID, `server.view`, effective
+command definition, parameters and transport. Explicit Blocks on the
+action or its effects still apply. See [module actions](../docs/module-authoring.md#actions).
+
+- **Console shortcuts** require `console.send` and `logs.live` on an
+  interactive console. They cover all valid actions from a verified
+  installed Module without a separate `actions.run` grant or a roster
+  lookup. The authorized action projection marks these entries with
+  `consoleShortcut: true`. Clients cannot supply this flag as authority.
+- **Installation access** requires a current template UID, one controlling
+  Module and valid origin and access history. A pinned revision uses its
+  recorded owner and proof. Primary panel admins retain access to classified
+  installed actions even when no interactive console is available.
+- **Delegation** requires approval and a grant for the exact `actions.run`
+  selector and its dependencies. Manual templates still require review.
+  The preview reports the resolved transport, classification and unconditional
+  prerequisites. Delegated Kick and Ban also check a fresh roster at dispatch.
 
 The API sends a definition digest to the agent's `/scoped/actions/run`
-for RCON. Stdin uses pod attach on the selected cluster. A successful
-response normally contains only `{"ok":true}`. The optional `raw` string
-is limited to `Saved the game` for a recognized `save-all flush` reply
-or `Players online: N / M` for Vintage Story's `server-stats`
-action. The latter requires `players.count` and another access check
-after the query. Missing or ambiguous counts fail the request.
+for RCON. Stdin uses pod attach on the selected cluster. After receiving
+a reply, the API rechecks authority for the same server UID and command
+before releasing output. Success without output returns `{"ok":true}`.
+
+The optional `raw` string for a console shortcut can contain player
+identifiers and ban details from RCON. A PTY shortcut captures up to
+64 KiB from the start of the live output, including concurrent lines.
+Capture ends about one second after the commands drain. Later lines
+remain on the live console.
+
+For delegated actions, `raw` is limited to `Saved the game` for a recognized
+`save-all flush` reply or `Players online: N / M` for Vintage Story's
+`server-stats`. The latter requires `players.count`. Missing or ambiguous
+counts fail the request.
 
 ### Game status and player lists (Spec 039)
 

@@ -201,7 +201,6 @@ func detailActions(r *http.Request, b access.Binding) []string {
 	for _, command := range b.Server.CommandIDs() {
 		check("actions.run", sa.Selector{ActionID: command}, access.Projection("actions.run"))
 	}
-	check("console.send", sa.Selector{}, sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"})
 	policy, ok := b.Snapshot.FilePolicy(ctx, b.Server, false)
 	if ok {
 		for _, id := range []string{"files.list", "files.read"} {

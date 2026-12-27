@@ -27,7 +27,7 @@ func installedCommandFixture() (Server, Snapshot, Request) {
 	return srv, snap, req
 }
 
-func TestInstalledCommandRequiresPrimaryAdminAndPermissions(t *testing.T) {
+func TestInstalledCommandRequiresConsoleOrSeparateAuthority(t *testing.T) {
 	srv, snap, req := installedCommandFixture()
 	ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
 	if req.Selector.Definition == "" || snap.reviewedCommand(req.Selector) {
@@ -67,8 +67,18 @@ func TestInstalledCommandRequiresPrimaryAdminAndPermissions(t *testing.T) {
 			delegate.Target.OwnerID = 1
 			srv.Target.OwnerID = 1
 		}
-		if delegate.commandAuthorized(&srv, req.Selector) || delegate.Decide(req, srv.Gates(ctx)).Status == Permitted {
+		if delegate.commandAuthorized(&srv, req.Selector) {
 			t.Errorf("fleet writer inherited installation authority, owner=%v", owner)
+		}
+		// Ownership supplies console authority independently of fleet write.
+		// A console Block leaves this unreviewed command unavailable.
+		d := delegate.Decide(req, srv.Gates(ctx))
+		if (d.Status == Permitted) != owner || d.ConsoleShortcut != owner {
+			t.Errorf("owner=%v, console shortcut decision: %+v", owner, d)
+		}
+		delegate.blocks = []block{{action: "console.send"}}
+		if delegate.Decide(req, srv.Gates(ctx)).Status == Permitted {
+			t.Errorf("fleet writer bypassed console Block, owner=%v", owner)
 		}
 	}
 }
