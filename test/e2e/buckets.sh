@@ -445,6 +445,7 @@ EOF
 # Its own dedicated CI job (e2e-upgrade) sets this up.
 bucket_upgrade() { cat <<'EOF'
 TestUpgrade_FromPreviousRelease
+TestUpgrade_KeepsSQLiteByDefault
 EOF
 }
 
@@ -580,6 +581,7 @@ bucket_standalone() { cat <<'EOF'
 TestStandalone_HelmPanelLifecycle
 TestStandalone_ThemeSourceInstall
 TestBundledDB_MissingCloudNativePG
+TestDatabaseChoice_WithoutCloudNativePG
 EOF
 }
 
@@ -670,9 +672,14 @@ EOF
 # kind cluster with CloudNativePG added (deploy/kind/cnpg.sh), on amd64 and
 # arm64. The test installs a panel-only release with its own database in
 # e2e-db-single and makes the node unschedulable for a moment, so it runs
-# alone and only with GAMEPLANE_E2E_BUNDLED_DB=1. No login.
+# alone and only with GAMEPLANE_E2E_BUNDLED_DB=1. TestDatabaseChoice_ renders
+# and installs panels that name no database, in namespaces of their own. One
+# login each for the last two, against their own limiters.
 bucket_bundled_db_single() { cat <<'EOF'
 TestBundledDB_SingleMachine
+TestDatabaseChoice_LiveCluster
+TestDatabaseChoice_NewInstall
+TestDatabaseChoice_SQLiteVolumeSurvivesUninstall
 EOF
 }
 
