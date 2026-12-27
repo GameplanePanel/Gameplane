@@ -651,7 +651,9 @@ flowchart LR
 - **Agent/API → game console (module actions)**. The API binds each
   [quick action](module-authoring.md#actions) to the credential, placement,
   server UID, effective definition and transport. Full console access
-  authorizes shortcuts on verified installed Modules. Delegation requires
+  authorizes shortcuts on verified installed Modules. The API offers
+  eligible actions for individual review unless the Module already declares
+  a permission for them. Suggestions convey no authority. Delegation requires
   the exact reviewed grant and its prerequisites. Both paths enforce Blocks
   and validate parameters with `gameaction.Resolve`. The RCON agent checks
   the implementation digest and validates parameters independently. For

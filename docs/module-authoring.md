@@ -669,9 +669,10 @@ with a particular base role. Put optional suggestions in
 `baseRoleRecommendations`. Use `roles` to offer a named bundle that a
 membership manager can assign separately.
 
-Run `gp-module validate` against the module directory. For `actions.run`,
-set `selector.actionId` to a unique ID in `capabilities.actions`. Check
-the [delegation rules](#actions) before submitting a mapping.
+Run `gp-module validate` against the module directory. When declaring
+`actions.run`, set `selector.actionId` to a unique ID in
+`capabilities.actions`. An explicit permission takes precedence over the
+[individual quick action suggestion](#actions) for that ID.
 A `metrics.view` selector needs a unique `capabilities.status.metrics`
 ID in `field`. Use the key from `configSchema[].name` for a setting,
 including one exported under another `envName`. A field with `target: file`
@@ -1750,10 +1751,30 @@ per-command grant or roster integration is needed. Check the target ID or
 connection number in the game before using a moderation shortcut.
 
 **Narrow delegation** lets someone run a reviewed action without granting
-console access. Declare the corresponding `actions.run` permission and
-submit it for [approval](#server-permissions-specserveraccess). This
-Minecraft Java example offers two independent permissions on a template
-with working RCON.
+console access. On a verified Module installation, open **GameTemplate proposals**
+to see eligible actions separately from the module's declarations.
+They use the existing `actions.run` permission. No template edit or module
+release is needed. Approving the declarations leaves these suggestions
+untouched.
+
+For example, you can let someone save an ARK Survival Evolved world
+using the `save-world` action, which runs `SaveWorld`.
+
+1. Check the command and parameters in the installed template. As a
+   primary panel administrator, open **GameTemplate proposals** and
+   review the action ID, transport, effects and definition fingerprint
+   for `quick:save-world`. Publish that permission individually.
+2. Select the published permission on a custom role or grant it to a
+   server member. Include `server.view` and any required views or effects.
+   Publishing the suggestion alone gives nobody access.
+3. Reapprove a changed definition before relying on the grant again.
+   Rolling back the template does not restore suspended authority.
+
+To name the permission yourself or include it in a role proposal,
+[declare it explicitly](#server-permissions-specserveraccess). Your
+permissions for that action replace the suggestion. Manual templates
+always need a declaration. This Minecraft Java example offers two
+independent permissions on a template with working RCON.
 
 ```yaml
 spec:
@@ -1784,18 +1805,18 @@ spec:
         selector: {actionId: save-world}
 ```
 
-Grant `server.view`, the exact reviewed `actions.run` permission and access
-to each required effect on the intended server. Review the transport, input
-schema, game commands and effects before approval. A manually created
-template still needs an approved mapping.
-
 Both paths check the caller's credentials, cluster and namespace, server
 UID, current action definition, parameters and transport. Explicit Blocks
 on the action or a required effect still apply. To verify an installation,
 the panel checks the live template or pinned revision for one controlling
 Module and valid origin and access history.
 
-**Which commands can I delegate?** A module can supply its own game verbs.
+**Which commands can I delegate?** Individual review is available only for
+actions that pass the command and parameter checks for delegation. Commands
+that require full console access, raw lists and moderation without a
+verified target mapping remain console-only.
+
+A module can supply its own game verbs.
 For example, `SaveWorld` and `weather {{.Params.weather}}` can be separate
 permissions. Use a fixed verb and simple arguments separated by spaces.
 An argument can be a literal or a declared `{{.Params.name}}` placeholder,

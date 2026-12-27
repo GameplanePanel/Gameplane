@@ -37,10 +37,14 @@ before using a shortcut. RCON replies can include player IDs and ban
 details. A PTY excerpt can include other activity. Check the live
 **Console** for delayed output.
 
-A delegated action grants no console access. Kick and Ban still check a
-fresh roster on the **Players** tab and when delegated individually.
-Primary panel admins can also run classified actions on verified
-installations without an interactive console. See the
+To share one eligible button, ask a primary panel administrator to publish
+it in **GameTemplate proposals**. Select the reviewed permission on a custom
+role or for a server member. Include `server.view` and the required views
+and effects. A delegated action grants no console access.
+
+Kick and Ban still check a fresh roster on the **Players** tab and when
+delegated individually. Primary panel admins can also run classified
+actions on verified installations without an interactive console. See the
 [quick action rules](module-authoring.md#actions).
 
 ## Read logs
