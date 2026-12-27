@@ -10,8 +10,6 @@ import {
   Input,
   Label,
   ListBox,
-  ListBoxItem,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -24,6 +22,7 @@ import {
   Select,
 } from "@heroui/react";
 import { Loader2 } from "lucide-react";
+import { TextOption } from "@/components/ui/TextOption";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { DNSProvider, DNSZoneCreate, DNSZoneKind } from "@/types";
 import { DialogField, HINT_CLASS, LABEL_CLASS, MONO_INPUT_CLASS } from "./fields";
@@ -123,8 +122,10 @@ function AddZoneForm({ onOpenChange, clusters, busy, error, onSubmit }: Omit<Add
     set({ clusters: selected ? [...f.clusters.filter((c) => c !== name), name] : f.clusters.filter((c) => c !== name) });
 
   return (
-    <Modal isOpen onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)]">
             <ModalHeader>
@@ -180,7 +181,7 @@ function AddZoneForm({ onOpenChange, clusters, busy, error, onSubmit }: Omit<Add
                     <Select.Popover className="rounded border border-border">
                       <ListBox aria-label={intl.formatMessage(M.provider)}>
                         {DNS_PROVIDERS.map((p) => (
-                          <ListBoxItem key={p} id={p}>{intl.formatMessage(PROVIDER_LABEL[p])}</ListBoxItem>
+                          <TextOption key={p} id={p}>{intl.formatMessage(PROVIDER_LABEL[p])}</TextOption>
                         ))}
                       </ListBox>
                     </Select.Popover>
@@ -268,7 +269,6 @@ function AddZoneForm({ onOpenChange, clusters, busy, error, onSubmit }: Omit<Add
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

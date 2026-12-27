@@ -24,6 +24,26 @@ func TestResolve_Defaults(t *testing.T) {
 	}
 }
 
+func TestResolveScopedChecksEveryArgument(t *testing.T) {
+	decl := Param{Name: "seconds", Type: "int", Default: "1"}
+	params := []Param{decl}
+	for _, values := range []map[string]string{nil, {"seconds": ""}, {"seconds": "1"}} {
+		if got, err := ResolveScoped(params, values); err != nil || got["seconds"] != "1" {
+			t.Fatalf("declared parameters: %v, %v", got, err)
+		}
+	}
+	for _, values := range []map[string]string{{"target": "unrelated"}, {"Seconds": "1"}, {"extra": ""}, {"seconds": "bad"}} {
+		if _, err := ResolveScoped(params, values); err == nil {
+			t.Errorf("accepted invalid arguments: %v", values)
+		}
+	}
+	for _, invalid := range [][]Param{{{}}, {decl, decl}} {
+		if _, err := ResolveScoped(invalid, nil); err == nil {
+			t.Errorf("accepted ambiguous declaration: %v", invalid)
+		}
+	}
+}
+
 func TestResolve_RequiredMissing(t *testing.T) {
 	decls := []Param{{Name: "message", Type: "string", Required: true}}
 	if _, err := Resolve(decls, nil); err == nil {

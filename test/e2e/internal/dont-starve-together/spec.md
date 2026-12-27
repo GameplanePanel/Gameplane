@@ -22,7 +22,7 @@ A successful run is the only event that licenses updating `Last Verified` to the
 
 **Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/dont-starve-together`  
-**Dependencies:** stdlib + shared `protocol/a2s` (Go 1.25+); tested against jamesits/dst-server:vanilla (query-port assertion UNMEASURED against a real server — see "Measured connectivity")
+**Dependencies:** stdlib + shared `protocol/a2sproto` and `protocol/joindepth`; tested against jamesits/dst-server:vanilla (query-port assertion UNMEASURED against a real server — see "Measured connectivity")
 
 ## Purpose
 
@@ -30,14 +30,14 @@ End-to-end test harness for Don't Starve Together, proving that a Gameplane-mana
 
 1. Implements a probe application (`app.go`) that runs as a Kubernetes Job inside the test cluster.
 2. Connects to the game server via cluster network (Service DNS) rather than `kubectl port-forward`, exercising the real network path.
-3. Sends an A2S_INFO request to the Steam query port (UDP 27016) via the shared `protocol/a2s` package and requires a well-formed A2S_INFO response.
+3. Sends an A2S_INFO request to the Steam query port (UDP 27016) via the shared `protocol/a2sproto` package and requires a well-formed A2S_INFO response.
 4. On failure, sends one bounded, non-gating raw-byte diagnostic probe at the game port (10999) and logs whatever came back (or explicitly logs silence).
 
 This is part of the game-bot test suite (`test/e2e/dontstarve_bot_e2e_test.go`) and demonstrates that the DST server boots and answers the real Steam query protocol.
 
 ## Responsibilities
 
-1. **A2S_INFO query:** Send a real A2S_INFO request (via the shared `protocol/a2s` package) to the Steam query port (UDP 27016) and parse the response.
+1. **A2S_INFO query:** Send a real A2S_INFO request (via the shared `protocol/a2sproto` package) to the Steam query port (UDP 27016) and parse the response.
 2. **Depth measurement:** Return QUERY if the query port answers A2S_INFO.
 3. **Diagnostic logging:** On failure, send one bounded, non-gating raw-byte probe at the game port and log the response (or explicitly log that nothing came back).
 4. **Retrying:** The probe retries because the server may be bootstrapping — it may start listening after a delay.
@@ -58,7 +58,7 @@ test/e2e/internal/dont-starve-together/
 └── spec.md                     # This file
 ```
 
-No DST-specific protocol subpackage; the probe imports the shared `protocol/a2s` package used by several other games in this bucket.
+No DST-specific protocol subpackage; the probe imports the shared `protocol/a2sproto` package used by several other games in this bucket.
 
 ## External interface / contracts
 
@@ -84,31 +84,21 @@ type Info struct {
 func QueryInfo(ctx context.Context, addr string) (*Info, error)
 ```
 
-### Shared Probe Package
+### Verdict contract
 
-(Defined in `test/e2e/internal/probe/probe.go`; app.go is coded against this contract.)
-
-```go
-type Depth string
-const (Joined Depth = "JOINED"; Partial Depth = "PARTIAL"; Query Depth = "QUERY")
-type Flags struct { Addr string; Deadline time.Duration; Expect Depth }
-func ParseFlags() Flags
-func Retry(ctx context.Context, what string, attempt time.Duration, fn func(context.Context) error) error
-func Main(f Flags, run func(context.Context) (Depth, error))
-```
+The probe does not use `probe.Main` from `test/e2e/internal/probe`. It uses `test/e2e/internal/protocol/joindepth`: it parses `-addr`, `-deadline`, `-expect-depth` and `-expect-fail` itself, prints a `VERDICT` line and exits with `joindepth.ExitCodeFromVerdict`.
 
 ### App (`app.go`)
 
 **`func main()`**
-- Calls `probe.ParseFlags()` to register and parse shared flags (`-addr`, `-deadline`, `-expect-depth`).
-- Calls `probe.Main()` with a closure that runs `probeDontStarveTogether`.
-- Exits 0 only if `probeDontStarveTogether` returns the expected depth.
+- Parses the flags `-addr`, `-deadline`, `-expect-depth` and `-expect-fail`.
+- Calls `probeDontStarveTogether`, prints the `VERDICT` line and exits with the `joindepth` exit code.
 
-**`func probeDontStarveTogether(ctx context.Context, addr string) (probe.Depth, error)`**
+**`func probeDontStarveTogether(ctx, addr, ...) *joindepth.ProbeVerdict`**
 - Derives the Steam query port address (host:27016) from the game Service address.
 - Retries `a2s.QueryInfo` on the query port until it succeeds or the deadline expires.
-- On success, logs the parsed server name/map/player count and returns `probe.Query`.
-- On failure, sends one bounded, non-gating raw-byte diagnostic at the game port (10999, its own short independent timeout) and returns a fatal error.
+- On success, logs the parsed server name/map/player count and returns `QUERY`.
+- On failure, sends one bounded, non-gating raw-byte diagnostic at the game port (10999, its own short independent timeout) and returns a verdict with an error.
 
 **`func logRawDiagnostic(ctx context.Context, addr string)`**
 - Sends a single non-protocol byte and logs the raw response (hex, bounded) or explicitly logs that nothing came back within the diagnostic window.
@@ -124,7 +114,7 @@ func Main(f Flags, run func(context.Context) (Depth, error))
 
 4. **QUERY is the measured depth.** A2S_INFO answering proves the server is alive and speaking a real protocol; it does not prove a player can join, which would require the (still undocumented) ENet join handshake.
 
-5. **The Steam query port (27016) is UNVERIFIED against this specific image.** Unlike the other four games in this bucket, port 27016 is not mentioned in jamesits/dst-server-docker's own documentation (which calls out only 10999/11000). Whether this specific image's entrypoint binds the Steamworks GameServer query port without a Steam cluster token has not been confirmed against a real server — see the CAVEAT in "Measured connectivity" below.
+5. **The Steam query port (27016) is UNVERIFIED against this specific image.** The shipped template declares its `query` port as 27018, not 27016. Unlike the other four games in this bucket, port 27016 is not mentioned in jamesits/dst-server-docker's own documentation (which calls out only 10999/11000). Whether this specific image's entrypoint binds the Steamworks GameServer query port without a Steam cluster token has not been confirmed against a real server — see the CAVEAT in "Measured connectivity" below.
 
 6. **Caves port and other Steam ports are not probed.** Port 11000 is the caves shard; ports 12345/12346/12347 are other Steam integration ports (auth, master-server-shard for secondary shards, etc.). Only the game port (10999, diagnostic-only) and the Steam query port (27016, the actual assertion) are used.
 
@@ -139,7 +129,7 @@ func Main(f Flags, run func(context.Context) (Depth, error))
 
 **CAVEAT — the biggest open risk in this bucket:** unlike Enshrouded, Project Zomboid, V Rising, and 7 Days to Die, port 27016:
 1. Is **not mentioned anywhere** in the jamesits/dst-server-docker image's own README (which tells operators to open only 10999 and 11000).
-2. Was **not previously declared** in this template's `Ports` list — it has been added as part of this fix (see `dontstarve_bot_e2e_test.go`), since the probe dials the game's Kubernetes Service (not the pod IP directly), and only advertised ports get a Service port + NetworkPolicy ingress rule.
+2. Was **not previously declared** in the test template's `Ports` list — it has been added as part of this fix (see `dontstarve_bot_e2e_test.go`), since the probe dials the game's Kubernetes Service (not the pod IP directly), and only advertised ports get a Service port + NetworkPolicy ingress rule.
 3. Depends on the DST server binary initializing its Steamworks GameServer object even when CI runs it offline (no `DST_CLUSTER_TOKEN`). This is standard Steamworks GameServer SDK behavior for A2S availability (query answering does not require successful Steam backend authentication), and node-gamedig's authors presumably verified it works in practice — but this project has not independently confirmed it against this specific image.
 
 **If a real run shows the query port never responds:** do not weaken the assertion back to "any UDP reply." Instead: (a) confirm from the failing Job's pod logs whether A2S_INFO requests reached the server at all (check the game pod's own logs/network counters if available), (b) check whether `jamesits/dst-server` documents a way to force-enable the Steam query port offline, and (c) if it's confirmed the image genuinely never binds this port, downgrade this spec's Depth Expectation to state plainly that DST cannot currently be asserted past raw game-port reachability (which is itself not falsifiable per the analysis above) — do not fabricate a passing signal.
@@ -154,11 +144,11 @@ Built with `GOWORK=off go build -o /tmp/p-dst ./internal/dont-starve-together`:
 ## Dependencies
 
 **Internal to `test/e2e/internal/`:**
-- `probe` — shared harness and Depth type
-- `protocol/a2s` — A2S query protocol family
+- `protocol/joindepth`: depth and verdict types
+- `protocol/a2sproto` — A2S query protocol family
 
 **External:**
-- Stdlib only: `context`, `encoding/hex`, `fmt`, `log`, `net`, `time`.
+- Stdlib only: `context`, `encoding/hex`, `flag`, `fmt`, `log`, `net`, `os`, `time`.
 
 No external modules.
 
@@ -174,7 +164,7 @@ No external modules.
 
 ## Testing & coverage
 
-**No unit tests for the probe itself.** DST probe testing relies entirely on the e2e test (`test/e2e/dontstarve_bot_e2e_test.go`) running against a real cluster and server. The shared `a2s` protocol family has its own unit test coverage in `test/e2e/internal/protocol/a2sproto/a2s_test.go`.
+**No unit tests for the probe itself.** DST probe testing relies entirely on the e2e test (`test/e2e/dontstarve_bot_e2e_test.go`) running against a real cluster and server. The shared `a2sproto` protocol family has its own unit test coverage in `test/e2e/internal/protocol/a2sproto/a2s_test.go`.
 
 **Manual local verification** (not a substitute for CI/real-server coverage): see "Local verification" under "Measured connectivity" above.
 
@@ -199,7 +189,7 @@ No external modules.
 
 ### Readiness Probe
 
-The GameServer template includes a tcpSocket probe on port 10999/TCP (the game port), inherited unchanged from before this fix. **This is itself an unverified assumption** — DST's game port is documented as UDP (ENet-based), and nothing found during this fix's research confirms the server also accepts a bare TCP connection there. This readiness probe has never run against a real server either (heavy set, opt-in only). If a real run shows the pod never reaching Ready because of this probe, that is a separate, pre-existing issue from the query-port assertion fixed here — track it separately rather than conflating the two.
+The e2e test's template includes a tcpSocket probe on port 10999/TCP (the game port), inherited unchanged from before this fix. **This is itself an unverified assumption** — DST's game port is documented as UDP (ENet-based), and nothing found during this fix's research confirms the server also accepts a bare TCP connection there. This readiness probe has never run against a real server either (heavy set, opt-in only). If a real run shows the pod never reaching Ready because of this probe, that is a separate, pre-existing issue from the query-port assertion fixed here — track it separately rather than conflating the two.
 
 - **initialDelaySeconds:** 30 (gives DST time to bind the port and initialize).
 - **periodSeconds:** 10 (check every 10 seconds).

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   AlertDialogBackdrop,
   AlertDialogContainer,
@@ -38,15 +38,15 @@ export function ConfirmDialog({
   busy,
 }: ConfirmDialogProps) {
   const intl = useOptionalIntl();
+  const descriptionId = useId();
+  const phraseId = useId();
   const [typed, setTyped] = useState("");
-  // Clear the typed confirmation whenever the dialog transitions to open.
-  // Adjusted directly during render (not in an effect) — the React-endorsed
-  // pattern for resetting state on a prop change, gated on the previous
-  // `open` value tracked in state.
-  const [prevOpen, setPrevOpen] = useState(open);
-  if (open !== prevOpen) {
-    setPrevOpen(open);
-    if (open) setTyped("");
+  // Never carry consent across a close or a change of target.
+  const phrase = open ? confirmPhrase : undefined;
+  const [previousPhrase, setPreviousPhrase] = useState(phrase);
+  if (phrase !== previousPhrase) {
+    setPreviousPhrase(phrase);
+    setTyped("");
   }
 
   const matches = !confirmPhrase || typed === confirmPhrase;
@@ -57,7 +57,7 @@ export function ConfirmDialog({
       isDismissable={!busy} isKeyboardDismissDisabled={!!busy}
     >
       <AlertDialogContainer>
-        <AlertDialogDialog className="w-[440px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] gap-0 rounded-[12px] p-5">
+        <AlertDialogDialog aria-describedby={descriptionId} className="w-[440px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] gap-0 rounded-[12px] p-5">
           <AlertDialogHeader className="m-0 p-0">
             <div className="flex items-center gap-3">
               <AlertDialogIcon
@@ -72,12 +72,14 @@ export function ConfirmDialog({
 
           <AlertDialogBody className="m-0 p-0 pt-4">
             <div className="space-y-4">
-              <div className="text-sm text-muted">{description}</div>
+              <div id={descriptionId} className="text-sm text-muted">{description}</div>
 
               {confirmPhrase && (
                 <div>
-                  <label className="block pb-2 text-xs text-muted">{intl.formatMessage({ id: "web.components.ui.confirm_dialog.type_phrase_to_confirm", defaultMessage: "Type <b>{phrase}</b> to confirm", description: "Confirm dialog: label above the text input asking the user to type {phrase}, the exact phrase shown in monospace inside <b>, to enable the confirm button" }, { phrase: confirmPhrase, b: (chunks) => <span className="font-mono text-foreground">{chunks}</span> })}</label>
+                  <label htmlFor={phraseId} className="block pb-2 text-xs text-muted">{intl.formatMessage({ id: "web.components.ui.confirm_dialog.type_phrase_to_confirm", defaultMessage: "Type <b>{phrase}</b> to confirm", description: "Confirm dialog: label above the text input asking the user to type {phrase}, the exact phrase shown in monospace inside <b>, to enable the confirm button" }, { phrase: confirmPhrase, b: (chunks) => <span className="font-mono text-foreground">{chunks}</span> })}</label>
                   <Input
+                    id={phraseId}
+                    readOnly={busy}
                     autoFocus
                     value={typed}
                     onChange={(e) => setTyped(e.target.value)}

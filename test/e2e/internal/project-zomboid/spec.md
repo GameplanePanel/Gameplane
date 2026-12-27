@@ -7,6 +7,8 @@
 - **Test**: TestGameServer_ProjectZomboidBot_Joined
 - **Bucket**: bot-fast
 - **Last Verified**: 2026-12-25
+- **Blocker**: —
+- **Blocker Class**: —
 
 ## Join test
 
@@ -24,14 +26,14 @@ The rest of this file describes the older query probe, which stays in `bot-heavy
 The query test, `TestGameServer_ProjectZomboidBot_Query`, is part of the `bot-heavy` bucket and does not run by default in CI. To run it against an operator-provided cluster (not a local machine), use:
 
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=project-zomboid make test-e2e
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=project-zomboid make test-e2e-keep
 ```
 
 A successful run is the only event that licenses updating `Last Verified` to the current date.
 
 **Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/project-zomboid`  
-**Dependencies:** stdlib + shared `protocol/a2s` (Go 1.25+); tested against sknnr/zomboid-dedicated-server:v1.1.1 (UNMEASURED against a real server — see "Measured connectivity")
+**Dependencies:** stdlib + shared `protocol/a2sproto` and `protocol/joindepth`; tested against sknnr/zomboid-dedicated-server:v1.1.1 (UNMEASURED against a real server — see "Measured connectivity")
 
 ## Purpose
 
@@ -39,7 +41,7 @@ End-to-end test harness for Project Zomboid, proving that a Gameplane-managed Pr
 
 1. Implements a probe application (`app.go`) that runs as a Kubernetes Job inside the test cluster.
 2. Connects to the game server via cluster network (Service DNS) rather than `kubectl port-forward`, exercising the real network path a player uses.
-3. Sends an A2S_INFO request to the game port (16261) via the shared `protocol/a2s` package and requires a well-formed A2S_INFO response.
+3. Sends an A2S_INFO request to the game port (16261) via the shared `protocol/a2sproto` package and requires a well-formed A2S_INFO response.
 4. Logs the parsed server info (name/map/players) on success, or a bounded, non-gating raw-byte diagnostic on failure.
 5. Returns QUERY depth when the server answers A2S_INFO.
 
@@ -47,7 +49,7 @@ This is part of the game-bot test suite (`test/e2e/projectzomboid_bot_e2e_test.g
 
 ## Responsibilities
 
-1. **A2S_INFO query:** Send a real A2S_INFO request (via the shared `protocol/a2s` package) to the game port (16261) and parse the response.
+1. **A2S_INFO query:** Send a real A2S_INFO request (via the shared `protocol/a2sproto` package) to the game port (16261) and parse the response.
 2. **Diagnostic logging:** On A2S success, log the parsed server name/map/player count. On failure, send one bounded, non-gating raw-byte diagnostic and log the response (or explicitly log silence).
 3. **Depth measurement:** Return QUERY when the server answers A2S_INFO.
 4. **Retry logic:** The probe retries the query because the server may be bootstrapping.
@@ -69,7 +71,7 @@ test/e2e/internal/project-zomboid/
 └── spec.md                     # This file
 ```
 
-The probe imports the shared `probe` and `protocol/a2s` packages from `test/e2e/internal/`. No project-zomboid-specific protocol subpackage exists or is needed.
+The probe imports the shared `protocol/joindepth` and `protocol/a2sproto` packages from `test/e2e/internal/`. No project-zomboid-specific protocol subpackage exists or is needed.
 
 ## External interface / contracts
 
@@ -95,29 +97,20 @@ type Info struct {
 func QueryInfo(ctx context.Context, addr string) (*Info, error)
 ```
 
-### Shared Probe Package
+### Verdict contract
 
-```go
-var ErrFatal error
-type Depth string
-const (Joined Depth = "JOINED"; Partial Depth = "PARTIAL"; Query Depth = "QUERY")
-type Flags struct { Addr string; Deadline time.Duration; Expect Depth }
-func ParseFlags() Flags
-func Retry(ctx context.Context, what string, attempt time.Duration, fn func(context.Context) error) error
-func Main(f Flags, run func(context.Context) (Depth, error))
-```
+The probe does not use `probe.Main` from `test/e2e/internal/probe`. It uses `test/e2e/internal/protocol/joindepth`: it parses `-addr`, `-deadline`, `-expect-depth` and `-expect-fail` itself, prints a `VERDICT` line and exits with `joindepth.ExitCodeFromVerdict`.
 
 ### App (`app.go`)
 
 **`func main()`**
-- Calls `probe.ParseFlags()` to register and parse shared flags (`-addr`, `-deadline`, `-expect-depth`).
-- Calls `probe.Main()` with a closure that runs `probeProjectZomboid`.
-- Exits 0 only if `probeProjectZomboid` returns the expected depth.
+- Parses the flags `-addr`, `-deadline`, `-expect-depth` and `-expect-fail`.
+- Calls `probeProjectZomboidWithVerdict`, prints the `VERDICT` line and exits with the `joindepth` exit code.
 
-**`func probeProjectZomboid(ctx context.Context, addr string) (probe.Depth, error)`**
-- Retries `a2s.QueryInfo` on the game port (16261, same port as `-addr` — no separate query port) until it succeeds or the deadline expires.
-- On success, logs the parsed server name/map/player count and returns `probe.Query`.
-- On failure, sends one bounded, non-gating raw-byte diagnostic probe (own short timeout, independent of the — by then expired — probe deadline) and returns a fatal error.
+**`func probeProjectZomboidWithVerdict(ctx context.Context, addr string) *joindepth.ProbeVerdict`**
+- Retries `a2s.QueryInfo` on the game port (16261, same port as `-addr` — no separate query port) on transport errors until it succeeds or the deadline expires. A protocol error ends the probe at once.
+- On success, logs the parsed server name/map/player count and returns `QUERY`.
+- At the deadline, sends one bounded, non-gating raw-byte diagnostic probe (own short timeout, independent of the — by then expired — probe deadline) and returns a verdict with an error.
 
 **`func logRawDiagnostic(ctx context.Context, addr string)`**
 - Sends the same 4-byte zero-value packet this probe used to require a reply to, purely for evidence, and logs the raw response (hex, bounded) or explicitly logs that nothing came back.
@@ -139,7 +132,7 @@ Project Zomboid's **join** wire format is a custom, undocumented UDP protocol �
 - A2S_INFO is the actual documented request this port answers, per node-gamedig, so it is used now instead.
 
 **What the probe currently does:**
-- Sends a real A2S_INFO request (0xFFFFFFFF header, type 0x54, "Source Engine Query\0" magic) to UDP 16261, via the shared `protocol/a2s` package.
+- Sends a real A2S_INFO request (0xFFFFFFFF header, type 0x54, "Source Engine Query\0" magic) to UDP 16261, via the shared `protocol/a2sproto` package.
 - On success, logs the parsed server name/map/player count and returns QUERY.
 - On failure, sends one bounded, non-gating diagnostic probe (the old hand-rolled 4-byte packet, kept only as evidence) and fails.
 
@@ -180,11 +173,11 @@ Built with `GOWORK=off go build -o /tmp/p-project-zomboid ./internal/project-zom
 ## Dependencies
 
 **Internal to `test/e2e/internal/`:**
-- `probe` — shared harness and Depth type
-- `protocol/a2s` — A2S query protocol family
+- `protocol/joindepth`: depth and verdict types
+- `protocol/a2sproto` — A2S query protocol family
 
 **External:**
-- Stdlib only: `context`, `encoding/binary`, `encoding/hex`, `fmt`, `log`, `net`, `time`.
+- Stdlib only: `context`, `encoding/binary`, `encoding/hex`, `flag`, `fmt`, `log`, `net`, `os`, `time`.
 
 No external modules.
 
@@ -200,7 +193,7 @@ No external modules.
 
 ## Testing & coverage
 
-**No unit tests for the probe itself.** Project Zomboid probe testing relies entirely on the e2e test (`test/e2e/projectzomboid_bot_e2e_test.go`) running against a real cluster and server. The shared `probe` package has its own unit test coverage in `test/e2e/internal/probe/probe_test.go`, and the shared `a2s` protocol family has its own coverage in `test/e2e/internal/protocol/a2sproto/a2s_test.go`.
+**No unit tests for the probe itself.** Project Zomboid probe testing relies entirely on the e2e test (`test/e2e/projectzomboid_bot_e2e_test.go`) running against a real cluster and server. The shared `a2sproto` protocol family has its own coverage in `test/e2e/internal/protocol/a2sproto/a2s_test.go`.
 
 **Manual local verification** (not a substitute for CI/real-server coverage): see "Local verification" under "Measured connectivity" above.
 
@@ -220,7 +213,7 @@ No external modules.
 - **CPU/memory requests:** 1 CPU, 4Gi memory; limits 4 CPU, 8Gi memory.
 
 **Measurements:**
-- **Boot + probe time:** UNMEASURED (not yet run on a real cluster). The first run in CI or on kubelab will establish a baseline and this field will be updated.
+- **Boot + probe time:** UNMEASURED (not yet run on a real cluster). The first hand run will establish a baseline and this field will be updated.
 
 ### Readiness Probe
 
@@ -273,7 +266,7 @@ This test is named `TestGameServer_ProjectZomboidBot_Query` and expects `ExpectD
 - Evidence for any escalation must come from captured server responses, not speculation.
 
 **Configuration details:**
-- The template's `configSchema` requires `MAX_MEMORY` and `ADMIN_PASSWORD` (no defaults).
+- The template's `configSchema` requires `MAX_MEMORY` (default `4096m`) and `ADMIN_PASSWORD` (no default).
 - The template sets `HOME=/home/steam`, `uid: 10000`, `fsGroup: 10000` — these are REQUIRED and must not be changed.
 - The template sets `GAME_PORT: 16261` and `DIRECT_PORT: 16262` — the probe targets 16261.
 

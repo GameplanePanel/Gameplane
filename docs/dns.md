@@ -428,7 +428,7 @@ _minecraft._tcp.play.example.com. 300 IN SRV 0 0 31234 play.example.com.
 
 The records follow the server's effective template revision. A server pinned to
 an older revision keeps that revision's declaration. The official
-`minecraft-java` (2.14.0) and `minecraft-proxy` (1.1.0) modules declare
+`minecraft-java` (since 2.14.0) and `minecraft-proxy` (since 1.1.0) modules declare
 `_minecraft._tcp` on their `game` port.
 
 An SRV entry is left out, with its reason in `status.dns.reason`, when:
@@ -565,9 +565,9 @@ The dashboard shows these zone states in **Admin Settings → DNS zones**:
 | Zone not found | The provider account has no such zone. |
 | No write permission | The credentials can read the zone but cannot change it. |
 | Pending | Not checked yet, or the check failed for another reason. The message says why. |
+| Paused | An admin paused changes. Gameplane makes none, and its records stay as they are. |
 
 A zone whose check failed, for example with rejected credentials or a zone that is not found, is checked again about every minute. It connects by itself once the cause is fixed.
-| Paused | An admin paused changes. Gameplane makes none, and its records stay as they are. |
 
 Each zone also shows when it last synced and how many records Gameplane owns
 in it.
@@ -601,8 +601,11 @@ with reason `Pending` otherwise.
 | Not published: name is set by an admin record | An admin record of the hosted zone has this name. A server's SRV record is published under it only when the admin record holds the server's address. |
 | Not published: `<host>` points to server `<X>`'s address | The shared hostname resolves to another server's address. |
 | Not published: no address record for `<host>` | The SRV record has no address record to point at. |
+| Not published: a DNS record set with this server's name belongs to something else | A `DNSRecordSet` with the server's name exists and is not this server's, for example one created by hand. Rename or delete it. |
+| Pending: zone content is being published | A hosted zone is being sent to its zone manager. Wait. |
 | Pending: could not read existing records: `<error>` | The provider read failed. Nothing is changed until it succeeds. |
 | Pending: provider not accepting changes since `<time>` | The provider rejects changes or rate limits. The change stays queued and is retried after 5 seconds, then with a doubling wait of up to 5 minutes. A provider that refuses one record holds back only that record. |
+| Pending: zone manager not accepting content since `<time>` | The zone manager of a hosted zone did not take the new content. Check its pod and logs. The content is sent again. |
 | Pending: zone is paused | The zone is paused. Resume it. |
 
 ## Disconnect a zone

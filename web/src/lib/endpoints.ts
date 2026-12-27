@@ -1,4 +1,4 @@
-import { APIError, api, csrfHeaders, withClusterParam, createRequestClient, Captures, Shares, type ResourceScope } from "@/lib/api";
+import { APIError, api, csrfHeaders, settingsRevisionHeaders, withClusterParam, createRequestClient, Captures, Shares, type ResourceScope } from "@/lib/api";
 import { sessionFetch, sessionBody } from "@/lib/browserSession";
 import type { KeyedRegistryProvider } from "@/lib/config";
 import type { paths } from "@/api/types";
@@ -841,11 +841,16 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     // (scope.DefaultNamespace) exactly as before (F-263); pass ns to target
     // one of the namespaces from Namespaces.list() explicitly.
     list: (ns?: string, cluster?: string, signal?: AbortSignal) => api<List<GameServer>>(withNS("/servers", ns), { cluster, signal }),
-    get: (name: string, ns?: string, cluster?: string, signal?: AbortSignal) => api<GameServer>(withNS(`/servers/${name}`, ns), { cluster, signal }),
+    get: (name: string, ns?: string, cluster?: string, signal?: AbortSignal) => api<GameServer>(withNS(`/servers/${name}`, ns), { cluster, signal, captureSettingsRevision: true }),
     create: (body: ServerCreate, cluster?: string) =>
       api<GameServer | undefined>("/servers", { method: "POST", body: gameServerEnvelope(body), cluster }),
-    update: (name: string, body: GameServer, ns?: string, destinationUid?: string) =>
-      api<GameServer>(withNS(`/servers/${name}`, ns), { method: "PUT", body, headers: recoveryHeaders(serverUID(name), undefined, destinationUid) }),
+    update: (name: string, { settingsRevision, ...body }: GameServer, ns?: string, destinationUid?: string) =>
+      api<GameServer>(withNS(`/servers/${name}`, ns), {
+        method: "PUT",
+        body,
+        captureSettingsRevision: true,
+        headers: { ...recoveryHeaders(serverUID(name), undefined, destinationUid), ...settingsRevisionHeaders(settingsRevision) },
+      }),
     remove: (name: string, ns?: string) =>
       api<void>(withNS(`/servers/${name}`, ns), { method: "DELETE" }),
     lifecycle: (name: string, verb: LifecycleVerb, ns?: string, cluster?: string) =>

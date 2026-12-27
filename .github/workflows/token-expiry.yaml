@@ -4,7 +4,8 @@ name: token expiry
 # and closes it once the token is renewed (hack/check_token_expiry.py).
 #
 # To cover another GitHub token, add its secret name to CHECK_TOKENS and pass
-# the secret in `env` in both jobs. Dependabot secrets cannot be read here: a
+# the secret in `env` in both jobs. OVH API credentials are listed by secret
+# name prefix in CHECK_OVH_CREDENTIALS, and skipped while they are not set. Dependabot secrets cannot be read here: a
 # run only gets them when Dependabot itself starts it.
 #
 # On a pull request that changes the check, the script's unit tests run, and
@@ -49,6 +50,11 @@ jobs:
         env:
           CHECK_TOKENS: SCREENSHOT_BOT_PAT
           SCREENSHOT_BOT_PAT: ${{ secrets.SCREENSHOT_BOT_PAT }}
+          CHECK_OVH_CREDENTIALS: DNS_E2E_OVH
+          DNS_E2E_OVH_ENDPOINT: ${{ secrets.DNS_E2E_OVH_ENDPOINT }}
+          DNS_E2E_OVH_APPLICATION_KEY: ${{ secrets.DNS_E2E_OVH_APPLICATION_KEY }}
+          DNS_E2E_OVH_APPLICATION_SECRET: ${{ secrets.DNS_E2E_OVH_APPLICATION_SECRET }}
+          DNS_E2E_OVH_CONSUMER_KEY: ${{ secrets.DNS_E2E_OVH_CONSUMER_KEY }}
         run: python3 hack/check_token_expiry.py --dry-run
 
   check:
@@ -76,4 +82,9 @@ jobs:
           ISSUE_ASSIGNEE: ValgulNecron
           CHECK_TOKENS: SCREENSHOT_BOT_PAT
           SCREENSHOT_BOT_PAT: ${{ secrets.SCREENSHOT_BOT_PAT }}
+          CHECK_OVH_CREDENTIALS: DNS_E2E_OVH
+          DNS_E2E_OVH_ENDPOINT: ${{ secrets.DNS_E2E_OVH_ENDPOINT }}
+          DNS_E2E_OVH_APPLICATION_KEY: ${{ secrets.DNS_E2E_OVH_APPLICATION_KEY }}
+          DNS_E2E_OVH_APPLICATION_SECRET: ${{ secrets.DNS_E2E_OVH_APPLICATION_SECRET }}
+          DNS_E2E_OVH_CONSUMER_KEY: ${{ secrets.DNS_E2E_OVH_CONSUMER_KEY }}
         run: python3 hack/check_token_expiry.py

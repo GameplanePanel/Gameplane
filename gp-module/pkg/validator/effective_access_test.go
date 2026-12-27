@@ -15,6 +15,40 @@ func (d *unrelatedSchemaDefault) MarshalYAML() (any, error) {
 	return nil, errors.New("unexpected YAML encoding of unrelated schema default")
 }
 
+func TestEffectiveTemplateAccessRequiresInstalledSource(t *testing.T) {
+	spec := map[string]any{"game": "cs2", "rcon": map[string]any{"protocol": "source"},
+		"capabilities": map[string]any{"actions": []any{
+			map[string]any{"id": "pause-match", "command": "mp_pause_match"},
+			map[string]any{"id": "resume-match", "command": "mp_unpause_match"},
+		}}}
+	candidate := func(installed bool, wantCount int, valid bool) sa.Candidate {
+		t.Helper()
+		c, ok := EffectiveTemplateAccess("installation:local/t", spec, "image", "/data", installed)
+		if ok != valid || len(c.QuickActions) != wantCount {
+			t.Fatalf("installed=%v: reviewable=%v candidate=%+v", installed, ok, c)
+		}
+		return c
+	}
+	candidate(false, 0, true)
+	candidate(true, 2, true)
+	permission := map[string]any{"id": "pause", "action": "actions.run", "selector": map[string]any{"actionId": "pause-match"}}
+	spec["serverAccess"] = map[string]any{"permissions": []any{permission}}
+	declared := candidate(true, 1, true)
+	if len(declared.Permissions) != 1 || declared.Permissions[0].ID != "pause" || declared.QuickActions[0].ID != "quick:resume-match" {
+		t.Fatalf("declared action offered twice: %+v", declared)
+	}
+	if len(candidate(false, 0, true).Permissions) != 1 {
+		t.Fatal("manual template lost its own declarations")
+	}
+	permission["id"] = "quick:pause-match"
+	candidate(true, 0, false)
+	spec["serverAccess"] = map[string]any{"quickActions": []any{permission}}
+	candidate(true, 0, false)
+	if c, err := sa.TemplateCandidate("installation:local/t", spec, "image", "/data"); err != nil || len(c.QuickActions) > 0 {
+		t.Fatalf("untrusted template supplied its own panel choices: %+v (%v)", c, err)
+	}
+}
+
 func TestEffectiveAccessSkipsEncodingWithoutDeclarations(t *testing.T) {
 	for _, identity := range []string{"verified", ""} {
 		value := &unrelatedSchemaDefault{}

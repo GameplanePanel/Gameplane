@@ -71,7 +71,7 @@ JSON tags are the camelCase names in the contract (`installId`, `wakeOnConnect`,
 | `NodeBands` | `1` `2-3` `4-10` `11-50` `51+` |
 | `ClusterBands` | `1` `2-3` `4-10` `11+` |
 
-`SanitizeEnum(set, v)` returns `v` when it is in `set` and `other` otherwise. `K8sMinorRE` is `^1\.[0-9]{1,3}$`; any other `env.k8s` value becomes `other`. `VersionRE` is `^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`.
+`SanitizeEnum(set, v)` returns `v` when it is in `set` and `other` otherwise. `K8sMinorRE` is `^1\.[0-9]{1,3}$`; any other `env.k8s` value becomes `other`. `VersionRE` is `^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`. The receiver applies it to `version`; `Decode` does not.
 
 `Deployments` is `cluster`, `standalone` (FR-045).
 

@@ -61,6 +61,11 @@ const descriptors = defineMessages({
     defaultMessage: "GameTemplate permissions",
     description: "Reviewed template permissions selectable in a reusable server role",
   },
+  quickPermissions: {
+    id: "web.access.quick_permissions",
+    defaultMessage: "Quick actions",
+    description: "Individually selectable game commands grouped by their reviewed installation",
+  },
   permissionWithdrawn: {
     id: "web.access.permission_withdrawn",
     defaultMessage: "This definition is no longer published.",
@@ -78,7 +83,7 @@ const descriptors = defineMessages({
   },
   rawConsoleEffect: {
     id: "web.access.raw_console_effect",
-    defaultMessage: "Raw console commands can change game settings and moderate players when the game accepts those commands.",
+    defaultMessage: "Raw console commands can change game settings and moderate players when the game accepts those commands. Full console access also includes installed quick actions and live replies that can contain player identifiers.",
     description: "Access review notice when a role grants raw console input",
   },
   rawFileEffect: {

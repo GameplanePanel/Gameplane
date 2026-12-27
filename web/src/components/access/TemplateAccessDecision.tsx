@@ -37,6 +37,7 @@ interface BaseContribution {
 export interface Candidate {
   identity: string;
   permissions: Definition[];
+  quickActions?: Definition[];
   roles: DeclaredRole[];
   baseRoleAdditions: BaseContribution[];
   baseRoleRecommendations: BaseContribution[];
@@ -77,6 +78,11 @@ const messages = defineMessages({
   builtIn: {id:"web.access.template_dashboard.builtin",defaultMessage:"{key, select, viewer {Viewer} operator {Operator} power_user {Power User} administrator {Administrator} other {{role}}}",description:"Built-in server role affected by this template"},
   otherPermissions: {id:"web.access.template_dashboard.other_permissions",defaultMessage:"Individual permissions",description:"Requested template permissions outside of roles and built-in changes"},
   otherHelp: {id:"web.access.template_dashboard.other_permissions_help",defaultMessage:"Once published, these permissions can be assigned individually on matching servers.",description:"Effect of approving standalone template permission definitions"},
+  quickActions: {id:"web.access.template_dashboard.quick_actions",defaultMessage:"Optional quick actions",description:"Installed game commands offered for individual approval outside the template declarations"},
+  quickHelp: {id:"web.access.template_dashboard.quick_help",defaultMessage:"Review each action separately. Approving the template leaves these choices unchanged. After publication, you can assign an action on a matching server.",description:"An optional game command requires its own publication and assignment"},
+  quickCount: {id:"web.access.template_dashboard.quick_count",defaultMessage:"{approved} of {count, plural, one {# quick action} other {# quick actions}} approved",description:"Current approvals among the optional quick actions available on this revision"},
+  quickRemoved: {id:"web.access.template_dashboard.quick_removed",defaultMessage:"This version no longer offers this quick action. Earlier approvals apply only on servers with the matching definition.",description:"A previously approved optional command is absent in the selected revision"},
+  destructive: {id:"web.access.template_dashboard.destructive",defaultMessage:"Destructive action",description:"An individual optional game command marked as destructive"},
   chooseServer: {id:"web.access.template_dashboard.choose_server",defaultMessage:"Choose a server",description:"Expand to find a server using this installed game and open its Access tab"},
   noServer: {id:"web.access.template_dashboard.no_server",defaultMessage:"No visible servers use this game in the selected scope.",description:"No matching servers found when selecting a server to assign an approved role"},
   serverError: {id:"web.access.template_dashboard.server_error",defaultMessage:"The server list is unavailable.",description:"The request for servers using this game failed"},
@@ -91,6 +97,7 @@ const messages = defineMessages({
   revision: {id:"web.access.approval_revision",defaultMessage:"{permission} (approval {revision})",description:"Show the approval generation for a published permission, including when it is reapproved"},
 });
 const labels: Record<keyof typeof messages, MessageDescriptor> = messages;
+export const quickActionsLabel = labels.quickActions;
 
 function sameIDs(a?: string[], b?: string[]) {
   return !!a && !!b && a.length === b.length && a.every(id => b.includes(id));
@@ -99,7 +106,8 @@ function sameIDs(a?: string[], b?: string[]) {
 export function templateGrantLabel(intl: IntlShape, grant: Grant) {
   return grantLabel(intl, {
     action: grant.action,
-    selectors: grant.selectors?.map(({actionId, field, path, mode}) => ({actionId, field, path, mode})),
+    selectors: grant.selectors?.map(({actionId, field, path, mode}) =>
+      grant.action === "actions.run" ? {actionId} : {actionId, field, path, mode}),
   });
 }
 
@@ -138,6 +146,43 @@ function reviewDefinition(d: Definition): Definition {
   }};
 }
 
+export function isQuickPermission(id: string) {
+  return id.startsWith("quick:");
+}
+
+export function quickApprovalMatches(identity: string, choice: Definition, stored?: Policy["permissions"][string]) {
+  const selectors = stored?.grant?.selectors;
+  const selector = selectors?.[0];
+  return stored?.definition === choice.definition && stored.grant?.action === "actions.run" &&
+    selectors?.length === 1 && !!selector && Object.keys(selector).length === 3 &&
+    selector.actionId === choice.selector?.actionId && selector.template === identity && selector.definition === choice.definition;
+}
+
+// Only the protected review response can offer a quick action. A command
+// already mapped by the author keeps its declared permission and role rules.
+export function reviewCandidate(candidate: Candidate): Candidate {
+  const permissions = (candidate.permissions ?? []).map(reviewDefinition);
+  const mapped = new Set(permissions.filter(d => d.action === "actions.run").map(d => d.selector?.actionId));
+  const quickActions = candidate.quickActions?.filter(d => {
+    const id = d.selector?.actionId;
+    return d.action === "actions.run" && typeof id === "string" && !!id && d.id === "quick:" + id && !mapped.has(id) &&
+      !!d.definition && d.meaning?.classified === true;
+  }).map(reviewDefinition);
+  return {identity:candidate.identity, permissions, quickActions, roles:candidate.roles,
+    baseRoleAdditions:candidate.baseRoleAdditions, baseRoleRecommendations:candidate.baseRoleRecommendations};
+}
+
+// Apply the same command redaction to prior approvals and impact comparisons.
+export function reviewPolicy(policy: Policy): Policy {
+  const permissions = Object.fromEntries(Object.entries(policy.permissions ?? {}).map(([id, stored]) => {
+    const {definition,epoch,grant} = stored;
+    if (grant.action !== "actions.run") return [id, stored];
+    const selectors = grant.selectors?.map(({actionId,template,definition}) => ({actionId,template,definition}));
+    return [id, {definition,epoch,grant:{action:grant.action,selectors}}];
+  }));
+  return {...policy,permissions};
+}
+
 function commandNote(intl: IntlShape, d?: Definition) {
   if (d?.action !== "actions.run") return null;
   const {classified,transport} = d.meaning;
@@ -147,6 +192,20 @@ function commandNote(intl: IntlShape, d?: Definition) {
   return <span className="block text-xs text-muted">{intl.formatMessage(labels.commandTransport, {
     transport:classified === true && typeof transport === "string" ? transport : "unknown",
   })}</span>;
+}
+
+export function PermissionDetails({definition:d}: {definition: Definition}) {
+  const intl = useOptionalIntl();
+  const requires = d.meaning?.requires;
+  return <>
+    {isQuickPermission(d.id) && d.meaning?.danger === true && <p className="flex items-center gap-2 text-sm font-medium">
+      <TriangleAlert size={16} aria-hidden className="text-warning" />{intl.formatMessage(labels.destructive)}
+    </p>}
+    {commandNote(intl,d)}
+    {Array.isArray(requires) && requires.length > 0 &&
+      <p className="text-xs text-muted">{intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),
+        detail:intl.formatList(requires.filter((value): value is string => typeof value === "string").map(value => actionLabel(intl, value)))})}</p>}
+  </>;
 }
 
 function Actions({ids, resolve}: {ids: string[]; resolve: (id: string) => ReactNode}) {
@@ -196,17 +255,26 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
 }) {
   const intl = useOptionalIntl();
   const [advanced, setAdvanced] = useState(false);
-  const definitions = new Map((candidate.permissions ?? []).map(p => [p.id, reviewDefinition(p)]));
+  const reviewed = reviewCandidate(candidate);
+  const definitions = new Map(reviewed.permissions.map(p => [p.id, p]));
+  const quickActions = new Map((reviewed.quickActions ?? []).map(p => [p.id, p]));
   const requestedRoles = new Map((candidate.roles ?? []).map(r => [r.id, r]));
   const publishedRoles = new Map(Object.entries(policy.roles ?? {}).map(([key, role]) => [role.id ?? key, role]));
   const roleName = distinctNames([...requestedRoles, ...publishedRoles].map(([id,role]) => ({id,name:role.displayName})));
-  const published = new Map(Object.entries(policy.permissions ?? {}));
+  const published = new Map(Object.entries(reviewPolicy(policy).permissions));
+  const approvedQuick = new Set([...quickActions.keys()].filter(id =>
+    quickApprovalMatches(candidate.identity, quickActions.get(id)!, policy.permissions?.[id])));
+  const publishedQuick = [...published.keys()].filter(isQuickPermission);
+  const quickIDs = new Set([...quickActions.keys(), ...publishedQuick]);
   const declared = policy.declared ?? {};
   const recommendations = policy.activatedRecommendations ?? {};
   const additions = new Map((candidate.baseRoleAdditions ?? []).map(b => [b.baseRole, b.permissions]));
   const suggested = new Map((candidate.baseRoleRecommendations ?? []).map(b => [b.baseRole, b.permissions]));
-  const hasPublished = published.size + publishedRoles.size + Object.keys(declared).length + Object.keys(recommendations).length > 0;
+  const publishedDeclarations = [...published.keys()].filter(id => !isQuickPermission(id));
+  const hasPublishedDeclarations = publishedDeclarations.length + publishedRoles.size + Object.keys(declared).length + Object.keys(recommendations).length > 0;
+  const hasPublished = hasPublishedDeclarations || published.size > 0;
   const hasRequest = definitions.size + requestedRoles.size + additions.size + suggested.size > 0;
+  const reviewDeclarations = hasRequest || hasPublishedDeclarations;
   const isCurrent = (id: string) => published.has(id) && definitions.has(id) && published.get(id)?.definition === definitions.get(id)?.definition;
   const permissionsReady = (ids: string[]) => ids.length > 0 && ids.every(isCurrent);
   const publishedRoleMatches = (r: DeclaredRole) => {
@@ -219,14 +287,14 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
   let state = "empty";
   if (policy.lastDecision === "reject") state = "rejected";
   else if (policy.lastDecision === "withdraw") state = "withdrawn";
-  else if (!hasRequest && hasPublished) state = "old";
-  else if (hasRequest) state = !hasPublished ? "pending" : approved ? "approved" : "changed";
+  else if (!hasRequest && hasPublishedDeclarations) state = "old";
+  else if (hasRequest) state = !hasPublishedDeclarations ? "pending" : approved ? "approved" : "changed";
   const resolvePublished = (id: string) => {
     const stored = published.get(id);
     return stored ? templateGrantLabel(intl, stored.grant) : id;
   };
   const resolveRequested = (id: string) => {
-    const definition = definitions.get(id);
+    const definition = definitions.get(id) ?? quickActions.get(id);
     return definition ? grantLabel(intl, {action: definition.action, selectors: definition.selector ? [definition.selector] : []}) : resolvePublished(id);
   };
   const requestedRow = (id: string) => <>{resolveRequested(id)}{commandNote(intl,definitions.get(id))}</>;
@@ -278,16 +346,43 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
       </div>
     </section>;
   };
+  const permissionRow = (id: string) => {
+    const optional = isQuickPermission(id);
+    const d = optional ? quickActions.get(id) : definitions.get(id), stored = published.get(id);
+    const current = optional ? approvedQuick.has(id) : isCurrent(id);
+    const status = !d ? "removed" : !stored ? (optional ? "optional" : "requested") : current ? "published" : "changed";
+    const name = d ? resolveRequested(id) : resolvePublished(id);
+    return <div key={id} role="group" aria-label={name} className="min-w-0 space-y-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong className="wrap-anywhere text-sm">{name}</strong>
+        <StateBadge state={status} />
+      </div>
+      <p className="wrap-anywhere font-mono text-xs text-muted">{stored ? intl.formatMessage(labels.revision, {permission:id,revision:stored.epoch}) : id}</p>
+      {!d && <p className="text-sm text-muted">{intl.formatMessage(optional ? labels.quickRemoved : labels.removedPermission)}</p>}
+      {d && stored && !current && <p className="text-sm text-muted">
+        {intl.formatMessage(m.labelDetail,{label:intl.formatMessage(labels.current),detail:resolvePublished(id)})}
+      </p>}
+      {d && <PermissionDetails definition={d}/>}
+      {/* A rollback can match the old definition while individual servers remain suspended. */}
+      {d && <Button size="sm" variant="outline" onPress={() => onPreview({operation:stored ? "reapprove" : "publish-permission",id})}>
+        {intl.formatMessage(stored ? labels.reapprove : labels.publish)}
+      </Button>}
+      <details className="text-xs text-muted"><summary className="cursor-pointer">{intl.formatMessage(labels.technical)}</summary>
+        {stored && <div className="mt-2"><strong>{intl.formatMessage(labels.current)}</strong><pre className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere">{JSON.stringify(stored,null,2)}</pre></div>}
+        {d && <div className="mt-2"><strong>{intl.formatMessage(labels.requested)}</strong><pre className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere">{JSON.stringify(d,null,2)}</pre></div>}
+      </details>
+    </div>;
+  };
   const StatusIcon = state === "approved" ? CircleCheck : Clock3;
   return <div className="min-w-0 space-y-5">
-    <section className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-surface-secondary/40 p-4">
+    {(reviewDeclarations || !quickIDs.size) && <section className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-surface-secondary/40 p-4">
       <div className="min-w-0 flex-1 basis-64">
         <h4 className="flex items-center gap-2 text-base font-semibold"><StatusIcon size={17} aria-hidden />{intl.formatMessage(labels.status, {state})}</h4>
         <p className="mt-1 text-sm text-muted">{intl.formatMessage(labels.summary, {state})}</p>
       </div>
-      {state !== "approved" && (hasRequest || hasPublished) && <Button size="sm" onPress={() => onPreview({operation:"approve"})}>{intl.formatMessage(labels.approve)}</Button>}
+      {state !== "approved" && reviewDeclarations && <Button size="sm" onPress={() => onPreview({operation:"approve"})}>{intl.formatMessage(labels.approve)}</Button>}
       {state === "approved" && installation && <ChooseServer installation={installation} />}
-    </section>
+    </section>}
     {!!dangerous.length && <section className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3">
       <h4 className="flex items-center gap-2 text-sm font-semibold"><TriangleAlert size={16} aria-hidden className="text-warning" />{intl.formatMessage(labels.danger)}</h4>
       <Actions ids={dangerous.map(d => d.id)} resolve={resolveRequested} />
@@ -322,6 +417,17 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
       <p className="text-sm text-muted">{intl.formatMessage(labels.otherHelp)}</p>
       <Actions ids={standalone} resolve={requestedRow} />
     </section>}
+    {quickIDs.size > 0 && <section aria-label={intl.formatMessage(labels.quickActions)} className="min-w-0 space-y-3 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-semibold">{intl.formatMessage(labels.quickActions)}</h4>
+        {approvedQuick.size > 0 && state !== "approved" && installation && <ChooseServer installation={installation}/>}
+      </div>
+      {quickActions.size > 0 && <>
+        <p className="text-sm text-muted">{intl.formatMessage(labels.quickHelp)}</p>
+        <p className="text-sm font-medium">{intl.formatMessage(labels.quickCount,{approved:approvedQuick.size,count:quickActions.size})}</p>
+      </>}
+      {[...quickIDs].map(permissionRow)}
+    </section>}
     <details className="rounded-lg border border-border px-3 py-2" onToggle={event => setAdvanced(event.currentTarget.open)}>
       <summary className="cursor-pointer text-sm font-semibold">{intl.formatMessage(labels.advanced)}</summary>
       {advanced && <div className="mt-3 space-y-3">
@@ -334,35 +440,11 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
           <strong className="text-sm">{templateBaseRoleLabel(intl,base)}</strong>
           <Button size="sm" variant="outline" onPress={() => onPreview({operation:"withdraw-declared",base})}>{intl.formatMessage(labels.withdrawAddition)}</Button>
         </div>)}
-        {[...new Set([...definitions.keys(), ...published.keys()])].map(id => {
-          const d = definitions.get(id), stored = published.get(id);
-          return <div key={id} className="min-w-0 space-y-2 border-t border-border pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <strong className="wrap-anywhere text-sm">{d ? resolveRequested(id) : resolvePublished(id)}</strong>
-              <StateBadge state={!d ? "removed" : !stored ? "requested" : isCurrent(id) ? "published" : "changed"} />
-            </div>
-            <p className="wrap-anywhere font-mono text-xs text-muted">{stored ? intl.formatMessage(labels.revision, {permission:id,revision:stored.epoch}) : id}</p>
-            {!d && <p className="text-sm text-muted">{intl.formatMessage(labels.removedPermission)}</p>}
-            {d && stored && !isCurrent(id) && <p className="text-sm text-muted">
-              {intl.formatMessage(m.labelDetail,{label:intl.formatMessage(labels.current),detail:resolvePublished(id)})}
-            </p>}
-            {commandNote(intl,d)}
-            {!!d?.meaning?.requires && Array.isArray(d.meaning.requires) && d.meaning.requires.length > 0 &&
-              <p className="text-xs text-muted">{intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),
-                detail:intl.formatList(d.meaning.requires.filter((value): value is string => typeof value === "string").map(value => actionLabel(intl, value)))})}</p>}
-            {d && <Button size="sm" variant="outline" onPress={() => onPreview({operation:stored ? "reapprove" : "publish-permission",id})}>
-              {intl.formatMessage(stored ? labels.reapprove : labels.publish)}
-            </Button>}
-            <details className="text-xs text-muted"><summary className="cursor-pointer">{intl.formatMessage(labels.technical)}</summary>
-              {stored && <div className="mt-2"><strong>{intl.formatMessage(labels.current)}</strong><pre className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere">{JSON.stringify(stored,null,2)}</pre></div>}
-              {d && <div className="mt-2"><strong>{intl.formatMessage(labels.requested)}</strong><pre className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere">{JSON.stringify(d,null,2)}</pre></div>}
-            </details>
-          </div>;
-        })}
+        {[...new Set([...definitions.keys(), ...publishedDeclarations])].map(permissionRow)}
         <div className="border-t border-border pt-2 text-xs text-muted">{intl.formatMessage(m.template)}<code className="mt-1 block wrap-anywhere">{candidate.identity}</code></div>
         <div className="flex flex-wrap gap-2">
           {state === "approved" && <Button size="sm" variant="outline" onPress={() => onPreview({operation:"approve"})}>{intl.formatMessage(labels.approve)}</Button>}
-          {(hasRequest || hasPublished) && <Button size="sm" variant="outline" onPress={() => onPreview({operation:"reject"})}>{intl.formatMessage(labels.reject)}</Button>}
+          {reviewDeclarations && <Button size="sm" variant="outline" onPress={() => onPreview({operation:"reject"})}>{intl.formatMessage(labels.reject)}</Button>}
           {hasPublished && <Button size="sm" variant="danger-soft" onPress={() => onPreview({operation:"withdraw"})}>{intl.formatMessage(labels.withdraw)}</Button>}
         </div>
       </div>}

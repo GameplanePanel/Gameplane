@@ -127,7 +127,7 @@ the replacement boot. All other targets retain the single-Pod, zero-restart chec
    the accompanying evidence.
 
 Run separate direct and relay trials with identical clients and worlds. Use
-the relay packet-load baseline from #879 when available. Keep explicit
+the [relay packet-load baseline](relay-health.md#comparing-direct-and-relayed-udp). Keep explicit
 `spec.suspend` and lifecycle-owned backup/restore servers outside the burst.
 For a tier whose first connection cannot tolerate the observed cold join,
 configure the existing `spec.idle.wakeWindows` ahead of its playing hours
