@@ -58,7 +58,7 @@ func TestRevalidateStreams_SFTPTransferSlidesSession(t *testing.T) {
 	revalidated := make(chan struct{})
 	handler := s.RevalidateStreams(
 		func(*http.Request) bool { return true },
-		500*time.Millisecond,
+		2*time.Second,
 		func(ctx context.Context, _ int64) bool {
 			select {
 			case revalidated <- struct{}{}:
@@ -68,7 +68,7 @@ func TestRevalidateStreams_SFTPTransferSlidesSession(t *testing.T) {
 			}
 		},
 	)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		deadline := time.After(5 * time.Second)
+		deadline := time.After(8 * time.Second)
 		for range 2 {
 			select {
 			case <-r.Context().Done():

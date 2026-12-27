@@ -141,9 +141,9 @@ different Gameplane installs are tellable apart.
 ## Language
 
 Each destination can have its own language. Set `"language": "<tag>"` on the
-sink in `PUT /admin/config/notifications`, or pick it in the destination form
-when that is available. Leave it out to use the instance default language
-(**Admin Settings → Language**, the `i18n` config section), which falls back to
+sink in `PUT /admin/config/notifications`, or pick it in the destination form.
+Leave it out to use the instance default language
+(**Admin Settings → General → Language**, the `i18n` config section), which falls back to
 English. A tag that this release does not offer is rejected with `400` and the
 message id `server.i18n.unknown_language`. The headline (`title`) and the fixed
 sentences (for example the test-send body) are translated; the Kubernetes

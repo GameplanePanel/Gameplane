@@ -201,12 +201,12 @@ Cilium's LB IPAM manager also organizes addresses into pools. When you set a poo
 Example `CiliumLoadBalancerIPPool` with a Gameplane pool selector:
 
 ```yaml
-apiVersion: cilium.io/v2alpha1
+apiVersion: cilium.io/v2
 kind: CiliumLoadBalancerIPPool
 metadata:
   name: gameservers
 spec:
-  cidrs:
+  blocks:
   - cidr: 203.0.113.0/24
   serviceSelector:
     matchLabels:

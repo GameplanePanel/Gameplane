@@ -117,6 +117,17 @@ describe("AddZoneDialog", () => {
     });
   });
 
+  it("selects a provider by typing its displayed label without submitting", async () => {
+    const user = userEvent.setup();
+    const { dialog, onSubmit, onOpenChange } = open();
+    await user.click(within(dialog).getByRole("button", { name: /Cloudflare/ }));
+    await screen.findByRole("option", { name: "RFC 2136" });
+    await user.keyboard("rfc{Enter}");
+    expect(await within(dialog).findByLabelText("TSIG algorithm")).toHaveValue("hmac-sha256");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
   it("masks secrets and never masks the plain fields", async () => {
     const { dialog } = open();
     expect(within(dialog).getByLabelText("API token")).toHaveAttribute("type", "password");

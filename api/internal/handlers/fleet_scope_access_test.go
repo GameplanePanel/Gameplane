@@ -16,6 +16,53 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 )
 
+func TestDiscoveryRechecksAllScopesAfterFinalLookup(t *testing.T) {
+	for _, tc := range []struct{ path, permission string }{
+		{"/namespaces", "servers:read"},
+		{"/fleet/placements?cluster=local", "servers:create"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			withAllowedNamespaces(t, []string{scope.DefaultNamespace, "other"})
+			rt, u, k, _ := inlineTestPlacement(t, "servers:read", "servers:create", "templates:read")
+			r := mountedFleet(rt)
+			MountNamespaces(r, rt.Registry)
+
+			// Measure the last lookup on a successful request so the test does
+			// not depend on how many discovery reads each route performs.
+			lookups, revokeAt := 0, 0
+			changed := false
+			k.Typed.(*kubefake.Clientset).PrependReactor("get", "namespaces", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				if a.(clienttesting.GetAction).GetName() == "other" {
+					lookups++
+					if lookups == revokeAt {
+						_, err := rt.Store.DB.ExecContext(t.Context(), "DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission=?", tc.permission)
+						if err != nil {
+							t.Error(err)
+						}
+						changed = true
+					}
+				}
+				return false, nil, nil
+			})
+
+			rr := doWithUser(t, r, http.MethodGet, tc.path, nil, u)
+			body := rr.Body.String()
+			if rr.Code != http.StatusOK || lookups == 0 || !strings.Contains(body, scope.DefaultNamespace) ||
+				!strings.Contains(body, "other") || tc.permission == "servers:create" && !strings.Contains(body, `"game"`) {
+				t.Fatalf("before revocation: lookups=%d status=%d body=%s", lookups, rr.Code, body)
+			}
+
+			revokeAt, lookups = lookups, 0
+			rr = doWithUser(t, r, http.MethodGet, tc.path, nil, u)
+			body = rr.Body.String()
+			if !changed || rr.Code != http.StatusOK || strings.Contains(body, scope.DefaultNamespace) ||
+				strings.Contains(body, "other") || strings.Contains(body, "template-uid") || strings.Contains(body, `"game"`) {
+				t.Fatalf("after revocation at lookup %d: changed=%t lookups=%d status=%d body=%s", revokeAt, changed, lookups, rr.Code, body)
+			}
+		})
+	}
+}
+
 func TestFleetScopesRequireReadableCollectionOrLiveTarget(t *testing.T) {
 	for _, tc := range []struct {
 		kind         string

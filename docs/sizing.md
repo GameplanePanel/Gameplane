@@ -30,27 +30,22 @@ database copy used about 70 MiB of memory, CloudNativePG 27 MiB, and the other
 four parts together about 60 to 130 MiB. The database took 82 MB of its volume
 and a backup less than 0.1 MB. A panel in use needs more.
 
-These requests were chosen as safe floors. In a benchmark with simulated game
-pods the defaults kept up with 500 running servers. At 1000 the API exceeded
-its memory limit, and limits of 2 CPU and 1Gi for the operator and the API
-kept up. See [Scalability](scalability.md) for the
-figures. Watch the operator and API with `kubectl top` as your server count
-grows and raise `operator.resources` and `api.resources` when they come close
-to their limits.
+The 500 and 1000 server tests predate per-server access. The chart
+defaults kept up with 500 simulated servers. At 1000 the API exceeded its
+memory limit. The panel kept up when both the operator and the API had
+limits of 2 CPU and 1Gi. Check [fleet list completeness](scalability.md#per-server-access)
+at your intended size, especially if many servers use pinned templates in
+one namespace. Watch the operator and API with `kubectl top` as your server
+count grows and raise `operator.resources` and `api.resources` when they
+come close to their limits.
 
 ## What each server adds
 
 Every running server is one Pod with the game container and the agent, plus
-optional helpers. The helpers reserve the following and set no limits:
-
-| Container | CPU request | Memory request |
-| --- | --- | --- |
-| Agent and config initializer | 25m | 64Mi |
-| Wake sentinel (servers that use wake-on-connect) | 25m | 32Mi |
-| Tunnel, every provider | 25m | 64Mi |
-| Restic backup, repository initializer and restore (only while they run) | 100m | 128Mi |
-
-How to change them: [resource reservations](production-placement.md#overrides-and-upgrades).
+optional helpers (wake sentinel, tunnel, and backup workers while they run).
+The agent reserves 25m CPU and 64Mi. What each helper reserves, and how to
+change it, is in
+[resource reservations](production-placement.md#resource-reservations-and-management-placement).
 
 The game container's requests and limits come from its module and can be
 changed per server. Current defaults of some official modules, to show the
