@@ -47,13 +47,13 @@
           "x": 0,
           "y": 0,
           "width": 260,
-          "height": 70,
+          "height": 64,
           "strokes": [{"type": "SOLID", "color": "#2C2932"}],
           "strokeWeight": 1,
           "layout": {
             "mode": "VERTICAL",
             "gap": 8,
-            "padding": [16, 20, 16, 20],
+            "padding": [0, 20, 0, 20],
             "primary": "CENTER",
             "counter": "MIN",
             "sizing": ["FIXED", "FIXED"]
@@ -65,7 +65,7 @@
               "name": "Logo",
               "type": "FRAME",
               "x": 20,
-              "y": 17.5,
+              "y": 14.5,
               "width": 146,
               "height": 35,
               "layout": {
@@ -158,9 +158,9 @@
           "name": "Nav Content",
           "type": "FRAME",
           "x": 0,
-          "y": 70,
+          "y": 64,
           "width": 260,
-          "height": 1450,
+          "height": 1572,
           "layout": {
             "mode": "VERTICAL",
             "gap": 2,
@@ -453,212 +453,6 @@
               "layoutAlignSelf": "STRETCH",
               "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "accent/soft"},
               "texts": ["Settings"]
-            }
-          ]
-        },
-        {
-          "name": "Footer",
-          "type": "FRAME",
-          "x": 0,
-          "y": 1520,
-          "width": 260,
-          "height": 116,
-          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
-          "strokeWeight": 1,
-          "layout": {
-            "mode": "VERTICAL",
-            "gap": 8,
-            "padding": [16, 16, 16, 16],
-            "primary": "MIN",
-            "counter": "MIN",
-            "sizing": ["HUG", "FIXED"]
-          },
-          "layoutAlignSelf": "STRETCH",
-          "variables": {"strokes/0/color": "border/border"},
-          "children": [
-            {
-              "id": "1:3484",
-              "name": "Toggle Row",
-              "type": "FRAME",
-              "x": 16,
-              "y": 16,
-              "width": 228,
-              "height": 36,
-              "layout": {
-                "mode": "HORIZONTAL",
-                "gap": 8,
-                "padding": [0, 0, 0, 0],
-                "primary": "CENTER",
-                "counter": "CENTER",
-                "sizing": ["FIXED", "HUG"]
-              },
-              "layoutAlignSelf": "STRETCH",
-              "children": [
-                {
-                  "id": "1:3485",
-                  "name": "Appearance Toggle",
-                  "type": "INSTANCE",
-                  "x": 44,
-                  "y": 2,
-                  "width": 96,
-                  "height": 32,
-                  "component": "Gameplane/Appearance Toggle",
-                  "componentId": "1:2405",
-                  "fills": [{"type": "SOLID", "color": "#17151A"}],
-                  "cornerRadius": 6,
-                  "layout": {
-                    "mode": "HORIZONTAL",
-                    "gap": 4,
-                    "padding": [2, 2, 2, 2],
-                    "primary": "CENTER",
-                    "counter": "CENTER",
-                    "sizing": ["FIXED", "FIXED"]
-                  },
-                  "variables": {"fills/0/color": "surface/secondary"}
-                },
-                {
-                  "id": "1:3486",
-                  "name": "Customize Theme",
-                  "type": "INSTANCE",
-                  "x": 148,
-                  "y": 0,
-                  "width": 36,
-                  "height": 36,
-                  "component": "Button/Ghost/Icon/MD",
-                  "componentId": "1:942",
-                  "cornerRadius": 24,
-                  "layout": {
-                    "mode": "HORIZONTAL",
-                    "gap": 0,
-                    "padding": [0, 0, 0, 0],
-                    "primary": "CENTER",
-                    "counter": "CENTER",
-                    "sizing": ["FIXED", "FIXED"]
-                  },
-                  "variables": {"cornerRadius": "radius/3xl"}
-                }
-              ]
-            },
-            {
-              "name": "Bottom Row",
-              "type": "FRAME",
-              "x": 16,
-              "y": 60,
-              "width": 228,
-              "height": 40,
-              "layout": {
-                "mode": "HORIZONTAL",
-                "gap": 0,
-                "padding": [0, 0, 0, 0],
-                "primary": "SPACE_BETWEEN",
-                "counter": "CENTER",
-                "sizing": ["FIXED", "HUG"]
-              },
-              "layoutAlignSelf": "STRETCH",
-              "children": [
-                {
-                  "name": "ProfileRow",
-                  "type": "FRAME",
-                  "x": 0,
-                  "y": 0,
-                  "width": 93,
-                  "height": 40,
-                  "layout": {
-                    "mode": "HORIZONTAL",
-                    "gap": 12,
-                    "padding": [0, 0, 0, 0],
-                    "primary": "MIN",
-                    "counter": "CENTER",
-                    "sizing": ["HUG", "HUG"]
-                  },
-                  "children": [
-                    {
-                      "name": "Avatar",
-                      "type": "INSTANCE",
-                      "x": 0,
-                      "y": 0,
-                      "width": 40,
-                      "height": 40,
-                      "component": "Avatar/Text",
-                      "componentId": "1:2407",
-                      "fills": [{"type": "SOLID", "color": "#2C1926"}],
-                      "cornerRadius": 9999,
-                      "layout": {
-                        "mode": "HORIZONTAL",
-                        "gap": 0,
-                        "padding": [0, 0, 0, 0],
-                        "primary": "CENTER",
-                        "counter": "CENTER",
-                        "sizing": ["FIXED", "FIXED"]
-                      },
-                      "variables": {"fills/0/color": "accent/soft"},
-                      "texts": ["AD"]
-                    },
-                    {
-                      "name": "ProfileText",
-                      "type": "FRAME",
-                      "x": 52,
-                      "y": 2,
-                      "width": 41,
-                      "height": 36,
-                      "layout": {
-                        "mode": "VERTICAL",
-                        "gap": 2,
-                        "padding": [0, 0, 0, 0],
-                        "primary": "MIN",
-                        "counter": "MIN",
-                        "sizing": ["HUG", "HUG"]
-                      },
-                      "children": [
-                        {
-                          "name": "Name",
-                          "type": "TEXT",
-                          "x": 0,
-                          "y": 0,
-                          "width": 41,
-                          "height": 18,
-                          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                          "text": "admin",
-                          "font": ["Geist", 500, 14],
-                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
-                        },
-                        {
-                          "name": "Role",
-                          "type": "TEXT",
-                          "x": 0,
-                          "y": 20,
-                          "width": 35,
-                          "height": 16,
-                          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                          "text": "admin",
-                          "font": ["Geist", 400, 12],
-                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
-                        }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "name": "logout",
-                  "type": "INSTANCE",
-                  "x": 192,
-                  "y": 2,
-                  "width": 36,
-                  "height": 36,
-                  "component": "Button/Ghost/Icon/MD",
-                  "componentId": "1:942",
-                  "cornerRadius": 24,
-                  "layout": {
-                    "mode": "HORIZONTAL",
-                    "gap": 0,
-                    "padding": [0, 0, 0, 0],
-                    "primary": "CENTER",
-                    "counter": "CENTER",
-                    "sizing": ["FIXED", "FIXED"]
-                  },
-                  "variables": {"cornerRadius": "radius/3xl"}
-                }
-              ]
             }
           ]
         }

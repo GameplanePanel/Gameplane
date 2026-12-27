@@ -48,23 +48,26 @@
           "x": 0,
           "y": 0,
           "width": 260,
-          "height": 69,
+          "height": 64,
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
           "layout": {
             "mode": "HORIZONTAL",
             "gap": 8,
-            "padding": [16, 20, 16, 20],
+            "padding": [0, 20, 0, 20],
             "primary": "MIN",
             "counter": "CENTER",
-            "sizing": ["FIXED", "HUG"]
+            "sizing": ["FIXED", "FIXED"]
           },
           "layoutAlignSelf": "STRETCH",
+          "variables": {"strokes/0/color": "border/border"},
           "children": [
             {
               "id": "1:154",
               "name": "frame",
               "type": "FRAME",
               "x": 20,
-              "y": 18.5,
+              "y": 16,
               "width": 32,
               "height": 32,
               "fills": [{"type": "SOLID", "color": "#2C1926"}],
@@ -118,7 +121,7 @@
               "name": "frame",
               "type": "FRAME",
               "x": 60,
-              "y": 16,
+              "y": 13.5,
               "width": 180,
               "height": 37,
               "layout": {
@@ -165,9 +168,9 @@
           "name": "nav",
           "type": "FRAME",
           "x": 0,
-          "y": 69,
+          "y": 64,
           "width": 260,
-          "height": 775,
+          "height": 836,
           "layout": {
             "mode": "VERTICAL",
             "gap": 2,
@@ -545,7 +548,7 @@
               "x": 12,
               "y": 304,
               "width": 236,
-              "height": 463,
+              "height": 524,
               "layout": {
                 "mode": "HORIZONTAL",
                 "gap": 0,
@@ -556,85 +559,6 @@
               },
               "layoutGrow": 1,
               "layoutAlignSelf": "STRETCH"
-            }
-          ]
-        },
-        {
-          "id": "1:185",
-          "name": "profileSkeleton",
-          "type": "FRAME",
-          "x": 0,
-          "y": 844,
-          "width": 260,
-          "height": 56,
-          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
-          "strokeWeight": 1,
-          "layout": {
-            "mode": "HORIZONTAL",
-            "gap": 12,
-            "padding": [12, 12, 12, 12],
-            "primary": "MIN",
-            "counter": "CENTER",
-            "sizing": ["FIXED", "HUG"]
-          },
-          "layoutAlignSelf": "STRETCH",
-          "variables": {"strokes/0/color": "border/border"},
-          "children": [
-            {
-              "id": "1:186",
-              "name": "ellipse",
-              "type": "ELLIPSE",
-              "x": 12,
-              "y": 12,
-              "width": 32,
-              "height": 32,
-              "fills": [{"type": "SOLID", "color": "#232128"}],
-              "variables": {"fills/0/color": "default/default"}
-            },
-            {
-              "id": "1:187",
-              "name": "frame",
-              "type": "FRAME",
-              "x": 56,
-              "y": 16,
-              "width": 192,
-              "height": 24,
-              "layout": {
-                "mode": "VERTICAL",
-                "gap": 4,
-                "padding": [0, 0, 0, 0],
-                "primary": "MIN",
-                "counter": "MIN",
-                "sizing": ["HUG", "FIXED"]
-              },
-              "layoutGrow": 1,
-              "children": [
-                {
-                  "id": "1:188",
-                  "name": "rectangle",
-                  "type": "RECTANGLE",
-                  "x": 0,
-                  "y": 0,
-                  "width": 192,
-                  "height": 12,
-                  "fills": [{"type": "SOLID", "color": "#232128"}],
-                  "cornerRadius": 4,
-                  "layoutAlignSelf": "STRETCH",
-                  "variables": {"fills/0/color": "default/default"}
-                },
-                {
-                  "id": "1:189",
-                  "name": "rectangle",
-                  "type": "RECTANGLE",
-                  "x": 0,
-                  "y": 16,
-                  "width": 64,
-                  "height": 8,
-                  "fills": [{"type": "SOLID", "color": "#232128"}],
-                  "cornerRadius": 4,
-                  "variables": {"fills/0/color": "default/default"}
-                }
-              ]
             }
           ]
         }
@@ -668,7 +592,7 @@
           "x": 0,
           "y": 0,
           "width": 1180,
-          "height": 56,
+          "height": 64,
           "fills": [{"type": "SOLID", "color": "#1C1A20"}],
           "strokes": [{"type": "SOLID", "color": "#2C2932"}],
           "strokeWeight": 1,
@@ -688,7 +612,7 @@
               "name": "skCrumb",
               "type": "RECTANGLE",
               "x": 24,
-              "y": 22,
+              "y": 26,
               "width": 80,
               "height": 12,
               "fills": [{"type": "SOLID", "color": "#232128"}],
@@ -700,7 +624,7 @@
               "name": "frame",
               "type": "FRAME",
               "x": 736,
-              "y": 10,
+              "y": 14,
               "width": 420,
               "height": 36,
               "layout": {
@@ -766,9 +690,9 @@
           "name": "Body",
           "type": "FRAME",
           "x": 0,
-          "y": 56,
+          "y": 64,
           "width": 1180,
-          "height": 844,
+          "height": 836,
           "fills": [{"type": "SOLID", "color": "#121114"}],
           "layout": {
             "mode": "VERTICAL",

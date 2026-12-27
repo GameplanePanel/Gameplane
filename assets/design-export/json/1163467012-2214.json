@@ -329,9 +329,7 @@
                       "height": 36,
                       "component": "Button/Outline/Icon/MD",
                       "componentId": "1:774",
-                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
-                      "strokeWeight": 1,
-                      "cornerRadius": 12,
+                      "cornerRadius": 24,
                       "layout": {
                         "mode": "HORIZONTAL",
                         "gap": 0,
@@ -344,8 +342,7 @@
                         "topLeftRadius": "radius/xl",
                         "topRightRadius": "radius/xl",
                         "bottomLeftRadius": "radius/xl",
-                        "bottomRightRadius": "radius/xl",
-                        "strokes/0/color": "border-2"
+                        "bottomRightRadius": "radius/xl"
                       }
                     }
                   ]
