@@ -42,12 +42,11 @@ func validateQuiesceReplies(doc *yaml.Node) []Finding {
 	}
 	known := map[string]bool{}
 	for _, reply := range spec.Replies {
-		re, err := regexp.Compile(reply.Pattern)
-		if err != nil {
+		if _, err := regexp.Compile(reply.Pattern); err != nil {
 			return finding(SeverityError, fmt.Sprintf("invalid reply pattern for %q: %v", reply.Command, err),
 				"Use Go regular expression syntax.")
 		}
-		if re, err = regexp.Compile(`\A(?:` + reply.Pattern + `)\z`); err != nil || re.MatchString("") {
+		if re, err := regexp.Compile(`\A(?:` + reply.Pattern + `)\z`); err != nil || re.MatchString("") {
 			return finding(SeverityError, fmt.Sprintf("the reply pattern for %q accepts an empty reply", reply.Command),
 				"Write a pattern that matches only the text the game prints when the command worked.")
 		}
