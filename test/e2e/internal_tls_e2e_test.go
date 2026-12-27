@@ -51,11 +51,11 @@ func TestInternalTLS_InUse(t *testing.T) {
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
-	// The bridge has nowhere to forward to. What matters is that the API
-	// delivers to it.
+	// Nobody listens at the collector's address, a documentation one. Over UDP
+	// the bridge cannot tell, so it takes every event the API delivers.
 	uninstallAddonAfter(t, bridge, tlsSystemNS)
 	uninstallAddonAfter(t, sftpRelease, tlsSystemNS)
-	upgradeAddon(t, bridge, tlsSystemNS, "syslog.addr=127.0.0.1:514")
+	upgradeAddon(t, bridge, tlsSystemNS, "syslog.network=udp,syslog.addr=192.0.2.1:514")
 	// The endpoint has a metrics port only when something scrapes it.
 	ensureMonitoringAddon(t)
 	upgradeAddon(t, sftpRelease, tlsSystemNS,
@@ -554,7 +554,8 @@ func useDuring(t *testing.T, admin *APIClient) *inUse {
 		t.Fatalf("SFTP sign-in: %v", err)
 	}
 	stream, closeStream := dialAuthedWS(t, admin, "/ws/servers/"+tlsServer+"/logs")
-	apiPort, stopAPI := envInstance.PortForward(t, tlsSystemNS, "svc/gameplane-api", 8444)
+	// The Service has this port only while no web front end runs.
+	apiPort, stopAPI := envInstance.PortForward(t, tlsSystemNS, "pod/"+tlsPod(t, tlsSystemNS, "gameplane-api").Name, 8444)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	u := &inUse{cancel: cancel}

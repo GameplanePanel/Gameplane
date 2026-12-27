@@ -6,7 +6,7 @@ Runs in the network of the node, where all traffic between Pods passes.
     wire-tap.py search <file>    read {"pods": {ip: name}, "needles": {label: text}} from
                                  standard input and print {"links": [...], "readable": [...]}
 
-A link is "from -> to:port" for each port that answered with TLS. "readable" lists
+A link is "from -> to:port" for each port that spoke TLS. "readable" lists
 each needle that was seen, and each plain HTTP message, as "what: from -> to:port".
 """
 import json
@@ -19,6 +19,7 @@ import sys
 
 HTTP = re.compile(rb"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|PRI) \S+ HTTP/|HTTP/\d")
 LIMIT = 256 << 20
+EPHEMERAL = 32768  # the first port Linux gives to the side that connects
 
 
 def tcp(frame):
@@ -73,6 +74,9 @@ def search(path):
             link = f"{pods.get(source, 'other')}:{sport} -> {pods.get(target, 'other')}:{tport}"
             # A ServerHello comes from the side that listens.
             if payload[:2] == b"\x16\x03" and payload[5:6] == b"\x02":
+                links.add(f"{pods.get(target, 'other')} -> {pods.get(source, 'other')}:{sport}")
+            # Encrypted data on a connection from before the recording.
+            if payload[:3] == b"\x17\x03\x03" and sport < EPHEMERAL <= tport:
                 links.add(f"{pods.get(target, 'other')} -> {pods.get(source, 'other')}:{sport}")
             for label, text in needles.items():
                 if text in payload:
