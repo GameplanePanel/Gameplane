@@ -1576,6 +1576,26 @@ The marker takes precedence over a Steam manifest. Use a value that changes
 when the installed artifact changes. Keep the artifact or record how to fetch
 that exact build, including how to disable automatic updates on recovery.
 
+### Java startup options
+
+A game that runs on Java can name the env vars its image turns into Java
+options. The Settings tab then groups the matching `configSchema` fields under
+"JVM startup", shows the resulting heap options and rejects an initial heap
+above the maximum.
+
+```yaml
+spec:
+  jvm:
+    initialHeapEnv: INIT_MEMORY
+    maximumHeapEnv: MAX_MEMORY
+    heapEnv: MEMORY          # optional: read for each size that is not set
+    defaultHeap: 1G          # optional: the image's own default
+    optionEnvs: [JVM_OPTS, JVM_XX_OPTS]
+```
+
+The heap preview covers only the images of this template. A server that sets
+its own image from another repository keeps the group without the preview.
+
 ### Capabilities (moderation + backup quiesce)
 
 Minecraft Java authors can opt into a checkpoint while writes stay enabled
@@ -1609,10 +1629,18 @@ capabilities:
       add: "whitelist add {{.Player}}"
       remove: "whitelist remove {{.Player}}"
       listRegex: 'whitelisted player[s()]*:\s*(?P<names>.+)$'
+    operators:                                 # optional, read from a file
+      file: ops.json                           # relative to the data mount
+      nameKey: name                            # default
+      idKey: uuid                              # default
   quiesce:
     quiesce: ["save-off", "save-all flush"]   # run before a backup snapshot
     unquiesce: ["save-on"]                    # run after
     failurePattern: "saving failed"           # output regex that fails the step
+    replies:                                  # the reply that proves each command worked
+      - { command: "save-off", pattern: 'Automatic saving is now disabled|Saving is already turned off' }
+      - { command: "save-all flush", pattern: '(Saving the game \(this may take a moment!\)\s*)?Saved the game' }
+      - { command: "save-on", pattern: 'Automatic saving is now enabled|Saving is already turned on' }
   lifecycle:
     stop: ["stop"]                            # graceful-stop console sequence
 ```
@@ -1627,6 +1655,18 @@ capabilities:
   `remove` are `.Player` templates and `listRegex` extracts the
   comma-separated tail of the `list` command's output via the named
   group `names`.
+- `quiesce.replies` is what makes a backup pause the game. Name every
+  `quiesce` and `unquiesce` command with a case-sensitive regex for its
+  reply. The regex must match the whole reply, so a success text inside an
+  error never counts, and it must not accept an empty reply. The resume
+  command can be sent twice, so its pattern must also accept what the game
+  prints when saving is already on. If a command has no reply entry, the
+  backup copies the files live. `gp-module validate` reports both cases.
+  Games whose console prints nothing cannot use this.
+- `operators` shows the game's configured admins in the Players tab. The
+  file must be a JSON array of objects, for example
+  `[{"name": "Alex", "uuid": "…"}]`. Only the two named keys leave the
+  server. A missing file is an empty list. It works without a console.
 - `list` lets games with no moderation capability still report the
   online player list. `command` is the console command that prints the
   players (e.g., `/players online` on Factorio).
@@ -2149,6 +2189,19 @@ modes, chosen by `refEnv`:
 - **deps-mode** (`modpacks: {}`): the pack is resolved into its
   dependency mods, which install one-by-one through the normal install
   path (Thunderstore/BepInEx packs).
+
+`loaders` lists the keys of `capabilities.mods.loaders` that can run this
+provider's packs, and the tab is offered while the server's version uses one
+of them. Without it, deps-mode packs fit every declared loader and env-mode
+packs fit `fabric`, `forge`, `neoforge` and `quilt`. Templates with one flat
+`mods.path` always offer the tab.
+
+```yaml
+- provider: modrinth
+  modpacks:
+    refEnv: MODRINTH_MODPACK
+    loaders: [fabric, forge, neoforge, quilt]
+```
 
 Env-mode providers can also declare these `modpacks` fields (all optional):
 
