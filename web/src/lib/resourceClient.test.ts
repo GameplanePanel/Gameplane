@@ -10,6 +10,29 @@ afterEach(() => { vi.unstubAllGlobals(); fetchMock.mockReset(); setCurrentCluste
 const path = (index = -1) => new URL(fetchMock.mock.calls.at(index)![0], "http://test");
 
 describe("immutable resource transport", () => {
+  it("returns and forwards the full settings revision without writing it into the GameServer", async () => {
+    const { Servers } = createResourceClient({ cluster: "site", namespace: "games", name: "alpha", uid: "server-1" });
+    const header = "X-Gameplane-Settings-Revision";
+    const server = { metadata: { uid: "server-1", resourceVersion: "51" }, spec: { networking: { hostname: "first" } } };
+    fetchMock.mockResolvedValueOnce(Response.json(server, { headers: { [header]: "first-proof" } }));
+    const reviewed = await Servers.get("alpha");
+    expect(reviewed.settingsRevision).toBe("first-proof");
+    fetchMock.mockResolvedValueOnce(Response.json({ ...server, metadata: { ...server.metadata, resourceVersion: "52" } }, {
+      headers: { [header]: "second-proof" },
+    }));
+    const saved = await Servers.update("alpha", reviewed);
+    const [url, init] = fetchMock.mock.lastCall!;
+    const headers = new Headers(init.headers);
+    expect(headers.get(header)).toBe("first-proof");
+    expect(headers.get("X-Gameplane-Server-UID")).toBe("server-1");
+    expect(url).not.toContain("first-proof");
+    expect(JSON.parse(init.body)).toEqual(server);
+    expect(saved.settingsRevision).toBe("second-proof");
+    expect(saved.metadata.resourceVersion).toBe("52");
+    expect(reviewed.settingsRevision).toBe("first-proof");
+    await Servers.update("alpha", { ...reviewed, settingsRevision: undefined });
+    expect(new Headers(fetchMock.mock.lastCall![1].headers).has(header)).toBe(false);
+  });
   it("pins server JSON and binary requests to the captured UID", async () => {
     const client = createRequestClient({ cluster: "remote", namespace: "games", name: "alpha", uid: "uid-alpha" });
     const uid = () => new Headers(fetchMock.mock.lastCall![1].headers).get("X-Gameplane-Server-UID");

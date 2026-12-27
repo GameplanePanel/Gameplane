@@ -19,7 +19,7 @@ func TestDelegatePreviewPreservesAuditSources(t *testing.T) {
 	}
 	private := Decision{Request: req("power.restart"), Grants: []Source{{Kind: "owner", ID: "owner-id"}}}
 	changes := []Change{{Before: original, After: original}, {Before: private, After: private}}
-	projected := DelegatePreview(actor, changes)
+	projected := DelegatePreview(actor, changes, Gates{})
 	if len(projected) != 1 || projected[0].After.Request.Action != "server.view" {
 		t.Fatalf("projected decisions outside the caller's authority: %+v", projected)
 	}

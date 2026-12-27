@@ -105,7 +105,8 @@ func ValidateGrant(g Grant) error {
 // Selector checks only read the action ID and selector kind. Keep the
 // registry's slices private instead of copying them on every coverage check.
 func (g Grant) validatedAction() (Action, error) {
-	if ref := g.TemplatePermission; ref != nil && (ref.Template == "" || !actionName.MatchString(ref.ID) || ref.Definition == "") {
+	if ref := g.TemplatePermission; ref != nil && (ref.Template == "" || ref.Definition == "" ||
+		!actionName.MatchString(ref.ID) && !g.validQuickActionReference(*ref)) {
 		return Action{}, fmt.Errorf("invalid template permission reference for %s", g.Action)
 	}
 	a, ok := registry[g.Action]

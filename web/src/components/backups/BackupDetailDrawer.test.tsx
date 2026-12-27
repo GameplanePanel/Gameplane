@@ -69,17 +69,28 @@ describe("BackupDetailDrawer", () => {
     expect(screen.queryByText(/Backup details/i)).not.toBeInTheDocument();
   });
 
-  it("dialog has accessible name when open", async () => {
+  it("names the drawer and dismisses it with Escape without a hidden trigger", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
     server.use(
       http.get("/backups/alpha-1", () =>
         HttpResponse.json(makeBackup({ metadata: { name: "alpha-1" } })),
       ),
     );
-    renderWithQuery(
-      <BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={() => {}} onRestore={() => {}} />,
-    );
-    await screen.findByText(/Backup details/i);
-    expect(screen.getByRole("dialog", { name: /backup details/i })).toBeInTheDocument();
+    const warning = vi.spyOn(console, "warn");
+    try {
+      renderWithQuery(
+        <BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={onClose} onRestore={() => {}} />,
+      );
+      await screen.findByText(/Backup details/i);
+      expect(screen.getByRole("dialog", { name: /backup details/i })).toBeInTheDocument();
+      expect(screen.getByRole("dialog", { name: /backup details/i })).toHaveAccessibleDescription("alpha-1");
+      await user.keyboard("{Escape}");
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(warning.mock.calls.flat().map(String).join(" ")).not.toContain("without a pressable child");
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   it("renders details when open", async () => {
@@ -288,6 +299,7 @@ describe("BackupDetailDrawer", () => {
     expect(deleteHandler).not.toHaveBeenCalled();
     const confirm = await screen.findByRole("alertdialog");
     expect(confirm).toHaveTextContent("Delete backup alpha-1 in local / gameplane-games? This cannot be undone.");
+    expect(confirm).toHaveAccessibleDescription(/Delete backup alpha-1 in local \/ gameplane-games/);
     expect(within(confirm).queryByRole("textbox")).toBeNull();
     await userEvent.click(within(confirm).getByRole("button",{name:"Delete"}));
     await waitFor(() => {

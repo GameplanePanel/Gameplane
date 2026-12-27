@@ -218,7 +218,7 @@ kubectl cluster-info --context "kind-${CLUSTER}" >/dev/null
 # mapped to host ports 8080/8443 by cluster.yaml.
 if ! kubectl get ns ingress-nginx >/dev/null 2>&1; then
     echo "installing ingress-nginx ${INGRESS_NGINX_VERSION}"
-    kubectl apply -f \
+    apply_remote_manifest \
         "https://raw.githubusercontent.com/kubernetes/ingress-nginx/${INGRESS_NGINX_VERSION}/deploy/static/provider/kind/deploy.yaml"
     kubectl wait --namespace ingress-nginx \
         --for=condition=Ready pod \

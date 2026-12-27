@@ -2,7 +2,6 @@ import { useState } from "react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { Loader2 } from "lucide-react";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -246,8 +245,10 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy, disa
   }
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
           <ModalHeader>
@@ -544,7 +545,6 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy, disa
           </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

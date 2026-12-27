@@ -47,7 +47,7 @@ gp-module/
 │       ├── validate.go           # 'validate' command flags and reporting
 │       ├── preview.go            # 'preview' command flags and formatting
 │       ├── package.go            # 'package' command flags and packaging
-│       ├── i18n.go               # 'i18n extract' command
+│       ├── i18n.go               # 'i18n extract' and 'i18n stamp' commands
 │       └── theme.go              # 'theme' command group (spec 043)
 ├── pkg/                          # Public Go API exported to api/ and other modules
 │   ├── archetypes/               # Archetypes and icon helpers
@@ -69,6 +69,8 @@ gp-module/
 │   │   ├── validator.go          # Core offline validator orchestrator
 │   │   ├── rules.go              # Lint rules implementation
 │   │   ├── schema.go             # Schema conformance verification
+│   │   ├── custom_version.go     # spec.customVersion checks (spec 050)
+│   │   ├── srv.go                # spec.srv checks (spec 046)
 │   │   ├── report.go             # Diagnostic formatter and JSON reporter
 │   │   ├── locales.go            # locales/<tag>.json validation (rule locale-invalid)
 │   │   └── validator_test.go     # Validator unit tests
@@ -122,20 +124,36 @@ template update policy independently. The [selector table](../specs/039-per-serv
 also distinguishes process stop and Pod shutdown timers, load balancer
 selection, public DNS mappings and the frp trust bundle.
 
-An action in a template's quick menu needs an approved permission and a
-supported command mapping. Review and dispatch use `ClassifyNamedCommand`.
-The preview shows whether the command is classified, its effective RCON or
-stdin transport and its unconditional permissions. The exact supported
-`/kick`, `/ban` and `/unban` forms still require their independent player
-permissions and views. The API rechecks the live target before dispatch.
-Other spellings cannot inherit those mappings. A metric or command sequence
-cannot stand in for a moderation or power operation.
+Use `ClassifyNamedCommand` for approval and dispatch. The original mappings
+keep their existing hashes. A newly recognized gameplay verb binds its
+transport and effects to the definition, so a previously unavailable
+command needs fresh approval for delegation. The preview lists its
+classification and unconditional prerequisites. See the [command grammar
+and examples](../docs/module-authoring.md#actions).
 
-The Vintage Story `server-stats` mapping accepts
-only the argument-free `stats` command over Source RCON. It also requires
-`players.count`. Only the anonymous count reaches the caller. Review a
-new command's parameters, effects and output before adding a mapping.
-Unrecognized commands stay unavailable even to the panel administrator.
+`EffectiveTemplateAccess` includes `quickActions` only for a verified
+installed Module with a reviewable declaration set. Each eligible action
+without an explicit permission gets its own `quick:<actionId>` choice.
+The colon separates these IDs from module declarations. An individual
+approval binds the action, parameters, runtime and effects. Only a
+separate assignment grants that choice. The operator tracks both
+declared and optional definitions through changes and rollback.
+
+For delegation, the exact `/kick`, `/ban` and `/unban` forms require
+independent player permissions and views. The API checks them for
+the grantor during delegation and the caller at dispatch. A delegated
+kick or online ban also needs a verified live target. Metrics
+and command sequences cannot stand in for moderation. Vintage Story's
+`server-stats` mapping accepts only the argument-free `stats` command
+over Source RCON. It also requires `players.count`. Only the anonymous
+count reaches a delegated caller.
+
+A user with full console access on that server may run installed
+shortcuts and see the game's live replies, including native lists and
+moderation without structured roster support. `ConsoleEffects` checks
+known effects for Blocks. It never supplies a delegation mapping.
+Primary panel admins can also use supported actions on installed
+Modules without an interactive console.
 
 Showing existing prerequisites and inferred transports preserves prior
 approvals. Review changes to command IDs, implementations, parameters,

@@ -25,6 +25,8 @@ type Target struct {
 	Departures map[string]string
 	// Unverified identifies individual definitions with an unreadable history page.
 	Unverified map[string]bool
+	// Trusted live prerequisites for direct delegation, never request data.
+	effectivePermissions []sa.PermissionDefinition
 }
 
 func (t Target) verified() bool {
@@ -128,12 +130,15 @@ const (
 // Decision preserves independently supplying grants and the full prerequisite
 // tree. A handler should expose only its caller-visible projection.
 type Decision struct {
-	Request Request    `json:"request"`
-	Status  string     `json:"status"`
-	Grants  []Source   `json:"grants,omitempty"`
-	Blocks  []Source   `json:"blocks,omitempty"`
-	Missing []string   `json:"missing,omitempty"`
-	Needed  []Decision `json:"needed,omitempty"`
+	Request Request `json:"request"`
+	Status  string  `json:"status"`
+	// ConsoleShortcut distinguishes live console I/O from a delegated
+	// action. Only a fresh server-side decision may select this path.
+	ConsoleShortcut bool       `json:"-"`
+	Grants          []Source   `json:"grants,omitempty"`
+	Blocks          []Source   `json:"blocks,omitempty"`
+	Missing         []string   `json:"missing,omitempty"`
+	Needed          []Decision `json:"needed,omitempty"`
 	// Only the membership picker exposes a hint for a failed server-only preview.
 	AvailabilityHint string `json:"availabilityHint,omitempty"`
 	unavailableCheck string
@@ -157,10 +162,14 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 	}
 	visiting[req] = true
 	defer delete(visiting, req)
-	if req.Action == "actions.run" && !s.reviewedCommand(req.Selector) {
-		d.Status = Unavailable
-		return d
+	if req.Action == "actions.run" {
+		return s.commandDecision(req, a, gates, visiting)
 	}
+	return s.decideEffects(req, a, gates, visiting)
+}
+
+func (s Snapshot) decideEffects(req Request, a sa.Action, gates Gates, visiting map[Request]bool) Decision {
+	d := Decision{Request: req, Status: Denied}
 	d.Grants = s.sources(req)
 	d.Blocks = s.blockSources(req)
 	if a.ViewField != "" {
@@ -179,6 +188,7 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 			d.Status = Unavailable
 			return d
 		}
+		var ok bool
 		needs, ok = gates.Resolve(req, a)
 		if !ok && gates.server != nil && isModeration(req.Action) {
 			ok = s.MappedModeration(*gates.server, req.Action) != ""
@@ -233,12 +243,26 @@ func requestSelector(a sa.Action, s sa.Selector, template string) bool {
 }
 
 func (s Snapshot) sources(r Request) []Source {
+	return s.sourcesFor(r, nil)
+}
+
+// A conditional handoff may use an independent fleet or owner source.
+// For selected commands and metrics, a stored selector cannot substitute
+// for the reviewed grant just because it quotes the permission digest.
+func (s Snapshot) sourcesFor(r Request, selected *sa.PermissionReference) []Source {
 	var out []Source
 	if s.PrimaryAdmin {
 		out = append(out, Source{Kind: "primary-admin", ID: "admin"})
 	}
+	individual := r.Action == "actions.run" && s.individualQuickAction(r.Selector)
 	for _, a := range s.allows {
 		for _, g := range a.grants {
+			if selected != nil && (g.TemplatePermission == nil || *g.TemplatePermission != *selected) {
+				continue
+			}
+			if individual && (g.TemplatePermission == nil || g.TemplatePermission.ID != sa.QuickActionID(r.Selector.ActionID)) {
+				continue
+			}
 			if g.Action == r.Action && s.covers(g, r.Selector) {
 				source := a.source
 				if ref := g.TemplatePermission; ref != nil {
@@ -251,6 +275,11 @@ func (s Snapshot) sources(r Request) []Source {
 		}
 	}
 	key := baselineKey(r)
+	// Publishing a new optional command must not expand a fleet writer's
+	// historical rights. Only a selected grant supplies this named action.
+	if individual {
+		key = ""
+	}
 	for _, f := range s.fleet {
 		if f.key == key && key != "" {
 			out = append(out, f.source)

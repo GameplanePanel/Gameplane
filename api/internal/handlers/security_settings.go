@@ -121,9 +121,9 @@ func (h securitySettingsHandler) get(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	allowed := cm != nil && cm.Data[securitySettingsKey] == "true"
-	var restart *rootRestartImpact
+	var review *rootImpactReview
 	if preview := req.URL.Query()["preview"]; allowed && len(preview) == 1 && preview[0] == "disable" {
-		impact := rootImpact(ctx, access.RuntimeFrom(ctx), auth.UserFromContext(ctx).ID, target)
+		review = rootImpact(ctx, access.RuntimeFrom(ctx), target)
 		// Enumeration can take longer than a policy update.
 		current, err := target.configMap(ctx)
 		if err != nil {
@@ -134,9 +134,8 @@ func (h securitySettingsHandler) get(w http.ResponseWriter, req *http.Request) {
 			writePolicyChanged(w, req)
 			return
 		}
-		restart = &impact
 	}
-	live := target.actor(ctx)
+	live := target.actorForImpact(ctx, review)
 	if live == nil {
 		accountDenied(w, req)
 		return
@@ -145,7 +144,7 @@ func (h securitySettingsHandler) get(w http.ResponseWriter, req *http.Request) {
 	if !rootPolicyPrecondition(w, req, resp.PolicyVersion) {
 		return
 	}
-	resp.RestartImpact = restart
+	resp.RestartImpact = review.result()
 	writeJSON(w, resp)
 }
 

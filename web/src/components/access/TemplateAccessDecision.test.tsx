@@ -164,3 +164,98 @@ it("distinguishes same-named role choices and publishes only the selected local 
   await userEvent.click((await screen.findAllByRole("button",{name:"Publish role"}))[1]);
   expect(preview).toHaveBeenCalledWith({operation:"publish-role",id:"alternate"});
 });
+
+const optionalCommand = {
+  id:"quick:online-count", action:"actions.run", selector:{actionId:"online-count"}, definition:"current-count",
+  meaning:{classified:true, transport:"stdin", requires:["server.view","players.count","private diagnostic"],
+    command:"private diagnostic", params:[{name:"private diagnostic"}]},
+};
+const onlyQuick: Candidate = {
+  identity:candidate.identity, permissions:[], roles:[], baseRoleAdditions:[], baseRoleRecommendations:[],
+  quickActions:[optionalCommand],
+};
+
+it("offers an exact optional command outside Advanced without a bulk approval or role change", async () => {
+  const preview = vi.fn(), user = userEvent.setup();
+  const {container} = renderWithQuery(<TemplateAccessDecision candidate={onlyQuick} policy={empty} onPreview={preview}/>);
+  const choices = within(screen.getByRole("region",{name:"Optional quick actions"}));
+  expect(choices.getByText("0 of 1 quick action approved")).toBeVisible();
+  expect(choices.getByText("Run named commands · online-count")).toBeVisible();
+  expect(choices.getByText("Uses the game server’s standard input.")).toBeVisible();
+  expect(choices.getByText(/View server.*View player count/)).toBeVisible();
+  expect(screen.queryByText("No access requested")).toBeNull();
+  await user.click(choices.getByText("Technical details"));
+  expect(container).not.toHaveTextContent("private diagnostic");
+  await user.click(screen.getByText("Advanced permissions"));
+  await screen.findByText(candidate.identity);
+  expect(screen.queryByRole("button",{name:/Review changes|Decline request|Publish role|Preview recommendation/})).toBeNull();
+  expect(preview).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button",{name:"Publish permission"}));
+  expect(preview.mock.calls).toEqual([[{operation:"publish-permission",id:optionalCommand.id}]]);
+});
+
+it("keeps declared roles ready and authored commands separate from unpublished quick actions", async () => {
+  const preview = vi.fn(), user = userEvent.setup();
+  const mixed = {...candidate,quickActions:[
+    optionalCommand,
+    {...optionalCommand,id:"quick:round-start",selector:{actionId:"round-start"}},
+    {...optionalCommand,id:"quick:other",selector:{actionId:"mismatch"}},
+  ]};
+  renderWithQuery(<TemplateAccessDecision candidate={mixed} policy={approved} onPreview={preview}/>);
+  expect(screen.getByRole("heading",{name:"Ready to assign"})).toBeVisible();
+  const choices = within(screen.getByRole("region",{name:"Optional quick actions"}));
+  expect(choices.getByText("0 of 1 quick action approved")).toBeVisible();
+  expect(choices.queryByText(/round-start|mismatch/)).toBeNull();
+  await user.click(screen.getByText("Advanced permissions"));
+  expect(await screen.findByRole("button",{name:"Publish role"})).toBeEnabled();
+  await user.click(screen.getByRole("button",{name:"Review changes"}));
+  expect(preview.mock.calls).toEqual([[{operation:"approve"}]]);
+  await user.click(choices.getByRole("button",{name:"Publish permission"}));
+  expect(preview).toHaveBeenLastCalledWith({operation:"publish-permission",id:optionalCommand.id});
+});
+
+it("distinguishes current, changed and removed optional approvals without offering a bulk decision", async () => {
+  const preview = vi.fn(), user = userEvent.setup();
+  const changed = {...optionalCommand,id:"quick:restart",selector:{actionId:"restart"},meaning:{classified:true,transport:"rcon",danger:true}};
+  const prior = (actionId:string, definition:string) => ({
+    definition,epoch:4,grant:{action:"actions.run",selectors:[{actionId,template:candidate.identity,definition}]},
+  });
+  const policy = {...empty,permissions:{
+    [optionalCommand.id]:prior("online-count",optionalCommand.definition),
+    [changed.id]:prior("restart","previous"),
+    "quick:save":prior("save","gone"),
+  }};
+  renderWithQuery(<TemplateAccessDecision candidate={{...onlyQuick,quickActions:[optionalCommand,changed]}}
+    policy={policy} onPreview={preview} installation={{cluster:"eu",template:"game",templateUid:"uid"}}/>);
+  const choices = within(screen.getByRole("region",{name:"Optional quick actions"}));
+  expect(choices.getByText("1 of 2 quick actions approved")).toBeVisible();
+  expect(choices.getByText("Choose a server")).toBeVisible();
+  const current = within(choices.getByRole("group",{name:"Run named commands · online-count"}));
+  expect(current.getByText("Approved")).toBeVisible();
+  // A rollback can restore the fingerprint without clearing the server's suspension.
+  await user.click(current.getByRole("button",{name:"Reapprove permission"}));
+  expect(preview).toHaveBeenLastCalledWith({operation:"reapprove",id:optionalCommand.id});
+  const removed = within(choices.getByRole("group",{name:"Run named commands · save"}));
+  expect(removed.getByText(/no longer offers this quick action/)).toBeVisible();
+  expect(removed.queryByRole("button")).toBeNull();
+  const updated = within(choices.getByRole("group",{name:"Run named commands · restart"}));
+  expect(updated.getByText("Changes requested")).toBeVisible();
+  expect(updated.getByText("Destructive action")).toBeVisible();
+  await user.click(updated.getByRole("button",{name:"Reapprove permission"}));
+  expect(preview).toHaveBeenCalledWith({operation:"reapprove",id:"quick:restart"});
+  await user.click(screen.getByText("Advanced permissions"));
+  expect(await screen.findByRole("button",{name:"Withdraw published access"})).toBeEnabled();
+  expect(screen.queryByRole("button",{name:/Review changes|Decline request/})).toBeNull();
+  expect(screen.getAllByRole("button",{name:"Reapprove permission"})).toHaveLength(2);
+});
+
+it("requires reapproval when a saved quick action has a matching hash but lacks its exact selector", async () => {
+  const preview = vi.fn();
+  const policy = {...empty, permissions:{
+    [optionalCommand.id]:{definition:optionalCommand.definition,epoch:2,grant:{action:"actions.run"}},
+  }};
+  renderWithQuery(<TemplateAccessDecision candidate={onlyQuick} policy={policy} onPreview={preview}/>);
+  expect(screen.getByText("0 of 1 quick action approved")).toBeVisible();
+  await userEvent.click(screen.getByRole("button",{name:"Reapprove permission"}));
+  expect(preview).toHaveBeenCalledWith({operation:"reapprove",id:optionalCommand.id});
+});

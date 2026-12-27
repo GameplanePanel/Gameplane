@@ -135,12 +135,20 @@ func (r *GameServerReconciler) saveTemplateSnapshot(ctx context.Context, gs *gam
 	return revision, err
 }
 
-func writeSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]string) error {
-	data["access-template-uid"] = string(tmpl.UID)
-	proof, declared := tmpl.Annotations[provenance.ProofAnnotation]
+// Snapshot origins and quick-action history require the same sole controller.
+func templateModuleController(tmpl *gameplanev1alpha1.GameTemplate) *metav1.OwnerReference {
 	owner := metav1.GetControllerOf(tmpl)
 	if owner != nil && len(tmpl.OwnerReferences) == 1 && owner.Kind == "Module" &&
 		owner.APIVersion == gameplanev1alpha1.GroupVersion.String() && owner.Name != "" && owner.UID != "" {
+		return owner
+	}
+	return nil
+}
+
+func writeSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]string) error {
+	data["access-template-uid"] = string(tmpl.UID)
+	proof, declared := tmpl.Annotations[provenance.ProofAnnotation]
+	if owner := templateModuleController(tmpl); owner != nil {
 		data["access-module-uid"] = string(owner.UID)
 		data["access-module-name"] = owner.Name
 	}
