@@ -40,6 +40,8 @@ type Server struct {
 	templateUID      string
 	moduleUID        string
 	image, dataRoot  string
+	// Set only on a private copy used for a single publication review.
+	reviewCommands map[sa.Selector]sa.Selector
 }
 
 // ResolvedTemplate returns the catalog or pinned revision used for this
@@ -446,6 +448,11 @@ func effectiveRuntime(obj *unstructured.Unstructured, spec map[string]any) (stri
 // Clients cannot override provenance or supply their own definition digest.
 func (s Server) Request(action string, selector sa.Selector, operation sa.Operation) Request {
 	selector.Template, selector.Definition = "", ""
+	if action == "actions.run" && s.reviewCommands != nil {
+		if reviewed, ok := s.reviewCommands[selector]; ok {
+			return Request{Action: action, Selector: reviewed, Operation: operation}
+		}
+	}
 	a, _ := sa.Lookup(action)
 	if s.Target.Template != "" && a.SelectorKind != sa.NoSelector {
 		digest, err := sa.BundledDefinition(s.templateSpec, s.image, s.dataRoot, action, selector)

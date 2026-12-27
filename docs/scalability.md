@@ -115,6 +115,14 @@ Test the largest namespace with the expected number of dashboard users,
 pinned revisions and remote clusters. The [monthly run](#monthly-run) stops
 at 100 simulated servers.
 
+Template permission reviews have a separate cost. The API reads the current
+approvals, role contributions and proposed approval history once per matching
+server in the review transaction. It also computes the installed command
+definitions once. Each person's account, assignments, inherited roles and
+Blocks still need verification. A large review can therefore take longer
+when more people have access. Saving starts a fresh review to catch changes
+made since the preview.
+
 ## What to do today
 
 On v0.6.4, stay near 100 running servers per panel. For newer releases,

@@ -128,7 +128,11 @@ func TestReapprovalRetainsOnlyReviewedCustomSelections(t *testing.T) {
 	}
 	after := f.nextMapping(fileMapping("v2", "files.read", folder, "subtree"), 2)
 	for _, srv := range []Target{direct, inherited, narrow} {
-		changes, err := PreviewPublicationImpact(t.Context(), f.replica.DB, alex, srv, after, supported())
+		compare, err := PreparePublicationImpact(t.Context(), f.replica.DB, srv, after, supported())
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes, err := compare(alex)
 		if err != nil {
 			t.Fatal(err)
 		}

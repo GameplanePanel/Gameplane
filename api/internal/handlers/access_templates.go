@@ -316,10 +316,15 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 		for _, s := range servers {
 			observed = append(observed, s.Target)
 			matching = append(matching, templateMatch{s.Target.Cluster, s.Target.Namespace, s.Target.Name, s.Target.UID})
+			compare, err := access.PreparePublicationImpact(ctx, review.reader, s.Target, after, s.Gates(ctx))
+			if err != nil {
+				httperr.Write(w, r, err)
+				return
+			}
 			activeChange := false
 			for _, person := range users {
 				id := person.id
-				all, err := access.PreviewPublicationImpact(ctx, review.reader, id, s.Target, after, s.Gates(ctx))
+				all, err := compare(id)
 				if err != nil {
 					httperr.Write(w, r, err)
 					return

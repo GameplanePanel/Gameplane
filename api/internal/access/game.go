@@ -244,6 +244,24 @@ func metricBindings(spec map[string]any) map[string]metricBinding {
 	return out
 }
 
+// Compute dispatch definitions once for this review's immutable server.
+// Keep the original gates and all live dispatch checks independent.
+func (g Gates) forPublicationReview() Gates {
+	if g.server == nil {
+		return g
+	}
+	s := *g.server
+	ids := s.CommandIDs()
+	commands := make(map[sa.Selector]sa.Selector, len(ids))
+	for _, id := range ids {
+		sel := sa.Selector{ActionID: id}
+		commands[sel] = s.Request("actions.run", sel, Projection("actions.run")).Selector
+	}
+	s.reviewCommands = commands
+	g.server = &s
+	return g
+}
+
 // CommandIDs lists the module's candidate action IDs for permission checks.
 func (s Server) CommandIDs() []string {
 	return s.capabilityIDs("capabilities", "actions")
@@ -251,7 +269,8 @@ func (s Server) CommandIDs() []string {
 
 func (s Server) capabilityIDs(path ...string) []string {
 	var ids []string
-	rows, _, _ := unstructured.NestedSlice(s.templateSpec, path...)
+	raw, _, _ := unstructured.NestedFieldNoCopy(s.templateSpec, path...)
+	rows, _ := raw.([]any)
 	for _, m := range rows {
 		row, _ := m.(map[string]any)
 		id, _ := row["id"].(string)
