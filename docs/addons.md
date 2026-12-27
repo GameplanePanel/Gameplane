@@ -46,6 +46,8 @@ helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
 
 It adds one Pod, `gameplane-addon-installer`, which runs Helm. **That Pod's account is close to cluster admin**, because add-ons create namespaces and cluster roles. The panel itself gets none of those rights: it can only ask for one of the seven official add-ons, at the panel's version. Read [the security notes](security.md#installing-add-ons-from-the-panel-optional) before you turn it on.
 
+The panel does not interfere with another Helm command. If one was cut off, the page names the Secret to delete before you try again.
+
 - **Who:** only the main admin. Everyone else who sees the page still gets the command to copy.
 - **Settings:** a short form asks what the add-on needs and one or two common settings. For any other setting, use `helm upgrade` afterwards.
 - **Upgrades** keep the add-on's settings.

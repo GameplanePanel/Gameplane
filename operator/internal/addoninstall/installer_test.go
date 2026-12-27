@@ -1,7 +1,10 @@
 package addoninstall
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -30,9 +33,10 @@ const (
 var testTime = time.Date(2026, 12, 26, 15, 0, 0, 0, time.UTC)
 
 type helmCall struct {
-	addon  addon.Name
-	action addon.Action
-	values map[string]any
+	addon   addon.Name
+	action  addon.Action
+	attempt string
+	values  map[string]any
 }
 
 // fakeHelm records its calls; run, when set, decides how one ends.
@@ -43,8 +47,8 @@ type fakeHelm struct {
 
 func newFakeHelm() *fakeHelm { return &fakeHelm{calls: make(chan helmCall, 16)} }
 
-func (h *fakeHelm) Apply(ctx context.Context, n addon.Name, action addon.Action, values map[string]any) error {
-	h.calls <- helmCall{n, action, values}
+func (h *fakeHelm) Apply(ctx context.Context, n addon.Name, action addon.Action, attempt string, values map[string]any) error {
+	h.calls <- helmCall{n, action, attempt, values}
 	if h.run != nil {
 		return h.run(ctx)
 	}
@@ -66,6 +70,27 @@ func revision(n addon.Name, number int, status string, age time.Duration) *corev
 		Labels:            map[string]string{"owner": "helm", "name": chart, "status": status, "version": strconv.Itoa(number)},
 		CreationTimestamp: metav1.NewTime(testTime.Add(-age)),
 	}}
+}
+
+// released gives a revision the content Helm stores: base64 of gzipped JSON.
+func released(t *testing.T, secret *corev1.Secret, version string) *corev1.Secret {
+	t.Helper()
+	var packed bytes.Buffer
+	writer := gzip.NewWriter(&packed)
+	if _, err := writer.Write([]byte(`{"name":"gameplane-sftp","chart":{"metadata":{"version":"` + version + `"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	secret.Data = map[string][]byte{"release": []byte(base64.StdEncoding.EncodeToString(packed.Bytes()))}
+	return secret
+}
+
+// attempted marks a revision as made by, or on top of, an installer's run.
+func attempted(secret *corev1.Secret, attempt string) *corev1.Secret {
+	secret.Labels[attemptLabel] = attempt
+	return secret
 }
 
 func newInstaller(t *testing.T, helm Helm, objects ...runtime.Object) *Installer {
@@ -140,7 +165,7 @@ func TestInstall(t *testing.T) {
 		t.Fatalf("run = %+v", run)
 	}
 	call := <-helm.calls
-	if call.addon != addon.SFTP || call.action != addon.ActionInstall || call.values["serviceType"] != "NodePort" {
+	if call.addon != addon.SFTP || call.action != addon.ActionInstall || call.values["serviceType"] != "NodePort" || call.attempt != firstID+"-1" {
 		t.Fatalf("helm call = %+v", call)
 	}
 
@@ -167,6 +192,9 @@ func TestRequestsRefused(t *testing.T) {
 		{"asked too long ago", requestEntry(t, addon.ActionInstall, nil, testTime.Add(-time.Hour)), nil, "ask again"},
 		{"upgrade of a missing add-on", requestEntry(t, addon.ActionUpgrade, nil, testTime), nil, "not installed"},
 		{"installed already", requestEntry(t, addon.ActionInstall, nil, testTime), []runtime.Object{record(addon.SFTP, testVersion), revision(addon.SFTP, 1, "deployed", time.Hour)}, "already installed"},
+		{"settings of a failed upgrade", requestEntry(t, addon.ActionInstall, nil, testTime), []runtime.Object{record(addon.SFTP, testVersion), revision(addon.SFTP, 1, "superseded", time.Hour), revision(addon.SFTP, 2, "failed", time.Minute)}, "already installed"},
+		{"installed, record gone", requestEntry(t, addon.ActionInstall, nil, testTime), []runtime.Object{released(t, revision(addon.SFTP, 1, "deployed", time.Hour), "0.7.0")}, "already installed"},
+		{"newer than the panel, record gone", requestEntry(t, addon.ActionUpgrade, nil, testTime), []runtime.Object{released(t, revision(addon.SFTP, 1, "deployed", time.Hour), "0.9.0")}, "newer than the panel"},
 		{"newer than the panel", requestEntry(t, addon.ActionUpgrade, nil, testTime), []runtime.Object{record(addon.SFTP, "0.9.0"), revision(addon.SFTP, 1, "deployed", time.Hour)}, "newer than the panel"},
 		{"Flux", requestEntry(t, addon.ActionUpgrade, nil, testTime), []runtime.Object{flux, revision(addon.SFTP, 1, "deployed", time.Hour)}, "Flux"},
 		{"Argo CD", requestEntry(t, addon.ActionUpgrade, nil, testTime), []runtime.Object{argo}, "Argo CD"},
@@ -212,7 +240,7 @@ func TestInterruptedRun(t *testing.T) {
 	i := newInstaller(t, helm,
 		configMap(addon.RequestConfigMap, map[string]string{"sftp": entry}),
 		configMap(addon.StatusConfigMap, map[string]string{"sftp": encode(t, running)}),
-		revision(addon.SFTP, 1, "pending-install", time.Second))
+		attempted(revision(addon.SFTP, 1, "pending-install", time.Second), firstID+"-1"))
 	run := pollOnce(t, i, addon.SFTP)
 	if run.State != addon.RunSucceeded || run.Attempts != 2 || !run.StartedAt.Equal(running.StartedAt) {
 		t.Fatalf("run = %+v", run)
@@ -232,22 +260,99 @@ func TestInterruptedRun(t *testing.T) {
 	}
 }
 
-// Someone's own helm command may be at work: only an old lock is removed.
-func TestForeignLock(t *testing.T) {
+// An unfinished revision that is not the installer's own may be an admin's
+// command at work, however old it is: it stays, and the run says why.
+func TestUnfinishedRevision(t *testing.T) {
+	const other = "ffffffffffffffffffffffffffffffff-1"
 	for name, tt := range map[string]struct {
-		age  time.Duration
-		kept int
-	}{"fresh": {time.Minute, 1}, "abandoned": {time.Hour, 0}} {
+		revisions []*corev1.Secret
+		own       bool
+	}{
+		"command, first install": {[]*corev1.Secret{revision(addon.SFTP, 1, "pending-install", time.Hour)}, false},
+		"command after a run":    {[]*corev1.Secret{attempted(revision(addon.SFTP, 1, "deployed", time.Hour), other), attempted(revision(addon.SFTP, 2, "pending-upgrade", time.Hour), other)}, false},
+		"rollback after a run":   {[]*corev1.Secret{attempted(revision(addon.SFTP, 9, "superseded", time.Hour), other), attempted(revision(addon.SFTP, 10, "pending-rollback", time.Hour), other)}, false},
+		"run of the installer":   {[]*corev1.Secret{revision(addon.SFTP, 1, "deployed", time.Hour), attempted(revision(addon.SFTP, 2, "pending-upgrade", time.Second), other)}, true},
+	} {
 		t.Run(name, func(t *testing.T) {
-			i := newInstaller(t, newFakeHelm(),
-				configMap(addon.RequestConfigMap, map[string]string{"sftp": requestEntry(t, addon.ActionInstall, nil, testTime)}),
-				configMap(addon.StatusConfigMap, nil), revision(addon.SFTP, 1, "pending-install", tt.age))
-			pollOnce(t, i, addon.SFTP)
+			helm := newFakeHelm()
+			action := addon.ActionUpgrade
+			objects := []runtime.Object{configMap(addon.StatusConfigMap, nil)}
+			if len(tt.revisions) == 1 {
+				action = addon.ActionInstall
+			} else {
+				objects = append(objects, record(addon.SFTP, "0.7.0"))
+			}
+			objects = append(objects, configMap(addon.RequestConfigMap, map[string]string{"sftp": requestEntry(t, action, nil, testTime)}))
+			for _, secret := range tt.revisions {
+				objects = append(objects, secret)
+			}
+			i := newInstaller(t, helm, objects...)
+			run := pollOnce(t, i, addon.SFTP)
+			newest := tt.revisions[len(tt.revisions)-1].Name
 			secrets, err := i.Client.CoreV1().Secrets(testNamespace).List(t.Context(), metav1.ListOptions{})
-			if err != nil || len(secrets.Items) != tt.kept {
-				t.Fatalf("%d revisions kept (%v), want %d", len(secrets.Items), err, tt.kept)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.own {
+				if run.State != addon.RunSucceeded || len(secrets.Items) != len(tt.revisions)-1 || len(helm.calls) != 1 {
+					t.Fatalf("run = %+v, %d revisions left", run, len(secrets.Items))
+				}
+				return
+			}
+			if run.State != addon.RunFailed || !strings.Contains(run.Error, newest) || len(secrets.Items) != len(tt.revisions) || len(helm.calls) != 0 {
+				t.Fatalf("run = %+v, %d revisions left", run, len(secrets.Items))
 			}
 		})
+	}
+}
+
+// Without its record the add-on is still installed: an upgrade keeps its
+// settings and writes the record again.
+func TestMissingRecord(t *testing.T) {
+	helm := newFakeHelm()
+	i := newInstaller(t, helm,
+		configMap(addon.RequestConfigMap, map[string]string{"sftp": requestEntry(t, addon.ActionUpgrade, nil, testTime)}), configMap(addon.StatusConfigMap, nil),
+		released(t, revision(addon.SFTP, 2, "deployed", time.Hour), testVersion), revision(addon.SFTP, 1, "superseded", 2*time.Hour))
+	seen, _, err := i.observe(t.Context(), addon.SFTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !seen.Installed || !seen.RecordMissing || !seen.Settled || seen.Version != testVersion || seen.Manager != addon.ManagerHelm {
+		t.Fatalf("seen = %+v", seen)
+	}
+	if run := pollOnce(t, i, addon.SFTP); run.State != addon.RunSucceeded {
+		t.Fatalf("run = %+v", run)
+	}
+	if call := <-helm.calls; call.action != addon.ActionUpgrade {
+		t.Fatalf("helm call = %+v", call)
+	}
+
+	// A first install that failed, or one from before an uninstall, has no
+	// settings to keep.
+	for name, revisions := range map[string][]runtime.Object{
+		"never deployed":         {revision(addon.SFTP, 1, "failed", time.Hour)},
+		"uninstalled":            {revision(addon.SFTP, 1, "superseded", 2*time.Hour), revision(addon.SFTP, 2, "uninstalled", time.Hour)},
+		"failed after uninstall": {revision(addon.SFTP, 1, "uninstalled", 2*time.Hour), revision(addon.SFTP, 2, "failed", time.Hour)},
+		"nothing in Helm at all": nil,
+	} {
+		seen, _, err := newInstaller(t, helm, revisions...).observe(t.Context(), addon.SFTP)
+		if err != nil || seen != (addon.Observed{}) {
+			t.Errorf("%s: seen = %+v, %v", name, seen, err)
+		}
+	}
+	if _, _, err := newInstaller(t, helm, revision(addon.SFTP, 1, "deployed", time.Hour)).observe(t.Context(), addon.SFTP); err == nil {
+		t.Error("an unreadable revision passed as an add-on")
+	}
+}
+
+func TestDeployedAt(t *testing.T) {
+	secret := revision(addon.SFTP, 1, "deployed", time.Hour)
+	for modified, want := range map[string]time.Time{"": testTime.Add(-time.Hour), strconv.FormatInt(testTime.Add(-time.Minute).Unix(), 10): testTime.Add(-time.Minute)} {
+		secret.Labels["modifiedAt"] = modified
+		seen, _, err := newInstaller(t, newFakeHelm(), record(addon.SFTP, testVersion), secret).observe(t.Context(), addon.SFTP)
+		if err != nil || seen.DeployedAt == nil || !seen.DeployedAt.Equal(want) {
+			t.Errorf("modifiedAt %q: seen = %+v, %v; want %s", modified, seen, err, want)
+		}
 	}
 }
 
@@ -299,7 +404,7 @@ func TestReport(t *testing.T) {
 	}
 	cancel()
 	<-cancelled
-	want := addon.Observed{Installed: true, Version: testVersion, Manager: addon.ManagerHelm}
+	want := addon.Observed{Installed: true, Version: testVersion, Manager: addon.ManagerHelm, Settled: true}
 	if status.Version != testVersion || status.Addons[addon.DNS] != want || status.Addons[addon.SFTP].Installed {
 		t.Fatalf("status = %+v", status)
 	}
@@ -335,18 +440,18 @@ func TestCLI(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "out")
 	t.Setenv("OUT", out)
 	cli := cliWith(t, `{ echo "$@"; cat; } > "$OUT"`)
-	if err := cli.Apply(t.Context(), addon.SFTP, addon.ActionInstall, map[string]any{"serviceType": "NodePort"}); err != nil {
+	if err := cli.Apply(t.Context(), addon.SFTP, addon.ActionInstall, "run-1", map[string]any{"serviceType": "NodePort"}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "upgrade gameplane-sftp /charts/gameplane-sftp.tgz --namespace gameplane-system --wait --timeout 5m0s --install --reset-values --values -\n{\"serviceType\":\"NodePort\"}"
+	want := "upgrade gameplane-sftp /charts/gameplane-sftp.tgz --namespace gameplane-system --wait --timeout 5m0s --labels gameplane.local/addon-attempt=run-1 --install --reset-values --values -\n{\"serviceType\":\"NodePort\"}"
 	if string(data) != want {
 		t.Fatalf("helm got %q, want %q", data, want)
 	}
-	if err := cli.Apply(t.Context(), addon.SFTP, addon.ActionUpgrade, nil); err != nil {
+	if err := cli.Apply(t.Context(), addon.SFTP, addon.ActionUpgrade, "run-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if data, err = os.ReadFile(out); err != nil || !strings.Contains(string(data), "--reset-then-reuse-values") || strings.Contains(string(data), "--install") {
@@ -355,16 +460,16 @@ func TestCLI(t *testing.T) {
 }
 
 func TestCLIErrors(t *testing.T) {
-	err := cliWith(t, `echo "level=WARN msg=old" >&2; echo "Error: UPGRADE FAILED: not ready" >&2; exit 1`).Apply(t.Context(), addon.SFTP, addon.ActionInstall, nil)
+	err := cliWith(t, `echo "level=WARN msg=old" >&2; echo "Error: UPGRADE FAILED: not ready" >&2; exit 1`).Apply(t.Context(), addon.SFTP, addon.ActionInstall, "run-1", nil)
 	if err == nil || err.Error() != "UPGRADE FAILED: not ready" {
 		t.Fatalf("error = %v", err)
 	}
-	if err := cliWith(t, `exit 3`).Apply(t.Context(), addon.SFTP, addon.ActionInstall, nil); err == nil || !strings.Contains(err.Error(), "exit status 3") {
+	if err := cliWith(t, `exit 3`).Apply(t.Context(), addon.SFTP, addon.ActionInstall, "run-1", nil); err == nil || !strings.Contains(err.Error(), "exit status 3") {
 		t.Fatalf("silent failure = %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	if err := cliWith(t, `exec sleep 30`).Apply(ctx, addon.SFTP, addon.ActionInstall, nil); !errors.Is(err, context.DeadlineExceeded) {
+	if err := cliWith(t, `exec sleep 30`).Apply(ctx, addon.SFTP, addon.ActionInstall, "run-1", nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("stopped run = %v", err)
 	}
 	if got := helmReason("Error: " + strings.Repeat("x", 2*maxErrorBytes)); len(got) > maxErrorBytes+len("…") {

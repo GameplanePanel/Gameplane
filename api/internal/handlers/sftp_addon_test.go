@@ -94,6 +94,11 @@ func TestSFTPAddon_EndpointNodePort(t *testing.T) {
 	if ep, ok := source(t.Context(), scope.DefaultCluster); !ok || ep.Port != 31022 {
 		t.Fatalf("endpoint = %+v, %v; want port 31022", ep, ok)
 	}
+	// The chart takes a bare IPv6 address, which is shown like a bracketed one.
+	sftp.rec.PublicAddress = "2001:db8::1"
+	if ep, ok := source(t.Context(), scope.DefaultCluster); !ok || ep.Address != "2001:db8::1" || ep.Port != 31022 {
+		t.Fatalf("endpoint = %+v, %v; want 2001:db8::1 and port 31022", ep, ok)
+	}
 	// A port in the address wins: a router can forward another one.
 	sftp.rec.PublicAddress = "files.example.com:22"
 	if ep, ok := source(t.Context(), scope.DefaultCluster); !ok || ep.Port != 22 {

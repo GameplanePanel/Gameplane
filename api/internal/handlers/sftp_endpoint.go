@@ -19,6 +19,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/GameplanePanel/gameplane/addon"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -200,6 +201,8 @@ func LocalSFTPEndpointSource(m SFTPClusterMount, defaultCluster string) SFTPEndp
 		if !m.Enabled || cluster != defaultCluster || m.PublicAddress == "" {
 			return SFTPEndpoint{}, false
 		}
+		// The chart takes the address as it was typed.
+		m.PublicAddress = addon.BracketIPv6(m.PublicAddress)
 		if !validSFTPAddress(m.PublicAddress) {
 			slog.Warn("sftp: invalid publicAddress, endpoint not shown")
 			return SFTPEndpoint{}, false

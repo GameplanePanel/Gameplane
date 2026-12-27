@@ -92,6 +92,14 @@ type Observed struct {
 	Manager   Manager `json:"manager,omitempty"`
 	// Deployed is true when the last Helm revision ended well.
 	Deployed bool `json:"deployed,omitempty"`
+	// DeployedAt is when that revision ended.
+	DeployedAt *time.Time `json:"deployedAt,omitempty"`
+	// Settled is true when a revision has ended well since the add-on was last
+	// uninstalled: it has settings, which another install would reset.
+	Settled bool `json:"settled,omitempty"`
+	// RecordMissing is true when Helm has the add-on but its presence record
+	// is gone, so the panel cannot see it. An upgrade writes the record again.
+	RecordMissing bool `json:"recordMissing,omitempty"`
 }
 
 // InstallerStatus is the KeyInstaller entry of StatusConfigMap.

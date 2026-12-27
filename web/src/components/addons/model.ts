@@ -19,9 +19,9 @@ export function badgeOf(entry: AddonEntry): AddonBadge {
   return entry.action === "upgrade" ? { ...badge, text: R.behindHere } : badge;
 }
 
-/** Who to ask for a change of an add-on that Helm does not manage. */
+/** Who to ask for a change of an add-on that Helm does not manage, in any state. */
 export function managedBy(entry: AddonEntry): MessageDescriptor | undefined {
-  return entry.manager && entry.state === "behind" ? addonManager[entry.manager] : undefined;
+  return entry.manager && addonManager[entry.manager];
 }
 
 /** The Helm command, unless a run or another tool would be in its way. */

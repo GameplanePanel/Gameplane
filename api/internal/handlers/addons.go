@@ -130,7 +130,7 @@ func MountAddonsWithInstaller(r chi.Router, source AddonSource, version, namespa
 				entry.UpgradeCommand = addonUpgradeCommand(status.Name, version, namespace)
 			}
 			if runs != nil {
-				runs.fill(&entry, status, install.Allowed)
+				runs.fill(&entry, status, install.Allowed, addonUpgradeCommand(status.Name, version, namespace))
 			}
 			entries = append(entries, entry)
 		}

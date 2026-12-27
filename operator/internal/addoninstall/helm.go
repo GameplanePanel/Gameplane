@@ -24,9 +24,10 @@ const (
 	maxErrorBytes = 1500
 )
 
-// Helm runs one install or upgrade of an add-on chart.
+// Helm runs one install or upgrade of an add-on chart. attempt is unique to the
+// call and is kept on the Helm revision it makes, as the label attemptLabel.
 type Helm interface {
-	Apply(ctx context.Context, n addon.Name, action addon.Action, values map[string]any) error
+	Apply(ctx context.Context, n addon.Name, action addon.Action, attempt string, values map[string]any) error
 }
 
 // CLI runs the helm command on the charts of the installer's image, so the
@@ -42,10 +43,11 @@ func ChartFile(dir string, n addon.Name) string {
 }
 
 // Apply installs or upgrades the add-on and waits until its parts are ready.
-func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, values map[string]any) error {
+func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, attempt string, values map[string]any) error {
 	args := []string{
 		"upgrade", addon.ChartName(n), ChartFile(c.ChartsDir, n),
 		"--namespace", c.Namespace, "--wait", "--timeout", helmTimeout.String(),
+		"--labels", attemptLabel + "=" + attempt,
 	}
 	if action == addon.ActionUpgrade {
 		// The settings stay, and settings that are new in this version get
