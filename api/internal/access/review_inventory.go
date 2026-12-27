@@ -8,6 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -68,10 +69,33 @@ func (rt Runtime) reviewCurrent(ctx context.Context, pin kube.WorkloadClientPin,
 // servers the reviewer cannot see. Callers must verify the scope before use
 // and apply each subject's own policy before projecting any visible result.
 func (rt Runtime) ReviewServers(ctx context.Context, id scope.WorkloadIdentity) ([]Server, bool) {
-	if rt.Registry == nil || !id.Verified() || id.Namespace == "*" || !scope.Allowed(id.Namespace) {
+	if rt.Registry == nil {
 		return nil, true
 	}
-	pin := rt.Registry.PinWorkloadClient(id.Cluster)
+	servers, partial := rt.reviewServers(ctx, rt.Registry.PinWorkloadClient(id.Cluster), id)
+	for i := range servers {
+		partial = partial || servers[i].InventoryIncomplete()
+	}
+	return servers, partial
+}
+
+// ReviewServerViews restricts a collection review to the caller's visible
+// servers. The flag covers enumeration only. Any row-specific evidence must
+// be reported only after rechecking that row's final visibility.
+func (rt Runtime) ReviewServerViews(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity) (map[int]Binding, bool) {
+	caller := auth.UserFromContext(ctx)
+	if caller == nil || caller.ID <= 0 || rt.Store == nil {
+		return nil, true
+	}
+	servers, partial := rt.reviewServers(ctx, pin, id)
+	views, err := rt.visibleInventory(ctx, pin, id, caller.ID, servers)
+	return views, partial || err != nil
+}
+
+func (rt Runtime) reviewServers(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity) ([]Server, bool) {
+	if !id.Verified() || id.Namespace == "*" || !scope.Allowed(id.Namespace) {
+		return nil, true
+	}
 	k := pin.Client()
 	if !pin.Current(rt.Registry, id.Cluster) || k.Dynamic == nil {
 		return nil, true
@@ -90,7 +114,6 @@ func (rt Runtime) ReviewServers(ctx context.Context, id scope.WorkloadIdentity) 
 		if servers[i].Object == nil {
 			return nil, true
 		}
-		partial = partial || servers[i].InventoryIncomplete()
 	}
 	return servers, partial
 }

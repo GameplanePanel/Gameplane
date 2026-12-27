@@ -264,38 +264,81 @@ func TestRootPolicyScopeAndConfigMapIdentity(t *testing.T) {
 }
 
 func TestRootPolicyImpactRechecksEarlierRows(t *testing.T) {
-	for _, mode := range []string{"both", "revoked", "hidden", "incomplete"} {
+	for _, mode := range []string{"both", "revoked", "revoked-after-policy-read", "revoked-last-scope", "missing-pin", "revoked-by-block", "hidden", "incomplete"} {
 		t.Run(mode, func(t *testing.T) {
+			namespaces := []string{scope.DefaultNamespace}
+			if mode == "revoked-last-scope" || mode == "revoked" || mode == "revoked-by-block" {
+				namespaces = append(namespaces, "additional")
+			}
+			withAllowedNamespaces(t, namespaces)
 			rt, actor, home, gs := inlineTestPlacement(t, "security:rootOverrides:read", "servers:read")
 			rt.Registry.SetControlPlaneNamespace(secSetNamespace)
-			installRootSwitch(t, home, "true")
+			cs := installRootSwitch(t, home, "true")
 			ctx := t.Context()
 			servers := home.Dynamic.Resource(kube.GVRs["servers"]).Namespace(scope.DefaultNamespace)
 			runAsRoot := map[string]any{"runAsUser": map[string]any{"value": int64(0)}}
 			if err := unstructured.SetNestedMap(gs.Object, runAsRoot, "spec", "security"); err != nil {
 				t.Fatal(err)
 			}
+			if mode == "missing-pin" || mode == "revoked-by-block" {
+				gs.SetAnnotations(map[string]string{kube.EffectiveTemplateRevisionAnnotation: strings.Repeat("a", 64)})
+			}
 			if _, err := servers.Update(ctx, gs, metav1.UpdateOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			second := gs.DeepCopy()
 			second.SetName("second")
+			second.SetAnnotations(nil)
 			second.SetUID("second-uid")
-			if _, err := servers.Create(ctx, second, metav1.CreateOptions{}); err != nil {
+			second.SetNamespace(namespaces[len(namespaces)-1])
+			if _, err := home.Dynamic.Resource(kube.GVRs["servers"]).Namespace(second.GetNamespace()).Create(ctx, second, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			dyn := home.Dynamic.(*dynamicfake.FakeDynamicClient)
+			dyn.ClearActions()
 			want := 2
+			changed := false
+			revoke := func() {
+				if !changed {
+					changed = true
+					if mode == "revoked-by-block" {
+						if err := blockContentAction(ctx, rt, actor.ID, "server.view"); err != nil {
+							t.Error(err)
+						}
+						return
+					}
+					if _, err := rt.Store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission='servers:read'"); err != nil {
+						t.Error(err)
+					}
+				}
+			}
 			switch mode {
 			case "revoked":
 				want = 0
-				changed := false
 				dyn.PrependReactor("get", "gameservers", func(action clienttesting.Action) (bool, runtime.Object, error) {
-					if !changed && action.(clienttesting.GetAction).GetName() == "second" {
-						changed = true
-						if _, err := rt.Store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission='servers:read'"); err != nil {
-							t.Error(err)
+					if action.(clienttesting.GetAction).GetName() == "second" {
+						revoke()
+					}
+					return false, nil, nil
+				})
+			case "revoked-after-policy-read", "revoked-last-scope", "revoked-by-block":
+				want = 0
+				if mode == "revoked-by-block" {
+					want = 1
+				}
+				reads := 0
+				cs.PrependReactor("get", "configmaps", func(a clienttesting.Action) (bool, runtime.Object, error) {
+					if a.(clienttesting.GetAction).GetName() == securitySettingsConfigMap {
+						reads++
+						if reads == 2 && mode == "revoked-after-policy-read" {
+							revoke()
 						}
+					}
+					return false, nil, nil
+				})
+				cs.PrependReactor("get", "namespaces", func(a clienttesting.Action) (bool, runtime.Object, error) {
+					if reads >= 2 && a.(clienttesting.GetAction).GetName() == "additional" {
+						revoke()
 					}
 					return false, nil, nil
 				})
@@ -314,9 +357,21 @@ func TestRootPolicyImpactRechecksEarlierRows(t *testing.T) {
 				})
 			}
 			rr := doWithUser(t, mountedRootSettings(rt), http.MethodGet, "/security-settings?preview=disable", nil, actor)
+			if strings.HasPrefix(mode, "revoked") && !changed {
+				t.Fatal("did not reach the requested revocation boundary")
+			}
+			if mode == "both" {
+				calls := map[string]int{}
+				for _, a := range dyn.Actions() {
+					calls[a.GetVerb()+" "+a.GetResource().Resource]++
+				}
+				if calls["list gameservers"] != 2 || calls["get gameservers"] != 0 || calls["get gametemplates"] != 1 {
+					t.Fatalf("root preview issued redundant per-server reads: %v", calls)
+				}
+			}
 			var resp securitySettingsBody
 			if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &resp) != nil || resp.RestartImpact == nil ||
-				resp.RestartImpact.VisibleServers != want || mode == "incomplete" && !resp.RestartImpact.Partial ||
+				resp.RestartImpact.VisibleServers != want || resp.RestartImpact.Partial != (mode == "incomplete") ||
 				strings.Contains(rr.Body.String(), gs.GetName()) || strings.Contains(rr.Body.String(), "second-uid") {
 				t.Fatalf("unexpected root impact %d %s", rr.Code, rr.Body)
 			}

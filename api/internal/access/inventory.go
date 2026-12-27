@@ -85,9 +85,18 @@ func (rt Runtime) inventory(ctx context.Context, pin kube.WorkloadClientPin, id 
 		return nil, errInventoryRead
 	}
 	servers, readErr := rt.refreshPage(ctx, pin, id, refs, scan)
-	if len(servers) == 0 {
-		return nil, readErr
+	views, err := rt.visibleInventory(ctx, pin, id, caller.ID, servers)
+	if err != nil {
+		return views, err
 	}
+	return views, readErr
+}
+
+func (rt Runtime) visibleInventory(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, actor int64, servers []Server) (map[int]Binding, error) {
+	if len(servers) == 0 {
+		return nil, nil
+	}
+	var readErr error
 	if ctx.Err() != nil || !pin.Current(rt.Registry, id.Cluster) {
 		return nil, errInventoryRead
 	}
@@ -107,7 +116,7 @@ func (rt Runtime) inventory(ctx context.Context, pin kube.WorkloadClientPin, id 
 	if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
 		return nil, err
 	}
-	snapshots, err := LoadInventoryIn(ctx, tx, caller.ID, targets)
+	snapshots, err := LoadInventoryIn(ctx, tx, actor, targets)
 	if err != nil {
 		return nil, err
 	}
