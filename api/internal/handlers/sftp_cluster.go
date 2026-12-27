@@ -40,6 +40,9 @@ type SFTPClusterMount struct {
 	Enabled bool
 	// Port is the SFTP port the endpoint listens on. PublicAddress may carry its own port instead.
 	Port int
+	// NodePortService names the Service in Namespace whose node port users reach, when Kubernetes picked that
+	// port. It then replaces Port.
+	NodePortService string
 }
 
 // current returns m with the endpoint fields taken from the add-on's record, when m follows one. An endpoint
@@ -56,6 +59,7 @@ func (m SFTPClusterMount) current() SFTPClusterMount {
 	m.PublicAddress = rec.PublicAddress
 	m.HostKeySecret = rec.HostKeySecret
 	m.Port = rec.Port
+	m.NodePortService = rec.NodePortService
 	return m
 }
 

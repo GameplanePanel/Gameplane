@@ -64,3 +64,18 @@ wins. With image.digests.<component> set, the reference is
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- /*
+gameplane-lib.imagePullSecrets is the JSON list for a pod's imagePullSecrets:
+the add-on's own image.pullSecrets, or those of the main install, whose
+registry the images come from. A render without a cluster has only its own.
+*/ -}}
+{{- define "gameplane-lib.imagePullSecrets" -}}
+{{- $out := (.Values.image | default dict).pullSecrets | default list -}}
+{{- if not $out -}}
+{{- range splitList "," (include "gameplane-lib.install" . | fromJson).imagePullSecrets -}}
+{{- if . -}}{{- $out = append $out (dict "name" .) -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $out | toJson -}}
+{{- end -}}
