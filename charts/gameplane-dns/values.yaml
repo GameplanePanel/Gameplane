@@ -89,7 +89,8 @@ main:
   operatorEnabled: null
   standalone: null
   podSecurityVersion: ""
-  # Empty = the release namespace.
+  # Where the panel and the operator keep credentials: the key controlPlaneNamespace of the
+  # ConfigMap gameplane-install, <release namespace>-credentials unless the main chart sets another.
   controlPlaneNamespace: ""
   # Comma-separated lists and mode of the main chart's networkPolicies; empty = its defaults.
   apiServerCIDRs: ""
