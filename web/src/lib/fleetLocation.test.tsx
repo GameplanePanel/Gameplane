@@ -111,7 +111,7 @@ describe("fleet location follows router navigation", () => {
       expect(screen.getByRole("tab", { name: "Backups" })).toHaveAttribute("aria-selected", "true");
       await userEvent.click(screen.getByRole("button", { name: /^Filter$/ }));
       expect(screen.getByRole("button", { name: /Filter by cluster/ })).toHaveTextContent("All clusters");
-      screen.getByRole("button", { name: "Clear" }).focus();
+      act(() => screen.getByRole("button", { name: "Clear" }).focus());
       await userEvent.keyboard("{Escape}");
       expect(screen.queryByRole("button", { name: /Filter by cluster/ })).not.toBeInTheDocument();
 
@@ -119,7 +119,7 @@ describe("fleet location follows router navigation", () => {
       await waitFor(() => expect(screen.getByRole("tab", { name: "Schedules" })).toHaveAttribute("aria-selected", "true"));
       await userEvent.click(screen.getByRole("button", { name: /^Filter\s*1$/ }));
       expect(screen.getByRole("button", { name: /Filter by cluster/ })).toHaveTextContent("remote");
-      screen.getByRole("button", { name: "Clear" }).focus();
+      act(() => screen.getByRole("button", { name: "Clear" }).focus());
       await userEvent.keyboard("{Escape}");
       expect(screen.queryByRole("button", { name: /Filter by cluster/ })).not.toBeInTheDocument();
       expect(router.state.location.search).toMatchObject({ tab: "schedules", cluster: "remote" });
@@ -127,7 +127,7 @@ describe("fleet location follows router navigation", () => {
       await waitFor(() => expect(screen.getByRole("tab", { name: "Backups" })).toHaveAttribute("aria-selected", "true"));
       await userEvent.click(screen.getByRole("button", { name: /^Filter$/ }));
       expect(screen.getByRole("button", { name: /Filter by cluster/ })).toHaveTextContent("All clusters");
-      screen.getByRole("button", { name: "Clear" }).focus();
+      act(() => screen.getByRole("button", { name: "Clear" }).focus());
       await userEvent.keyboard("{Escape}");
       expect(screen.queryByRole("button", { name: /Filter by cluster/ })).not.toBeInTheDocument();
     } finally {

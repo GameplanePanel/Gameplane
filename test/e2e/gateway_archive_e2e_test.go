@@ -189,7 +189,7 @@ func (p *gatewayParity) archiveConfirmation(t *testing.T) {
 			}
 			name := selection.Restore
 			restores := s.env.Dyn.Resource(restoreGVR).Namespace(ns)
-			cleanupCreatedCR(t, restores, name, types.UID(selection.RestoreUID))
+			cleanupCreatedCR(t.Context(), t, restores, name, types.UID(selection.RestoreUID))
 			staged := archiveWaitRestorePhaseAt(t, s.env, ns, name, "AwaitingConfirmation", 5*time.Minute)
 			if string(staged.GetUID()) != selection.RestoreUID || staged.GetAnnotations()["gameplane.local/access-server-uid"] != s.uid || staged.GetGeneration() < 1 {
 				t.Fatal("staged archive lacks the selected Restore and GameServer identities")

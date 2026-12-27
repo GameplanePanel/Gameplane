@@ -21,12 +21,13 @@ interface Props {
   controls: TunnelControls;
   stored?: GameServerTunnel;
   resourceVersion?: string;
+  settingsRevision?: string;
   net: GameServerNetworking;
   setNet: (value: GameServerNetworking) => void;
   onValidityChange?: (valid: boolean) => void;
 }
 
-export function FullTunnelSettings({ target, controls, stored, resourceVersion, net, setNet, onValidityChange }: Props) {
+export function FullTunnelSettings({ target, controls, stored, resourceVersion, settingsRevision, net, setNet, onValidityChange }: Props) {
   const intl = useOptionalIntl();
   const tunnel = net.tunnel;
   const changed = !sameTunnel(stored, tunnel);
@@ -154,6 +155,7 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
             target={target}
             controls={controls}
             resourceVersion={resourceVersion ?? ""}
+            settingsRevision={settingsRevision}
             savedProvider={stored?.provider ?? null}
             enabled={stored?.enabled}
             locked={changed}

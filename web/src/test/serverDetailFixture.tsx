@@ -53,6 +53,7 @@ beforeEach(() => {
       availableActions: ["server.view", "files.list", "content.view", "players.count", "backups.view",
         ...(detailView.showLogs ? ["logs.history", "logs.live"] : []),
         ...(detailView.canWrite ? ["power.start", "power.stop", "power.restart", "power.wake", "console.send"] : [])],
+      canViewSetupLogs: detailView.showLogs,
       fullSettings: detailView.canWrite,
       capture: {read:detailView.canWrite && detailView.canReadCapture, enabled:detailView.captureEnabled, enable:detailView.canWrite, disable:detailView.canWrite, start:detailView.canWrite},
       canWrite: detailView.canWrite, canControl: detailView.canWrite, canConsole: detailView.canWrite,

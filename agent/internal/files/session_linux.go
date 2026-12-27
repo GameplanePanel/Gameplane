@@ -200,7 +200,7 @@ func (h *handler) editOpen(w http.ResponseWriter, req *http.Request) {
 				return errors.New("edit session needs a file")
 			}
 			// A create-only opener cannot copy a file that appeared after
-			// the absence check. Publication still uses RENAME_NOREPLACE.
+			// the absence check. Publication still atomically refuses a collision.
 			if keep && !excl && h.allowed(relative(comps), "read", "write") {
 				n, copyErr := h.copyCurrent(tmp, comps, mode == storeExisting)
 				if copyErr != nil {

@@ -22,7 +22,7 @@ A successful run is the only event that licenses updating `Last Verified` to the
 
 **Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/v-rising`  
-**Dependencies:** stdlib + shared protocol family `a2s` (Go 1.25+); tested against trueosiris/vrising:2026-04-23-1036 (UNMEASURED against a real server — see "Measured connectivity")
+**Dependencies:** stdlib + shared `protocol/a2sproto` and `protocol/joindepth`; tested against trueosiris/vrising:2026-04-23-1036 (UNMEASURED against a real server — see "Measured connectivity")
 
 ## Purpose
 
@@ -30,7 +30,7 @@ End-to-end test harness for V Rising, proving that a Gameplane-managed V Rising 
 
 1. Implements a probe application (`app.go`) that runs as a Kubernetes Job inside the test cluster.
 2. Connects to the game server via cluster network (Service DNS) rather than `kubectl port-forward`, exercising the real network path a player uses.
-3. Sends an A2S_INFO request to the query port (9877) via the shared `protocol/a2s` package and requires a well-formed A2S_INFO response.
+3. Sends an A2S_INFO request to the query port (9877) via the shared `protocol/a2sproto` package and requires a well-formed A2S_INFO response.
 4. On failure, sends one bounded, non-gating raw-byte diagnostic probe for evidence.
 5. Logs all probe results and measurements for visibility into server responsiveness.
 
@@ -38,7 +38,7 @@ This is part of the game-bot test suite (`test/e2e/vrising_bot_e2e_test.go`) and
 
 ## Responsibilities
 
-1. **A2S_INFO query:** Send a real A2S_INFO request (via the shared `protocol/a2s` package) to the query port (9877) and parse the response.
+1. **A2S_INFO query:** Send a real A2S_INFO request (via the shared `protocol/a2sproto` package) to the query port (9877) and parse the response.
 2. **Diagnostic logging:** On A2S success, log the parsed server name/map/player count. On failure, send one bounded, non-gating raw-byte diagnostic and log the response (or explicitly log silence).
 3. **Depth measurement:** Return QUERY if the query port answers A2S_INFO. Deeper join depths cannot be measured without documented join-protocol knowledge.
 4. **Retrying:** The probe retries A2S because the server may be bootstrapping — it may bind the query port after the game port becomes ready.
@@ -58,7 +58,7 @@ test/e2e/internal/v-rising/
 └── spec.md                     # This file
 ```
 
-The probe imports the shared `a2s` protocol family from `test/e2e/internal/protocol/`. No game-specific protocol subpackage; V Rising's query port speaks plain A2S (see "Measured connectivity" below), so no per-game wire-format work is needed.
+The probe imports the shared `a2sproto` protocol family from `test/e2e/internal/protocol/`. No game-specific protocol subpackage; V Rising's query port speaks plain A2S (see "Measured connectivity" below), so no per-game wire-format work is needed.
 
 ## External interface / contracts
 
@@ -89,30 +89,21 @@ Reference: https://developer.valvesoftware.com/wiki/Server_queries
 ### App (`app.go`)
 
 **`func main()`**
-- Calls `probe.ParseFlags()` to register and parse shared flags (`-addr`, `-deadline`, `-expect-depth`).
-- Calls `probe.Main()` with a closure that runs `probeVRising`.
-- Exits 0 only if `probeVRising` returns the expected depth.
+- Parses the flags `-addr`, `-deadline`, `-expect-depth` and `-expect-fail`.
+- Calls `probeVRising`, prints the `VERDICT` line and exits with the `joindepth` exit code.
 
-**`func probeVRising(ctx context.Context, addr string) (probe.Depth, error)`**
-- Retries `a2s.QueryInfo` until successful, deadline expires, or a fatal error occurs.
-- On A2S success, logs server name, map, and player count; returns `probe.Query`.
-- On A2S failure (deadline exhausted), sends one bounded, non-gating raw-byte diagnostic probe (own short independent timeout — the shared probe deadline is expired by this point) and returns a fatal error.
+**`func probeVRising(ctx context.Context, addr string) (joindepth.JoinDepth, string, error)`**
+- Retries `a2sproto.QueryInfo` until successful or deadline expires.
+- On A2S success, logs server name, map, and player count; returns `joindepth.QUERY`.
+- On A2S failure (deadline exhausted), sends one bounded, non-gating raw-byte diagnostic probe (own short independent timeout — the shared probe deadline is expired by this point) and returns an error.
 
 **`func logRawDiagnostic(ctx context.Context, addr string)`**
 - Sends a single non-protocol byte and logs the raw response (hex, bounded) or explicitly logs that nothing came back within the diagnostic window.
 - Purely diagnostic: never affects the probe's pass/fail outcome.
 
-### Shared Probe Package
+### Verdict contract
 
-```go
-var ErrFatal error
-type Depth string
-const (Joined Depth = "JOINED"; Partial Depth = "PARTIAL"; Query Depth = "QUERY")
-type Flags struct { Addr string; Deadline time.Duration; Expect Depth }
-func ParseFlags() Flags
-func Retry(ctx context.Context, what string, attempt time.Duration, fn func(context.Context) error) error
-func Main(f Flags, run func(context.Context) (Depth, error))
-```
+The probe does not use `probe.Main` from `test/e2e/internal/probe`. It uses `test/e2e/internal/protocol/joindepth`: it parses `-addr`, `-deadline`, `-expect-depth` and `-expect-fail` itself, prints a `VERDICT` line and exits with `joindepth.ExitCodeFromVerdict`.
 
 ## Measured connectivity
 
@@ -124,7 +115,7 @@ func Main(f Flags, run func(context.Context) (Depth, error))
 
 ### Protocol research (2026-07-25)
 
-An earlier version of this spec stated V Rising's query protocol was "Unknown (not A2S, not published by Stunlock)." That was wrong. **node-gamedig** — a widely used, actively maintained open-source game-server-query library (https://github.com/gamedig/node-gamedig) — documents V Rising's query port directly: its game definition (`lib/games.js`, `vrising` entry) declares `protocol: 'valve', port_query_offset: [1, 15]` — i.e. try A2S at game-port+1 first (falling back to game-port+15). This template's game/query port pair (9876 game / 9877 query, per Stunlock's own default configuration) is exactly the game-port+1 candidate. There is no per-game protocol override for V Rising in node-gamedig, meaning it uses the exact same generic Source-query wire format our shared `protocol/a2s` package implements.
+An earlier version of this spec stated V Rising's query protocol was "Unknown (not A2S, not published by Stunlock)." That was wrong. **node-gamedig** — a widely used, actively maintained open-source game-server-query library (https://github.com/gamedig/node-gamedig) — documents V Rising's query port directly: its game definition (`lib/games.js`, `vrising` entry) declares `protocol: 'valve', port_query_offset: [1, 15]` — i.e. try A2S at game-port+1 first (falling back to game-port+15). This template's game/query port pair (9876 game / 9877 query, per Stunlock's own default configuration) is exactly the game-port+1 candidate. There is no per-game protocol override for V Rising in node-gamedig, meaning it uses the exact same generic Source-query wire format our shared `protocol/a2sproto` package implements.
 
 **Why the earlier version treated A2S as a mere diagnostic:** the raw-UDP fallback it fell back to on "A2S failure" was itself not falsifiable (an invented packet requiring a reply — the same failure mode proven empirically against Factorio's query port) — but that defect doesn't mean A2S itself was speculative. It is in fact the real, documented protocol; the fix removes the unfalsifiable fallback rather than the sound primary check.
 
@@ -155,11 +146,11 @@ Built with `GOWORK=off go build -o /tmp/p-v-rising ./internal/v-rising`:
 ## Dependencies
 
 **Internal to `test/e2e/internal/`:**
-- `probe` — shared harness and Depth type
-- `protocol/a2s/` — A2S query protocol family (primary, sole gating assertion)
+- `protocol/joindepth`: depth and verdict types
+- `protocol/a2sproto/` — A2S query protocol family (primary, sole gating assertion)
 
 **External:**
-- Stdlib only: `context`, `encoding/hex`, `fmt`, `log`, `net`, `time`.
+- Stdlib only: `context`, `encoding/hex`, `errors`, `flag`, `fmt`, `log`, `net`, `os`, `time`.
 
 No external modules.
 
@@ -173,7 +164,7 @@ No external modules.
 
 ## Testing & coverage
 
-**No unit tests for the probe itself.** V Rising probe testing relies entirely on the e2e test (`test/e2e/vrising_bot_e2e_test.go`) running against a real cluster and server. The shared `a2s` protocol family has its own unit test coverage in `test/e2e/internal/protocol/a2sproto/a2s_test.go`.
+**No unit tests for the probe itself.** V Rising probe testing relies entirely on the e2e test (`test/e2e/vrising_bot_e2e_test.go`) running against a real cluster and server. The shared `a2sproto` protocol family has its own unit test coverage in `test/e2e/internal/protocol/a2sproto/a2s_test.go`.
 
 **Manual local verification** (not a substitute for CI/real-server coverage): see "Local verification" under "Measured connectivity" above.
 
@@ -193,7 +184,7 @@ No external modules.
 - **CPU/memory requests:** 1 CPU, 4Gi memory; limits 4 CPU, 8Gi memory.
 
 **Measurements:**
-- **Boot + probe time:** Not yet measured (first CI run pending).
+- **Boot + probe time:** Not yet measured (this test never runs in CI).
 - **Actual disk usage:** Not yet measured.
 
 ### Readiness Probe
@@ -210,7 +201,7 @@ V Rising uses Source RCON (confirmed via Stunlock's documentation). The template
 
 ## Heavy Set
 
-V Rising is included in the **heavy set** of bot tests (runs only with `GAMEPLANE_E2E_GAMES=all`, never in CI). The heavy set includes all games not in the fast set (Minecraft Java, Terraria, Factorio, Garry's Mod). Heavy games are opt-in because they require large disk allocations (20+ GB each for V Rising and others like CS2, 7-days-to-die, etc.), and multiple concurrent boots exhaust GitHub-hosted runner resources.
+V Rising is included in the **heavy set** of bot tests (runs only with `GAMEPLANE_E2E_GAME_BOT=1` and `GAMEPLANE_E2E_GAMES` set to `all` or a list that names it; never in CI). The heavy set is `heavyGameSet` in `gamebot_helpers_e2e_test.go`. Heavy games are opt-in because they require large disk allocations (20+ GB each for V Rising and others like CS2, 7-days-to-die, etc.), and multiple concurrent boots exhaust GitHub-hosted runner resources.
 
 **Manual run command:**
 ```bash
