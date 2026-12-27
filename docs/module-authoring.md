@@ -1751,7 +1751,8 @@ per-command grant or roster integration is needed. Check the target ID or
 connection number in the game before using a moderation shortcut.
 
 **Narrow delegation** lets someone run a reviewed action without granting
-console access. On a verified Module installation, open **GameTemplate proposals**
+console access. On a verified Module installation, open
+**Users → Server Role Library → Game Template Roles**
 to see eligible actions separately from the module's declarations.
 They use the existing `actions.run` permission. No template edit or module
 release is needed. Approving the declarations leaves these suggestions
@@ -1761,7 +1762,7 @@ For example, you can let someone save an ARK Survival Evolved world
 using the `save-world` action, which runs `SaveWorld`.
 
 1. Check the command and parameters in the installed template. As a
-   primary panel administrator, open **GameTemplate proposals** and
+   primary panel administrator, open **Game Template Roles** and
    review the action ID, transport, effects and definition fingerprint
    for `quick:save-world`. Publish that permission individually.
 2. Select the published permission on a custom role or grant it to a
