@@ -2550,6 +2550,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
+          namespaces: "gameplane-system,gameplane-games,e2e-sqlite-kept"
           include-helm-history: "true"
           include-get-jobs: "true"
 
