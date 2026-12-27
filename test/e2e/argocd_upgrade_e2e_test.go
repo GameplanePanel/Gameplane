@@ -227,7 +227,8 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	helm := map[string]any{"releaseName": "gameplane", "skipCrds": true, "valueFiles": []any{"examples/argocd-values.yaml"}, "valuesObject": values}
 	app(workload, "charts/gameplane", helm)
 	refuseArgoWithoutDatabase(t, workload, revision)
-	syncArgo(t, workload, revision, "adopt", false, map[string]any{"api": map[string]any{"db": map[string]any{"driver": "sqlite"}}})
+	apiValues["db"] = map[string]any{"driver": "sqlite"} // kept for every later sync
+	syncArgo(t, workload, revision, "adopt", false, values)
 	checkWorld(issuer, issuer, clientCert, firstCA.Data["ca.crt"])
 	checkArgoWaker(t, ns, game)
 	// The monitoring add-on is a second Application (spec 058). Argo CD renders
@@ -363,8 +364,6 @@ func checkArgoReceiver(t *testing.T, volume types.UID) {
 	}
 }
 
-// A unique operation marker distinguishes successive syncs of the same pinned
-// Git revision with different Helm inputs. OutOfSync is expected for retained PVCs.
 // refuseArgoWithoutDatabase syncs the workload while api.db.driver is empty.
 // The render stops and names the setting, and the panel that runs on SQLite is
 // left alone (spec 055 FR-014).
@@ -409,6 +408,8 @@ func refuseArgoWithoutDatabase(t *testing.T, name, revision string) {
 	}
 }
 
+// A unique operation marker distinguishes successive syncs of the same pinned
+// Git revision with different Helm inputs. OutOfSync is expected for retained PVCs.
 func syncArgo(t *testing.T, name, revision, step string, prune bool, values map[string]any) {
 	t.Helper()
 	apps := envInstance.Dyn.Resource(argoAppGVR).Namespace("argocd")
