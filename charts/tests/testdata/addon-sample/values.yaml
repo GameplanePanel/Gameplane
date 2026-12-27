@@ -11,6 +11,7 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
   digests: {}
+  pullSecrets: []
 
 # The main install, for renders without a cluster.
 main:
