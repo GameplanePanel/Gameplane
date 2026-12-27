@@ -1,6 +1,6 @@
 # pki — Specification
 
-**Status:** pre-v1 (v0.6.4)  
+**Status:** pre-v1 (v0.6.5)  
 **Module / package:** `github.com/GameplanePanel/gameplane/pki`  
 **Dependencies:** stdlib only (Go 1.27+) in the root package and `issuer/`; `kubestore/` uses client-go
 
