@@ -81,12 +81,12 @@ func TestDecode(t *testing.T) {
 
 	rec, err := Decode(SFTP, base(map[string]string{
 		"publicAddress": "sftp.example.org", "port": "2222", "hostKeySecret": "gameplane-sftp-host-key",
-		"serviceTokenSecret": "gameplane-sftp-service-token", "local": "true",
+		"serviceTokenSecret": "gameplane-sftp-service-token", "local": "true", "nodePortService": "gameplane-sftp",
 	}))
 	if err != nil {
 		t.Fatalf("Decode(sftp): %v", err)
 	}
-	if got, want := *rec.SFTP, (SFTPRecord{PublicAddress: "sftp.example.org", Port: 2222, HostKeySecret: "gameplane-sftp-host-key", ServiceTokenSecret: "gameplane-sftp-service-token", Local: true}); got != want {
+	if got, want := *rec.SFTP, (SFTPRecord{PublicAddress: "sftp.example.org", Port: 2222, HostKeySecret: "gameplane-sftp-host-key", ServiceTokenSecret: "gameplane-sftp-service-token", Local: true, NodePortService: "gameplane-sftp"}); got != want {
 		t.Errorf("sftp record = %+v, want %+v", got, want)
 	}
 
