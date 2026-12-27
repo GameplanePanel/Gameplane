@@ -35,7 +35,9 @@ func rendersBundledDatabase(manifest string) bool {
 }
 
 // renderDatabaseChoice renders the working-tree chart against the cluster, so
-// the chart sees what namespace holds, and changes nothing.
+// the chart sees what namespace holds, and changes nothing. The objects a case
+// puts there, and the cluster-wide ones of the suite's own release, do not
+// belong to this release, so Helm is told not to refuse them.
 func renderDatabaseChoice(t *testing.T, namespace, shape string, more ...string) (string, error) {
 	t.Helper()
 	chart, err := findRepoRel("charts/gameplane")
@@ -43,7 +45,7 @@ func renderDatabaseChoice(t *testing.T, namespace, shape string, more ...string)
 		t.Fatal(err)
 	}
 	args := append([]string{"template", "gameplane", chart, "--namespace", namespace, "--kube-context", envInstance.Context,
-		"--dry-run=server", "--set-string", "image.tag=dev,api.accessResetCheckpoint=fresh", "--set", shape}, more...)
+		"--dry-run=server", "--take-ownership", "--set-string", "image.tag=dev,api.accessResetCheckpoint=fresh", "--set", shape}, more...)
 	out, err := exec.CommandContext(t.Context(), "helm", args...).CombinedOutput()
 	return string(out), err
 }
@@ -81,6 +83,9 @@ func holdBundledDatabase(t *testing.T, namespace string) {
 		"metadata": map[string]any{"name": bundledDBName, "namespace": namespace},
 		"spec": map[string]any{
 			"instances": int64(1),
+			// The chart's own default. Without it CloudNativePG picks a newer
+			// PostgreSQL, and the chart refuses to go back to an older one.
+			"imageName": "ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie",
 			"storage":   map[string]any{"size": "1Gi"},
 			"affinity":  map[string]any{"nodeSelector": map[string]any{"gameplane.local/e2e-no-such-node": "true"}},
 		},
@@ -181,8 +186,8 @@ func TestDatabaseChoice_LiveCluster(t *testing.T) {
 		ns := databaseChoiceNamespace(t, "e2e-db-choice-own")
 		holdRunningPanel(t, ns, "postgres", "own-db")
 		out, err := renderDatabaseChoice(t, ns, databasePanelOnly, "--set", "api.db.driver=postgres,api.db.existingSecret=own-db")
-		if err != nil || rendersBundledDatabase(out) || !strings.Contains(out, "name: own-db") {
-			t.Fatalf("an install on its own server must keep it (%v)", err)
+		if err != nil || rendersBundledDatabase(out) || !strings.Contains(out, `name: "own-db"`) {
+			t.Fatalf("an install on its own server must keep it (%v): %s", err, out)
 		}
 	})
 
