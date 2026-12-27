@@ -17,8 +17,8 @@ export const credentialQueryOptions = {
 // check run, then focus the non-destructive close button.
 export function useCredentialRevocation<T>(queryKey: QueryKey, revoke: (target: T) => Promise<void>) {
   const client = useQueryClient();
-  const heading = useRef<HTMLHeadingElement>(null);
-  const close = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const { mutate, status, isPending, error } = useMutation({
     mutationFn: revoke,
     networkMode: "always",
@@ -26,8 +26,8 @@ export function useCredentialRevocation<T>(queryKey: QueryKey, revoke: (target: 
     onSettled: () => client.invalidateQueries({ queryKey, exact: true }),
   });
   useLayoutEffect(() => {
-    if (status === "pending") heading.current?.focus();
-    else if (status !== "idle") close.current?.focus();
+    if (status === "pending") headingRef.current?.focus();
+    else if (status !== "idle") closeRef.current?.focus();
   }, [status]);
-  return { mutate, isPending, error, heading, close };
+  return { revoke: mutate, busy: isPending, actionError: error, headingRef, closeRef };
 }

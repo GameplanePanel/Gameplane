@@ -662,7 +662,10 @@ function UserMcpTokensDialog({ user, authority, canRevoke, onClose }: {
     queryFn: () => listUserMcpTokens(user.id),
     ...credentialQueryOptions,
   });
-  const revoke = useCredentialRevocation(queryKey, (tokenId: number) => revokeUserMcpToken(user.id, tokenId));
+  const { revoke, busy, actionError, headingRef, closeRef } = useCredentialRevocation(
+    queryKey,
+    (tokenId: number) => revokeUserMcpToken(user.id, tokenId),
+  );
   const tokens = error ? [] : data?.items ?? [];
   // Advances once a minute so a token that expires while the dialog is open turns Expired.
   // Lazy init and the interval callback keep render pure (react-hooks/purity).
@@ -675,12 +678,12 @@ function UserMcpTokensDialog({ user, authority, canRevoke, onClose }: {
   return (
     <ModalBackdrop
       isOpen onOpenChange={(open) => { if (!open) onClose(); }}
-      isDismissable={!revoke.isPending} isKeyboardDismissDisabled={revoke.isPending}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
     >
       <ModalContainer>
         <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
           <ModalHeader>
-            <ModalHeading ref={revoke.heading} tabIndex={-1}>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_for_username", defaultMessage: "MCP tokens for {username}", description: "Users: title of the dialog listing a user's MCP tokens; {username} is the user name" }, { username: user.username })}</ModalHeading>
+            <ModalHeading ref={headingRef} tabIndex={-1}>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_for_username", defaultMessage: "MCP tokens for {username}", description: "Users: title of the dialog listing a user's MCP tokens; {username} is the user name" }, { username: user.username })}</ModalHeading>
           </ModalHeader>
           <ModalBody className="space-y-1">
             <ErrorLine error={error} />
@@ -704,7 +707,7 @@ function UserMcpTokensDialog({ user, authority, canRevoke, onClose }: {
                   </div>
                   <div>
                     {active && canRevoke && data?.editable === true && (
-                      <Button size="sm" variant="ghost" isDisabled={revoke.isPending} onPress={() => revoke.mutate(t.id)}>
+                      <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => revoke(t.id)}>
                         {intl.formatMessage({ id: "web.routes.users.mcp_tokens_revoke", defaultMessage: "Revoke", description: "Users: MCP tokens dialog, button that revokes one token; keep it short" })}
                       </Button>
                     )}
@@ -719,10 +722,10 @@ function UserMcpTokensDialog({ user, authority, canRevoke, onClose }: {
                 </div>
               );
             })}
-            <ErrorLine error={revoke.error} />
+            <ErrorLine error={actionError} />
           </ModalBody>
           <ModalFooter className="flex-wrap flex items-center justify-end">
-            <Button ref={revoke.close} isDisabled={revoke.isPending} size="sm" variant="ghost" onPress={onClose}>
+            <Button ref={closeRef} isDisabled={busy} size="sm" variant="ghost" onPress={onClose}>
               {intl.formatMessage({ id: "web.routes.users.mcp_tokens_close", defaultMessage: "Close", description: "Users: MCP tokens dialog, button that closes the dialog; keep it short" })}
             </Button>
           </ModalFooter>
