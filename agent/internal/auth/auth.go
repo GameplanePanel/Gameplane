@@ -115,12 +115,12 @@ func ServerTLS(certFile, keyFile, clientCAFile string, options ...func(*pki.Serv
 		option(&server)
 	}
 	paths := []string{certFile, keyFile, clientCAFile}
-	cfg, err := loadServerTLS(paths, os.ReadFile)
+	cfg, err := againIfMissing(func() (*tls.Config, error) { return loadServerTLS(paths, os.ReadFile) })
 	if err != nil {
 		return nil, err
 	}
 	cfg.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
-		current, err := loadServerTLS(paths, os.ReadFile)
+		current, err := againIfMissing(func() (*tls.Config, error) { return loadServerTLS(paths, os.ReadFile) })
 		if err != nil {
 			// Do not fall back to cached certificates or trust after bad rotation.
 			return nil, err
