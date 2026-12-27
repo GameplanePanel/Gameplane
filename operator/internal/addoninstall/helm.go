@@ -24,15 +24,15 @@ const (
 	maxErrorBytes = 1500
 )
 
-// Helm runs one install or upgrade of an add-on chart.
+// Helm runs one install or upgrade of an add-on chart. attempt is unique to the
+// call and is kept on the Helm revision it makes, as the label attemptLabel.
 type Helm interface {
-	Apply(ctx context.Context, n addon.Name, action addon.Action, values map[string]any) error
+	Apply(ctx context.Context, n addon.Name, action addon.Action, attempt string, values map[string]any) error
 }
 
-// CLI runs the helm binary on the charts of the installer's image, so the
+// CLI runs the helm command on the charts of the installer's image, so the
 // result is the release the documented command would have made.
 type CLI struct {
-	Binary    string
 	ChartsDir string
 	Namespace string
 }
@@ -43,10 +43,11 @@ func ChartFile(dir string, n addon.Name) string {
 }
 
 // Apply installs or upgrades the add-on and waits until its parts are ready.
-func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, values map[string]any) error {
+func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, attempt string, values map[string]any) error {
 	args := []string{
 		"upgrade", addon.ChartName(n), ChartFile(c.ChartsDir, n),
 		"--namespace", c.Namespace, "--wait", "--timeout", helmTimeout.String(),
+		"--labels", attemptLabel + "=" + attempt,
 	}
 	if action == addon.ActionUpgrade {
 		// The settings stay, and settings that are new in this version get
@@ -61,7 +62,11 @@ func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, value
 		return fmt.Errorf("encode values: %w", err)
 	}
 
-	cmd := exec.CommandContext(ctx, c.Binary, args...)
+	// The program is fixed and no shell is involved. The arguments are the
+	// ones above: names from the list of add-ons and the installer's own
+	// namespace. The admin's answers go in as values on standard input.
+	cmd := exec.CommandContext(ctx, "helm")
+	cmd.Args = append(cmd.Args, args...)
 	cmd.Env = os.Environ()
 	cmd.Stdin = bytes.NewReader(encoded)
 	var stderr bytes.Buffer

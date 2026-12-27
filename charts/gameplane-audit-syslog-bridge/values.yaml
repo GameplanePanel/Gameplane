@@ -15,6 +15,7 @@ image:
   pullPolicy: IfNotPresent
   # Pin the image by digest: {audit-syslog-bridge: "sha256:..."}.
   digests: {}
+  # Empty = the pull secrets of the main install.
   pullSecrets: []
 
 syslog:

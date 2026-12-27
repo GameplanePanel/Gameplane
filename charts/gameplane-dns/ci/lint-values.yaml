@@ -5,6 +5,7 @@ image:
 main:
   version: 0.6.4
   gamesNamespaces: gameplane-games
+  controlPlaneNamespace: gameplane-system-credentials
   networkPolicies: true
   apiEnabled: true
   operatorEnabled: true

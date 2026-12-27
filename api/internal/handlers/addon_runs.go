@@ -35,7 +35,10 @@ const (
 	addonSettleTime = 3 * time.Minute
 	// addonResultInterval is how often finished runs are looked for.
 	addonResultInterval = 10 * time.Second
-	maxAuditedReason    = 500
+	// addonAuditTimeout bounds the row of a request that was not handed on,
+	// which is written even when the caller has gone.
+	addonAuditTimeout = 5 * time.Second
+	maxAuditedReason  = 500
 )
 
 // AddonInstaller is the API's side of installing add-ons from the panel (spec
@@ -152,8 +155,10 @@ func (s *addonRuns) view(status addon.Status) *addonRunView {
 		view.State = addon.RunRunning
 		return view
 	default:
-		// Put right since, for example with the command.
-		if seen.Installed && seen.Deployed && addon.State(seen.Version, s.installer.Version) == addon.StateOK {
+		// Put right since, for example with the command. The time still tells
+		// that after an upgrade of the panel, when the versions differ again.
+		if seen.Installed && seen.Deployed && (addon.State(seen.Version, s.installer.Version) == addon.StateOK ||
+			run.FinishedAt != nil && seen.DeployedAt != nil && seen.DeployedAt.After(*run.FinishedAt)) {
 			return nil
 		}
 		view.State = addon.RunFailed
@@ -186,7 +191,10 @@ func (s *addonRuns) action(status addon.Status) addon.Action {
 	switch {
 	case state == addon.StateAhead || state == addon.StateUnreadable:
 		return ""
-	case !seen.Deployed && view != nil && view.State == addon.RunFailed:
+	case seen.RecordMissing:
+		// Brings the record back and keeps the settings.
+		return addon.ActionUpgrade
+	case !seen.Deployed && !seen.Settled && view != nil && view.State == addon.RunFailed:
 		return view.Action
 	case state == addon.StateBehind || !seen.Deployed:
 		return addon.ActionUpgrade
@@ -196,8 +204,13 @@ func (s *addonRuns) action(status addon.Status) addon.Action {
 }
 
 // fill adds the install state to the list of add-ons.
-func (s *addonRuns) fill(entry *addonEntry, status addon.Status, allowed bool) {
+func (s *addonRuns) fill(entry *addonEntry, status addon.Status, allowed bool, upgradeCommand string) {
 	entry.Run = s.view(status)
+	if seen := s.installer.Addons[status.Name]; s.fresh && seen.RecordMissing && !status.Installed {
+		// Another install would reset its settings.
+		entry.Installed, entry.Version, entry.State = true, seen.Version, string(addon.StateUnreadable)
+		entry.InstallCommand, entry.UpgradeCommand = "", upgradeCommand
+	}
 	if manager := s.installer.Addons[status.Name].Manager; manager != addon.ManagerHelm {
 		entry.Manager = manager
 	}
@@ -256,12 +269,17 @@ func (a *AddonInstaller) ask(ctx context.Context, source AddonSource, n addon.Na
 		return http.StatusInternalServerError, fmt.Errorf("encode the request: %w", err)
 	}
 	// The installer's own check, so what it would refuse never gets there.
-	if _, _, err := addon.DecodeRequest(n, string(encoded)); err != nil {
+	_, values, err := addon.DecodeRequest(n, string(encoded))
+	if err != nil {
 		var setting *addon.SettingError
 		if errors.As(err, &setting) {
 			return http.StatusBadRequest, setting
 		}
 		return http.StatusBadRequest, err
+	}
+	// The address must also be one the SFTP pages can show.
+	if address, ok := values["publicAddress"].(string); ok && n == addon.SFTP && !validSFTPAddress(address) {
+		return http.StatusBadRequest, &addon.SettingError{Setting: addon.SettingPublicAddress, Reason: "must be a host or host:port"}
 	}
 
 	seen, err := a.read(ctx)
@@ -284,8 +302,14 @@ func (a *AddonInstaller) ask(ctx context.Context, source AddonSource, n addon.Na
 		return http.StatusConflict, fmt.Errorf("the add-on cannot be changed with %q now; reload the list", action)
 	}
 
+	// The installer keeps one result per add-on, and this request replaces it.
+	if last, ok := seen.runs[n]; ok && last.State != addon.RunRunning {
+		if err := a.recordResult(ctx, n, last); err != nil {
+			return http.StatusInternalServerError, fmt.Errorf("record the last run: %w", err)
+		}
+	}
 	// The audit row comes first: without it nothing is asked for (FR-033).
-	reason := fmt.Sprintf("%s %s %s", action, addon.ChartName(n), seen.installer.Version)
+	reason := fmt.Sprintf("%s %s %s asked for, run %s", action, addon.ChartName(n), seen.installer.Version, request.ID)
 	if err := a.Auditor.WriteSync(ctx, http.MethodPost, path, string(n), reason, http.StatusAccepted); err != nil {
 		return http.StatusInternalServerError, err
 	}
@@ -296,10 +320,23 @@ func (a *AddonInstaller) ask(ctx context.Context, source AddonSource, n addon.Na
 	requests.Data[string(n)] = string(encoded)
 	// The version read above makes this fail when someone else asked since.
 	if _, err := a.Kube.CoreV1().ConfigMaps(a.Namespace).Update(ctx, requests, metav1.UpdateOptions{}); err != nil {
+		// The row above says it was asked for, so a second one says that it
+		// was not handed on.
+		code, outcome := http.StatusInternalServerError, "not confirmed"
+		failure := fmt.Errorf("write the add-on request: %w", err)
 		if apierrors.IsConflict(err) {
-			return http.StatusConflict, errors.New("another add-on change was asked for at the same time; try again")
+			code, outcome = http.StatusConflict, "not started"
+			failure = errors.New("another add-on change was asked for at the same time; try again")
 		}
-		return http.StatusInternalServerError, fmt.Errorf("write the add-on request: %w", err)
+		reason = fmt.Sprintf("%s %s %s %s, run %s", action, addon.ChartName(n), seen.installer.Version, outcome, request.ID)
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), addonAuditTimeout)
+		defer cancel()
+		if auditErr := a.Auditor.WriteSync(writeCtx, http.MethodPost, path, string(n), reason, code); auditErr != nil {
+			a.Logger.Error("refused add-on run not recorded", "run", request.ID, "err", auditErr)
+			return code, failure
+		}
+		audit.MarkRecorded(ctx)
+		return code, failure
 	}
 	audit.MarkRecorded(ctx)
 	return http.StatusAccepted, nil
@@ -354,10 +391,10 @@ func (a *AddonInstaller) recordResult(ctx context.Context, n addon.Name, run add
 	if added, err := result.RowsAffected(); err != nil || added == 0 {
 		return err
 	}
-	status, reason := http.StatusOK, fmt.Sprintf("%s %s %s succeeded", run.Action, addon.ChartName(n), run.Version)
+	status, reason := http.StatusOK, fmt.Sprintf("%s %s %s succeeded, run %s", run.Action, addon.ChartName(n), run.Version, run.ID)
 	if run.State == addon.RunFailed {
 		status = http.StatusInternalServerError
-		reason = fmt.Sprintf("%s %s %s failed: %s", run.Action, addon.ChartName(n), run.Version, run.Error)
+		reason = fmt.Sprintf("%s %s %s failed, run %s: %s", run.Action, addon.ChartName(n), run.Version, run.ID, run.Error)
 	}
 	if len(reason) > maxAuditedReason {
 		reason = strings.ToValidUTF8(reason[:maxAuditedReason], "")
