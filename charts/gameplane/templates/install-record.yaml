@@ -22,5 +22,9 @@ data:
   imageRegistry: {{ .Values.image.registry | quote }}
   {{- /* Empty unless this install pins a tag: an add-on then runs its own version. */}}
   imageTag: {{ ternary "edge" (.Values.image.tag | default "") (eq (include "gameplane.sourceEdge" .) "true") | quote }}
+  {{- /* Names only: the Secrets are in this namespace, where the add-ons run too. */}}
+  {{- $pullSecrets := list }}
+  {{- range .Values.image.pullSecrets }}{{ $pullSecrets = append $pullSecrets .name }}{{ end }}
+  imagePullSecrets: {{ $pullSecrets | join "," | quote }}
   podSecurityVersion: {{ .Values.podSecurity.version | default "v1.34" | quote }}
   clusterID: {{ (.Values.dns | default dict).clusterID | default ((.Values.gateway | default dict).clusterID) | default "" | quote }}
