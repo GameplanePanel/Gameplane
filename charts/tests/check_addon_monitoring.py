@@ -4,7 +4,7 @@ The chart renders what the main chart rendered while monitoring was three of
 its settings: the same monitors, rules, dashboards and scrape rules, under the
 same names, so dashboards, silences and alert routes keep working.
 """
-from check_addon_lib import base, beside, built, main_values, one, render as render_chart
+from check_addon_lib import VERSION, base, beside, built, main_values, one, render as render_chart
 from check_gateway import render as render_main
 
 NAME = "gameplane-monitoring"
@@ -35,7 +35,7 @@ def check_default(chart):
     ]
     assert names(objects, "Service") == ["gameplane-operator"]
     record = one(objects, "ConfigMap", "gameplane-addon-monitoring")["data"]
-    assert record == {"version": "0.6.4", "schema": "1"}, record
+    assert record == {"version": VERSION, "schema": "1"}, record
     dashboard = one(objects, "ConfigMap", "gameplane-api-dashboard")
     assert dashboard["metadata"]["labels"]["grafana_dashboard"] == "1"
     assert {"GameplaneAPIDown", "GameplaneOperatorDown", "GameplaneDiskNearlyFull"} <= alerts(objects, "gameplane-platform")
