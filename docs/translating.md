@@ -152,6 +152,10 @@ Findings use these codes:
 | `markup` | error | A tag or entity that is not allowed |
 | `unknown-id` | error | The id is not in English. Remove the entry |
 | `needs-review` | info | English changed after your translation was made. The entry still shows |
+| `missing-description` | error | An English entry has no translator description |
+| `extract-drift` | error | The English reference differs from the text in the code (developers) |
+| `server-drift` | error | The `server.*` or `notify.*` entries differ from the API registry (developers) |
+| `unused-id` | error | No code uses this English id (developers) |
 
 Partial packs are fine. A missing id is not a finding. English shows for it.
 

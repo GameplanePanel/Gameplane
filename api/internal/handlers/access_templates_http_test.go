@@ -36,8 +36,11 @@ func publicationClient(t *testing.T, cluster, alias string) (*kube.Client, *unst
 	t.Helper()
 	spec := map[string]any{
 		"game": "cs2", "image": "registry.example/arena:stable",
-		"rcon":         map[string]any{"protocol": "source"},
-		"capabilities": map[string]any{"actions": []any{map[string]any{"id": "pause-match", "transport": "rcon", "command": "mp_pause_match"}}},
+		"rcon": map[string]any{"protocol": "source"},
+		"capabilities": map[string]any{"actions": []any{
+			map[string]any{"id": "pause-match", "transport": "rcon", "command": "mp_pause_match"},
+			map[string]any{"id": "resume-match", "transport": "rcon", "command": "mp_unpause_match"},
+		}},
 		"configSchema": []any{map[string]any{"name": "message", "type": "string"}},
 		"serverAccess": map[string]any{
 			"permissions": []any{
@@ -115,6 +118,12 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_member_roles(user_id,registration_uid,namespace_uid,server_uid,role_id) VALUES (?,?,?,?,?)`, member, "reg-"+cl, "ns-"+cl, "server-"+cl, sa.Operator); err != nil {
 			t.Fatal(err)
 		}
+		// Isolate the delegated transition. An Operator with the console can
+		// already run installed commands independently of a publication.
+		if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+			VALUES (?,?,?,?,?,?,'arena',?,'console.send','[]')`, "console-"+cl, member, cl, "reg-"+cl, scope.DefaultNamespace, "ns-"+cl, "server-"+cl); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid) VALUES (?,'template-author','local','*','workload','reg-local')`, author); err != nil {
 		t.Fatal(err)
@@ -183,6 +192,10 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	call(adminToken, adminCSRF, "GET", path+"?expectedTemplateUid=tpl-local", nil, 200, &before)
 	if before.TemplateUID != "tpl-local" || before.ServerUID != "" || before.Candidate.Identity != publicationIdentity || len(before.Candidate.Permissions) != 2 || len(before.Policy.Permissions) != 0 {
 		t.Fatalf("unexpected installed candidate: %+v", before)
+	}
+	const optional = "quick:resume-match"
+	if choices := before.Candidate.QuickActions; len(choices) != 1 || choices[0].ID != optional || choices[0].Selector.ActionID != "resume-match" {
+		t.Fatalf("only the undeclared command should be offered separately: %+v", choices)
 	}
 	var preview struct {
 		Candidate              sa.Candidate
@@ -617,6 +630,39 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		call(adminToken, adminCSRF, "GET", route, nil, 200, &state)
 		if len(state.Policy.Permissions) != 0 || state.Policy.LastDecision != "withdraw" {
 			t.Fatalf("withdrawal did not reach %s: %+v", route, state.Policy)
+		}
+	}
+
+	// An installed command has its own publication and renewal, neither
+	// of which should grant or remove access on any server.
+	var epoch int64
+	for _, step := range []struct{ operation, invalid string }{
+		{"publish-permission", "reapprove"},
+		{"reapprove", "publish-permission"},
+	} {
+		wrong := map[string]string{"operation": step.invalid, "id": optional}
+		call(adminToken, adminCSRF, "POST", path+"/preview", wrong, http.StatusBadRequest, nil)
+		call(adminToken, adminCSRF, "PUT", path, wrong, http.StatusBadRequest, nil)
+		request := map[string]string{"operation": step.operation, "id": optional}
+		var proposed struct {
+			After               access.Publication
+			AffectedServerCount int
+			Preview             string
+		}
+		call(adminToken, adminCSRF, "POST", path+"/preview", request, http.StatusOK, &proposed)
+		grant := proposed.After.Permissions[optional]
+		if proposed.Preview == "" || proposed.AffectedServerCount != 0 || len(proposed.After.Permissions) != 1 ||
+			grant.Definition != before.Candidate.QuickActions[0].Definition || grant.Epoch <= epoch || len(grant.Grant.Selectors) != 1 ||
+			grant.Grant.Selectors[0].ActionID != "resume-match" {
+			t.Fatalf("unexpected quick action preview: %+v", proposed)
+		}
+		epoch = grant.Epoch
+		request["preview"] = proposed.Preview
+		call(adminToken, adminCSRF, "PUT", path, request, http.StatusNoContent, nil)
+		var stored struct{ Policy access.Publication }
+		call(adminToken, adminCSRF, "GET", alias, nil, http.StatusOK, &stored)
+		if !reflect.DeepEqual(stored.Policy, proposed.After) {
+			t.Fatalf("alias has %+v, reviewed %+v", stored.Policy, proposed.After)
 		}
 	}
 }

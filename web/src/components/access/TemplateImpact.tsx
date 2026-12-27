@@ -7,7 +7,10 @@ import { policyServerKey } from "@/lib/serverAccess";
 import { accessChanged, changedTargets, distinctNames, type TemplateImpactData } from "./templatePublication";
 import { PolicySubject } from "./PolicySubject";
 import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
-import { type Candidate, type Policy, type Proposal, templateBaseRoleLabel, templateGrantLabel } from "./TemplateAccessDecision";
+import {
+  type Candidate, type Policy, type Proposal, isQuickPermission, PermissionDetails,
+  quickActionsLabel, reviewCandidate, reviewPolicy, templateBaseRoleLabel, templateGrantLabel,
+} from "./TemplateAccessDecision";
 
 const text = defineMessages({
   review: {id:"web.access.template_impact.review",defaultMessage:"Review changes",description:"Heading for a template change before confirmation"},
@@ -63,6 +66,7 @@ function policyRoleNames(...policies: Policy[]) {
 function PolicySummary({policy}: {policy: Policy}) {
   const intl = useOptionalIntl();
   const roleName = policyRoleNames(policy);
+  const permissions = Object.keys(policy.permissions ?? {});
   const names = (ids: string[]) => intl.formatList(ids.map(id => permissionName(intl, policy, id)));
   const roleGroups = (values: Record<string, string[]>) => Object.entries(values ?? {}).map(([role, ids]) =>
     intl.formatMessage(m.labelDetail, {label:templateBaseRoleLabel(intl, role), detail:names(ids)}));
@@ -71,7 +75,8 @@ function PolicySummary({policy}: {policy: Policy}) {
       intl.formatMessage(m.labelDetail, {label:roleName(role.id ?? key,role.displayName), detail:names(role.permissions)}))},
     {label:labels.builtIn, items:roleGroups(policy.declared)},
     {label:labels.optional, items:roleGroups(policy.activatedRecommendations)},
-    {label:m.actions, items:Object.keys(policy.permissions ?? {}).map(id => permissionName(intl, policy, id))},
+    {label:m.actions, items:permissions.filter(id => !isQuickPermission(id)).map(id => permissionName(intl, policy, id))},
+    {label:quickActionsLabel, items:permissions.filter(isQuickPermission).map(id => permissionName(intl, policy, id))},
   ].filter(group => group.items.length);
   if (!groups.length) return <p>{intl.formatMessage(labels.noRoles)}</p>;
   return <dl className="space-y-2">{groups.map(group => <div key={group.label.id}>
@@ -110,6 +115,8 @@ export function TemplateImpact({impact, candidate, selection}: {impact: Template
     {label:labels.servers, count:new Set(targets.map(policyServerKey)).size, Icon:Server},
   ];
   const changes = roleChanges(intl, impact.before, impact.after);
+  const reviewed = reviewCandidate(candidate);
+  const quick = reviewed.quickActions?.find(d => d.id === selection.id);
   const role = candidate.roles?.find(r => r.id === selection.id);
   const subject = selection.base ? templateBaseRoleLabel(intl, selection.base) : selection.operation === "publish-role"
     ? role && role.displayName + " (" + role.id + ")" : selection.id && permissionName(intl, impact.after, selection.id) + " (" + selection.id + ")";
@@ -117,6 +124,7 @@ export function TemplateImpact({impact, candidate, selection}: {impact: Template
   const subtitle = subject ? intl.formatMessage(m.labelDetail,{label:verb,detail:subject}) : verb;
   return <ImpactPanel title={intl.formatMessage(labels.review)} subtitle={subtitle}>
     <p className="text-sm">{intl.formatMessage(labels.effect,{operation:selection.operation.replaceAll("-","_")})}</p>
+    {quick && <div className="space-y-1 text-sm"><PermissionDetails definition={quick}/></div>}
     {impact.partial && <p role="note" className="flex items-start gap-2 rounded-lg bg-warning/10 p-3 text-sm">
       <TriangleAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-warning"/>{intl.formatMessage(labels.partial)}</p>}
     {!!changes.length && <section><h4 className="mb-1.5 text-sm font-semibold">{intl.formatMessage(labels.included)}</h4>
@@ -164,8 +172,8 @@ export function TemplateImpact({impact, candidate, selection}: {impact: Template
       })}</p>}
     </details>
     <details className="text-xs text-muted"><summary className="w-fit cursor-pointer">{intl.formatMessage(labels.exact)}</summary>
-      <pre className="mt-2 max-h-64 overflow-auto">{JSON.stringify({candidate, selection, templateUid:impact.templateUid, serverUid:impact.serverUid, installations:impact.installations,
-        matchingServers:impact.matchingServers, before:impact.before, after:impact.after}, null, 2)}</pre>
+      <pre className="mt-2 max-h-64 overflow-auto">{JSON.stringify({candidate:reviewed, selection, templateUid:impact.templateUid, serverUid:impact.serverUid, installations:impact.installations,
+        matchingServers:impact.matchingServers, before:reviewPolicy(impact.before), after:reviewPolicy(impact.after)}, null, 2)}</pre>
     </details>
   </ImpactPanel>;
 }

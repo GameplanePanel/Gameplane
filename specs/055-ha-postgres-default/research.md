@@ -131,3 +131,17 @@ CloudNativePG's Pods serve metrics on port 9187. With `serviceMonitors.enabled` 
 The packaged chart grew from 184,570 to 187,415 bytes. The limit is about 196 kB.
 
 **After the backup part (2026-12-24).** Packaged with Helm 4, as CI and the release do, the chart is 199,119 bytes with the backups of PR 3, above the 196,608 bytes a k3s `HelmChart` can embed (262,144 bytes after base64). A `helm install` from the registry has no such limit. The maintainer decided on 2026-12-24 that this feature changes nothing for it and that the size is brought back under the limit for 0.7.0 ([OD-8](OPEN-DECISIONS.md)). So the chart check of this feature does not test the size.
+
+## R13. The 24-hour run (FR-030)
+
+**First run: PASS.** The tool `test/e2e/cmd/db-soak` ran on the maintainer's lab cluster from 2026-12-25 22:31:59 to 2026-12-26 22:32:00 UTC. The tool and the panel were both built from commit `1d2af960b`, `master` right after pull requests 1 to 5. Chart defaults with `api.db.driver=postgres`: 3 copies, 1 confirming copy required, 4Gi each, CloudNativePG 1.31.0, PostgreSQL 18.7.
+
+| What FR-030 asks | Measured |
+|---|---|
+| No lost confirmed write | 17,281 writes sent (17,280 planned), 17,268 confirmed, **0 lost**. All accounts were read back 48 times; the write at the end was confirmed and read back |
+| Repeated losses of the main copy | 47, one every 30 minutes. Writes were interrupted after 8 of them, for 20 seconds at most |
+| No growth in failed requests | 32 of 18,721 failed, all within 2 minutes after a loss. 0 in steady use. 19 of them were sign-ins (of 1,441) |
+| No leak of database connections | Median of 3 open connections in the first and in the last third, from 1,440 readings |
+| The panel itself | 1 API Pod all day, 0 restarts |
+
+**Found on the way: the daily backup failed that night.** All three tries of the scheduled job at 03:17 UTC ended with "the database does not answer", while the panel kept writing. On a k3s test cluster a new Pod was refused for about 1.1 seconds, until the network policy knew it, and the daily job gave up at the first refusal: 1 of 3 jobs passed, and only on its third try. With a wait of up to 5 minutes 5 of 5 passed on the first try (#1456, on `release/v0.6.5`). On the lab cluster the same job with that wait then wrote its backup too. The end-to-end tests did not show this, because kind has no such delay. Neither #1452 nor #1456 changes what the run measured. It did use the code from before specs 039, 057 and 058. The maintainer decided on 2026-12-27 to repeat it before the default changes. T048 stays open until the second run passed.

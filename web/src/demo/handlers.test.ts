@@ -1,17 +1,13 @@
 // Website demo handlers (web/specs.md, "Website demo"): writes change the
 // in-memory sample data that later reads return, and nothing outside the
 // demo's own files reaches the network.
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { RequestHandler, getResponse, isPassthroughResponse } from "msw";
+import { describe, expect, it, vi } from "vitest";
+import { RequestHandler, getResponse, isPassthroughResponse, ws } from "msw";
 import type { BackupSchedule, GameServer, Restore, User } from "@/types";
 
 const BASE = "/demo/";
 
-// Each handler set models one tab, including its mutable sample data.
-beforeEach(() => {
-  vi.resetModules();
-});
-
+// Each build models a new tab in the same runtime, with its own mutable data.
 const build = async () => (await import("./handlers")).buildDemoHandlers(BASE);
 
 // getResponse takes HTTP handlers only; the WebSocket links are left out.
@@ -118,9 +114,11 @@ describe("buildDemoHandlers", () => {
 
   it("signs out and back in", async () => {
     const { call } = await setup();
+    const other = await setup();
     expect((await call("GET", "/users/me")).status).toBe(200);
     expect((await call("POST", "/auth/logout")).status).toBe(204);
     expect((await call("GET", "/users/me")).status).toBe(401);
+    expect((await other.call("GET", "/users/me")).status).toBe(200);
     expect((await call("POST", "/auth/login", { username: "", password: "" })).status).toBe(401);
     expect((await call("POST", "/auth/login", { username: "anyone", password: "" })).status).toBe(401);
     expect((await call("POST", "/auth/login", { username: "", password: "anything" })).status).toBe(401);
@@ -203,5 +201,20 @@ describe("buildDemoHandlers", () => {
 
   it("keeps the WebSocket mocks for the console and logs", async () => {
     expect((await build()).some((h) => !(h instanceof RequestHandler))).toBe(true);
+  });
+
+  it("reuses the four WebSocket links with fresh handlers for each dataset", async () => {
+    const sockets = async () => (await build()).filter((h) => !(h instanceof RequestHandler));
+    const first = await sockets();
+    expect(first).toHaveLength(4);
+    const link = vi.spyOn(ws, "link");
+    try {
+      const second = await sockets();
+      expect(second).toHaveLength(4);
+      expect(new Set([...first, ...second]).size).toBe(8);
+      expect(link).not.toHaveBeenCalled();
+    } finally {
+      link.mockRestore();
+    }
   });
 });

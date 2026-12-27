@@ -15,14 +15,14 @@
 This test is part of the `bot-heavy` bucket and does not run by default in CI. To run it against an operator-provided cluster (not a local machine), use:
 
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=rust make test-e2e
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=rust make test-e2e-keep
 ```
 
 A successful run is the only event that licenses updating `Last Verified` to the current date.
 
 **Status:** heavy set (never runs in CI). Hand-run only via:
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAMES=all make test-e2e-keep
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 ```
 
 ## Purpose
@@ -66,10 +66,10 @@ test/e2e/internal/rust/
 
 ## External Interface / Contracts
 
-**Input:** `-addr <host:port>`, `-deadline <duration>`, `-expect-depth QUERY`
+**Input:** `-addr <host:port>`, `-deadline <duration>`, `-expect-depth QUERY`, `-expect-fail`
 - Example: `-addr rust.gameplane-games.svc.cluster.local:28015 -deadline 4m -expect-depth QUERY`
 
-**Output:** Process exits 0 only if A2S query succeeds AND depth == QUERY.
+**Output:** A `VERDICT` line and an exit code. Without `-expect-fail` the process exits 0 only when the A2S query succeeds and the expected depth is QUERY. With `-expect-fail` it exits 0 when the expected depth is not reached, and 2 when it is.
 
 **Protocol:** A2S_INFO query (Valve Source query protocol)
 - Reference: https://developer.valvesoftware.com/wiki/Server_queries
@@ -87,11 +87,12 @@ test/e2e/internal/rust/
 ## Dependencies
 
 **Internal:**
-- `test/e2e/internal/probe` — harness (Depth, ParseFlags, Main, Retry, ErrFatal)
+- `test/e2e/internal/probe` — `Retry` loop
+- `test/e2e/internal/protocol/joindepth`: depth and verdict types
 - `test/e2e/internal/protocol/a2sproto` — A2S query implementation
 
 **External:**
-- stdlib only (Go 1.25+)
+- stdlib only (Go 1.27+)
 
 ## Security Considerations
 
@@ -114,7 +115,7 @@ test/e2e/internal/rust/
 
 **CI status:** HEAVY SET — never runs in CI. Only runs on maintainer hand-run with:
 ```bash
-GAMEPLANE_E2E_GAMES=all
+GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all
 ```
 
 ## References
@@ -123,7 +124,7 @@ GAMEPLANE_E2E_GAMES=all
 - **Rust image:** `didstopia/rust-server:latest` (pinned to specific SHA in template; verify tag exists before boot)
 - **A2S protocol:** https://developer.valvesoftware.com/wiki/Server_queries
 - **agent/internal/rcon/websocket.go** — the agent's WebSocket RCON client (Path A / not used here)
-- **test/e2e/internal/protocol/a2sproto/** — A2S query family (used by this probe and garrys-mod/cs2)
+- **test/e2e/internal/protocol/a2sproto/** — A2S query family (used by this probe, cs2 and others)
 
 ## Configured Budgets
 

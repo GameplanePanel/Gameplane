@@ -30,7 +30,7 @@ The api module is the REST + WebSocket gateway for Gameplane, serving the web da
 - **Authentication:** local argon2id + OIDC via `coreos/go-oidc/v3`; session-based with CSRF; per-IP + per-user rate limiting on login endpoints
 - **Authorization.** The primary panel role supplies panel duties. Verified cluster and namespace bindings supply workload duties and optional server-role inheritance. Direct memberships apply to one server UID.
 - **Audit:** structured audit log (database + external sinks: webhook, S3, syslog bridge, stdout) with hash-chain integrity; per-user and per-IP tracking
-- **Notifications:** watch CRD status transitions (server health, backup outcomes) and dispatch to admin-configured sinks (Discord, Slack, SMTP, webhook)
+- **Notifications:** watch CRD status transitions (server health, backup outcomes) and dispatch to admin-configured sinks (Discord, Slack, SMTP, webhook, ntfy)
 - **Module registries:** pluggable providers (CurseForge, Modrinth, Spigot, Hangar, Nexus, Steam, Thunderstore, Factorio, GitHub, UMod, FTB); live lookup + caching
 - **Multi-cluster dispatch:** `?cluster=` selector routes requests to remote clusters via registered kubeconfigs; home cluster is `local`
 - **Unified reads:** `/fleet/*` aggregates only the caller's authorized resources across registered clusters, with explicit target identities, target permissions, partial failures and bounded work; it does not schedule or mutate resources.
@@ -59,7 +59,7 @@ api/
 │   ├── kube/             # Kubernetes client wrapper, registry (multi-cluster), server/template helpers
 │   ├── audit/            # audit logger (database, webhook sink, S3 sink)
 │   ├── httpmetrics/      # HTTP request, stream, database pool and build metrics
-│   ├── notify/           # notification delivery (Discord/Slack/SMTP/webhook watch -> dispatch)
+│   ├── notify/           # notification delivery (Discord/Slack/SMTP/webhook/ntfy watch -> dispatch)
 │   ├── ws/               # WebSocket (console RCON/PTY, pod logs, agent client)
 │   ├── registry/         # mod registry providers (CurseForge, Modrinth, Spigot, Hangar, Nexus, Steam, Thunderstore, Factorio, GitHub, UMod, FTB)
 │   ├── steam/            # Steam Workshop ID resolver: cache + singleflight-deduped upstream lookups
@@ -68,6 +68,11 @@ api/
 │   ├── themes/           # theme marketplace (spec 043): theme sources, indexer, install/update/remove
 │   ├── messages/         # localizable error registry (ids, English ICU, status)
 │   ├── httperr/          # error -> HTTP status classification (safe message for client, full error logged)
+│   ├── kubeconfig/       # loads remote-cluster kubeconfigs
+│   ├── controlplane/     # standalone panel credentials and cluster registrations
+│   ├── gateway/          # private mTLS agent gateway
+│   ├── gatewayprotocol/  # versioned gateway routes
+│   ├── workerconn/       # first connection to a new archive worker (spec 041)
 │   └── [test files]
 └── go.mod, go.sum
 ```
@@ -82,8 +87,8 @@ api/
 - **audit:** Auditor (insert to DB + distribute to sinks), webhook sink (POST JSON to URL), S3 sink (object storage), hash-chain (detect tampering)
 - **notify:** Notifier (watch GameServer/Backup/Restore status, format + deliver to sinks), sinks (Discord, Slack, SMTP, webhook, ntfy); per-sink `language` (BCP 47, optional), rendered from the `notify.*` entries of the language packs; webhook payloads add `language`, `title`, `text`
 - **ws:** Mount (WebSocket router), agent-client (JSON agent reads), transport (shared HTTP/WebSocket agent connection), actions (RCON/PTY execution), attach (SPDY proxy), podlogs (live pod logs)
-- **registry:** provider types (each implements Search, Details, Manifest, Download), Set (versioned provider pool with key fallback)
-- **scope:** ResolveNamespace (extract from path or default), ResolveCluster (validate `?cluster=` against registry)
+- **registry:** provider types (each implements Search, Versions, ModpackDeps), Set (provider pool with key fallback)
+- **scope:** Resolve (the `?namespace=` query or the default; must be an allowed namespace), ResolveCluster (validate `?cluster=` against registry)
 - **httperr:** classify error type to safe HTTP status + message; preserve full error server-side
 - **themes:** `Service` for theme sources (create/update/delete/refresh, official source seed), the catalog indexer and its scheduler, and per-user install/update/remove (spec 043; see "Theme marketplace" below)
 - **telemetry:** destination resolution (`ResolveDestination`), consent, report collection and preview (`BuildReport`), the scheduled reporter (Ed25519 signing, proof-of-work solving, install-ID rotation on `409 id_claimed`)
@@ -98,7 +103,7 @@ Subcommands (`gateway` is covered under "Optional private agent gateway" and `ro
 
 1. **`serve` (default)** — starts the HTTP server
    - **Core flags:** `--addr`, `--metrics-addr`, `--db-driver`, `--db-dsn`, `--log-level`
-   - **OIDC flags** (install-time, Helm-seeded): `--oidc-issuer` (https only: an `http://` issuer is refused and OIDC stays disabled, logged at error level), `--oidc-client-id`, `--oidc-client-secret`, `--oidc-redirect-url`, `--oidc-display-name` (login button label, no hostname — pre-auth surface), `--oidc-groups-claim` (configurable claim name, defaults to "groups"), `--oidc-default-role` (default for unmapped users: "", "viewer", "operator", "admin", or "deny"; with no mappings or rules, "" refuses new users), `--oidc-role-mapping-admin` (comma-separated group names for admin role), `--oidc-role-mapping-operator`, `--oidc-role-mapping-viewer`. All have `GAMEPLANE_OIDC_*` env fallbacks (preferred over flags for credentials).
+   - **OIDC flags** (install-time, Helm-seeded): `--oidc-issuer` (https only: an `http://` issuer is refused and OIDC stays disabled, logged at error level), `--oidc-client-id`, `--oidc-client-secret`, `--oidc-redirect-url`, `--oidc-display-name` (login button label, no hostname — pre-auth surface), `--oidc-groups-claim` (configurable claim name, defaults to "groups"), `--oidc-default-role` (default for unmapped users: "", "viewer", "operator", "admin", or "deny"; with no mappings or rules, "" refuses new users), `--oidc-role-mapping-admin` (comma-separated group names for admin role), `--oidc-role-mapping-operator`, `--oidc-role-mapping-viewer`, `--oidc-role-rules` (JSON array of `{group, role}`, not together with the mapping flags). All have `GAMEPLANE_OIDC_*` env fallbacks (preferred over flags for credentials).
    - **Storage class (report-only):** `--game-data-storage-class` — echoed in `GET /admin/config`'s `installTimeSettings.gameDataStorageClass`, read-only, unaffected by overrides.
    - **Other flags:** `--audit-*`, `--agent-*`, `--namespace`, `--cluster-ops`, `--cluster-external-address` (node-routable API server address used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; empty = in-cluster address), `--update-channel`, `--curseforge-api-key`, `--telemetry-endpoint` (https only; empty = the telemetry receiver add-on of this install while its presence record is mounted, otherwise the project's default receiver), `--audit-webhook-url` (https only unless `GAMEPLANE_AUDIT_WEBHOOK_BUNDLED=true`, set by the chart for the bundled syslog bridge), `--telemetry-disabled` (hard off, whatever the admin toggles say), `--telemetry-interval` (default 24h, minimum 1m), `--official-module-source` (name of the official ModuleSource, so telemetry can tell official modules from custom ones; empty = every module counts as custom), `--capture-enabled`, `--capture-default-max-duration` (only these two are CLI flags; default/max retention and default max size are `GAMEPLANE_CAPTURE_*`-env-only, no flag)
    - Env overrides via GAMEPLANE_* vars (credentials come from env only, never flags); telemetry also reads env-only `GAMEPLANE_TELEMETRY_AUTH` (ingest token sent verbatim as the Authorization header); the receiver add-on's address comes from its mounted presence record (`addon.Reader`, spec 058) and is used only when it is the Service `gameplane-telemetry-receiver` of the API's namespace
@@ -132,23 +137,23 @@ HTTP metrics (`internal/httpmetrics`, mounted before every other middleware): `g
 - `/auth/oidc/start` (legacy) — GET: single helm-provider start
 - `/auth/oidc/callback` (legacy) — GET: single helm-provider callback
 - `/healthz` — GET: liveness probe
-- `/readyz` — GET: database readiness, a `PingContext` with a two-second deadline. At most one ping runs at once; concurrent probes return a generic 503 without queueing more database work. Success returns `ok`; unavailable or busy returns only `not ready`. Requests carrying an `X-Forwarded-For` or `Forwarded` header (anything that came through a proxy or ingress) get 404, so public traffic cannot take the slot; kubelet probes send neither. The chart probes every five seconds with a three-second timeout; three consecutive failed probes remove readiness, tolerating brief SQLite connection contention. `/healthz` remains independent of the database, so outages do not trigger liveness restarts.
+- `/readyz` — GET: database readiness, a `PingContext` with a two-second deadline. At most one ping runs at once; concurrent probes return a generic 503 without queueing more database work. Success returns `ok`; unavailable or busy returns only `not ready`. Requests carrying an `X-Forwarded-For` or `Forwarded` header (anything that came through a proxy or ingress) get 404, so public traffic cannot take the slot; kubelet probes send neither. With PostgreSQL, `/readyz/postgres-ha` answers the same way; the staged HA rollout uses it as a capability check. The chart probes every five seconds with a three-second timeout; three consecutive failed probes remove readiness, tolerating brief SQLite connection contention. `/healthz` remains independent of the database, so outages do not trigger liveness restarts.
 
 **Protected (authenticated + RBAC):**
 - All six `/fleet/*` reads share a per-authenticated-user token bucket: 60 requests/minute sustained, burst 10. Exhausted requests receive 429 with `Retry-After: 1` before cluster discovery or resource listing. Sessions and routes share the account's budget; users behind the same IP do not. The SQLite API keeps the budget in memory. PostgreSQL replicas share the same account budget.
-- `GET /namespaces` lists configured namespaces in the selected registration where the caller has scoped discovery rights or can view a specific server.
+- `GET /namespaces` lists configured namespaces in the selected registration where the caller has scoped discovery rights or can view a specific server. A browser session without discovery access receives the same empty `namespaces` array for hidden and missing registrations. A personal MCP token keeps its existing `server.cluster_forbidden` response for both. An administrator requesting a missing registration receives 400.
 - `/fleet/servers`, `/fleet/backups`, `/fleet/schedules`, `/fleet/restores` — GET, authenticated: unified reads across registered clients and persisted registrations, restricted to configured allowed namespaces. Optional exact `cluster` and `namespace` filters narrow the backend read; omission means all eligible scopes, independent of the old selected-cluster default. Duplicate filters, wildcard IDs and invalid namespaces are rejected. A valid unknown or unauthorized cluster filter returns an empty filtered result without confirming registration existence.
   - The response carries `items`, `partial`, `issues`, `totalReturned` and optional `scopes`. Each item supplies its target `{cluster,namespace,name,uid}`, a permission-filtered resource and the applicable permissions. Server items include the current action projection. Use the target UID to distinguish same-named servers.
   - Server lists include only targets with effective `server.view`. Each field and control uses the current target and its own permission. A same-named replacement has a different identity.
   - Backup, restore and schedule lists check the corresponding metadata view on each server. Broad fleet reads can supply that view within their original scope. Counts, filter choices and issues withhold hidden targets. A failed Restore whose pinned destination no longer exists can appear in fleet history with only its identity, phase and completion time. This requires current fleet reads for both backups and servers, subject to Blocks on the original UID. A replacement with the same name never gains the old row.
   - `scopes` supplies sorted, deduplicated filter choices. A server-only grant reveals a scope through a visible server. The 2,000-scope cap is independent of the item limit. An exact filter can retrieve an authorized scope omitted by the cap.
 - `/fleet/inventory` — GET, authenticated: same status envelope, with items `{cluster,name,view,stats}` and cluster-only `scopes`. A whole-cluster grant on the selected registration determines which sections appear. The historical `cluster:read` returns the complete projection. The granular `cluster:health:read`, `cluster:nodes:read`, `cluster:storage:read` and `cluster:usage:read` return connectivity, node identities and readiness, provisioned storage, and aggregate CPU/memory respectively. For usage-only readers, `stats.usage.cpu` and `stats.usage.memory` contain capacity, measuredCapacity and optional used, with no node or workload identities. Namespace-only grants and ownership do not qualify. Node usage retains `used` as absent when unavailable; clients must sum measured used/capacity pairs and show sample coverage rather than treat unmeasured nodes as idle. Storage remains provisioned PV capacity, not disk usage. A node/PV read failure omits that cluster's entire inventory item and reports partial coverage. The granular health projection reads `/version` under the per-cluster deadline. Namespace filters are invalid here.
-- `GET /fleet/placements` returns `{cluster,namespace,templates}` for eligible placements. Provisioning requires the parent placement view and `servers:create` or the retained broad create authority. `templates:use` exposes the selected template UIDs and their placement metadata. A whole-cluster `templates:read` can supply catalog visibility. Creation rechecks the chosen registration, namespace and template.
-- Fleet bounds and failures: `limit` is 1–2,000 (default 2,000); four workers, at most 128 work scopes, 200 objects per page, 2,000 scanned per resource scope, 10,000 scanned objects per request, a ten-second overall deadline and five-second scope deadlines. Metrics have a one-second sub-deadline. Inventory caps node/PV lists at 2,000 each; placements cap emitted template copies at 2,000. Discovery lists at most 2,000 registrations, while an exact filter directly looks up its registration. Limits/deadlines never become silent empty totals: HTTP 200 retains successful reads with `partial:true` and safe issues (`unavailable`, `forbidden`, `limit`). Issue `cluster:""` denotes a collection-wide limit/discovery problem; raw Kubernetes errors and credentials are never included. Hidden ownership-only scan failures may set `partial` without revealing a scope. Optional Cluster-CRD absence alone permits local discovery fallback; other discovery failures are reported as partial coverage.
+- `GET /fleet/placements` returns `{cluster,namespace,templates}` for eligible placements. Provisioning requires the parent placement view and `servers:create` or the retained broad create authority. `templates:use` exposes the selected template UIDs and their placement metadata. A whole-cluster `templates:read` can supply catalog visibility. Creation rechecks the chosen registration, namespace and template. The API checks creation rights, selected templates and security fields for all returned placements in one SQL snapshot after verifying the last namespace.
+- Fleet bounds and failures: `limit` is 1–2,000 (default 2,000); four workers, at most 128 work scopes (count every eligible cluster and namespace pair for placements), 200 objects per page, 2,000 scanned per resource scope, 10,000 scanned objects per request, a ten-second overall deadline and five-second scope deadlines. Reserve up to one second each for the last scope checks and the shared policy read within the ten seconds. If a check times out, return only verified rows and report an incomplete result without naming the unverified scope. Metrics have a one-second sub-deadline. Inventory caps node/PV lists at 2,000 each; placements cap emitted template copies at 2,000. Discovery lists at most 2,000 registrations, while an exact filter directly looks up its registration. Limits/deadlines never become silent empty totals: HTTP 200 retains successful reads with `partial:true` and safe issues (`unavailable`, `forbidden`, `limit`). Issue `cluster:""` denotes a collection-wide limit/discovery problem; raw Kubernetes errors and credentials are never included. Hidden ownership-only scan failures may set `partial` without revealing a scope. Optional Cluster-CRD absence alone permits local discovery fallback; other discovery failures are reported as partial coverage.
 - Dashboard and fleet server lists pin the registration and namespace before enumeration. For multiple servers, `/fleet/servers` verifies the original names and UIDs against an independent list with its own continuation tokens, bounded to ten 200-row pages per scope on each pass. A single candidate gets one live read. Only verified rows are projected. A failed verification page reports partial coverage to authorized readers and cannot expose a hidden scope. The single-namespace `/servers` endpoint can use individual reads when its input is only part of a collection. Only unpinned catalog templates can be shared across rows. Both paths recheck the credential, policy and scope before returning results.
 - Inventory policy reads group up to 200 consecutive UIDs in one registration and namespace at a time within the same database transaction. Each group shares the underlying role and publication rows. The evaluator checks each server's direct assignments, proof, approved permission epochs, departure history and Blocks independently. A later page failure invalidates the database read. The final read observes revocations made during projection.
 - The API reads each pinned template by its exact ConfigMap name and verifies its owner and content. It needs no ConfigMap list permission. With default Kubernetes settings the typed and dynamic workload clients each allow 30 requests per second and a burst of 60. Exact snapshot, origin and departure reads share a separate limit of 200 per second, a burst of 100 and at most 16 in flight per cluster client. Explicit client limits stay in force without a second rate budget.
-- Fleet template lookups leave up to one second of the remaining scope deadline for final policy and identity checks. When a snapshot, origin or history record cannot be verified, the response reports partial coverage for visible scopes. A verified UID can still appear under independent grants. An inaccessible schema masks all configuration values, unavailable declarations grant nothing, and unresolved template role Blocks continue to apply.
+- For a caller limited to individual servers, the dashboard and fleet lists can rule out unassigned UIDs using current ownership and batched membership reads before loading templates. Every remaining candidate still needs a live access decision. Fleet template lookups leave up to one second of the remaining scope deadline for final policy and identity checks. A missing snapshot, origin or history record marks the result partial only if the affected server passes the final visibility check. A hidden sibling cannot add a warning to the response. An independent grant can still expose a verified UID. An inaccessible schema masks all configuration values, unavailable declarations grant nothing, and unresolved template role Blocks continue to apply.
 - `GET /servers/{name}/access` returns action availability for the selected live target. `POST /servers/{name}/access/preview` evaluates specific actions, selectors and operations, including prerequisite views. Ordinary callers receive the decision without privileged grant or Block details. A concurrent controller update to labels or annotations can trigger a new projection on the same authorized server. A change of identity, server specification, session or policy invalidates the result.
 - `/servers/{name}/capabilities` — GET: the same selected-server read authorization and live-UID check. Returns `{target,capture:{enabled,files,state,defaultRetentionSeconds,maxRetentionSeconds,defaultMaxDurationSeconds,defaultMaxSizeBytes}}`. State is `ready`, `unsupported` or `unavailable`; these are transport capabilities, not permissions. Local settings come from CaptureConfig; remote settings come from the authenticated selected gateway and never from central capture defaults.
 - `/servers` — GET, POST: list and create GameServer CRDs. POST and `:clone` reject a name that cannot name the server's Services (`<name>` and `<name>-agent` must be DNS-1035 labels, so a lowercase letter first and at most 57 characters) with 422 `server.lifecycle.name_invalid` before any other check; the apiserver alone would accept names such as `7d2d`.
@@ -217,19 +222,26 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 
 - `POST /cluster/nodes:join` and `POST /cluster/kubeconfig` need the local registration view and respectively `cluster:joinNode` or `cluster:issueKubeconfig`. The retained `cluster:manage` covers these duties. Only the local installation can issue credentials and `--cluster-ops` must be enabled. Unsupported requests return 501. The join token expires after 24 hours. The API requests a one-hour read-only certificate from the signer. Removing issuance rights prevents new credentials. Previously issued credentials keep their lifetimes.
 - `GET /clusters` returns `canRegister` and visible items with separate `registrationActions`, `accessScopes`, `canReadSftp`, `canViewInventory` and `canViewHealth` projections. Registration readers also get `registrationUID`. An authorized local issuer receives `clusterOps` even without health permission. Read-only MCP access carries no action hints.
-- Cluster and namespace discovery recheck the original session and workload identity. When a server supplies visibility, its current UID, owner and `server.view` decision must still match after other sites are scanned. A client swap, replacement or revoked binding cannot transfer discovery rights. Registration writes and local credential issuance require the original registration action and management client.
+- Cluster and namespace discovery recheck the original session and workload identity. When no broader grant can apply, cluster, namespace and event discovery check ownership and direct membership in batches of up to 200 server UIDs before reading templates. Each candidate still requires a live policy check that accounts for inherited roles and Blocks. When a server supplies visibility, its current UID, owner and `server.view` decision must still match after other sites are scanned. A client swap, replacement or revoked binding cannot transfer discovery rights. Registration writes and local credential issuance require the original registration action and management client.
 - Send the selected `registrationUID` in `X-Gameplane-Registration-UID` for the two local issuance requests, `DELETE /clusters/{name}`, `PUT /clusters/{name}/kubeconfig` and `PUT` or `DELETE /clusters/{name}/gateway`. This optional precondition protects an open form from name reuse. Repeated, empty or malformed values return 400. A different live UID returns 409 only after the registration and operation are authorized. Refresh the list and confirm the intended target again. The collection route `POST /clusters` rejects an object UID header.
 - Registration reserves both credential references across all pages of registered clusters, including references whose Secret is missing. API-owned kubeconfigs carry `gameplane.local/cluster-kubeconfig=true` and `gameplane.local/managed-by=gameplane-api`. Removal evicts the client. Cleanup checks the current UID, version and remaining references and preserves externally managed or reused credentials. The labelled legacy fixed-name kubeconfig for the selected registration remains eligible for cleanup.
 - `GET /events` opens an SSE stream for a browser session in one verified cluster and namespace. Mount the stream validator after server-access dispatch. Hidden and missing scopes return the same error. A visible server, a readable server or template collection, or an authorized recovery collection can open the stream. `servers:inventory` alone supplies HTTP inventory only.
-- Check the exact workload and session before starting watches and before forwarding frames. Project servers and recovery objects through their current read decisions. Send only identifiers for an authorized deletion. A template watch requires the current template read grant. A successful list with `limit=1` supplies the starting resource version. When a list fails, an empty resource version can replay existing objects through the same filters. See `TestEventStreamDoesNotRevealInaccessibleScopes`, `TestEvents_StreamsOnlyReadableKinds` and `TestEvents_WatchesFromListResourceVersion` in `internal/handlers` and `TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions` in the operator e2e bucket.
+- Check the exact workload and session before starting watches and before forwarding frames. After the final scope lookup, compare each server or recovery frame with the current SQL policy for its server UID. Drop a frame if the policy changed during projection. Apply the same check to deletions and send only authorized identifiers. Verify current cluster-wide template read access before sending catalog events. A successful list with `limit=1` supplies the starting resource version. When a list fails, an empty resource version can replay existing objects through the same filters. See `TestEventStreamDoesNotRevealInaccessibleScopes`, `TestEventsRecheckPolicyAfterFinalScopeRead`, `TestEvents_StreamsOnlyReadableKinds` and `TestEvents_WatchesFromListResourceVersion` in `internal/handlers` and `TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions` in the operator e2e bucket.
 - `/servers/{name}/events` — SSE: pod-level events
+- `POST /servers/{name}:wake` wakes a server the idle policy put to sleep. `POST /servers/{name}:clone` (body `{"newName"}`) copies a server. `POST /servers/{name}:wipe-data` (body `{"confirm": "<server name>"}`) suspends the server and empties its data volume.
+- Other agent routes: `GET /servers/{name}/status`, `POST /servers/{name}/actions/run`, `GET /servers/{name}/logs/download`, `/servers/{name}/players` (list, banned, whitelist, kick, ban, unban) and `/servers/{name}/mods` (list, install, upload, remove).
+- `GET /pods`, `/pods/{name}`, `/kube-events`, `/servers/{name}/pods` and `/servers/{name}/logs/pod/tail` — read-only pod, event and log-tail reads. The control-plane namespace is for cluster administrators on the local cluster.
 - `/users/me` — GET: own profile (embeds `preferences`, see below)
-- `GET /users/me/servers` lists servers the signed-in account can currently discover.
+- `GET /users/me/servers` lists visible servers on the selected cluster. Omit `namespace` for all allowed namespaces or supply one to narrow the result. A blank selector uses the default namespace. The personal list keeps only server identities during discovery, checks the live owner and UID after listing the last namespace, then checks the credential and grants for every scope together in one SQL snapshot. Fleet resources, inventory and namespace lists use the same final check.
+  - This route and `GET /servers`, `GET /backups`, `GET /schedules` and `GET /restores` return the same empty list for hidden and missing registrations when the caller cannot discover the registration. This applies to browser sessions and MCP tokens.
+  - The personal list and individually authorized rows expose only the public list type, API version and `items` at the top level. A hidden scope contributes no list cursor, resource version, count or backend error. A collection reader still receives an error if the initial list request fails in a verified scope. Duplicate selectors, invalid cluster IDs and namespaces outside the allowlist remain errors.
 - `/users/me/preferences` — GET/PUT: own theme/styling preferences (feature 016)
 - `/users/me/preferences/reset` — POST: reset own theme preferences to defaults (feature 016)
 - `/users/me/themes`, `/users/me/themes/{id}`, `/users/me/themes/{id}/update` — own installed themes (spec 043, see "Theme marketplace")
 - `/themes/catalog`, `/themes/catalog/{id}`, `/themes/catalog/{id}/preview/{light|dark}` — GET: theme catalog, any signed-in user (spec 043)
 - `/themes/sources`, `/themes/sources/{name}`, `/themes/sources/{name}/refresh` — theme source admin, `themes:manage` (spec 043)
+- Manage your own MCP tokens under `/users/me/mcp-tokens` with GET, POST and `DELETE /{id}`. To inspect metadata under `GET /users/{id}/mcp-tokens`, use `userTokens:read` or `users:read`. `DELETE /users/{id}/mcp-tokens/{tokenId}` also needs `userTokens:revoke` or `users:manage` and authority over the target account. See [personal MCP tokens](../docs/mcp-tokens.md).
+- `POST /users/{id}/reset-password` — set a new password for an account and end its sessions
 - `/users/me/language` — PUT: set or clear own language choice (spec 019; see below)
 - `GET /users/invitations/options` lists available delivery methods. Preview an invitation with `POST /users/invitations/preview`, then send the same proposal and digest to `POST /users/invitations`. A new account needs an explicit panel role even when the invitation includes no servers.
 - A manual invitation without a password stays pending when local setup is unavailable. Email requires working setup links and SMTP. The original inviter or a primary admin can review and renew a pending invitation through `POST /users/{id}/invitation`. Renewal rechecks the account, role and all assigned servers. For a single-server invitation, use the member endpoint on the original server.
@@ -244,6 +256,7 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
   - A role used by any remote-wide binding cannot gain global/control-plane permissions until those bindings are removed; safe permission removal still takes effect on the next request. Safe remote binding validation/insertion, role permission edits, and the role deletion in-use check share the existing user-management lock. This prevents a concurrent edit or delete/recreate from widening a supplemental remote grant. Existing externally provisioned global remote-wide bindings retain their prior removal protection. Tests: `TestRemoteBindings_*` (`handlers/remote_bindings_test.go`).
 - `GET /scope-audit` requires `audit:scope:read` on the verified registration or namespace. A namespace grant follows its UID. Each row exposes only `id`, `ts`, `method`, `operation`, `subject` and `status`. Request older rows with `before=<event ID>` and `limit` (1–200, default 50). The count covers all matching events in the same database snapshot, independent of the cursor. This duty grants no access to panel audit, export or chain verification.
 - `/admin/audit` — GET: audit log (searchable, hash-chain verifiable)
+- `/admin/audit/verify` — GET: checks the hash chain of the stored audit events
 - `/admin/audit/export` — GET: streams the full matching audit trail as a download, `?format=csv` (default) or `?format=json`; optional filters `since`/`until` (RFC3339 timestamps, inclusive), `actor` (case-insensitive substring), `method` (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`), and `status` (class `2xx`/`4xx`/`5xx`); an unrecognised `format`, `method`, or `status` value returns 400. CSV header, in column order: `id, ts, actor, method, path, target, status, ip, reason`. JSON is a top-level array of the same `audit.Event` objects `/admin/audit` returns.
   Supply each parameter at most once. The API rejects duplicate values with HTTP 400. The first read fixes the upper ID for both formats. Each database read covers up to 128 rows and one lookahead row, including rows that filters exclude. A missing lookahead row indicates a gap after retention. The API rejects an initial query failure before starting a download and aborts an interrupted transfer without a successful HTTP end of body. Discard partial results. See the [retention and export procedure](../docs/security.md#audit-log-integrity).
   CSV is a display format. The API prefixes a text cell with `[text] ` (including one space) if it starts with `=`, `+`, `-`, `@`, a full-width equivalent, tab, carriage return or newline. The check skips leading spaces, other controls and Unicode format characters. It also prefixes a cell that already starts with the marker. Use `?format=json` for original field values.
@@ -261,7 +274,7 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 - `/ws/servers/{name}/console-pty` — WebSocket: PTY command execution (write-capable)
 - `/ws/servers/{name}/logs` — WebSocket: game/agent log file stream (read-only)
 - `/ws/servers/{name}/logs/pod` — WebSocket: pod stdout stream (read-only)
-- **Log stream permissions.** Both WebSockets require `logs.live`. Without `logs.history`, the API uses the agent's `/logs/live` endpoint with no query parameters and follows the pod's game container with zero lines of replay. Older agents and gateways cannot serve this endpoint. There is no fallback to replay. With history access, only `from` and `tail` can reach the agent's `/logs/tail` endpoint. Pod replay includes setup containers only for callers with full baseline read access. Open streams recheck the grants used for replay as well as live output.
+- **Log stream permissions.** Both WebSockets require `logs.live`. Without `logs.history`, the API uses the agent's `/logs/live` endpoint with no query parameters and follows the pod's game container with zero lines of replay. Older agents and gateways cannot serve this endpoint. There is no fallback to replay. With history access, only `from` and `tail` can reach the agent's `/logs/tail` endpoint. Pod replay includes setup containers only for callers with full baseline read access. Open streams recheck the grants used for replay as well as live output. `GET /servers/{name}/access` returns `canViewSetupLogs` for this UID. It requires both full baseline read and `logs.history`. A Block can remove setup visibility while leaving game history available. Treat this flag as a display hint. The API checks each request and revalidates open streams.
 
 All cluster-dispatch routes accept `?cluster={name}` (validates against registered Cluster CRDs; default is `local`).
 
@@ -270,20 +283,72 @@ All cluster-dispatch routes accept `?cluster={name}` (validates against register
 `POST /servers/{name}/actions/run` accepts an action `id` and optional
 string-valued `params`. Select the cluster and namespace with query
 parameters. Send the GameServer UID in the `X-Gameplane-Server-UID` header.
-The API checks `server.view`, the exact reviewed
-`actions.run` selector and every applicable effect on the live server.
-An approval preview reports the resolved transport, classification and
-unconditional prerequisites. Dispatch also checks the target, including
-a fresh roster for Kick and Ban. A primary administrator cannot bypass
-command review. See the [supported command templates](../docs/module-authoring.md#actions).
+The API checks the credential, placement, UID, `server.view`, effective
+command definition, parameters and transport. Explicit Blocks on the
+action or its effects still apply. See [module actions](../docs/module-authoring.md#actions).
+
+The API and agent reject duplicate keys, null values and undeclared or
+non-string arguments with HTTP 400. Omit arguments to use their defaults.
+For delegated moderation the panel resolves a verified target before
+validating the final game arguments. A missing, malformed or negative
+RCON acknowledgement returns HTTP 502 without exposing game output.
+
+- **Console shortcuts** require `console.send` and `logs.live` on an
+  interactive console. They cover all valid actions from a verified
+  installed Module without a separate `actions.run` grant or a roster
+  lookup. The authorized action projection marks these entries with
+  `consoleShortcut: true`. Clients cannot supply this flag as authority.
+- **Installation access** requires a current template UID, one controlling
+  Module and valid origin and access history. A pinned revision uses its
+  recorded owner and proof. Primary panel admins retain access to classified
+  installed actions even when no interactive console is available.
+- **Delegation** requires approval and a grant for the exact `actions.run`
+  selector and its dependencies. Manual templates still require review.
+  The preview reports the resolved transport, classification and unconditional
+  prerequisites. Delegated Kick and Ban also check a fresh roster at dispatch.
+
+On verified Module installations, `candidate.quickActions` lists eligible
+additional permissions separately from the template declarations. Each
+`quick:<action-id>` is a local permission ID for `actions.run` bound to the
+exact `selector.actionId` and effective definition. It introduces no new
+permission key or CRD field. An explicit permission for the same action
+supersedes the suggestion. Manual templates need explicit declarations.
+
+Only actions that pass delegation checks for commands and parameters qualify.
+Console-only commands, native lists and moderation without a verified target
+stay out of the suggestions. Approving a declaration set neither publishes
+nor grants these permissions. A primary panel admin uses `publish-permission`
+with an unpublished ID. The published permission can then be assigned to a
+custom role or server member. For an existing approval use `reapprove`,
+including after a rollback to the same definition. Each reapproval advances
+the approval epoch. Preview and save both reject the wrong operation.
+
+For a direct membership change, the grantor must hold the current
+command or metric and its prerequisites on that server. For a workload
+role, the API reads the prerequisites saved with each template approval
+in the same policy transaction. This covers empty namespaces and future
+servers. A missing prerequisite or a Block on one disallows delegation.
+Publishing a permission never adds these grants to the recipient. See
+[refreshing an older approval](../docs/upgrades/per-server-access.md#check-clients-and-permissions).
 
 The API sends a definition digest to the agent's `/scoped/actions/run`
-for RCON. Stdin uses pod attach on the selected cluster. A successful
-response normally contains only `{"ok":true}`. The optional `raw` string
-is limited to `Saved the game` for a recognized `save-all flush` reply
-or `Players online: N / M` for Vintage Story's approved `server-stats`
-action. The latter requires `players.count` and another access check
-after the query. Missing or ambiguous counts fail the request.
+for RCON. Stdin uses pod attach on the selected cluster. Both paths
+recheck authority for the same server UID and command before returning
+output or acknowledging success. This includes a silent terminal, which
+returns `{"ok":true}` only while the caller still has access.
+
+The optional `raw` string for a console shortcut can contain player
+identifiers and ban details from RCON. A PTY shortcut captures up to
+64 KiB from the start of the live output, including concurrent lines.
+After the command bytes drain, the API holds the terminal input open for
+about one second so the game can reply before the session detaches.
+Later lines remain on the live console. A cancelled request or failed
+attach ends the capture early.
+
+For delegated actions, `raw` is limited to `Saved the game` for a recognized
+`save-all flush` reply or `Players online: N / M` for Vintage Story's
+`server-stats`. The latter requires `players.count`. Missing or ambiguous
+counts fail the request.
 
 ### Game status and player lists (Spec 039)
 
@@ -316,7 +381,8 @@ fields available.
 - All authenticate via session and cluster/namespace RBAC. Pod logs and PTY use
   the selected registry client's Kubernetes credentials and verify the
   GameServer → StatefulSet → Pod owner UID chain before opening streams.
-- Agent routes use local mTLS and reject non-local selectors. Pod logs and PTY
+- Agent routes use local mTLS for the home cluster and the registered agent
+  gateway for a remote one (503 without a gateway). Pod logs and PTY
   accept registered `?cluster=` targets without requiring agent mTLS.
 - A browser cluster switch closes old streams and cancels retries/queued input.
   Pod log polling stops if a Pod is replaced; reconnects validate ownership again.
@@ -363,7 +429,7 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
 **Mounting & configuration:**
 - `MountCapture(r chi.Router, reg *kube.Registry, auditor *audit.Auditor, cfg CaptureConfig, agentCABundle, agentClientCert, agentClientKey string)` — wires capture endpoints on a chi.Router with cluster dispatch and authenticated local sidecar or remote gateway transport
 - `type CaptureConfig struct { FeatureEnabled bool; GatewayNamespace string; DefaultRetentionSeconds, MaxRetentionSeconds int64; DefaultMaxDurationSecs int; DefaultMaxSizeBytes int64 }` — local capture settings plus the central namespace for remote gateway credential lookup; passed from `cmd/main.go`
-- Registered in api/cmd/main.go's `run()` with CaptureConfig fields bound from: `--capture-enabled` and `--capture-default-max-duration` (CLI flags), plus `GAMEPLANE_CAPTURE_DEFAULT_RETENTION`, `GAMEPLANE_CAPTURE_MAX_RETENTION`, and `GAMEPLANE_CAPTURE_DEFAULT_MAX_SIZE` (env-only, no corresponding flag)
+- Registered in api/cmd/main.go's `main()` with CaptureConfig fields bound from: `--capture-enabled` and `--capture-default-max-duration` (CLI flags), plus `GAMEPLANE_CAPTURE_DEFAULT_RETENTION`, `GAMEPLANE_CAPTURE_MAX_RETENTION`, and `GAMEPLANE_CAPTURE_DEFAULT_MAX_SIZE` (env-only, no corresponding flag)
 
 **Capture endpoints**
 
@@ -392,9 +458,9 @@ remains independent in `X-Gameplane-Server-UID`.
   - Validates pcap-filter expression before CRD creation (FR-003; character whitelist + length check, no full BPF compile); returns 400 on invalid filter (e.g., control chars, >1024 chars)
   - Enforces maximum one Pending/Running capture per server (rejects with 409 Conflict if one exists); checks both `status.capture.activeCapture` and scans all NetworkCaptures as a guard against eventual consistency lag
   - Validates duration (1..3600s) and size (1..cluster-max bytes); returns 400 if out of range
-  - Clamps TTL to cluster maximum at request time; returns 400 if exceeds max (cluster maximum is 604800s / 7 days by default, storage-limitation-informed, not a legal requirement)
+  - Resolves TTL: a missing, zero or negative `ttlSecondsAfterFinished` uses the server's `spec.capture.retentionSeconds`, or the cluster default. Validates the result (60s to the cluster maximum); returns 400 outside that range (cluster maximum is 604800s / 7 days by default, storage-limitation-informed, not a legal requirement)
   - Creates NetworkCapture CR with ownerReference to GameServer (cascade delete on server deletion)
-  - Audit: `WriteSync()` before response body is sent (FR-006); reason field records "server_not_found", "capture_not_enabled", "invalid_filter", "invalid_duration", "invalid_size", "capture_in_progress", "ttl_exceeded", "create_failed", or "" on success
+  - Audit: `WriteSync()` before response body is sent (FR-006); reason field records "invalid_body", "server_not_found", "capture_not_enabled", "invalid_filter", "invalid_duration", "invalid_size", "capture_in_progress", "ttl_too_small", "ttl_exceeded", "create_failed", or "" on success
 
 - **POST `/servers/{name}:capture-stop`** — Request that a Pending/Running NetworkCapture be stopped; request body: `{captureId: string}`; response: `{captureId, uid, phase, serverName, filter, createdAt, startedAt?, completedAt?, stoppingReason, bytesWritten, packetsWritten}` (HTTP 200 OK)
   - Returns 400 if `captureId` is missing or empty in request body
@@ -417,7 +483,7 @@ remains independent in `X-Gameplane-Server-UID`.
   - Returns 400 if `id` is missing or empty
   - Returns 404 if capture not found, doesn't belong to this server, or phase == Expired
   - Response includes phase, timestamps (createdAt/startedAt/completedAt), filter, limits, byte/packet counts, and computed `expiresAt`
-  - Audit: `WriteSync()` before response; reason "not_found", "expired", or ""
+  - Audit: none (see "Capture operation auditing")
 
 - **GET `/servers/{name}:capture-file`** — Download completed PCAPNG file from sidecar; query param `id={captureId}` (HTTP 200 on success)
   - Returns 400 if `id` is missing or empty
@@ -477,25 +543,25 @@ On a targeted login the daemon keeps the returned namespace, name and UID as the
 
 For UID-pinned `stat` and `lstat`, `listed=1` rechecks the exact path's `files.stat` permission. A non-cacheable 204 authorizes reuse of fresh listing metadata without another agent read. Operation probes never grant stat access. A fresh download or range request authorizes itself. Before reusing held bytes, the SFTP daemon rechecks after two seconds idle or five seconds from the start of the last download or probe. Directory pages older than five seconds require a fresh listing of the same path. A changed order or UID terminates the handle. Denial discards the stream and held bytes.
 
-On SQLite and PostgreSQL the API checks the original credential and the bound grants every 2.5 seconds with a 2.5-second deadline. This keeps ongoing file transfers within the five-second revocation window. A successful check slides the session at most once a minute. Server streams can share one fresh registration and namespace read per pinned client pair and namespace. Only checks waiting before that lookup starts can share it. The 25 ms collection window runs inside the deadline. Admission, transaction reads, credential checks and per-server decisions remain independent.
+On SQLite and PostgreSQL the API checks the original credential and the bound grants every 2.5 seconds with a 2.5-second deadline. This keeps ongoing file transfers within the five-second revocation window. A successful check slides the session at most once a minute. Server streams can share one fresh registration and namespace read per pinned client pair and namespace. Only checks waiting before that lookup starts can share it. Periodic checks collect waiters for 25 ms inside the deadline. The final check before sending an event uses a separate 1 ms window so frames do not queue behind a periodic check. Admission, transaction reads, credential checks and per-server decisions remain independent.
 
 ### OIDC role mapping and Helm-seeded provider (install-time configuration)
 
 **Helm-seeded provider synthesis & coexistence:**
 - **Startup:** API synthesizes a read-only "helm" provider when `--oidc-issuer` is set (Helm-seeded OIDC configuration exists). This synthetic provider coexists with:
   - Dashboard-managed OIDC providers (stored in the "auth" config row, can be created/edited/deleted via API)
-  - Local login (always available unless explicitly disabled)
+  - Local login when enabled. A missing auth row allows local sign-in on a fresh installation. Both databases refuse malformed settings. See [operator recovery](../docs/security.md#lockout-guard-and-break-glass).
   - Legacy fallback paths for backward compat (legacy provider mirrors Helm config as identity)
 - **Provenance:** The "helm" provider's groupsClaim, defaultRole, and roleMappings come from CLI flags (`--oidc-groups-claim`, `--oidc-default-role`, `--oidc-role-mapping-*`) only. It is not a database row; it is synthesized at runtime from flags and the optional `helmOverride.roleMappings` overlay (see below). The rules flag `--oidc-role-rules` (env `GAMEPLANE_OIDC_ROLE_RULES`, JSON array of `{group, role}`) is the new-form source; see "SSO role rules and role source" below.
 - **Per-login re-evaluation:** Role mappings are read at login time from the current "auth" config row, so override changes take effect immediately on the next login without restart or Helm upgrade.
 
 **SSO role rules and role source (spec 034):**
-- **Rules:** each provider (dashboard row `providers[]`, or the Helm "helm" provider) carries `roleRules: [{group, role}]`, an ordered list. The first rule whose group matches wins; `role` may be any existing role, built-in or custom. `defaultRole` is `""`, `deny` or any existing role. Groups match exactly, case-sensitively. With no rules (mapping off) a new user is refused unless `defaultRole` names a role, which that user then gets; an existing user always signs in with role and source untouched. `defaultRole` may be set without rules.
+- Each dashboard or Helm provider can define an ordered `roleRules` list of `{group, role}` pairs. Group names match exactly and case matters. The first match wins. A rule can name any existing panel role. With rules enabled, the fallback `defaultRole` can name a panel role, deny sign-in (`deny`) or default to Viewer (`""`). With no rules, a new user needs an explicit fallback role. An existing active account keeps its role and source.
 - **Old form:** `roleMappings` (admin/operator/viewer lists) is converted to rules in the order admin, operator, viewer (`rulesFromMappings`), so one engine serves both forms. Setting both `roleRules` and `roleMappings` on one provider is refused: `PUT /admin/config/auth` returns 400 `server.config.auth_both_mapping_forms`, the chart fails to render, and the API exits at startup with `--oidc-role-rules` plus any `--oidc-role-mapping-*` flag.
 - **Validation:** the pure auth validator (`validateAuth`) checks shape only; on save, `configHandler.checkAuthRoles` checks each rule role and each `defaultRole` other than `""` and `deny` (providers and `helmOverride`) against the `roles` table (`db.RoleExists`) and refuses an unknown one with 400 `server.config.auth_role_unknown` (arg `role`). Helm values are not checked at install, so a missing role is caught at sign-in.
-- **Decision table** (`applySignIn`, `api/internal/auth/oidc.go`): the callback decides the role first, then loads the linked user and its `role_source`, then applies: new user → create with `sso` (refused on deny or missing role, no user created); `sso`/`sso_pending` → apply the role (last-manager guard unchanged; `sso_pending` becomes `sso`), refused on deny or missing role with role and source unchanged; `manual` → always admitted with the stored role; role and source are not written. A missing role is never skipped in favour of a later rule. Deny is checked after the user lookup so hand-set users are not refused by a fallback of `deny`.
+- `applySignIn` in `api/internal/auth/oidc.go` looks up the account by issuer and subject. It refuses suspended accounts and accounts awaiting setup before considering the stored role source. A new account needs a usable role. An active `manual` account keeps its stored role even when a rule would refuse sign-in. With mapping enabled, an `sso` or `sso_pending` account receives the rule result. Denial or a missing role refuses sign-in and preserves the role and source. Successful synchronization moves `sso_pending` to `sso`.
 - **Role source column:** `users.role_source TEXT NOT NULL DEFAULT 'manual'` (`api/internal/db/migrations/common/022_user_role_source.sql`), values `sso`, `sso_pending`, `manual`. The migration sets `sso` for every user with an `oidc_links` row. `PATCH /users/{id}` with any role sets `manual`, even when the value is unchanged. `PATCH /users/{id}` with `roleSource: "sso"` sets `sso_pending` and leaves the role alone (400 `server.users.role_source_invalid`, `_with_role`, `_not_sso` for bad input). `userDTO.roleSource` is always present.
-- **Audit:** one event per SSO sign-in with mapping on that changes, keeps or refuses a role (`emitRoleDecisionAudit`; a result equal to the stored role writes none, except `sso_pending` → `sso`), reason `oidc role decision: provider=… rule=… group=… role=… source=… result=…`; results `applied`, `unchanged`, `kept_manual`, `admitted_manual`, `guard_last_manager`, `refused_deny`, `refused_missing_role`. Refusals are status 403. Contract: `specs/done_034-sso-group-role-rules/contracts/audit-events.md`.
+- `emitRoleDecisionAudit` records the provider, rule, group, role, source and result. Results include `applied`, `unchanged`, `kept_manual`, `admitted_manual`, `guard_last_manager`, `refused_suspended`, `refused_pending`, `refused_deny` and `refused_missing_role`. An unchanged role normally produces no decision event. Moving from `sso_pending` to `sso` with the same role records `unchanged`. See [audit results](../docs/oidc.md#audit-log-reasons).
 - **Refusal response:** the generic 403 used for every refused SSO sign-in; the body names no group, rule or role.
 - **Role deletion guard:** `DELETE /roles/{name}` returns 409 `server.roles.in_use_by_sso` (with `provider`, or `helm`) while a provider's `roleRules` or `defaultRole`, or the Helm override or Helm policy, uses the role.
 - **Helm override:** `helmOverride.roleRules` replaces the whole Helm rule list; `helmOverride.defaultRole` replaces the Helm fallback; the dashboard's "Reset to Helm default" saves the auth section without `helmOverride`, which removes both and any old `roleMappings` override (`DELETE /admin/config/auth/role-mappings/{role}` still removes one old-form role key only). `GET /admin/config` `installTimeSettings.oidcHelmProvider.roleRules` is the effective Helm seed.
@@ -507,13 +573,9 @@ On SQLite and PostgreSQL the API checks the original credential and the bound gr
 
 **Group-claim extraction & role assignment:**
 - **Claim name:** Defaults to "groups" when `--oidc-groups-claim` is empty or unset. Otherwise uses the configured name. Extraction honors the configured (or default) name on every login (not cached).
-- **First-match precedence:** Roles are assigned in strict precedence order: admin → operator → viewer. A user whose IdP groups match any group in the admin mapping gets the admin role, even if they also match operator/viewer groups. If no tier matches, the policy's DefaultRole applies ("", "viewer", "operator", "admin", or "deny" to refuse login).
-- **Per-login re-evaluation:** Role assignment is computed fresh on every successful OIDC login, so a user's role changes immediately if their IdP groups change (or if the group-claim name in config changes).
-- **Two safety guards:**
-  1. Role assignment only applies when mappings are explicitly configured (when overrides exist or when Helm seeded them). No automatic role assignment from bare group names without explicit mapping.
-  2. Demotion guard: A user who is the **only user able to manage users** (sole admin, or sole admin-equivalent) cannot be demoted or removed from the admin role by the login-time role assignment flow. This prevents accidental lockout: if a user is currently the only admin and a role remapping would remove their admin status, the remapping is skipped (logged as warn), leaving them as admin. The guard applies only on login re-evaluation; the override API (PATCH /admin/config/auth) does not enforce it (an explicit admin action).
-- **Re-evaluation trigger:** re-evaluation runs whenever the effective policy the role was computed from has role mappings — for the Helm provider that is the Helm seed merged with `helmOverride`, so an override alone (no Helm-seeded mappings) is enough.
-- **Audit (FR-014):** every applied role assignment (first login, or a re-evaluation that changes the role) is audited with reason `oidc role assigned: provider=<name> matched=<group> from=<old> to=<new>`, for the Helm provider (`provider=helm`) and for every dashboard-managed provider (`provider=<provider name>`). A demotion skipped by the guard is logged, not audited.
+- The old `roleMappings` form checks admin, operator and viewer groups in that order. A Helm override can supply the mapping even if Helm seeded no groups. Without a mapping, group names alone confer no role.
+- A verified demotion of an SSO-managed primary `admin` takes effect even for the final administrator. Only a delegated manager whose current role is different from `admin` can retain the role under `guard_last_manager`. That guard protects the last assigned or usable user manager.
+- Returning a hand-set account to SSO control lets the next successful mapped sign-in restore its former role. To lower the role permanently, change group membership or the matching rule and check the fallback. See [role source and sign-in](../docs/oidc.md#role-source-and-sign-in).
 
 **The helmOverride overlay:**
 - **Storage:** Lives in the "auth" config row as `helmOverride.roleMappings.{admin, operator, viewer}`. No separate table, no migration beyond the existing config table. The entire overlay is optional.
@@ -530,7 +592,7 @@ On SQLite and PostgreSQL the API checks the original credential and the bound gr
 - **Returned by:** `GET /admin/config` (requires `config:read` permission)
 - **Content:** Read-only snapshot of Helm-seeded values captured at startup:
   - `gameDataStorageClass` (string, the value of `--game-data-storage-class` flag)
-  - `oidcHelmProvider` (object with `groupsClaim`, `defaultRole`, `roleMappings.{admin, operator, viewer}` — the original Helm seed, never merged with overrides)
+  - `oidcHelmProvider` (object with `groupsClaim`, `defaultRole`, `roleMappings.{admin, operator, viewer}`, `roleRules` — the original Helm seed, never merged with overrides)
 - **Immutability:** Never changes after startup, unaffected by any override (helmOverride.roleMappings changes do not appear here). Allows clients to always see what was Helm-configured vs. what was overridden.
 - **Presence:** Absent entirely when no install-time values are reportable (empty storage class, no Helm OIDC).
 
@@ -542,7 +604,7 @@ Per-user dashboard styling (theme preset, appearance mode, custom colors, custom
 
 - `user_preferences` — 1:1 with `users`:
   - `user_id` INTEGER PRIMARY KEY, REFERENCES `users(id)` ON DELETE CASCADE (FK enforced only on Postgres; modernc-sqlite runs with FK OFF, matching the convention noted in 003_roles.sql)
-  - `theme_type` TEXT NOT NULL DEFAULT 'preset' — base mode: `"preset"` | `"custom_colors"` (custom CSS is an independent overlay flag, not a base mode)
+  - `theme_type` TEXT NOT NULL DEFAULT 'preset' — base mode: `"preset"` | `"custom_colors"` (and `"installed"` since spec 043, see "Theme marketplace") (custom CSS is an independent overlay flag, not a base mode)
   - `preset_id` TEXT NOT NULL DEFAULT 'pink' — `"pink"` | `"legacy"`
   - `appearance_mode` TEXT NOT NULL DEFAULT 'system' — `"light"` | `"dark"` | `"system"`
   - `custom_accent`, `custom_surface` TEXT NULL — `#RRGGBB` hex colors
@@ -611,7 +673,7 @@ Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Hand
   - POST `:capture-start` (start) — recorded before response
   - POST `:capture-stop` (stop) — recorded before response
   - GET `:capture-file` (download) — recorded before response (despite being a GET, because FR-006 explicitly names "download" as a required audit event)
-  - DELETE `:capture` (delete, future Phase 2 task) — recorded before response
+  - DELETE `:capture` (delete) — recorded before response, but after the deletion: if the audit write fails the client gets a 500 although the capture is gone, so check the capture before retrying
   
 - **RECOMMENDED (product decision, not FR-006-mandated):** GET `:captures` (list) audit is recommended but not required by FR-006
 
@@ -620,7 +682,7 @@ Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Hand
 **Audit implementation pattern** (api/internal/audit/audit.go and api/internal/handlers/capture.go):
 
 - **Synchronous writes:** All capture handlers call `Auditor.WriteSync(ctx, method, path, target, reason, status)` directly before writing the HTTP response body to the client
-- **Signature:** `WriteSync(ctx context.Context, method, path, target, reason string, status int) error` (api/internal/audit/audit.go:884)
+- **Signature:** `WriteSync(ctx context.Context, method, path, target, reason string, status int) error` (api/internal/audit/audit.go)
 - **Timing:** The audit row is inserted into the database **before WriteHeader is called**, so if the audit write fails, the handler returns HTTP 500 (internal error) without sending the response body — **a failed audit write fails the entire capture operation (FR-006)**
 - **Error handling:** WriteSync returns an error if the database write fails; the handler must check the return value and bail if it's non-nil. This is enforced by a helper method `auditWriteOrFail` in capture.go, which returns false on write failure (the handler then returns 500 without proceeding)
 - **One row per request:** after a successful WriteSync, `auditWriteOrFail` calls `audit.MarkRecorded(ctx)`, which makes the global `audit.Middleware` skip its generic row for that request, so each capture mutation is audited once (the explicit row also carries `reason` and the composite `target`). If WriteSync fails the flag stays unset and the middleware row is written as a fallback
@@ -628,17 +690,17 @@ Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Hand
 **Audit reason field** (migration 007_audit_reason.sql and audit.go):
 
 - **Column:** `audit_events.reason` (nullable TEXT, added by migration 007_audit_reason.sql, api/internal/db/migrations/)
-- **Purpose:** Structured, machine-readable reason codes for operations that need fault reporting beyond HTTP status — e.g., capture start may fail with reasons "server_not_found", "capture_not_enabled", "invalid_filter", "invalid_duration", "invalid_size", "capture_in_progress", "ttl_exceeded", "create_failed", or "" on success
-- **Hash chain compatibility** (api/internal/audit/audit.go:330-356):
-  - The `reason` field **participates in the hash chain ONLY when non-empty** (api/internal/audit/audit.go computeHash function, starting at line 403)
+- **Purpose:** Structured, machine-readable reason codes for operations that need fault reporting beyond HTTP status — the capture start reasons are listed under `:capture-start` above
+- **Hash chain compatibility** (api/internal/audit/audit.go):
+  - The `reason` field **participates in the hash chain ONLY when non-empty** (api/internal/audit/audit.go computeHash function)
   - Pre-migration rows (written before 007_audit_reason.sql shipped) have NULL/empty reason and were hashed without a reason field; their stored hash remains valid and is verified bit-for-bit
   - Post-migration rows with non-empty reason include it in their content hash; two rows differing only in reason hash differently
-  - The Verify function (api/internal/audit/audit.go:552) correctly reconstructs this at each row: pre-migration rows are hashed without reason (as originally computed), post-migration rows with non-empty reason include it
+  - The Verify function (api/internal/audit/audit.go) correctly reconstructs this at each row: pre-migration rows are hashed without reason (as originally computed), post-migration rows with non-empty reason include it
   - This preserves backward compatibility: the hash chain is never invalidated by the migration, and pre-existing audit rows remain verifiable
 
 **Fan-out to external sinks:**
 
-- WriteSync passes the reason field to all configured external sinks (webhook, S3, stdout) via the Event struct (the Event type, api/internal/audit/audit.go:1018, and the webhook payload at line 186), enabling external audit systems to capture structured failure reasons alongside the HTTP status code
+- WriteSync passes the reason field to all configured external sinks (webhook, S3, stdout) via the Event struct (the Event type in api/internal/audit/audit.go), enabling external audit systems to capture structured failure reasons alongside the HTTP status code
 
 **Capture permissions**
 
@@ -670,6 +732,10 @@ An assigned GameTemplate role supplies no grants while the server's template ide
 
 The typed settings endpoints return only visible selectors. A field edit needs its own effective view and edit permissions. A whole-server PUT also requires `servers:write`. Omit hidden fields on a round trip. Even a correct guess of a hidden shutdown timer, relay, load balancer class or rollout policy is refused. For the accepted fields and trust checks, see [Settings and module selectors](../specs/039-per-server-access/contracts/permission-catalog.md#settings-and-module-selectors). A new rollout request must name the currently advertised template revision. An older saved request can survive an unrelated edit.
 
+For optimistic concurrency, keep the original UID and `resourceVersion` with the optional `X-Gameplane-Settings-Revision` response header from a typed GET or a full server detail read. A full server PUT can return a new pair. Send the reviewed header once on a settings PUT, a full server PUT or a tunnel credential PUT or DELETE. Use the original body version for settings or the `resourceVersion` query parameter for credentials. Without a proof, the submitted version must match. A client that supplies `If-Match` or `If-Unmodified-Since` cannot advance to a later version.
+
+The proof binds the signed-in account, registration, namespace, unredacted server, effective template and version. It hides the previous heartbeat. Only a first or strictly later agent observation may advance the version. Kubernetes managed fields may advance with it. Labels, annotations, unrelated status, spec edits and replacement UIDs still conflict. The API rechecks access, including Blocks, and writes against the latest verified Kubernetes version. Read and review again after a conflict or a change of the signing key. SQLite uses a process key, so a restart can invalidate an open draft. PostgreSQL replicas share a key.
+
 The versioned fleet catalog defines 125 keys. Its 25 historical keys remain subject to credential limits, prerequisite views, Blocks and the additional `templates:admin` check for workload configuration. [Fleet permission catalog](../specs/039-per-server-access/contracts/fleet-permissions.md)
 
 `GET /access/roles` returns the canonical actions and the panel's individually published GameTemplate permissions. A live role may include several published permissions for the same action. Its stored selections identify the trusted template, permission ID and reviewed definition. The role editor can remove an obsolete selection after withdrawal. A fresh assignment of that definition requires a current publication.
@@ -677,6 +743,10 @@ The versioned fleet catalog defines 125 keys. Its 25 historical keys remain subj
 Scope-role and binding confirmations use the compact token returned by their respective previews. It expires after 15 minutes and is consumed by a successful write. A new server can inherit under the reviewed future rule. A replacement UID, changed authority or changed effect on a reviewed server requires a fresh preview. For named server requests, the dashboard sends the reviewed UID in `X-Gameplane-Server-UID`. A visible replacement returns HTTP 409. A hidden target returns HTTP 404.
 
 An inventory page reads each signed module's proof ConfigMap once from the selected registration. Each row still checks its own effective template UID, module owner and spec digest. It derives permission definitions from the server's image and data path and checks its departure history independently. A copied template cannot reuse that proof. The next page, request or stream check reads the evidence again.
+
+Impact previews for server roles, GameTemplate permissions, workload scopes and namespace Blocks verify the listed server UIDs against a fresh snapshot. A single server can use a point read. Template reviews include installed templates with no servers. A replacement UID never inherits a row from the first scan. Incomplete pages, changed scopes and missing evidence make coverage partial. Read sharing ends with that scan. A confirmation repeats the checks before writing.
+
+For a cluster-wide review, a confirmed missing workload namespace contributes no servers. The response must identify that namespace by name on the verified cluster. A missing registration, a generic gateway 404 or an unreachable cluster leaves coverage partial. A review of a specific namespace still requires its original UID.
 
 **Network captures**
 
@@ -692,12 +762,12 @@ The API resolves the actual server or node capture backend before authorizing th
 **Server ownership and membership**
 
 - Generic GameServer POST/PUT reserve annotations under `gameplane.local` and its subdomains for authorized API operations and controllers, except the editable `gameplane.local/description` and unused legacy `gameplane.local/grace-period-seconds` hints: POST strips protected supplied values before stamping the creator; PUT restores their live values, including omitted keys. This protects ownership, wipe/restart/wake requests, acknowledgements and lifecycle guards without restricting ordinary settings or other annotation domains. Dedicated lifecycle/ownership routes retain their existing authorization and confirmation checks.
-- Setting, replacing or removing `spec.storage.dataSource` through GameServer POST/PUT requires both `servers:write` and `backups:restore` on the selected cluster and namespace. A new source requires `backups.view`, `backups.download`, `restores.view` and `restores.createNew` on its verified source server UID. The same-namespace VolumeSnapshot must be ready and controlled by a live successful Backup with the exact owner UID and matching snapshot ID. Orphaned, foreign, replaced, deleting, unfinished and aborted captures are rejected. This also applies to clone. A durable abort marker on either object rejects late driver readiness even before the Backup status update. Unchanged sources do not block ordinary edits after the original snapshot expires. The Restore reconciler's direct creation path is unchanged.
+- Setting, replacing or removing `spec.storage.dataSource` through GameServer POST or PUT requires both `servers:write` and `backups:restore` in the selected cluster and namespace. A change on an existing server also requires `restores.view` and `restores.applyExisting` on the target UID, including when clearing the source. An unchanged selection does not trigger these checks. Selecting a source requires `backups.view`, `backups.download`, `restores.view` and `restores.createNew` on the verified source server UID. The same-namespace VolumeSnapshot must be ready and controlled by a live successful Backup with the exact owner UID and matching snapshot ID. The same source checks apply to clones. Reject orphaned, foreign, replaced, deleting, unfinished or aborted snapshots. A durable abort marker on either the Backup or the VolumeSnapshot overrides late driver readiness even before Backup status catches up. An expired source does not block unrelated edits.
 - Read the current panel policy and the live server UID for each operation. Direct membership, scope inheritance, retained fleet rights and ownership can independently supply an allow. Applicable Blocks take precedence.
 - The dashboard binds server HTTP requests to the UID returned by discovery with `X-Gameplane-Server-UID`. A visible replacement returns 409 and a hidden target returns 404. Fleet rows report their permitted power verbs. Server detail access returns navigation actions and the capture controls for this workload. File paths, proposed setting values and backup or schedule identities require a matching operation preview.
 - Whole-server delete, wipe and transfer require effective `server.view` plus ownership or primary panel administration. The primary administrator can review and remove a Block through `/access/blocks`.
 - Membership writes, role edits and Blocks require a fresh impact preview. Confirmation is checked again against the current target, policy and reviewer. A stale preview returns 409. Recheck ownership under the same management lock that covers the ownership patch. Reconfirm the selected clients and live UIDs for single-server and bulk invitations, renewal and activation.
-- A UID-pinned server invitation preview reviews a new **Assigned servers only** account without creating it. Confirmation creates the account and server membership together, then returns the enrollment result or sends the setup email. Setup uses a one-hour single-use HTTPS link and requires TLS for mail. Inviting an existing account requires exact panel lookup authority. Directory suggestions additionally require panel directory access. [Invitation configuration and recovery](../docs/standalone-panel.md#member-invitations).
+- A UID-pinned server invitation preview reviews a new **Assigned servers only** account without creating it. Confirmation creates the account and server membership together, then returns the enrollment result or sends the setup email. Setup uses a one-hour single-use HTTPS link and requires TLS for mail. Inviting an existing account requires exact panel lookup authority. Directory suggestions additionally require panel directory access. [Invitation configuration and recovery](../docs/standalone-panel.md#account-and-server-invitations).
 - `POST /servers/{name}/access/roles` requires `members.view` and `members.invite`. `DELETE /servers/{name}/access/roles/{role}` requires `members.view` and `members.remove`. Send `X-Gameplane-Server-UID` on both. The API checks every grant against the caller’s delegation ceiling. Only the owner of the live server UID or a primary panel administrator may pass on `members.*` duties. A server-only role belongs to the registration, namespace and server UIDs. Assignment uses the normal member preview. Deletion requires zero references. Both the audit event and server activity use `create-server-role` or `delete-server-role`.
 - Member options identify inherited assignments by their panel, cluster or namespace source. When the panel cannot evaluate a permission from the server alone, an availability hint explains the missing capability or the request details needed to evaluate it.
 - The API and operator pin typed recovery requests to their authorized backup, source and destination identities. Archive staging and existing-target confirmation are separate operations.
@@ -707,7 +777,7 @@ The API resolves the actual server or node capture backend before authorizing th
 
 - `GET /security-settings?cluster=<id>` requires `security:rootOverrides:read` on that registration. `PUT` also requires `security:rootOverrides:enable` for true or `security:rootOverrides:disable` for false. On the local installation, `config:read` and `config:manage` retain their respective duties.
 - The API reads and updates `allowRootOverrides` on Helm's existing `gameplane-security-settings` ConfigMap. The local installation uses its configured control-plane namespace. A remote registration uses `spec.controlPlaneNamespace`, defaulting to `gameplane`. The API never creates this ConfigMap.
-- The view includes `cluster`, `present`, `allowRootOverrides`, `canEnable` and `canDisable`. A missing ConfigMap reads as absent and off. When present, `policyVersion` identifies the registration, namespace and exact ConfigMap revision. Before disabling, use `?preview=disable` and review `restartImpact`. It counts only visible servers with a visible saved root override. `partial` marks incomplete enumeration. Running servers continue until restart.
+- The view includes `cluster`, `present`, `allowRootOverrides`, `canEnable` and `canDisable`. A missing ConfigMap reads as absent and off. When present, `policyVersion` identifies the registration, namespace and exact ConfigMap revision. Before disabling, use `?preview=disable` and review `restartImpact`. It counts only visible servers with a visible saved root override. After checking the ConfigMap revision and all selected namespaces, the API rechecks the counted servers and policy access in one database snapshot. `partial` marks incomplete enumeration. Running servers continue until restart.
 - Send the opaque version in `X-Gameplane-Policy-Version` on a follow-up GET or PUT. This optional precondition returns 400 for an empty, repeated or malformed value. A stale version or a switch changed during preview returns 412. Refresh the view and review the effect again. The dashboard requires the version and a current preview for disabling.
 - PUT takes one JSON object of at most 1 MiB containing only `allowRootOverrides` as a boolean. Empty or unreadable bodies return 400 and invalid objects return 422. Without a conflicting precondition, a missing ConfigMap returns 409 `server.cluster.security_settings_missing`. An unchanged value returns 200 without writing. Neither case records a flip.
 - Before a change, synchronously audit `security/<cluster id>` with `allowRootOverrides:false->true` or its reverse. Recheck both authority and target before updating the versioned ConfigMap. A failure after that intent gets a `security_save_failed` row, including a 412 for a conditional update conflict. Other Kubernetes write failures return 502. A successful PUT returns the new view.
@@ -723,11 +793,11 @@ The API resolves the actual server or node capture backend before authorizing th
 5. **Append-only migrations:** database schema mutations are irreversible (migrations 001-028); no down-migrations
 6. **Login rate limiting:** `/auth/login` is per-IP (burst 10, 5/min, `LoginLimiter`) plus a per-username throttle layered on top (burst 6, 3/min, `LoginUserLimiter` in `auth/ratelimit.go`, applied from `auth/local.go`), which a browser carrying a valid `gameplane_login_device` cookie for that username (set on a successful login, HMAC using a process-local SQLite key or a shared PostgreSQL key with a signed expiry) skips; the OIDC callback routes (`/auth/oidc/{provider}/callback`, legacy `/auth/oidc/callback`) are per-IP only (burst 10, 10/min via `OIDCCallbackLimiter`), no per-user dimension. Keys passed to `TokenBucket.check` (the request-budget path used by login, SFTP login and the other `requestBudget` callers) are hashed to a SHA-256 hex digest on both drivers, so the per-username bucket stays a fixed size whatever the username length. Each in-memory budget holds at most 100,000 buckets (`defaultMaxBuckets`); a new key at the cap evicts the least recently used bucket, which starts full if its key returns. `/metrics` exposes `gameplane_api_ratelimit_buckets{budget}` (buckets held) and `gameplane_api_ratelimit_bucket_evictions_total{budget}`. The per-IP limiter buckets (login, OIDC callback, share, MCP/SFTP token-fail, SFTP login) key on the IPv6 /64 prefix via `auth.LimiterSourceKey`; IPv4 (and IPv4-mapped) addresses stay per address, and audit records keep the full address.
 7. **Audit hash-chain:** each audit_events row includes hash of previous row (prev_hash) + its own content hash (hash); detects DB-level UPDATE/DELETE tampering
-8. **Audit pagination is bounded:** The `Auditor.Page(req, limit, before)` method clamps the untrusted `limit` parameter to a maximum of 500 entries (`MaxAuditPageSize`). Clamping occurs at both the API handler layer (api/internal/handlers/audit.go line 26) and the store layer (api/internal/audit/audit.go line 1037) so untrusted input is bounded at the earliest opportunity and again at use time. The allocated slice is always created with capacity within the bound (`make([]Event, 0, limit)` after clamping), guaranteeing that no untrusted client input can cause unbounded memory allocation regardless of how the limit value flows through the system.
+8. **Audit pagination is bounded:** The `Auditor.Page(req, limit, before)` method clamps the untrusted `limit` parameter to a maximum of 500 entries (`MaxAuditPageSize`). Clamping occurs at both the API handler layer (api/internal/handlers/audit.go) and the store layer (api/internal/audit/audit.go) so untrusted input is bounded at the earliest opportunity and again at use time. The allocated slice is always created with capacity within the bound (`make([]Event, 0, limit)` after clamping), guaranteeing that no untrusted client input can cause unbounded memory allocation regardless of how the limit value flows through the system.
 9. **Session CSRF protection:** CSRF token paired with session token; validated on state-changing requests. The CSRF cookie is deliberately **not** `HttpOnly` — the SPA reads it via JS and echoes it back as the `X-Gameplane-CSRF` header (double-submit pattern); making it `HttpOnly` would break the protection it's providing. The session cookie itself stays `HttpOnly`. Cookie *clearing* (logout) always sends `HttpOnly` regardless of the original cookie, since a delete carries no value for a script to read and the browser matches the clear on Name/Domain/Path alone. This is why the `.golangci.yml` gosec G124 exclusion is scoped narrowly to `api/internal/auth/sessions.go`.
 10. **Cluster-watch logging is privacy-preserving:** The `kube.Watch` goroutine logs cluster synchronization events using only the cluster name and error details, never secret material. While cluster credentials are held in memory and used to construct clients, logging never includes kubeconfig bytes, API tokens, or other sensitive data. The taint-source variable naming (`kubeconfigField` for field names like "kubeconfig") is distinct from the actual credential bytes flowing through the client, preserving clarity for future readers and static analysis.
 11. **Secure error handling:** internal errors (DB failures, K8s API errors) logged in full; safe generic messages sent to clients
-12. **Cluster dispatch validation:** `?cluster=` matched against registered Cluster CRDs via registry; unknown cluster is a 400
+12. **Cluster dispatch validation** checks `?cluster=` against the registry. A primary administrator selecting an unknown cluster receives 400. A selected list must conceal unknown registrations from a caller without discovery access.
 13. **WebSocket/HTTP proxy path validation:** `api/internal/ws/dialer.go` takes the namespace and pod name from the request path before building the agent's upstream URL. Both are validated as DNS-1123 labels (`isDNS1123Label`) and rejected with a 400 before any URL is constructed — gosec's taint analysis doesn't model a custom validator as a sanitizer, hence the scoped G704 exclusion on that file.
 14. Capture history filters by backend and owner UID before returning rows and counts. Each item reports its permitted actions.
 15. **Helm-seeded OIDC role mappings:** The "helm" provider is synthesized from CLI flags and the optional helmOverride overlay. No database migration carries the Helm seed; it lives only in flags. The helmOverride.roleMappings lives on the existing "auth" config row, per-role independently optional (key presence = overridden, absence = use Helm seed). Re-evaluated at login time so changes take effect without restart. Manual changes protect the last enabled primary panel administrator. A verified OIDC mapping change is authoritative even for the final primary administrator. An operator can restore control with the bootstrap-admin command.
@@ -739,6 +809,11 @@ The API resolves the actual server or node capture backend before authorizing th
 **Internal (same workspace via go.work):**
 - `github.com/GameplanePanel/gameplane/netguard` — dial-time address guard for outbound HTTP: mod-registry browse/search and the Steam name resolver use `IsPublic`; notification sinks use `IsAllowed`
 - `github.com/GameplanePanel/gameplane/gameaction` — console-injection guard + command-template renderer
+- `github.com/GameplanePanel/gameplane/gameversion` — custom game version resolver (spec 050)
+- `github.com/GameplanePanel/gameplane/gp-module` — module builder behind `/modules/builder/*`
+- `github.com/GameplanePanel/gameplane/themepkg` and `bundlefetch` — theme package validation and source fetching (spec 043)
+- `github.com/GameplanePanel/gameplane/i18n` — language packs and ICU formatting
+- `github.com/GameplanePanel/gameplane/telemetryschema` — usage report contract
 
 **External (go.mod):**
 - `github.com/go-chi/chi/v5` v5.5.0 — HTTP router, middleware
@@ -807,18 +882,17 @@ Valid public share responses include `instanceName` from the panel’s general s
 - Creates `share_links` table: signed, revocable tokens for unauthenticated access to a single GameServer's status and connection address, optionally with start capability
 - Token never stored; only SHA-256 hash persisted and indexed for O(1) lookup
 - Revocation (`DELETE /servers/{name}/shares/{id}`, `db.Store.RevokeShareLink`) matches the link's cluster, namespace, server name and id; no match returns `db.ErrShareLinkNotFound`, which the handler answers with 404
-- Pre-existing; not part of the Phase 2 Foundational feature scope
 - `created_by` has no foreign key on Postgres (the SQLite file's `ON DELETE CASCADE` never fires there), so a deleted user's links stay behind, revoked, on both drivers
 - **revokedAt** field: The response to `POST /servers/{name}:shares` (create) and `GET /servers/{name}:shares` (list) includes a nullable `revokedAt` field: an RFC3339 string when the link was revoked, or JSON `null` while the link remains active.
 
-**007_audit_reason.sql:** (Phase 2 Foundational: capture operation auditing)
+**007_audit_reason.sql:** (capture operation auditing)
 - Adds nullable `reason TEXT` column to `audit_events`
 - Used by synchronous audit writes (`Auditor.WriteSync`) to record machine-readable failure reasons for operations like network captures
 - Existing rows retain NULL `reason`; the audit hash-chain boundary preserves backward compatibility (see below)
 
-**008_captures_rbac.sql:** (Phase 2 Foundational: capture permissions)
+**008_captures_rbac.sql:** (capture permissions)
 - Does not insert `captures:manage` into `role_permissions`; the file only documents the decision (the `captures:manage` catalog entry lives in `api/internal/rbac/catalog.go`). Admin holds the permission through the `*` wildcard seeded in `003_roles.sql`; an explicit grant would break the `['*']` admin-set test
-- Only admin role grants capture access in Phase 2 Foundational; future phases determine operator role grantability
+- The catalog marks `captures:manage` namespaced, so a custom role can grant it
 
 **009_share_links_cluster.sql:** (multi-cluster share links)
 - Adds `cluster TEXT NOT NULL DEFAULT 'local'` to `share_links`; binds a link to the cluster it was created on
@@ -867,7 +941,7 @@ Foreign keys are enforced only on Postgres (modernc-sqlite runs with FK OFF); th
 ### Authorization
 - **RBAC middleware:** intercepts all protected routes; namespace + cluster gating
 - **Direct server access.** Server-targeted routes use the same SQL policy snapshot and target-specific checks as preview. An unknown or hidden server returns 404.
-- **Cluster dispatch validation:** `?cluster=` against registry; unknown cluster is a 400 (malformed request, not 403 forbidden)
+- **Cluster dispatch validation** checks `?cluster=` against the registry. For collection requests, preserve the visibility rules for `GET /users/me/servers` above. Administrators receive 400 for an unknown cluster.
 - **Inventory authorization and discovery:** inventory routes authorize the selected cluster before looking up its registration, so an unauthorized selection returns 403 without probing Kubernetes. GET `/clusters` accepts authenticated callers and filters persisted registrations: cluster-wide inventory readers and namespace server readers discover their own targets; existing user/cluster managers can discover registration metadata for administration. Each entry reports node and health visibility in `canViewInventory` and `canViewHealth`. A direct member can discover a registration and namespace containing a visible server. The collection exposes `canRegister` and each entry lists the `registrationActions` allowed on its live generation. Detailed version/health text is omitted for discovery-only callers, and disconnected registrations remain visible with an unavailable status. No discovery path grants inventory or server permissions.
 - **Selected-cluster mod operations.** Registry browsing and mutations resolve the selected server, provider and effective template. Updates pin the server UID and resource version. Pack backup requests also bind the chosen destination identity.
 - **Selected-cluster capture files:** GET `/servers/{name}:capture-file` and file cleanup during DELETE `:capture` use the private gateway for remote targets. Both server and capture UIDs are checked at the gateway and sidecar. Remote deletion accepts only a 204 bound cleanup acknowledgement or a 410 confirming both identity and PCAP absence before UID-guarded record deletion; ambiguous errors retain the record for retry. Cleanup may be skipped only for Completed captures with current-generation SidecarStopped=True, reason never_started, and no recorded gameplane.local/capture-pod-uid annotation, after validating server ownership. Pending/Running captures still require stop first; Failed phase or missing completion time is not absence proof. The local path requires the same two UIDs. A missing cleanup acknowledgement triggers the local warning described above. Missing/old gateways fail closed, with no local fallback.
@@ -913,7 +987,7 @@ A status GET is read-only. The leader sweeps legacy environments at startup and 
 - **S3 delivery (durable).** The API runs the S3 sink from `NewDurableS3Sink`: the audit table is the outbox. The sink keeps a delivery position under config key `audit.s3.cursor` and uploads rows past it in id order as one NDJSON object, when 100 events wait, at 1 MiB, or every 5 s. A failed upload is retried with backoff from 1 s to 30 s until it succeeds; later rows wait behind it, nothing is skipped, and each failed attempt adds the batch size to `gameplane_audit_s3_events_total{result="failed"}`. The position is created in the transaction of the first insert after the sink is enabled, so enabling it for the first time does not upload stored history; a position left by an earlier run is kept, so a sink turned on again also uploads the rows stored while it was off. With several API replicas one holds a 90 s lease on the position and the others do not upload. The object key is `<prefix>/<YYYY>/<MM>/<DD>/<HHMMSS>-<firstID>-<lastID>-<count>.ndjson` (date and time of the first event, UTC; the count tells a batch from a smaller one with the same first and last row). Delivery is at-least-once: the same batch overwrites its object, but after a crash between an upload and the position update the same events can be in two objects, so each line carries the row `id` and chain `hash`. Rows a retention sweep deletes before delivery are added to `result="dropped"`. An event whose database insert failed has no row: it is sent from memory, best effort (3 tries), and counts as `result="dropped"` when S3 refuses it. On shutdown the API makes one last upload attempt (about 2 s); the rest goes out after the next start.
 - **Webhook sink context threading:** `WebhookSink.Start` runs the delivery worker until its context is cancelled; on cancellation it calls `drain`, which best-effort-ships whatever's still buffered within a short (2s) deadline so a wedged endpoint can't stall process exit. Both `drain` and the normal per-event `post` path detach from the worker's context via `context.WithoutCancel` before making the HTTP call — the `Start` select loop can still pick a buffered event right after cancellation, and a cancelled context would fail that delivery even though the event could still be shipped. Because `WithoutCancel` strips the deadline along with the cancellation, `post` re-applies the caller's own deadline (if any) onto the detached context, so `drain`'s 2s budget survives the trip through `post` instead of being silently discarded.
 
-### Audit Reason field (Phase 2 Foundational)
+### Audit Reason field
 
 - **Column:** `audit_events.reason` (nullable TEXT, added by migration `007_audit_reason.sql`)
 - **Purpose:** Machine-readable failure reason for operations that need structured fault reporting beyond HTTP status codes (e.g., network capture start/stop operations)
@@ -923,7 +997,7 @@ A status GET is read-only. The leader sweeps legacy environments at startup and 
   - Extracts actor from context (set by auth middleware)
   - Extracts client IP from context (set by the `auth.ClientIPFromTrustedProxies` middleware)
   - Generates RFC3339 timestamp
-  - Returns error if DB write fails. Most synchronous callers treat this as **non-fatal** (log it, don't fail the request — e.g. `config.go`'s role-mapping override/reset audit). The network capture handlers are the deliberate exception (FR-006): they check the return value via `auditWriteOrFail` and bail with 500 without proceeding, so a failed audit write does fail those operations (see "Network capture endpoints" above and `WriteSync` at capture.go)
+  - Returns error if DB write fails. Most synchronous callers treat this as **non-fatal** (log it, don't fail the request — e.g. `config.go`'s role-mapping override/reset audit). The network capture handlers are the deliberate exception (FR-006): they check the return value via `auditWriteOrFail` and bail with 500 without proceeding, so a failed audit write does fail those operations (see "Capture operation auditing" above)
   - Fan-outs to external sinks (webhook, S3, stdout) with reason included
 - **Hash-chain boundary (backward compatibility):** The `reason` field is included in the canonical hash **only when non-empty**. This preserves the hash computation of pre-migration rows (which have NULL/empty reason) bit-for-bit identical. A post-migration row with a non-empty reason hashes differently, providing integrity protection. Rows differing only in reason will hash differently; Verify still walks the chain correctly across both pre- and post-migration rows.
 
@@ -1003,10 +1077,10 @@ The API is a gateway for these routes (core rule 10): it creates a `BackupExport
    - ~2 min
 
 3. **E2E (kind + Helm)**
-   - Real kind cluster (1.31)
+   - Real kind cluster
    - Real Helm chart installation
    - Real agents + console/file operations
-   - Bucket sharding (api-auth, api-rbac, api-agent, ratelimit, bot-fast, bot-heavy, multicluster)
+   - Bucket sharding, defined in `test/e2e/buckets.sh`
    - ~10-20 min total (parallel buckets on CI)
 
 ### Coverage gate
@@ -1015,7 +1089,7 @@ The API is a gateway for these routes (core rule 10): it creates a `BackupExport
 
 Excluded:
 - `cmd/` (main.go + flag/signal wiring)
-- `internal/db/db_postgres.go` (Postgres driver, build-tag gated; excluded from the coverage gate because coverage runs without `-tags postgres`. The `api (postgres)` CI job builds it and runs `internal/db`'s tests, including `db_postgres_test.go`, against a PostgreSQL service container)
+- `internal/db/db_postgres.go` (Postgres driver, build-tag gated; excluded from the coverage gate because coverage runs without `-tags postgres`. The `api (postgres)` CI job builds it and runs the whole API suite, envtest included, against a PostgreSQL service container)
 
 Final 20% gap concentrated in:
 - `ws/attach.go` handle() (SPDY exec proxy, exercised by e2e)
@@ -1033,87 +1107,6 @@ Final 20% gap concentrated in:
 - **`api/go.mod`** — dependency versions (source of truth for go.mod)
 - **Makefile** — `make test-go`, `make cover`, `make lint-go`, `make images`; CI runs via GitHub Actions
 
-
-## Drift Fixes
-### Removed Endpoints
-<!-- REMOVED: DELETE /module-sources — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: DELETE /roles — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /admin/cluster/{op} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /admin/system-logs — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /cluster/actions — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /login — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /mod-updates/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /module-sources — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /modules/{name}:uninstall — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /pod-events — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /registry/{provider}/search — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /servers/{name}/console — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /servers/{name}/files — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /servers/{name}:collaborators — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /servers/{name}:start — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /users/{id} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: GET /{id} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /admin/auth — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /admin/config — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /admin/notifications — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /admin/registries/{provider}/secret — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /mod-ids/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /roles — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PATCH /users/{id}/role-bindings — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /backup-destinations/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /backups/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /cluster — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /module-sources — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /modules/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /restores/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /schedules/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /servers/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /templates/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: POST /users/{id} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PUT /backup-destinations/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PUT /module-sources — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PUT /modules/{name} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-<!-- REMOVED: PUT /users/{id} — removed in commit 1749bb6396d7d4d53f8fc57ad6214164eee299b8 Mon Sep 21 00:16:43 2026 +0200 -->
-
-
-### Auto-Discovered Endpoints (Drift Detected)
-### Removed Endpoints
-<!-- REMOVED: /modules/sources — DELETE removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /roles — DELETE removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/system-logs — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /auth/oidc/callback — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /auth/oidc/{provider}/callback — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /mod-updates/{name} — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /users/{id} — GET removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/auth — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/config — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/notifications — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/registries/{provider}/secret — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backup-destinations/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backups/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /mod-ids/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /modules/sources — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /restores/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /roles — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /schedules/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /servers/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /templates/{name} — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /users/{id}/role-bindings — PATCH removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /admin/notifications/sinks/{name}/test — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /auth/login — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backup-destinations/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backups/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /modules/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /restores/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /schedules/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /servers/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /shares/{token} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /templates/{name} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /users/{id} — POST removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /backup-destinations/{name} — PUT removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /modules/sources — PUT removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /modules/{name} — PUT removed in commit <sha> 2026-09-28 -->
-<!-- REMOVED: /users/{id} — PUT removed in commit <sha> 2026-09-28 -->
 
 ## Optional private agent gateway
 
@@ -1186,3 +1179,23 @@ The version cap also applies behind API path prefixes. SPDY TLS/header negotiati
 Standalone `/modules/*` requests require one explicit registered remote `cluster` selector and cluster-wide module permission on that target. The selected remote operator owns module reconciliation; upload ConfigMaps use the configured operator namespace. Combined installs retain local module ownership and reject remote selectors on this surface. Local node credential minting is incompatible with standalone startup; Kubernetes system-log endpoints return 501 and the dashboard directs administrators to container logs.
 
 See [standalone installation](../docs/standalone-panel.md) and [design](../specs/done_025-standalone-panel/spec.md).
+
+## Mod installation and updates (spec 039)
+
+A server member needs `content.view` to list installed mods at
+`GET /servers/{name}/mods`. The response omits download URLs.
+The API checks the selected server UID and the action for each request.
+
+| Request | Additional access | Selection |
+|---|---|---|
+| `POST /servers/{name}/mods/install` with `meta` | `content.browse` and `content.install` | The approved provider, project and version determine the artifact. |
+| The same request with `meta` and `replaces` | `content.browse` and `content.update` | The installed name must belong to the same project. |
+| The same request with a direct `url` and optional `name` | `content.installUrl` | The file remains unmanaged. A direct URL cannot replace an installed file. |
+| `POST /servers/{name}/mods/upload` | `content.upload` | Supply a single multipart file. |
+| `DELETE /servers/{name}/mods?name=…` | `content.remove` | Supply exactly one installed name. |
+
+The API derives the install intent. A conflicting intent, an unverified catalog
+identity or an unapproved artifact is refused. An occupied destination or
+changed project returns 409. After a failed transfer, check the installed
+list before starting a new install. The API never retries the POST on an
+older route. See [agent download and publication rules](../agent/specs.md#scoped-mod-installs).
