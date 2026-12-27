@@ -73,22 +73,9 @@ func inspectScope(ctx context.Context, target scope.WorkloadIdentity) scopeInven
 			continue
 		}
 		inventory.namespaces[ns] = live.NamespaceUID
-		items, err := rt.Registry.ListServers(ctx, target.Cluster, ns)
-		if err != nil {
-			inventory.partial = true
-			continue
-		}
-		for i := range items {
-			// LIST enumerates UIDs. Project the freshly verified object: a
-			// controller can update status between LIST and GET without changing
-			// either the server identity or the effective assignment.
-			server, err := rt.CurrentInventory(ctx, target.Cluster, ns, &items[i])
-			if err != nil || server.Target.RegistrationUID != live.RegistrationUID || server.Target.NamespaceUID != live.NamespaceUID {
-				inventory.partial = true
-				continue
-			}
-			inventory.servers = append(inventory.servers, server)
-		}
+		servers, partial := rt.ReviewServers(ctx, live)
+		inventory.partial = inventory.partial || partial
+		inventory.servers = append(inventory.servers, servers...)
 	}
 	slices.SortFunc(inventory.servers, func(a, b access.Server) int { return strings.Compare(a.Target.UID, b.Target.UID) })
 	return inventory

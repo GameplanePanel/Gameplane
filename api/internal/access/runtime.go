@@ -313,9 +313,8 @@ func (rt Runtime) installedTemplate(ctx context.Context, cluster, template, expe
 	if tmpl == nil || tmpl.GetUID() == "" || tmpl.GetName() != template || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil || expectedUID != "" && string(tmpl.GetUID()) != expectedUID {
 		return kube.AccessTemplate{}, TemplateSelection{}, db.ErrAccessConflict
 	}
-	spec, _, _ := unstructured.NestedMap(tmpl.Object, "spec")
-	image, path := effectiveRuntime(&unstructured.Unstructured{Object: map[string]any{}}, spec)
-	def, err := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, identity.RegistrationUID, tmpl, image, path)
+	proofs := kube.NewAccessTemplatePage(k, rt.OperatorNamespace, identity.RegistrationUID)
+	def, err := resolveInstallation(ctx, proofs, tmpl)
 	if err != nil {
 		// An installation that claims an unverifiable origin must be reviewed
 		// again once its proof and admitted template agree.

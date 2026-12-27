@@ -741,6 +741,8 @@ Scope-role and binding confirmations use the compact token returned by their res
 
 An inventory page reads each signed module's proof ConfigMap once from the selected registration. Each row still checks its own effective template UID, module owner and spec digest. It derives permission definitions from the server's image and data path and checks its departure history independently. A copied template cannot reuse that proof. The next page, request or stream check reads the evidence again.
 
+Impact previews for server roles, GameTemplate permissions, workload scopes and namespace Blocks verify the listed server UIDs against a fresh snapshot. A single server can use a point read. Template reviews include installed templates with no servers. A replacement UID never inherits a row from the first scan. Incomplete pages, changed scopes and missing evidence make coverage partial. Read sharing ends with that scan. A confirmation repeats the checks before writing.
+
 **Network captures**
 
 The API resolves the actual server or node capture backend before authorizing the request. Each backend has independent read, enable, disable, start, stop, download and delete duties. Each mutation requires the matching backend's metadata view. Node diagnostic opt-in and opt-out also require the existing cluster-wide administrative guard. `captures:manage` retains its historical effects. Feature gates, UID checks, retention and synchronous audit apply to every permitted request.

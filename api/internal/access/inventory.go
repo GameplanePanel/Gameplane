@@ -240,47 +240,62 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 	}
 	var catalog pageTemplates
 	proofs := kube.NewAccessTemplatePage(k, rt.OperatorNamespace, id.RegistrationUID)
-	var group sync.WaitGroup
 	var failure sync.Once
+	rt.eachInventoryRow(ctx, pin, id.Cluster, len(refs), func(i int) {
+		row := refs[i]
+		if row.namespace != id.Namespace || row.name == "" || row.uid == "" {
+			return
+		}
+		obj := live[row.name]
+		if obj != nil && candidates != nil && !candidates[string(row.uid)] {
+			return
+		}
+		if obj == nil && fetchMissing {
+			var err error
+			obj, err = readLiveServer(ctx, k, id, row.name)
+			if err != nil {
+				if !apierrors.IsNotFound(err) {
+					failure.Do(func() { readErr = err })
+				}
+				return
+			}
+		}
+		if obj == nil || obj.GetNamespace() != id.Namespace || obj.GetUID() != row.uid || obj.GetDeletionTimestamp() != nil {
+			return
+		}
+		servers[i] = catalog.resolve(evidence, k, id, obj, proofs)
+	})
+	return servers, readErr
+}
+
+// Bound concurrent reads of private snapshots and per-server history.
+func (rt Runtime) eachInventoryRow(ctx context.Context, pin kube.WorkloadClientPin, cluster string, count int, visit func(int)) {
 	const workers = 4
-	for worker := range min(workers, len(refs)) {
+	var group sync.WaitGroup
+	for worker := range min(workers, count) {
 		group.Go(func() {
-			for i := worker; i < len(refs); i += workers {
-				if ctx.Err() != nil || !pin.Current(rt.Registry, id.Cluster) {
+			for i := worker; i < count; i += workers {
+				if ctx.Err() != nil || !pin.Current(rt.Registry, cluster) {
 					return
 				}
-				row := refs[i]
-				if row.namespace != id.Namespace || row.name == "" || row.uid == "" {
-					continue
-				}
-				obj := live[row.name]
-				if obj != nil && candidates != nil && !candidates[string(row.uid)] {
-					continue
-				}
-				if obj == nil && fetchMissing {
-					var err error
-					obj, err = readLiveServer(ctx, k, id, row.name)
-					if err != nil {
-						if !apierrors.IsNotFound(err) {
-							failure.Do(func() { readErr = err })
-						}
-						continue
-					}
-				}
-				if obj == nil || obj.GetNamespace() != id.Namespace || obj.GetUID() != row.uid || obj.GetDeletionTimestamp() != nil {
-					continue
-				}
-				tmpl, err := catalog.template(evidence, k, obj)
-				server, complete := resolveWithTemplate(evidence, k, id, obj, tmpl, proofs)
-				if err != nil || !complete {
-					server.templateErr = errInventoryRead
-				}
-				servers[i] = server
+				visit(i)
 			}
 		})
 	}
 	group.Wait()
-	return servers, readErr
+}
+
+func (c *pageTemplates) resolve(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj *unstructured.Unstructured, proofs *kube.AccessTemplatePage) Server {
+	tmpl, err := c.template(ctx, k, obj)
+	if err != nil {
+		tmpl = nil
+	}
+	server, complete := resolveWithTemplate(ctx, k, id, obj, tmpl, proofs)
+	server.template = tmpl
+	if err != nil || !complete {
+		server.templateErr = errInventoryRead
+	}
+	return server
 }
 
 // Only the catalog object may be shared within this page. Pinned snapshots

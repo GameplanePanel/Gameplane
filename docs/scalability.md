@@ -115,9 +115,16 @@ Test the largest namespace with the expected number of dashboard users,
 pinned revisions and remote clusters. The [monthly run](#monthly-run) stops
 at 100 simulated servers.
 
-Template permission reviews have a separate cost. The API reads the current
-approvals, role contributions and proposed approval history once per matching
-server in the review transaction. It also computes the installed command
+Server role, Block and template reviews cover everyone affected by a change,
+including people with access to other servers. For multiple servers in one
+namespace the panel makes two paginated list passes. The first records names
+and UIDs and the second supplies current objects. A single server needs one
+list and one get. Within a pass, servers using the same catalog entry share
+its template and proof reads. Each pinned snapshot still needs a separate
+read. Template reviews also scan installations without running servers.
+
+For each matching server the API reads the current approvals, role
+contributions and proposed approval history once. It also computes the installed command
 definitions once. Each person's account, assignments, inherited roles and
 Blocks still need verification. A large review can therefore take longer
 when more people have access. Saving starts a fresh review to catch changes

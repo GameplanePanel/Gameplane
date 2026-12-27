@@ -16,7 +16,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -65,28 +64,10 @@ func matchingInstallations(ctx context.Context, rt *access.Runtime, identity str
 	out := []templateInstallation{}
 	partial := false
 	for _, cluster := range rt.Registry.IDs() {
-		k, ok := rt.Registry.Get(cluster)
-		if !ok || k == nil || k.Dynamic == nil {
-			partial = true
-			continue
-		}
-		list, err := k.Dynamic.Resource(kube.GVRs["templates"]).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			partial = true
-			continue
-		}
-		for i := range list.Items {
-			tmpl := &list.Items[i]
-			// Use the same trusted source check as dispatch, even when no
-			// server currently uses this installation.
-			current, err := rt.InstalledTemplate(ctx, cluster, tmpl.GetName(), string(tmpl.GetUID()))
-			if err != nil {
-				partial = true
-				continue
-			}
-			if current.Identity == identity {
-				out = append(out, templateInstallation{cluster, tmpl.GetName(), string(tmpl.GetUID())})
-			}
+		matches, incomplete := rt.MatchingInstallations(ctx, cluster, identity)
+		partial = partial || incomplete
+		for name, uid := range matches {
+			out = append(out, templateInstallation{cluster, name, uid})
 		}
 	}
 	slices.SortFunc(out, func(a, b templateInstallation) int {
@@ -121,22 +102,16 @@ func policyInventory(ctx context.Context, rt *access.Runtime, identity string) (
 	var out []access.Server
 	for _, cl := range ids {
 		for _, ns := range scope.AllowedNamespaces {
-			objs, err := rt.Registry.ListServers(ctx, cl, ns)
+			id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
 			if err != nil {
 				partial = true
 				continue
 			}
-			for i := range objs {
-				s, err := rt.CurrentInventory(ctx, cl, ns, &objs[i])
-				if err != nil {
-					partial = true
-					continue
-				}
+			servers, incomplete := rt.ReviewServers(ctx, id)
+			partial = partial || incomplete
+			for _, s := range servers {
 				if identity == "" || s.Target.Template == identity {
 					out = append(out, s)
-					if len(s.Target.Unverified) > 0 {
-						partial = true
-					}
 				} else if s.Target.Template == "" {
 					partial = true
 				}
