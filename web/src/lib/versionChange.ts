@@ -1,5 +1,5 @@
 import type { GameServer, GameTemplate } from "@/types";
-import { activeVersion } from "@/lib/capabilities";
+import { resolveGameVersion } from "@/lib/capabilities";
 import { compareVersions, customVersionId, parseVersion } from "@/lib/customVersion";
 
 // Why switching a server's version can damage its world:
@@ -7,6 +7,9 @@ import { compareVersions, customVersionId, parseVersion } from "@/lib/customVers
 //   loader  - the mod loader changes, including to or from none
 //   unknown - the two versions cannot be put in order
 export type VersionRisk = "older" | "loader" | "unknown";
+
+export type VersionOptions = Pick<GameTemplate["spec"], "versions" | "customVersion">;
+export type VersionSelection = Pick<GameServer["spec"], "version" | "customVersion">;
 
 interface Selection {
   key: string;
@@ -17,14 +20,14 @@ interface Selection {
 
 // A custom selection is read as typed, so one the template's rule no longer
 // accepts can still be compared.
-function selectionOf(template: GameTemplate | undefined, server: GameServer): Selection {
-  const custom = server.spec.customVersion;
+function selectionOf(options: VersionOptions | undefined, selected: VersionSelection): Selection {
+  const custom = selected.customVersion;
   if (custom) {
     const version = custom.version.trim();
     return { key: `custom:${customVersionId({ version, loader: custom.loader })}`, loader: custom.loader, gameVersion: version };
   }
-  const entry = activeVersion(template, server);
-  if (!entry) return { key: `missing:${server.spec.version ?? ""}` };
+  const entry = resolveGameVersion(options, selected);
+  if (!entry) return { key: `missing:${selected.version ?? ""}` };
   return { key: `catalog:${entry.id}`, loader: entry.loader ?? "", gameVersion: entry.gameVersion };
 }
 
@@ -48,12 +51,12 @@ function compareGameVersions(a: string | undefined, b: string | undefined): numb
 // game's version variables while an image override is active, and an override's
 // own game version is not known.
 export function versionChangeRisks(
-  template: GameTemplate | undefined,
-  before: GameServer,
-  after: GameServer,
+  options: VersionOptions | undefined,
+  before: VersionSelection,
+  after: VersionSelection,
 ): VersionRisk[] {
-  const from = selectionOf(template, before);
-  const to = selectionOf(template, after);
+  const from = selectionOf(options, before);
+  const to = selectionOf(options, after);
   if (from.key === to.key) return [];
   if (from.loader === undefined || to.loader === undefined) return ["unknown"];
   const risks: VersionRisk[] = [];

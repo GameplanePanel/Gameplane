@@ -182,6 +182,7 @@ export interface BackupCreate {
   serverRef: { name: string };
   repoRef?: { name: string; key: string };
   strategy?: "restic-snapshot" | "volume-snapshot";
+  powerPolicy?: "preserve" | "stop-copy-restart";
   quiesce?: boolean;
   tags?: string[];
   /** Either name (explicit) or generateName (server-assigned) must be set. */

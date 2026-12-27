@@ -19,7 +19,7 @@ const template: GameTemplate = makeTemplate({
 
 const on = (version?: string): GameServer => makeServer({ spec: { version } });
 const custom = (version: string, loader = "vanilla"): GameServer => makeServer({ spec: { customVersion: { version, loader } } });
-const risks = (from: GameServer, to: GameServer) => versionChangeRisks(template, from, to);
+const risks = (from: GameServer, to: GameServer) => versionChangeRisks(template.spec, from.spec, to.spec);
 
 describe("versionChangeRisks", () => {
   it("warns on both steps of 26.4.1 → Paper 26.3 → Vanilla 26.4", () => {
@@ -49,7 +49,7 @@ describe("versionChangeRisks", () => {
     expect(risks(on(), on("26.4.1-vanilla"))).toEqual([]);
     expect(risks(on("26.4.1-vanilla"), on())).toEqual(["older"]);
     const noDefault = makeTemplate({ spec: { versions: template.spec.versions?.map((v) => ({ ...v, default: false })) } });
-    expect(versionChangeRisks(noDefault, on(), on("26.3-paper"))).toEqual([]);
+    expect(versionChangeRisks(noDefault.spec, on().spec, on("26.3-paper").spec)).toEqual([]);
   });
 
   it("warns when a game version is missing, unreadable or not in the template", () => {
@@ -79,7 +79,7 @@ describe("versionChangeRisks", () => {
     const renamed = makeServer({ metadata: { annotations: { note: "x" } }, spec: { version: "26.3-paper", image: "my/image:1" } });
     expect(risks(on("26.3-paper"), renamed)).toEqual([]);
     expect(risks(on("removed-entry"), on("removed-entry"))).toEqual([]);
-    expect(versionChangeRisks(makeTemplate(), on(), on())).toEqual([]);
+    expect(versionChangeRisks(makeTemplate().spec, on().spec, on().spec)).toEqual([]);
   });
 
   it("still checks the version while an image override is active", () => {
