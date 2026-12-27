@@ -83,7 +83,7 @@ func TestQuickActionPublicationRequiresIndividualReview(t *testing.T) {
 		t.Fatalf("reapproval did not pin the new command: %+v, %v", reviewed, err)
 	}
 	withdrawn, err := reviewed.Propose(changed, PublicationChange{Operation: "withdraw"}, 5)
-	if err != nil || len(withdrawn.Permissions) != 0 || len(withdrawn.predecessors) != 0 {
+	if err != nil || len(withdrawn.Permissions) != 0 || len(withdrawn.predecessors) != 0 || len(withdrawn.requirements) != 0 {
 		t.Fatalf("withdrawal retained a command: %+v, %v", withdrawn, err)
 	}
 }
@@ -99,6 +99,7 @@ func TestOptionalActionNeedsQualifiedAssignment(t *testing.T) {
 	g := sa.Grant{Action: d.Action, Selectors: []sa.Selector{sel}, TemplatePermission: &ref}
 	published := map[string]approved{d.ID: {grant: g, definition: d.Definition}}
 	srv.Target.Definitions = map[string]string{d.ID: d.Definition}
+	srv.Target.effectivePermissions = c.AllPermissions()
 	actor.Target = srv.Target
 	actor.PrimaryAdmin = false
 	actor.fleet = []fleetGrant{{key: "servers:read"}, {key: "servers:write"}}

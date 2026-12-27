@@ -25,6 +25,8 @@ type Target struct {
 	Departures map[string]string
 	// Unverified identifies individual definitions with an unreadable history page.
 	Unverified map[string]bool
+	// Trusted live prerequisites for direct delegation, never request data.
+	effectivePermissions []sa.PermissionDefinition
 }
 
 func (t Target) verified() bool {

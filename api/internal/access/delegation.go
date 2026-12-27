@@ -148,6 +148,11 @@ func (s Snapshot) transferable(grants []sa.Grant, discardStale bool) bool {
 			return false
 		}
 		if live.Action != "" {
+			effects, verified := s.Target.effectChecks(live)
+			if !verified && !s.PrimaryAdmin {
+				return false
+			}
+			qualified = append(qualified, effects...)
 			qualified = append(qualified, live)
 		}
 	}

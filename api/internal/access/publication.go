@@ -25,11 +25,13 @@ type Publication struct {
 	// Only an explicit panel review can attest that a previous selection
 	// still covers this permission. This history never comes from clients.
 	predecessors map[string][]string
+	requirements map[string][]string
 }
 
 type storedPublication struct {
 	Publication
 	Predecessors map[string][]string `json:"predecessors,omitempty"`
+	Requirements map[string][]string `json:"requirements,omitempty"`
 }
 
 // PublishedPermission pins the reviewed definition and reapproval generation.
@@ -97,6 +99,8 @@ func PreparePublicationImpact(ctx context.Context, q db.Reader, target Target, p
 		assignments, err := loadAssignments(ctx, q, subject, target, policyChange{previewReactivation: true})
 		if err != nil {
 			return nil, fmt.Errorf("preview publication assignments: %w", err)
+		} else if len(p.requirements) == 0 {
+			p.requirements = nil
 		}
 		before, after := assignments.withTemplate(current), assignments.withTemplate(proposed)
 		return Preview(before, after, PreviewRequests(before, after, gates), gates), nil
@@ -199,8 +203,15 @@ func decodePublication(identity, raw string) (Publication, error) {
 	}
 	p := stored.Publication
 	p.predecessors = stored.Predecessors
+	p.requirements = stored.Requirements
 	if p.Identity != identity || p.Identity == "" || p.Permissions == nil || p.Declared == nil || p.Roles == nil || p.Recommendations == nil {
 		return Publication{}, errors.New("invalid stored template review")
+	}
+	for id, required := range p.requirements {
+		perm, published := p.Permissions[id]
+		if _, ok := effectChecks(required); !ok || !published || perm.Grant.Action != "actions.run" && perm.Grant.Action != "metrics.view" {
+			return Publication{}, errors.New("invalid stored template prerequisites")
+		}
 	}
 	for id, perm := range p.Permissions {
 		if !validMapping(p.Identity, id, perm) {
@@ -264,6 +275,7 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 	p.Roles = maps.Clone(p.Roles)
 	p.Recommendations = maps.Clone(p.Recommendations)
 	p.predecessors = maps.Clone(p.predecessors)
+	p.requirements = maps.Clone(p.requirements)
 	available := map[string]sa.PermissionDefinition{}
 	for _, d := range c.Permissions {
 		if _, duplicate := available[d.ID]; duplicate || strings.Contains(d.ID, ":") {
@@ -312,6 +324,16 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 		}
 		p.updatePredecessors(id, previous, next)
 		p.Permissions[id] = next
+		delete(p.requirements, id)
+		if required := definitionRequirements(d); len(required) != 0 {
+			if _, valid := effectChecks(required); !valid {
+				return db.ErrAccessChange
+			}
+			if p.requirements == nil {
+				p.requirements = make(map[string][]string)
+			}
+			p.requirements[id] = slices.Clone(required)
+		}
 		return nil
 	}
 	requirePublished := func(ids []string) bool {
@@ -377,6 +399,7 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 	case "withdraw":
 		clear(p.Permissions)
 		p.predecessors = nil
+		p.requirements = nil
 		clear(p.Declared)
 		clear(p.Roles)
 		clear(p.Recommendations)
@@ -391,7 +414,7 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 // SavePublication materializes a reviewed replacement under the policy lock.
 // Previously referenced withdrawn roles retain their IDs and lose their grants.
 func SavePublication(ctx context.Context, tx *sql.Tx, p Publication) error {
-	raw, err := json.Marshal(storedPublication{Publication: p, Predecessors: p.predecessors})
+	raw, err := json.Marshal(storedPublication{Publication: p, Predecessors: p.predecessors, Requirements: p.requirements})
 	if err != nil {
 		return fmt.Errorf("encode template review: %w", err)
 	}

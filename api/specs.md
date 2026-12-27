@@ -323,6 +323,14 @@ custom role or server member. For an existing approval use `reapprove`,
 including after a rollback to the same definition. Each reapproval advances
 the approval epoch. Preview and save both reject the wrong operation.
 
+For a direct membership change, the grantor must hold the current
+command or metric and its prerequisites on that server. For a workload
+role, the API reads the prerequisites saved with each template approval
+in the same policy transaction. This covers empty namespaces and future
+servers. A missing prerequisite or a Block on one disallows delegation.
+Publishing a permission never adds these grants to the recipient. See
+[refreshing an older approval](../docs/upgrades/per-server-access.md#check-clients-and-permissions).
+
 The API sends a definition digest to the agent's `/scoped/actions/run`
 for RCON. Stdin uses pod attach on the selected cluster. Both paths
 recheck authority for the same server UID and command before returning

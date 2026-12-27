@@ -38,6 +38,11 @@ func ReviewedCommand(s Selector) bool {
 	return s.ActionID == "broadcast" && s == shippedTF2(Selector{ActionID: "broadcast"})
 }
 
+// ReviewedMetric reports the exact readout published in the shipped catalog.
+func ReviewedMetric(s Selector) bool {
+	return s == shippedPalworldMetric()
+}
+
 func shippedPalworldMetric() Selector {
 	return Selector{
 		Template:   officialSource + "palworld" + officialSigner,

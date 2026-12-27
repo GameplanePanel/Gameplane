@@ -140,7 +140,9 @@ separate assignment grants that choice. The operator tracks both
 declared and optional definitions through changes and rollback.
 
 For delegation, the exact `/kick`, `/ban` and `/unban` forms require
-independent player permissions, views and a current target. Metrics
+independent player permissions and views. The API checks them for
+the grantor during delegation and the caller at dispatch. A delegated
+kick or online ban also needs a verified live target. Metrics
 and command sequences cannot stand in for moderation. Vintage Story's
 `server-stats` mapping accepts only the argument-free `stats` command
 over Source RCON. It also requires `players.count`. Only the anonymous
