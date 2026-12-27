@@ -7,7 +7,8 @@ import {
   DropdownItem,
   DropdownSection,
 } from "@heroui/react";
-import { Separator } from "react-aria-components";
+import { composeRenderProps, Separator } from "react-aria-components";
+import { cn } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
 // Root wrapper for dropdown — uses HeroUI Dropdown (which is MenuTriggerPrimitive-based)
@@ -15,8 +16,22 @@ export function DropdownMenu({ children, onOpenChange }: { children: ReactNode; 
   return <Dropdown onOpenChange={onOpenChange}>{children}</Dropdown>;
 }
 
-// Trigger — passes through to HeroUI's DropdownTrigger
-export const DropdownMenuTrigger = DropdownTrigger;
+// Trigger — HeroUI's `.dropdown__trigger` sets `display: inline-block` after
+// `.button` in the same CSS layer, which stops buttonVariants() triggers from
+// centring their icon. Utilities sit in a later layer, so these win.
+export function DropdownMenuTrigger({
+  className,
+  ...props
+}: ComponentPropsWithRef<typeof DropdownTrigger>) {
+  return (
+    <DropdownTrigger
+      {...props}
+      className={composeRenderProps(className, (resolved) =>
+        cn("inline-flex items-center justify-center", resolved),
+      )}
+    />
+  );
+}
 
 // Content wrapper — renders HeroUI's DropdownMenu with semantic styling
 export function DropdownMenuContent({

@@ -5,7 +5,7 @@
     "name": "Gameplane/Provenance Badge/Not configured",
     "width": 115,
     "height": 17,
-    "hash": "71a67f6e455ab398347bf74261fa8307523c08ff1dcd99273b60f820c7e67cfd"
+    "hash": "99e9e850d9d3ac0c65a24f2449f017c873b1d5de09d9677943b3cb7fefbd02e0"
   },
   {
     "file": "CqaSq",
@@ -21,7 +21,7 @@
     "name": "Gameplane/Dialog/Add Module Source",
     "width": 480,
     "height": 885,
-    "hash": "7dd2a10acbcc030f5e6790462c891d9ca349b95652fe42eacd5cec1a74d1cef0"
+    "hash": "7ed4eef7b5c904c3219bfa7a0162cea09c3954664b2887b7093216a1b4afeed3"
   },
   {
     "file": "E9EEv0",
@@ -29,7 +29,7 @@
     "name": "Gameplane/Dialog/Restore Backup",
     "width": 480,
     "height": 389,
-    "hash": "9c90c022836f2babce4f6773c72a49ab86d305a34faa32421999af51dc22c58c"
+    "hash": "32f7546cb67870ddac76362a2148faf4c423e2560066a39140acc963424e7afe"
   },
   {
     "file": "Kp48V",
@@ -45,7 +45,7 @@
     "name": "Gameplane/Dialog/Reset Password",
     "width": 480,
     "height": 215,
-    "hash": "5450e2186ccb0b78ee12dc8a9377724e2b935af3fc8edcdbee36d09e78d035aa"
+    "hash": "aa66755ef489c2268e23462d64dde987e5f2c847dbdaeccf34b0d16e9fb5fa16"
   },
   {
     "file": "NLDDv",
@@ -53,7 +53,7 @@
     "name": "Gameplane/Dialog/Invite User",
     "width": 480,
     "height": 566,
-    "hash": "b889c51b95e7b3a3c59792afacad97fc4c636f6b5fe2ea30c6b1cda585176898"
+    "hash": "bfb43f7ef453ce1bb7991ac60a158fcf9a539318ac1cc6b49de1908215a5e0e6"
   },
   {
     "file": "R65Xyx",
@@ -61,7 +61,7 @@
     "name": "Gameplane/Provenance Badge/Overridden",
     "width": 169,
     "height": 17,
-    "hash": "f5aa4cf34f373ee10ca148a2393ec03dedcf1dd1571668d809b93f8021b362df"
+    "hash": "03075bc797d728fa19d16d02e026a82e1acb99d6b2a228d26542e81c489432e2"
   },
   {
     "file": "Rwnu3",
@@ -69,7 +69,7 @@
     "name": "Gameplane/Provenance Badge/From Helm",
     "width": 127,
     "height": 17,
-    "hash": "77205c06d275432a7a25c3055f252d727e40970939455fca1797ffcf63891600"
+    "hash": "4086597cab723d37c85f4d7abc0ad1272dbd26fc0e76becfec9057a14df6a642"
   },
   {
     "file": "S7SCDc",
@@ -85,7 +85,7 @@
     "name": "Gameplane/Dialog/Share Link Created",
     "width": 480,
     "height": 380,
-    "hash": "432e41c869cadc5038b5eeda5077d26bf7aa2bf36a6357829bef7d2437267616"
+    "hash": "40069df4ca24dfff8fb1d566321d4e6e2bdfa26c2dd455db7c010da87fb0f707"
   },
   {
     "file": "XL5ZU",
@@ -93,7 +93,7 @@
     "name": "Gameplane/Removable Group Chip/Orange",
     "width": 83,
     "height": 23,
-    "hash": "c80a88bd5d270889ebfa2e46017344b47faf8c2b8cb8519b60bc6d9c9b9ee9e8"
+    "hash": "fe31e70780c6b60f9c80948f059ed703b510b7c1bef7cf8af2f1f7019d51f800"
   },
   {
     "file": "atqRh",
@@ -101,7 +101,7 @@
     "name": "Gameplane/Dialog/Create Share Link",
     "width": 480,
     "height": 302,
-    "hash": "01228936c5bed03b49f20f200da4a5d21242647221f02fddd5d35359203ac80e"
+    "hash": "a2e33418f4f7fd2627ad8727e35a67f1772bbe77469eb1d69a855b50f405a6db"
   },
   {
     "file": "bHJy6",
@@ -117,7 +117,7 @@
     "name": "Integrity Banner (Broken)",
     "width": 1132,
     "height": 64,
-    "hash": "afe42b1406ee960dd2779ce04aa4f0377f9f0cd272aa3d5f3de1178705e61e7b"
+    "hash": "b68225544c2b3096faefd580fbaac97164b02cc50a77118a436132028d11f3f1"
   },
   {
     "file": "t3IY3u",
@@ -125,7 +125,7 @@
     "name": "Gameplane/Dialog/Edit User",
     "width": 480,
     "height": 438,
-    "hash": "1456326ab2a104e9a9d03b5869d5bd6b8d156615b61ccdecf48f571ce7463e01"
+    "hash": "437e080c13e19b758879c1be1c1953fdd7635290098ae3896324d70ff8a0bace"
   },
   {
     "file": "uw0dB",
@@ -133,7 +133,7 @@
     "name": "Gameplane/Removable Group Chip/Secondary",
     "width": 77,
     "height": 23,
-    "hash": "ce877c0a362d6c59d5cc002ce27e691cf179caab3948c471aebd5a79c78a6c69"
+    "hash": "99c73e1106803ea318619754ce83c52edeec0aecd5862d510c751f387177c488"
   },
   {
     "file": "vStkb",
@@ -141,7 +141,7 @@
     "name": "Gameplane/Removable Group Chip/Violet",
     "width": 77,
     "height": 23,
-    "hash": "0c6909d4bd00e7e4d13105021124492b288fb9c5bb8c81bb47610251c16236ae"
+    "hash": "ca3636bdcd454ff5814b54b4034d00f0ea2c5e2636012d542f8103e4c11bec15"
   },
   {
     "file": "zhLZN",
@@ -149,7 +149,7 @@
     "name": "Gameplane/Backup Detail Drawer",
     "width": 440,
     "height": 760,
-    "hash": "5fcb03b784494cec2672aaddf9ca60e95b4586535a89b6e3b8c4da386f7c9239"
+    "hash": "e59bfdaa834293f1dfcfa6bddd906a5e72c7df8143f9b12b73a6fe4f0676c8bf"
   },
   {
     "file": "security-advanced",
@@ -157,7 +157,7 @@
     "name": "Gameplane/Security Advanced",
     "width": 860,
     "height": 651,
-    "hash": "d424d905d488dd86e834028bee67e475d1949ec5392e1284f8756c55e7862f58"
+    "hash": "5d51b1a93e9e49a78a65ca7374d1e7a0d69daf7053ca4ba29fb85ec02459873c"
   },
   {
     "file": "security-advanced-mobile",
@@ -165,7 +165,7 @@
     "name": "Gameplane/Security Advanced/Mobile",
     "width": 327,
     "height": 891,
-    "hash": "8c3d4151619a5ff792190310927eb1e49d35876408f96f390b2e741cf0ad3011"
+    "hash": "d3552a2a0c58f15ffca3235500f9b84b1b1939a9571e65b472f9f1fa8e6de603"
   },
   {
     "file": "dialog-risky-security-value",
@@ -181,7 +181,7 @@
     "name": "Gameplane/Dialog/Security File Access Warning",
     "width": 480,
     "height": 286,
-    "hash": "274cd29970fc1f70c1875f8ca49e0f403e1f0883e7188096ed543aacc9785744"
+    "hash": "982779000d17a8e897c5a0a636294fb8a029a796894b4f77e3cd0014c0940dbf"
   },
   {
     "file": "cluster-security-panel",
@@ -189,14 +189,14 @@
     "name": "Gameplane/Cluster Security Panel",
     "width": 1132,
     "height": 209,
-    "hash": "08df3f6ab9cb7a25b1f759ce2c601b55b8e3e3b692e8b72b61bc6be3eed1379f"
+    "hash": "b9fc60a999c37a4b41034e0832c9df718072a927e0ce24dce14d3997acd49a27"
   },
   {
     "file": "UserMenu",
     "figId": "1:10020",
     "name": "Gameplane/Top Bar — User Menu",
     "width": 232,
-    "height": 181,
-    "hash": "96d7604729c163727f407f5017c096ce781511a97d2bbf9399d9f0a60175f4f8"
+    "height": 317,
+    "hash": "a96e24dd4c4effe2692c01e952bf8054eada3b12b1c9bfd7e767b163dcfc7388"
   }
 ]

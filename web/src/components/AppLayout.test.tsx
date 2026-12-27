@@ -10,6 +10,7 @@ import { makeServer, makeUser } from "@/test/factories";
 import { setCurrentCluster } from "@/lib/cluster";
 import { RequirePermission } from "./RequireRole";
 import {
+  CUSTOM_CSS_ELEMENT_ID,
   SAFE_MODE_SESSION_KEY,
   THEME_PREFS_STORAGE_KEY,
   DEFAULT_THEME_PREFERENCES,
@@ -64,6 +65,13 @@ async function sidebarNav() {
 
 async function sidebarRoot() {
   return within(await screen.findByRole("complementary", { name: "Sidebar" }));
+}
+
+// The avatar shows the "guest" initials until /users/me resolves, so waiting
+// for the user's own initials avoids opening the menu too early.
+async function openUserMenu(initials: string) {
+  await waitFor(() => expect(screen.getByRole("button", { name: /user menu/i })).toHaveTextContent(initials));
+  await userEvent.click(screen.getByRole("button", { name: /user menu/i }));
 }
 
 describe("AppLayout", () => {
@@ -503,35 +511,27 @@ describe("AppLayout", () => {
     expect((await sidebarNav()).getByRole("link", { name: "Servers" })).toHaveAttribute("href", "/servers");
   });
 
-  it("shows role in profile footer", async () => {
+  it("shows the user's name and role in the user menu", async () => {
     server.use(
       http.get("/users/me", () =>
         HttpResponse.json(makeUser({ role: "operator", displayName: "Alice" })),
       ),
     );
     renderWithQuery(<AppLayout />);
-    // "operator"/"Alice" also appear a second time in the TopBar's user-menu
-    // dropdown item, so scope to the sign-out button's own footer row (the
-    // fixed sidebar's profile footer — the only one mounted while the
-    // mobile drawer is closed) to keep the match unique. The HeroUI Drawer
-    // does not mount its content while closed, so only the fixed sidebar's
-    // button is in the DOM.
-    const signOut = (await screen.findAllByRole("button", { name: /sign out/i }))[0];
-    const footer = signOut.closest("div")!.parentElement!;
-    expect(await within(footer).findByText("operator")).toBeInTheDocument();
-    expect(within(footer).getByText("Alice")).toBeInTheDocument();
+    await openUserMenu("AL");
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText("operator")).toBeInTheDocument();
   });
 
-  it("shows guest username when displayName is absent", async () => {
+  it("shows the username in the user menu when displayName is absent", async () => {
     server.use(
       http.get("/users/me", () =>
         HttpResponse.json(makeUser({ username: "bob", displayName: "" })),
       ),
     );
     renderWithQuery(<AppLayout />);
-    const signOut = (await screen.findAllByRole("button", { name: /sign out/i }))[0];
-    const footer = signOut.closest("div")!.parentElement!;
-    expect(await within(footer).findByText("bob")).toBeInTheDocument();
+    await openUserMenu("BO");
+    expect(screen.getByText("bob")).toBeInTheDocument();
   });
 
   it("renders avatar initials correctly", async () => {
@@ -541,10 +541,8 @@ describe("AppLayout", () => {
       ),
     );
     renderWithQuery(<AppLayout />);
-    // Initials should be "AL" (first 2 chars uppercase). The same initials
-    // also render in the desktop sidebar's profile footer (present in the
-    // DOM even though it's visually hidden below `lg`), so scope to the
-    // TopBar (the page's <header>, role "banner") to keep the match unique.
+    // Initials should be "AL" (first 2 chars uppercase), in the TopBar (the
+    // page's <header>, role "banner").
     // AppShellSkeleton *also* renders a <header role="banner"> (with no
     // "AL" text inside) while useMe() is loading, so an unscoped
     // findByRole("banner") can resolve to that transient skeleton header
@@ -660,23 +658,32 @@ describe("AppLayout", () => {
     expect(screen.queryByText(/^\d+$/)).not.toBeInTheDocument();
   });
 
-  it("logout button navigates to login", async () => {
+  it("signing out unmounts the custom CSS overlay, logs out and navigates to login", async () => {
     const originalLocation = window.location;
     Object.defineProperty(window, "location", {
       writable: true,
       value: { ...originalLocation, assign: vi.fn() },
     });
     try {
+      let overlayAtLogout: Element | null | undefined;
       server.use(
-        http.post("/auth/logout", () => new HttpResponse(null, { status: 204 })),
+        http.get("/users/me", () => HttpResponse.json(makeUser())),
+        http.post("/auth/logout", () => {
+          overlayAtLogout = document.getElementById(CUSTOM_CSS_ELEMENT_ID);
+          return new HttpResponse(null, { status: 204 });
+        }),
       );
       renderWithQuery(<AppLayout />);
-      await waitFor(async () => expect((await sidebarNav()).getByRole("link", { name: /Dashboard/i })).toBeInTheDocument());
-      const logoutBtn = screen.getAllByRole("button", { name: /sign out/i })[0];
-      await userEvent.click(logoutBtn);
+      await openUserMenu("AD");
+      const overlay = document.createElement("style");
+      overlay.id = CUSTOM_CSS_ELEMENT_ID;
+      document.head.append(overlay);
+      await userEvent.click(screen.getByRole("menuitem", { name: /sign out/i }));
       await waitFor(() => {
         expect(window.location.assign).toHaveBeenCalledWith("/login");
       });
+      expect(overlayAtLogout).toBeNull();
+      expect(document.documentElement.dataset.customCss).toBe("off");
     } finally {
       Object.defineProperty(window, "location", { value: originalLocation });
     }
@@ -755,10 +762,8 @@ describe("AppLayout", () => {
       http.get("/users/me", () => HttpResponse.json(makeUser())),
     );
     renderWithQuery(<AppLayout />);
-    await screen.findByRole("link", { name: /Dashboard/i });
-
-    const darkBtn = screen.getAllByRole("button", { name: /^Dark$/i })[0];
-    await userEvent.click(darkBtn);
+    await openUserMenu("AD");
+    await userEvent.click(screen.getByRole("menuitemradio", { name: /^Dark$/i }));
 
     await waitFor(() => {
       expect(document.documentElement.classList.contains("dark")).toBe(true);
@@ -799,9 +804,8 @@ describe("AppLayout", () => {
     );
     try {
       renderWithQuery(<AppLayout />);
-      await screen.findByRole("link", { name: /Dashboard/i });
-      const darkBtn = screen.getAllByRole("button", { name: /^Dark$/i })[0];
-      await userEvent.click(darkBtn);
+      await openUserMenu("AD");
+      await userEvent.click(screen.getByRole("menuitemradio", { name: /^Dark$/i }));
       await waitFor(() => expect(captured).not.toBeNull());
       expect(captured).toMatchObject({ appearanceMode: "dark" });
     } finally {

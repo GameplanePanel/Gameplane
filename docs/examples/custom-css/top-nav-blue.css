@@ -33,7 +33,6 @@
  *   - nav[aria-label="Primary"]          the desktop nav list inside
  *     the sidebar (the mobile drawer's nav is aria-label="Mobile
  *     navigation" and is intentionally left untouched below)
- *   - [aria-label="Sidebar footer"]      user/appearance controls
  *
  * This markup can change over time — if the sidebar stops moving to
  * the top after an app update, re-check these selectors against the
@@ -43,11 +42,10 @@
  * media query (Tailwind's "lg" breakpoint), matching the breakpoint
  * at which the app itself switches from the mobile drawer to the
  * fixed desktop sidebar. The mobile drawer reuses the same aside
- * markup (aside[aria-label="Sidebar"], [aria-label="Sidebar footer"])
- * but renders outside AppShell's sidebar wrapper, so every layout
- * rule below is scoped under [data-testid="app-shell-sidebar"] >
- * aside[aria-label="Sidebar"] and never matches it — it is unaffected
- * by this overlay.
+ * markup (aside[aria-label="Sidebar"]) but renders outside AppShell's
+ * sidebar wrapper, so every layout rule below is scoped under
+ * [data-testid="app-shell-sidebar"] > aside[aria-label="Sidebar"] and
+ * never matches it — it is unaffected by this overlay.
  */
 
 /* ---------------------------------------------------------------- */
@@ -171,28 +169,6 @@
      (h-3 = 0.75rem tall block) only makes sense in a column layout. */
   [data-testid="app-shell-sidebar"] > aside[aria-label="Sidebar"] nav[aria-label="Primary"] .h-3 {
     display: none !important;
-  }
-
-  /* Footer (appearance toggle + customize-theme + user/logout): no
-     top border (the bar already has a bottom one), sits at the end
-     of the row instead of the bottom of the column, rows-within
-     become an inline row too. */
-  [data-testid="app-shell-sidebar"] > aside[aria-label="Sidebar"] [aria-label="Sidebar footer"] {
-    border-top: none !important;
-    border-left: 1px solid var(--border);
-    display: flex !important;
-    flex-direction: row !important;
-    align-items: center;
-    gap: 0.75rem;
-    margin-left: auto;
-    flex-shrink: 0;
-    padding: 0.5rem 0.75rem !important;
-  }
-  [data-testid="app-shell-sidebar"] > aside[aria-label="Sidebar"] [aria-label="Sidebar footer"] > * {
-    /* The footer's children are spaced with space-y-*, which sets
-       margin-block-end, not margin-top — override the property that
-       is actually applied. */
-    margin: 0 !important;
   }
 
   /* Main content column (header + page content): the AppShell root

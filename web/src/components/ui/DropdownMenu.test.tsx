@@ -1,3 +1,4 @@
+import { createRef } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -58,6 +59,21 @@ function CheckboxSubject() {
 }
 
 describe("DropdownMenu", () => {
+  it("centres the trigger's content and forwards its classes and ref", () => {
+    const ref = createRef<HTMLButtonElement>();
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger ref={ref} aria-label="Row actions" className="rounded-full">…</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem icon={null} label="Edit" onSelect={() => {}} />
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    const trigger = screen.getByRole("button", { name: "Row actions" });
+    expect(trigger).toHaveClass("inline-flex", "items-center", "justify-center", "rounded-full");
+    expect(ref.current).toBe(trigger);
+  });
+
   it("shows items after opening via the trigger", async () => {
     const user = userEvent.setup();
     render(<Subject />);

@@ -309,7 +309,7 @@ async function setAppearance(
 ): Promise<void> {
   // The Appearance mode segmented control is a labeled group of buttons
   // (role="group" aria-label="Appearance mode"), distinct from the
-  // sidebar footer's "Appearance" group.
+  // user menu's "Theme" group.
   const modeGroup = page.getByRole("group", { name: "Appearance mode" });
   const button = modeGroup.getByRole("button", { name: MODE_LABEL[mode], exact: true });
   // Already selected: the draft stays clean and Save is disabled, so only
@@ -468,9 +468,9 @@ test.describe("live: theme customization", () => {
     await gotoApp(page);
 
     // contracts/theme-ui.md §1.1: the TopBar user menu carries the
-    // "Theme & Appearance" entry point.
+    // Theme & Appearance entry point.
     await page.getByRole("button", { name: /user menu/i }).click();
-    const entry = page.getByRole("menuitem", { name: /theme & appearance/i });
+    const entry = page.getByRole("menuitem", { name: /all theme settings/i });
     await expect(entry).toBeVisible();
     await entry.click();
     await page.waitForURL((u) => new URL(u).pathname === "/settings/theme", { timeout: 15_000 });

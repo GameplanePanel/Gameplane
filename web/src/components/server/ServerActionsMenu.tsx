@@ -65,7 +65,7 @@ export function ServerActionsMenu({ gs, onDeleted, onTransferred, target: explic
     <>
       <DropdownMenu key={identity} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger
-          className={buttonVariants({ isIconOnly: true, variant: "ghost" })}
+          className={buttonVariants({ isIconOnly: true, variant: "ghost", className: "rounded-full" })}
           aria-label={intl.formatMessage({ id: "web.components.server.server_actions_menu.server_actions", defaultMessage: "Server actions", description: "Server actions menu: screen-reader label for the icon-only menu button that opens the server actions; not visible on screen" })}
         >
           <MoreHorizontal className="h-4 w-4" />

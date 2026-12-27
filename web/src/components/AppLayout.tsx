@@ -74,7 +74,7 @@ function useAppearance(
   const [legacyTheme, setLegacyTheme] = useState<AppearanceMode>(readStoredTheme);
 
   const theme: AppearanceMode = preferences?.appearanceMode ?? legacyTheme;
-  // D4: the sidebar footer toggle is meaningless (and disabled) while a
+  // D4: the user menu toggle is meaningless (and disabled) while a
   // custom-colors theme is active — light/dark follows the surface color.
   const isCustomColorsActive =
     preferences?.themeType === "custom_colors" && !!preferences.customColors;
@@ -207,8 +207,6 @@ export function AppLayout() {
     location.assign(appURL("/login"));
   };
 
-  // Sidebar is deliberately router-free (its tests mock the router module),
-  // so the footer's customize-theme button reports through this callback.
   const openThemeSettings = () => {
     void navigate({ to: "/settings/theme" });
   };
@@ -290,13 +288,7 @@ export function AppLayout() {
             navItems={navItems}
             instanceName={installation.data?.instanceName}
             clusterName={centralManagement ? intl.formatMessage({ id: "web.components.app_layout.central_management", defaultMessage: "Central management", description: "Sidebar: cluster name shown on central-management pages" }) : "Gameplane"}
-            user={me}
             variant="fixed"
-            onLogout={onLogout}
-            theme={theme}
-            onThemeChange={setTheme}
-            onCustomizeTheme={openThemeSettings}
-            isCustomColorsActive={isCustomColorsActive}
           />
         }
         topBar={
@@ -308,6 +300,10 @@ export function AppLayout() {
             mobileTitle={mobileTitle}
             user={me}
             onMenuClick={() => setDrawerOpen(true)}
+            onLogout={onLogout}
+            theme={theme}
+            onThemeChange={setTheme}
+            isCustomColorsActive={isCustomColorsActive}
           />
         }
       >
@@ -330,16 +326,10 @@ export function AppLayout() {
         navItems={navItems}
         instanceName={installation.data?.instanceName}
         clusterName={centralManagement ? intl.formatMessage({ id: "web.components.app_layout.central_management", defaultMessage: "Central management", description: "Sidebar: cluster name shown on central-management pages" }) : "Gameplane"}
-        user={me}
         variant="drawer"
         isOpen={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         onNavigate={() => setDrawerOpen(false)}
-        onLogout={onLogout}
-        theme={theme}
-        onThemeChange={setTheme}
-        onCustomizeTheme={openThemeSettings}
-        isCustomColorsActive={isCustomColorsActive}
       />
     </>
   );

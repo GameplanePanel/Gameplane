@@ -1,14 +1,11 @@
 import { useLocation, Link } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
-import { ShieldCheck, X, LogOut, Palette } from "lucide-react";
+import { ShieldCheck, X } from "lucide-react";
 import {
   Drawer,
 } from "@heroui/react";
-import type { User } from "@/types";
 import { cn } from "@/lib/utils";
-import { AppearanceToggle, type AppearanceMode } from "./AppearanceToggle";
 import { useOptionalIntl } from "@/lib/i18n/format";
-import { panelRoleLabel } from "@/lib/panelRole";
 
 export interface SidebarNavItem {
   to: string;
@@ -25,34 +22,20 @@ export interface SidebarProps {
   navItems: SidebarNavGroup[];
   clusterName?: string;
   instanceName?: string;
-  user?: User;
   variant: "fixed" | "drawer";
   isOpen?: boolean;
   onClose?: () => void;
   onNavigate?: () => void;
-  onLogout: () => void | Promise<void>;
-  theme?: AppearanceMode;
-  onThemeChange?: (mode: AppearanceMode) => void;
-  /** Called when the footer "Customize theme" button is pressed (navigates to /settings/theme). */
-  onCustomizeTheme?: () => void;
-  /** D4: true while a custom-colors theme is active — disables the footer AppearanceToggle. */
-  isCustomColorsActive?: boolean;
 }
 
 export function Sidebar({
   navItems,
   clusterName,
   instanceName,
-  user,
   variant,
   isOpen,
   onClose,
   onNavigate,
-  onLogout,
-  theme = "system",
-  onThemeChange,
-  onCustomizeTheme,
-  isCustomColorsActive = false,
 }: SidebarProps) {
   const intl = useOptionalIntl();
   const { pathname } = useLocation();
@@ -81,7 +64,7 @@ export function Sidebar({
         variant === "fixed" ? "h-full w-[260px] shrink-0" : "w-full h-full"
       )}>
       {/* Header */}
-      <div className="flex items-center gap-2 px-5 py-4 border-b border-border">
+      <div className="flex h-16 shrink-0 items-center gap-2 border-b border-border px-5">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/15">
           <ShieldCheck className="h-4 w-4 text-primary" />
         </div>
@@ -148,58 +131,6 @@ export function Sidebar({
           )
         ))}
       </nav>
-
-      {/* Footer */}
-      <div className="border-t border-border px-3 py-3 space-y-2" aria-label={intl.formatMessage({ id: "web.components.ui.sidebar.sidebar_footer", defaultMessage: "Sidebar footer", description: "Sidebar: screen-reader name of the footer area at the bottom of the side navigation; not visible on screen" })}>
-        {/* Appearance toggle row */}
-        {(onThemeChange || onCustomizeTheme) && (
-          <div className="flex items-center justify-center gap-2">
-            {onThemeChange && (
-              <AppearanceToggle
-                value={theme}
-                onChange={onThemeChange}
-                disabled={isCustomColorsActive}
-              />
-            )}
-            {onCustomizeTheme && (
-              <button
-                type="button"
-                aria-label={intl.formatMessage({ id: "web.components.ui.sidebar.customize_theme", defaultMessage: "Customize theme", description: "Sidebar: icon-only button for changing the theme; its tooltip and screen-reader name read Customize theme; keep it short" })}
-                title={intl.formatMessage({ id: "web.components.ui.sidebar.customize_theme", defaultMessage: "Customize theme", description: "Sidebar: icon-only button for changing the theme; its tooltip and screen-reader name read Customize theme; keep it short" })}
-                onClick={() => {
-                  onNavigate?.();
-                  onCustomizeTheme();
-                }}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-border/60 hover:text-fg"
-              >
-                <Palette className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* User info + logout row */}
-        <div className="flex items-center gap-3 rounded-md px-2 py-1.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/20 font-mono text-xs text-primary shrink-0">
-            {(user?.displayName || user?.username || "G").slice(0, 2).toUpperCase()}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm text-fg">
-              {user?.displayName || user?.username || intl.formatMessage({ id: "web.components.ui.sidebar.guest", defaultMessage: "guest", description: "Sidebar: name shown for a user with no display name or username" })}
-            </div>
-            <div className="truncate text-[11px] text-muted">
-              {user?.role ? panelRoleLabel(intl, user.role) : intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}
-            </div>
-          </div>
-          <button
-            aria-label={intl.formatMessage({ id: "web.components.ui.sidebar.sign_out", defaultMessage: "Sign out", description: "Sidebar: icon-only button that signs the user out; screen-reader name, not visible on screen; keep it short" })}
-            className="rounded p-1 text-muted hover:bg-border/60 hover:text-fg transition-colors"
-            onClick={() => void onLogout()}
-          >
-            <LogOut className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
     </aside>
   );
 
