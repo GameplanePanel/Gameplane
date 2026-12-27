@@ -3,7 +3,7 @@
 The workers' namespace, limits, permissions and separation from every other
 namespace are checked by check_workload_security.py.
 """
-from check_addon_lib import base, built, main_values, one, render as render_chart
+from check_addon_lib import VERSION, base, built, main_values, one, render as render_chart
 from check_gateway import render as render_main
 
 NAME = "gameplane-node-diagnostics"
@@ -19,7 +19,7 @@ def main():
         objects = render(chart, {"namespace": "captures", "storageClass": "fast"}, podSecurityVersion="v1.35")
         # The operator learns where the workers run from this record.
         assert one(objects, "ConfigMap", "gameplane-addon-node-diagnostics")["data"] == {
-            "version": "0.6.4", "schema": "1", "namespace": "captures", "storageClass": "fast"}
+            "version": VERSION, "schema": "1", "namespace": "captures", "storageClass": "fast"}
         namespace = one(objects, "Namespace", "captures")["metadata"]
         assert namespace["labels"]["pod-security.kubernetes.io/enforce-version"] == "v1.35"
         # The Argo CD hand-over skips what the add-on owns, which it reads from this label.
