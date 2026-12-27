@@ -3,7 +3,6 @@
 // (DELETE /dns/zones/{name}?keep_records=).
 import { useState } from "react";
 import {
-  AlertDialog,
   AlertDialogBackdrop,
   AlertDialogBody,
   AlertDialogContainer,
@@ -39,8 +38,10 @@ function DisconnectZoneForm({ zone, onOpenChange, busy, error, onConfirm }: Omit
   const [choice, setChoice] = useState<"remove" | "keep">("remove");
   const count = zone.ownedRecords;
   return (
-    <AlertDialog isOpen onOpenChange={onOpenChange}>
-      <AlertDialogBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <AlertDialogBackdrop
+      isOpen onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <AlertDialogContainer>
           <AlertDialogDialog className="w-[480px] max-w-[calc(100vw-2rem)] gap-0 rounded-[12px] p-5">
             <AlertDialogHeader className="m-0 p-0">
@@ -85,7 +86,6 @@ function DisconnectZoneForm({ zone, onOpenChange, busy, error, onConfirm }: Omit
             </AlertDialogFooter>
           </AlertDialogDialog>
         </AlertDialogContainer>
-      </AlertDialogBackdrop>
-    </AlertDialog>
+    </AlertDialogBackdrop>
   );
 }

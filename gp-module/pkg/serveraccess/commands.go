@@ -53,7 +53,11 @@ func ClassifyNamedCommand(spec, action map[string]any) CommandMapping {
 	}
 	// Additional mappings must be handled here, outside the frozen set
 	// used by bindCommand to recognize previously approved semantics.
-	return originalCommandMapping(spec, action)
+	original := originalCommandMapping(spec, action)
+	if original.Supported {
+		return original
+	}
+	return moduleCommand(spec, action, original)
 }
 
 func originalCommandMapping(spec, action map[string]any) CommandMapping {

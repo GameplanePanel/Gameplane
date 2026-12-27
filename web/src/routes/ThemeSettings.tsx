@@ -212,7 +212,7 @@ export function ThemeSettingsPage() {
     setLastDone(null);
   }, []);
 
-  const { preferences, updatePreferences, isUpdating } = useThemePreferences(me, { onError });
+  const { preferences, updatePreferences, isUpdating, sessionChanged } = useThemePreferences(me, { onError });
 
   // Installed themes (spec 043, T038): fail soft, so a load error only hides
   // the installed rows. installedError shows action failures inline.
@@ -245,6 +245,7 @@ export function ThemeSettingsPage() {
   // An edit ends an active catalog preview (its banner goes away), so the
   // draft-preview effect below applies the edited draft instead.
   const update = (patch: Partial<UserThemePreferences>) => {
+    if (sessionChanged()) return;
     setLastError(null);
     setLastDone(null);
     dropThemePreview();
@@ -255,9 +256,9 @@ export function ThemeSettingsPage() {
   // the catalog preview when one is still active.
   useEffect(() => {
     return () => {
-      applySavedThemeOrPreview(readThemePreferences());
+      if (!sessionChanged()) applySavedThemeOrPreview(readThemePreferences());
     };
-  }, []);
+  }, [sessionChanged]);
 
   // After a successful import the draft follows the server's stored profile
   // (which may retain customs the document omitted, FR-012). Keyed on the
@@ -279,13 +280,14 @@ export function ThemeSettingsPage() {
   // Record a completion only when the mutation settled without an error
   // report (onError runs before this effect's re-render on failure).
   useEffect(() => {
-    if (isUpdating || !whereRef.current) return;
+    if (isUpdating || !whereRef.current || sessionChanged()) return;
     const where = whereRef.current;
     whereRef.current = null;
     setLastDone((cur) => (lastError ? cur : { where }));
-  }, [isUpdating, lastError]);
+  }, [isUpdating, lastError, sessionChanged]);
 
   const runUpdate = (patch: Partial<UserThemePreferences>, where: "save" | "import") => {
+    if (sessionChanged()) return;
     whereRef.current = where;
     setLastError(null);
     setLastDone(null);
@@ -426,10 +428,10 @@ export function ThemeSettingsPage() {
   // themes.
   const savedCss = preferences?.customCss ?? null;
   useEffect(() => {
-    if (!draft) return;
+    if (!draft || sessionChanged()) return;
     if (getThemePreview() !== null) return;
     applyThemePreferences(cssResult.ok ? draft : { ...draft, customCss: savedCss });
-  }, [draft, cssResult.ok, savedCss]);
+  }, [draft, cssResult.ok, savedCss, sessionChanged]);
 
   // --- Export ----------------------------------------------------------------
 
@@ -543,12 +545,15 @@ export function ThemeSettingsPage() {
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const reset = useMutation({
-    mutationFn: () =>
-      Users.resetPreferences({
+    mutationFn: () => {
+      if (sessionChanged()) throw new DOMException("Session changed", "AbortError");
+      return Users.resetPreferences({
         presetId: draft?.presetId ?? "pink",
         appearanceMode: draft?.appearanceMode ?? "system",
-      }),
+      });
+    },
     onSuccess: (result) => {
+      if (sessionChanged()) return;
       setConfirmingReset(false);
       setResetError(null);
       setLastError(null);
@@ -562,7 +567,10 @@ export function ThemeSettingsPage() {
       setDraft({ ...result, customColors: result.customColors ?? null });
       void queryClient.invalidateQueries({ queryKey: ["me"] });
     },
-    onError: (err) => setResetError(errorTextIntl(intl, err, intl.formatMessage({ id: "web.routes.theme_settings.reset_failed", defaultMessage: "Reset failed", description: "Theme settings: fallback error shown when resetting the theme fails" }))),
+    onError: (err) => {
+      if (sessionChanged()) return;
+      setResetError(errorTextIntl(intl, err, intl.formatMessage({ id: "web.routes.theme_settings.reset_failed", defaultMessage: "Reset failed", description: "Theme settings: fallback error shown when resetting the theme fails" })));
+    },
   });
 
   const save = () => {

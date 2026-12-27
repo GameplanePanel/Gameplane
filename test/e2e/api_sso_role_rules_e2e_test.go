@@ -5,9 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -79,35 +77,8 @@ func ssoRulesLoginOnce(t *testing.T, apiBase, idpBase, provider, sub, email stri
 	if startResp.StatusCode != http.StatusFound {
 		t.Fatalf("oidc start status = %d, want 302", startResp.StatusCode)
 	}
-	authorizeURL, err := url.Parse(startResp.Header.Get("Location"))
-	if err != nil {
-		t.Fatalf("parse start Location: %v", err)
-	}
-	idpURL, err := url.Parse(idpBase)
-	if err != nil {
-		t.Fatalf("parse idp base: %v", err)
-	}
-	authorizeURL.Scheme = idpURL.Scheme
-	authorizeURL.Host = idpURL.Host
-	q := authorizeURL.Query()
-	q.Set("redirect_uri", ssoRulesFakeIDPRedirect)
-	q.Set("sub", sub)
-	q.Set("email", email)
-	q.Set("groups", strings.Join(groups, ","))
-	authorizeURL.RawQuery = q.Encode()
-
-	authorizeResp := oidcDo(t, cli, http.MethodGet, authorizeURL.String(), nil)
-	_ = authorizeResp.Body.Close()
-	if authorizeResp.StatusCode != http.StatusFound {
-		t.Fatalf("fake idp authorize status = %d, want 302", authorizeResp.StatusCode)
-	}
-	callbackLoc, err := url.Parse(authorizeResp.Header.Get("Location"))
-	if err != nil {
-		t.Fatalf("parse authorize Location: %v", err)
-	}
-
-	cbResp := oidcDo(t, cli, http.MethodGet, apiBase+"/auth/oidc/"+provider+"/callback?"+callbackLoc.RawQuery, nil)
-	cbBody, _ := io.ReadAll(cbResp.Body)
+	query := oidcAuthorize(t, cli, startResp.Header.Get("Location"), idpBase, sub, email, groups, ssoRulesFakeIDPRedirect)
+	cbResp := oidcDo(t, cli, http.MethodGet, apiBase+"/auth/oidc/"+provider+"/callback?"+query, nil)
 	_ = cbResp.Body.Close()
 	if cbResp.StatusCode == http.StatusTooManyRequests {
 		return res, true, "callback returned 429"
@@ -115,24 +86,12 @@ func ssoRulesLoginOnce(t *testing.T, apiBase, idpBase, provider, sub, email stri
 	res.Status = cbResp.StatusCode
 	if cbResp.StatusCode != http.StatusFound {
 		if cbResp.StatusCode != http.StatusForbidden {
-			t.Fatalf("oidc callback status = %d, want 302 or 403: %s", cbResp.StatusCode, string(cbBody))
+			t.Fatalf("oidc callback status = %d, want 302 or 403", cbResp.StatusCode)
 		}
 		return res, false, ""
 	}
 
-	meResp := oidcDo(t, cli, http.MethodGet, apiBase+"/users/me", nil)
-	meBody, _ := io.ReadAll(meResp.Body)
-	_ = meResp.Body.Close()
-	if meResp.StatusCode != http.StatusOK {
-		t.Fatalf("/users/me %d: %s", meResp.StatusCode, string(meBody))
-	}
-	var me struct {
-		ID   int64  `json:"id"`
-		Role string `json:"role"`
-	}
-	if err := json.Unmarshal(meBody, &me); err != nil || me.ID == 0 {
-		t.Fatalf("decode /users/me: %v\n%s", err, string(meBody))
-	}
+	me := oidcCurrentUser(t, cli, apiBase)
 	res.UserID = me.ID
 	res.Role = me.Role
 	return res, false, ""
@@ -277,16 +236,16 @@ func TestAPI_SSORoleRules(t *testing.T) {
 	var sections map[string]json.RawMessage
 	cfgResp, cfgBody, err := admin.Get("/admin/config")
 	if err != nil || cfgResp.StatusCode != http.StatusOK {
-		t.Fatalf("get config: err=%v body=%s", err, string(cfgBody))
+		t.Fatal("could not retrieve panel configuration")
 	}
 	_ = cfgResp.Body.Close()
 	if err := json.Unmarshal(cfgBody, &sections); err != nil {
-		t.Fatalf("decode config: %v\n%s", err, string(cfgBody))
+		t.Fatal("invalid panel configuration response")
 	}
 	general := map[string]any{}
 	if raw, ok := sections["general"]; ok {
 		if err := json.Unmarshal(raw, &general); err != nil {
-			t.Fatalf("decode general config: %v\n%s", err, string(raw))
+			t.Fatal("invalid general settings response")
 		}
 	}
 	if ext, _ := general["externalURL"].(string); ext == "" {
@@ -294,17 +253,17 @@ func TestAPI_SSORoleRules(t *testing.T) {
 		if ns, _ := general["defaultNamespace"].(string); ns == "" {
 			general["defaultNamespace"] = "gameplane-games"
 		}
-		resp, body, err := admin.Do(http.MethodPut, "/admin/config/general", general)
+		resp, _, err := admin.Do(http.MethodPut, "/admin/config/general", general)
 		if err != nil || resp.StatusCode != http.StatusOK {
-			t.Fatalf("set general config: err=%v body=%s", err, string(body))
+			t.Fatal("could not set general configuration")
 		}
 		_ = resp.Body.Close()
 	}
 
-	resp, body, err := admin.Do(http.MethodPut, "/admin/auth/providers/"+provider+"/secret",
+	resp, _, err := admin.Do(http.MethodPut, "/admin/auth/providers/"+provider+"/secret",
 		map[string]string{"clientSecret": "e2e-client-secret"})
 	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("put provider secret: err=%v body=%s", err, string(body))
+		t.Fatal("could not store the test provider secret")
 	}
 	_ = resp.Body.Close()
 

@@ -59,7 +59,6 @@ func (s *ScopeTemplates) lookup(ctx context.Context, q db.Reader, ref sa.Permiss
 			return approved{}, fmt.Errorf("read selectable template permissions: %w", err)
 		}
 		s.permissions = make(map[[2]string]sa.Grant, len(grants))
-		s.reviews = make(map[string]Publication)
 		for _, g := range grants {
 			id := g.TemplatePermission
 			s.permissions[[2]string{id.Template, id.ID}] = g
@@ -73,18 +72,28 @@ func (s *ScopeTemplates) lookup(ctx context.Context, q db.Reader, ref sa.Permiss
 	if p.definition == ref.Definition {
 		return p, nil
 	}
-	review, ok := s.reviews[ref.Template]
-	if !ok {
-		var err error
-		review, err = ReadPublication(ctx, q, ref.Template)
-		if err != nil {
-			return approved{}, fmt.Errorf("read inherited permission history: %w", err)
-		}
-		s.reviews[ref.Template] = review
+	review, err := s.review(ctx, q, ref.Template)
+	if err != nil {
+		return approved{}, err
 	}
 	current := review.Permissions[ref.ID]
 	if current.Definition == p.definition && current.Grant.Action == g.Action && slices.Equal(current.Grant.Selectors, g.Selectors) {
 		p.predecessors = review.predecessors[ref.ID]
 	}
+	return p, nil
+}
+
+func (s *ScopeTemplates) review(ctx context.Context, q db.Reader, identity string) (Publication, error) {
+	if p, ok := s.reviews[identity]; ok {
+		return p, nil
+	}
+	p, err := ReadPublication(ctx, q, identity)
+	if err != nil {
+		return Publication{}, fmt.Errorf("read inherited permission history: %w", err)
+	}
+	if s.reviews == nil {
+		s.reviews = make(map[string]Publication)
+	}
+	s.reviews[identity] = p
 	return p, nil
 }

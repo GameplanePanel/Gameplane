@@ -6,11 +6,17 @@ import (
 	"errors"
 	"fmt"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+// ErrWorkloadNamespaceAbsent identifies a confirmed missing workload
+// namespace after a successful registration check. A missing registration
+// or an unqualified gateway 404 cannot establish empty coverage.
+var ErrWorkloadNamespaceAbsent = errors.New("workload namespace absent")
 
 // ResolveWorkloadScope checks both the credential-bound registration and the
 // live namespace. The registration backend is authoritative even when a
@@ -62,6 +68,13 @@ func (r *Registry) ResolveWorkloadScopeIn(ctx context.Context, tx *sql.Tx, clust
 	if namespace != "*" {
 		namespaceUID, err := workloadNamespaceUID(ctx, client, namespace)
 		if err != nil {
+			var status apierrors.APIStatus
+			if apierrors.IsNotFound(err) && errors.As(err, &status) && ctx.Err() == nil && r.workloadClient(cluster) == start {
+				details := status.Status().Details
+				if details != nil && details.Group == "" && details.Kind == "namespaces" && details.Name == namespace {
+					return scope.WorkloadIdentity{}, fmt.Errorf("%w: %w", ErrWorkloadNamespaceAbsent, err)
+				}
+			}
 			return scope.WorkloadIdentity{}, err
 		}
 		target.NamespaceUID = namespaceUID

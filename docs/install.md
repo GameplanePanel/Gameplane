@@ -152,11 +152,8 @@ submodules and build and load the checkout images with `make dev-up`.
 To use published release images,
 install the OCI chart at the matching release version as shown above.
 
-> **Note:** GHCR packages are private on first publish. The maintainer makes the
-> `gameplane/operator`, `gameplane/api`, `gameplane/agent`, `charts/gameplane` and
-> `charts/gameplane-crds` packages public once (GHCR → package → *Package settings* → *Change visibility*)
-> so anonymous `helm install` / `docker pull` works. For a private install,
-> create a `kubernetes.io/dockerconfigjson` pull secret and set
+> **Note:** The published images and charts are public. For a private mirror or
+> fork, create a `kubernetes.io/dockerconfigjson` pull secret and set
 > `image.pullSecrets`.
 
 ## First-time setup
@@ -547,11 +544,15 @@ Top-level knobs (see `values.yaml` for the full list):
     (Keycloak, Authentik, Google) live in [oidc.md](oidc.md). `issuer` must be
     an `https://` URL: an `http://` issuer fails the chart render (see
     [URLs that carry credentials](security.md#urls-that-carry-credentials))
+  - `roleRules`: ordered list of `{group, role}` rules (default `[]`). The first
+    rule whose group the user is in decides the role; `role` is any built-in or
+    custom role. Prefer it to the per-role `roleMappings` below; setting both
+    fails the chart render. See [SSO group role rules](oidc.md#sso-group-role-rules).
   - Role mapping (new, seeded at install time) (since v0.3.0): <!-- doc-versions: historical -->
     - `groupsClaim` — OIDC claim name containing group memberships (default `""`).
       Typically `"groups"` or `"roles"` depending on your IdP. Empty/omitted =
       read the `"groups"` claim. This only chooses which claim is read; it does
-      not turn group-based role mapping on or off (`roleMappings` below does).
+      not turn group-based role mapping on or off (`roleRules` or `roleMappings` do).
       Example: `--set api.oidc.groupsClaim=roles`
     - `roleMappings.admin`, `roleMappings.operator`, `roleMappings.viewer` — arrays
       of IdP group names mapping to each dashboard role (default `[]`). Example:
@@ -568,11 +569,11 @@ Top-level knobs (see `values.yaml` for the full list):
       name of any role, built-in or custom (checked at sign-in; a missing role
       refuses the login). With no role mappings or rules, `""` refuses new
       users, and a role name is given to every account of the provider. Example: `--set api.oidc.defaultRole=viewer`
-  **Backward compatibility**: Group-based mapping is active whenever at least
-  one `roleMappings` list is non-empty or an admin has set a mapping override
-  in the dashboard, whatever `groupsClaim` says. With neither, mapping is off:
-  new OIDC users are refused unless `defaultRole` names a role, and existing
-  users keep signing in with the role they have
+  **Backward compatibility**: Group-based mapping is active whenever `roleRules`
+  or at least one `roleMappings` list is non-empty, or an admin has set a mapping override
+  in the dashboard, whatever `groupsClaim` says. Otherwise, and with a
+  dashboard override whose rule list is empty, mapping is off: new OIDC users
+  are refused unless `defaultRole` names a role, and existing users keep signing in with the role they have
 - `ingress.host` — dashboard hostname
 - `ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size` —
   defaults to `512m`, matching the dashboard nginx and API mod-upload
@@ -671,7 +672,10 @@ Top-level knobs (see `values.yaml` for the full list):
   cluster, so the operator knows how to express a GameServer's
   `spec.networking.addressPool` / `spec.networking.address` preference. One of:
   - `metallb` — Service annotations `metallb.io/address-pool` and
-    `metallb.io/loadBalancerIPs`.
+    `metallb.io/loadBalancerIPs`. The operator looks up a requested
+    `IPAddressPool` in the namespace `operator.metalLBNamespace` (default
+    `metallb-system`). Set it when MetalLB runs in another namespace, or an
+    existing pool is reported as `PoolNotFound`.
   - `cilium` — Service label `gameplane.local/lb-pool` plus annotation
     `lbipam.cilium.io/ips`. The label is a Gameplane convention, not something
     Cilium recognises on its own: mirror it in your
@@ -692,11 +696,10 @@ Top-level knobs (see `values.yaml` for the full list):
 - `operator.templateHostnames` — default player hostnames keyed by GameTemplate
   name for NodePort and LoadBalancer servers. Each server can override its
   template default in Networking settings. See [Default player hostname per game template](networking.md#default-player-hostname-per-game-template).
-- `capture.enabled` — the optional network packet capture sidecar [optional] for GameServers
-  (default `false`). When enabled cluster-wide, admins can opt individual GameServers
-  into live AF_PACKET capture with BPF filtering and download PCAPNG files. Captures
-  are always opt-in per server via `spec.capture.enabled` and admin-only (`captures:manage`
-  permission). Key sub-values:
+- `capture.enabled` enables packet capture at the cluster level (default
+  `false`). Each server starts with capture off. Authorize the recorder's
+  metadata view and the operation separately. Node diagnostics also require
+  explicit opt-in. See [capture permissions](network-capture.md#permissions).
   - `capture.defaultRetentionSeconds` — how long a completed capture is kept before
     automatic deletion (default `86400` = 24 hours).
   - `capture.maxRetentionSeconds` — cluster-wide maximum retention, clamping per-server
@@ -708,6 +711,10 @@ Top-level knobs (see `values.yaml` for the full list):
     (default `943718400` = 900 MiB, kept under the 1 GiB `emptyDir` limit backing
     the capture volume); captures stop automatically when the size limit is reached.
   - `capture.image` — sidecar container image (defaults to `{image.registry}/capture-sidecar:{image.tag}`).
+
+  With Restricted game pods (the default), captures also need
+  `capture.nodeDiagnostics.enabled` and a per-server opt-in. See
+  [Network capture](network-capture.md).
 
 ## Observability
 
@@ -1180,12 +1187,14 @@ agent mTLS. In each allowed game namespace the registered kubeconfig needs:
 | core | `pods/log` | `get` | Stream init and game container logs |
 | core | `pods/attach` | `create` | Interactive PTY input/output over SPDY |
 
-These are the minimum **streaming** permissions, in addition to any CRD management
-permissions used by other dashboard operations. Attach is write-capable and
-requires Gameplane's `servers:console` permission; logs use `servers:read`. Bind
-Kubernetes permissions only in the intended game namespaces. The chart adds the
-StatefulSet read permission for the local API; existing custom remote credentials
-must be updated too.
+These Kubernetes rights cover streaming. Bind them only in the intended
+game namespaces. The chart grants the local API the StatefulSet read.
+Update existing remote credentials too.
+
+For the person using the panel, check `server.view` on the selected server.
+Interactive console input needs `console.send` and `logs.live`. Live-only
+readers start at the end. Earlier output and log downloads have separate
+permissions. See [everyday server tasks](server-tasks.md#who-can-do-what).
 
 For either registration path, grant the remote kubeconfig identity [`get` on each managed Namespace by name](gateway-install.md#remote-workload-identity). A cluster can report healthy while its workloads remain hidden if the API cannot verify their namespace UIDs. Include namespaced Service reads to verify LoadBalancer addresses on personal share links.
 
@@ -1255,6 +1264,7 @@ in its database.
    - `kubeconfigSecret.name` (required): Name of the Secret containing the kubeconfig
    - `kubeconfigSecret.key` (optional): Data key within the Secret; defaults to `"kubeconfig"`
    - `agentGateway` (optional): HTTPS gateway and labeled TLS Secret reference for [remote agent access](multicluster-agent-gateway.md)
+   - `controlPlaneNamespace` (optional): the namespace of that cluster's Gameplane install, where the API reads its security settings; defaults to `"gameplane"`, so set it for an install in `gameplane-system`
 
 3. Apply both to the control-plane cluster:
 

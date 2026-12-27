@@ -12,6 +12,14 @@ import (
 	"unicode/utf8"
 )
 
+func referenceKey(ctx context.Context) []byte {
+	key := loginDeviceKey
+	if state, _ := ctx.Value(runtimeKey{}).(*sharedAuth); state != nil {
+		key = state.deviceKey
+	}
+	return key
+}
+
 // PlayerReference binds a current player identity to the selecting account,
 // operation and verified workload. PostgreSQL replicas use the shared key.
 func PlayerReference(ctx context.Context, user int64, target [3]string, action, identity string, expiry int64) string {
@@ -26,10 +34,7 @@ func PlayerReference(ctx context.Context, user int64, target [3]string, action, 
 			return ""
 		}
 	}
-	key := loginDeviceKey
-	if state, _ := ctx.Value(runtimeKey{}).(*sharedAuth); state != nil {
-		key = state.deviceKey
-	}
+	key := referenceKey(ctx)
 	if len(key) != sha256.Size {
 		return ""
 	}

@@ -535,6 +535,18 @@ test.describe("per-server access on a live panel", () => {
         },
         "POST",
       );
+      const expectReplay = async (history: boolean, setup: boolean) => {
+        const result = await read<{
+          target: FleetTarget;
+          availableActions: string[];
+          canViewSetupLogs: boolean;
+        }>(ctx.request, "/servers/" + x.name + "/access" + scopeQuery);
+        expect(result.target).toEqual(x);
+        expect(result.availableActions).toContain("logs.live");
+        expect(result.availableActions.includes("logs.history")).toBe(history);
+        expect(result.canViewSetupLogs).toBe(setup);
+      };
+      await expectReplay(false, false);
       for (const target of [x, y]) {
         const transferred = await apiSend(
           request,
@@ -546,7 +558,7 @@ test.describe("per-server access on a live panel", () => {
       }
       const stream = await ctx.newPage();
       await stream.goto("/servers");
-      await expect
+      const openReplay = () => expect
         .poll(
           async () => {
             return stream.evaluate(
@@ -568,12 +580,23 @@ test.describe("per-server access on a live panel", () => {
                   ws.onerror = () => resolve(false);
                 });
               },
-              "/ws/servers/" + x.name + "/logs/pod" + scopeQuery,
+              "/ws/servers/" + x.name + "/logs/pod" + scopeQuery + "&from=start&expectedUID=" + encodeURIComponent(x.uid),
             );
           },
           { timeout: 60_000 },
         )
         .toBe(true);
+      const expectClosed = () => expect
+        .poll(
+          () =>
+            stream.evaluate(
+              () =>
+                (window as Window & { accessTestWS?: WebSocket }).accessTestWS
+                  ?.readyState,
+            ),
+          { timeout: 8_000, intervals: [100, 200, 300] },
+        )
+        .toBe(3);
       const rule = {
         id: block,
         cluster: "local",
@@ -582,6 +605,31 @@ test.describe("per-server access on a live panel", () => {
         subjectUser: createdID,
         action: "server.view",
       };
+      // Ownership adds pod history. An unrelated Block narrows that history
+      // to game output without withdrawing either log action.
+      await expectReplay(true, true);
+      await openReplay();
+      const setupBlock = "setup-" + stamp;
+      await change(request, "/access/blocks/" + setupBlock, {
+        operation: "create",
+        rule: { ...rule, id: setupBlock, action: "players.count" },
+      });
+      try {
+        await expectClosed();
+        await expectReplay(true, false);
+        const tail = "/servers/" + x.name + "/logs/pod/tail" + scopeQuery +
+          "&pod=" + x.name + "-0&tailLines=1&container=";
+        const headers = { Accept: "text/plain" };
+        const game = await ctx.request.get(tail + "game", { headers });
+        expect(game.status(), "game log stays readable").toBe(200);
+        expect(game.headers()["content-type"]).toContain("text/plain");
+        const setup = await ctx.request.get(tail + "setup", { headers });
+        expect(setup.status(), "setup log is restricted").toBe(403);
+      } finally {
+        await change(request, "/access/blocks/" + setupBlock, { operation: "remove" });
+      }
+      await expectReplay(true, true);
+      await openReplay();
       const denied = await apiSend(
         ctx.request,
         "POST",
@@ -594,17 +642,7 @@ test.describe("per-server access on a live panel", () => {
         rule,
       });
       blockCreated = true;
-      await expect
-        .poll(
-          () =>
-            stream.evaluate(
-              () =>
-                (window as Window & { accessTestWS?: WebSocket }).accessTestWS
-                  ?.readyState,
-            ),
-          { timeout: 8_000, intervals: [100, 200, 300] },
-        )
-        .toBe(3);
+      await expectClosed();
       for (const [method, suffix] of [
         ["POST", ":transfer"],
         ["POST", ":wipe-data"],
