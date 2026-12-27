@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -19,30 +21,43 @@ import (
 func TestRunningPodOfAnOlderReleaseKeepsItsTemplate(t *testing.T) {
 	r, gs, effective := revisionFixture(t)
 	r.AgentImage = "agent:pinned"
+	key := client.ObjectKeyFromObject(gs)
 	apply := func(replicas int32) corev1.PodSpec {
 		t.Helper()
 		if err := r.reconcileStatefulSet(t.Context(), gs, effective, nil, &materializedConfig{}, replicas); err != nil {
 			t.Fatal(err)
 		}
 		var ss appsv1.StatefulSet
-		if err := r.Get(t.Context(), client.ObjectKeyFromObject(gs), &ss); err != nil {
+		if err := r.Get(t.Context(), key, &ss); err != nil {
 			t.Fatal(err)
 		}
 		return ss.Spec.Template.Spec
 	}
 	apply(1)
+
+	// The older release named the metrics port differently.
+	var ss appsv1.StatefulSet
+	if err := r.Get(t.Context(), key, &ss); err != nil {
+		t.Fatal(err)
+	}
+	keepAgentPorts(ss.Spec.Template.Spec.Containers, []corev1.Container{{
+		Name: "agent", Ports: []corev1.ContainerPort{{Name: "agent", ContainerPort: 8090}, {Name: "metrics", ContainerPort: 9090}},
+	}})
+	if err := r.Update(t.Context(), &ss); err != nil {
+		t.Fatal(err)
+	}
+	old := ss.Spec.Template.Spec
 	r.InstallCertificates = &InstallCertificates{}
-	if !predatesInstallCA(ptrTo(apply(1)), "agent:pinned") {
-		t.Fatal("a running Pod got the new volume, which restarts it")
+	if got := apply(1); !apiequality.Semantic.DeepEqual(got, old) {
+		t.Fatalf("the Pod of a running server changed, which restarts it:\n%+v\nwant\n%+v", got, old)
 	}
-	if !predatesInstallCA(ptrTo(apply(0)), "agent:pinned") {
-		t.Fatal("a stopped server changed before its start")
-	}
-	if predatesInstallCA(ptrTo(apply(1)), "agent:pinned") {
-		t.Fatal("the next start did not bring the volume")
-	}
-	if predatesInstallCA(ptrTo(apply(1)), "agent:pinned") {
-		t.Fatal("a running Pod lost the volume again")
+	apply(0)
+	for _, when := range []string{"at the next start", "while it runs"} {
+		got := apply(1)
+		agent := slices.IndexFunc(got.Containers, func(c corev1.Container) bool { return c.Name == "agent" })
+		if predatesInstallCA(&got, "agent:pinned") || got.Containers[agent].Ports[1].Name != metricsTLSPort {
+			t.Fatalf("%s: the Pod lacks the new volume or port: %+v", when, got)
+		}
 	}
 }
 

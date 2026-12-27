@@ -2368,7 +2368,9 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			},
 			captureVolume(),
 		}
-		if !keepsOldPod {
+		if keepsOldPod {
+			keepAgentPorts(ss.Spec.Template.Spec.Containers, priorTemplate.Containers)
+		} else {
 			volumes = append(volumes, r.captureCertificateVolume(gs)...)
 		}
 		// Extra volumes (spec.storage.extra / template's), one PVC each,

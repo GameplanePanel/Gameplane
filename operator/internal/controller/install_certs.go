@@ -280,6 +280,15 @@ func predatesInstallCA(prior *corev1.PodSpec, agentImage string) bool {
 	})
 }
 
+// keepAgentPorts gives the agent the ports it has in the prior Pod.
+func keepAgentPorts(containers, prior []corev1.Container) {
+	agent := func(c corev1.Container) bool { return c.Name == "agent" }
+	now, before := slices.IndexFunc(containers, agent), slices.IndexFunc(prior, agent)
+	if now >= 0 && before >= 0 {
+		containers[now].Ports = prior[before].Ports
+	}
+}
+
 // withCaptureCertificate mounts the sidecar's own certificate where the Pod
 // has it. A Pod started by an older release shares the agent's, as before.
 func withCaptureCertificate(pod *corev1.Pod, container corev1.EphemeralContainer) corev1.EphemeralContainer {
