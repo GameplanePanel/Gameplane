@@ -134,7 +134,7 @@ The packaged chart grew from 184,570 to 187,415 bytes. The limit is about 196 kB
 
 ## R13. The 24-hour run (FR-030)
 
-**Result: PASS.** The tool `test/e2e/cmd/db-soak` ran on the maintainer's lab cluster from 2026-12-25 22:31:59 to 2026-12-26 22:32:00 UTC. The tool and the panel were both built from commit `1d2af960b`, `master` right after pull requests 1 to 5. Chart defaults with `api.db.driver=postgres`: 3 copies, 1 confirming copy required, 4Gi each, CloudNativePG 1.31.0, PostgreSQL 18.7.
+**First run: PASS.** The tool `test/e2e/cmd/db-soak` ran on the maintainer's lab cluster from 2026-12-25 22:31:59 to 2026-12-26 22:32:00 UTC. The tool and the panel were both built from commit `1d2af960b`, `master` right after pull requests 1 to 5. Chart defaults with `api.db.driver=postgres`: 3 copies, 1 confirming copy required, 4Gi each, CloudNativePG 1.31.0, PostgreSQL 18.7.
 
 | What FR-030 asks | Measured |
 |---|---|
@@ -144,4 +144,4 @@ The packaged chart grew from 184,570 to 187,415 bytes. The limit is about 196 kB
 | No leak of database connections | Median of 3 open connections in the first and in the last third, from 1,440 readings |
 | The panel itself | 1 API Pod all day, 0 restarts |
 
-**Found on the way: the daily backup failed that night.** All three tries of the scheduled job at 03:17 UTC ended with "the database does not answer", while the panel kept writing. On a k3s test cluster a new Pod was refused for about 1.1 seconds, until the network policy knew it, and the daily job gave up at the first refusal: 1 of 3 jobs passed, and only on its third try. With a wait of up to 5 minutes 5 of 5 passed on the first try (#1456, on `release/v0.6.5`). On the lab cluster the same job with that wait then wrote its backup too. The end-to-end tests did not show this, because kind has no such delay. Neither #1452 nor #1456 changes what the run measured, so it was not repeated.
+**Found on the way: the daily backup failed that night.** All three tries of the scheduled job at 03:17 UTC ended with "the database does not answer", while the panel kept writing. On a k3s test cluster a new Pod was refused for about 1.1 seconds, until the network policy knew it, and the daily job gave up at the first refusal: 1 of 3 jobs passed, and only on its third try. With a wait of up to 5 minutes 5 of 5 passed on the first try (#1456, on `release/v0.6.5`). On the lab cluster the same job with that wait then wrote its backup too. The end-to-end tests did not show this, because kind has no such delay. Neither #1452 nor #1456 changes what the run measured. It did use the code from before specs 039, 057 and 058. The maintainer decided on 2026-12-27 to repeat it before the default changes. T048 stays open until the second run passed.
