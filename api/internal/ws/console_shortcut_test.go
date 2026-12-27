@@ -57,7 +57,7 @@ func newShortcutRoute(t *testing.T, spec map[string]any, stdin stdinWriter, gran
 			t.Fatalf("%s returned %d, want %d", payload, rec.Code, status)
 		}
 		if status != http.StatusOK {
-			if strings.Contains(rec.Body.String(), "private") || strings.Contains(rec.Body.String(), `"raw"`) {
+			if strings.Contains(rec.Body.String(), "Saved the game") || strings.Contains(rec.Body.String(), "private") || strings.Contains(rec.Body.String(), `"raw"`) {
 				t.Fatal("failed shortcut disclosed console data")
 			}
 			return
@@ -241,6 +241,50 @@ func TestIndividuallyPublishedQuickActionRequiresAssignment(t *testing.T) {
 	f.post(save, 200, "")
 	if !stdin.called || stdin.capture || len(stdin.lines) != 1 || stdin.lines[0] != "Save" {
 		t.Fatal("expected only the assigned Save command without console capture")
+	}
+}
+
+func TestDelegatedSaveRechecksAssignmentBeforeReturningAcknowledgement(t *testing.T) {
+	ctx := t.Context()
+	f := newShortcutRoute(t, map[string]any{
+		"game": "minecraft-java", "image": "image", "rcon": map[string]any{"protocol": "source"},
+		"capabilities": map[string]any{"actions": []any{map[string]any{"id": "save", "command": "save-all flush"}}},
+	}, panicStdinWriter{t: t}, `[{"action":"server.view"}]`)
+	srv, err := f.rt.Resolve(ctx, scope.DefaultCluster, scope.DefaultNamespace, "alpha")
+	if err != nil || len(srv.Candidate.QuickActions) != 1 {
+		t.Fatalf("resolve installed Save: %+v, %v", srv.Candidate, err)
+	}
+	choice := srv.Candidate.QuickActions[0]
+	publishGameCommands(ctx, t, f.rt, srv.Candidate, access.PublicationChange{Operation: "publish-permission", ID: choice.ID})
+	assignOnlyGameCommand(ctx, t, f.rt, sa.PermissionReference{Template: srv.Candidate.Identity, ID: choice.ID, Definition: choice.Definition})
+	var calls atomic.Int32
+	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body actionRunReq
+		if r.URL.Path != "/v1/targets/gs-uid/scoped/actions/run" || json.NewDecoder(r.Body).Decode(&body) != nil ||
+			body.ID != "save" || body.Definition != gameaction.Definition([]string{"save-all flush"}, nil) {
+			t.Errorf("unexpected Save dispatch to %s: %+v", r.URL, body)
+		}
+		switch calls.Add(1) {
+		case 1:
+			_, _ = io.WriteString(w, `{"ok":false,"raw":"private"}`)
+			return
+		case 3:
+			if _, err := f.rt.Store.DB.ExecContext(r.Context(), `UPDATE server_access_memberships SET grants='[{"action":"server.view"}]' WHERE user_id=42`); err != nil {
+				t.Error(err)
+			}
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"raw":"Saved the game"}`)
+	}))
+	defer agent.Close()
+	f.p.transport = testDirectTransport(agent)
+	const save = `{"id":"save"}`
+	f.post(`{"id":"save","params":{"unused":""}}`, 400, "")
+	f.post(save, 502, "")
+	f.post(save, 200, "Saved the game")
+	f.post(save, 403, "")
+	f.post(save, 403, "")
+	if calls.Load() != 3 {
+		t.Fatalf("expected three authorized dispatches, got %d", calls.Load())
 	}
 }
 

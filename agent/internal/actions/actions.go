@@ -115,11 +115,7 @@ func toGameactionParams(ps []caps.ActionParam) []gameaction.Param {
 	return out
 }
 
-type runReq struct {
-	ID         string            `json:"id"`
-	Definition string            `json:"definition,omitempty"`
-	Params     map[string]string `json:"params,omitempty"`
-}
+type runReq = gameaction.Request
 
 type runResp struct {
 	OK  bool   `json:"ok"`
@@ -128,8 +124,17 @@ type runResp struct {
 
 func (h *handler) run(w http.ResponseWriter, req *http.Request, scoped bool) {
 	var body runReq
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 16<<10))
-	if dec.Decode(&body) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
+	input := http.MaxBytesReader(w, req.Body, 16<<10)
+	var valid bool
+	if scoped {
+		if raw, err := io.ReadAll(input); err == nil {
+			body, valid = gameaction.DecodeScopedRequest(raw)
+		}
+	} else {
+		dec := json.NewDecoder(input)
+		valid = dec.Decode(&body) == nil && errors.Is(dec.Decode(new(any)), io.EOF)
+	}
+	if !valid {
 		httpjson.Error(w, http.StatusBadRequest, "invalid json body")
 		return
 	}

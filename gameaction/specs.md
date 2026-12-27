@@ -46,6 +46,9 @@ gameaction/
 ├── definition.go       # Implementation digest for scoped RCON dispatch
 ├── definition_test.go  # Digest compatibility and change detection
 ├── fuzz_test.go        # Fuzz target for Resolve
+├── request.go          # Shared scoped action request decoder
+├── request_test.go     # JSON ambiguity and input type regressions
+├── strictjson/         # JSON key and null checks shared with the API
 └── testdata/fuzz/FuzzResolve/corpus/  # Fuzz seed corpus
 ```
 
@@ -76,6 +79,19 @@ type Command struct {
 ```
 
 ### Functions
+
+**`DecodeScopedRequest(raw []byte) (Request, bool)`**
+
+The API and agent limit each request to 16 KiB before decoding. The scoped
+decoder accepts one JSON object with a string `id`, an optional string
+`definition` and optional `params` containing string values. It rejects
+duplicate keys, including case aliases, and explicit nulls. Omit optional
+parameters to use declared defaults. An explicit empty string remains a
+supplied value.
+
+The API selects the authorization path and supplies the effective RCON
+definition itself. A client value for `definition` or `consoleShortcut`
+cannot grant access. The agent verifies the definition before rendering.
 
 **`Definition(commands []string, params []Param) string`**
 
@@ -155,9 +171,9 @@ Executes the compiled template with the resolved parameters.
 - `strconv` — integer parsing
 - `strings` — trimming, splitting, contains checks
 - `text/template` — command template compilation and rendering
-- `unicode/utf8` — rune counting for the 512-character cap
+- `bytes`, `encoding/json`, `unicode` and `unicode/utf8` — request decoding, key comparisons and the 512-character cap
 - `errors` — CheckText sentinel errors
-- `crypto/sha256`, `encoding/hex`, `encoding/json` and `slices` — command implementation digest
+- `crypto/sha256`, `encoding/hex` and `slices` — command implementation digest
 
 No external modules.
 
@@ -175,11 +191,13 @@ No external modules.
 
 ## Testing & coverage
 
-The unit tests are in `action_test.go` and `definition_test.go`.
+The unit tests are in `action_test.go`, `definition_test.go`,
+`request_test.go` and `strictjson/fields_test.go`.
 
 **Test coverage:** 91% (enforced by `.testcoverage.yml`; total threshold 91%).
 
 **Test cases cover:**
+- Duplicate object keys, nulls, omitted arguments and non-string inputs (`TestUniqueFields`, `TestDecodeScopedRequest`, `TestDecodeScopedRequestRejectsAmbiguity`)
 - Changes to commands and accepted parameters (`TestDefinitionBindsReviewedCommandsAndParameterContract`)
 - Display-only changes and normalization of empty lists (`TestDefinitionIgnoresPresentationAndNormalizesEmptyParameters`)
 - Default value substitution (`TestResolve_Defaults`)
@@ -195,7 +213,7 @@ The unit tests are in `action_test.go` and `definition_test.go`.
 ## References
 
 - **CRD types:** `operator/api/v1alpha1/gametemplate_types.go` — `ActionParamSpec`, `ServerActionSpec`
-- **API usage:** `api/internal/ws/actions.go` — WebSocket action execution
+- **API usage:** `api/internal/ws/actions.go` — HTTP action dispatch over RCON or stdin
 - **Agent usage:** `agent/internal/actions/actions.go` — RCON action execution
 - **Module authoring:** `docs/module-authoring.md` — defines the `actions` field in `template.yaml`
 - **CLAUDE.md:** repository map entry for `gameaction/` ("console-injection guard + command renderer (api, agent)")

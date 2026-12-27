@@ -101,6 +101,42 @@ func TestScopedRunVerifiesDeployedCommandBeforeUse(t *testing.T) {
 	}
 }
 
+func TestScopedRunRejectsAmbiguousInputBeforeRCON(t *testing.T) {
+	rc := &fakeRcon{}
+	router := chi.NewRouter()
+	act := sampleActions()[2]
+	Mount(router, rc, "testgame", []caps.ServerAction{act})
+	digest := gameaction.Definition([]string{act.Command}, toGameactionParams(act.Params))
+	prefix := `{"id":"weather","definition":"` + digest + `"`
+	post := func(route, body string, want int) {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodPost, route, bytes.NewBufferString(body)))
+		if rr.Code != want {
+			t.Fatalf("%s got %d, want %d for %s", route, rr.Code, want, body)
+		}
+	}
+	const scoped = "/scoped/actions/run"
+	const duplicate = `,"params":{"secs":"10","secs":"30"}}`
+	for _, tail := range []string{
+		duplicate, `,"ID":"weather"}`, `,"params":{},"params":{"kind":"rain"}}`,
+		`,"params":null}`, `,"params":{"secs":null}}`, `,"params":{"secs":10}}`,
+	} {
+		post(scoped, prefix+tail, http.StatusBadRequest)
+		if rc.last() != "" {
+			t.Fatalf("invalid input reached RCON: %q", rc.last())
+		}
+	}
+	post(scoped, prefix+"}", http.StatusOK)
+	if got := rc.last(); got != "weather clear for 60s hard=false" {
+		t.Fatalf("omitted parameters lost defaults: %q", got)
+	}
+	post("/actions/run", prefix+duplicate, http.StatusOK)
+	if got := rc.last(); got != "weather clear for 30s hard=false" {
+		t.Fatalf("legacy decoding changed: %q", got)
+	}
+}
+
 func TestScopedRunRefusesAmbiguousDefinitionsAndPartialSequences(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

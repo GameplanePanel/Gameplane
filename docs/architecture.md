@@ -655,7 +655,7 @@ flowchart LR
   eligible actions for individual review unless the Module already declares
   a permission for them. Suggestions convey no authority. Delegation requires
   the exact reviewed grant and its prerequisites. Both paths enforce Blocks
-  and validate parameters with `gameaction.Resolve`. The RCON agent checks
+  and validate parameters with `gameaction.ResolveScoped`. The RCON agent checks
   the implementation digest and validates parameters independently. For
   stdin the API renders the command and writes to the verified game pod.
   The API rechecks access before returning console output or a restricted

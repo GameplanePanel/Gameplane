@@ -40,24 +40,17 @@ type stdinWriter interface {
 	WriteStdinLines(ctx context.Context, ns, pod, container string, lines []string, capture bool) (string, error)
 }
 
-type actionRunReq struct {
-	ID         string            `json:"id"`
-	Definition string            `json:"definition,omitempty"`
-	Params     map[string]string `json:"params,omitempty"`
-}
+type actionRunReq = gameaction.Request
 
 type actionRunResp struct {
 	OK  bool   `json:"ok"`
 	Raw string `json:"raw,omitempty"`
 }
 
-// runAction handles POST /servers/{name}/actions/run. Actions run over
-// either RCON (proxied to the agent, unchanged from before this handler
-// existed) or stdin (pod-attach, executed here directly) — see
-// resolveTransport. The API is a trust boundary in its own right: stdin
-// actions call gameaction.Resolve before rendering, exactly like the
-// agent does for RCON actions, so validation is never skipped just
-// because a UI layer already checked.
+// runAction handles POST /servers/{name}/actions/run. The API checks
+// scoped parameters with gameaction.ResolveScoped for both transports.
+// Stdin uses pod attach. For RCON the agent also checks the pinned
+// definition and resolves the arguments before rendering.
 func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 	p.runActionFor(w, req, "")
 }
@@ -87,7 +80,13 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	_ = req.Body.Close()
 
 	var body actionRunReq
-	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &body) != nil {
+	var valid bool
+	if scoped {
+		body, valid = gameaction.DecodeScopedRequest(raw)
+	} else {
+		valid = strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) && json.Unmarshal(raw, &body) == nil
+	}
+	if !valid {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid json body"))
 		return
 	}
@@ -95,11 +94,6 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("id is required"))
 		return
 	}
-	// Restore the body so the rcon branch below can forward the exact same
-	// bytes to the agent proxy (httpProxy reads req.Body itself) — reading
-	// it above, to find the action and its transport, would otherwise
-	// leave req.Body drained for that second read.
-	req.Body = io.NopCloser(bytes.NewReader(raw))
 
 	var server, tmpl *unstructured.Unstructured
 	if scoped {
@@ -133,6 +127,8 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	rconProtocol, _, _ := unstructured.NestedString(tmpl.Object, "spec", "rcon", "protocol")
 	transport := resolveTransport(actionTransport, rconProtocol)
 	if !scoped && transport == "rcon" {
+		// Only the legacy proxy forwards the original request body.
+		req.Body = io.NopCloser(bytes.NewReader(raw))
 		p.httpProxy("/actions/run")(w, req)
 		return
 	}
@@ -217,11 +213,11 @@ func (p *proxy) runScopedRCONAction(w http.ResponseWriter, req *http.Request, ac
 		http.Error(w, "command unavailable", gameErrorStatus(result.status))
 		return
 	}
-	if guard.shortcut || guard.effect == "players.count" {
-		if !guard.current(req.Context()) {
-			http.Error(w, "command unavailable", http.StatusForbidden)
-			return
-		}
+	// The grant or effective command can change while the game responds.
+	// Even a delegated acknowledgement must stay on the authorized UID.
+	if !guard.current(req.Context()) {
+		http.Error(w, "command unavailable", http.StatusForbidden)
+		return
 	}
 	data := result.body.Bytes()
 	if guard.shortcut {
@@ -271,7 +267,7 @@ func (a *actionAuthorization) allowed(ctx context.Context, b access.Binding) (sh
 	if a.common != "" {
 		verb := strings.TrimPrefix(a.common, "players.")
 		return false, b.Snapshot.MappedModeration(b.Server, a.common) == id &&
-			gameOperation(ctx, b, a.common, "POST", "/players/"+verb, sa.Selector{})
+			gameOperation(ctx, b, a.common, "POST", "/players/"+verb)
 	}
 	d := b.Snapshot.Decide(a.request, b.Server.Gates(ctx))
 	return d.ConsoleShortcut, d.Status == access.Permitted
