@@ -20,6 +20,7 @@ image:
   pullPolicy: IfNotPresent
   # Pin images by digest: {dns-hub: "sha256:...", dns-manager: "sha256:..."}.
   digests: {}
+  # Empty = the pull secrets of the main install.
   pullSecrets: []
 
 # Stable identity of this cluster, written into the ownership marker of every record it
@@ -83,7 +84,8 @@ main:
   operatorEnabled: null
   standalone: null
   podSecurityVersion: ""
-  # Empty = the release namespace.
+  # Where the panel and the operator keep credentials: the key controlPlaneNamespace of the
+  # ConfigMap gameplane-install, <release namespace>-credentials unless the main chart sets another.
   controlPlaneNamespace: ""
   # Comma-separated lists and mode of the main chart's networkPolicies; empty = its defaults.
   apiServerCIDRs: ""

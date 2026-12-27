@@ -15,6 +15,7 @@ image:
   pullPolicy: IfNotPresent
   # Pin the image by digest: {telemetry-receiver: "sha256:..."}.
   digests: {}
+  # Empty = the pull secrets of the main install.
   pullSecrets: []
 
 # Must stay 1 while persistence is enabled: the SQLite file on the volume has

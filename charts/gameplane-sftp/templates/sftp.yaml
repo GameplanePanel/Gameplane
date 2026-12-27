@@ -175,7 +175,7 @@ spec:
             items:
               - { key: ca.crt, path: ca.crt }
         {{- end }}
-      {{- with .Values.image.pullSecrets }}
+      {{- with include "gameplane-lib.imagePullSecrets" . | fromJsonArray }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
 ---
@@ -291,6 +291,7 @@ spec:
         {{- end }}
     {{- end }}
 {{- end }}
+{{- $pickedPort := and (eq $sftp.serviceType "NodePort") (not $sftp.nodePort) }}
 {{- if $local }}
 {{- /* The panel's API may read these two Secrets by name and nothing else: the host key for the fingerprint on the
 endpoint cards (api/internal/handlers/sftp_endpoint.go), the token to accept this endpoint's logins. */}}
@@ -307,6 +308,13 @@ rules:
     resources: [secrets]
     resourceNames: [{{ $secret | quote }}]
     verbs: [get]
+  {{- if and $pickedPort (eq $role "host-key") }}
+  # The node port Kubernetes picked, for the address users see.
+  - apiGroups: [""]
+    resources: [services]
+    resourceNames: [gameplane-sftp]
+    verbs: [get]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -322,9 +330,12 @@ subjects:
 {{- end }}
 {{- end }}
 ---
-{{ include "gameplane-lib.presence" (dict "root" . "name" "sftp" "data" (dict
+{{- /* The port users reach: a node port is not the port of the Service. */}}
+{{- $record := dict
   "publicAddress" $sftp.publicAddress
-  "port" (int $sftp.port)
+  "port" (ternary $sftp.nodePort $sftp.port (and (eq $sftp.serviceType "NodePort") (ne (int $sftp.nodePort) 0)) | int)
   "hostKeySecret" $hostKeySecret
   "serviceTokenSecret" (ternary $tokenSecret "" $local)
-  "local" $local)) }}
+  "local" $local }}
+{{- if $pickedPort }}{{ $_ := set $record "nodePortService" "gameplane-sftp" }}{{ end }}
+{{ include "gameplane-lib.presence" (dict "root" . "name" "sftp" "data" $record) }}
