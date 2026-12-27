@@ -31,6 +31,9 @@ function getHandlerSet(): Parameters<typeof setupWorker>[0][] {
       if (dataset === "scoped-actions") {
         return buildScreenshotHandlers(undefined, { scopedActions: true });
       }
+      if (dataset === "scoped-console") {
+        return buildScreenshotHandlers(undefined, { scopedConsole: true });
+      }
       if (dataset === "sso-only") {
         return buildSsoOnlyHandlers();
       }

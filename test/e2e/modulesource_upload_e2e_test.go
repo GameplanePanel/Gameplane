@@ -3,12 +3,15 @@
 package e2e
 
 import (
-	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -21,14 +24,19 @@ import (
 // needed.
 func TestModuleSourceUpload(t *testing.T) {
 	t.Parallel()
+	installUploadedPTYModule(t)
+}
 
-	ctx := context.Background()
-
-	const (
-		sourceName = "e2e-upload-source"
-		moduleName = "e2e-upload-game"
-		cmName     = "e2e-upload-bundle"
-	)
+// Each test owns an independent upload. The fixed reader treats input as data
+// and emits a marker absent from the command, so a TTY echo cannot pass.
+func installUploadedPTYModule(t *testing.T) (string, string) {
+	t.Helper()
+	ctx := t.Context()
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	sourceName := "e2e-upload-source-" + suffix
+	moduleName := "e2e-upload-game-" + suffix
+	cmName := "e2e-upload-bundle-" + suffix
+	marker := "players-reply-" + suffix
 
 	// 1. The upload-type source (the chart also ships one named
 	// "uploads"; this test brings its own to stay self-contained).
@@ -41,14 +49,12 @@ func TestModuleSourceUpload(t *testing.T) {
 			"refreshInterval": "10m",
 		},
 	}}
-	if _, err := envInstance.Dyn.Resource(moduleSourceGVR).
-		Create(ctx, src, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	sources := envInstance.Dyn.Resource(moduleSourceGVR)
+	createdSource, err := sources.Create(ctx, src, metav1.CreateOptions{})
+	if err != nil {
 		t.Fatalf("create modulesource: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(moduleSourceGVR).
-			Delete(context.Background(), sourceName, metav1.DeleteOptions{})
-	})
+	cleanupCreatedCR(ctx, t, sources, sourceName, createdSource.GetUID())
 
 	// 2. Hand-apply the bundle ConfigMap, exactly as the API's upload
 	// endpoint would write it.
@@ -72,19 +78,27 @@ func TestModuleSourceUpload(t *testing.T) {
 				"  game: busybox\n" +
 				"  version: 0.1.0\n" +
 				"  image: busybox:1.36\n" +
-				"  command: [\"sh\", \"-c\", \"sleep infinity\"]\n" +
+				"  command:\n" +
+				"    - sh\n" +
+				"    - -c\n" +
+				"    - |\n" +
+				"      while IFS= read -r line; do\n" +
+				"        case \"$line\" in Players) echo " + marker + " ;; esac\n" +
+				"      done\n" +
+				"  consoleMode: pty\n" +
+				"  capabilities:\n" +
+				"    actions:\n" +
+				"      - { id: list-players, displayName: List players, transport: stdin, command: Players }\n" +
 				"  ports:\n" +
 				"    - { name: game, containerPort: 7777 }\n"),
 		},
 	}
-	if _, err := envInstance.K8s.CoreV1().ConfigMaps(credentialsNS).
-		Create(ctx, cm, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	createdCM, err := envInstance.K8s.CoreV1().ConfigMaps(credentialsNS).Create(ctx, cm, metav1.CreateOptions{})
+	if err != nil {
 		t.Fatalf("create bundle configmap: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = envInstance.K8s.CoreV1().ConfigMaps(credentialsNS).
-			Delete(context.Background(), cmName, metav1.DeleteOptions{})
-	})
+	configMaps := envInstance.Dyn.Resource(corev1.SchemeGroupVersion.WithResource("configmaps")).Namespace(credentialsNS)
+	cleanupCreatedCR(ctx, t, configMaps, cmName, createdCM.UID)
 
 	// 3. The watch-driven index should pick the bundle up well before
 	// the refresh interval.
@@ -124,14 +138,12 @@ func TestModuleSourceUpload(t *testing.T) {
 			"name":   moduleName,
 		},
 	}}
-	if _, err := envInstance.Dyn.Resource(moduleGVR).
-		Create(ctx, mod, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	modules := envInstance.Dyn.Resource(moduleGVR)
+	createdModule, err := modules.Create(ctx, mod, metav1.CreateOptions{})
+	if err != nil {
 		t.Fatalf("create module: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(moduleGVR).
-			Delete(context.Background(), moduleName, metav1.DeleteOptions{})
-	})
+	cleanupCreatedCR(ctx, t, modules, moduleName, createdModule.GetUID())
 
 	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
 		got, err := envInstance.Dyn.Resource(moduleGVR).
@@ -163,5 +175,34 @@ func TestModuleSourceUpload(t *testing.T) {
 	digest := tmpl.GetAnnotations()["gameplane.local/module-digest"]
 	if digest == "" {
 		t.Error("template missing module-digest annotation")
+	}
+	if owner := metav1.GetControllerOf(tmpl); owner == nil || owner.Kind != "Module" || owner.UID != createdModule.GetUID() {
+		t.Fatal("uploaded template is not controlled by the installed Module")
+	}
+	return moduleName, marker
+}
+
+func checkUploadedPTYShortcut(t *testing.T, admin *APIClient, ns string) {
+	t.Helper()
+	tmpl, marker := installUploadedPTYModule(t)
+	server := tmpl + "-pty"
+	applyBusyboxGameServer(t, ns, server, tmpl)
+	gs, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).Get(t.Context(), server, metav1.GetOptions{})
+	if err != nil || gs.GetUID() == "" {
+		t.Fatalf("get uploaded PTY server UID: %v", err)
+	}
+	waitForAccessTemplate(t, ns, server, tmpl, gs.GetUID())
+	waitGameContainerReady(t, ns, server+"-0", 3*time.Minute)
+
+	selected := *admin
+	selected.serverUID = string(gs.GetUID())
+	path := "/servers/" + server + "/actions/run?cluster=local&namespace=" + ns
+	raw := checkedWorkloadRequest(t, &selected, http.MethodPost, path, map[string]string{"id": "list-players"}, http.StatusOK)
+	var reply struct {
+		OK  bool   `json:"ok"`
+		Raw string `json:"raw"`
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil || !reply.OK || !slices.Contains(strings.Fields(reply.Raw), marker) {
+		t.Fatalf("expected the uploaded game's reply to Players, got ok=%t and %d output bytes (%v)", reply.OK, len(reply.Raw), err)
 	}
 }

@@ -896,7 +896,7 @@ function createScreenshotLinks() {
 // but create fresh connection handlers so each dataset keeps its own log lines.
 let screenshotLinks: ReturnType<typeof createScreenshotLinks> | undefined;
 
-export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActions = false } = {}) {
+export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActions = false, scopedConsole = false } = {}) {
   screenshotLinks ??= createScreenshotLinks();
   const activeCapture = {
     controls: {stop:true, download:false, delete:false},
@@ -938,7 +938,24 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
     },
   });
   return [
-    http.get("/servers/mc-survival/template", ({ cookies }) => {
+    http.get("/servers/mc-survival/template", ({ cookies, request }) => {
+      if (scopedConsole) {
+        if (!matchesSurvival(request, request.headers.get("X-Gameplane-Server-UID"))) return new HttpResponse(null, { status: 409 });
+        const template = data.templates.find(t => t.metadata.name === survival?.spec.templateRef?.name);
+        if (!template) return new HttpResponse(null, { status: 404 });
+        // Both shortcuts are declared. Only the live list passes its preview.
+        return HttpResponse.json({
+          ...template,
+          spec: {
+            ...template.spec,
+            consoleMode: "rcon", rcon: { protocol: "source" },
+            capabilities: { actions: [
+              { id: "list-players", displayName: "List players", transport: "rcon", consoleShortcut: true },
+              { id: "save-world", displayName: "Save world", transport: "rcon", consoleShortcut: true },
+            ] },
+          },
+        });
+      }
       if (cookies.e2e_server_variant === "jvm-adopting" || cookies.e2e_server_variant === "jvm-adopted") {
         return HttpResponse.json(screenshotJvmTemplate);
       }
@@ -946,19 +963,27 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
 
     // Keep both declared metrics and readings in the fixture. Only the
     // selector decisions distinguish the permitted field from the Block.
-    ...(scopedActions ? [
+    ...(scopedActions || scopedConsole ? [
       http.get("/servers/mc-survival/access", ({ request }) => {
         if (!matchesSurvival(request, request.headers.get("X-Gameplane-Server-UID"))) return new HttpResponse(null, { status: 409 });
         return HttpResponse.json({
           target: { cluster: "local", namespace: survival?.metadata.namespace, name: "mc-survival", uid: survivalUID },
-          availableActions: ["server.view", "metrics.view", "actions.run"],
-          canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+          availableActions: scopedConsole
+            ? ["server.view", "actions.run", "console.send", "logs.live"]
+            : ["server.view", "metrics.view", "actions.run"],
+          canWrite: false, canControl: false, canConsole: scopedConsole, canDelete: false, isOwner: false, isCollaborator: false,
         });
       }),
       http.post("/servers/mc-survival/access/preview", async ({ request }) => {
         const body = await request.json() as { expectedUid: string; requests: ActionRequest[] };
         if (!matchesSurvival(request, body.expectedUid)) return new HttpResponse(null, { status: 409 });
         return HttpResponse.json(body.requests.map(({ action, operation, selector }) => {
+          if (scopedConsole) {
+            const allowed = action === "actions.run" && operation?.transport === "HTTP" &&
+              operation.name === "POST /servers/{name}/actions/run" && selector?.actionId === "list-players" &&
+              Object.keys(selector).length === 1;
+            return { status: allowed ? "permitted" : "denied" };
+          }
           const allowed = operation?.transport === "HTTP" && (
             (action === "metrics.view" && operation.name === "GET /servers/{name}/status" && selector?.field === "difficulty") ||
             (action === "actions.run" && operation.name === "POST /servers/{name}/actions/run" && selector?.actionId === "broadcast")
@@ -1623,6 +1648,12 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
       if (!matchesSurvival(request, request.headers.get("X-Gameplane-Server-UID")) || survival?.status?.phase !== "Running")
         return new HttpResponse(null, { status: 409 });
       const body = await request.json().catch(() => null) as { id?: string; params?: Record<string, unknown> } | null;
+      if (scopedConsole) {
+        if (body?.id !== "list-players") return new HttpResponse(null, { status: 403 });
+        if (Object.keys(body).length !== 1) return new HttpResponse(null, { status: 400 });
+        const raw = ["Online players (41)", "<b>Guest</b>", ...Array.from({ length: 40 }, (_, i) => "Player_" + (i + 1))].join("\n");
+        return HttpResponse.json({ ok: true, raw });
+      }
       if (body?.id !== "broadcast") return new HttpResponse(null, { status: 403 });
       const message = body.params?.message;
       if (Object.keys(body).length !== 2 || typeof message !== "string" || !message.trim() ||
