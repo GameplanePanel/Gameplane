@@ -347,7 +347,12 @@ func TestMissingRecord(t *testing.T) {
 
 func TestDeployedAt(t *testing.T) {
 	secret := revision(addon.SFTP, 1, "deployed", time.Hour)
-	for modified, want := range map[string]time.Time{"": testTime.Add(-time.Hour), strconv.FormatInt(testTime.Add(-time.Minute).Unix(), 10): testTime.Add(-time.Minute)} {
+	for modified, want := range map[string]time.Time{
+		"": testTime.Add(-time.Hour),
+		// Copied from an earlier revision.
+		strconv.FormatInt(testTime.Add(-2*time.Hour).Unix(), 10): testTime.Add(-time.Hour),
+		strconv.FormatInt(testTime.Add(-time.Minute).Unix(), 10): testTime.Add(-time.Minute),
+	} {
 		secret.Labels["modifiedAt"] = modified
 		seen, _, err := newInstaller(t, newFakeHelm(), record(addon.SFTP, testVersion), secret).observe(t.Context(), addon.SFTP)
 		if err != nil || seen.DeployedAt == nil || !seen.DeployedAt.Equal(want) {

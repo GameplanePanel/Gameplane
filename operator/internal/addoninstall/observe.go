@@ -55,12 +55,17 @@ type release struct {
 
 func (r release) pending() bool { return strings.HasPrefix(r.status, helmPending) }
 
-// changedAt is when Helm last wrote the revision, which is when it ended.
+// changedAt is when Helm last wrote the revision. Helm copies the time of the
+// first revision to the later ones, so an older time than the revision's own
+// start says nothing.
 func (r release) changedAt() time.Time {
+	created := r.secret.CreationTimestamp.UTC()
 	if seconds, err := strconv.ParseInt(r.secret.Labels["modifiedAt"], 10, 64); err == nil {
-		return time.Unix(seconds, 0).UTC()
+		if modified := time.Unix(seconds, 0).UTC(); modified.After(created) {
+			return modified
+		}
 	}
-	return r.secret.CreationTimestamp.UTC()
+	return created
 }
 
 func (i *Installer) latestRelease(ctx context.Context, n addon.Name) (release, error) {
