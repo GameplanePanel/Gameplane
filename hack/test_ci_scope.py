@@ -631,6 +631,25 @@ class VerifySuitesTests(unittest.TestCase):
                                        workspace_modules(ROOT)), [])
 
 
+class GoWorkflowTests(unittest.TestCase):
+    def test_shipped_templates_are_ready_before_go_tests(self):
+        # The API checks access to the same real game actions that gp-module validates.
+        for path, job in [(CI_FILE, "go"), (CI_FILE, "api-postgres"),
+                          (".github/workflows/race-weekly.yaml", "race")]:
+            with self.subTest(job=job):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                owner, _ = ci_blocks(text)
+                body = "\n".join(line for n, line in enumerate(text.splitlines(), 1) if owner[n] == job)
+                steps = body.split("\n      - ")
+                command = "run: git submodule update --init modules"
+                fixture = next((step for step in steps if command in map(str.strip, step.splitlines())), "")
+                self.assertTrue(fixture, f"{job} must load the pinned game templates")
+                self.assertLess(body.index(fixture), body.index("go test "))
+                guards = [line.strip()[4:] for line in fixture.splitlines() if line.strip().startswith("if: ")]
+                expected = [] if job == "api-postgres" else ["matrix.module == 'gp-module' || matrix.module == 'api'"]
+                self.assertEqual(guards, expected)
+
+
 class E2ERunTests(unittest.TestCase):
     """The e2e-run regexes that replace buckets.sh regex in the e2e jobs (T016)."""
 

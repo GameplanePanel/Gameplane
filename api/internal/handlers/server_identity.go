@@ -27,31 +27,31 @@ func onlyAgentHeartbeatChanged(reviewed, current *unstructured.Unstructured) boo
 		reviewed.GetResourceVersion() == current.GetResourceVersion() {
 		return false
 	}
-	next, err := time.Parse(time.RFC3339, strAt(current, "status", "agent", "lastHeartbeat"))
-	if err != nil {
-		return false
+	before, valid := agentObservation(reviewed)
+	next, ok := agentObservation(current)
+	return valid && ok && next.After(before) && reflect.DeepEqual(withoutHeartbeat(reviewed), withoutHeartbeat(current))
+}
+
+// The first heartbeat may arrive after the reviewed GET. Reserve the zero
+// time for an absent observation and refuse a malformed or zero timestamp.
+func agentObservation(obj *unstructured.Unstructured) (time.Time, bool) {
+	raw, found, err := unstructured.NestedString(obj.Object, "status", "agent", "lastHeartbeat")
+	if err != nil || !found {
+		return time.Time{}, err == nil
 	}
-	previous, found, err := unstructured.NestedString(reviewed.Object, "status", "agent", "lastHeartbeat")
-	if err != nil {
-		return false
+	observed, err := time.Parse(time.RFC3339, raw)
+	return observed, err == nil && observed.After(time.Time{})
+}
+
+func withoutHeartbeat(obj *unstructured.Unstructured) map[string]any {
+	view := obj.DeepCopy()
+	view.SetResourceVersion("")
+	view.SetManagedFields(nil)
+	unstructured.RemoveNestedField(view.Object, "status", "agent")
+	if status, ok := view.Object["status"].(map[string]any); ok && len(status) == 0 {
+		delete(view.Object, "status")
 	}
-	if found {
-		before, err := time.Parse(time.RFC3339, previous)
-		if err != nil || !next.After(before) {
-			return false
-		}
-	}
-	withoutHeartbeat := func(obj *unstructured.Unstructured) map[string]any {
-		view := obj.DeepCopy()
-		view.SetResourceVersion("")
-		view.SetManagedFields(nil)
-		unstructured.RemoveNestedField(view.Object, "status", "agent")
-		if status, ok := view.Object["status"].(map[string]any); ok && len(status) == 0 {
-			delete(view.Object, "status")
-		}
-		return view.Object
-	}
-	return reflect.DeepEqual(withoutHeartbeat(reviewed), withoutHeartbeat(current))
+	return view.Object
 }
 
 // Bind lifecycle reads and writes to the target that passed middleware.
@@ -95,22 +95,31 @@ func conditionObjectPatch(patch map[string]any, obj metav1.Object) map[string]an
 	return patch
 }
 
+func canConditionServer(obj *unstructured.Unstructured) bool {
+	return obj != nil && obj.GetUID() != "" && obj.GetResourceVersion() != "" && obj.GetDeletionTimestamp() == nil
+}
+
 // patchAuthorizedServer does not retry conflicts: a fresh request must pass
 // authorization again before acting on a newer server snapshot.
 func patchAuthorizedServer(w http.ResponseWriter, req *http.Request, k *kube.Client, obj *unstructured.Unstructured, patch map[string]any) bool {
-	if obj == nil || obj.GetUID() == "" || obj.GetResourceVersion() == "" || obj.GetDeletionTimestamp() != nil {
+	if !canConditionServer(obj) {
 		return accountDenied(w, req)
 	}
-	body, err := json.Marshal(conditionObjectPatch(patch, obj))
-	if err == nil {
-		_, err = k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(obj.GetNamespace()).
-			Patch(req.Context(), obj.GetName(), types.MergePatchType, body, metav1.PatchOptions{})
-	}
-	if err != nil {
+	if err := patchServerVersion(req, k, obj, patch); err != nil {
 		httperr.Write(w, req, err)
 		return false
 	}
 	return true
+}
+
+func patchServerVersion(req *http.Request, k *kube.Client, obj *unstructured.Unstructured, patch map[string]any) error {
+	body, err := json.Marshal(conditionObjectPatch(patch, obj))
+	if err != nil {
+		return err
+	}
+	_, err = k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(obj.GetNamespace()).
+		Patch(req.Context(), obj.GetName(), types.MergePatchType, body, metav1.PatchOptions{})
+	return err
 }
 
 func objectDeletePreconditions(obj metav1.Object) *metav1.Preconditions {

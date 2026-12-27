@@ -6,7 +6,6 @@ import (
 	"net/url"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
-	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 type playerPermissions struct {
@@ -15,15 +14,15 @@ type playerPermissions struct {
 }
 
 func canReadPlayers(ctx context.Context, b access.Binding) playerPermissions {
-	can := func(id string) bool { return gameOperation(ctx, b, id, "GET", "/players", sa.Selector{}) }
+	can := func(id string) bool { return gameOperation(ctx, b, id, "GET", "/players") }
 	p := playerPermissions{
 		count: can("players.count"), names: can("players.roster"), identity: can("players.identityDetails"),
-		operators:  gameOperation(ctx, b, "players.operators", "GET", "/players/operators", sa.Selector{}),
-		whitelist:  gameOperation(ctx, b, "allowlist.view", "GET", "/players/whitelist", sa.Selector{}),
+		operators:  gameOperation(ctx, b, "players.operators", "GET", "/players/operators"),
+		whitelist:  gameOperation(ctx, b, "allowlist.view", "GET", "/players/whitelist"),
 		moderation: map[string]bool{},
 	}
 	for _, verb := range []string{"kick", "ban", "unban"} {
-		if gameOperation(ctx, b, "players."+verb, "POST", "/players/"+verb, sa.Selector{}) {
+		if gameOperation(ctx, b, "players."+verb, "POST", "/players/"+verb) {
 			p.moderation[verb] = true
 		}
 	}

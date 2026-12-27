@@ -19,6 +19,8 @@ registration through their workload, inventory or configuration permissions.
 - **View Nodes** opens `/nodes?cluster=<id>` when the user has its inventory
   permission. It does not change the remembered infrastructure selection.
 - **View Servers** opens the server list filtered to that cluster.
+- **SFTP** manages the cluster's [SFTP](sftp.md) endpoint and tokens, for users
+  with `cluster:manage`.
 - Connection health reports Kubernetes API connectivity. It does not establish
   gateway readiness or game health.
 
@@ -48,7 +50,8 @@ Changing targets discards pending join results and commands.
 ## Cluster configuration
 
 `/clusters/<id>?tab=configuration` owns kubeconfig access, read-only installation
-storage, backup destinations and remote registration removal. Kubeconfig issuance
+storage, backup destinations, security (root override) settings and remote
+registration removal. Kubeconfig issuance
 and installation storage remain local-only. Remote access and storage are managed
 in that cluster's installation. Backup destination requests, drafts and permissions
 use the selected cluster and namespace. Opening cluster configuration directly

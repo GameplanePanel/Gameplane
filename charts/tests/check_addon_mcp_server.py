@@ -3,7 +3,7 @@
 The scope of its permissions is checked by
 charts/gameplane-mcp-server/tests/mcp-server-rbac.sh.
 """
-from check_addon_lib import base, built, main_values, one, render as render_chart
+from check_addon_lib import VERSION, base, built, main_values, one, render as render_chart
 from check_gateway import render as render_main
 
 NAME = "gameplane-mcp-server"
@@ -24,7 +24,7 @@ def main():
         # It speaks over stdio only.
         assert not [obj for obj in objects if obj["kind"] in ("Service", "Secret")]
         assert "ports" not in server(objects)
-        assert one(objects, "ConfigMap", "gameplane-addon-mcp-server")["data"] == {"version": "0.6.4", "schema": "1"}
+        assert one(objects, "ConfigMap", "gameplane-addon-mcp-server")["data"] == {"version": VERSION, "schema": "1"}
         assert (server(objects)["image"], server(objects)["imagePullPolicy"]) == (f"{registry}/mcp-server:edge", "Always")
         tagged = server(render(chart, {"image": {"registry": registry, "tag": "dev"}}))
         assert (tagged["image"], tagged["imagePullPolicy"]) == (f"{registry}/mcp-server:dev", "IfNotPresent"), tagged

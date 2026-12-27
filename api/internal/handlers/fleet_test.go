@@ -225,6 +225,38 @@ func TestFleetResources_ExactReadPermissions(t *testing.T) {
 	}
 }
 
+func TestFleetScopeDeadlinePreservesVerifiedRows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const ns = scope.DefaultNamespace
+		withAllowedNamespaces(t, []string{ns})
+		home := fleetTestClient(fleetObject("GameServer", ns, "healthy", "local-uid"))
+		remote := fleetTestClient()
+		reg := clusterTestRegistry(home)
+		reg.Set("remote", remote)
+		admin := &auth.User{ID: 42, Role: "admin"}
+		router := fleetRouter(t, reg, admin)
+		var listed, delayed atomic.Bool
+		remote.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
+			listed.Store(true)
+			return false, nil, nil
+		})
+		remote.Typed.(*kubefake.Clientset).PrependReactor("get", "namespaces", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			if listed.Load() && a.(clienttesting.GetAction).GetName() == ns && delayed.CompareAndSwap(false, true) {
+				// The fake client returns a valid UID after the verification
+				// deadline. It must not consume the SQL budget or admit itself.
+				time.Sleep(fleetTimeout - time.Second/2)
+			}
+			return false, nil, nil
+		})
+		got := decodeFleet[fleetResource](t, router, admin, "/fleet/servers")
+		if !delayed.Load() || !got.Partial || len(got.Items) != 1 || got.Items[0].Target.UID != "local-uid" ||
+			len(got.Scopes) != 1 || got.Scopes[0].Cluster != "local" || len(got.Issues) != 1 ||
+			got.Issues[0].Code != "unavailable" || got.Issues[0].Cluster != "" || got.Issues[0].Namespace != "" {
+			t.Fatalf("timeout lost healthy data or named an unverified scope: %+v", got)
+		}
+	})
+}
+
 func TestFleetPartialFailures_RetainHealthyDataWithoutLeakingErrors(t *testing.T) {
 	local := fleetObject("GameServer", scope.DefaultNamespace, "healthy", "local-uid")
 	home := fleetTestClient(local, newCluster("offline", nil, nil), newCluster("secret-cluster", nil, nil), newCluster("remote", nil, nil))
@@ -565,4 +597,38 @@ func TestFleetScopeLimitAndTemplatePagination(t *testing.T) {
 	if placements.Partial || len(placements.Items) != 1 || len(placements.Items[0].Templates) != 2 || calls != 2 {
 		t.Fatalf("template pagination=%+v calls=%d", placements, calls)
 	}
+}
+
+func TestFleetWindowInheritsRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancel := context.WithTimeout(t.Context(), 800*time.Millisecond)
+		defer cancel()
+		scan, verify, policy, stop := newFleetWindow(parent)
+		defer stop()
+
+		phases := []struct {
+			name      string
+			ctx       context.Context
+			remaining time.Duration
+		}{
+			{"scan", scan, 600 * time.Millisecond},
+			{"verify", verify, 700 * time.Millisecond},
+			{"policy", policy, 800 * time.Millisecond},
+		}
+		for _, phase := range phases {
+			deadline, ok := phase.ctx.Deadline()
+			if !ok {
+				t.Fatalf("%s has no deadline", phase.name)
+			}
+			if got := time.Until(deadline); got != phase.remaining {
+				t.Errorf("%s has %v remaining, want %v", phase.name, got, phase.remaining)
+			}
+		}
+		cancel()
+		for _, phase := range phases {
+			if err := phase.ctx.Err(); !errors.Is(err, context.Canceled) {
+				t.Errorf("%s after request cancellation: got %v, want context.Canceled", phase.name, err)
+			}
+		}
+	})
 }

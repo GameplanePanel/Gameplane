@@ -5,7 +5,7 @@ settings: the hub, one Deployment per enabled manager, their permissions and
 network rules, under the same names, so an upgrade across the split finds its
 certificates, identity, credentials and Service again.
 """
-from check_addon_lib import base, beside, built, main_values, one, render as render_chart
+from check_addon_lib import VERSION, base, beside, built, main_values, one, render as render_chart
 from check_gateway import render as render_main
 
 NAME = "gameplane-dns"
@@ -64,7 +64,7 @@ def check_each_manager(chart):
         assert role["rules"][0]["verbs"] == (["get"] if provider == "zone" else ["get", "delete"])
         hub_role = one(objects, "ClusterRole", "gameplane-dns-hub")
         assert not [rule for rule in hub_role["rules"] if "secrets" in rule["resources"]]
-        assert one(objects, "ConfigMap", "gameplane-addon-dns")["data"] == {"version": "0.6.4", "schema": "1"}
+        assert one(objects, "ConfigMap", "gameplane-addon-dns")["data"] == {"version": VERSION, "schema": "1"}
 
 
 def check_network_rules(chart):
@@ -128,9 +128,9 @@ def check_images(chart):
     assert pod(objects, "gameplane-dns-cloudflare")["containers"][0]["image"] == "mirror.example/manager:edge"
     plain = pod(render(chart, dns("cloudflare")), "gameplane-dns-cloudflare")["containers"][0]
     assert (plain["image"], plain["imagePullPolicy"]) == ("registry.example/gameplane/dns-manager:edge", "Always"), plain
-    pinned = render(chart, dns("cloudflare", image={"registry": "registry.example/gameplane", "tag": "0.6.4"}))
+    pinned = render(chart, dns("cloudflare", image={"registry": "registry.example/gameplane", "tag": VERSION}))
     pinned = pod(pinned, "gameplane-dns-cloudflare")["containers"][0]
-    assert (pinned["image"], pinned["imagePullPolicy"]) == ("registry.example/gameplane/dns-manager:0.6.4", "IfNotPresent"), pinned
+    assert (pinned["image"], pinned["imagePullPolicy"]) == (f"registry.example/gameplane/dns-manager:{VERSION}", "IfNotPresent"), pinned
 
 
 def check_monitoring(chart):

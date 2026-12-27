@@ -192,6 +192,19 @@ test.describe("keyboard-only pass (SC-007)", () => {
     await expect(dangerTab).toHaveAttribute("aria-selected", "true");
 
     // Danger zone rows: Wipe world…, Transfer…, Delete.
+    const wipeButton = page.getByRole("button", { name: /^wipe world…$/i });
+    await tabTo(page, wipeButton, "the Danger zone Wipe button", 10);
+    await page.keyboard.press("Enter");
+    const wipe = page.getByRole("alertdialog", { name: "Wipe world?" });
+    await expect(wipe).toBeVisible();
+    await expect(wipe).toHaveAccessibleDescription(/permanently deletes.*alpha/);
+    await expect.poll(focusWithin(wipe)).toBe(true);
+    await expect(wipe.getByRole("checkbox")).not.toBeChecked();
+    await expect(wipe.getByRole("button", { name: "Wipe world" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(wipe).toBeHidden();
+    await expect(wipeButton).toBeFocused();
+
     const deleteButton = page.getByRole("button", { name: /^delete$/i });
     await tabTo(page, deleteButton, "the Danger zone Delete button", 10);
     await page.keyboard.press("Enter");
@@ -203,6 +216,7 @@ test.describe("keyboard-only pass (SC-007)", () => {
 
     // ConfirmDialog autofocuses the confirm-phrase input.
     await expect(dialog.getByRole("textbox")).toBeFocused();
+    await expect(dialog.getByRole("textbox")).toHaveAccessibleName("Type alpha to confirm");
     await expectFocusedStopIsUsable(page);
 
     // Focus trap: the cycle is input -> Cancel (Delete server stays disabled

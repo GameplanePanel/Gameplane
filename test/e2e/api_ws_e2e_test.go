@@ -42,6 +42,10 @@ func TestAPI_ConsolePTYRoundTrip(t *testing.T) {
 	cli := envInstance.APIClient(t, adminUsername, adminPassword)
 	defer cli.Close()
 
+	t.Run("installed module shortcut", func(t *testing.T) {
+		checkUploadedPTYShortcut(t, cli, ns)
+	})
+
 	applyBusyboxPTYTemplate(t, tmpl)
 	applyBusyboxGameServer(t, ns, gs, tmpl)
 

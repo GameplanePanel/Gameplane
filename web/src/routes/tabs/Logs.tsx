@@ -1,5 +1,5 @@
 import { hasServerAction, useResourceAccess, useResourceClient, useResourceTarget } from "@/lib/resourceTarget";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AlertTriangle, Download, Loader2, Search } from "lucide-react";
 import { Button, Input, Tabs, Tab as TabComponent } from "@heroui/react";
@@ -56,12 +56,16 @@ const LEVEL_TABS: Record<"all" | LogLevel, MessageDescriptor> = defineMessages({
   DEBUG: { id: "web.routes.tabs.logs.level_debug", defaultMessage: "Debug", description: "Logs: tab label of the DEBUG log level filter" },
 });
 
-// Log sources the tab streams from. "pod" follows the whole pod timeline —
-// each setup/init container's output, then the game container's stdout —
-// so the install/setup step is visible while a server is still "Starting"
-// (before it writes its own log file), and it works without agent mTLS;
-// "file" tails the configured game log file via the agent.
+// The pod stream follows game output. Only callers with setup history
+// can also receive the init containers' output during installation.
+// The file source tails the configured game log via the agent.
 type LogSource = "pod" | "file";
+
+type LogStream = LogSource | "pod-with-setup" | "pod-unconfirmed";
+
+function emptyLogBuffer(subscription: { stream: LogStream }) {
+  return { subscription, lines: [] as string[], connected: false, streamFailed: false };
+}
 
 interface LogsProps {
   name: string;
@@ -76,71 +80,74 @@ export function LogsTab(props: LogsProps) {
   const access = useResourceAccess();
   const live = hasServerAction(access, "logs.live");
   const history = hasServerAction(access, "logs.history");
+  const setup = history ? access?.canViewSetupLogs : false;
   const download = props.hasGameLog === true && hasServerAction(access, "logs.download");
   if (!target.uid || !target.namespace || !(live || history || download)) return null;
   // A socket opened with history authority can include replayed lines. Drop
   // its buffer and attach afresh when that grant changes, even if live stays.
   return <LogOutput key={JSON.stringify([target, live, history])}
-    {...props} live={live} history={history} download={download} />;
+    {...props} live={live} history={history} download={download} setup={setup} />;
 }
 
-function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history, download }:
-  LogsProps & {live: boolean; history: boolean; download: boolean}) {
+function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history, download, setup }:
+  LogsProps & {live: boolean; history: boolean; download: boolean; setup: boolean | undefined}) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
   const [startSessionDownload] = useState(createSessionDownload);
   const { Logs } = resourceClient;
 
-  const [lines, setLines] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const [level, setLevel] = useState<"all" | LogLevel>("all");
-  // Default to container output so logs are never empty during startup.
+  // Prefer container output even before the game log file exists.
   const [source, setSource] = useState<LogSource>("pod");
-  const [connected, setConnected] = useState(false);
-  // The agent-backed game-log stream can fail to connect (e.g. the agent
-  // is unreachable); track that so we can show an actionable notice instead
-  // of an endless "Connecting…" spinner.
-  const [streamFailed, setStreamFailed] = useState(false);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
 
   // A scoped template conveys file availability without disclosing its path.
   if (!hasGameLog && source === "file") setSource("pod");
   const effectiveSource: LogSource = hasGameLog ? source : "pod";
 
-  useEffect(() => {
+  // A missing hint may come from an older server that included setup output.
+  // Keep it distinct from an explicit game-only projection during upgrades.
+  const stream: LogStream = effectiveSource === "file" ? "file" :
+    setup === undefined ? "pod-unconfirmed" : setup ? "pod-with-setup" : "pod";
+  const subscription = useMemo(() => ({ stream }), [stream]);
+  const [buffer, setBuffer] = useState(() => emptyLogBuffer(subscription));
+  if (buffer.subscription !== subscription) setBuffer(emptyLogBuffer(subscription));
+  const { lines, connected, streamFailed } = buffer;
+
+  useLayoutEffect(() => {
     if (!live) return;
-    setLines([]);
-    setConnected(false);
-    setStreamFailed(false);
     let disposed = false;
+    // Associate each update with the original subscription. React can process
+    // a queued frame after a higher-priority access change has cleared it.
+    const update = (apply: (state: typeof buffer) => typeof buffer) => {
+      if (!disposed) setBuffer(state => state.subscription === subscription ? apply(state) : state);
+    };
     const mode = history ? "replay" : "live";
-    const path = effectiveSource === "pod" ? Logs.podStreamPath(name, ns, mode) : Logs.fileStreamPath(name, ns, mode);
+    const file = subscription.stream === "file";
+    const path = file ? Logs.fileStreamPath(name, ns, mode) : Logs.podStreamPath(name, ns, mode);
     const sock = openWS(path, {
-      onOpen: () => { if (!disposed) setConnected(true); },
-      onClose: () => { if (!disposed) setConnected(false); },
+      onOpen: () => update(state => ({ ...state, connected: true })),
+      onClose: () => update(state => ({ ...state, connected: false })),
       onStatus: (status, info) => {
-        if (disposed) return;
         if (status === "open") {
-          setStreamFailed(false);
-          // Only the agent-backed file stream surfaces an actionable
-          // failure: the user can fall back to container output. The pod
-          // stream's retries are expected during provisioning, so leave
-          // those to the provisioning placeholder.
-        } else if (effectiveSource === "file" && status === "reconnecting" && info.attempt >= 2) {
-          setStreamFailed(true);
+          update(state => ({ ...state, streamFailed: false }));
+        } else if (file && status === "reconnecting" && info.attempt >= 2) {
+          // During provisioning the pod stream is expected to retry.
+          update(state => ({ ...state, streamFailed: true }));
         }
       },
       onMessage: (data) => {
-        if (disposed) return;
-        setLines((prev) => {
-          const next = prev.concat(typeof data === "string" ? data.split(/\r?\n/) : []);
-          return next.length > MAX_LINES ? next.slice(-MAX_LINES) : next;
+        if (typeof data !== "string") return;
+        update(state => {
+          const next = state.lines.concat(data.split(/\r?\n/));
+          return { ...state, lines: next.length > MAX_LINES ? next.slice(-MAX_LINES) : next };
         });
       },
     });
     return () => { disposed = true; sock.close(); };
-  }, [name, ns, effectiveSource, Logs, live, history]);
+  }, [name, ns, subscription, Logs, live, history]);
 
   // Parse each line's level once; derive counts + the filtered view from it.
   const parsed = useMemo(
@@ -203,7 +210,7 @@ function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history
           ) : (
             <span
               className="text-xs font-medium text-muted"
-              title={intl.formatMessage({ id: "web.routes.tabs.logs.follow_the_pod_s_setup_game_container", defaultMessage: "Follow the pod's setup + game container output (install/startup)", description: "Logs tab: tooltip on the plain container output label explaining it holds the pod setup and game container output for install and startup" })}
+              title={setup ? intl.formatMessage({ id: "web.routes.tabs.logs.follow_the_pod_s_setup_game_container", defaultMessage: "Follow the pod's setup + game container output (install/startup)", description: "Logs tab: tooltip on the plain container output label explaining it holds the pod setup and game container output for install and startup" }) : undefined}
             >{intl.formatMessage({ id: "web.routes.tabs.logs.container_output", defaultMessage: "Container output", description: "Logs tab: tab name for the container output of the pod, the setup and startup output; when no log file exists it is shown as plain text" })}</span>
           )}
           {download && <div className="ml-auto">
@@ -244,7 +251,7 @@ function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history
           <span className="ml-auto text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.logs.lines", defaultMessage: "{count, plural, one {# line} other {# lines}}", description: "Logs tab: number of log lines remaining after filtering" }, { count: filtered.length })}</span>
         </div>}
       </div>
-      {history && <LogHistory name={name} ns={ns} source={effectiveSource} />}
+      {history && <LogHistory key={stream} name={name} ns={ns} source={effectiveSource} />}
       {live && <div ref={scrollerRef} className="flex-1 overflow-auto bg-[#0b0b0d] font-mono text-xs">
         {noOutput ? (
           <div className="flex h-full flex-col items-center justify-center gap-4 px-6 py-8 text-center">
@@ -285,7 +292,7 @@ function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history
                       <div className="text-sm font-medium text-foreground">
                         {progressMessage ? capitalize(progressMessage) : intl.formatMessage({ id: "web.routes.tabs.logs.starting_the_server", defaultMessage: "Starting the server…", description: "Logs: shown while the server is starting and no progress message is available yet" })}
                       </div>
-                      <div className="mt-1 max-w-md text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.logs.downloading_game_files_and_starting_up", defaultMessage: "Downloading game files and starting up. The first start can take a few minutes — install output appears here as it streams from the container.", description: "Logs tab: message shown while the server starts for the first time, saying install output streams here from the container" })}</div>
+                      {stream === "pod-with-setup" && <div className="mt-1 max-w-md text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.logs.downloading_game_files_and_starting_up", defaultMessage: "Downloading game files and starting up. The first start can take a few minutes — install output appears here as it streams from the container.", description: "Logs tab: message shown while the server starts for the first time, saying install output streams here from the container" })}</div>}
                     </div>
                   </>
                 ) : (

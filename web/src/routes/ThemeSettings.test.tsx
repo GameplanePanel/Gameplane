@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { bindBrowserSession } from "@/lib/browserSession";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { makeUser } from "@/test/factories";
 import {
+  applyThemePreferences,
   THEME_PREFS_STORAGE_KEY,
   DEFAULT_THEME_PREFERENCES,
   THEME_VARS_CSS_STORAGE_KEY,
@@ -517,6 +519,32 @@ describe("ThemeSettingsPage", () => {
     expect(await screen.findByText("reset failed")).toBeInTheDocument();
   });
 
+  it("refuses a reset confirmed under a different browser session", async () => {
+    const reset = vi.fn(() => HttpResponse.json(DEFAULT_THEME_PREFERENCES));
+    server.use(http.post("/users/me/preferences/reset", reset));
+    document.cookie = "gameplane_csrf=old; Path=/";
+    bindBrowserSession();
+    try {
+      seedPrefs({ presetId: "legacy" });
+      const { client } = renderWithQuery(<ThemeSettingsPage />);
+      await waitFor(() => expect(client.getQueryData(["me"])).toBeTruthy());
+      await userEvent.click(await screen.findByRole("button", { name: /Reset to Defaults/i }));
+      const dialog = await screen.findByRole("alertdialog");
+      document.cookie = "gameplane_csrf=new; Path=/";
+      bindBrowserSession();
+      seedPrefs({ appearanceMode: "dark" });
+      const next = window.localStorage.getItem(THEME_PREFS_STORAGE_KEY);
+      await userEvent.click(within(dialog).getByRole("button", { name: /^Reset$/i }));
+      await waitFor(() => expect(client.getMutationCache().getAll()[0]?.state.status).toBe("error"));
+      expect(reset).not.toHaveBeenCalled();
+      expect(window.localStorage.getItem(THEME_PREFS_STORAGE_KEY)).toBe(next);
+      expect(screen.queryByText("Session changed")).toBeNull();
+    } finally {
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
+  });
+
   it("Reset to Defaults dialog can be cancelled without resetting", async () => {
     let resetCalled = false;
     server.use(
@@ -730,6 +758,56 @@ describe("ThemeSettingsPage", () => {
       expect(window.localStorage.getItem(THEME_VARS_CSS_STORAGE_KEY)).toBeTruthy();
     });
     expect(window.localStorage.getItem(CUSTOM_MODE_STORAGE_KEY)).toBeTruthy();
+  });
+
+  it.each([false, true])("leaves the new session's theme intact after a delayed save (rebind: %s)", async (rebind) => {
+    const original = { ...DEFAULT_THEME_PREFERENCES, customCss: ".card { color: red; }", customCssEnabled: true };
+    const replacement = { ...DEFAULT_THEME_PREFERENCES, appearanceMode: "dark" as const };
+    const writes: (string | null)[] = [];
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({ preferences: original }))),
+      http.put("/users/me/preferences", async ({ request }) => {
+        writes.push(request.headers.get("X-Gameplane-CSRF"));
+        await pending;
+        return HttpResponse.json({ ...original, presetId: "legacy" });
+      }),
+    );
+    document.cookie = "gameplane_csrf=first; Path=/";
+    bindBrowserSession();
+    try {
+      seedPrefs(original);
+      const { client, unmount } = renderWithQuery(<ThemeSettingsPage />);
+      await waitFor(() => expect(client.getQueryData(["me"])).toMatchObject({ preferences: original }));
+      await userEvent.click(await screen.findByRole("radio", { name: /Legacy Orange/i }));
+      await userEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+      await waitFor(() => expect(writes).toEqual(["first"]));
+      expect(await screen.findByRole("button", { name: /Saving/ })).toBeDisabled();
+      expect(document.getElementById("gameplane-custom-css")).toHaveTextContent(original.customCss);
+      document.cookie = "gameplane_csrf=next; Path=/";
+      if (rebind) bindBrowserSession();
+      seedPrefs(replacement);
+      applyThemePreferences(replacement);
+      finish();
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+      await screen.findByRole("button", { name: /^Save$/i });
+      await act(async () => { window.dispatchEvent(new Event("online")); });
+      expect(screen.queryByText("Saved")).toBeNull();
+      expect(client.getMutationCache().getAll()).toHaveLength(1);
+      expect(writes).toEqual(["first"]);
+      expect(window.localStorage.getItem(THEME_PREFS_STORAGE_KEY)).toBe(JSON.stringify(replacement));
+      expect(document.getElementById("gameplane-custom-css")).toBeNull();
+      expect(document.documentElement.dataset.themePreset).toBe("pink");
+      // Leaving the old editor must not replace the next user's in-memory preview.
+      applyThemePreferences({ ...replacement, presetId: "legacy" });
+      unmount();
+      expect(document.documentElement.dataset.themePreset).toBe("legacy");
+    } finally {
+      finish();
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("queues a network failure and retries the save once connectivity returns", async () => {

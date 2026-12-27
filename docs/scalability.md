@@ -11,6 +11,12 @@ games a node can run. That is the subject of
 
 ## Summary
 
+The 250 to 1000 server measurements predate [per-server access](#per-server-access).
+Use them as a baseline when you repeat the test. The [v0.6.4 operator](#v064)
+handled one server at a time. It kept up at 100 servers and fell behind
+at 250. At 500 a new server had yet to reach `Running` after five minutes,
+even with 2 CPU and 1Gi.
+
 With chart defaults, on the test machine described below:
 
 - **Up to 500 running servers** the panel kept up. At 500 the operator used
@@ -25,10 +31,6 @@ With limits of 2 CPU and 1Gi for the operator and the API:
 - **At 1000** the panel kept up. A new server took 24 s, and after a restart
   the operator had caught up in 44 s. On average 7.4 of the operator's 8
   workers were busy, so 1000 is close to what this setup can serve.
-
-Two earlier states are kept below for comparison:
-[with #1370 only](#with-1370-only), where the operator fell behind at 1000,
-and [before #1370](#before-1370), where it fell behind between 100 and 250.
 
 ## Results with chart defaults
 
@@ -62,7 +64,7 @@ exceeding its memory limit: 10 of 93 server list requests failed, and some
 answers left out servers while the API started again.
 
 Adding many servers at once ran at 2.5 to 3.0 servers per second. Sizes of 10
-to 100 were not measured again: see [the earlier run](#with-1370-only).
+to 100 are measured in the [monthly run](#monthly-run).
 
 ## With 2 CPU and 1Gi
 
@@ -77,8 +79,8 @@ After the restart the operator's memory peaked at 240 MiB. No request failed.
 
 ## What limits the panel now
 
-1. **The API's memory limit.** With chart defaults the API exceeds 256Mi
-   somewhere between 500 and 1000 servers.
+1. **The API's memory limit.** In the test with chart defaults the API
+   stayed below 256Mi at 500 servers and exceeded it at 1000.
 2. **Live reads in the operator.** Each pass still makes about 14 single
    reads from the Kubernetes API, one list of the server's own data-wipe
    pods, one update of the StatefulSet and one status update. Every running
@@ -93,17 +95,72 @@ After a restart, the operator lists every pod of a namespace once. While a
 data-wipe pod from an older release still exists, that pod's server lists
 every pod on each pass.
 
+## Per-server access
+
+When you [repeat the test](#run-it-yourself), check the response body as
+well as latency. `GET /fleet/servers` can return HTTP 200 with `partial: true`.
+Compare the visible server UIDs with the expected inventory for that user.
+A missing row in a partial list cannot establish that access was revoked.
+Check that server directly with its current UID.
+
+The panel verifies multiple server UIDs in batches. Each distinct pinned
+template snapshot still needs a separate Kubernetes read. With the
+[default client limits](../api/specs.md#rest-surface-domain-level), a user
+who can see 2,000 such servers in one namespace needs at least 9.5 seconds
+for the reads alone, even with the initial burst of 100 and 200 reads per
+second after that. The five-second deadline for one scope expires first.
+Raising CPU or memory limits alone cannot close that gap.
+
+Test the largest namespace with the expected number of dashboard users,
+pinned revisions and remote clusters. The [monthly run](#monthly-run) stops
+at 100 simulated servers.
+
+Server role, Block and template reviews cover everyone affected by a change,
+including people with access to other servers. For multiple servers in one
+namespace the panel makes two paginated list passes. The first records names
+and UIDs and the second supplies current objects. A single server needs one
+list and one get. Within a pass, servers using the same catalog entry share
+its template and proof reads. Each pinned snapshot still needs a separate
+read. Template reviews also scan installations without running servers.
+
+For each matching server the API reads the current approvals, role
+contributions and proposed approval history once. It also computes the installed command
+definitions once. Each person's account, assignments, inherited roles and
+Blocks still need verification. A large review can therefore take longer
+when more people have access. Saving starts a fresh review to catch changes
+made since the preview.
+
 ## What to do today
 
-- Up to about 500 running servers, chart defaults are enough for the panel.
-- From there, raise `api.resources.limits` and `operator.resources.limits`.
-  2 CPU and 1Gi each kept up with 1000 servers on the test machine.
+On v0.6.4, stay near 100 running servers per panel. For newer releases,
+size the panel against your busiest workload.
+
+- Start with chart defaults and check [per-server access](#per-server-access)
+  under load before relying on the figures above.
+- Raise `api.resources.limits` and `operator.resources.limits` as the panel
+  approaches those limits. The earlier 1000-server test used 2 CPU and 1Gi
+  each.
 - Watch `workqueue_depth{name="gameserver"}` on the operator. A value that
   never returns to zero means that the operator has fallen behind. The
   `GameplaneOperatorWorkqueueBacklog` alert in the chart covers this. See
   [monitoring](monitoring.md).
 
 Sleeping servers send no heartbeats. The benchmark does not measure them.
+
+## v0.6.4
+
+Until [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) the
+GameServer controller handled one server at a time, and each pass listed
+every pod in the namespace. Measured on 2026-12-22 on the same machine, at
+`af4bfb7f`:
+
+| Servers | Limits | Operator busy | One new server, median |
+| --- | --- | --- | --- |
+| 100 | defaults | 39% | 21 s |
+| 250 | defaults | 100% | 119 s |
+| 500 | defaults | 100% | not within 5 min |
+| 250 | 2 CPU, 1Gi | 100% | 104 s |
+| 500 | 2 CPU, 1Gi | 100% | not within 5 min |
 
 ## Monthly run
 
@@ -113,7 +170,8 @@ request that updates this section. The runner is not the machine behind the
 other results on this page, so compare these numbers only with earlier monthly
 runs, which are in this file's history. The columns are explained
 [above](#results-with-chart-defaults). The API's memory at 10 servers follows
-the sign-ins at the start of the run. It is not a cost per server.
+the sign-ins at the start of the run, because hashing a password takes about
+64 MiB. It is not a cost per server.
 
 <!-- monthly-run:start -->
 Last run: 2026-12-25, commit `44cb5c03`, Kubernetes v1.37.0, 4 CPUs and 16 GB memory ([run](https://github.com/GameplanePanel/Gameplane/actions/runs/51813573151)).
@@ -131,90 +189,6 @@ Last run: 2026-12-25, commit `44cb5c03`, Kubernetes v1.37.0, 4 CPUs and 16 GB me
 | 100 | 88 / 156 ms | 4 / 6 ms | 0.09 / 102 MiB |
 <!-- monthly-run:end -->
 
-## With #1370 only
-
-[#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) gave the
-GameServer controller 8 workers and removed the list of every pod from most
-passes. Two costs remained, which [#1384](https://github.com/GameplanePanel/Gameplane/pull/1384) removed: the GameTemplate controller
-ran on every heartbeat and copied every server each time, which was 45% of
-the operator's CPU at 1000 servers, and after a restart every server's first
-pass listed every pod in the namespace. Measured on 2026-12-23 on the same
-machine, at `de80673d` with the changes of #1370:
-
-### Chart defaults
-
-Operator and API: one replica each, limits 500m CPU and 256Mi memory.
-
-| Servers | Workers busy, of 8 | Operator CPU / memory | One new server to `Running`, median | Operator restart until caught up |
-| --- | --- | --- | --- | --- |
-| 10 | 0.03 | 0.01 / 83 MiB | 21 s | 21 s |
-| 50 | 0.2 | 0.05 / 89 MiB | 21 s | 20 s |
-| 100 | 0.4 | 0.09 / 97 MiB | 21 s | 22 s |
-| 250 | 1.3 | 0.23 / 121 MiB | 21 s | 38 s |
-| 500 | 7.7 | 0.48 / 186 MiB | 36 s | 107 s |
-
-"Workers busy" is how many of the GameServer controller's 8 workers were
-working on average. Of the 21 s, 20 s is the wait for the agent's first
-heartbeat. After the restart at 500 the operator's memory peaked at 242 MiB.
-
-Memory figures on this page are the process memory that the operator and the
-API report about themselves, sampled every 2 to 10 s. The container limit
-counts a little more than that, and a short peak between two samples is
-missed.
-
-| Servers | Server list, p50 / p95 | Server list size | One server's page, p50 / p95 | API CPU / memory |
-| --- | --- | --- | --- | --- |
-| 10 | 13 / 17 ms | 0.05 MB | 6 / 7 ms | 0.02 / 256 MiB |
-| 50 | 35 / 45 ms | 0.26 MB | 6 / 8 ms | 0.05 / 89 MiB |
-| 100 | 67 / 144 ms | 0.53 MB | 5 / 14 ms | 0.08 / 100 MiB |
-| 250 | 274 / 449 ms | 1.3 MB | 5 / 55 ms | 0.19 / 122 MiB |
-| 500 | 816 / 2868 ms | 2.6 MB | 16 / 278 ms | 0.38 / 174 MiB |
-
-Five users had the dashboard open. It asks for the whole server list every
-5 s. No request failed at any size measured. The API's 256 MiB at 10 servers
-follows the sign-ins at the start of the run, because hashing a password
-takes about 64 MiB. It is not a cost per server.
-
-Adding many servers at once ran at 1.2 to 1.9 servers per second from 10 to
-500. From 500 to 1000, 430 of the 500 new servers were `Running` after 20
-minutes, and the operator had been killed 6 times.
-
-### With 2 CPU and 1Gi
-
-The same test with those limits for the operator and the API:
-
-| Servers | Workers busy, of 8 | Operator CPU / memory | One new server, median | Operator restart until caught up | Server list p95 |
-| --- | --- | --- | --- | --- | --- |
-| 100 | 0.3 | 0.09 / 96 MiB | 21 s | 23 s | 86 ms |
-| 250 | 1.1 | 0.21 / 121 MiB | 21 s | 26 s | 228 ms |
-| 500 | 3.3 | 0.46 / 172 MiB | 22 s | 44 s | 422 ms |
-| 1000 | 8.0 | 0.90 / 304 MiB | 169 s | not within 5 min | 1631 ms |
-
-After the restart at 500 the operator's memory peaked at 275 MiB, more than
-the default limit. Adding many servers at once ran at 2.2 to 2.5 servers per
-second, and going from 500 to 1000 took 3.6 minutes. The 1000 row comes from a
-separate run that created all 1000 servers at once, in 5.3 minutes. After the
-restart at 1000 the operator's memory peaked at 513 MiB.
-
-## Before #1370
-
-Until [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) the
-GameServer controller handled one server at a time, and each pass listed
-every pod in the namespace. Measured on 2026-12-22 on the same machine, at
-`af4bfb7f`:
-
-| Servers | Limits | Operator busy | One new server, median |
-| --- | --- | --- | --- |
-| 100 | defaults | 39% | 21 s |
-| 250 | defaults | 100% | 119 s |
-| 500 | defaults | 100% | not within 5 min |
-| 250 | 2 CPU, 1Gi | 100% | 104 s |
-| 500 | 2 CPU, 1Gi | 100% | not within 5 min |
-
-Going from 500 to 1000 with chart defaults, 313 of the 500 new servers were
-`Running` after 30 minutes, and the operator was killed twice for exceeding
-its memory limit.
-
 ## How it was measured
 
 The [monthly run](#monthly-run) names its own date, version and machine. For
@@ -222,7 +196,7 @@ the other results:
 
 | | |
 | --- | --- |
-| Date and version | 2026-12-23, `de80673d` with the changes of #1370 and [#1384](https://github.com/GameplanePanel/Gameplane/pull/1384), after v0.6.4 |
+| Date and version | 2026-12-23, `de80673d` with the changes of [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) and [#1384](https://github.com/GameplanePanel/Gameplane/pull/1384), after v0.6.4 |
 | Machine | Cloud VM, 4 vCPU (Intel Xeon 2.30 GHz), 16 GB memory, everything on it |
 | Cluster | kind, Kubernetes v1.34.3, one real node, SQLite database |
 | Game pods | Simulated by [KWOK](https://kwok.sigs.k8s.io/); the tool sends the agents' heartbeats |

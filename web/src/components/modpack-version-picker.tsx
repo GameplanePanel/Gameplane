@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Button,
   Chip,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -131,8 +130,7 @@ export function ModpackVersionPicker({
     : intl.formatMessage({ id: "web.components.modpack_version_picker.choose_a_version", defaultMessage: "Choose a version", description: "Modpack version picker: dialog title when choosing a version of a modpack to install" });
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop>
+    <ModalBackdrop isOpen={open} onOpenChange={onOpenChange}>
         <ModalContainer>
           <ModalDialog className="w-[520px] max-w-full">
             <ModalHeader>
@@ -236,7 +234,6 @@ export function ModpackVersionPicker({
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

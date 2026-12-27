@@ -5,7 +5,7 @@ charts/gameplane-sftp/tests/sftp.sh. These checks cover what is new with a
 chart of its own: the presence record, the refusals, the image rules and the
 objects that outlive the add-on.
 """
-from check_addon_lib import base, built, main_values, one, render as render_chart
+from check_addon_lib import VERSION, base, built, main_values, one, render as render_chart
 from check_gateway import render as render_main
 
 NAME = "gameplane-sftp"
@@ -40,7 +40,7 @@ def check_local(chart):
     ], names(objects)
     assert all(obj["metadata"]["namespace"] == "gameplane-system" for obj in objects)
     assert record(objects) == {
-        "version": "0.6.4", "schema": "1", "publicAddress": "", "port": "2222", "local": "true",
+        "version": VERSION, "schema": "1", "publicAddress": "", "port": "2222", "local": "true",
         "hostKeySecret": "gameplane-sftp-host-key", "serviceTokenSecret": "gameplane-sftp-service-token",
     }, record(objects)
     # Clients pin the host key, and a revoked token can never be registered again: both outlive helm uninstall.

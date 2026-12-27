@@ -113,6 +113,13 @@ func TestServerAccessOpenAPI(t *testing.T) {
 			}
 		}
 	})
+	t.Run("pod replay scope", func(t *testing.T) {
+		response := contractAt(t, paths, "/servers/{name}/access", "get", "responses", "200", "content", "application/json")
+		field := contractAt(t, response, "schema", "properties", "canViewSetupLogs")
+		if field["type"] != "boolean" {
+			t.Fatal("missing setup log visibility on server access")
+		}
+	})
 	t.Run("target parameters", func(t *testing.T) {
 		parameter := regexp.MustCompile(`\{([^{}]+)\}`)
 		for route := range paths {
@@ -140,6 +147,29 @@ func TestServerAccessOpenAPI(t *testing.T) {
 						t.Errorf("%s %s omitted %s", method, route, key)
 					}
 				}
+			}
+		}
+	})
+	t.Run("settings revisions", func(t *testing.T) {
+		const header = "X-Gameplane-Settings-Revision"
+		for _, suffix := range []string{"", "/settings/{section}", ":tunnel-credentials"} {
+			path := contractAt(t, paths, "/servers/{name}"+suffix)
+			methods := []string{"put"}
+			if suffix == ":tunnel-credentials" {
+				methods = append(methods, "delete")
+			} else {
+				contractAt(t, path, "get", "responses", "200", "headers", header, "schema")
+			}
+			if suffix == "" {
+				contractAt(t, path, "put", "responses", "200", "headers", header, "schema")
+			}
+			for _, method := range methods {
+				op := contractAt(t, path, method)
+				proof := contractParameters(t, doc, path, op)["header "+header]
+				if proof == nil || proof["required"] == true {
+					t.Errorf("%s %s lacks optional revision proof", method, suffix)
+				}
+				contractAt(t, op, "responses", "409")
 			}
 		}
 	})
@@ -187,9 +217,71 @@ func TestServerAccessOpenAPI(t *testing.T) {
 		}
 		contractAt(t, paths, "/servers/{name}", "put", "responses", "409")
 	})
+	t.Run("quick actions", func(t *testing.T) {
+		checkQuickActionContract(t, doc, paths)
+	})
 	t.Run("invitations", func(t *testing.T) {
 		checkInvitationContract(t, doc, paths)
 	})
+}
+
+func checkQuickActionContract(t *testing.T, doc, paths contractObject) {
+	t.Helper()
+	schemas := contractAt(t, doc, "components", "schemas")
+	response := func(route, method string) contractObject {
+		t.Helper()
+		return contractAt(t, paths, route, method, "responses", "200", "content", "application/json", "schema")
+	}
+	const templates = "/access/templates/{template}"
+	const ref = "#/components/schemas/"
+	read := response(templates, "get")
+	for field, schema := range map[string]string{"candidate": "TemplateCandidate", "policy": "TemplatePublication"} {
+		if !slices.Contains(contractList(t, read, "required"), any(field)) ||
+			contractAt(t, read, "properties", field)["$ref"] != ref+schema {
+			t.Fatalf("template response lacks %s", schema)
+		}
+	}
+	candidate := contractAt(t, schemas, "TemplateCandidate")
+	choices := contractAt(t, candidate, "properties", "quickActions")
+	if choices["type"] != "array" || slices.Contains(contractList(t, candidate, "required"), any("quickActions")) {
+		t.Fatal("installed suggestions must be optional and separate from declared permissions")
+	}
+	parts := contractList(t, contractAt(t, choices, "items"), "allOf")
+	if len(parts) != 2 {
+		t.Fatal("incomplete quick action definition")
+	}
+	meta, _ := parts[0].(contractObject)
+	choice, _ := parts[1].(contractObject)
+	fields := contractAt(t, choice, "properties")
+	pattern, _ := contractAt(t, fields, "id")["pattern"].(string)
+	valid, err := regexp.Compile(pattern)
+	if err != nil || !valid.MatchString(sa.QuickActionID("save-world")) || valid.MatchString("save-world") ||
+		meta["$ref"] != ref+"TemplatePermissionDefinition" || contractAt(t, fields, "action")["const"] != "actions.run" ||
+		!slices.Contains(contractList(t, contractAt(t, fields, "selector"), "required"), any("actionId")) {
+		t.Fatal("quick action requires a reserved permission ID and exact command selector")
+	}
+	if response(templates+"/preview", "post")["$ref"] != ref+"TemplatePolicyImpact" {
+		t.Fatal("template preview omits the selected command and approval epochs")
+	}
+	for _, op := range []contractObject{contractAt(t, paths, templates, "put"), contractAt(t, paths, templates+"/preview", "post")} {
+		contractAt(t, op, "responses", "400")
+		contractAt(t, op, "responses", "409")
+	}
+	actions := contractAt(t, response("/servers/{name}/template", "get"), "properties", "spec", "properties", "capabilities", "properties", "actions", "items", "properties")
+	hint := contractAt(t, actions, "consoleShortcut")
+	if hint["readOnly"] != true || hint["const"] != true || contractAt(t, actions, "moderation")["readOnly"] != true {
+		t.Fatal("the server supplies the console and moderation hints")
+	}
+	const run = "/servers/{name}/actions/run"
+	op := contractAt(t, paths, run, "post")
+	params := contractAt(t, op, "requestBody", "content", "application/json", "schema", "properties", "params")
+	reply := response(run, "post")
+	if contractAt(t, params, "additionalProperties")["type"] != "string" ||
+		contractAt(t, reply, "properties", "ok")["const"] != true || !slices.Equal(contractList(t, reply, "required"), []any{"ok"}) ||
+		contractAt(t, reply, "properties", "raw")["type"] != "string" {
+		t.Fatal("command parameters must be strings and success must allow an empty acknowledgement or live output")
+	}
+	contractAt(t, op, "responses", "502")
 }
 
 func checkInvitationContract(t *testing.T, doc, paths contractObject) {
