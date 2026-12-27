@@ -168,6 +168,7 @@ export const fleetHandlers = [
       capture: { read, enabled:read ? captureEnabled : undefined, enable:action("enable") && !captureEnabled,
         disable:action("disable") && captureEnabled, start:action("start") && captureEnabled, editRetention:manage && has("servers:write") },
       availableActions, fullSettings: has("servers:read") && has("servers:write"), canViewMembers: availableActions.includes("members.view"),
+      canViewSetupLogs: availableActions.includes("logs.history") && (isOwner || has("servers:read")),
       canWrite: has("servers:write"), canControl: availableActions.some(id => id.startsWith("power.")),
       canConsole: availableActions.includes("console.send"), canDelete: isOwner || has("*"), isOwner, isCollaborator: false });
   }),

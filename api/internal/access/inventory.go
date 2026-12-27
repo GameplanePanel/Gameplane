@@ -38,16 +38,22 @@ var (
 	ErrInventoryLimit = errors.New("inventory verification limit reached")
 )
 
-// InventoryViews supports the single-list API. A caller with only a slice of
-// the collection cannot assume that a fresh LIST starts at the same place.
-func (rt Runtime) InventoryViews(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, items []unstructured.Unstructured, complete bool) map[int]Binding {
+// ListedServers lets callers discard the raw objects while they enumerate
+// other namespaces. Keep the order so the verified rows match their inputs.
+func ListedServers(items []unstructured.Unstructured) []InventoryRef {
 	refs := make([]InventoryRef, len(items))
 	for i := range items {
 		refs[i] = ListedServer(&items[i])
 	}
+	return refs
+}
+
+// InventoryViews supports the single-list API. A caller with only a slice of
+// the collection cannot assume that a fresh LIST starts at the same place.
+func (rt Runtime) InventoryViews(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, refs []InventoryRef, complete bool) map[int]Binding {
 	var scan inventoryScan
 	if complete {
-		scan.pageSize = len(items)
+		scan.pageSize = len(refs)
 	}
 	views, _ := rt.inventory(ctx, pin, id, refs, scan)
 	return views
@@ -79,15 +85,28 @@ func (rt Runtime) inventory(ctx context.Context, pin kube.WorkloadClientPin, id 
 		return nil, errInventoryRead
 	}
 	servers, readErr := rt.refreshPage(ctx, pin, id, refs, scan)
-	if len(servers) == 0 {
-		return nil, readErr
+	views, err := rt.visibleInventory(ctx, pin, id, caller.ID, servers)
+	if err != nil {
+		return views, err
 	}
+	return views, readErr
+}
+
+func (rt Runtime) visibleInventory(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, actor int64, servers []Server) (map[int]Binding, error) {
+	if len(servers) == 0 {
+		return nil, nil
+	}
+	var readErr error
 	if ctx.Err() != nil || !pin.Current(rt.Registry, id.Cluster) {
 		return nil, errInventoryRead
 	}
-	targets := make([]Target, len(servers))
+	indices := make([]int, 0, len(servers))
+	targets := make([]Target, 0, len(servers))
 	for i := range servers {
-		targets[i] = servers[i].Target
+		if servers[i].Object != nil {
+			indices = append(indices, i)
+			targets = append(targets, servers[i].Target)
+		}
 	}
 	tx, err := beginPolicyRead(ctx, rt.Store)
 	if err != nil {
@@ -97,7 +116,7 @@ func (rt Runtime) inventory(ctx context.Context, pin kube.WorkloadClientPin, id 
 	if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
 		return nil, err
 	}
-	snapshots, err := LoadInventoryIn(ctx, tx, caller.ID, targets)
+	snapshots, err := LoadInventoryIn(ctx, tx, actor, targets)
 	if err != nil {
 		return nil, err
 	}
@@ -111,13 +130,11 @@ func (rt Runtime) inventory(ctx context.Context, pin kube.WorkloadClientPin, id 
 		return nil, errInventoryRead
 	}
 	visible := make(map[int]Binding)
-	for i, s := range snapshots {
+	for j, s := range snapshots {
 		if !pin.Current(rt.Registry, id.Cluster) || ctx.Err() != nil {
 			return nil, errInventoryRead
 		}
-		if servers[i].Object == nil {
-			continue
-		}
+		i := indices[j]
 		if len(s.Mismatches) > 0 {
 			if err := s.PersistSuspensions(ctx, rt.Store.DB); err != nil {
 				readErr = err
@@ -189,11 +206,35 @@ func (scan inventoryScan) current(ctx context.Context, k *kube.Client, ns string
 	}
 }
 
+// InventoryIncomplete reports missing template evidence for this row. Fleet
+// responses may report the failure only while the caller can see the server.
+func (s Server) InventoryIncomplete() bool {
+	return s.templateErr != nil
+}
+
+// Only a live list can rule out a direct assignment or ownership before
+// the template reads. A positive result never replaces the final decision.
+func (rt Runtime) inventoryCandidates(ctx context.Context, id scope.WorkloadIdentity, live map[string]*unstructured.Unstructured) (map[string]bool, error) {
+	caller := auth.UserFromContext(ctx)
+	if len(live) == 0 || caller == nil || caller.Can("servers:read", true, id.Cluster, id.Namespace) {
+		return nil, nil
+	}
+	items := make([]unstructured.Unstructured, 0, len(live))
+	for _, obj := range live {
+		items = append(items, *obj)
+	}
+	return rt.discoveryCandidates(ctx, caller.ID, id, items)
+}
+
 func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, refs []InventoryRef, scan inventoryScan) ([]Server, error) {
 	k := pin.Client()
 	live, fetchMissing, readErr := scan.current(ctx, k, id.Namespace, refs)
 	if len(live) == 0 && !fetchMissing {
 		return nil, readErr
+	}
+	candidates, candidateErr := rt.inventoryCandidates(ctx, id, live)
+	if candidateErr != nil {
+		return nil, candidateErr
 	}
 	servers := make([]Server, len(refs))
 	// Give the live credential, SQL policy and scope checks time to finish
@@ -208,48 +249,62 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 	}
 	var catalog pageTemplates
 	proofs := kube.NewAccessTemplatePage(k, rt.OperatorNamespace, id.RegistrationUID)
-	var group sync.WaitGroup
 	var failure sync.Once
+	rt.eachInventoryRow(ctx, pin, id.Cluster, len(refs), func(i int) {
+		row := refs[i]
+		if row.namespace != id.Namespace || row.name == "" || row.uid == "" {
+			return
+		}
+		obj := live[row.name]
+		if obj != nil && candidates != nil && !candidates[string(row.uid)] {
+			return
+		}
+		if obj == nil && fetchMissing {
+			var err error
+			obj, err = readLiveServer(ctx, k, id, row.name)
+			if err != nil {
+				if !apierrors.IsNotFound(err) {
+					failure.Do(func() { readErr = err })
+				}
+				return
+			}
+		}
+		if obj == nil || obj.GetNamespace() != id.Namespace || obj.GetUID() != row.uid || obj.GetDeletionTimestamp() != nil {
+			return
+		}
+		servers[i] = catalog.resolve(evidence, k, id, obj, proofs)
+	})
+	return servers, readErr
+}
+
+// Bound concurrent reads of private snapshots and per-server history.
+func (rt Runtime) eachInventoryRow(ctx context.Context, pin kube.WorkloadClientPin, cluster string, count int, visit func(int)) {
 	const workers = 4
-	for worker := range min(workers, len(refs)) {
+	var group sync.WaitGroup
+	for worker := range min(workers, count) {
 		group.Go(func() {
-			for i := worker; i < len(refs); i += workers {
-				if ctx.Err() != nil || !pin.Current(rt.Registry, id.Cluster) {
+			for i := worker; i < count; i += workers {
+				if ctx.Err() != nil || !pin.Current(rt.Registry, cluster) {
 					return
 				}
-				row := refs[i]
-				if row.namespace != id.Namespace || row.name == "" || row.uid == "" {
-					continue
-				}
-				obj := live[row.name]
-				if obj == nil && fetchMissing {
-					var err error
-					obj, err = readLiveServer(ctx, k, id, row.name)
-					if err != nil {
-						if !apierrors.IsNotFound(err) {
-							failure.Do(func() { readErr = err })
-						}
-						continue
-					}
-				}
-				if obj == nil || obj.GetNamespace() != id.Namespace || obj.GetUID() != row.uid || obj.GetDeletionTimestamp() != nil {
-					continue
-				}
-				tmpl, err := catalog.template(evidence, k, obj)
-				server, complete := resolveWithTemplate(evidence, k, id, obj, tmpl, proofs)
-				servers[i] = server
-				if err != nil || !complete {
-					failure.Do(func() {
-						if readErr == nil {
-							readErr = errInventoryRead
-						}
-					})
-				}
+				visit(i)
 			}
 		})
 	}
 	group.Wait()
-	return servers, readErr
+}
+
+func (c *pageTemplates) resolve(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj *unstructured.Unstructured, proofs *kube.AccessTemplatePage) Server {
+	tmpl, err := c.template(ctx, k, obj)
+	if err != nil {
+		tmpl = nil
+	}
+	server, complete := resolveWithTemplate(ctx, k, id, obj, tmpl, proofs)
+	server.template = tmpl
+	if err != nil || !complete {
+		server.templateErr = errInventoryRead
+	}
+	return server
 }
 
 // Only the catalog object may be shared within this page. Pinned snapshots

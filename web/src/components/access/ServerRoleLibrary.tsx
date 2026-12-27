@@ -11,6 +11,8 @@ import { selectorFieldLabel } from "@/lib/settingFields";
 import {
   serverRoles,
   roleLibraryKey,
+  expandGrantSelectors,
+  grantOptionKey,
   permanentRoles,
   type Grant,
   type RoleChange,
@@ -128,7 +130,8 @@ function AdminRoles({adminId,onBrowseGames}:{adminId:number;onBrowseGames?:()=>v
     roles: group.roles.filter(role => matchesRoleSearch(search, intl.locale, [
       role.name, role.id, role.templateIdentity, group.title,
       ...[...(role.grants ?? []), ...(contributions[role.id] ?? [])].flatMap(grant =>
-        [actionLabel(intl, grant.action), grant.action, grant.templatePermission?.id]),
+        [actionLabel(intl, grant.action), grant.action, grant.templatePermission?.id,
+          ...(grant.selectors ?? []).map(selector => selector.actionId)]),
     ])),
   })).filter(group => group.roles.length > 0);
   return (
@@ -183,7 +186,8 @@ function RoleRow({role, label, contributions, onSelect}: {role: ServerRole; labe
       id: "web.access.limited_action", defaultMessage: "{action} (restricted)", description: "The grant applies only to selected paths, fields or commands",
     }, {action: label}) : label;
   });
-  const actionCount = new Set([...direct, ...contributions].map(grant => grant.action)).size;
+  const actionCount = new Set(expandGrantSelectors([...direct, ...contributions]).map(grant =>
+    grant.action === "actions.run" ? grantOptionKey(grant) : grant.action)).size;
   return (
     <article className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] content-start gap-x-3 py-3">
       <Icon className="mt-0.5 size-4 text-muted" aria-hidden />

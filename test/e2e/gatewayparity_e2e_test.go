@@ -404,7 +404,7 @@ func (p *gatewayParity) createFixture(t *testing.T, env *Env, name, template str
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanupCreatedCR(t, env.Dyn.Resource(gameTemplateGVR), template, tmpl.GetUID())
+	cleanupCreatedCR(t.Context(), t, env.Dyn.Resource(gameTemplateGVR), template, tmpl.GetUID())
 	gs, err := env.Dyn.Resource(gameServerGVR).Namespace("gameplane-games").Create(t.Context(), &unstructured.Unstructured{
 		Object: map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": "GameServer",
 			"metadata": map[string]any{"name": name, "namespace": "gameplane-games"},
@@ -412,7 +412,7 @@ func (p *gatewayParity) createFixture(t *testing.T, env *Env, name, template str
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanupCreatedCR(t, env.Dyn.Resource(gameServerGVR).Namespace("gameplane-games"), name, gs.GetUID())
+	cleanupCreatedCR(t.Context(), t, env.Dyn.Resource(gameServerGVR).Namespace("gameplane-games"), name, gs.GetUID())
 	return gs
 }
 
@@ -706,7 +706,7 @@ func (p *gatewayParity) capture(t *testing.T) {
 	if start.CaptureID == "" || start.UID == "" {
 		t.Fatal("remote capture returned no ID or UID")
 	}
-	cleanupCreatedCR(t, p.remote.Dyn.Resource(networkCaptureGVR).Namespace("gameplane-games"), start.CaptureID, start.UID)
+	cleanupCreatedCR(t.Context(), t, p.remote.Dyn.Resource(networkCaptureGVR).Namespace("gameplane-games"), start.CaptureID, start.UID)
 	p.capturePhase(t, start.CaptureID, "Running")
 	// Generate actual target traffic before stopping, not just an empty file.
 	p.expect(t, p.client, http.MethodGet, p.route("/files/read?path=/site.txt"), nil, http.StatusOK)
@@ -816,7 +816,7 @@ func (p *gatewayParity) captureAbsentCleanup(t *testing.T, previous *unstructure
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanupCreatedCR(t, p.remote.Dyn.Resource(networkCaptureGVR).Namespace(nc.GetNamespace()), nc.GetName(), nc.GetUID())
+	cleanupCreatedCR(t.Context(), t, p.remote.Dyn.Resource(networkCaptureGVR).Namespace(nc.GetNamespace()), nc.GetName(), nc.GetUID())
 	p.capturePhase(t, nc.GetName(), "Completed")
 	boundFile := fmt.Sprintf("https://%s-agent.gameplane-games.svc.cluster.local/v1/targets/%s/captures/%s/uids/%s/file", p.name, p.remoteUID, nc.GetName(), nc.GetUID())
 	gatewayDirect(t, sidecar, http.MethodDelete, boundFile, http.StatusGone)

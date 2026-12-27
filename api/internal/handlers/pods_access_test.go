@@ -199,3 +199,43 @@ func TestServerPodReadsRecheckAfterKubernetes(t *testing.T) {
 func containsPodData(body string) bool {
 	return strings.Contains(body, "visible-0") || strings.Contains(body, "event-visible") || strings.Contains(body, "fake logs")
 }
+
+func TestPodTailDropsSetupOnBaselineChange(t *testing.T) {
+	r, store, reg, actor := podVisibilityFixture(t, podsControlPlaneNS)
+	const tail = "/servers/visible/logs/pod/tail?pod=visible-0&previous=true"
+	const setup = tail + "&container=setup"
+	reads := 0
+	reg.Default().Typed.(*kubefake.Clientset).PrependReactor("get", "pods/log", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		opts := a.(clienttesting.GenericAction).GetValue().(*corev1.PodLogOptions)
+		reads++
+		if !opts.Previous {
+			t.Error("expected previous container logs")
+		}
+		if reads == 2 {
+			if opts.Container != "setup" {
+				t.Fatalf("expected setup in flight, got %q", opts.Container)
+			}
+			// Change only the baseline while Kubernetes is returning setup
+			// output. The credential and logs.history must remain usable.
+			ns := scope.DefaultNamespace
+			if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+VALUES ('narrow',?,'local','local-generation',?,?,'visible','uid-visible','players.count','[]')`, actor.ID, ns, "uid-"+ns); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return true, &runtime.Unknown{Raw: []byte("previous-" + opts.Container)}, nil
+	})
+	if rr := podsGet(t, r, setup); rr.Code != http.StatusOK || rr.Body.String() != "previous-setup" {
+		t.Fatalf("baseline setup read failed: %d", rr.Code)
+	}
+	// The first request loses access in flight. Both retries must stop before GetLogs.
+	for _, path := range []string{setup, setup, tail + "&container=init"} {
+		rr := podsGet(t, r, path)
+		if rr.Code != http.StatusForbidden || strings.Contains(rr.Body.String(), "previous-") || reads != 2 {
+			t.Fatalf("setup withdrawal: status %d, log reads %d", rr.Code, reads)
+		}
+	}
+	if rr := podsGet(t, r, tail); rr.Code != http.StatusOK || rr.Body.String() != "previous-game" || reads != 3 {
+		t.Fatalf("default tail after withdrawal: status %d, log reads %d", rr.Code, reads)
+	}
+}

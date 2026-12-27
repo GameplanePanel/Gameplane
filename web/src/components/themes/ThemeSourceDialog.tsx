@@ -10,8 +10,6 @@ import {
   Input,
   Label,
   ListBox,
-  ListBoxItem,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -25,6 +23,7 @@ import {
 } from "@heroui/react";
 import { Loader2 } from "lucide-react";
 import type { MessageDescriptor } from "react-intl";
+import { TextOption } from "@/components/ui/TextOption";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { ThemeSource, ThemeSourceInput, ThemeSourceType, ThemeSourceVerify } from "@/types";
 import { themeSourcesMessages as M } from "./messages";
@@ -215,8 +214,10 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
   );
 
   return (
-    <Modal isOpen onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
             <ModalHeader>
@@ -242,7 +243,7 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
                   <Select.Popover className="rounded border border-border">
                     <ListBox aria-label={label(M.fieldType)}>
                       {TYPE_OPTIONS.map((opt) => (
-                        <ListBoxItem key={opt.value} id={opt.value}>{label(opt.label)}</ListBoxItem>
+                        <TextOption key={opt.value} id={opt.value}>{label(opt.label)}</TextOption>
                       ))}
                     </ListBox>
                   </Select.Popover>
@@ -272,7 +273,7 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
                       <Select.Popover className="rounded border border-border">
                         <ListBox aria-label={label(M.fieldVerify)}>
                           {VERIFY_OPTIONS.map((opt) => (
-                            <ListBoxItem key={opt.value} id={opt.value}>{label(opt.label)}</ListBoxItem>
+                            <TextOption key={opt.value} id={opt.value}>{label(opt.label)}</TextOption>
                           ))}
                         </ListBox>
                       </Select.Popover>
@@ -322,7 +323,6 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

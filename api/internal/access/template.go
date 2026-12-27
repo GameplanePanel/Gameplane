@@ -41,29 +41,52 @@ type contribution struct {
 	role, permission, source string
 }
 
-func (s *Snapshot) readTemplate(ctx context.Context, q db.Reader) error {
-	if s.Target.Template == "" || s.Target.Definitions == nil {
-		s.applyTemplate(nil, nil)
-		return nil
+// templateInputs contains only installation-specific data. Applying the
+// inputs qualifies each assignment independently and retains its source.
+type templateInputs struct {
+	permissions map[string]approved
+	links       []contribution
+}
+
+// applyTemplate builds fresh grant slices, so one subject's assignments
+// can be compared against both inputs without mutating either policy.
+func (a policyAssignments) withTemplate(inputs templateInputs) Snapshot {
+	s := Snapshot(a)
+	if s.enabled {
+		s.applyTemplate(inputs.permissions, inputs.links)
 	}
-	permissions, err := s.approvedPermissions(ctx, q)
+	return s
+}
+
+func (s *Snapshot) readTemplate(ctx context.Context, q db.Reader) error {
+	inputs, err := s.currentTemplate(ctx, q, false)
 	if err != nil {
 		return err
 	}
+	s.applyTemplate(inputs.permissions, inputs.links)
+	return nil
+}
+
+func (s *Snapshot) currentTemplate(ctx context.Context, q db.Reader, allRoles bool) (templateInputs, error) {
+	if s.Target.Template == "" || s.Target.Definitions == nil {
+		return templateInputs{}, nil
+	}
+	permissions, err := s.approvedPermissions(ctx, q)
+	if err != nil {
+		return templateInputs{}, err
+	}
 	var links []contribution
-	if len(permissions) != 0 && len(s.roles) != 0 {
+	if len(permissions) != 0 && (allRoles || len(s.roles) != 0) {
 		err = readTemplateLinks(ctx, q, []any{s.Target.Template}, func(_ string, link contribution) {
-			if s.roles[link.role] {
+			if allRoles || s.roles[link.role] {
 				links = append(links, link)
 			}
 		})
 		if err != nil {
-			return err
+			return templateInputs{}, err
 		}
 	}
-	// Direct grants still need qualification even without a role contribution.
-	s.applyTemplate(permissions, links)
-	return nil
+	return templateInputs{permissions, links}, nil
 }
 
 func readTemplateLinks(ctx context.Context, q db.Reader, identities []any, add func(string, contribution)) error {

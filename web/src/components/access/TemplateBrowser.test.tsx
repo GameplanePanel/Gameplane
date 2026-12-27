@@ -46,6 +46,41 @@ it("lists installed games without reviewing their policies and opens only the se
   expect(reviews).toHaveBeenCalledTimes(1);
 });
 
+it("distinguishes declared actions from the individual choices returned by a protected review", async () => {
+  const reviews = vi.fn(), user = userEvent.setup();
+  const capabilities = {actions:[
+    {id:"save",command:"private command",params:["private parameter"]},
+    {id:"unsupported",command:"private command"},
+  ]};
+  server.use(
+    http.get("/clusters",()=>HttpResponse.json({items:clusters})),
+    http.get("/templates",()=>HttpResponse.json({items:[
+      {metadata:games[1].metadata,spec:{displayName:"Arena",capabilities}},
+      {...games[0],spec:{...games[0].spec,capabilities}},
+    ]})),
+    http.get("/access/templates/:game",({params})=>{
+      reviews(params.game);
+      return HttpResponse.json({...noPolicy,candidate:{...noPolicy.candidate,quickActions:[
+        {id:"quick:save",action:"actions.run",selector:{actionId:"save"},definition:"fingerprint",meaning:{classified:true,transport:"stdin"}},
+      ]}});
+    }),
+  );
+  const {container} = renderWithQuery(<TemplateReview/>);
+  const arena = within(await screen.findByRole("listitem",{name:"Arena"}));
+  const league = within(screen.getByRole("listitem",{name:"CS2 League"}));
+  expect(arena.getByText(/2 quick actions declared/)).toBeVisible();
+  expect(league.getByText(/2 quick actions declared/)).toBeVisible();
+  expect(league.getByText("Offers the Match referee role")).toBeVisible();
+  expect(reviews).not.toHaveBeenCalled();
+  expect(container).not.toHaveTextContent(/private command|private parameter/);
+  await user.click(arena.getByRole("button",{name:/Review actions/}));
+  expect(await screen.findByText("0 of 1 quick action approved")).toBeVisible();
+  expect(screen.getByRole("button",{name:"Publish permission"})).toBeEnabled();
+  expect(screen.queryByRole("button",{name:"Review changes"})).toBeNull();
+  expect(container).not.toHaveTextContent(/unsupported|private command|private parameter/);
+  expect(reviews.mock.calls).toEqual([["arena"]]);
+});
+
 it("does not open a template that has disappeared from its linked cluster", async () => {
   const reviews = vi.fn();
   server.use(

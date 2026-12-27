@@ -13,7 +13,7 @@ import { actionLabel, grantLabel } from "./actionLabels";
 import { AccessSelect } from "./AccessSelect";
 import { AccessCheckbox } from "./AccessCheckbox";
 import { PermissionPicker, toggleChoices, type PermissionChoice } from "./PermissionPicker";
-import { serverPermissionGroups } from "./serverPermissionGroups";
+import { serverPermissionGroups, templatePermissionGroups } from "./serverPermissionGroups";
 import { validSelectors } from "./policySelectors";
 
 type GrantChoice = PermissionChoice & ({action: ServerAction} | {templateGrant: Grant});
@@ -65,7 +65,7 @@ export function GrantEditor({
   }));
   if (templateGrants) {
     for (const [key, grant] of qualified) {
-      choices.push({id: key, label: grantLabel(intl, grant), templateGrant: grant, groups: [intl.formatMessage(m.templatePermissions)]});
+      choices.push({id: key, label: grantLabel(intl, grant), templateGrant: grant, groups: templatePermissionGroups(intl, grant, false)});
     }
   }
   const choiceKey = (grant: Grant) => grant.templatePermission ? grantKey(grant) : grant.action;

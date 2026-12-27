@@ -30,6 +30,14 @@ components:
       in: header
       description: "The GameServer UID selected in the indicated registration and namespace."
       schema: { type: string, minLength: 1 }
+    SettingsRevision:
+      name: X-Gameplane-Settings-Revision
+      in: header
+      description: >-
+        Optional proof from a server detail or typed settings GET. Send it once with that read's
+        resourceVersion. It permits a newer agent heartbeat on the same server, account, placement
+        and template. A mismatched proof or any other server change returns 409.
+      schema: { type: string, minLength: 1, maxLength: 128 }
     CaptureUID:
       name: X-Gameplane-Capture-UID
       in: header
@@ -788,10 +796,140 @@ components:
           enum: ["create","edit","remove","rebind"]
         rule: { "$ref": "#/components/schemas/BlockRule" }
         preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    TemplatePermissionDefinition:
+      type: object
+      required: [id, action, definition, meaning]
+      properties:
+        id: { type: string }
+        action: { type: string }
+        selector: { "$ref": "#/components/schemas/AccessSelector" }
+        definition: { type: string, description: "Digest of the reviewed meaning on the effective installation." }
+        meaning:
+          type: object
+          description: "Review projection. Credentials and backing command text stay private."
+          properties:
+            requires:
+              type: [array, "null"]
+              items: { type: string }
+              description: "Independent permissions needed by a delegate. Publication and assignment do not grant them."
+            commandId: { type: string }
+            transport: { type: string }
+            classified: { type: boolean }
+    TemplateBaseContribution:
+      type: object
+      required: [baseRole, permissions]
+      properties:
+        baseRole: { type: string }
+        permissions: { type: array, items: { type: string } }
+    TemplateRoleDeclaration:
+      type: object
+      required: [id, displayName, permissions]
+      properties:
+        id: { type: string }
+        displayName: { type: string }
+        permissions: { type: array, items: { type: string } }
+    TemplateCandidate:
+      type: object
+      required: [identity, permissions, roles, baseRoleAdditions, baseRoleRecommendations]
+      properties:
+        identity: { type: string }
+        permissions:
+          type: [array, "null"]
+          items: { "$ref": "#/components/schemas/TemplatePermissionDefinition" }
+        quickActions:
+          type: array
+          description: >-
+            Eligible installed commands without an explicit declaration for that action.
+            Each quick:<action-id> requires individual review. Approving the declared set
+            leaves these choices unchanged. Omitted when there are no suggestions.
+          items:
+            allOf:
+              - { "$ref": "#/components/schemas/TemplatePermissionDefinition" }
+              - type: object
+                required: [selector]
+                properties:
+                  id: { type: string, pattern: '^quick:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' }
+                  action: { type: string, const: actions.run }
+                  selector:
+                    type: object
+                    required: [actionId]
+                    properties:
+                      actionId: { type: string }
+        roles:
+          type: [array, "null"]
+          items: { "$ref": "#/components/schemas/TemplateRoleDeclaration" }
+        baseRoleAdditions:
+          type: [array, "null"]
+          items: { "$ref": "#/components/schemas/TemplateBaseContribution" }
+        baseRoleRecommendations:
+          type: [array, "null"]
+          items: { "$ref": "#/components/schemas/TemplateBaseContribution" }
+    TemplatePublication:
+      type: object
+      required: [identity, permissions, declared, activatedRecommendations, roles]
+      properties:
+        identity: { type: string }
+        permissions:
+          type: object
+          description: "Approved grants keyed by local permission ID. Assignment is separate."
+          additionalProperties:
+            type: object
+            required: [definition, grant, epoch]
+            properties:
+              definition: { type: string }
+              grant: { "$ref": "#/components/schemas/ServerGrant" }
+              epoch: { type: integer, format: int64, minimum: 1 }
+        declared:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+        activatedRecommendations:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+        roles:
+          type: object
+          additionalProperties: { "$ref": "#/components/schemas/TemplateRoleDeclaration" }
+        lastDecision: { type: string }
+    TemplatePolicyImpact:
+      allOf:
+        - { "$ref": "#/components/schemas/PolicyImpact" }
+        - type: object
+          required: [templateUid, candidate, selection, before, after, installations, matchingServers, affectedServerCount]
+          properties:
+            templateUid: { type: string }
+            serverUid: { type: string, description: "Present for a server-specific review." }
+            candidate: { "$ref": "#/components/schemas/TemplateCandidate" }
+            selection: { "$ref": "#/components/schemas/TemplatePolicyChange" }
+            before: { "$ref": "#/components/schemas/TemplatePublication" }
+            after: { "$ref": "#/components/schemas/TemplatePublication" }
+            installations:
+              type: array
+              items:
+                type: object
+                required: [cluster, template, uid]
+                properties:
+                  cluster: { type: string }
+                  template: { type: string }
+                  uid: { type: string }
+            matchingServers:
+              type: array
+              items:
+                type: object
+                required: [cluster, namespace, server, uid]
+                properties:
+                  cluster: { type: string }
+                  namespace: { type: string }
+                  server: { type: string }
+                  uid: { type: string }
+            affectedServerCount: { type: integer, minimum: 0 }
     TemplatePolicyChange:
       type: "object"
       required: ["operation"]
-      description: "Omit unused selectors in both preview and save. The base must identify a shipped role."
+      description: >-
+        Omit unused selectors in both preview and save. The base must identify a shipped role.
+        Use publish-permission with an unpublished quick:<action-id> or reapprove with a
+        previously published one. Reapproval advances the approval epoch even after rollback.
+        Approve and reject concern the declared set only. Withdraw removes the entire publication,
+        including individual quick actions. Send the matching preview digest when saving.
       additionalProperties: false
       oneOf:
         - properties: { operation: { enum: [approve, reject, withdraw] } }
@@ -1566,11 +1704,16 @@ paths:
             "application/json":
               schema:
                 type: object
-                required: [templateUid]
+                required: [templateUid, candidate, policy]
                 properties:
+                  candidate: { "$ref": "#/components/schemas/TemplateCandidate" }
+                  policy: { "$ref": "#/components/schemas/TemplatePublication" }
                   templateUid: { type: string }
                   serverUid: { type: string, description: "Set on a server-specific selection." }
+        "400": { description: "Invalid installation selector" }
+        "403": { description: "Primary panel administrator required" }
         "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "The selected template or server changed" }
     put:
       summary: "Apply a template publication decision"
       description: "The primary administrator reviews the implementation on the effective target. The optional server query selects a pinned installation."
@@ -1588,6 +1731,7 @@ paths:
             schema: { "$ref": "#/components/schemas/TemplatePolicyChange" }
       responses:
         "204": { description: "Reviewed policy saved" }
+        "400": { description: "Invalid operation, conflicting fields or ineligible permission" }
         "403": { description: "Required management duty is missing" }
         "404": { description: "Target is unavailable or hidden" }
         "409": { description: "Policy or identity changed since preview" }
@@ -1620,9 +1764,11 @@ paths:
           description: "Before and after policy impact with a confirmation digest. The usernames map names only accounts present in targets. A target may reflect a change in the source of an existing permission."
           content:
             "application/json":
-              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+              schema: { "$ref": "#/components/schemas/TemplatePolicyImpact" }
+        "400": { description: "Invalid operation, conflicting fields or ineligible permission" }
         "403": { description: "Required management duty is missing" }
         "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "The selected template or server changed" }
   '/backups/{name}:download':
     parameters:
       -
@@ -2136,6 +2282,7 @@ paths:
                     type: "array"
                     items: { type: "string" }
                   fullSettings: { type: "boolean", description: "The complete settings representation is available for this caller." }
+                  canViewSetupLogs: { type: "boolean", description: "Pod history and replay may include setup and init containers. Requires logs.history and full baseline read on this UID." }
                   canOverrideImage: { type: "boolean", description: "The current server image override can be set or cleared in full Settings." }
                   power: { type: "array", items: { type: "string", enum: ["start", "stop", "restart", "wake"] } }
                   capture:
@@ -2529,6 +2676,10 @@ paths:
       responses:
         "200":
           description: "Permitted field values and their resource version"
+          headers:
+            X-Gameplane-Settings-Revision:
+              description: "Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats."
+              schema: { type: string }
           content:
             "application/json":
               schema: { "$ref": "#/components/schemas/SettingsProjection" }
@@ -2538,6 +2689,7 @@ paths:
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
         - { "$ref": "#/components/parameters/Namespace" }
+        - { "$ref": "#/components/parameters/SettingsRevision" }
       requestBody:
         required: true
         content:
@@ -4068,6 +4220,10 @@ paths:
       responses:
         '200':
           description: "Current server projection. An AddressInUse condition names the holder only after independent view authorization. Use status.conditionArgs.AddressAssignment.serverUID for the link. Other responses omit the holder."
+          headers:
+            X-Gameplane-Settings-Revision:
+              description: "Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats."
+              schema: { type: string }
     put:
       summary: Update the current server with its resource version
       description: >-
@@ -4076,8 +4232,14 @@ paths:
         applicable schedule, job and repository permissions. Use dedicated actions for capture opt-in.
       parameters:
         - { "$ref": "#/components/parameters/DestinationUID" }
+        - { "$ref": "#/components/parameters/SettingsRevision" }
       responses:
-        '200': { description: Updated projection }
+        '200':
+          description: Updated projection
+          headers:
+            X-Gameplane-Settings-Revision:
+              description: "Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats."
+              schema: { type: string }
         '403': { description: "Missing authorization, identity or required version, or protected change" }
         '409': { description: "The server revision changed. Read the current version and review changes before retrying." }
   '/servers/{name}/actions/run':
@@ -4089,11 +4251,16 @@ paths:
         required: true
         schema: { type: "string" }
     post:
-      summary: "Run an approved named command on the current server"
+      summary: "Run a named game action on the current server"
       description: >-
-        Checks the effective template, command definition, parameters and every declared effect.
-        Moderation also requires the relevant player permissions. A kick or a roster-based ban
-        must match an uncached roster from a compatible agent and gateway.
+        Checks the current server UID, installed definition, parameters, transport, credentials and Blocks.
+        With server.view, console.send and logs.live, a console user can run an installed Module's
+        shortcuts and see native replies, including roster commands, without a separate actions.run
+        grant or roster integration. Primary panel administrators also retain supported installed
+        actions on games without an interactive console.
+        Delegation requires a reviewed actions.run selector and the command's prerequisites.
+        Delegated online moderation checks the current player against an uncached roster.
+        A console shortcut confers no authority to delegate or to use the Players tab.
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
         - { "$ref": "#/components/parameters/Namespace" }
@@ -4104,23 +4271,34 @@ paths:
             schema:
               type: "object"
               required: ["id"]
+              description: "Use one JSON object with unique field names. The API supplies the authoritative RCON definition."
               properties:
-                id: { type: "string" }
+                id: { type: string, minLength: 1 }
                 params:
+                  description: "Only declared parameter names and string values are accepted. Omitted optional values use the action defaults."
                   type: "object"
                   additionalProperties: { type: "string" }
       responses:
         "200":
-          description: "Command acknowledgement"
+          description: "Acknowledgement after the final access check, with optional game output"
           content:
             "application/json":
               schema:
                 type: "object"
                 required: ["ok"]
                 properties:
-                  ok: { type: "boolean" }
-                  raw: { type: "string" }
+                  ok: { type: boolean, const: true }
+                  raw:
+                    type: string
+                    description: >-
+                      A console shortcut can return live RCON output or up to 64 KiB of terminal
+                      output, including identifiers and concurrent game messages. Treat it as private.
+                      A delegated reply is limited to a recognized save confirmation or an anonymous
+                      player count with players.count. Silent commands omit this field.
+        "400": { description: "Invalid action or parameters" }
+        "403": { description: "Command or required effect is unavailable" }
         "404": { description: "Target is unavailable or hidden" }
+        "502": { description: "Game transport or reply unavailable" }
   '/servers/{name}/capabilities':
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -5302,7 +5480,31 @@ paths:
           description: >-
             Catalog readers receive a redacted effective template. Limited readers receive
             display fields for authorized actions, metrics and content controls.
-            Treat contentControl and removalOnly as read-only hints.
+            Treat consoleShortcut, moderation, contentControl and removalOnly as read-only hints.
+            The panel checks the caller's current permissions again before executing an action.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  spec:
+                    type: object
+                    additionalProperties: true
+                    properties:
+                      capabilities:
+                        type: object
+                        additionalProperties: true
+                        properties:
+                          actions:
+                            type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                              properties:
+                                id: { type: string }
+                                consoleShortcut: { type: boolean, const: true, readOnly: true, description: "Uses this user's live console access. The reply can include native game output." }
+                                moderation: { type: string, enum: [kick, ban, unban], readOnly: true, description: "Delegated moderation requires the corresponding player permissions." }
         '404':
           description: "The server is hidden or the effective template is unavailable."
   '/servers/{name}:capture':
@@ -5672,6 +5874,8 @@ paths:
       - { name: resourceVersion, in: query, schema: { type: string, minLength: 1 } }
     delete:
       summary: Remove this server's credentials after disabling the tunnel
+      parameters:
+        - { "$ref": "#/components/parameters/SettingsRevision" }
       responses:
         '204': { description: Credentials removed }
         '403': { description: Missing removal authority or shared credential }
@@ -5699,6 +5903,8 @@ paths:
         provider. Disable the tunnel and remove its credential before changing providers or frp
         recipients. Rotation keeps inactive keys unless the caller also has removal authority.
         Supply a fresh key. The panel refuses masked values and foreign or shared credentials.
+      parameters:
+        - { "$ref": "#/components/parameters/SettingsRevision" }
       requestBody:
         required: true
         content:

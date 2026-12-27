@@ -289,6 +289,10 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 		alexServerAccessJourney(t, admin, collab, collabIDInt, ns, gsName, tmpl, createdUID)
 	})
 
+	t.Run("delegate one uploaded PTY action without console access", func(t *testing.T) {
+		checkUploadedPTYDelegation(t, admin, collab, collabIDInt, ns)
+	})
+
 	// Test: owner can DELETE the server (cleanup + permission check).
 	t.Run("owner can DELETE server", func(t *testing.T) {
 		requireWrite(t, owner, http.MethodDelete, "", nil)

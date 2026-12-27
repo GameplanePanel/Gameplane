@@ -52,6 +52,7 @@ func TestMemberOptionAvailabilityRequiresFeatureOrRequest(t *testing.T) {
 	tgt := target("arena")
 	actor := Snapshot{Target: tgt, UserID: alex, enabled: true, PrimaryAdmin: true}
 	server := Server{Target: tgt, Object: &unstructured.Unstructured{Object: map[string]any{}}}
+	server.templateSpec = map[string]any{"consoleMode": "pty"}
 	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
 	options, err := Options(ctx, f.replica.DB, server, actor)
 	if err != nil {
@@ -59,6 +60,7 @@ func TestMemberOptionAvailabilityRequiresFeatureOrRequest(t *testing.T) {
 	}
 	for _, tc := range []struct{ action, status, hint string }{
 		{"power.restart", Permitted, ""},
+		{"console.send", Permitted, ""},
 		{"power.wake", Unavailable, "wake-disabled"},
 		{"members.invite", Unavailable, "member"},
 	} {
