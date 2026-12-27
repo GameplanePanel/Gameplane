@@ -159,8 +159,10 @@ For a malformed row, first inspect the error and take a database backup. Only if
 
 To create a recovery administrator, add `--username recovery-admin --password-stdin`, use `kubectl exec -i` and supply the password from a private file. Prefer a new username. The command rejects a pending invitation even with `--force`. For an existing account, `--force` replaces its password, lifts suspension, sets a manual primary `admin` role, invalidates earlier sessions and tokens, and deletes the account's SFTP keys and SFTP password, as a dashboard password reset does. Pass `--display-name` and `--email` to retain those values. They otherwise default to the username and an empty address. The provider change, optional archive and administrator update commit together. A failure leaves all three unchanged.
 
-While one SSO provider is the only sign-in method, the login page goes
-straight to it (see [Skipping the login page](oidc.md#skipping-the-login-page)).
+While one SSO provider is the only sign-in method and
+`api.oidc.autoRedirect` is `true` (the default), the login page goes straight
+to it (see [Skipping the login page](oidc.md#skipping-the-login-page)). An
+invitation link opens the invitation first.
 The break-glass adds a second method, which stops that. A failed sign-in ends
 on an error response and never returns to the login page, so there is no
 redirect loop. `/login?signed-out` shows the login page in every case. Signing

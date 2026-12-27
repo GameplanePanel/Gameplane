@@ -667,7 +667,7 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
 1. **Login** (`/login`) → `LoginPage`
    - Public, pre-auth, unauthenticated
    - Local username/password form + OIDC provider buttons
-   - Goes straight to the provider when it is the only method, unless `?signed-out` is set
+   - Goes straight to the provider when it is the only method and the API reports `autoRedirect: true`. It stays on the page with `?signed-out`, while an `#invite=` link is open, and in the demo build
    - No internal metrics/hostnames (privacy rule)
 
 2. **Dashboard** (`/`) → `DashboardPage`
