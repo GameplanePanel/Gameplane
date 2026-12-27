@@ -9,7 +9,7 @@ from check_gateway import one, render
 
 KEYS = {
     "version", "gamesNamespaces", "networkPolicies", "apiEnabled", "operatorEnabled", "standalone",
-    "imageRegistry", "imageTag", "podSecurityVersion", "clusterID", "databaseInstances", "databaseBackup",
+    "imageRegistry", "imageTag", "imagePullSecrets", "podSecurityVersion", "clusterID", "databaseInstances", "databaseBackup",
 }
 ADDONS = ["dns", "sftp", "mcp-server", "audit-syslog-bridge", "telemetry-receiver", "monitoring", "node-diagnostics"]
 
@@ -48,6 +48,7 @@ def main():
     assert data["networkPolicies"] == "true"
     assert data["imageRegistry"] == "ghcr.io/gameplanepanel/gameplane"
     assert data["imageTag"] == "dev", "an install that pins a tag passes it on to its add-ons"
+    assert data["imagePullSecrets"] == ""
     assert data["podSecurityVersion"] == "v1.34"
     assert data["clusterID"] == ""
     # No bundled database: the monitoring add-on renders nothing for one.
@@ -57,12 +58,13 @@ def main():
 
     custom = record(render({
         "gamesNamespace": "games-a", "operator": {"gameNamespaces": ["games-b", "games-a"]},
-        "networkPolicies": {"enabled": False}, "image": {"registry": "mirror.example/gameplane"},
+        "networkPolicies": {"enabled": False}, "image": {"registry": "mirror.example/gameplane", "pullSecrets": [{"name": "mirror"}, {"name": "spare"}]},
         "podSecurity": {"version": "v1.33"},
     }, namespace="panel"), namespace="panel")
     assert custom["gamesNamespaces"] == "games-a,games-b", custom["gamesNamespaces"]
     assert custom["networkPolicies"] == "false"
     assert custom["imageRegistry"] == "mirror.example/gameplane"
+    assert custom["imagePullSecrets"] == "mirror,spare"
     assert custom["podSecurityVersion"] == "v1.33"
 
     standalone_objects = render({"api": {"standalone": True}, "operator": {"enabled": False}})
