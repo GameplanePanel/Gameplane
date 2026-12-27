@@ -1735,8 +1735,8 @@ jobs:
           grep -q 'helm install gameplane-telemetry-receiver' /tmp/reuse-values-receiver.err
           # Spec 022: beta.8's receiver values had no persistence, dashboard or
           # ingestPow block. The add-on given such values (the blocks absent)
-          # still renders: no receiver PVC is added and no receiver
-          # ServiceMonitor renders without a token.
+          # still renders: no receiver PVC is added, and the receiver
+          # ServiceMonitor needs no dashboard token (spec 057).
           helm template gameplane-telemetry-receiver charts/gameplane-telemetry-receiver --namespace gameplane-system --values charts/gameplane-telemetry-receiver/ci/lint-values.yaml --set-string image.tag=dev \
             --set persistence=null --set dashboard=null --set ingestPow=null \
             --set serviceMonitor.enabled=true > /tmp/rendered-reuse-values-receiver.yaml
@@ -1746,7 +1746,7 @@ jobs:
           resources = {(d['kind'], d['metadata']['name']) for d in docs}
           assert ('Deployment', 'gameplane-telemetry-receiver') in resources
           assert ('PersistentVolumeClaim', 'gameplane-telemetry-receiver-data') not in resources, "values without a persistence block added receiver storage"
-          assert ('ServiceMonitor', 'gameplane-telemetry-receiver') not in resources, "receiver ServiceMonitor rendered without a dashboard token"
+          assert ('ServiceMonitor', 'gameplane-telemetry-receiver') in resources, "the receiver ServiceMonitor must not need a dashboard token"
           PY
           # Spec 022 FR-039: without an ingestPow block the receiver renders
           # the OD-5 defaults, with proof-of-work off.
