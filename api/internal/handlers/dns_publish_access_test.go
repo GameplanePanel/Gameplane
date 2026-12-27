@@ -52,12 +52,13 @@ func setTestHostname(t *testing.T, obj *unstructured.Unstructured, name string) 
 
 func (f *initialContentFixture) grantDNSZones(t *testing.T, zones ...string) {
 	t.Helper()
+	// PostgreSQL requires the permission before its selected targets.
+	f.grant(t, dnsPublishKey)
 	for _, zone := range zones {
 		if _, err := f.rt.Store.DB.ExecContext(t.Context(), "INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES ('inline-manager',?,?)", dnsPublishKey, "uid-"+zone); err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.grant(t, dnsPublishKey)
 }
 
 func TestDNSZoneOfPicksTheLongestZoneOnALabelBoundary(t *testing.T) {
