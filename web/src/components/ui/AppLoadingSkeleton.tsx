@@ -32,7 +32,7 @@ export function AppLoadingSkeleton({ statCount = 4 }: AppLoadingSkeletonProps) {
       <div className="hidden lg:flex">
         <aside className="flex w-[260px] shrink-0 flex-col border-r border-border bg-surface/60">
           {/* Brand block — real wordmark, skeleton cluster line */}
-          <div className="flex items-center gap-2 px-5 py-4">
+          <div className="flex h-16 shrink-0 items-center gap-2 border-b border-border px-5">
             <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/15">
               <ShieldCheck className="h-4 w-4 text-primary" />
             </div>
@@ -86,7 +86,7 @@ export function AppLoadingSkeleton({ statCount = 4 }: AppLoadingSkeletonProps) {
       {/* Main column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* TopBar skeleton */}
-        <header className="flex h-14 items-center justify-between gap-4 border-b border-border bg-background px-3 sm:px-6">
+        <header className="flex h-16 items-center justify-between gap-4 border-b border-border bg-background px-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2">
             <Skeleton className="h-3 w-20 rounded bg-surface" />
           </div>

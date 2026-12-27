@@ -81,7 +81,7 @@ export function Sidebar({
         variant === "fixed" ? "h-full w-[260px] shrink-0" : "w-full h-full"
       )}>
       {/* Header */}
-      <div className="flex items-center gap-2 px-5 py-4 border-b border-border">
+      <div className="flex h-16 shrink-0 items-center gap-2 border-b border-border px-5">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/15">
           <ShieldCheck className="h-4 w-4 text-primary" />
         </div>
