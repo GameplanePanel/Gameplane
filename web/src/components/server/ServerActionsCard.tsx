@@ -95,7 +95,8 @@ function actionIcon(name?: string): LucideIcon {
   return (name && iconMap[name]) || Zap;
 }
 
-type RunStatus = { action: ServerActionDecl; kind: "ok" | "err"; text: string; type?: "output" | "sent" };
+type SelectedAction = { target: string; action: ServerActionDecl };
+type RunStatus = { kind: "ok" | "err"; text: string; type?: "output" | "console" | "sent" };
 
 // ServerActionsCard renders the module-declared operator actions
 // (spec.capabilities.actions) as buttons. Actions with parameters or a
@@ -129,12 +130,18 @@ export function ServerActionsCard({
   const { Servers } = resourceClient;
   const qc = useQueryClient();
   const access = useResourceAccess();
-  const [active, setActive] = useState<ServerActionDecl | null>(null);
-  const [status, setStatus] = useState<RunStatus | null>(null);
+  const target = JSON.stringify([resourceTarget.cluster, resourceTarget.namespace, name, resourceTarget.uid]);
+  const [dialog, setDialog] = useState<SelectedAction | null>(null);
+  const [lastRun, setLastRun] = useState<(SelectedAction & { status?: RunStatus }) | null>(null);
+  const active = dialog?.target === target ? dialog.action : null;
 
   const declared = tmpl?.spec.capabilities?.actions ?? [];
   const available = hasServerAction(access, "actions.run") ? declared : [];
-  const candidates = available.filter(({moderation}) => {
+  const candidates = available.filter(({moderation, consoleShortcut}) => {
+    if (consoleShortcut) {
+      return consoleShortcut === true && !moderation && !!resourceTarget.uid &&
+        hasServerAction(access, "console.send") && hasServerAction(access, "logs.live");
+    }
     if (!moderation) return true;
     return hasServerAction(access, "players." + moderation) &&
       hasServerAction(access, moderation === "kick" ? "players.roster" : "players.bans");
@@ -168,38 +175,50 @@ export function ServerActionsCard({
     onSuccess: () => qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "server", name, ns) }),
   });
 
-  const run = useMutation<
-    { ok: boolean; raw?: string },
-    unknown,
-    { action: ServerActionDecl; params?: Record<string, string> }
-  >({
+  // A withdrawn selection cannot accept a late reply, even if the same
+  // shortcut returns before the request finishes. Keep raw text out of
+  // the mutation cache so clearing the selection also drops its output.
+  const finishRun = (request: SelectedAction, status: RunStatus) => {
+    setLastRun(current => current === request ? { ...request, status } : current);
+  };
+  const run = useMutation({
     gcTime: 0,
-    mutationFn: (vars) => Servers.runAction(name, { id: vars.action.id, params: vars.params }, ns),
-    onSuccess: (resp, vars) => {
-      void qc.invalidateQueries({ queryKey: ["fleet"] });
-      setActive(null);
-      // A successful CLI write or pod attach can confirm delivery only.
-      // Network RCON commands can legitimately return an empty reply.
-      if (!hasRcon || resolveTransport(vars.action, hasAgent) === "stdin") {
-        setStatus({ action: vars.action, kind: "ok", type: "sent", text: intl.formatMessage({ id: "web.components.server.server_actions_card.action_sent", defaultMessage: "{name} sent", description: "Server actions card: status line after a fire-and-forget action is sent; {name} is the action name" }, { name: vars.action.displayName }) });
+    mutationFn: async ({ request, params }: { request: SelectedAction; params?: Record<string, string> }) => {
+      const { action } = request;
+      const { raw } = await Servers.runAction(name, { id: action.id, params }, ns);
+      const output = !action.moderation && typeof raw === "string" ? raw : "";
+      if (action.consoleShortcut && output) {
+        finishRun(request, { kind: "ok", type: "console", text: output });
+      } else if (!hasRcon || resolveTransport(action, hasAgent) === "stdin") {
+        finishRun(request, { kind: "ok", type: "sent", text: intl.formatMessage({ id: "web.components.server.server_actions_card.action_sent", defaultMessage: "{name} sent", description: "Server actions card: status line after a fire-and-forget action is sent; {name} is the action name" }, { name: action.displayName }) });
       } else {
-        setStatus({
-          action: vars.action,
+        finishRun(request, {
           kind: "ok",
           type: "output",
-          text: !vars.action.moderation && resp.raw ? truncate(resp.raw, 200) : intl.formatMessage({ id: "web.components.server.server_actions_card.action_ran", defaultMessage: "{name} ran", description: "Server actions card: status line after an action returns no output; {name} is the action name" }, { name: vars.action.displayName }),
+          text: output ? truncate(output, 200) : intl.formatMessage({ id: "web.components.server.server_actions_card.action_ran", defaultMessage: "{name} ran", description: "Server actions card: status line after an action returns no output; {name} is the action name" }, { name: action.displayName }),
         });
       }
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["fleet"] });
+      setDialog(null);
       return qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "server-status", name) });
     },
-    onError: (err, vars) => {
-      setActive(null);
-      setStatus({ action: vars.action, kind: "err", text: errMsg(err, intl) });
+    onError: (err, { request }) => {
+      setDialog(null);
+      finishRun(request, { kind: "err", text: errMsg(err, intl) });
     },
   });
+  const submit = (action: ServerActionDecl, params?: Record<string, string>) => {
+    const request = { target, action };
+    setLastRun(request);
+    run.mutate({ request, params });
+  };
 
   const currentAction = (action: ServerActionDecl) => actions.find(a => a.id === action.id && JSON.stringify(a) === JSON.stringify(action));
-  if (status && !currentAction(status.action)) setStatus(null);
+  const currentRun = lastRun?.target === target && currentAction(lastRun.action) ? lastRun : null;
+  const status = currentRun?.status;
+  if (lastRun && !currentRun) setLastRun(null);
   // A metric Block removes both its declaration and the corresponding
   // prefill hint on the next template refresh. Keep the user's other edits
   // only if the action and every remaining parameter detail still match.
@@ -209,7 +228,7 @@ export function ServerActionsCard({
       !tmpl?.spec.capabilities?.status?.metrics?.some(metric => metric.id === param.currentFrom)
       ? { ...param, currentFrom: undefined } : param),
   }));
-  if (active && (!selected || !mayRun(active.id) || !transportReady(active))) setActive(null);
+  if (dialog && (!selected || !mayRun(selected.id) || !transportReady(selected))) setDialog(null);
 
   if (declared.length > 0 && actions.length === 0) return null;
   if (actions.length === 0) {
@@ -300,8 +319,8 @@ export function ServerActionsCard({
         title={a.description}
         onClick={() => {
           if (disabled || (a.moderation && !current())) return;
-          if (needsDialog) setActive(a);
-          else run.mutate({ action: a });
+          if (needsDialog) setDialog({ target, action: a });
+          else submit(a);
         }}
         className="flex w-full items-start gap-3 rounded-md px-2 py-2 text-left hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
       >
@@ -347,15 +366,15 @@ export function ServerActionsCard({
           >
             <span
               className={
-                ((status.kind === "ok" && status.type === "output") || status.kind === "err")
-                  ? "min-w-0 wrap-anywhere font-mono"
-                  : "min-w-0 wrap-anywhere"
+                status.type === "console"
+                  ? "min-w-0 max-h-64 overflow-y-auto whitespace-pre-wrap wrap-anywhere font-mono"
+                  : status.type === "sent" ? "min-w-0 wrap-anywhere" : "min-w-0 wrap-anywhere font-mono"
               }
             >
               {status.text}
             </span>
             <button
-              onClick={() => setStatus(null)}
+              onClick={() => setLastRun(null)}
               className={
                 status.kind === "ok" && status.type === "sent"
                   ? "shrink-0 text-xs text-success hover:text-success/80"
@@ -392,10 +411,10 @@ export function ServerActionsCard({
           readings={readings}
           pending={run.isPending}
           runDisabled={!serverRunning}
-          onCancel={() => setActive(null)}
+          onCancel={() => setDialog(null)}
           onRun={params => {
             if (!serverRunning || (selected.moderation && !current())) return;
-            run.mutate({ action:selected, params });
+            submit(selected, params);
           }}
         />
       )}

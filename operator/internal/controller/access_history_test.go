@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"testing"
 	"time"
@@ -70,6 +71,72 @@ func TestAccessHistoryAcrossUnobservedRollback(t *testing.T) {
 	}}
 	during := original.DeepCopy()
 	during.Spec.ServerAccess.Permissions[0].Action = "power.stop"
+	checkAccessHistoryRollback(t, r, gs, original, during, "start", "see")
+}
+
+func TestAccessHistoryInstalledQuickActionsAcrossRollback(t *testing.T) {
+	r, gs, tmpl := revisionFixture(t)
+	tmpl.UID = "installation-a"
+	tmpl.OwnerReferences = []metav1.OwnerReference{
+		*metav1.NewControllerRef(&metav1.ObjectMeta{Name: "unturned", UID: "module-a"}, gp.GroupVersion.WithKind("Module")),
+	}
+	tmpl.Spec.Game, tmpl.Spec.ConsoleMode = "unturned", "pty"
+	tmpl.Spec.Capabilities = &gp.CapabilitiesSpec{Actions: []gp.ServerActionSpec{
+		{ID: "set-day", DisplayName: "Set day", Transport: "stdin", Command: "Day"},
+		{ID: "save-world", DisplayName: "Save world", Transport: "stdin", Command: "Save"},
+	}}
+	const changed, stable = "quick:set-day", "quick:save-world"
+	defs := activeDefinitions(gs, tmpl)
+	if len(defs) != 2 || defs[changed] == "" || defs[stable] == "" || defs[changed] == defs[stable] {
+		t.Fatalf("expected two distinct quick actions without serverAccess, got %v", defs)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*gp.GameTemplate)
+	}{
+		{"manual", func(o *gp.GameTemplate) { o.OwnerReferences = nil }},
+		{"deleting", func(o *gp.GameTemplate) { now := metav1.Now(); o.DeletionTimestamp = &now }},
+		{"missing template UID", func(o *gp.GameTemplate) { o.UID = "" }},
+		{"passive", func(o *gp.GameTemplate) { o.OwnerReferences[0].Controller = nil }},
+		{"missing owner UID", func(o *gp.GameTemplate) { o.OwnerReferences[0].UID = "" }},
+		{"missing owner name", func(o *gp.GameTemplate) { o.OwnerReferences[0].Name = "" }},
+		{"foreign", func(o *gp.GameTemplate) { o.OwnerReferences[0].APIVersion = "other/v1" }},
+		{"wrong kind", func(o *gp.GameTemplate) { o.OwnerReferences[0].Kind = "GameServer" }},
+		{"shared", func(o *gp.GameTemplate) {
+			o.OwnerReferences = append(o.OwnerReferences, metav1.OwnerReference{Name: "other"})
+		}},
+	} {
+		other := tmpl.DeepCopy()
+		tc.edit(other)
+		if got := activeDefinitions(gs, other); len(got) != 0 {
+			t.Errorf("%s template acquired generated permissions %v", tc.name, got)
+		}
+	}
+
+	declared := tmpl.DeepCopy()
+	declared.Spec.ServerAccess = &gp.TemplateServerAccess{Permissions: []gp.TemplatePermission{{ID: "start", Action: "power.start"}}}
+	mixed := activeDefinitions(gs, declared)
+	declared.OwnerReferences = nil
+	manual := activeDefinitions(gs, declared)
+	if len(mixed) != 3 || len(manual) != 1 || manual["start"] == "" || mixed["start"] != manual["start"] {
+		t.Fatalf("explicit permission changed with installation: installed=%v manual=%v", mixed, manual)
+	}
+
+	revision, err := r.saveTemplateSnapshot(t.Context(), gs, tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := loadTemplateSnapshot(t.Context(), r.APIReader, gs, revision)
+	if err != nil || !maps.Equal(defs, activeDefinitions(gs, pinned)) {
+		t.Fatalf("pinned actions differ from the catalog: %v", err)
+	}
+	during := tmpl.DeepCopy()
+	during.Spec.Capabilities.Actions[0].Command = "Night"
+	checkAccessHistoryRollback(t, r, gs, pinned, during, changed, stable)
+}
+
+func checkAccessHistoryRollback(t *testing.T, r *GameServerReconciler, gs *gp.GameServer, original, during *gp.GameTemplate, changedID, stableID string) {
+	t.Helper()
 	ctx := t.Context()
 	commit := func(old, next *gp.GameTemplate) sa.DefinitionHistory {
 		t.Helper()
@@ -90,20 +157,20 @@ func TestAccessHistoryAcrossUnobservedRollback(t *testing.T) {
 		return h
 	}
 	first := commit(nil, original)
-	if len(first.Active) != 2 || len(first.Pages) != 0 {
+	if len(first.Active) != 2 || first.Active[changedID] == "" || first.Active[stableID] == "" || len(first.Pages) != 0 {
 		t.Fatalf("new target history %+v", first)
 	}
 	changed := commit(original, during)
 	returned := commit(during, original)
-	key := first.Active["start"]
+	key := first.Active[changedID]
 	page, err := r.readHistoryPage(ctx, gs, returned.Pages[key[:2]], key[:2])
-	if err != nil || page[key] == "" || first.Active["start"] != returned.Active["start"] || first.Active["start"] == changed.Active["start"] {
+	if err != nil || page[key] == "" || returned.Active[changedID] != key || changed.Active[changedID] == "" || changed.Active[changedID] == key {
 		t.Fatalf("lost first departure marker: page=%v err=%v", page, err)
 	}
-	untouched := first.Active["see"]
+	untouched := first.Active[stableID]
 	page, err = r.readHistoryPage(ctx, gs, returned.Pages[untouched[:2]], untouched[:2])
-	if err != nil || page[untouched] != "" {
-		t.Fatalf("unchanged view acquired departure: page=%v err=%v", page, err)
+	if err != nil || page[untouched] != "" || changed.Active[stableID] != untouched || returned.Active[stableID] != untouched {
+		t.Fatalf("unchanged permission acquired departure: page=%v err=%v", page, err)
 	}
 	alias := gs.DeepCopy()
 	alias.UID = "another"

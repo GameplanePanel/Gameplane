@@ -144,6 +144,10 @@ func securitySettingsTarget(w http.ResponseWriter, req *http.Request, reg *kube.
 }
 
 func (t rootPolicyTarget) actor(ctx context.Context) *auth.User {
+	return t.actorForImpact(ctx, nil)
+}
+
+func (t rootPolicyTarget) actorForImpact(ctx context.Context, review *rootImpactReview) *auth.User {
 	rt := access.RuntimeFrom(ctx)
 	if !accessRuntimeReady(rt) || rt.Registry != t.reg || !t.id.Verified() || !isPanelSession(ctx) || ctx.Err() != nil {
 		return nil
@@ -153,9 +157,15 @@ func (t rootPolicyTarget) actor(ctx context.Context) *auth.User {
 	if err != nil || ns != t.namespace || ctx.Err() != nil {
 		return nil
 	}
-	user, err := currentWorkloadRead(ctx, rt, t.client, cl, "*", workloadReadCheck{rootPolicy: true, verify: func(id scope.WorkloadIdentity, _ db.Reader) error {
+	if review != nil {
+		review.confirm(ctx)
+	}
+	user, err := currentWorkloadRead(ctx, rt, t.client, cl, "*", workloadReadCheck{rootPolicy: true, verify: func(id scope.WorkloadIdentity, q db.Reader) error {
 		if id != t.id {
 			return errScopeChanged
+		}
+		if review != nil {
+			return review.recheck(ctx, q, auth.UserFromContext(ctx).ID)
 		}
 		return nil
 	}})
@@ -166,44 +176,58 @@ func (t rootPolicyTarget) actor(ctx context.Context) *auth.User {
 	return user
 }
 
-// Count a server once, only if the actor can see a saved root override
-// and that authority survives the rest of enumeration.
-func rootImpact(ctx context.Context, rt *access.Runtime, actor int64, target rootPolicyTarget) rootRestartImpact {
-	var impact rootRestartImpact
-	reads := map[string]*collectionRead{}
-	cl := target.id.Cluster
+// Retain only the rows that passed the initial visibility check. Recheck
+// all of them in the same final snapshot as the control-plane authority.
+type rootImpactReview struct {
+	reads   []*collectionRead
+	partial bool
+}
+
+func rootImpact(ctx context.Context, rt *access.Runtime, target rootPolicyTarget) *rootImpactReview {
+	review := &rootImpactReview{}
+	seen := make(map[string]bool)
 	for _, ns := range scope.AllowedNamespaces {
-		if _, ok := reads[ns]; ok {
+		if seen[ns] {
 			continue
 		}
-		read := beginCollection(ctx, rt, target.client, cl, ns)
-		reads[ns] = read
+		seen[ns] = true
+		read := beginCollection(ctx, rt, target.client, target.id.Cluster, ns)
 		if read == nil || !target.id.Covers(read.id) {
-			impact.Partial = true
+			review.partial = true
 			continue
 		}
-		list, err := rt.Registry.ListServers(ctx, cl, ns)
-		if err != nil {
-			impact.Partial = true
-			continue
+		views, partial := rt.ReviewServerViews(ctx, read.pin, read.id)
+		review.partial = review.partial || partial
+		for _, view := range views {
+			if visibleRootOverride(ctx, view.Server, view.Snapshot) && !read.record(view.Server.Object, view.Snapshot) {
+				review.partial = true
+			}
 		}
-		for i := range list {
-			server, err := rt.CurrentInventory(ctx, cl, ns, &list[i])
-			if err != nil {
-				impact.Partial = true
-				continue
-			}
-			snap, err := access.Load(ctx, rt.Store, actor, server.Target)
-			if err != nil || visibleRootOverride(ctx, server, snap) && !read.record(server.Object, snap) {
-				impact.Partial = true
-			}
+		if len(read.rows) != 0 {
+			review.reads = append(review.reads, read)
 		}
 	}
-	for _, read := range reads {
-		if read == nil || len(read.rows) == 0 {
-			continue
+	return review
+}
+
+// Keep external lookups out of the policy transaction, including when a
+// standalone registration shares the SQLite connection.
+func (review *rootImpactReview) confirm(ctx context.Context) {
+	for i, read := range review.reads {
+		if read.confirm(ctx) == nil {
+			review.reads[i] = nil
+			review.partial = true
 		}
-		if _, ok := read.current(ctx); !ok {
+	}
+}
+
+func (review *rootImpactReview) result() *rootRestartImpact {
+	if review == nil {
+		return nil
+	}
+	impact := &rootRestartImpact{Partial: review.partial}
+	for _, read := range review.reads {
+		if read == nil || !read.pin.Current(read.rt.Registry, read.id.Cluster) {
 			impact.Partial = true
 			continue
 		}
@@ -214,6 +238,17 @@ func rootImpact(ctx context.Context, rt *access.Runtime, actor int64, target roo
 		}
 	}
 	return impact
+}
+
+func (review *rootImpactReview) recheck(ctx context.Context, q db.Reader, actor int64) error {
+	for _, read := range review.reads {
+		if read != nil {
+			if err := read.recheckPolicy(ctx, q, actor); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func visibleRootOverride(ctx context.Context, server access.Server, snap access.Snapshot) bool {

@@ -7,12 +7,12 @@
 
 Shared SSRF/egress dial-guard restricting outbound connections so they cannot be aimed at cloud instance-metadata endpoints or other cluster-internal SSRF targets. Enforced at dial time to defeat DNS rebinding past a name-based allowlist. Used by:
 - **Operator reconciliation** (module-source HTTP/git fetches)
-- **API gateway** (notification sinks, Steam resolver)
+- **API gateway** (notification sinks, OIDC, audit sinks, remote cluster endpoints, telemetry, Steam resolver, mod registries, theme sources)
 - **Agent sidecar** (mod downloads, WebSocket RCON)
 
 via two deliberately different policies that must remain separately selectable:
 - **`IsAllowed`** (operator & API, permissive): admin-configured infrastructure (private registries, notification sinks, loopback RCON).
-- **`IsPublic`** (agent & API Steam resolver, strict): user-supplied targets (mod URLs, Steam names).
+- **`IsPublic`** (agent, API Steam resolver and mod registries, strict): user-supplied targets (mod URLs, Steam names, registry queries).
 
 ## Responsibilities
 
@@ -47,7 +47,7 @@ Single package; no subdirectories or internal structure.
 
 ### Policy functions
 
-- **`IsAllowed(ip net.IP) bool`** — operator policy (permissive). Allows globally routable and private (RFC1918 / ULA) addresses; loopback; disallows unspecified, multicast, link-local, and NAT64/6to4 prefixes that can wrap link-local addresses. Designed for self-hosted infrastructure (private registries on 10.0.0.0/8 or loopback).
+- **`IsAllowed(ip net.IP) bool`** — operator policy (permissive). Allows globally routable and private (RFC1918 / ULA) addresses; loopback; disallows unspecified, multicast, link-local, the cloud-metadata addresses `fd00:ec2::254` and `100.100.100.200`, and NAT64/6to4 prefixes that can wrap link-local addresses. Designed for self-hosted infrastructure (private registries on 10.0.0.0/8 or loopback).
 - **`IsPublic(ip net.IP) bool`** — agent policy (strict). Allows only globally routable unicast addresses; disallows loopback, private (RFC1918 / ULA), link-local, multicast, unspecified, and reserved/special-use ranges (test networks, RFC 6598 CGNAT, NAT64/6to4, documentation blocks).
 
 ### Metadata detection
@@ -77,7 +77,7 @@ Single package; no subdirectories or internal structure.
 
 ## Key invariants
 
-- **Two policies must remain separate.** Collapsing `IsAllowed` and `IsPublic` would either re-open the SSRF the agent guards against (if strict rules apply to the operator) or break self-hosted registries (if permissive rules apply to the agent). Tests (`TestIsPublic`) explicitly assert the split via a `policy split broken` check.
+- **Two policies must remain separate.** Collapsing `IsAllowed` and `IsPublic` would either re-open the SSRF the agent guards against (if permissive rules apply to the agent) or break self-hosted registries (if strict rules apply to the operator). Tests (`TestIsPublic`) explicitly assert the split via a `policy split broken` check.
 - **Dial-time enforcement.** The `Control` hook runs after name resolution but before the connection is established, so it sees the real destination IP and defeats DNS rebinding past a name-based allowlist.
 - **No proxy bypass.** `HTTPClient` sets `Proxy: nil` to ensure the dial guard is authoritative; a forward proxy in the pod environment would hide the destination.
 - **IPv4-mapped and IPv4-compatible IPv6 handling.** The `normalize()` helper converts IPv4-mapped (`::ffff:a.b.c.d`) and IPv4-compatible (deprecated, but still covered: `::a.b.c.d`) IPv6 addresses to their 4-byte form so IPv4 reserved-prefix checks apply uniformly.
@@ -93,7 +93,7 @@ Single package; no subdirectories or internal structure.
 - **SSRF prevention.** Both policies block unroutable addresses and ranges that can be exploited to reach cluster-internal services or cloud metadata endpoints. `IsAllowed` (operator) permits private addresses because self-hosted registries are legitimate internal endpoints; `IsPublic` (agent) forbids them because untrusted mod URLs should not be allowed to reach the cluster.
 - **RFC 6598 CGNAT.** Several Kubernetes setups (EKS custom networking, GKE, Cilium/Calico) use the RFC 6598 CGNAT range (100.64.0.0/10) for node/pod addressing. Blocking it in `IsPublic` prevents a malicious mod URL from reaching cluster-internal hosts via that range.
 - **NAT64 / 6to4 translation prefixes.** The `64:ff9b::/96` (NAT64 well-known) and `2002::/16` (6to4) IPv6 prefixes can wrap IPv4 addresses, including link-local (169.254.0.0/16). Both policies block them defensively.
-- **Metadata hostname whitelisting.** `HostIsMetadata` catches known cloud providers; the address-based check catches metadata endpoints by IP. Together they provide defense in depth.
+- **Metadata hostname blocking.** `HostIsMetadata` catches known cloud providers; the address-based check catches metadata endpoints by IP. Together they provide defense in depth.
 
 ## Testing & coverage
 
@@ -108,7 +108,7 @@ Single package; no subdirectories or internal structure.
 
 - **`docs/architecture.md`** — overview of netguard in the operator/agent's security boundaries.
 - **`docs/security.md`** — threat model and SSRF defense rationale.
-- **`bundlefetch/{oci,source}`** (used by `operator/internal/modsrc`) — module-source fetches via `IsAllowed`.
+- **`bundlefetch/{oci,source,verify}`** (used by `operator/internal/modsrc` and the API's theme sources) — source fetches and signature checks via `IsAllowed`.
 - **`agent/internal/rcon/websocket.go`** — loopback WebSocket RCON via `IsAllowed`.
 - **`agent/internal/mods/mods.go`** — mod downloads via `IsPublic`.
 - **`api/internal/notify/{notify,deliver}.go`** — admin-configured notification sinks via `IsAllowed`.

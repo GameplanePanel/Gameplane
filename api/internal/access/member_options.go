@@ -113,6 +113,9 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 			return
 		}
 		req := server.Request(g.Action, sel, Projection(g.Action))
+		if g.Action == "console.send" {
+			req = server.consoleRequest()
+		}
 		if sel.Mode == "subtree" {
 			req.Selector.Mode = "exact"
 		}

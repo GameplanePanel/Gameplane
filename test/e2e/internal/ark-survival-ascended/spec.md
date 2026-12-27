@@ -18,11 +18,13 @@ This test is part of the `bot-heavy` bucket and does not run by default in CI. T
 GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=ark-survival-ascended make test-e2e-keep
 ```
 
+The probe needs RCON, which this image leaves off and the test does not turn on. The test cannot pass as it is: RCON must first be enabled in `GameUserSettings.ini` on the server that the test creates, while the test runs (see [Console and RCON](#console-and-rcon)).
+
 A successful run is the only event that licenses updating `Last Verified` to the current date.
 
 **Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/ark-survival-ascended`  
-**Dependencies:** stdlib only (Go 1.25+); tested against mschnitzer/asa-linux-server:1.5.1
+**Dependencies:** stdlib and `protocol/joindepth`; the test pins mschnitzer/asa-linux-server:1.5.1
 
 ## Purpose
 
@@ -61,44 +63,32 @@ test/e2e/internal/ark-survival-ascended/
 └── spec.md                     # This file
 ```
 
-The probe imports only the shared `probe` package from `test/e2e/internal/`. No game-specific protocol implementation; ARK has no standard query protocol (A2S, LiteNetLib, etc.) that CI can speak.
+The probe imports only the shared `protocol/joindepth` package from `test/e2e/internal/`. No game-specific protocol implementation; ARK has no standard query protocol (A2S, LiteNetLib, etc.) that CI can speak.
 
 ## External interface / contracts
 
-### Shared Probe Package
+### Verdict contract
 
-(Defined in `test/e2e/internal/probe/probe.go`.)
-
-```go
-var ErrFatal error
-type Depth string
-const (Joined Depth = "JOINED"; Partial Depth = "PARTIAL"; Query Depth = "QUERY")
-type Flags struct { Addr string; Deadline time.Duration; Expect Depth }
-func ParseFlags() Flags
-func Retry(ctx context.Context, what string, attempt time.Duration, fn func(context.Context) error) error
-func Main(f Flags, run func(context.Context) (Depth, error))
-```
+The probe does not use `probe.Main` from `test/e2e/internal/probe`. It uses `test/e2e/internal/protocol/joindepth`: it parses `-addr`, `-deadline`, `-expect-depth` and `-expect-fail` itself, prints a `VERDICT` line and exits with `joindepth.ExitCodeFromVerdict`.
 
 ### App (`app.go`)
 
 **`func main()`**
-- Calls `probe.ParseFlags()` to register and parse shared flags (`-addr`, `-deadline`, `-expect-depth`).
-- Calls `probe.Main()` with a closure that runs `probeARK`.
-- Exits 0 only if `probeARK` returns the expected depth.
+- Parses the flags `-addr`, `-deadline`, `-expect-depth` and `-expect-fail`.
+- Calls `probeARK`, prints the `VERDICT` line and exits with the `joindepth` exit code.
 
-**`func probeARK(ctx context.Context, addr string) (probe.Depth, error)`**
-- Retries UDP connectivity on the game port until successful or deadline expires.
-- Sends a minimal probe packet (single 0x00 byte) and logs any response (hex-encoded).
-- Returns `probe.Query` if the server is reachable, or an error if the server is not listening.
+**`func probeARK(ctx context.Context, addr string) *joindepth.ProbeVerdict`**
+- Takes the host from `addr` and retries a TCP connect to the RCON port (27020) until it succeeds or the deadline expires.
+- Returns `QUERY` when the connection is accepted, or an unknown depth with an error.
 
 ## Measured connectivity evidence
 
-**Date:** Not yet measured (probe under development, awaiting first CI run)  
+**Date:** Not yet measured (awaiting a first hand run)  
 **Server:** mschnitzer/asa-linux-server:1.5.1  
 **Ports probed:** TCP 27020 (RCON)  
 **Other ports available:** UDP 7777 (game), UDP 7778 (peer) — not probed, UDP dial is not falsifiable
 
-The probe will measure server responsiveness on first CI run. RCON port TCP connectivity (QUERY depth) is the honest measurement, since:
+RCON port TCP connectivity (QUERY depth) is the honest measurement, since:
 - ARK's join protocol requires EOS/Steam identity
 - ARK's game port has no query mechanism  
 - TCP handshake on RCON is the only falsifiable test without protocol knowledge
@@ -120,20 +110,20 @@ The probe will measure server responsiveness on first CI run. RCON port TCP conn
 ## Dependencies
 
 **Internal to `test/e2e/internal/`:**
-- `probe` — shared harness and Depth type
+- `protocol/joindepth`: depth and verdict types
 
 **External:**
-- Stdlib only: `context`, `encoding/hex`, `fmt`, `log`, `net`, `time`.
+- Stdlib only: `context`, `flag`, `fmt`, `log`, `net`, `os`, `time`.
 
 No external modules.
 
 ## Security considerations
 
-1. **No credentials in argv.** The probe packet is a single 0x00 byte; no passwords, tokens, or authentication attempts are made.
+1. **No credentials in argv.** No passwords, tokens, or authentication attempts are made.
 
-2. **No attempt to join the game.** The probe is read-only; it dials and reads but does not authenticate or inject commands.
+2. **No attempt to join the game.** The probe only opens a TCP connection; it does not authenticate or inject commands.
 
-3. **UDP diagnostics only.** The probe sends and reads UDP packets; no state modification is possible.
+3. **No data sent.** The probe sends nothing over the connection; no state modification is possible.
 
 ## Testing & coverage
 
@@ -151,12 +141,12 @@ No external modules.
 **Configured budgets:**
 - **Ready timeout budget:** 20 minutes (configured in `ark_bot_e2e_test.go`). ARK requires pulling a ~20GB image from registry and extracting SteamCMD files, so a long boot time is expected.
 - **Storage size:** 30Gi (allocated in PVC; covers Steam cache, SteamCMD cache, server-files, and cluster-shared data as documented in the template).
-- **Probe deadline:** 6 minutes (configured in `ark_bot_e2e_test.go`; how long the in-cluster probe retries UDP connectivity before timing out).
+- **Probe deadline:** 6 minutes (configured in `ark_bot_e2e_test.go`; how long the in-cluster probe retries the TCP connect before timing out).
 - **CPU/memory requests:** 2 CPU, 10Gi memory; limits 6 CPU, 20Gi memory.
 
-**Measurements:** None yet (under development).
+**Measurements:** None yet.
 
-These budgets are conservative starting points informed by the template's resource declarations. Actual performance will be measured and recorded after first CI run.
+These budgets are conservative starting points informed by the template's resource declarations. Actual performance will be measured and recorded after a first hand run.
 
 ### Readiness Probe
 
@@ -176,7 +166,7 @@ A one-time manual step is required: the admin must edit GameUserSettings.ini dir
 
 ### Heavy Set
 
-ARK: Survival Ascended is deliberately in the **heavy set** of bot tests (not in the default `make test-e2e` run). It is enabled only with `GAMEPLANE_E2E_GAMES=all` and `GAMEPLANE_E2E_REUSE_CLUSTER=1`. The heavy set never runs in CI.
+ARK: Survival Ascended is deliberately in the **heavy set** of bot tests (not in the default `make test-e2e` run). It is enabled only with `GAMEPLANE_E2E_GAME_BOT=1` and `GAMEPLANE_E2E_GAMES` set to `all` or a list that names it. The heavy set never runs in CI.
 
 **Why:** ARK's image is ~20GB. GitHub-hosted runners have ~14GB usable disk after the OS and Docker overhead. A single ARK server exhausts node disk, and concurrent other tests would compete for space.
 

@@ -56,6 +56,18 @@ func (p *AccessTemplatePage) proof(ctx context.Context, name string) (*corev1.Co
 	return load()
 }
 
+// InstalledModuleUID identifies the sole controlling Module of a live template.
+func InstalledModuleUID(tmpl *unstructured.Unstructured) string {
+	if tmpl == nil || tmpl.GetDeletionTimestamp() != nil || tmpl.GetUID() == "" || len(tmpl.GetOwnerReferences()) != 1 {
+		return ""
+	}
+	owner := metav1.GetControllerOf(tmpl)
+	if owner == nil || owner.APIVersion != "gameplane.local/v1alpha1" || owner.Kind != "Module" || owner.Name == "" || owner.UID == "" {
+		return ""
+	}
+	return string(owner.UID)
+}
+
 // ResolveAccessTemplate checks the worker's immutable operator evidence. A
 // manual or unsigned installation may be separately reviewed under its own UID.
 func ResolveAccessTemplate(ctx context.Context, client *Client, operatorNamespace, registrationUID string, tmpl *unstructured.Unstructured, image, dataRoot string) (AccessTemplate, error) {
@@ -90,8 +102,8 @@ func (p *AccessTemplatePage) Resolve(ctx context.Context, tmpl *unstructured.Uns
 		}
 		result.Identity = identity
 	}
-	result.Candidate, result.Reviewable = validator.EffectiveAccess(result.Identity, spec, image, dataRoot)
-	for _, p := range result.Permissions {
+	result.Candidate, result.Reviewable = validator.EffectiveTemplateAccess(result.Identity, spec, image, dataRoot, InstalledModuleUID(tmpl) != "")
+	for _, p := range result.AllPermissions() {
 		result.Definitions[p.ID] = p.Definition
 	}
 	for _, role := range result.Roles {

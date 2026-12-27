@@ -254,27 +254,41 @@ func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.Work
 			}
 		}
 	}
+	var available []inheritedRole
+	if len(proposed.ServerRoles) > 0 {
+		roles, err := a.inheritedRights(ctx, tx, target)
+		if err != nil {
+			return false, err
+		}
+		available = roles
+	}
 	var effects []serveraccess.Grant
-	wanted := make([]inheritedRole, 0, len(proposed.ServerRoles))
 	for _, inherited := range proposed.ServerRoles {
 		grants, complete, err := a.templates.Expand(ctx, tx, inherited.ID, inherited.Grants)
 		if err != nil || !complete {
 			return false, err
 		}
 		inherited.Grants = grants
+		if !canConveyServerRole(available, inherited) {
+			return false, nil
+		}
 		effects = append(effects, grants...)
-		wanted = append(wanted, inherited)
+		for _, grant := range grants {
+			checks, verified, err := a.templates.EffectChecks(ctx, tx, grant)
+			if err != nil || !verified {
+				return false, err
+			}
+			if !coversPrerequisites(available, inherited, grant, checks) {
+				return false, nil
+			}
+			effects = append(effects, checks...)
+		}
 	}
 	blocked, err := access.ScopeBlocks(ctx, tx, a.user.ID, target, effects, proposed.Permissions...)
-	if err != nil {
-		return false, err
-	}
-	if len(blocked) > 0 {
-		return false, nil
-	}
-	if len(proposed.ServerRoles) == 0 {
-		return true, nil
-	}
+	return len(blocked) == 0 && err == nil, err
+}
+
+func (a scopeActor) inheritedRights(ctx context.Context, tx *sql.Tx, target scope.WorkloadIdentity) ([]inheritedRole, error) {
 	var available []inheritedRole
 	for _, g := range a.grants {
 		if !a.verified[g.Scope] || !g.Scope.Covers(target) {
@@ -282,12 +296,12 @@ func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.Work
 		}
 		r, err := readWorkloadRole(ctx, tx, g.Role)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, role := range r.ServerRoles {
 			grants, complete, err := a.templates.Expand(ctx, tx, role.ID, role.Grants)
 			if err != nil {
-				return false, fmt.Errorf("expand delegate server rights: %w", err)
+				return nil, fmt.Errorf("expand delegate server rights: %w", err)
 			}
 			if complete {
 				role.Grants = grants
@@ -295,12 +309,7 @@ func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.Work
 			}
 		}
 	}
-	for _, role := range wanted {
-		if !canConveyServerRole(available, role) {
-			return false, nil
-		}
-	}
-	return true, nil
+	return available, nil
 }
 
 // Delegation can only originate with the primary administrator. A scope
@@ -332,14 +341,21 @@ func canConveyServerRole(available []inheritedRole, want inheritedRole) bool {
 		if err != nil || !coversInheritedGrant(available, want.ID, grant, "", false) {
 			return false
 		}
-		origin := want.Template
-		if ref := grant.TemplatePermission; ref != nil {
-			origin = ref.Template
+		if !coversPrerequisites(available, want, grant, views) {
+			return false
 		}
-		for _, view := range views {
-			if !coversInheritedGrant(available, want.ID, view, origin, true) {
-				return false
-			}
+	}
+	return true
+}
+
+func coversPrerequisites(available []inheritedRole, want inheritedRole, grant serveraccess.Grant, required []serveraccess.Grant) bool {
+	origin := want.Template
+	if ref := grant.TemplatePermission; ref != nil {
+		origin = ref.Template
+	}
+	for _, check := range required {
+		if !coversInheritedGrant(available, want.ID, check, origin, true) {
+			return false
 		}
 	}
 	return true
@@ -376,6 +392,10 @@ func coversInheritedGrant(available []inheritedRole, roleID string, grant server
 						// Conditional authority cannot supply an independent grant.
 						return false
 					}
+				} else if grant.TemplatePermission != nil && (grant.Action == "actions.run" || grant.Action == "metrics.view") {
+					// An unqualified selector cannot authorize a reviewed
+					// command or metric on future installations.
+					return false
 				}
 				return have.Covers(want)
 			})

@@ -351,44 +351,7 @@ func (h *ownershipHandler) setCollaborators(w http.ResponseWriter, req *http.Req
 
 // getOwnedServers returns GameServers visible to the caller on the selected cluster.
 func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Request) {
-	k, ok := h.cluster(w, req)
-	if !ok {
-		return
+	if collectionAuthorized(w, req, h.reg, h.db) {
+		selectedCollection(w, req, h.reg, "servers", true)
 	}
-	rt := access.RuntimeFrom(req.Context())
-	out := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{}}
-	out.SetAPIVersion("gameplane.local/v1alpha1")
-	out.SetKind("GameServerList")
-	cl := scope.RequestedCluster(req)
-	type pending struct {
-		read *collectionRead
-		list *unstructured.UnstructuredList
-	}
-	scopes := make([]pending, 0, len(scope.AllowedNamespaces))
-	seen := map[string]bool{}
-	for _, ns := range scope.AllowedNamespaces {
-		if seen[ns] {
-			continue
-		}
-		seen[ns] = true
-		read := beginCollection(req.Context(), rt, k, cl, ns)
-		if read == nil {
-			continue
-		}
-		list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(req.Context(), metav1.ListOptions{})
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		if list == nil {
-			continue
-		}
-		projectServerRows(req.Context(), list, read)
-		scopes = append(scopes, pending{read, list})
-	}
-	for _, rows := range scopes {
-		rows.read.finish(req.Context(), rows.list)
-		out.Items = append(out.Items, rows.list.Items...)
-	}
-	writeJSON(w, out)
 }
