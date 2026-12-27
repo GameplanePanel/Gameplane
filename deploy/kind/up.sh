@@ -229,6 +229,10 @@ fi
 install_metallb
 apply_metallb_pools
 
+# CloudNativePG runs the panel's PostgreSQL database, the default of a new
+# install (spec 055). `make dev-install` asks for one copy of it.
+KUBE_CONTEXT="${KCTX}" "${HERE}/cnpg.sh" install
+
 # Control-plane namespace. The games namespace (Values.gamesNamespace)
 # is created and owned by the Helm chart's templates/namespaces.yaml —
 # pre-creating it here makes `helm install` fail, because Helm refuses to
@@ -244,3 +248,4 @@ echo
 echo "✓ cluster ${CLUSTER} ready"
 echo "  kubectl config use-context kind-${CLUSTER}"
 echo "  MetalLB ${METALLB_VERSION} with pools pool-us-east (auto-assign) and pool-us-west (explicit only)"
+echo "  CloudNativePG $("${HERE}/cnpg.sh" version) for the panel database"

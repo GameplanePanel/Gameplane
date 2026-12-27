@@ -331,7 +331,7 @@ The `make dev-up` target:
 
 1. creates a kind cluster from `deploy/kind/cluster.yaml` and a local
    OCI registry at `localhost:5001` (reachable from cluster pods as
-   `kind-registry:5000`),
+   `kind-registry:5000`), and installs MetalLB and CloudNativePG in it,
 2. loads every locally-built image (operator, api, web, agent, and every
    optional component's image),
 3. pushes every directory under `modules/` (35 module directories at last count, 34 games plus the Minecraft Proxy module — see
@@ -340,7 +340,8 @@ The `make dev-up` target:
 4. installs the Helm chart from `charts/gameplane/` with a default
    `ModuleSource` pointing at the local registry — the operator
    indexes it within seconds and the modules show up in the dashboard's
-   Modules page.
+   Modules page. The panel database is PostgreSQL with one copy
+   (`make dev-up DB_COPIES=3` for three).
 
 See [`docs/module-authoring.md`](docs/module-authoring.md) for the
 bundle format and how to author additional modules.

@@ -504,7 +504,7 @@ The Helm chart itself (`charts/gameplane/Chart.yaml`) declares no chart dependen
   dependency surface — the same reasoning that keeps `netguard`,
   `gameaction`, `audit-syslog-bridge`, and `telemetry-receiver` this lean.
 - **Persistence drivers.** The release API image includes pgx and modernc SQLite.
-  SQLite is the default at runtime. The PostgreSQL kind lane exercises the same
+  The chart gives a new install PostgreSQL; the binary on its own, and with it Docker Compose, starts on SQLite. The PostgreSQL kind lane exercises the same
   API build used by the SQLite lane. Custom Go builds may omit the `postgres`
   tag to produce a SQLite-only binary.
 - **CloudNativePG is installed by the administrator, not by the chart.** The

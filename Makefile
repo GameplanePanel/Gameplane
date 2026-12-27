@@ -484,6 +484,11 @@ else
 ADDRESS_MANAGER ?= metallb
 endif
 
+# Copies of the panel's PostgreSQL database (spec 055). deploy/kind/up.sh
+# installs CloudNativePG, which runs it; on a remote cluster it must already be
+# there (deploy/kind/cnpg.sh install). An install that runs on SQLite keeps it.
+DB_COPIES ?= 1
+
 dev-up: ## Create/prepare cluster + install Gameplane (CLUSTER=kind|remote)
 	@hack/need.sh $(if $(filter remote,$(CLUSTER)),docker kubectl helm oras,docker kind kubectl helm oras)
 ifeq ($(CLUSTER),remote)
@@ -527,6 +532,7 @@ dev-install: ## Install Gameplane Helm chart into the selected cluster
 		--set-string "image.tag=$(TAG)" \
 		--set-string "image.registry=$(REGISTRY)" \
 		--set operator.addressManager=$(ADDRESS_MANAGER) \
+		--set api.db.bundled.instances=$(DB_COPIES) \
 		--set defaultModuleSource.type=oci \
 		--set defaultModuleSource.oci.url=$(MODULE_SOURCE_URL) \
 		--set defaultModuleSource.oci.insecure=$(MODULE_SOURCE_INSECURE) \
