@@ -27,7 +27,7 @@ func TestResolve_Defaults(t *testing.T) {
 func TestResolveScopedChecksEveryArgument(t *testing.T) {
 	decl := Param{Name: "seconds", Type: "int", Default: "1"}
 	params := []Param{decl}
-	for _, values := range []map[string]string{nil, {"seconds": "1"}} {
+	for _, values := range []map[string]string{nil, {"seconds": ""}, {"seconds": "1"}} {
 		if got, err := ResolveScoped(params, values); err != nil || got["seconds"] != "1" {
 			t.Fatalf("declared parameters: %v, %v", got, err)
 		}

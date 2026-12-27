@@ -242,6 +242,20 @@ func TestIndividuallyPublishedQuickActionRequiresAssignment(t *testing.T) {
 	if !stdin.called || stdin.capture || len(stdin.lines) != 1 || stdin.lines[0] != "Save" {
 		t.Fatal("expected only the assigned Save command without console capture")
 	}
+	*stdin = fakeStdinWriter{afterWrite: func() {
+		if _, err := f.rt.Store.DB.ExecContext(ctx, `UPDATE server_access_memberships SET grants='[{"action":"server.view"}]' WHERE user_id=42`); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	f.post(save, 403, "")
+	if !stdin.called || stdin.capture {
+		t.Fatal("expected a silent delegated action to lose its assignment after dispatch")
+	}
+	stdin.called = false
+	f.post(save, 403, "")
+	if stdin.called {
+		t.Fatal("revoked action reached the terminal again")
+	}
 }
 
 func TestDelegatedSaveRechecksAssignmentBeforeReturningAcknowledgement(t *testing.T) {

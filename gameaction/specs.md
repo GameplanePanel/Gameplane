@@ -85,9 +85,9 @@ type Command struct {
 The API and agent limit each request to 16 KiB before decoding. The scoped
 decoder accepts one JSON object with a string `id`, an optional string
 `definition` and optional `params` containing string values. It rejects
-duplicate keys, including case aliases, and explicit nulls. Omit optional
-parameters to use declared defaults. An explicit empty string remains a
-supplied value.
+duplicate keys, including case aliases, and explicit nulls. Omit a parameter
+to use its declared default. An optional parameter also uses the default
+for an empty string. A required parameter rejects an explicit empty string.
 
 The API selects the authorization path and supplies the effective RCON
 definition itself. A client value for `definition` or `consoleShortcut`
@@ -110,7 +110,7 @@ Validates raw user values against declared parameters. Returns a sanitized map o
 
 Behavior:
 - Rejects a required param that was explicitly given an empty value, before any default is applied.
-- Fills missing params with their declared defaults.
+- Fills omitted parameters and empty optional values with their declared defaults.
 - Rejects parameters whose required=true and (post-default) value is empty or whitespace-only.
 - For non-empty values, calls `validateParam`, which:
   - **`int` type:** parses as base-10 int64 (post-trim), returns trimmed string; rejects non-integer strings.

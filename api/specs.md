@@ -324,9 +324,10 @@ including after a rollback to the same definition. Each reapproval advances
 the approval epoch. Preview and save both reject the wrong operation.
 
 The API sends a definition digest to the agent's `/scoped/actions/run`
-for RCON. Stdin uses pod attach on the selected cluster. After receiving
-a reply, the API rechecks authority for the same server UID and command
-before releasing output. Success without output returns `{"ok":true}`.
+for RCON. Stdin uses pod attach on the selected cluster. Both paths
+recheck authority for the same server UID and command before returning
+output or acknowledging success. This includes a silent terminal, which
+returns `{"ok":true}` only while the caller still has access.
 
 The optional `raw` string for a console shortcut can contain player
 identifiers and ban details from RCON. A PTY shortcut captures up to

@@ -452,11 +452,17 @@ func (p *proxy) runStdinAction(w http.ResponseWriter, req *http.Request, ns, nam
 	reply := actionRunResp{OK: true}
 	if capture && output != "" {
 		live, err := serverPodForUID(req.Context(), p.k, ns, name, p.remoteUID)
-		if err != nil || podUID == "" || string(live.UID) != podUID || !guard.current(req.Context()) {
+		if err != nil || podUID == "" || string(live.UID) != podUID {
 			http.Error(w, "command unavailable", http.StatusForbidden)
 			return
 		}
 		reply.Raw = strings.TrimSpace(output)
+	}
+	// A silent command still returns an acknowledgement. Recheck the
+	// selected authority even when this caller cannot read terminal output.
+	if guard != nil && !guard.current(req.Context()) {
+		http.Error(w, "command unavailable", http.StatusForbidden)
+		return
 	}
 	writeJSON(w, reply)
 }
