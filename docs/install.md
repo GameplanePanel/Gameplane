@@ -156,7 +156,7 @@ install the OCI chart at the matching release version as shown above.
 > `charts/gameplane-crds` packages public once (GHCR → package → *Package settings* → *Change visibility*)
 > so anonymous `helm install` / `docker pull` works. For a private install,
 > create a `kubernetes.io/dockerconfigjson` pull secret and set
-> `image.pullSecrets`. Add-on charts use the same secrets unless they set their own.
+> `image.pullSecrets`.
 
 ## First-time setup
 
