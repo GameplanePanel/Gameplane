@@ -57,6 +57,7 @@ For dial-time SSRF checks in `netguard`, use `IsAllowed` for operator module sou
 | Telemetry | `telemetry-receiver/telemetry-dashboard.fig` | `telemetry-receiver/design-export/` |
 | Website | `website/website.fig` | `website/website-export/` |
 
+- **Optional feature.** Add a chart, never an on/off block in `charts/gameplane`. Build `charts/gameplane-<name>/` on `charts/gameplane-lib` (release name = chart name, presence record, `ci/lint-values.yaml`) and add the name to `addon/`. API and operator follow the mounted record at run time. Add `charts/tests/check_addon_<name>.py`, an e2e test in the `addons` bucket and a row in `docs/addons.md`. See the [chart rules](specs/058-split-helm-chart/contracts/charts.md).
 - **CRD field.** Follow rule 7, then update `<kind>_controller.go`, `web/src/types.ts`, affected `web/src/routes/` and `<kind>_envtest_test.go`.
 - **API route.** Add `api/internal/handlers/` handler and `<name>_envtest_test.go`. Mount in `api/cmd/main.go` with `api/internal/rbac/` middleware. Update `web/src/lib/api.ts`.
 - **Dashboard.** After design and export, add `web/src/routes/<name>.tsx` and `<name>.test.tsx`. Register in `web/src/router/tree.tsx`. Use TanStack Query with `web/src/lib/api.ts`.

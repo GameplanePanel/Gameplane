@@ -711,8 +711,8 @@ Top-level knobs (see `values.yaml` for the full list):
     the capture volume); captures stop automatically when the size limit is reached.
   - `capture.image` — sidecar container image (defaults to `{image.registry}/capture-sidecar:{image.tag}`).
 
-  With Restricted game pods (the default), captures also need
-  `capture.nodeDiagnostics.enabled` and a per-server opt-in. See
+  With Restricted game pods (the default), captures also need the
+  [add-on](addons.md) `gameplane-node-diagnostics` and a per-server opt-in. See
   [Network capture](network-capture.md).
 
 ## Observability
