@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/GameplanePanel/gameplane/pki"
 )
@@ -103,5 +104,46 @@ func TestFileStoreReplacesAGeneration(t *testing.T) {
 	}
 	if _, err := store.GetSecret(t.Context(), "", "a"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("after delete: %v", err)
+	}
+}
+
+// A write removes the generation that a reader may have just looked up.
+func TestFileStoreCanBeReadWhileItChanges(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pki")
+	pass(t, fileIssuer(t, dir))
+	source := pki.DirSource(filepath.Join(dir, "gameplane-pki-api"))
+	m, err := source.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewFileStore(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := make(chan error, 1)
+	go func() {
+		for range 200 {
+			if err := store.UpdateSecret(t.Context(), &Secret{Name: "gameplane-pki-api", Data: map[string][]byte{
+				pki.CertFile: m.Cert, pki.KeyFile: m.Key, pki.CAFile: m.CA,
+			}}); err != nil {
+				written <- err
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		written <- nil
+	}()
+	for {
+		select {
+		case err := <-written:
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		default:
+			if _, err := source.Load(); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

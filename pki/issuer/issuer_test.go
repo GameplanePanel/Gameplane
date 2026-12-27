@@ -25,6 +25,7 @@ type memory struct {
 	published map[string]map[string]string
 	writes    int
 	failGet   map[string]error
+	failWrite error
 }
 
 func newMemory(parts string) *memory {
@@ -64,6 +65,9 @@ func (m *memory) CreateSecret(_ context.Context, s *Secret) error {
 }
 
 func (m *memory) UpdateSecret(_ context.Context, s *Secret) error {
+	if m.failWrite != nil {
+		return m.failWrite
+	}
 	if m.secrets[s.Namespace+"/"+s.Name].Version != s.Version {
 		return ErrConflict
 	}
@@ -287,6 +291,43 @@ func TestReadFailureOfOnePartDoesNotStopTheOthers(t *testing.T) {
 	}
 }
 
+// The alert on a certificate's end must fire when its renewal fails.
+func TestFailedRenewalStillShowsTheEnd(t *testing.T) {
+	store := newMemory(webParts)
+	i, c := newIssuer(t, store, nil)
+	pass(t, i)
+	want := i.Snapshot().Certificates
+	c.now = c.now.Add(61 * 24 * time.Hour)
+
+	for name, set := range map[string]func(){
+		"write refused": func() { store.failWrite = errors.New("refused") },
+		"read refused":  func() { store.failWrite, store.failGet["gameplane-pki-web"] = nil, errors.New("refused") },
+	} {
+		set()
+		if err := i.Pass(t.Context()); err == nil || store.published[Status]["problem"] == "" {
+			t.Fatalf("%s: error %v, status %v", name, err, store.published[Status])
+		}
+		seen, ok, err := ParseStatus(store.published[Status])
+		if err != nil || !ok || !seen.Certificates["gameplane-pki-web"].NotAfter.Equal(want["gameplane-pki-web"].NotAfter) {
+			t.Fatalf("%s: %+v, %v, %v; want %+v", name, seen, ok, err, want)
+		}
+	}
+}
+
+func TestShorterLifetimeAppliesToOldCertificates(t *testing.T) {
+	store := newMemory(webParts)
+	i, c := newIssuer(t, store, nil)
+	pass(t, i)
+	short, c2 := newIssuer(t, store, func(cfg *Config) { cfg.Lifetime, cfg.RenewBefore = time.Hour, 30*time.Minute })
+	c2.now = c.now
+	pass(t, short)
+	for name, certificate := range short.Snapshot().Certificates {
+		if certificate.NotAfter.Sub(c.now) > time.Hour {
+			t.Errorf("%s still ends %s", name, certificate.NotAfter)
+		}
+	}
+}
+
 func TestPartListRefusals(t *testing.T) {
 	for name, list := range map[string]string{
 		"unknown role":           `[{"role":"other","calls":true}]`,
@@ -317,6 +358,7 @@ func TestConfiguration(t *testing.T) {
 		"no store":         {Namespace: "system"},
 		"no namespace":     {Store: store},
 		"short lifetime":   {Store: store, Namespace: "system", Lifetime: time.Minute, RenewBefore: time.Second},
+		"renews too late":  {Store: store, Namespace: "system", Lifetime: time.Hour, RenewBefore: 9 * time.Minute},
 		"renews too early": {Store: store, Namespace: "system", Lifetime: 2 * time.Hour, RenewBefore: 61 * time.Minute},
 	} {
 		if _, err := New(cfg); err == nil {

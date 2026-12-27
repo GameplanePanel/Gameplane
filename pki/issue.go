@@ -28,6 +28,9 @@ const (
 	DefaultRenewBefore = 30 * 24 * time.Hour
 	// clockTolerance lets a part whose clock is behind use a new certificate.
 	clockTolerance = time.Hour
+	// lifetimeTolerance is how far two issuers' clocks may differ before one
+	// takes the other's certificate for one of a longer lifetime.
+	lifetimeTolerance = time.Minute
 )
 
 // CA signs the certificates of one install.
@@ -202,6 +205,7 @@ const (
 	ReasonOtherCA      Reason = "other-ca"      // not signed by this CA, or another trust bundle
 	ReasonOtherRequest Reason = "other-request" // another name, DNS name or use
 	ReasonExpiring     Reason = "expiring"
+	ReasonTooLong      Reason = "too-long" // valid for longer than asked now
 )
 
 // Current reports whether m still answers the request, and why not. A
@@ -222,6 +226,9 @@ func (ca *CA) Current(m Material, r Request, renewBefore time.Duration, now time
 	}
 	if !now.Before(leaf.NotAfter) || leaf.NotAfter.Sub(now) < renewBefore && leaf.NotAfter.Before(ca.cert.NotAfter) {
 		return ReasonExpiring, false
+	}
+	if leaf.NotAfter.Sub(now) > r.Lifetime+lifetimeTolerance {
+		return ReasonTooLong, false
 	}
 	return "", true
 }

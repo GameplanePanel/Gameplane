@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -237,6 +238,18 @@ func (r *GameServerReconciler) captureCertificateVolume(gs *gameplanev1alpha1.Ga
 	return []corev1.Volume{{Name: captureTLSVolume, VolumeSource: corev1.VolumeSource{
 		Secret: &corev1.SecretVolumeSource{SecretName: captureTLSSecretName(gs)},
 	}}}
+}
+
+// predatesInstallCA reports whether a game Pod was made by a release before
+// the install CA and has the agent image it would get now, as with a pinned
+// one: then nothing else replaces the Pod at the upgrade.
+func predatesInstallCA(prior *corev1.PodSpec, agentImage string) bool {
+	if slices.ContainsFunc(prior.Volumes, func(v corev1.Volume) bool { return v.Name == captureTLSVolume }) {
+		return false
+	}
+	return slices.ContainsFunc(prior.Containers, func(c corev1.Container) bool {
+		return c.Name == "agent" && c.Image == agentImage
+	})
 }
 
 // withCaptureCertificate mounts the sidecar's own certificate where the Pod
