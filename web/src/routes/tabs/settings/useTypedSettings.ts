@@ -27,6 +27,7 @@ export function editableControl(control?: Control, base?: Control): control is C
 export interface Section {
   uid: string;
   resourceVersion: string;
+  settingsRevision?: string;
   fields: Record<string, unknown>;
   controls?: Record<string, Control>;
   securityStatus?: Record<string, { desired?: { value?: unknown }; applied?: { value?: unknown } }>;

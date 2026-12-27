@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,12 +14,77 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func TestFleetPlacementLimitsWorkloadPairs(t *testing.T) {
+	for _, total := range []int{fleetMaxScopes - 1, fleetMaxScopes, fleetMaxScopes + 1} {
+		t.Run(fmt.Sprint(total), func(t *testing.T) {
+			namespaces := []string{scope.DefaultNamespace}
+			for i := 1; i < total; i++ {
+				namespaces = append(namespaces, fmt.Sprintf("zone-%03d", i))
+			}
+			withAllowedNamespaces(t, namespaces)
+			rt, u, k, _ := inlineTestPlacement(t, "servers:create", "templates:read")
+			r := mountedFleet(rt)
+			typed := k.Typed.(*kubefake.Clientset)
+			list := func(path string, want int, partial bool) fleetResult[fleetPlacement] {
+				t.Helper()
+				typed.ClearActions()
+				rr := doWithUser(t, r, http.MethodGet, path, nil, u)
+				if rr.Code != http.StatusOK {
+					t.Fatalf("GET %s: status=%d body=%s", path, rr.Code, rr.Body)
+				}
+				var got fleetResult[fleetPlacement]
+				if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+					t.Fatal(err)
+				}
+				if len(got.Items) != want || len(got.Scopes) != want || got.Partial != partial {
+					t.Fatalf("GET %s: items=%d scopes=%d partial=%t, want %d pairs and partial=%t",
+						path, len(got.Items), len(got.Scopes), got.Partial, want, partial)
+				}
+				if partial && (len(got.Issues) != 1 || got.Issues[0].Code != "limit") || !partial && len(got.Issues) != 0 {
+					t.Fatalf("GET %s: unexpected issues: %+v", path, got.Issues)
+				}
+
+				// Multiple verification reads of one namespace still cost one pair.
+				seen := map[string]bool{}
+				for _, action := range typed.Actions() {
+					if action.Matches("get", "namespaces") {
+						if ns := action.(clienttesting.GetAction).GetName(); ns != "kube-system" {
+							seen[ns] = true
+						}
+					}
+				}
+				if len(seen) != want {
+					t.Fatalf("GET %s: checked %d distinct namespaces, want %d", path, len(seen), want)
+				}
+				for _, item := range got.Items {
+					if item.Cluster != "local" || !seen[item.Namespace] || len(item.Templates) != 1 || item.Templates[0].GetName() != "game" {
+						t.Fatalf("GET %s: unexpected or repeated placement: %+v", path, item)
+					}
+					delete(seen, item.Namespace)
+				}
+				return got
+			}
+
+			const path = "/fleet/placements?cluster=local"
+			list(path, min(total, fleetMaxScopes), total > fleetMaxScopes)
+			if total > fleetMaxScopes {
+				last := namespaces[total-1]
+				got := list(path+"&namespace="+last, 1, false)
+				if got.Items[0].Namespace != last {
+					t.Fatalf("explicit selection returned %q instead of %q", got.Items[0].Namespace, last)
+				}
+			}
+		})
+	}
+}
 
 func TestFleetPlacementShowsOnlyCurrentSelectedControls(t *testing.T) {
 	for _, mode := range []string{"limited", "full", "none", "changed", "client"} {

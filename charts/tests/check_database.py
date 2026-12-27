@@ -293,6 +293,11 @@ def check_backups(base):
         assert env(container, "JOB")["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.labels['batch.kubernetes.io/controller-uid']"
     assert restic["image"] == "restic/restic:0.19.1", restic["image"]
     assert restic["envFrom"] == [{"secretRef": {"name": "db-s3"}}]
+    # Only the first backup of a release, which an offline render has not, may succeed next to earlier backups on S3.
+    assert [e for c in pod["initContainers"] + pod["containers"] for e in c["env"] if e["name"] == "FIRST"] == [
+        {"name": "FIRST", "value": "false"}
+    ]
+    assert env(restic, "FIRST")["value"] == "false"
     # The S3 step never sees the database's password, and the dump never sees the S3 keys.
     assert not [e for e in restic["env"] if e["name"] == "DSN"] and "envFrom" not in pod["initContainers"][0]
     pod = job_pod(objects, "gameplane-db-restore")
@@ -335,6 +340,15 @@ def check_recovery_claim():
         first = one(ordinary, "Job", "gameplane-db-first-backup")["spec"]["template"]["spec"]
         assert [c["name"] for c in first["initContainers"] + first["containers"]] == ["all", "s3"]
         assert env(first["initContainers"][0], "WAIT")["value"] == "300"
+        # Only the release's initial Job can acknowledge earlier S3 backups.
+        assert env(first["containers"][0], "FIRST")["value"] == "true"
+        for cron in ("gameplane-db-backup", "gameplane-db-restore"):
+            scheduled = job_pod(ordinary, cron)
+            for task in scheduled["initContainers"] + scheduled["containers"]:
+                if task["name"] == "s3":
+                    assert env(task, "FIRST")["value"] == "false", (cron, task["name"])
+                else:
+                    assert env(task, "FIRST") is None, (cron, task["name"])
 
         for base, response in (({}, "dict"), (STANDALONE, 'dict "status" (dict "phase" "Pending")')):
             objects = live_render(merged(base, restore), response)
@@ -467,10 +481,16 @@ def check_backup_scripts():
         result = run("db-backup.sh", "b", STEP="s3")
         assert result.returncode == 0 and "nothing to send" in result.stdout, result.stdout + result.stderr
         # A lost cluster with an empty new volume, and backups on S3: not a good run, or the backups would grow old unseen.
-        result = run("db-backup.sh", "b", STEP="s3", STUB_S3="holds")
-        assert result.returncode == 1 and "S3 holds backups" in result.stdout and free("b"), result.stdout + result.stderr
+        for overrides in ({}, {"FIRST": "false"}):
+            result = run("db-backup.sh", "b", STEP="s3", STUB_S3="holds", **overrides)
+            assert result.returncode == 1 and "S3 holds backups" in result.stdout and free("b"), result.stdout + result.stderr
+        # The job that the release starts itself says the same but succeeds: its failure would fail `helm upgrade --wait` during a recovery.
+        result = run("db-backup.sh", "b", STEP="s3", STUB_S3="holds", FIRST="true")
+        assert result.returncode == 0 and "S3 holds backups" in result.stdout and free("b"), result.stdout + result.stderr
         # S3 that cannot be asked is not "nothing there".
         result = run("db-backup.sh", "b", STEP="s3", STUB_S3="away")
+        assert result.returncode == 1 and "could not be asked" in result.stdout and free("b"), result.stdout + result.stderr
+        result = run("db-backup.sh", "b", STEP="s3", STUB_S3="away", FIRST="true")
         assert result.returncode == 1 and "could not be asked" in result.stdout and free("b"), result.stdout + result.stderr
 
         # The S3 step sends the file that its own job wrote.

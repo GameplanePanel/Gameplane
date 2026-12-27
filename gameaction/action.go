@@ -26,6 +26,28 @@ type Param struct {
 	Required    bool
 }
 
+// ResolveScoped checks that both sides agree on exactly which inputs the
+// command accepts. A client must never think a target or option was applied
+// when a different definition silently ignored it.
+func ResolveScoped(decls []Param, got map[string]string) (map[string]string, error) {
+	resolved, err := Resolve(decls, got)
+	if err != nil {
+		return nil, fmt.Errorf("resolve command parameters: %w", err)
+	}
+	if len(resolved) != len(decls) {
+		return nil, errors.New("duplicate command parameter")
+	}
+	if _, empty := resolved[""]; empty {
+		return nil, errors.New("unnamed command parameter")
+	}
+	for name := range got {
+		if _, known := resolved[name]; !known {
+			return nil, errors.New("undeclared command parameter")
+		}
+	}
+	return resolved, nil
+}
+
 // Resolve validates raw user values against the declared params and returns
 // the sanitized map. It rejects control characters in string params (the
 // console-injection guard), enforces types, the 512-character cap, enum

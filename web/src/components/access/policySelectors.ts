@@ -1,4 +1,4 @@
-import type { Selector, ServerAction } from "@/lib/serverAccess";
+import type { Grant, Selector, ServerAction } from "@/lib/serverAccess";
 
 const qualifiedFields = new Set([
   "metrics.view", "settings.game.view", "settings.game.edit", "settings.environment.view", "settings.environment.edit",
@@ -25,6 +25,18 @@ function validSelector(action:ServerAction, selection:Selector) {
     default:
       return false;
   }
+}
+
+// Blocks store selectors, not permission references. An empty selector list
+// would block every command, so a shortcut must identify exactly one.
+export function publishedCommand(grant: Grant) {
+  const ref = grant.templatePermission;
+  const selector = grant.selectors?.length === 1 ? grant.selectors[0] : undefined;
+  if (grant.action !== "actions.run" || !ref?.id || !selector?.actionId ||
+      selector.template !== ref.template || selector.definition !== ref.definition ||
+      !validSelector({id:grant.action, selectorKind:"action"},selector) ||
+      (ref.id.startsWith("quick:") && ref.id !== "quick:" + selector.actionId)) return;
+  return selector;
 }
 
 export function validSelectors(action:ServerAction, selectors: Selector[] = []) {

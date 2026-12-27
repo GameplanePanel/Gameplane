@@ -142,7 +142,7 @@ func PreviewNewServerMembership(ctx context.Context, q db.Reader, target Target,
 	if err := after.readBlocks(ctx, q, nil); err != nil {
 		return nil, err
 	}
-	return Preview(before, after, PreviewRequests(before, after), gates), nil
+	return Preview(before, after, PreviewRequests(before, after, gates), gates), nil
 }
 
 func (s *Snapshot) readProspectivePrimary(ctx context.Context, q db.Reader, role string) error {
@@ -182,7 +182,6 @@ type policyChange struct {
 	provision           bool
 	membership          *DirectAssignment
 	role                *db.LiveServerRole
-	publication         *Publication
 	previewReactivation bool
 	batch               *policyBatch
 }
@@ -225,7 +224,11 @@ func LoadInventoryIn(ctx context.Context, q db.Reader, userID int64, targets []T
 				}
 			}
 		}
-		live, err := s.loadSources(ctx, q, *actor, policyChange{batch: batch})
+		assignments, err := s.assignmentsFor(ctx, q, *actor, policyChange{batch: batch})
+		if err != nil {
+			return nil, err
+		}
+		live, err := assignments.qualify(ctx, q, batch)
 		if err != nil {
 			return nil, err
 		}
@@ -235,15 +238,27 @@ func LoadInventoryIn(ctx context.Context, q db.Reader, userID int64, targets []T
 }
 
 func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, change policyChange) (Snapshot, error) {
-	s := Snapshot{Target: target, UserID: userID, roles: map[string]bool{}, provision: change.provision}
-	if !s.validTarget() || userID <= 0 {
-		return s, nil
-	}
-	actor, err := readPolicyPrincipal(ctx, q, userID, change.previewReactivation)
+	s, err := loadAssignments(ctx, q, userID, target, change)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return s.loadSources(ctx, q, actor, change)
+	return s.qualify(ctx, q, change.batch)
+}
+
+// Unqualified assignments have no Decide method. Resolve their references
+// against live policy or each side of a preview before evaluating a request.
+type policyAssignments Snapshot
+
+func loadAssignments(ctx context.Context, q db.Reader, userID int64, target Target, change policyChange) (policyAssignments, error) {
+	s := Snapshot{Target: target, UserID: userID, roles: map[string]bool{}, provision: change.provision}
+	if !s.validTarget() || userID <= 0 {
+		return policyAssignments(s), nil
+	}
+	actor, err := readPolicyPrincipal(ctx, q, userID, change.previewReactivation)
+	if err != nil {
+		return policyAssignments{}, err
+	}
+	return s.assignmentsFor(ctx, q, actor, change)
 }
 
 type policyPrincipal struct {
@@ -283,9 +298,9 @@ func readPolicyPrincipal(ctx context.Context, q db.Reader, userID int64, preview
 	return policyPrincipal{user: auth.User{ID: userID, Role: primary.String, Perms: perms}, work: work}, nil
 }
 
-func (s Snapshot) loadSources(ctx context.Context, q db.Reader, actor policyPrincipal, change policyChange) (Snapshot, error) {
+func (s Snapshot) assignmentsFor(ctx context.Context, q db.Reader, actor policyPrincipal, change policyChange) (policyAssignments, error) {
 	if actor.user.ID != s.UserID {
-		return s, nil
+		return policyAssignments(s), nil
 	}
 	s.enabled = true
 	target := s.Target
@@ -310,7 +325,7 @@ func (s Snapshot) loadSources(ctx context.Context, q db.Reader, actor policyPrin
 		if err := s.readRoles(ctx, q, Source{Kind: "inherited-role", ID: grant.Role, Scope: scopeID}, change.batch,
 			`SELECT r.id,r.grants,r.template_identity FROM workload_role_inheritance i
 			JOIN server_access_roles r ON r.id=i.server_role_id WHERE r.target_server_uid='' AND i.role_name=? ORDER BY r.id`, grant.Role); err != nil {
-			return Snapshot{}, err
+			return policyAssignments{}, err
 		}
 	}
 	var err error
@@ -320,7 +335,7 @@ func (s Snapshot) loadSources(ctx context.Context, q db.Reader, actor policyPrin
 		err = s.readMembership(ctx, q, change.batch)
 	}
 	if err != nil {
-		return Snapshot{}, err
+		return policyAssignments{}, err
 	}
 	if role := change.role; role != nil {
 		for i, entry := range s.allows {
@@ -329,17 +344,24 @@ func (s Snapshot) loadSources(ctx context.Context, q db.Reader, actor policyPrin
 			}
 		}
 	}
-	if change.publication != nil && change.publication.Identity == target.Template {
-		err = s.applyPublication(ctx, q, *change.publication)
-	} else if change.batch != nil {
-		err = s.applyTemplateBatch(change.batch.templates[target.Template])
+	if err := s.readBlocks(ctx, q, change.batch); err != nil {
+		return policyAssignments{}, err
+	}
+	return policyAssignments(s), nil
+}
+
+func (a policyAssignments) qualify(ctx context.Context, q db.Reader, batch *policyBatch) (Snapshot, error) {
+	s := Snapshot(a)
+	if !s.enabled {
+		return s, nil
+	}
+	var err error
+	if batch != nil {
+		err = s.applyTemplateBatch(batch.templates[s.Target.Template])
 	} else {
 		err = s.readTemplate(ctx, q)
 	}
 	if err != nil {
-		return Snapshot{}, err
-	}
-	if err := s.readBlocks(ctx, q, change.batch); err != nil {
 		return Snapshot{}, err
 	}
 	return s, nil

@@ -176,6 +176,146 @@ const previewRole = {
   matchingServers:[], installations:[{cluster:"eu",template:"cs2-league",uid:"eu-uid"}], affectedServerCount:0, partial:false, future:true,
 };
 
+const quick = {
+  id:"quick:announce",action:"actions.run",selector:{actionId:"announce"},definition:"reviewed-announcement",
+  command:"private command",params:[{name:"private parameter"}],
+  meaning:{classified:true,transport:"rcon",requires:["server.view"],implementation:{command:"private command"}},
+};
+const optional = {
+  identity:candidate.identity,permissions:[],roles:[],baseRoleAdditions:[],baseRoleRecommendations:[],
+  quickActions:[quick,{...quick,id:"quick:save",selector:{actionId:"save"},definition:"reviewed-save"}],
+};
+const exact = {actionId:"announce",template:candidate.identity,definition:quick.definition};
+const publication = {
+  ...policy,lastDecision:"publish-permission",
+  permissions:{[quick.id]:{definition:quick.definition,epoch:2,grant:{action:"actions.run",selectors:[exact]}}},
+};
+const permissionsAt = (epoch?: number) => ({[quick.id]:{...publication.permissions[quick.id],epoch}});
+
+it.each([
+  {kind:"new permission",operation:"publish-permission",open:"Publish permission",confirm:"Enable permission",prior:policy},
+  {kind:"changed definition",operation:"reapprove",open:"Reapprove permission",confirm:"Renew permission approval",
+    prior:{...policy,permissions:{[quick.id]:{epoch:1,definition:"old",grant:{action:"actions.run",selectors:[{...exact,definition:"old"}]}}}}},
+  {kind:"same definition with a newer approval",operation:"reapprove",open:"Reapprove permission",confirm:"Renew permission approval",
+    prior:{identity:policy.identity,permissions:permissionsAt(1)}},
+])("previews and confirms only the selected installed action for $kind", async ({operation, open, confirm, prior}) => {
+  inventory();
+  const user = userEvent.setup(), preview = vi.fn(), save = vi.fn();
+  const selection = {operation,id:quick.id};
+  const after = {...publication,lastDecision:operation};
+  let saved = false;
+  server.use(
+    http.get(path, () => HttpResponse.json({candidate:optional,policy:saved ? after : prior,templateUid:"eu-uid"})),
+    http.post(path+"/preview", async ({request}) => {
+      expect(new URL(request.url).searchParams.get("expectedTemplateUid")).toBe("eu-uid");
+      preview(await request.json());
+      return HttpResponse.json({...previewRole,candidate:optional,selection,before:prior,after,preview:"checked-quick"});
+    }),
+    http.put(path, async ({request}) => {
+      expect(new URL(request.url).searchParams.get("expectedTemplateUid")).toBe("eu-uid");
+      save(await request.json());
+      saved = true;
+      return new HttpResponse(null,{status:204});
+    }),
+  );
+  const {container} = renderWithQuery(<TemplateReview location={{cluster:"eu",template:"cs2-league"}}/>);
+  const command = {name:"Run named commands · announce"};
+  const choice = within(await screen.findByRole("group",command));
+  await user.click(choice.getByRole("button",{name:open}));
+  const impact = within(await screen.findByRole("region",{name:"Review changes"}));
+  expect(preview.mock.calls).toEqual([[selection]]);
+  expect(save).not.toHaveBeenCalled();
+  expect(impact.getByText("Uses RCON.")).toBeVisible();
+  expect(impact.getByText(/View server/)).toBeVisible();
+  await user.click(impact.getByText("Compare all permissions before and after"));
+  expect(impact.getAllByText("Optional quick actions").length).toBeGreaterThan(0);
+  await user.click(impact.getByText("Technical details"));
+  expect(impact.getByText(/"epoch": 2/)).toHaveTextContent(quick.definition);
+  expect(container).not.toHaveTextContent(/private command|private parameter/);
+  await user.click(screen.getByRole("button",{name:confirm}));
+  expect(await screen.findByText("1 of 2 quick actions approved")).toBeVisible();
+  expect(save.mock.calls).toEqual([[{...selection,preview:"checked-quick"}]]);
+  expect(within(screen.getByRole("group",command)).getByText("Approved")).toBeVisible();
+  const remaining = within(screen.getByRole("group",{name:"Run named commands · save"}));
+  expect(remaining.getByRole("button",{name:"Publish permission"})).toBeEnabled();
+});
+
+it("refuses a bulk preview that also enables an optional quick action", async () => {
+  inventory();
+  const mixed = {...candidate,quickActions:[quick]};
+  const after = {...previewRole.after,permissions:{...previewRole.after.permissions,...publication.permissions}};
+  const save = vi.fn();
+  server.use(
+    http.get(path, () => HttpResponse.json({...initial,candidate:mixed})),
+    http.post(path+"/preview", () => HttpResponse.json({...previewRole,candidate:mixed,after})),
+    http.put(path, () => { save(); return new HttpResponse(null,{status:204}); }),
+  );
+  renderWithQuery(<TemplateReview location={{cluster:"eu",template:"cs2-league"}}/>);
+  await userEvent.click(await screen.findByRole("button",{name:"Review changes"}));
+  await screen.findByText(/Access changed while you were reviewing/);
+  expect(screen.queryByRole("button",{name:"Enable template access"})).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
+async function expectRefusedQuickPreview(after: object, before = policy) {
+  inventory();
+  const save = vi.fn();
+  const renewal = Object.hasOwn(before.permissions,quick.id);
+  const operation = renewal ? "reapprove" : "publish-permission";
+  server.use(
+    http.get(path, () => HttpResponse.json({...initial,candidate:optional,policy:before})),
+    http.post(path+"/preview", () => HttpResponse.json({
+      ...previewRole,candidate:optional,selection:{operation,id:quick.id},before,after,
+    })),
+    http.put(path, () => { save(); return new HttpResponse(null,{status:204}); }),
+  );
+  renderWithQuery(<TemplateReview location={{cluster:"eu",template:"cs2-league"}}/>);
+  const choice = within(await screen.findByRole("group",{name:"Run named commands · announce"}));
+  await userEvent.click(choice.getByRole("button",{name:renewal ? "Reapprove permission" : "Publish permission"}));
+  await screen.findByText(/Access changed while you were reviewing/);
+  expect(screen.queryByRole("button",{name:/Enable permission|Renew permission approval/})).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+}
+
+it.each([
+  ["a broad grant",[]],
+  ["another command",[{...exact,actionId:"save"}]],
+  ["another installation",[{...exact,template:"other"}]],
+  ["another revision",[{...exact,definition:"changed"}]],
+  ["an additional selector",[exact,{...exact,actionId:"save"}]],
+])("refuses a quick action preview granting %s", async (_label, selectors) => {
+  await expectRefusedQuickPreview({...publication,permissions:{[quick.id]:{
+    definition:quick.definition,epoch:2,grant:{action:"actions.run",selectors},
+  }}});
+});
+
+it.each([
+  {kind:"an authored grant",change:{permissions:{...publication.permissions,...previewRole.after.permissions}}},
+  {kind:"another quick action",change:{permissions:{...publication.permissions,"quick:save":{
+    definition:"reviewed-save",epoch:2,grant:{action:"actions.run",selectors:[{...exact,actionId:"save",definition:"reviewed-save"}]},
+  }}}},
+  {kind:"a template role",change:{roles:previewRole.after.roles}},
+  {kind:"a built-in role",change:{declared:previewRole.after.declared}},
+  {kind:"a recommendation",change:{activatedRecommendations:{"power-user":["competitive"]}}},
+  {kind:"an indirect permission reference",change:{permissions:{[quick.id]:{
+    ...publication.permissions[quick.id],grant:{action:"actions.run",selectors:[exact],
+      templatePermission:{id:"competitive",template:candidate.identity,definition:"fingerprint"}},
+  }}}},
+  {kind:"a missing epoch",change:{permissions:permissionsAt()}},
+  {kind:"a zero epoch",change:{permissions:permissionsAt(0)}},
+  {kind:"a fractional epoch",change:{permissions:permissionsAt(1.5)}},
+])("refuses a quick action preview with $kind", async ({change}) => {
+  await expectRefusedQuickPreview({...publication,...change});
+});
+
+it.each([1,2])("refuses a renewal that moves approval epoch 2 to %i", async epoch => {
+  await expectRefusedQuickPreview({...publication,lastDecision:"reapprove",permissions:permissionsAt(epoch)},publication);
+});
+
+it("refuses a renewal with an invalid previous approval epoch", async () => {
+  await expectRefusedQuickPreview({...publication,lastDecision:"reapprove"},{...policy,permissions:permissionsAt(0)});
+});
+
 it.each([
   ["another installation", {templateUid:"replacement"}],
   ["an unexpected running server", {serverUid:"other"}],
