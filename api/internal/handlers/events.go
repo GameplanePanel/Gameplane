@@ -153,10 +153,12 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		op := sa.Operation{Transport: "SSE", Name: "GET /events"}
 		for event := range events {
 			u := event.object
+			read := pinnedCollection(rt, pin, watchScope)
 			projected := event.kind == "servers" || access.RecoveryKind(event.kind) != ""
 			switch {
 			case projected && event.typ == watch.Deleted:
-				if !rt.CanViewDeletedEvent(ctx, k, watchScope, caller.ID, event.kind, u, op) {
+				snap, ok := rt.DeletedEventSnapshot(ctx, k, watchScope, caller.ID, event.kind, u, op)
+				if !ok || !read.record(u, snap) {
 					continue
 				}
 				tombstone := &unstructured.Unstructured{Object: map[string]any{}}
@@ -170,6 +172,9 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 					b.Snapshot.Decide(access.Request{Action: "server.view", Operation: op}, b.Server.Gates(ctx)).Status != access.Permitted {
 					continue
 				}
+				if !read.record(u, b.Snapshot) {
+					continue
+				}
 				u = projectCurrentServer(ctx, b)
 			case projected:
 				current, err := k.Dynamic.Resource(kube.GVRs[event.kind]).Namespace(ns).Get(ctx, u.GetName(), metav1.GetOptions{})
@@ -177,16 +182,12 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 					current.GetUID() != u.GetUID() || current.GetResourceVersion() != u.GetResourceVersion() {
 					continue
 				}
-				view, visible := projectRecovery(ctx, rt, caller.ID, clusterID, ns, event.kind, current, op)
+				view, visible := projectRecoveryRow(ctx, rt, caller.ID, clusterID, ns, event.kind, current, op, read)
 				if !visible {
 					continue
 				}
 				u = view
 			case event.kind == "templates":
-				actor, err := currentWorkloadActor(ctx, rt, k, clusterID, "*")
-				if err != nil || !canReadKind(actor, event.kind, clusterID, ns) {
-					return
-				}
 				u = catalogTemplate(u)
 			default:
 				continue
@@ -195,9 +196,16 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			if mErr != nil {
 				continue
 			}
-			live, err := reg.ResolveWorkloadScope(ctx, clusterID, ns)
-			if err != nil || live != watchScope || !rbac.EventScopeMatches(ctx, live, k) || !auth.RevalidateBoundStreamSession(ctx) {
+			if !pin.CurrentEventScope(ctx, watchScope) || !rbac.EventScopeMatches(ctx, watchScope, k) || !auth.RevalidateBoundStreamSession(ctx) {
 				return
+			}
+			// Policy may have changed during the final scope lookup.
+			actor := confirmedPolicies(ctx, []*collectionRead{read})[read]
+			if actor == nil || !projected && !canReadKind(actor, event.kind, clusterID, "*") {
+				return
+			}
+			if projected && !read.visible(string(u.GetUID())) {
+				continue
 			}
 			if _, werr := fmt.Fprintf(w, "data: %s\n\n", b); werr != nil {
 				cancel() // client gone → stop the watchers

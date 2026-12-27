@@ -172,7 +172,7 @@ type Detail interface {
 
 **Concrete Implementations:**
 
-- **`MinecraftDetail`**: Holds ProtocolVersion (int32), NextState (int32: 1=Status, 2=Login, 3=Transfer; 2 and 3 classify as Join), and ServerAddr (string). ProtocolName() returns "minecraft".
+- **`MinecraftDetail`**: Holds ProtocolVersion (int32), NextState (int32: 1=Status, 2=Login, 3=Transfer; 2 and 3 classify as Join), and ServerAddr (string: the address the client sent, with `:port` appended). ProtocolName() returns "minecraft".
 - **`TerrariaDetail`**: Holds Version (string from ConnectRequest). ProtocolName() returns "terraria".
 
 ### Stream Replay Contract
@@ -322,13 +322,13 @@ To add a new game protocol (e.g., "factorio"):
 
 ### VarInt and 7-bit-encoded-int Codecs
 
-**Minecraft VarInt (signed 32-bit, big-endian continuation bits):**
+**Minecraft VarInt (signed 32-bit, little-endian 7-bit groups):**
 - 1–5 bytes; high bit (0x80) set = continuation, clear = final byte.
 - Each byte contributes 7 bits; result is cast from uint32 to int32.
 - Rejects malformed sequences: overflow (6+ bytes) or values that set bits beyond bit 31.
 
-**Terraria 7-bit-encoded-int (signed 32-bit, little-endian continuation bits):**
-- Similar principle but different bit layout (MSB is continuation, LSBs are payload).
+**Terraria 7-bit-encoded-int (signed 32-bit, little-endian 7-bit groups):**
+- Same bit layout as the Minecraft VarInt (MSB is continuation, the low 7 bits are payload).
 - 1–5 bytes; rejects overflow (6+ bytes).
 
 Both defend against untrusted length prefixes: they bound the decoder loop to 5 iterations and reject any continuation bit on the 5th byte (signaling a 6th byte is needed).
@@ -357,9 +357,6 @@ Both defend against untrusted length prefixes: they bound the decoder loop to 5 
 
 4. **io.ReadFull** (not io.Read):
    - The classifiers use `io.ReadFull` to read frame data and payloads. This ensures either the full count is read or an error is returned; partial reads are treated as errors (truncated input).
-
-5. **Metadata hostname detection:**
-   - Not present in gameproto itself, but the caller (sentinel) can use response builders to craft safe replies. The builders escape JSON (Minecraft) and validate payload sizes (Terraria).
 
 ## Invariants the Sentinel Depends On
 
@@ -396,7 +393,7 @@ Both defend against untrusted length prefixes: they bound the decoder loop to 5 
 - **Classifier interface compliance:** Each Classifier implementation fully implements all four methods (Classify, SupportsStatusPing, BuildStatusResponse, BuildDisconnect) and handles errors correctly.
 - **Detail contract verification:** Unknown classifications produce nil Detail; Join/Status classifications produce non-nil Detail carrying protocol-specific metadata.
 
-**Coverage gate:** 90% (enforced by `.testcoverage.yml`). The small gap is in error paths (e.g., malformed VarInts that exceed bounds) and less-critical response-builder edge cases. The refactor must maintain this threshold despite code migration between modules (lines moved from sentinel to gameproto).
+**Coverage gate:** 90% (enforced by `.testcoverage.yml`). The small gap is in error paths (e.g., malformed VarInts that exceed bounds) and less-critical response-builder edge cases.
 
 ## Non-Goals (What Gameproto Does NOT Do)
 
@@ -419,7 +416,7 @@ Both defend against untrusted length prefixes: they bound the decoder loop to 5 
 - `fmt` — error formatting.
 - `io` — io.Reader, io.ReadFull, io.ByteReader interfaces.
 - `sort` — sorting registered protocol names for ListRegistered() output.
-- `strconv` — integer parsing (port numbers).
+- `strconv` — integer formatting (port numbers).
 - `strings` — string operations (handshake address parsing).
 
 No external modules.
@@ -445,5 +442,5 @@ No external modules.
 - **`sentinel/main.go`** — usage: `Lookup(wakeProtocol).Classify()` and response builder methods (BuildStatusResponse, BuildDisconnect) for hold-and-forward logic. Calls ListRegistered() at startup for validation.
 - **`sentinel/main_test.go`** — tests for registry-based dispatcher; test doubles show how to construct wire bytes for testing.
 - **`test/e2e/*_bot_e2e_test.go`** (e.g. `minecraft_bot_e2e_test.go`, `terraria_bot_e2e_test.go`) and `test/e2e/wake_on_connect_e2e_test.go` — e2e tests that launch real game bots (or simulate a wake-on-connect dial) to verify handshake replay doesn't corrupt joins.
-- **`go.work`** — workspace linking gameproto to sentinel, operator, api, and other Go modules.
+- **`go.work`** — workspace linking gameproto to its importers, `sentinel` and `test/e2e`.
 - **`docs/architecture.md`** — overview of sentinel's wake-on-connect feature and gameproto's role.

@@ -306,23 +306,9 @@ func blockInventory(ctx context.Context, rt *access.Runtime, b *access.BlockRule
 	if b.Server != "" {
 		return []access.Server{server}, false, nil
 	}
-	items, err := rt.Registry.ListServers(ctx, b.Cluster, b.Namespace)
-	if err != nil {
-		// The scope identity was verified above. An offline workload leaves
-		// the preview explicitly partial and cannot contribute target counts.
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
-		}
-	}
-	out := []access.Server{}
-	partial := err != nil
-	for i := range items {
-		s, err := rt.CurrentInventory(ctx, b.Cluster, b.Namespace, &items[i])
-		if err != nil || s.Target.RegistrationUID != id.RegistrationUID || s.Target.NamespaceUID != id.NamespaceUID {
-			partial = true
-			continue
-		}
-		out = append(out, s)
+	out, partial := rt.ReviewServers(ctx, id)
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
 	}
 	slices.SortFunc(out, func(x, y access.Server) int { return strings.Compare(x.Target.UID, y.Target.UID) })
 	return out, partial, nil

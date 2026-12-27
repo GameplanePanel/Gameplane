@@ -106,9 +106,9 @@ gameplane_telemetry_pow_bits                        # difficulty a challenge iss
 ```
 
 Version strings with an invalid character set or more than 32 characters
-are counted under `version="invalid"`. The receiver retains the first 128
-distinct valid versions per process. Further versions count under
-`version="other"`; previously retained versions keep their own counters.
+are counted under `version="invalid"`. At most 128 valid versions have
+their own label at a time. Further versions count under `version="other"`
+until one has more reports than the least reported label, which it replaces.
 The two bucket names are reserved. This caps the metric at 130 series,
 including concurrent ingestion. Restarting the receiver resets the budget
 and all counters; the durable figures live in the SQLite store.
@@ -141,9 +141,9 @@ A value below a minimum, an unparsable number or a malformed
 ## Dependencies
 
 `github.com/prometheus/client_golang` (metrics), `modernc.org/sqlite` (pure
-Go SQLite, no cgo) and the in-repo `telemetryschema` module (the shared
-report contract, signing and proof-of-work helpers; standard library
-only). Nothing else.
+Go SQLite, no cgo), `golang.org/x/mod` (semver ordering of versions) and the
+in-repo `telemetryschema` module (the shared report contract, signing and
+proof-of-work helpers; standard library only).
 
 ## Run via the Helm chart
 

@@ -3,14 +3,15 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
@@ -67,28 +68,15 @@ func inspectScope(ctx context.Context, target scope.WorkloadIdentity) scopeInven
 	for _, ns := range namespaces {
 		live, err := rt.Registry.ResolveWorkloadScope(ctx, target.Cluster, ns)
 		if err != nil || !target.Covers(live) {
-			if target.Namespace != "*" || !apierrors.IsNotFound(err) {
+			if target.Namespace != "*" || !errors.Is(err, kube.ErrWorkloadNamespaceAbsent) {
 				inventory.partial = true
 			}
 			continue
 		}
 		inventory.namespaces[ns] = live.NamespaceUID
-		items, err := rt.Registry.ListServers(ctx, target.Cluster, ns)
-		if err != nil {
-			inventory.partial = true
-			continue
-		}
-		for i := range items {
-			// LIST enumerates UIDs. Project the freshly verified object: a
-			// controller can update status between LIST and GET without changing
-			// either the server identity or the effective assignment.
-			server, err := rt.CurrentInventory(ctx, target.Cluster, ns, &items[i])
-			if err != nil || server.Target.RegistrationUID != live.RegistrationUID || server.Target.NamespaceUID != live.NamespaceUID {
-				inventory.partial = true
-				continue
-			}
-			inventory.servers = append(inventory.servers, server)
-		}
+		servers, partial := rt.ReviewServers(ctx, live)
+		inventory.partial = inventory.partial || partial
+		inventory.servers = append(inventory.servers, servers...)
 	}
 	slices.SortFunc(inventory.servers, func(a, b access.Server) int { return strings.Compare(a.Target.UID, b.Target.UID) })
 	return inventory
@@ -202,7 +190,8 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 	}
 	viewsPartial := incomplete
 	for _, sub := range subjects {
-		changes, err := sub.before.Changes(ctx, tx, sub.server.Gates(ctx))
+		gates := sub.server.Gates(ctx)
+		changes, err := sub.before.Changes(ctx, tx, gates)
 		if err != nil {
 			return impact, err
 		}
@@ -231,8 +220,8 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 			continue
 		}
 		if !actor.user.IsPrimaryAdmin() {
-			target.Decisions = access.DelegatePreview(sub.reviewer, target.Decisions)
-			views = access.DelegatePreview(sub.reviewer, views)
+			target.Decisions = access.DelegatePreview(sub.reviewer, target.Decisions, gates)
+			views = access.DelegatePreview(sub.reviewer, views, gates)
 		}
 		if len(views) > 0 {
 			row := &impact.Coverage[rowByUID[sub.server.Target.UID]]

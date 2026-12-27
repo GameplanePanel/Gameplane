@@ -51,7 +51,7 @@ telemetry-receiver/
 ├── charts.go, charts_ext.go  # inline SVG chart rendering
 ├── web/                # embedded HTML templates and static CSS/icon
 ├── *_test.go           # unit tests
-├── go.mod / go.sum     # Dependencies: prometheus/client_golang, modernc.org/sqlite, telemetryschema (+ transitives)
+├── go.mod / go.sum     # Dependencies: prometheus/client_golang, modernc.org/sqlite, golang.org/x/mod, telemetryschema (+ transitives)
 ├── .testcoverage.yml   # Coverage gate: 70% total
 ├── Dockerfile          # Multi-stage: build→distroless:nonroot, CGO_ENABLED=0
 ├── telemetry-dashboard.fig, design-export/  # dashboard designs and their export
@@ -161,7 +161,7 @@ SQLite at `$DATA_DIR/telemetry.db` (WAL, 5 s busy timeout). Aggregates are kept 
 - **Proof-of-work**: raises the cost of bulk fabricated reports in proportion to request rate; it does not stop a determined, well-resourced sender (SHA-256 is cheap on dedicated hardware) and does not prove an install is real.
 - **Signing**: stops impersonation of an existing install and replays; it does not stop invented installs.
 - **Container hardening**: distroless image, nonroot user (UID 65532), no shell or package manager; static binary built with `CGO_ENABLED=0`.
-- **Dependencies**: `github.com/prometheus/client_golang`, `modernc.org/sqlite` (pure Go SQLite, no cgo) and the in-repo `telemetryschema` module (stdlib only); no serialization frameworks and no dynamic code loading.
+- **Dependencies**: `github.com/prometheus/client_golang`, `modernc.org/sqlite` (pure Go SQLite, no cgo), `golang.org/x/mod` (semver) and the in-repo `telemetryschema` module (stdlib only); no serialization frameworks and no dynamic code loading.
 
 ## Testing & coverage
 

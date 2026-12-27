@@ -1,7 +1,6 @@
 import { useState, useId, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -385,8 +384,10 @@ export function BuildModuleDialog({
   const isImagePinned = /@sha256:[a-f0-9]{64}$/.test(image);
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog className="w-[840px] max-w-[calc(100vw-2rem)] overflow-hidden flex flex-col max-h-[90vh]">
             <ModalHeader>
@@ -991,7 +992,6 @@ export function BuildModuleDialog({
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

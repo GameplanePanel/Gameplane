@@ -32,7 +32,7 @@ verified.
 
 **Source ID**: G-b  
 **Cell**: Opt-in idle auto-sleep with cron wake windows, a manual wake button or wake-on-connect. Minecraft and Terraria joins are protocol-parsed; other games wake on traffic, and UDP games drop the first connection. (optional)  
-**Evidence**: operator/api/v1alpha1/gameserver_types.go:252 (`Idle`), 431 (`IdleSpec`), 476 (`WakeOnConnect`); FEATURES.md:137-142; sentinel/main.go:749-758  
+**Evidence**: operator/api/v1alpha1/gameserver_types.go:263 (`Idle`), 442 (`IdleSpec`), 487 (`WakeOnConnect`); FEATURES.md § Idle sleep and wake; sentinel/main.go:749-758  
 **Checked on**: 2026-12-22  
 **What was verified**: Idle sleep is opt-in through `spec.idle`, with cron `wakeWindows`, a manual wake from the dashboard or the wake verb, and `wakeOnConnect`. Minecraft server-list pings are answered without waking and Terraria joins wake through the Terraria parser; other games wake on traffic: generic TCP connections are held until the game is up or the deadline passes, UDP packets are dropped and the client retries.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/operator/api/v1alpha1
@@ -42,7 +42,7 @@ verified.
 
 **Source ID**: G-c  
 **Cell**: Optional frp, Tailscale or playit.gg relays in a separate tunnel pod per server, plus optional DNS records (Cloudflare, OVH, Hetzner, RFC 2136 or a hosted zone). Playit mappings are user-managed. (optional; disabled by default)  
-**Evidence**: operator/api/v1alpha1/gameserver_types.go:648, 712 (`GameServerTunnel`); docs/tunnels.md:32; charts/gameplane/values.yaml:156, 208, 965-966; operator/api/v1alpha1/dnszone_types.go:21; docs/dns.md; CHANGELOG.md:569-572  
+**Evidence**: operator/api/v1alpha1/gameserver_types.go:659, 723 (`GameServerTunnel`); docs/tunnels.md:32; charts/gameplane/values.yaml:156, 208, 1029-1030; operator/api/v1alpha1/dnszone_types.go:21; docs/dns.md; CHANGELOG.md § 0.6.0 <!-- doc-versions: historical -->  
 **Checked on**: 2026-12-22  
 **What was verified**: Each tunnel provider (frp, Tailscale, playit) runs its relay client in a separate tunnel pod, configured per GameServer; the chart's tunnel settings are `operator.tunnelImages` and `operator.tunnelResources`. The optional DNS layer is off by default (`dns.enabled: false`) and publishes records through Cloudflare, OVH, Hetzner, RFC 2136 or a hosted zone manager. playit port mappings are managed by the user in the playit account.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/blob/master/docs/tunnels.md
@@ -52,7 +52,7 @@ verified.
 
 **Source ID**: G-d  
 **Cell**: Scheduled or on-demand restic backups (S3-compatible, B2, Azure Blob, SFTP) or CSI snapshots; one-click restore with a safety backup by default; restic backups download as .tar.gz/.zip and archives can be uploaded to restore.  
-**Evidence**: operator/api/v1alpha1/backup_types.go:283; operator/api/v1alpha1/backupexport_types.go; FEATURES.md:79, 85; docs/operator-operations.md:359-390; CHANGELOG.md:361-377; charts/gameplane/values.yaml:907-908  
+**Evidence**: operator/api/v1alpha1/backup_types.go:283; operator/api/v1alpha1/backupexport_types.go; FEATURES.md:79, 85; docs/operator-operations.md § Backup archives: download and upload; CHANGELOG.md § 0.6.0; charts/gameplane/values.yaml:969-970 <!-- doc-versions: historical -->  
 **Checked on**: 2026-12-22  
 **What was verified**: Restic repositories can be S3-compatible storage, Backblaze B2, Azure Blob Storage or `sftp:`; backups run on demand or on a BackupSchedule cron. CSI volume-snapshot backups need a snapshot class (off by default), cannot be downloaded, and restore into a new server. Restores take a safety backup first by default (`backups.preRestoreRecoveryPoint.enabled`); an uploaded-archive restore with no backup repository or destination runs without one. Finished restic backups download as `.tar.gz` or `.zip`, and an archive can be uploaded to restore a server.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/operator/api/v1alpha1
@@ -62,7 +62,7 @@ verified.
 
 **Source ID**: G-e  
 **Cell**: Local argon2id or OIDC (Keycloak, Authentik, Google, Okta, Entra ID) with group-to-role rules; admin, operator, viewer and custom roles, bound cluster-wide or per namespace. No built-in 2FA.  
-**Evidence**: docs/security.md:221-240; docs/oidc.md:49-283; api/internal/handlers/roles.go:204, 309; api/internal/db/migrations/sqlite/003_roles.sql:39-51 (seed)  
+**Evidence**: docs/security.md § Authentication, § Authorization; docs/oidc.md § Provider guides, § SSO Group Role Rules; api/internal/handlers/roles.go:204, 309; api/internal/db/migrations/sqlite/003_roles.sql:39-51 (seed)  
 **Checked on**: 2026-12-22  
 **What was verified**: Local argon2id accounts or OIDC, with provider guides for Keycloak, Authentik, Google, Okta and Entra ID and ordered group-to-role rules. `admin`, `operator` and `viewer` are built in (only `admin` is uneditable; built-in roles cannot be deleted), custom roles are supported, and roles bind cluster-wide or per namespace. "No built-in 2FA" rests on absence: no TOTP, WebAuthn or passkey code or documentation was found in the API, dashboard or docs.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/blob/master/docs/security.md
@@ -72,7 +72,7 @@ verified.
 
 **Source ID**: G-f  
 **Cell**: OCI, git, HTTP, local or upload module sources; cosign verification for OCI (on by default for the official catalog). 35 official templates: 34 games plus Minecraft Proxy.  
-**Evidence**: operator/api/v1alpha1/modulesource_types.go:40, 74-79; charts/gameplane/values.yaml:1101-1141, 1151-1152; FEATURES.md:96; docs/module-authoring.md § Verifying and pinning bundles (lines 442-524)  
+**Evidence**: operator/api/v1alpha1/modulesource_types.go:40, 74-79; charts/gameplane/values.yaml:1131-1215; FEATURES.md:96; docs/module-authoring.md § Verifying and pinning bundles  
 **Checked on**: 2026-12-22  
 **What was verified**: ModuleSource types are oci, git, http, local and upload. Cosign verification applies to OCI sources only and is on by default for the official catalog. The chart's default source lists 35 module names: 34 games plus Minecraft Proxy.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/modules
@@ -82,7 +82,7 @@ verified.
 
 **Source ID**: G-g  
 **Cell**: Namespace-based tenancy with per-namespace roles (not a sandbox against hostile code); central users across remote clusters (Cluster CRDs or SQL), remote logs and PTY, optional private gateway for agent operations. (gateway optional)  
-**Evidence**: operator/api/v1alpha1/cluster_types.go; api/internal/controlplane/store.go; api/internal/gateway/server.go; api/internal/handlers/capture_remote.go; api/internal/handlers/mod_target.go; docs/standalone-panel.md; docs/architecture.md; docs/hardened-multi-tenant.md:14-17, 23-27; README.md:135-145  
+**Evidence**: operator/api/v1alpha1/cluster_types.go; api/internal/controlplane/store.go; api/internal/gateway/server.go; api/internal/handlers/capture_remote.go; api/internal/handlers/mod_target.go; docs/standalone-panel.md; docs/architecture.md; docs/hardened-multi-tenant.md:14-17, 23-27; README.md § Architecture  
 **Checked on**: 2026-12-22  
 **What was verified**: Tenancy is isolation by Kubernetes namespace (network policy, resource quota, role bindings); a game container is not a sandbox against hostile code. Combined mode stores remote registrations in Cluster CRDs; standalone mode stores them in SQL with encrypted credentials. Users and authorization stay central. Pod logs and PTY attach use the selected cluster's Kubernetes API, and an optional private gateway routes agent operations. Direct Kubernetes connectivity and matching component versions remain required.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/operator/api/v1alpha1

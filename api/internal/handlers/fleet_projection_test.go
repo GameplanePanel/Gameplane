@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,4 +100,34 @@ func TestServerAccessDuringReconciliation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestServerAccessSeparatesSetupLogsFromGameHistory(t *testing.T) {
+	rt, actor, _, _ := inlineTestPlacement(t, "servers:read")
+	r := contentRouter(rt, actor)
+	MountFleet(r, rt.Registry, rt.Store)
+	check := func(history, setup bool) {
+		t.Helper()
+		rr := do(t, r, http.MethodGet, versionBase+"/access", nil)
+		var reply struct {
+			Actions []string `json:"availableActions"`
+			Setup   *bool    `json:"canViewSetupLogs"`
+		}
+		if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &reply) != nil ||
+			reply.Setup == nil || *reply.Setup != setup || !slices.Contains(reply.Actions, "logs.live") ||
+			slices.Contains(reply.Actions, "logs.history") != history {
+			t.Fatalf("want live output, history=%t setup=%t, got %d %s", history, setup, rr.Code, rr.Body)
+		}
+	}
+
+	// A read-only baseline includes setup output even without full settings.
+	check(true, true)
+	if err := blockContentAction(t.Context(), rt, actor.ID, "players.count"); err != nil {
+		t.Fatal(err)
+	}
+	check(true, false)
+	if err := blockContentAction(t.Context(), rt, actor.ID, "logs.history"); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false)
 }

@@ -2987,8 +2987,12 @@
     "defaultMessage": "Droits de consultation requis",
     "description": "Views that an action requires"
   },
+  "web.access.quick_permissions": {
+    "defaultMessage": "Actions rapides",
+    "description": "Individually selectable game commands grouped by their reviewed installation"
+  },
   "web.access.raw_console_effect": {
-    "defaultMessage": "Les commandes de la console peuvent modifier les paramètres du jeu et modérer les joueurs si le jeu accepte ces commandes.",
+    "defaultMessage": "Les commandes de la console peuvent modifier les paramètres du jeu et modérer les joueurs si le jeu accepte ces commandes. L’accès complet à la console inclut aussi les actions rapides installées et les réponses en direct, qui peuvent contenir des identifiants de joueurs.",
     "description": "Access review notice when a role grants raw console input"
   },
   "web.access.raw_file_effect": {
@@ -17428,6 +17432,10 @@
     "defaultMessage": "Rôles des modèles de jeu",
     "description": "Library tab for browsing the roles an installed game template offers"
   },
+  "web.access.template_browse_actions": {
+    "defaultMessage": "{count, plural, one {# action rapide déclarée} other {# actions rapides déclarées}}. Ouvrez ce modèle pour voir les actions que vous pouvez publier individuellement.",
+    "description": "Count of declared actions before the protected review identifies eligible choices"
+  },
   "web.access.template_browse_advanced": {
     "defaultMessage": "Utiliser la révision du modèle d’un serveur en cours d’exécution",
     "description": "Open the optional lookup of a running server’s effective game template"
@@ -17480,6 +17488,10 @@
     "defaultMessage": "Voir les rôles",
     "description": "Open one installed game's roles"
   },
+  "web.access.template_browse_review_actions": {
+    "defaultMessage": "Examiner les actions",
+    "description": "Open an installed game with quick actions and no declared roles or permissions"
+  },
   "web.access.template_dashboard.activate": {
     "defaultMessage": "Prévisualiser la recommandation",
     "description": "Preview enabling the recommended permissions for one built-in server role"
@@ -17524,6 +17536,10 @@
     "defaultMessage": "Actions de jeu destructrices",
     "description": "Visible list of commands the selected template marks as destructive"
   },
+  "web.access.template_dashboard.destructive": {
+    "defaultMessage": "Action destructrice",
+    "description": "An individual optional game command marked as destructive"
+  },
   "web.access.template_dashboard.item_state": {
     "defaultMessage": "{state, select, published {Approuvé} changed {Modifications demandées} removed {Retiré de la demande} active {Actif} optional {Facultatif} other {Demandé}}",
     "description": "Publication status of a specific template role, permission or built-in role change"
@@ -17543,6 +17559,22 @@
   "web.access.template_dashboard.other_permissions_help": {
     "defaultMessage": "Une fois publiées, ces permissions peuvent être attribuées individuellement sur les serveurs concernés.",
     "description": "Effect of approving standalone template permission definitions"
+  },
+  "web.access.template_dashboard.quick_actions": {
+    "defaultMessage": "Actions rapides facultatives",
+    "description": "Installed game commands offered for individual approval outside the template declarations"
+  },
+  "web.access.template_dashboard.quick_count": {
+    "defaultMessage": "Actions rapides approuvées : {approved} sur {count, plural, one {# action proposée} other {# actions proposées}}",
+    "description": "Current approvals among the optional quick actions available on this revision"
+  },
+  "web.access.template_dashboard.quick_help": {
+    "defaultMessage": "Examinez chaque action séparément. L’approbation du modèle laisse ces choix inchangés. Après publication, vous pouvez attribuer une action sur un serveur qui utilise ce modèle.",
+    "description": "An optional game command requires its own publication and assignment"
+  },
+  "web.access.template_dashboard.quick_removed": {
+    "defaultMessage": "Cette version ne propose plus cette action rapide. Les approbations antérieures ne s’appliquent qu’aux serveurs qui utilisent la définition correspondante.",
+    "description": "A previously approved optional command is absent in the selected revision"
   },
   "web.access.template_dashboard.recommendations": {
     "defaultMessage": "Permissions facultatives",
