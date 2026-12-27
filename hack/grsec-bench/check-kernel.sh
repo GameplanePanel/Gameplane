@@ -13,7 +13,7 @@ has_grsec() { sudo test -d /proc/sys/kernel/grsecurity; }
 rwx_allowed() { python3 -c 'import mmap; mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)' 2>/dev/null; }
 not() { ! "$@"; }
 cgroup2() { [ "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs ]; }
-container() { sudo docker run --rm public.ecr.aws/docker/library/busybox:1.37 true; }
+container() { sudo docker run --rm mirror.gcr.io/library/busybox:1.37 true; }
 
 uname -a
 check "running the kernel the bench built" is_bench
