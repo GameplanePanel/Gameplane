@@ -20,6 +20,19 @@ The first release with one certificate authority per install encrypts every conn
 
 A later release stops trusting the old certificates and refuses to install while a part still uses one. `kubectl -n gameplane-system get configmap gameplane-pki-legacy -o jsonpath='{.data}'` lists what is left. Renewing and replacing certificates by hand is in [certificates.md](certificates.md).
 
+# PostgreSQL is the default for new installs
+
+A new install stores the panel's data in PostgreSQL with three copies, run by CloudNativePG. **An existing install keeps its database**, and nothing is moved. What to do before the upgrade depends on how you install:
+
+| You install with | Before the upgrade |
+| --- | --- |
+| `helm upgrade` or Flux, on SQLite | Nothing. Helm sees the SQLite volume and keeps it. Writing `api.db.driver: sqlite` into your values is still wise |
+| Argo CD, `helm template` or another render without the cluster, on SQLite | Set `api.db.driver: sqlite`. Without it the render stops and the panel keeps running: [argocd.md](argocd.md#name-the-database) |
+| `examples/argocd-values.yaml`, `standalone-panel-values.yaml` or `hardened-hosting-values.yaml`, on SQLite | Set `api.db.driver: sqlite` after the example file. These files now name `postgres`, which would start the panel on a new, empty database |
+| Any way, on a PostgreSQL server of your own | Keep `api.db.driver: postgres` and the connection in your values |
+
+A new install without CloudNativePG stops before it creates anything. Install CloudNativePG first, or choose SQLite: [install.md](install.md#database). Before you return to an older chart, read [Going back to an older chart](install.md#going-back-to-an-older-chart).
+
 # v0.4.0 operational changes
 
 ## Auxiliary resource requests and management placement (#724)

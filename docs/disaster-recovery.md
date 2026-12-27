@@ -16,7 +16,7 @@ Three kinds of state are involved, and none of them can rebuild another:
 
 | Domain | Where it lives | What protects it |
 | --- | --- | --- |
-| Panel state: users, password hashes, roles and grants, sessions, share links, settings, audit history | The API database. SQLite on the `gameplane-api-data` PVC by default, or your PostgreSQL server | A database backup you take yourself. Gameplane does not back up its own database. |
+| Panel state: users, password hashes, roles and grants, sessions, share links, settings, audit history | The API database: the PostgreSQL database the chart creates (default for new installs), SQLite on the `gameplane-api-data` PVC, or your PostgreSQL server | The bundled PostgreSQL database backs itself up every day, to S3 when you set that up. For SQLite and your own server you take the backup yourself. |
 | Kubernetes desired state: GameServers, GameTemplates, Modules, ModuleSources, Backups, BackupSchedules, Clusters, Secrets | The cluster's etcd | Your cluster backup, or the same objects kept as files (for example in Git) |
 | Game data: worlds, configs and mods | The game PVCs | Gameplane backups to a restic repository, CSI volume snapshots, or downloaded backup archives |
 
@@ -114,7 +114,7 @@ may contain passwords.
 
 ### Back up the panel database
 
-**SQLite (default).** The API is the only writer and its image has no shell,
+**SQLite.** The API is the only writer and its image has no shell,
 so stop the API and copy the files from a helper Pod. Never copy only a live
 `.db` file: the write-ahead log holds recent changes.
 
@@ -168,8 +168,7 @@ valid backup.
 database platform. Schedule base backups with WAL retention and test them. See
 [PostgreSQL physical recovery](panel-recovery.md#postgresql-physical-recovery).
 
-**The bundled database** (`api.db.driver=postgres` with no connection of its
-own) backs itself up every day, but to a volume in the same cluster: a lost
+**The bundled database**, the default for new installs, backs itself up every day, but to a volume in the same cluster: a lost
 cluster loses those backups. Set `api.db.bundled.backup.s3.existingSecret` and
 keep that Secret's `RESTIC_PASSWORD` outside the cluster, as
 [Bundled database: backup and restore](panel-recovery.md#bundled-database-backup-and-restore)
@@ -396,7 +395,9 @@ and TLS setup. Check that it can reach the backup repository.
 
 Create the release namespace and the Secrets the panel needs at startup (for
 example the PostgreSQL DSN, the OIDC client secret and `gameplane-tls`). Then
-install the **same chart version** with the saved values file:
+install the **same chart version** with the saved values file. If the lost panel
+ran on SQLite, that file must say `api.db.driver: sqlite`: a new cluster has no
+SQLite volume to recognize, and the chart would create a PostgreSQL database.
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \

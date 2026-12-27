@@ -125,7 +125,7 @@ After cloning: `git submodule update --init modules` (required for `make dev-up`
 | i18n | Go | shared language packs (`go:embed`), ICU MessageFormat subset, pack validator, `i18n-check` CI tool (api, web, operator, gp-module) |
 | gp-module | Go | module CLI: scaffold, offline validate, dry-run preview, OCI package |
 | operator | Go, controller-runtime | authoritative reconciler for 12 CRDs (`GameServer`, `GameTemplate`, `BackupExport`, …) |
-| api | Go, chi | REST/WS UX gateway; SQLite, experimental PostgreSQL |
+| api | Go, chi | REST/WS UX gateway; PostgreSQL (default for new installs) or SQLite |
 | agent | Go | pod sidecar: console (PTY/RCON), files, logs, heartbeats |
 | audit-syslog-bridge | Go (submodule GameplanePanel/audit-syslog-bridge) | webhook audit events → RFC 5424 syslog |
 | telemetry-receiver | Go | opt-in anonymous usage stats |

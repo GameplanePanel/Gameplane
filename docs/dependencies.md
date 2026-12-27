@@ -508,8 +508,7 @@ The Helm chart itself (`charts/gameplane/Chart.yaml`) declares no chart dependen
   API build used by the SQLite lane. Custom Go builds may omit the `postgres`
   tag to produce a SQLite-only binary.
 - **CloudNativePG is installed by the administrator, not by the chart.** The
-  bundled panel database (`api.db.driver=postgres` without a connection of
-  your own) is a `postgresql.cnpg.io/v1` `Cluster` the chart renders. It needs
+  bundled panel database (the default of a new install) is a `postgresql.cnpg.io/v1` `Cluster` the chart renders. It needs
   CloudNativePG 1.30 or newer in the cluster, and no Go module depends on it.
   `deploy/kind/cnpg.sh` is the one place that pins the version CI installs,
   CloudNativePG 1.31.0 through the cloudnative-pg chart 0.30.0, and

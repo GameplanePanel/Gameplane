@@ -19,8 +19,17 @@ Chart defaults for a combined install, one replica each:
 | API | 100m | 64Mi | 500m | 256Mi |
 | Web | 10m | 16Mi | 500m | 128Mi |
 | Certificate issuer (`gameplane-pki`) | 5m | 48Mi | 100m | 128Mi |
+| Panel database, **each** of its 3 copies | 100m | 128Mi | none | 512Mi |
 
-The API also needs a volume for its SQLite database unless you use PostgreSQL.
+Each database copy has a volume of 4Gi, and the daily backups one of 2Gi. With
+`api.db.driver=sqlite` there are no copies, only a 2Gi volume for the API. The
+database also needs CloudNativePG, one Pod per cluster that reserves nothing.
+
+On a new homelab install (one k3s node, one database copy, no servers) the
+database copy used about 70 MiB of memory, CloudNativePG 27 MiB, and the other
+four parts together about 60 to 130 MiB. The database took 82 MB of its volume
+and a backup less than 0.1 MB. A panel in use needs more.
+
 These requests were chosen as safe floors. In a benchmark with simulated game
 pods the defaults kept up with 500 running servers. At 1000 the API exceeded
 its memory limit, and limits of 2 CPU and 1Gi for the operator and the API

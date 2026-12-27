@@ -9,8 +9,8 @@ If you host servers for people you do not trust, this is not your guide. Use
 
 ## What you need
 
-- One Linux machine, amd64 or arm64, that stays on. The panel itself reserves
-  about 0.2 CPU cores and 150 MiB of memory. The games decide the rest: a
+- One Linux machine, amd64 or arm64, that stays on. The panel and its
+  database reserve about 0.3 CPU cores and 320 MiB of memory. The games decide the rest: a
   Minecraft Java server on module defaults may use up to 4 GiB. See
   [sizing](sizing.md).
 - A name for the dashboard that resolves to the machine, for example
