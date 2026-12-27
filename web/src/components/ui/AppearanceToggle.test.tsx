@@ -1,94 +1,89 @@
 import { describe, it, expect, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { Dropdown, DropdownMenu, DropdownPopover, DropdownTrigger } from "@heroui/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { render } from "@testing-library/react";
-import { AppearanceToggle } from "./AppearanceToggle";
+import { AppearanceToggle, type AppearanceToggleProps } from "./AppearanceToggle";
+
+// A menu section only renders inside a menu.
+function InMenu(props: AppearanceToggleProps) {
+  return (
+    <Dropdown defaultOpen>
+      <DropdownTrigger>Menu</DropdownTrigger>
+      <DropdownPopover>
+        <DropdownMenu>
+          <AppearanceToggle {...props} />
+        </DropdownMenu>
+      </DropdownPopover>
+    </Dropdown>
+  );
+}
+
+const item = (name: string) => screen.getByRole("menuitemradio", { name });
 
 describe("AppearanceToggle", () => {
-  it("renders three toggle buttons (light, dark, system)", () => {
-    const onChange = vi.fn();
-    render(<AppearanceToggle value="light" onChange={onChange} />);
+  it("renders light, dark and system under a Theme heading", () => {
+    render(<InMenu value="light" onChange={vi.fn()} />);
 
-    expect(screen.getByLabelText(/Light/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Dark/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/System/i)).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
+    expect(screen.getAllByRole("menuitemradio").map((el) => el.textContent)).toEqual([
+      "Light",
+      "Dark",
+      "System",
+    ]);
   });
 
-  it("highlights the current value", () => {
-    const onChange = vi.fn();
-    const { rerender } = render(
-      <AppearanceToggle value="light" onChange={onChange} />
-    );
+  it("checks only the current value", () => {
+    const { rerender } = render(<InMenu value="light" onChange={vi.fn()} />);
 
-    expect(screen.getByLabelText(/Light/i)).toHaveClass("bg-primary/20");
-    expect(screen.getByLabelText(/Dark/i)).not.toHaveClass("bg-primary/20");
+    expect(item("Light")).toHaveAttribute("aria-checked", "true");
+    expect(item("Dark")).toHaveAttribute("aria-checked", "false");
+    expect(item("System")).toHaveAttribute("aria-checked", "false");
 
-    rerender(<AppearanceToggle value="dark" onChange={onChange} />);
-    expect(screen.getByLabelText(/Dark/i)).toHaveClass("bg-primary/20");
-    expect(screen.getByLabelText(/Light/i)).not.toHaveClass("bg-primary/20");
+    rerender(<InMenu value="dark" onChange={vi.fn()} />);
+    expect(item("Light")).toHaveAttribute("aria-checked", "false");
+    expect(item("Dark")).toHaveAttribute("aria-checked", "true");
+    expect(item("System")).toHaveAttribute("aria-checked", "false");
   });
 
-  it("sets aria-pressed correctly for each button", () => {
+  it("calls onChange and keeps the menu open when an item is clicked", async () => {
     const onChange = vi.fn();
-    const { rerender } = render(
-      <AppearanceToggle value="light" onChange={onChange} />
-    );
+    render(<InMenu value="light" onChange={onChange} />);
 
-    expect(screen.getByLabelText(/Light/i)).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByLabelText(/Dark/i)).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByLabelText(/System/i)).toHaveAttribute("aria-pressed", "false");
-
-    rerender(<AppearanceToggle value="dark" onChange={onChange} />);
-    expect(screen.getByLabelText(/Light/i)).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByLabelText(/Dark/i)).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByLabelText(/System/i)).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("calls onChange when a button is clicked", async () => {
-    const onChange = vi.fn();
-    render(<AppearanceToggle value="light" onChange={onChange} />);
-
-    const darkBtn = screen.getByLabelText(/Dark/i);
-    await userEvent.click(darkBtn);
+    await userEvent.click(item("Dark"));
 
     expect(onChange).toHaveBeenCalledWith("dark");
+    expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 
   it("cycles through light → dark → system", async () => {
     const onChange = vi.fn();
-    const { rerender } = render(
-      <AppearanceToggle value="light" onChange={onChange} />
-    );
+    const { rerender } = render(<InMenu value="light" onChange={onChange} />);
 
-    const darkBtn = screen.getByLabelText(/Dark/i);
-    await userEvent.click(darkBtn);
+    await userEvent.click(item("Dark"));
     expect(onChange).toHaveBeenLastCalledWith("dark");
 
-    rerender(<AppearanceToggle value="dark" onChange={onChange} />);
-    const systemBtn = screen.getByLabelText(/System/i);
-    await userEvent.click(systemBtn);
+    rerender(<InMenu value="dark" onChange={onChange} />);
+    await userEvent.click(item("System"));
     expect(onChange).toHaveBeenLastCalledWith("system");
 
-    rerender(<AppearanceToggle value="system" onChange={onChange} />);
-    const lightBtn = screen.getByLabelText(/Light/i);
-    await userEvent.click(lightBtn);
+    rerender(<InMenu value="system" onChange={onChange} />);
+    await userEvent.click(item("Light"));
     expect(onChange).toHaveBeenLastCalledWith("light");
   });
 
-  it("disables all three buttons and adds the surface-color note when disabled", () => {
-    const onChange = vi.fn();
-    render(<AppearanceToggle value="dark" onChange={onChange} disabled />);
+  it("disables all three items and adds the surface-color note when disabled", () => {
+    render(<InMenu value="dark" onChange={vi.fn()} disabled />);
 
-    expect(screen.getByLabelText(/Light/i)).toBeDisabled();
-    expect(screen.getByLabelText(/Dark/i)).toBeDisabled();
-    expect(screen.getByLabelText(/System/i)).toBeDisabled();
+    for (const name of ["Light", "Dark", "System"]) {
+      expect(item(name)).toHaveAttribute("aria-disabled", "true");
+    }
     expect(screen.getByText("Set by your surface color")).toBeInTheDocument();
   });
 
-  it("does not call onChange when a disabled button is clicked", async () => {
+  it("does not call onChange when a disabled item is clicked", async () => {
     const onChange = vi.fn();
-    render(<AppearanceToggle value="dark" onChange={onChange} disabled />);
-    await userEvent.click(screen.getByLabelText(/Light/i));
+    render(<InMenu value="dark" onChange={onChange} disabled />);
+    await userEvent.click(item("Light"));
     expect(onChange).not.toHaveBeenCalled();
   });
 });

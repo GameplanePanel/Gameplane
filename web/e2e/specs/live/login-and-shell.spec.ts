@@ -6,7 +6,7 @@ import { LoginPage } from "../../pages/LoginPage";
 // Covers:
 //   - Local admin login with valid credentials
 //   - SSO-only login path (when SSO is the only provider)
-//   - Appearance toggle (light/dark/system) in sidebar footer
+//   - Appearance toggle (light/dark/system) in the user menu
 //   - Sidebar navigation through all main screens
 //   - Permission gating: viewer role sees only non-admin screens
 //   - Mobile drawer at 390px viewport width
@@ -126,15 +126,16 @@ test.describe("live: login and shell", () => {
     await page.waitForLoadState("domcontentloaded");
     await loginIfNeeded(page);
 
-    // Find the appearance toggle in sidebar footer
-    const appearanceGroup = page.getByRole("group", { name: /appearance/i });
+    // The appearance toggle sits in the avatar menu
+    await page.getByRole("button", { name: /user menu/i }).click();
+    const appearanceGroup = page.getByRole("group", { name: "Theme", exact: true });
     await expect(appearanceGroup).toBeVisible();
 
     // Cycle through each mode button and verify theme changed
     const modes = ["light", "dark", "system"];
     for (const mode of modes) {
-      // Click the button for this specific mode
-      const modeButton = appearanceGroup.getByRole("button", { name: new RegExp(`^${mode}$`, "i") });
+      // Click the menu item for this specific mode
+      const modeButton = appearanceGroup.getByRole("menuitemradio", { name: new RegExp(`^${mode}$`, "i") });
       await expect(modeButton).toBeVisible();
       await modeButton.click();
       // Give a moment for the theme to apply
@@ -229,10 +230,9 @@ test.describe("live: login and shell", () => {
       await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 10_000 });
 
       // Now we're logged in with this test's isolated session.
-      // Find and click the logout button in sidebar footer. The button carries no
-      // aria-label — its accessible name falls back to its title
-      // attribute, "Sign out" (Sidebar.tsx), not "logout".
-      const logoutButton = page.getByRole("button", { name: /sign out/i }).first();
+      // Sign out from the avatar menu.
+      await page.getByRole("button", { name: /user menu/i }).click();
+      const logoutButton = page.getByRole("menuitem", { name: /sign out/i });
       await expect(logoutButton).toBeVisible();
 
       await logoutButton.click();

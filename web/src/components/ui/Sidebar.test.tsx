@@ -6,7 +6,6 @@ import { render } from "@testing-library/react";
 import { LayoutDashboard, Server, Package, Archive, Users, Settings } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 import type { SidebarNavGroup } from "./Sidebar";
-import type { User } from "@/types";
 
 // Mock TanStack Router
 const mockLocation = { pathname: "/" };
@@ -20,14 +19,6 @@ vi.mock("@tanstack/react-router", () => ({
 beforeEach(() => {
   mockLocation.pathname = "/";
 });
-
-const mockUser: User = {
-  id: 1,
-  username: "testuser",
-  displayName: "Test User",
-  email: "test@example.com",
-  role: "admin",
-};
 
 const generalNav: SidebarNavGroup[] = [
   {
@@ -59,8 +50,6 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={generalNav}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -75,8 +64,6 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={adminNav}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -90,8 +77,6 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={generalNav}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -108,8 +93,6 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={generalNav}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -123,9 +106,7 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={generalNav}
-          user={mockUser}
           onNavigate={onNavigate}
-          onLogout={vi.fn()}
         />
       );
 
@@ -135,100 +116,29 @@ describe("Sidebar", () => {
       expect(onNavigate).toHaveBeenCalled();
     });
 
-    it("renders user info in footer", () => {
-      render(
-        <Sidebar
-          variant="fixed"
-          navItems={generalNav}
-          user={mockUser}
-          onLogout={vi.fn()}
-        />
-      );
-
-      expect(screen.getByText("Test User")).toBeInTheDocument();
-      expect(screen.getByText("admin")).toBeInTheDocument();
-    });
-
-    it("calls onLogout when logout button is clicked", async () => {
-      const onLogout = vi.fn();
-      render(
-        <Sidebar
-          variant="fixed"
-          navItems={generalNav}
-          user={mockUser}
-          onLogout={onLogout}
-        />
-      );
-
-      const logoutBtn = screen.getByRole("button", { name: /sign out/i });
-      await userEvent.click(logoutBtn);
-
-      expect(onLogout).toHaveBeenCalled();
-    });
-
-    it("renders appearance toggle in footer", () => {
-      render(
-        <Sidebar
-          variant="fixed"
-          navItems={generalNav}
-          user={mockUser}
-          theme="light"
-          onThemeChange={vi.fn()}
-          onLogout={vi.fn()}
-        />
-      );
-
-      expect(screen.getByLabelText(/Light/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/Dark/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/System/i)).toBeInTheDocument();
-    });
-
-    it("calls onThemeChange when appearance toggle is interacted", async () => {
-      const onThemeChange = vi.fn();
-      render(
-        <Sidebar
-          variant="fixed"
-          navItems={generalNav}
-          user={mockUser}
-          theme="light"
-          onThemeChange={onThemeChange}
-          onLogout={vi.fn()}
-        />
-      );
-
-      const darkBtn = screen.getByLabelText(/Dark/i);
-      await userEvent.click(darkBtn);
-
-      expect(onThemeChange).toHaveBeenCalledWith("dark");
-    });
-
-    it("disables the footer appearance toggle when isCustomColorsActive is true", () => {
-      render(
-        <Sidebar
-          variant="fixed"
-          navItems={generalNav}
-          user={mockUser}
-          theme="dark"
-          onThemeChange={vi.fn()}
-          onLogout={vi.fn()}
-          isCustomColorsActive
-        />
-      );
-      expect(screen.getByLabelText(/Dark/i)).toBeDisabled();
-    });
-
     it("renders cluster name in header", () => {
       render(
         <Sidebar
           variant="fixed"
           navItems={generalNav}
           clusterName="test-cluster"
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
       expect(screen.getByText("test-cluster")).toBeInTheDocument();
+    });
+
+    it("keeps the header the same height as the top bar", () => {
+      render(
+        <Sidebar
+          variant="fixed"
+          navItems={generalNav}
+          clusterName="test-cluster"
+        />
+      );
+
+      const header = screen.getByRole("complementary", { name: "Sidebar" }).firstElementChild;
+      expect(header).toHaveClass("h-16", "shrink-0", "border-b");
     });
 
     it("does not render close button in fixed variant", () => {
@@ -236,8 +146,6 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={generalNav}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -259,8 +167,6 @@ describe("Sidebar", () => {
           isOpen={true}
           onClose={vi.fn()}
           navItems={generalNav}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -276,8 +182,6 @@ describe("Sidebar", () => {
           isOpen={true}
           onClose={onClose}
           navItems={generalNav}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -293,8 +197,6 @@ describe("Sidebar", () => {
           isOpen={true}
           onClose={onClose}
           navItems={generalNav}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -309,8 +211,6 @@ describe("Sidebar", () => {
           isOpen={true}
           onClose={onClose}
           navItems={generalNav}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -318,47 +218,6 @@ describe("Sidebar", () => {
       await userEvent.click(closeBtn);
 
       expect(onClose).toHaveBeenCalled();
-    });
-
-    it("renders appearance toggle in drawer", async () => {
-      const onClose = vi.fn();
-      render(
-        <Sidebar
-          variant="drawer"
-          isOpen={true}
-          onClose={onClose}
-          navItems={generalNav}
-          user={mockUser}
-          theme="light"
-          onThemeChange={vi.fn()}
-          onLogout={vi.fn()}
-        />
-      );
-
-      expect(screen.getByLabelText(/Light/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/Dark/i)).toBeInTheDocument();
-    });
-
-    it("calls onThemeChange from appearance toggle in drawer", async () => {
-      const onThemeChange = vi.fn();
-      const onClose = vi.fn();
-      render(
-        <Sidebar
-          variant="drawer"
-          isOpen={true}
-          onClose={onClose}
-          navItems={generalNav}
-          user={mockUser}
-          theme="dark"
-          onThemeChange={onThemeChange}
-          onLogout={vi.fn()}
-        />
-      );
-
-      const systemBtn = screen.getByLabelText(/System/i);
-      await userEvent.click(systemBtn);
-
-      expect(onThemeChange).toHaveBeenCalledWith("system");
     });
   });
 
@@ -368,8 +227,6 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={generalNav}
-          user={{ ...mockUser, role: "viewer" }}
-          onLogout={vi.fn()}
         />
       );
 
@@ -385,8 +242,6 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={adminNav}
-          user={{ ...mockUser, role: "admin" }}
-          onLogout={vi.fn()}
         />
       );
 
@@ -413,8 +268,6 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={navItems}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -441,8 +294,6 @@ describe("Sidebar", () => {
         <Sidebar
           variant="fixed"
           navItems={navItems}
-          user={mockUser}
-          onLogout={vi.fn()}
         />
       );
 
@@ -461,7 +312,7 @@ describe("Sidebar", () => {
         },
       ];
       render(
-        <Sidebar variant="fixed" navItems={navItems} user={mockUser} onLogout={vi.fn()} />
+        <Sidebar variant="fixed" navItems={navItems} />
       );
       expect(screen.getByRole("link", { name: /Settings/i })).toHaveClass("bg-primary/10");
     });

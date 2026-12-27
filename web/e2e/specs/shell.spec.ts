@@ -75,6 +75,51 @@ test.describe("shell", () => {
       // Avatar with initials should be visible (the exact text depends on the logged-in user)
     });
 
+    test("user menu switches the appearance on desktop and mobile", async ({ page }) => {
+      await page.goto("/");
+      await loginIfNeeded(page);
+
+      // The avatar menu is the only place with these controls, at every width.
+      for (const viewport of [{ width: 1200, height: 800 }, { width: 375, height: 667 }]) {
+        await page.setViewportSize(viewport);
+        await page.getByRole("button", { name: /user menu/i }).click();
+        await expect(page.getByRole("menuitem", { name: /sign out/i })).toBeVisible();
+
+        const appearance = page.getByRole("group", { name: "Theme", exact: true });
+        for (const mode of ["Light", "Dark"]) {
+          const item = appearance.getByRole("menuitemradio", { name: mode, exact: true });
+          await item.click();
+          await expect(item).toHaveAttribute("aria-checked", "true");
+          await expect(page.locator("html")).toHaveAttribute("data-theme", mode.toLowerCase());
+        }
+
+        await page.keyboard.press("Escape");
+        await expect(appearance).toBeHidden();
+      }
+    });
+
+    test("appearance toggle in the user menu is reachable by keyboard", async ({ page }) => {
+      await page.goto("/");
+      await loginIfNeeded(page);
+
+      const userMenuTrigger = page.getByRole("button", { name: /user menu/i });
+      await userMenuTrigger.focus();
+      await page.keyboard.press("Enter");
+      // Not Sign out: pressing Enter twice must not end the session.
+      await expect(page.getByRole("menuitem", { name: /mcp tokens/i })).toBeFocused();
+
+      // MCP tokens, Sign out, Light, Dark.
+      const dark = page.getByRole("menuitemradio", { name: "Dark", exact: true });
+      for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+      await expect(dark).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(dark).toHaveAttribute("aria-checked", "true");
+      await expect(page.getByRole("menu")).toBeVisible();
+
+      await page.keyboard.press("Escape");
+      await expect(userMenuTrigger).toBeFocused();
+    });
+
     test("user menu sign-out button logs out", async ({ page }) => {
       await page.goto("/");
       await loginIfNeeded(page);
@@ -133,18 +178,20 @@ test.describe("shell", () => {
       expect(text).toContain("gameplane");
     });
 
-    test("sidebar shows user info and logout button", async ({ page }) => {
+    test("sidebar header lines up with the top bar", async ({ page }) => {
       await page.goto("/");
       await loginIfNeeded(page);
+      await page.setViewportSize({ width: 1200, height: 800 });
 
-      const nav = page.getByRole("navigation", { name: /primary/i });
-      await expect(nav).toBeVisible();
-
-      // Check for user info (role should be visible in footer)
-      // and the logout button within the sidebar
       const sidebar = page.getByRole("complementary", { name: "Sidebar" });
-      const logoutButton = sidebar.getByRole("button", { name: /sign out/i });
-      await expect(logoutButton).toBeVisible();
+      await expect(sidebar).toBeVisible();
+      const sidebarHeader = await sidebar.locator("> div").first().boundingBox();
+      const topBar = await page
+        .locator("header")
+        .filter({ has: page.getByRole("button", { name: /user menu/i }) })
+        .boundingBox();
+      expect(sidebarHeader).not.toBeNull();
+      expect(sidebarHeader!.y + sidebarHeader!.height).toBe(topBar!.y + topBar!.height);
     });
   });
 

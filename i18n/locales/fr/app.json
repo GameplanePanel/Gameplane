@@ -6687,10 +6687,6 @@
     "defaultMessage": "Chargement",
     "description": "App loading skeleton: screen-reader label announced while the app is loading; not visible on screen"
   },
-  "web.components.ui.appearance_toggle.appearance": {
-    "defaultMessage": "Apparence",
-    "description": "Appearance toggle: screen-reader name of the group of theme buttons for dark, light or system appearance; not visible on screen"
-  },
   "web.components.ui.appearance_toggle.dark": {
     "defaultMessage": "Sombre",
     "description": "Appearance toggle: label of the dark mode button"
@@ -7127,17 +7123,9 @@
     "defaultMessage": "Fermer la navigation",
     "description": "Sidebar: icon-only button that closes the navigation drawer on small screens; screen-reader name, not visible on screen"
   },
-  "web.components.ui.sidebar.customize_theme": {
-    "defaultMessage": "Personnaliser le thème",
-    "description": "Sidebar: icon-only button for changing the theme; its tooltip and screen-reader name read Customize theme; keep it short"
-  },
   "web.components.ui.sidebar.gameplane": {
     "defaultMessage": "gameplane",
     "description": "Sidebar: product name shown at the top of the side navigation, with the cluster name beneath it; keep the name as written"
-  },
-  "web.components.ui.sidebar.guest": {
-    "defaultMessage": "invité",
-    "description": "Sidebar: name shown for a user with no display name or username"
   },
   "web.components.ui.sidebar.mobile_navigation": {
     "defaultMessage": "Navigation mobile",
@@ -7150,14 +7138,6 @@
   "web.components.ui.sidebar.sidebar": {
     "defaultMessage": "Barre latérale",
     "description": "Sidebar: screen-reader name of the side navigation panel; not visible on screen"
-  },
-  "web.components.ui.sidebar.sidebar_footer": {
-    "defaultMessage": "Pied de la barre latérale",
-    "description": "Sidebar: screen-reader name of the footer area at the bottom of the side navigation; not visible on screen"
-  },
-  "web.components.ui.sidebar.sign_out": {
-    "defaultMessage": "Se déconnecter",
-    "description": "Sidebar: icon-only button that signs the user out; screen-reader name, not visible on screen; keep it short"
   },
   "web.components.ui.storage_input.unit_label": {
     "defaultMessage": "Unité de {name}",
@@ -7242,10 +7222,6 @@
   "web.components.ui.top_bar.sign_out": {
     "defaultMessage": "Se déconnecter",
     "description": "Top bar: user menu item that signs the user out; keep it short"
-  },
-  "web.components.ui.top_bar.theme_appearance": {
-    "defaultMessage": "Thème et apparence",
-    "description": "Top bar: user menu item that opens the Theme and Appearance settings; keep it short"
   },
   "web.components.ui.top_bar.user_menu": {
     "defaultMessage": "Menu utilisateur",

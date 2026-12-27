@@ -9507,25 +9507,25 @@
     "defaultMessage": "Loading",
     "description": "App loading skeleton: screen-reader label announced while the app is loading; not visible on screen"
   },
-  "web.components.ui.appearance_toggle.appearance": {
-    "defaultMessage": "Appearance",
-    "description": "Appearance toggle: screen-reader name of the group of theme buttons for dark, light or system appearance; not visible on screen"
-  },
   "web.components.ui.appearance_toggle.dark": {
     "defaultMessage": "Dark",
-    "description": "Appearance toggle: label of the dark mode button"
+    "description": "Appearance toggle: label of the dark mode menu item"
   },
   "web.components.ui.appearance_toggle.light": {
     "defaultMessage": "Light",
-    "description": "Appearance toggle: label of the light mode button"
+    "description": "Appearance toggle: label of the light mode menu item"
   },
   "web.components.ui.appearance_toggle.set_by_your_surface_color": {
     "defaultMessage": "Set by your surface color",
-    "description": "Appearance toggle: tooltip and label shown while a custom theme sets the mode"
+    "description": "Appearance toggle: note under the heading, shown while a custom theme sets the mode"
   },
   "web.components.ui.appearance_toggle.system": {
     "defaultMessage": "System",
-    "description": "Appearance toggle: label of the follow-system mode button"
+    "description": "Appearance toggle: label of the follow-system mode menu item"
+  },
+  "web.components.ui.appearance_toggle.theme": {
+    "defaultMessage": "Theme",
+    "description": "Appearance toggle: small heading above the light, dark and system menu items"
   },
   "web.components.ui.audit_integrity_banner.dismiss_audit_integrity_alert": {
     "defaultMessage": "Dismiss audit integrity alert",
@@ -9959,17 +9959,9 @@
     "defaultMessage": "Close navigation",
     "description": "Sidebar: icon-only button that closes the navigation drawer on small screens; screen-reader name, not visible on screen"
   },
-  "web.components.ui.sidebar.customize_theme": {
-    "defaultMessage": "Customize theme",
-    "description": "Sidebar: icon-only button for changing the theme; its tooltip and screen-reader name read Customize theme; keep it short"
-  },
   "web.components.ui.sidebar.gameplane": {
     "defaultMessage": "gameplane",
     "description": "Sidebar: product name shown at the top of the side navigation, with the cluster name beneath it; keep the name as written"
-  },
-  "web.components.ui.sidebar.guest": {
-    "defaultMessage": "guest",
-    "description": "Sidebar: name shown for a user with no display name or username"
   },
   "web.components.ui.sidebar.mobile_navigation": {
     "defaultMessage": "Mobile navigation",
@@ -9982,14 +9974,6 @@
   "web.components.ui.sidebar.sidebar": {
     "defaultMessage": "Sidebar",
     "description": "Sidebar: screen-reader name of the side navigation panel; not visible on screen"
-  },
-  "web.components.ui.sidebar.sidebar_footer": {
-    "defaultMessage": "Sidebar footer",
-    "description": "Sidebar: screen-reader name of the footer area at the bottom of the side navigation; not visible on screen"
-  },
-  "web.components.ui.sidebar.sign_out": {
-    "defaultMessage": "Sign out",
-    "description": "Sidebar: icon-only button that signs the user out; screen-reader name, not visible on screen; keep it short"
   },
   "web.components.ui.storage_input.unit_label": {
     "defaultMessage": "{name} unit",
@@ -10059,6 +10043,10 @@
     "defaultMessage": "Turn off extended",
     "description": "Telemetry notice: button that turns off the extended metrics only; keep it short"
   },
+  "web.components.ui.top_bar.all_theme_settings": {
+    "defaultMessage": "All theme settings",
+    "description": "Top bar: user menu item under the light, dark and system choices; opens the Theme and Appearance settings; keep it short"
+  },
   "web.components.ui.top_bar.guest": {
     "defaultMessage": "guest",
     "description": "Top bar: name shown for a user with no display name or username"
@@ -10074,10 +10062,6 @@
   "web.components.ui.top_bar.sign_out": {
     "defaultMessage": "Sign out",
     "description": "Top bar: user menu item that signs the user out; keep it short"
-  },
-  "web.components.ui.top_bar.theme_appearance": {
-    "defaultMessage": "Theme & Appearance",
-    "description": "Top bar: user menu item that opens the Theme and Appearance settings; keep it short"
   },
   "web.components.ui.top_bar.user_menu": {
     "defaultMessage": "User menu",

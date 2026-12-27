@@ -12,12 +12,11 @@ import {
   DropdownSection,
   Separator,
 } from "@heroui/react";
-import { Auth } from "@/lib/endpoints";
 import type { User } from "@/types";
 import type { JSX } from "react";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { panelRoleLabel } from "@/lib/panelRole";
-import { appURL } from "@/lib/appURL";
+import { AppearanceToggle, type AppearanceMode } from "./AppearanceToggle";
 
 export interface TopBarProps {
   /** Breadcrumb navigation slot — typically <Breadcrumbs items={...} /> */
@@ -34,6 +33,13 @@ export interface TopBarProps {
   user?: User;
   /** Called when hamburger button is clicked (mobile navigation trigger) */
   onMenuClick: () => void;
+  /** Called when "Sign out" is chosen in the avatar menu */
+  onLogout: () => void | Promise<void>;
+  /** Appearance mode shown in the avatar menu */
+  theme: AppearanceMode;
+  onThemeChange: (mode: AppearanceMode) => void;
+  /** D4: true while a custom-colors theme is active — disables the AppearanceToggle. */
+  isCustomColorsActive?: boolean;
 }
 
 /**
@@ -50,19 +56,15 @@ export function TopBar({
   mobileTitle,
   user,
   onMenuClick,
+  onLogout,
+  theme,
+  onThemeChange,
+  isCustomColorsActive = false,
 }: TopBarProps): JSX.Element {
   const intl = useOptionalIntl();
   const name = user?.displayName || user?.username || intl.formatMessage({ id: "web.components.ui.top_bar.guest", defaultMessage: "guest", description: "Top bar: name shown for a user with no display name or username" });
   const initials = name.slice(0, 2).toUpperCase();
   const navigate = useNavigate();
-
-  const handleLogout = async () => {
-    try {
-      await Auth.logout().catch(() => {});
-    } finally {
-      location.assign(appURL("/login"));
-    }
-  };
 
   return (
     <header className="flex h-16 items-center justify-between gap-2 border-b border-border bg-background px-3 sm:gap-4 sm:px-6">
@@ -111,23 +113,16 @@ export function TopBar({
             </Avatar>
           </DropdownTrigger>
           <DropdownPopover placement="bottom end" className="rounded-md">
-            <div className="flex items-center gap-2 px-2 py-2">
+            <div className="flex items-center gap-2 px-4 pb-1 pt-3">
               <UserCircle className="h-4 w-4 text-muted" />
               <div className="flex flex-col">
                 <span className="font-semibold text-foreground">{name}</span>
                 <span className="text-xs text-muted">{user?.role ? panelRoleLabel(intl, user.role) : intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</span>
               </div>
             </div>
-            <DropdownMenu className="w-48">
+            <DropdownMenu className="w-full">
+              <Separator className="my-1" />
               <DropdownSection>
-                <Separator className="my-1" />
-                <DropdownItem
-                  key="theme"
-                  onClick={() => void navigate({ to: "/settings/theme" })}
-                >
-                  <div className="flex items-center gap-2">
-                    <Palette className="h-4 w-4" />{intl.formatMessage({ id: "web.components.ui.top_bar.theme_appearance", defaultMessage: "Theme & Appearance", description: "Top bar: user menu item that opens the Theme and Appearance settings; keep it short" })}</div>
-                </DropdownItem>
                 <DropdownItem
                   key="mcp-tokens"
                   onClick={() => void navigate({ to: "/settings/mcp-tokens" })}
@@ -137,11 +132,25 @@ export function TopBar({
                 </DropdownItem>
                 <DropdownItem
                   key="logout"
-                  onClick={() => void handleLogout()}
+                  onClick={() => void onLogout()}
                   className="text-danger"
                 >
                   <div className="flex items-center gap-2">
                     <LogOut className="h-4 w-4" />{intl.formatMessage({ id: "web.components.ui.top_bar.sign_out", defaultMessage: "Sign out", description: "Top bar: user menu item that signs the user out; keep it short" })}</div>
+                </DropdownItem>
+              </DropdownSection>
+              <AppearanceToggle
+                value={theme}
+                onChange={onThemeChange}
+                disabled={isCustomColorsActive}
+              />
+              <DropdownSection>
+                <DropdownItem
+                  key="theme"
+                  onClick={() => void navigate({ to: "/settings/theme" })}
+                >
+                  <div className="flex items-center gap-2">
+                    <Palette className="h-4 w-4" />{intl.formatMessage({ id: "web.components.ui.top_bar.all_theme_settings", defaultMessage: "All theme settings", description: "Top bar: user menu item under the light, dark and system choices; opens the Theme and Appearance settings; keep it short" })}</div>
                 </DropdownItem>
               </DropdownSection>
             </DropdownMenu>

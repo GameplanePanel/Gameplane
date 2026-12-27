@@ -69,17 +69,6 @@ export function AppLoadingSkeleton({ statCount = 4 }: AppLoadingSkeletonProps) {
               ))}
             </ul>
           </nav>
-
-          {/* Profile footer skeleton */}
-          <div className="border-t border-border px-3 py-3">
-            <div className="flex items-center gap-3 rounded-md px-2 py-1.5">
-              <Skeleton className="h-8 w-8 shrink-0 rounded-full bg-surface/secondary" />
-              <div className="min-w-0 flex-1 space-y-1">
-                <Skeleton className="h-3 rounded bg-surface/secondary" />
-                <Skeleton className="h-2 w-16 rounded bg-surface/secondary" />
-              </div>
-            </div>
-          </div>
         </aside>
       </div>
 

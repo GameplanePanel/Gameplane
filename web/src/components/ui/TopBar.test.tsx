@@ -1,28 +1,13 @@
-import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
-import { TopBar } from "./TopBar";
+import { TopBar, type TopBarProps } from "./TopBar";
 import type { User } from "@/types";
 import { ASSIGNED_SERVERS_ONLY } from "@/lib/panelRole";
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
-
-// Mock Auth for logout
-vi.mock("@/lib/endpoints", () => ({
-  Auth: {
-    logout: vi.fn(() => Promise.resolve()),
-  },
-}));
-
-// Mock location.assign
-const mockLocationAssign = vi.fn();
-const originalLocation = Object.getOwnPropertyDescriptor(window, "location");
-Object.defineProperty(window, "location", {
-  value: { assign: mockLocationAssign },
-  writable: true,
-});
 
 const mockUser: User = {
   id: 1,
@@ -33,15 +18,30 @@ const mockUser: User = {
   createdAt: "2024-01-01T00:00:00Z",
 };
 
+const menuProps: Pick<TopBarProps, "onLogout" | "theme" | "onThemeChange"> = {
+  onLogout: vi.fn(),
+  theme: "light",
+  onThemeChange: vi.fn(),
+};
+
+function renderUserMenu(props: Partial<TopBarProps> = {}) {
+  return renderWithQuery(
+    <TopBar
+      breadcrumbs={<div>Breadcrumbs</div>}
+      clusterSelector={<div>Cluster</div>}
+      search={<div>Search</div>}
+      notifications={<div>Notifications</div>}
+      user={mockUser}
+      onMenuClick={() => {}}
+      {...menuProps}
+      {...props}
+    />
+  );
+}
+
 describe("TopBar", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-  });
-
-  afterAll(() => {
-    if (originalLocation) {
-      Object.defineProperty(window, "location", originalLocation);
-    }
   });
 
   it("renders all four slots", () => {
@@ -53,6 +53,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications Content</div>}
         user={mockUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -70,6 +71,7 @@ describe("TopBar", () => {
         search={<div>Search</div>}
         notifications={<div>Notifications</div>}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -85,6 +87,7 @@ describe("TopBar", () => {
         search={<div>Search</div>}
         notifications={<div>Notifications</div>}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -104,6 +107,7 @@ describe("TopBar", () => {
         search={<div>Search</div>}
         notifications={<div>Notifications</div>}
         onMenuClick={handleMenuClick}
+        {...menuProps}
       />
     );
 
@@ -122,6 +126,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications</div>}
         user={mockUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -138,6 +143,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications</div>}
         user={mockUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -156,6 +162,7 @@ describe("TopBar", () => {
         search={<div>Search</div>}
         notifications={<div>Notifications</div>}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -172,6 +179,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications</div>}
         user={mockUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -194,6 +202,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications</div>}
         user={mockUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -206,19 +215,10 @@ describe("TopBar", () => {
 
   it.each([
     ["MCP tokens", "/settings/mcp-tokens"],
-    ["Theme & Appearance", "/settings/theme"],
+    ["All theme settings", "/settings/theme"],
   ])("opens personal %s without a panel role", async (label, to) => {
     const user = userEvent.setup();
-    renderWithQuery(
-      <TopBar
-        breadcrumbs={null}
-        clusterSelector={null}
-        search={null}
-        notifications={null}
-        user={{ ...mockUser, role: ASSIGNED_SERVERS_ONLY }}
-        onMenuClick={vi.fn()}
-      />,
-    );
+    renderUserMenu({ user: { ...mockUser, role: ASSIGNED_SERVERS_ONLY } });
     await user.click(screen.getByRole("button", { name: /user menu/i }));
     expect(screen.getByText("Assigned servers only")).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /theme sources/i })).not.toBeInTheDocument();
@@ -237,6 +237,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications</div>}
         user={mockUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -247,29 +248,64 @@ describe("TopBar", () => {
     expect(logoutButton).toBeInTheDocument();
   });
 
-  it("calls logout and navigates to login when logout button is clicked", async () => {
+  it("calls onLogout when Sign out is chosen", async () => {
     const user = userEvent.setup();
-    const { Auth } = await import("@/lib/endpoints");
+    const onLogout = vi.fn();
+    renderUserMenu({ onLogout });
 
-    renderWithQuery(
-      <TopBar
-        breadcrumbs={<div>Breadcrumbs</div>}
-        clusterSelector={<div>Cluster</div>}
-        search={<div>Search</div>}
-        notifications={<div>Notifications</div>}
-        user={mockUser}
-        onMenuClick={() => {}}
-      />
+    await user.click(screen.getByRole("button", { name: /user menu/i }));
+    await user.click(screen.getByRole("menuitem", { name: /sign out/i }));
+
+    expect(onLogout).toHaveBeenCalledOnce();
+  });
+
+  it("shows the theme choices in the user menu", async () => {
+    const user = userEvent.setup();
+    renderUserMenu({ theme: "dark" });
+    expect(screen.queryByRole("group", { name: "Theme" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /user menu/i }));
+
+    const theme = within(screen.getByRole("group", { name: "Theme" }));
+    expect(theme.getByRole("menuitemradio", { name: "Light" })).toHaveAttribute("aria-checked", "false");
+    expect(theme.getByRole("menuitemradio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
+    expect(theme.getByRole("menuitemradio", { name: "System" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("lists MCP tokens and sign out before the theme choices", async () => {
+    const user = userEvent.setup();
+    renderUserMenu();
+
+    await user.click(screen.getByRole("button", { name: /user menu/i }));
+
+    expect(screen.getByRole("menu")).toHaveTextContent(
+      /^MCP tokens\s*Sign out\s*Theme\s*Light\s*Dark\s*System\s*All theme settings$/,
     );
+  });
 
-    const avatar = screen.getByRole("button", { name: /user menu/i });
-    await user.click(avatar);
+  it("changes the theme without closing the user menu", async () => {
+    const user = userEvent.setup();
+    const onThemeChange = vi.fn();
+    renderUserMenu({ onThemeChange });
 
-    const logoutButton = screen.getByRole("menuitem", { name: /sign out/i });
-    await user.click(logoutButton);
+    await user.click(screen.getByRole("button", { name: /user menu/i }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Dark" }));
 
-    expect(Auth.logout).toHaveBeenCalled();
-    expect(mockLocationAssign).toHaveBeenCalledWith("/login");
+    expect(onThemeChange).toHaveBeenCalledWith("dark");
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+
+  it("disables the theme choices while custom colors are active", async () => {
+    const user = userEvent.setup();
+    const onThemeChange = vi.fn();
+    renderUserMenu({ onThemeChange, isCustomColorsActive: true });
+
+    await user.click(screen.getByRole("button", { name: /user menu/i }));
+
+    const dark = screen.getByRole("menuitemradio", { name: "Dark" });
+    expect(dark).toHaveAttribute("aria-disabled", "true");
+    await user.click(dark);
+    expect(onThemeChange).not.toHaveBeenCalled();
   });
 
   it("renders with all sections in correct layout order (left: breadcrumbs, right: controls)", () => {
@@ -281,6 +317,7 @@ describe("TopBar", () => {
         notifications={<div data-testid="notifications-slot">Notifications</div>}
         user={mockUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -312,6 +349,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications</div>}
         user={mockUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -341,6 +379,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications</div>}
         user={userWithoutDisplay}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -369,6 +408,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications</div>}
         user={operatorUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -388,6 +428,7 @@ describe("TopBar", () => {
         notifications={<div>Notifications</div>}
         mobileTitle="Servers"
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
@@ -404,6 +445,7 @@ describe("TopBar", () => {
         mobileTitle="Servers"
         user={mockUser}
         onMenuClick={() => {}}
+        {...menuProps}
       />
     );
 
