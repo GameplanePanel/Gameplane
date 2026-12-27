@@ -77,7 +77,7 @@ def main():
         "gamesNamespace": "games-a", "operator": {"gameNamespaces": ["games-b", "games-a"]},
         "networkPolicies": {"enabled": False, "apiServerCIDRs": ["192.0.2.1/32", "2001:db8::1/128"],
                             "kubeletCIDRs": ["192.0.2.0/24"], "ciliumPolicies": "never"},
-        "image": {"registry": "mirror.example/gameplane"},
+        "image": {"registry": "mirror.example/gameplane", "pullSecrets": [{"name": "mirror"}, {"name": "spare"}]},
         "podSecurity": {"version": "v1.33"},
     }, namespace="panel"), namespace="panel")
     assert custom["gamesNamespaces"] == "games-a,games-b", custom["gamesNamespaces"]
