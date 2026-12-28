@@ -85,9 +85,13 @@ type keptObject struct {
 func (p *splitPanel) handedOver(t *testing.T) map[string]map[string]keptObject {
 	t.Helper()
 	controlPlane, err := p.env.Kubectl(t.Context(), "get", "configmap/gameplane-install", "--namespace", p.namespace,
-		"-o", "jsonpath={.data.controlPlaneNamespace}")
+		"--ignore-not-found", "-o", "jsonpath={.data.controlPlaneNamespace}")
 	if err != nil {
 		t.Fatalf("read the install record: %v\n%s", err, controlPlane)
+	}
+	if controlPlane = strings.TrimSpace(controlPlane); controlPlane == "" {
+		// A release from before the split writes no record; this is its default.
+		controlPlane = p.namespace + "-credentials"
 	}
 	list, err := os.Open(filepath.Join("..", "..", "charts", "gameplane", "files", "handover.list"))
 	if err != nil {
@@ -95,7 +99,7 @@ func (p *splitPanel) handedOver(t *testing.T) map[string]map[string]keptObject {
 	}
 	defer func() { _ = list.Close() }()
 	names := strings.NewReplacer(
-		"$controlPlaneNamespace", strings.TrimSpace(controlPlane),
+		"$controlPlaneNamespace", controlPlane,
 		"$diagnosticsNamespace", "gameplane-diagnostics")
 	found := map[string]map[string]keptObject{}
 	lines := bufio.NewScanner(list)
