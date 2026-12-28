@@ -3385,8 +3385,31 @@ paths:
   '/auth/logout':
     post:
       responses:
+        '200':
+          description: Session cleared; open the returned page to end the identity-aware proxy's session too
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [redirect]
+                properties:
+                  redirect: { type: string }
         '204': { description: Session cleared }
         '503': { description: Session could not be revoked }
+  '/auth/jwt':
+    post:
+      summary: Start a session from an identity-aware proxy's signed JWT
+      description: >-
+        Available only when JWT authentication is configured. The proxy adds the token to the
+        request; a 401 elsewhere carries X-Gameplane-Sign-In "jwt" when a token was present.
+      security: []
+      responses:
+        '204': { description: Session created }
+        '401': { description: Missing or invalid token }
+        '403': { description: Sign-in not permitted }
+        '404': { description: JWT authentication is not configured }
+        '429': { description: Too many requests }
+        '503': { description: Authentication service unavailable }
   '/auth/oidc/start':
     get:
       responses:

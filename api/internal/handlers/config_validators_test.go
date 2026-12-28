@@ -73,6 +73,7 @@ func TestValidateAuth(t *testing.T) {
 		{"oidc missing clientID", false, `{"providers":[{"name":"corp","kind":"oidc","enabled":true,"issuer":"https://idp.example"}]}`, false, "clientID"},
 		{"oidc name not a label", false, `{"providers":[{"name":"Corp SSO","kind":"oidc","enabled":true,"issuer":"https://idp.example","clientID":"g"}]}`, false, "DNS label"},
 		{"helm name reserved", false, `{"providers":[{"name":"helm","kind":"oidc","enabled":true,"issuer":"https://idp.example","clientID":"g"}]}`, false, "reserved"},
+		{"everything off with an install-time method", true, `{"providers":[{"name":"local","kind":"local","enabled":false}]}`, true, ""},
 		{"two locals", false, `{"providers":[{"name":"local","kind":"local","enabled":true},{"name":"Local accounts","kind":"local","enabled":true}]}`, false, "one local"},
 		{"legacy local name accepted", false, `{"providers":[{"name":"Local accounts","kind":"local","enabled":true}]}`, true, ""},
 		{"bad json", false, `{`, false, "invalid json"},

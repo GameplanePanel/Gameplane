@@ -162,6 +162,7 @@ TestAPI_PasswordResetInvalidatesSession
 TestAPI_OIDCHelmSeeded_AdminOnFirstLogin
 TestAPI_OIDCHelmSeeded_DefaultRoleOnNoMapping
 TestAPI_OIDCHelmSeeded_RoleReevaluatedOnGroupChange
+TestAPI_JWTSignIn
 TestAPI_I18n_AuthLocale
 EOF
 }
@@ -174,6 +175,9 @@ EOF
 # fake in-cluster IdP (test/e2e/internal/fakeoidc), never as e2e-admin,
 # and their one rate limiter (auth.OIDCCallbackLimiter, burst 10/min) is
 # untouched by every other test in this bucket. See T049.
+#
+# TestAPI_JWTSignIn never logs in as e2e-admin either. It adds one OIDC callback
+# and uses its own limiter (auth.JWTLimiter) for the rest.
 #
 # WARNING: Do NOT move any test that writes helmOverride.roleMappings into
 # api-auth — it overrides the Helm-seeded admin mapping at login time and

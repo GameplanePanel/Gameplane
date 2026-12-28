@@ -18,6 +18,20 @@ export function bindBrowserSession() {
   boundToken = readToken();
 }
 
+let lastSignIn: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs one sign-in at a time, so a slow background sign-in cannot replace the
+ * cookies of a later one. Bind the new session inside signIn. Tabs take turns
+ * too where Web Locks exists; plain http only orders this tab.
+ */
+export function takeSignInTurn<T>(signIn: () => Promise<T>): Promise<T> {
+  if ("locks" in navigator) return navigator.locks.request("gameplane-sign-in", signIn);
+  const result = lastSignIn.then(signIn);
+  lastSignIn = result.catch(() => {});
+  return result;
+}
+
 export function sessionChanged() {
   return boundToken !== undefined && readToken() !== boundToken;
 }

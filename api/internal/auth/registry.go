@@ -191,6 +191,9 @@ type Registry struct {
 	auditWriteSync     func(ctx context.Context, method, path, target, reason string, status int) error
 	commitRoleDecision RoleDecisionCommitter
 
+	// jwtLabel is the login-button text of JWT authentication; "" when off.
+	jwtLabel string
+
 	now func() time.Time // test seam
 }
 
@@ -222,6 +225,15 @@ func NewRegistry(store *db.Store, secrets SecretReader, legacy *OIDC, legacyLabe
 		legacy.validatePolicy = reg.validateHelmPolicy
 	}
 	return reg
+}
+
+// AttachJWT lists JWT authentication as an enabled sign-in method. Call it
+// during startup only. An empty label falls back to a neutral one.
+func (r *Registry) AttachJWT(label string) {
+	if label == "" {
+		label = "Single sign-on"
+	}
+	r.jwtLabel = label
 }
 
 // AttachAuditWriteSyncFunc sets the audit write func attached to every
@@ -260,7 +272,7 @@ func (r *Registry) parseConfig(raw string, ok bool, err error) (signin.Config, e
 	if !ok {
 		return signin.Config{Providers: []signin.Provider{{Name: "local", Kind: "local", Enabled: true}}}, nil
 	}
-	cfg, err := signin.Parse(raw, r.legacy != nil || r.store.HelmOIDCIssuer != "")
+	cfg, err := signin.Parse(raw, r.legacy != nil || r.store.InstallTimeSignIn())
 	if err != nil {
 		return signin.Config{}, fmt.Errorf("%w: %w", ErrUnknownProvider, err)
 	}
@@ -322,7 +334,7 @@ func (r *Registry) HelmRoleOverrides(ctx context.Context) (*RoleMappings, error)
 }
 
 // Enabled lists the providers the login page may offer: enabled DB
-// providers plus the synthetic Helm provider when the flags are set.
+// providers plus the synthetic Helm and JWT ones when their flags are set.
 // Row read only — no Secret fetch, no discovery.
 func (r *Registry) Enabled(ctx context.Context) []Provider {
 	providers, _, err := r.snapshot(ctx)
@@ -349,6 +361,9 @@ func (r *Registry) Enabled(ctx context.Context) []Provider {
 			helmProvider.DefaultRole = r.helmPolicy.DefaultRole
 		}
 		out = append(out, helmProvider)
+	}
+	if r.jwtLabel != "" {
+		out = append(out, Provider{Name: JWTProviderName, Kind: "jwt", DisplayName: r.jwtLabel, Enabled: true})
 	}
 	return out
 }

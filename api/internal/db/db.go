@@ -45,6 +45,9 @@ type Store struct {
 	// HelmOIDCIssuer is the verified install-time issuer, when enabled.
 	// Set once during startup before concurrent user-management transactions.
 	HelmOIDCIssuer string
+	// JWTIssuer is the issuer JWT authentication accepts, when enabled. Its
+	// accounts count as able to sign in. Set once during startup.
+	JWTIssuer string
 	// AllowNewerSchema lets Migrate proceed when schema_migrations records a
 	// version this binary does not ship (see ErrNewerSchema). Set only from
 	// the --allow-newer-schema flag, for emergency rollbacks.

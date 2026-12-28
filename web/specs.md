@@ -548,6 +548,8 @@ src/
     sse.ts                  # openEventStream(): Server-Sent Events client for /events watch
     cluster.ts              # getCurrentCluster() / setCurrentCluster() for inventory selection
     auth.ts                 # useMe() and can() permission checks
+    jwtSignIn.ts            # sign-in with an identity-aware proxy's token, called by useMe() on a 401 that offers it
+    signOut.ts              # logout, then the login page or the proxy's logout page
     capabilities.ts         # Server capability resolution: resolveConsoleMode(), serverHasMods(),
                             # serverHasModpacks() — drives tab visibility
     servers.ts              # Phase counting and grouping
@@ -956,7 +958,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **Roles** — `list()` returns current transfer, edit and delete decisions. `catalog()` includes `grantableKeys`. `create(body)` and `update(name, body)` accept selections and a fresh `issuancePreview` when required. `remove(name)` deletes eligible unused roles.
 
-- **Auth** — `login(body)` (local), `logout()`, `oidcStartURL(name?)`, `providers()` (pre-auth public)
+- **Auth** — `login(body)` (local), `jwt()` (identity-aware proxy token), `logout()` (may return a `redirect`), `oidcStartURL(name?)`, `providers()` (pre-auth public)
 
 - **AuthProviders** — `putSecret(name, body, createOnly?)` and `deleteSecret(name, cleanupVersion)`
 

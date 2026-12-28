@@ -91,6 +91,7 @@ else
         "docs/dependencies.md"
         "docs/game-coverage.md"
         "docs/install.md"
+        "docs/jwt.md"
         "docs/key-rotation.md"
         "docs/module-authoring.md"
         "docs/networking.md"

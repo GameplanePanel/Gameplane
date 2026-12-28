@@ -669,6 +669,44 @@ api:
       # Example: ["gameplane-viewers", "readonly-users"]
       viewer: []
 
+  # JWT authentication behind an identity-aware proxy, such as Cloudflare
+  # Access or Google IAP. The proxy has already signed the person in and adds a
+  # signed JWT to every request; the API verifies it and starts a session, so
+  # there is no login page and no redirect. Independent of oidc above. See
+  # docs/jwt.md.
+  jwt:
+    enabled: false
+    # Request header that carries the token. Cloudflare Access:
+    # Cf-Access-Jwt-Assertion. Google IAP: X-Goog-IAP-JWT-Assertion.
+    header: ""
+    # Exact iss claim. Cloudflare Access: https://<team>.cloudflareaccess.com
+    issuer: ""
+    # One of the token's aud claims. It ties the token to this app, so a token
+    # for another app behind the same proxy is refused. Cloudflare Access: the
+    # application's AUD tag.
+    audience: ""
+    # https URL of the proxy's public keys. Cloudflare Access:
+    # https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
+    jwksURL: ""
+    # Where signing out sends the browser to end the proxy's session too;
+    # otherwise the proxy would sign the person straight back in. A path on the
+    # panel's host or an https URL. Cloudflare Access: /cdn-cgi/access/logout
+    logoutURL: ""
+    # Label of the button on the login page (no hostname — shown pre-auth).
+    # Default: "Single sign-on".
+    displayName: ""
+    # Top-level claim matched against roleRules. Default: "groups" if empty.
+    # "email" lets a rule name one person.
+    groupsClaim: ""
+    # Role when no rule matches. "" = viewer, "deny" = refuse, or any role
+    # name. With no roleRules, "" and "deny" refuse new users.
+    defaultRole: ""
+    # Ordered rules; the first whose group is in the claim decides the role.
+    # Example:
+    #   - group: admin@example.com
+    #     role: admin
+    roleRules: []
+
   # mTLS material the API and operator present to in-pod agents. By default
   # the chart generates a self-signed CA Secret (gameplane-agent-ca) and a
   # client cert Secret (gameplane-agent-client) at install, and reuses them

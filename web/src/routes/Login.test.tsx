@@ -175,6 +175,14 @@ describe("LoginPage", () => {
     expect(assignMock).toHaveBeenCalledWith("/auth/oidc/start");
   });
 
+  it("offers only the proxy's sign-in when JWT is the only method", async () => {
+    providers = [{ name: "jwt", kind: "jwt", label: "Company sign-in" }];
+    renderWithQuery(<LoginPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Continue with Company sign-in/i }));
+    expect(assignMock).toHaveBeenCalledWith("/");
+    expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument();
+  });
+
   it("hides the OIDC button when only local auth is enabled", async () => {
     renderWithQuery(<LoginPage />);
     await screen.findByRole("button", { name: /sign in/i });

@@ -134,6 +134,7 @@ HTTP metrics (`internal/httpmetrics`, mounted before every other middleware): `g
 - `/auth/logout` — POST: session deletion
 - `/auth/oidc/{provider}/start` — GET: IdP authorization flow start
 - `/auth/oidc/{provider}/callback` — GET: IdP token exchange (rate-limited)
+- `/auth/jwt` — POST: start a session from an identity-aware proxy's signed JWT (rate-limited; mounted only when `--jwt-header` is set). See "JWT authentication" below
 - `/auth/oidc/start` (legacy) — GET: single helm-provider start
 - `/auth/oidc/callback` (legacy) — GET: single helm-provider callback
 - `/healthz` — GET: liveness probe
@@ -545,6 +546,16 @@ On a targeted login the daemon keeps the returned namespace, name and UID as the
 For UID-pinned `stat` and `lstat`, `listed=1` rechecks the exact path's `files.stat` permission. A non-cacheable 204 authorizes reuse of fresh listing metadata without another agent read. Operation probes never grant stat access. A fresh download or range request authorizes itself. Before reusing held bytes, the SFTP daemon rechecks after two seconds idle or five seconds from the start of the last download or probe. Directory pages older than five seconds require a fresh listing of the same path. A changed order or UID terminates the handle. Denial discards the stream and held bytes.
 
 On SQLite and PostgreSQL the API checks the original credential and the bound grants every 2.5 seconds with a 2.5-second deadline. This keeps ongoing file transfers within the five-second revocation window. A successful check slides the session at most once a minute. Server streams can share one fresh registration and namespace read per pinned client pair and namespace. Only checks waiting before that lookup starts can share it. Periodic checks collect waiters for 25 ms inside the deadline. The final check before sending an event uses a separate 1 ms window so frames do not queue behind a periodic check. Admission, transaction reads, credential checks and per-server decisions remain independent.
+
+### JWT authentication (install-time configuration)
+
+- **Purpose:** an identity-aware proxy in front of the panel adds a signed JWT to each request; `api/internal/auth/jwt.go` trades it for a normal browser session. Independent of OIDC. Setup: [docs/jwt.md](../docs/jwt.md).
+- **Flags:** `--jwt-header` (empty = off), `--jwt-issuer`, `--jwt-audience`, `--jwt-jwks-url` (https only), `--jwt-logout-url`, `--jwt-groups-claim`, `--jwt-default-role`, `--jwt-role-rules`, each with a `GAMEPLANE_JWT_*` env fallback. An invalid combination stops the API at startup. Keys are fetched on first use.
+- **Verification:** signature (asymmetric algorithms only), `iss`, `aud` and expiry. A token without `sub` is refused. Accounts are keyed by issuer and subject in `oidc_links`, never by email. Role rules, suspension, role source and audit events are those of `applySignIn`, with `provider=jwt`.
+- **Offer:** when browser-session authentication answers 401 to a request that carries the header, the response has `X-Gameplane-Sign-In: jwt`, and the dashboard then calls `POST /auth/jwt`. Other 401s are unchanged, including those for a bad MCP or SFTP bearer token. The endpoint answers 204, 401 (unusable token), 403 (no role), 429 (`JWTLimiter`) or 503 (store failure), with generic bodies.
+- **Existing sessions:** `Authenticate` answers 401 when the token names someone other than the session's user, if a proxy token started that session (`sessions.sign_in_method = 'jwt'`, migration 043). Password and OIDC sessions, even with the same issuer, and requests with a missing or expired token, are left alone.
+- **Logout:** `POST /auth/logout` answers 200 `{redirect}` with `--jwt-logout-url` for a session that a proxy token started, or when no session is left and the request carries a valid token. Otherwise 204.
+- **Only method:** JWT is listed by `GET /auth/providers` as `{name: "jwt", kind: "jwt", label}` (`--jwt-display-name`) and, like Helm OIDC, counts as always enabled. So `PUT /admin/config/auth` may turn off or remove every stored provider, as long as a usable administrator remains: `db.Store.JWTIssuer` accounts count as able to sign in.
 
 ### OIDC role mapping and Helm-seeded provider (install-time configuration)
 

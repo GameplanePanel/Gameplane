@@ -11139,6 +11139,10 @@
     "defaultMessage": "Issuer URL",
     "description": "Admin settings: label of the field for the issuer URL of the identity provider"
   },
+  "web.routes.admin_settings.jwt_configured_via_helm": {
+    "defaultMessage": "jwt · configured via Helm — manage in values.yaml",
+    "description": "Admin settings: small line under the sign-in method that accepts an identity-aware proxy's token, giving its kind (JWT, technical term, usually left untranslated) and saying it is managed in values.yaml"
+  },
   "web.routes.admin_settings.kind": {
     "defaultMessage": "Kind",
     "description": "Admin settings: label of the dropdown that chooses the provider kind, such as generic OIDC, Google or GitHub"
