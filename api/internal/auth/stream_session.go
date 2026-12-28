@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"time"
@@ -102,11 +104,20 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 						check, stop := context.WithTimeout(ctx, interval)
 						// A stalled checker must not keep the stream alive past its deadline.
 						stopCancel := context.AfterFunc(check, cancel)
+						started := time.Now()
 						tick := context.WithValue(check, streamTickKey{}, true)
-						valid := sessionValid(check) && grantValid != nil && grantValid(tick, initial.ID) && check.Err() == nil
+						valid := RetryStreamCheck(tick, func() bool { return sessionValid(check) }) &&
+							grantValid != nil && grantValid(tick, initial.ID) && check.Err() == nil
+						timedOut := errors.Is(check.Err(), context.DeadlineExceeded)
+						// A request that finished on its own also cancels its check.
+						closing := timedOut || ctx.Err() == nil
 						stopCancel()
 						stop()
 						if !valid {
+							if closing {
+								slog.Warn("stream closed by access recheck", "method", req.Method, "path", req.URL.Path,
+									"took", time.Since(started), "timedOut", timedOut)
+							}
 							cancel()
 							return
 						}
@@ -115,6 +126,31 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 			}()
 			next.ServeHTTP(w, req.WithContext(ctx))
 		})
+	}
+}
+
+// streamRetryPause separates the two attempts of a periodic check.
+const streamRetryPause = 250 * time.Millisecond
+
+// RetryStreamCheck runs one part of a periodic check and repeats it once if it
+// fails before the check's deadline. The validators report a lost grant and a
+// failed SQL or Kubernetes read alike, and a single failed read must not cut an
+// upload short. Both attempts share the deadline, so revocation keeps its time
+// limit. Admission and handoff checks run once.
+func RetryStreamCheck(ctx context.Context, valid func() bool) bool {
+	if valid() {
+		return ctx.Err() == nil
+	}
+	if !StreamTick(ctx) {
+		return false
+	}
+	wait := time.NewTimer(streamRetryPause)
+	defer wait.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wait.C:
+		return valid() && ctx.Err() == nil
 	}
 }
 
