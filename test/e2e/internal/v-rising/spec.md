@@ -205,7 +205,7 @@ V Rising is included in the **heavy set** of bot tests (runs only with `GAMEPLAN
 
 **Manual run command:**
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 ```
 
 ## Depth Expectation & Reconciliation

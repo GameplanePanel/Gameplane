@@ -12,7 +12,7 @@
 
 The network capture sidecar consumes resources (CPU, memory, disk I/O, network namespace overhead) to copy packet data from the game server's live traffic stream. SC-002 validates that this overhead is negligible — that players connecting to a game server with capture enabled experience no observable increase in packet loss or network latency compared to the same server with capture disabled.
 
-**Important**: This is a **manual, live-cluster-only** benchmark, not an automated CI test. The kind cluster's synthetic network is too tightly controlled to reflect real-world variance, and automated assertions on latency deltas under 5% would be flaky. The procedure below is designed for execution on the operator's live kubelab cluster (or similar) where stable, real network conditions exist.
+**Important**: This is a **manual, live-cluster-only** benchmark, not an automated CI test. The kind cluster's synthetic network is too tightly controlled to reflect real-world variance, and automated assertions on latency deltas under 5% would be flaky. The procedure below is designed for execution on the operator's live test cluster (or similar) where stable, real network conditions exist.
 
 ---
 
@@ -309,7 +309,7 @@ The two are complementary:
 
 ### 1. CI/Network Jitter (Live-Cluster-Only Concern)
 
-**Confounder**: The kubelab cluster may experience transient network congestion, node scheduling jitter, or MetalLB assignment delays, all of which can inflate latency measurements.
+**Confounder**: The test cluster may experience transient network congestion, node scheduling jitter, or MetalLB assignment delays, all of which can inflate latency measurements.
 
 **Control**:
 - Run the baseline and capture-enabled tests **on the same day, in close succession** (within the same hour) to minimize network condition drift
@@ -576,7 +576,7 @@ Once the benchmark is complete, record the outcome and data in this document or 
 **Status**: PASS / FAIL / NOT YET RUN
 
 **Test Environment**:
-- Cluster: [kubelab / other]
+- Cluster: [test cluster / other]
 - Game module: [minecraft-java / terraria / factorio]
 - Traffic tool: [iperf3 / game-bot / other]
 

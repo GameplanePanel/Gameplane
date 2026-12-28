@@ -1,6 +1,6 @@
-# Quickstart: validate spec 053 on kubelab
+# Quickstart: validate spec 053 on the test cluster
 
-Prerequisites: kubelab (never a real install) running the implementation build, an admin login, and MetalLB with `operator.addressManager=metallb`. Expected details: [contracts/api.md](contracts/api.md), [contracts/ui.md](contracts/ui.md).
+Prerequisites: the test cluster (never a real install) running the implementation build, an admin login, and MetalLB with `operator.addressManager=metallb`. Expected details: [contracts/api.md](contracts/api.md), [contracts/ui.md](contracts/ui.md).
 
 Use address ranges that are free on that network. The two below are documentation ranges, enough to see names and assignment but not to reach a server.
 

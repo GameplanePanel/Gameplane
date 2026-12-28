@@ -84,7 +84,7 @@
 - [ ] T026 [P] Update `agent/specs.md` (copy and rollback modes, journal), `operator/specs.md` (upload restore flow, kept claim, cleanup) and `docs/operator-operations.md` (staging size, kept claim, how to recover from it)
 - [ ] T027 [P] Website restore docs page: staging size and what happens on a failed copy (website PR + pointer bump)
 - [ ] T028 Add `changelog/unreleased/<PR>-safe-multivolume-restore.md`: old data put back on a failed upload restore; staging volume twice the size; unreadable files now refuse the restore (rule 19)
-- [ ] T029 valgul walks `quickstart.md` on kubelab
+- [ ] T029 valgul walks `quickstart.md` on the test cluster
 - [ ] T030 Archive: `git mv specs/048-safe-multivolume-restore specs/done_048-safe-multivolume-restore` after every task is done or withdrawn and merged (rule 16)
 
 ---

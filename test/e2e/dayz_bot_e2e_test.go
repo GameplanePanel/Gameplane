@@ -66,7 +66,7 @@ func TestGameServer_DayZBot_Query(t *testing.T) {
 		// Heavy set: 40Gi storage as documented by ServerZ.
 		// A minimal boot might succeed with less, but the vendor's documented
 		// budget is the safe target; trim only after observing real measurements
-		// on kubelab (never in CI).
+		// on the test cluster (never in CI).
 		StorageSize: "40Gi",
 		MountPath:   "/data",
 		Resources: gameResources{
