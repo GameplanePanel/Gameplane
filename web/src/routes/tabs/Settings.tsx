@@ -13,8 +13,11 @@ import { settingsConfigErrors } from "@/lib/jvmStartup";
 
 import { GeneralSection } from "./settings/General";
 import { VersionSection } from "./settings/Version";
+import { VersionChangeDialog } from "./settings/VersionChangeDialog";
 import { TemplateRolloutEditor } from "./settings/TemplateRolloutEditor";
 import { resolveCustomVersion, selectedVersion } from "@/lib/customVersion";
+import { MAX_SAVE_ATTEMPTS, isWriteConflict } from "@/lib/backupBeforeChange";
+import { versionChangeRisks, type VersionRisk } from "@/lib/versionChange";
 import { GameConfigSection } from "./settings/GameConfig";
 import { ResourcesSection } from "./settings/Resources";
 import { NetworkingSection } from "./settings/Networking";
@@ -42,6 +45,15 @@ import type { IntlShape } from "react-intl";
 const PlacementSection = lazy(() =>
   import("./settings/Placement").then((m) => ({ default: m.PlacementSection })),
 );
+
+// A save waiting for the user's confirmation. It keeps the draft being
+// confirmed, so nothing that happens meanwhile can change what is saved.
+interface PendingSave {
+  step: "files" | "version";
+  draft: GameServer;
+  baseline: GameServer;
+  versionRisks: VersionRisk[];
+}
 
 export interface SettingsTabProps {
   gs?: GameServer;
@@ -103,7 +115,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [sectionValidity, setSectionValidity] = useState<Partial<Record<SectionKey, boolean>>>({});
   const [draftRevision, setDraftRevision] = useState(0);
-  const [fileWarnOpen, setFileWarnOpen] = useState(false);
+  const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
   const savingRef = useRef(false);
   const validityCallbacks = useMemo(() => {
     const report = (key: SectionKey) => (valid: boolean) => {
@@ -182,40 +194,52 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
     (selectedVersion(draft.spec) === selectedVersion(baseline?.spec) || customVersionOk(template, draft)) &&
     Object.values(sectionValidity).every(Boolean);
 
-  if (!draftValid && fileWarnOpen) setFileWarnOpen(false);
+  // The version step stays open: a refresh that fails while its backup runs
+  // must not end the wait. The save checks the draft again.
+  if (!draftValid && pendingSave?.step === "files") setPendingSave(null);
 
   const save = useMutation({
     onMutate: () => { savingRef.current = true; },
     onSettled: () => { savingRef.current = false; },
-    mutationFn: async (next: GameServer) => {
+    mutationFn: async ({ draft: next, backedUp = false }: { draft: GameServer; backedUp?: boolean }) => {
       if (!draftValid || !template) {
         throw new Error(intl.formatMessage({ id: "web.routes.tabs.settings.correct_invalid_before_saving", defaultMessage: "Correct invalid settings before saving.", description: "Settings: error shown when saving is attempted while some settings are invalid" }));
       }
       // Re-fetch latest to merge edits onto the freshest copy. This
       // keeps fields the UI doesn't model (e.g. operator-managed status,
       // newly-added spec keys) from being clobbered.
-      const latest = await Servers.get(name, ns);
-      if (latest.spec.templateRef.name !== next.spec.templateRef.name ||
-          latest.metadata.annotations?.["gameplane.local/effective-template-revision"] !== revision) {
-        throw new SettingsConflictError(intl);
-      }
-      const original = baselineRef.current!;
-      // Enabling or editing a tunnel must never merge onto a different relay.
-      const tunnel = original.spec.networking?.tunnel;
-      if (!sameTunnel(tunnel, next.spec.networking?.tunnel) && !sameTunnel(tunnel, latest.spec.networking?.tunnel))
-        throw new SettingsConflictError(intl);
-      if (policy.changed && !samePolicy(original.spec.backupPolicy, latest.spec.backupPolicy)) throw new SettingsConflictError(intl);
-      const {general, toggle} = splitCaptureChange(original, next);
-      const merged = mergeDraftOntoLatest(general, original, latest, intl);
-      if (settingsConfigErrors(template, merged, intl, latest.spec.config).length > 0) throw new SettingsConflictError(intl);
-      const changed = isDirty(general, original);
-      const saved = changed ? await Servers.update(name, merged, ns, policy.destinationUid) : latest;
-      if (toggle === undefined) return saved;
-      try {
-        return await applyCapture(resourceClient, resourceTarget, saved, toggle);
-      } catch (reason) {
-        if (changed && saved.metadata.uid === original.metadata.uid) throw new PartialCaptureSave(saved, toggle, reason);
-        throw reason;
+      for (let attempt = 1; ; attempt++) {
+        const latest = await Servers.get(name, ns);
+        if (latest.spec.templateRef.name !== next.spec.templateRef.name ||
+            latest.metadata.annotations?.["gameplane.local/effective-template-revision"] !== revision) {
+          throw new SettingsConflictError(intl);
+        }
+        const original = baselineRef.current!;
+        // Enabling or editing a tunnel must never merge onto a different relay.
+        const tunnel = original.spec.networking?.tunnel;
+        if (!sameTunnel(tunnel, next.spec.networking?.tunnel) && !sameTunnel(tunnel, latest.spec.networking?.tunnel))
+          throw new SettingsConflictError(intl);
+        if (policy.changed && !samePolicy(original.spec.backupPolicy, latest.spec.backupPolicy)) throw new SettingsConflictError(intl);
+        const {general, toggle} = splitCaptureChange(original, next);
+        const merged = mergeDraftOntoLatest(general, original, latest, intl);
+        if (settingsConfigErrors(template, merged, intl, latest.spec.config).length > 0) throw new SettingsConflictError(intl);
+        const changed = isDirty(general, original);
+        let saved = latest;
+        try {
+          if (changed) saved = await Servers.update(name, merged, ns, policy.destinationUid);
+        } catch (err) {
+          // The operator still updates the server right after a backup, so a
+          // conflict here is expected. The merge above catches real ones.
+          if (backedUp && attempt < MAX_SAVE_ATTEMPTS && isWriteConflict(err)) continue;
+          throw err;
+        }
+        if (toggle === undefined) return saved;
+        try {
+          return await applyCapture(resourceClient, resourceTarget, saved, toggle);
+        } catch (reason) {
+          if (changed && saved.metadata.uid === original.metadata.uid) throw new PartialCaptureSave(saved, toggle, reason);
+          throw reason;
+        }
       }
     },
     onSuccess: (saved) => {
@@ -301,7 +325,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
   };
 
   const onChangeDraft = (next: GameServer) => {
-    if (savingRef.current) return;
+    if (savingRef.current || pendingSave) return;
     const original = baselineRef.current?.spec;
     const changed = JSON.stringify(next.spec.config) !== JSON.stringify(original?.config) ||
       JSON.stringify(next.spec.env) !== JSON.stringify(original?.env) || selectedVersion(next.spec) !== selectedVersion(original);
@@ -321,14 +345,20 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
 
   // Saving a changed run-as user or group on a server that already started
   // needs confirmation: existing files keep their old owner.
+  // So does a version change that can damage the world. When both apply, the
+  // version dialog comes last because its backup leads straight to the save.
   const requestSave = () => {
-    if (!draftValid || savingRef.current) return;
-    if (needsFileAccessWarning(baselineRef.current ?? undefined, draft)) {
-      setFileWarnOpen(true);
-      return;
+    if (!draftValid || savingRef.current || !baseline) return;
+    const versionRisks = versionChangeRisks(template?.spec, baseline.spec, draft.spec);
+    if (needsFileAccessWarning(baseline, draft)) {
+      setPendingSave({ step: "files", draft, baseline, versionRisks });
+    } else if (versionRisks.length > 0) {
+      setPendingSave({ step: "version", draft, baseline, versionRisks });
+    } else {
+      save.mutate({ draft });
     }
-    save.mutate(draft);
   };
+  const locked = save.isPending || pendingSave !== null;
 
   return (
     <div className="flex h-full min-h-0 flex-col md:flex-row md:p-6">
@@ -353,7 +383,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Share dialogs own their state independently of the settings draft.
             A status refresh must not discard a newly issued, one-time token. */}
-        <fieldset key={section === "sharelinks" ? "sharelinks" : draftRevision} disabled={save.isPending} inert={save.isPending} className="min-w-0 flex-1 overflow-auto border-0 p-6 scrollbar-thin">
+        <fieldset key={section === "sharelinks" ? "sharelinks" : draftRevision} disabled={locked} inert={locked} className="min-w-0 flex-1 overflow-auto border-0 p-6 scrollbar-thin">
           {typed && <FieldEditor key={typed} section={typed} target={resourceTarget} draft={drafts[typed]}
             changeDraft={(next) => changeDraft(typed, next)} />}
           {section === "general"    && <GeneralSection canOverrideImage={access.canOverrideImage} draft={draft} onChange={onChangeDraft} template={template} />}
@@ -362,7 +392,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
               ? <p role="status">{intl.formatMessage({ id: "web.routes.tabs.settings.loading", defaultMessage: "Loading…", description: "Settings tab: loading text shown while the settings are fetched or a settings section is still loading" })}</p>
               : <p role="alert">{intl.formatMessage({ id: "web.routes.tabs.settings.scoped.denied", defaultMessage: "This change is unavailable for the selected server.", description: "A server field or the operation required by the proposed value is unavailable." })}</p>)}
             {controls.catalogControl && <VersionSection disabled={!controls.canEditVersion}
-              canOverrideImage={access.canOverrideImage} draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} />}
+              canOverrideImage={access.canOverrideImage} draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} storedServer={baseline ?? undefined} />}
             {controls.rolloutControl && <TemplateRolloutEditor value={draft.spec.templateRollout}
               desired={controls.rolloutControl.desiredTemplateRevision} disabled={!controls.rolloutControl.editable}
               onChange={value => {
@@ -452,16 +482,36 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
           </footer>
         )}
         <ConfirmDialog
-          open={fileWarnOpen}
-          onOpenChange={setFileWarnOpen}
+          open={pendingSave?.step === "files"}
+          onOpenChange={(open) => { if (!open) setPendingSave(null); }}
           title={intl.formatMessage({ id: "web.routes.server_settings.security_file_warning_title", defaultMessage: "Change who the game runs as?", description: "Settings: title of the confirmation shown before saving a new run-as user or group on a server that already has data" })}
           description={intl.formatMessage({ id: "web.routes.server_settings.security_file_warning_body", defaultMessage: "This server already has data. After the next restart the game runs with the new user or group. Files written before keep their old owner; if the game cannot read or change them, set a filesystem group or clear the override. Saving does not restart the server.", description: "Settings: body of the confirmation shown before saving a new run-as user or group on a server that already has data; explains files keep their old owner and saving does not restart" })}
           confirmLabel={intl.formatMessage({ id: "web.routes.server_settings.security_file_warning_confirm", defaultMessage: "Save anyway", description: "Settings: confirm button label in the run-as user or group warning, saving the change despite the existing files" })}
           onConfirm={() => {
-            setFileWarnOpen(false);
-            if (draftValid && !savingRef.current) save.mutate(draft);
+            if (!pendingSave) return;
+            if (pendingSave.versionRisks.length > 0) {
+              setPendingSave({ ...pendingSave, step: "version" });
+              return;
+            }
+            setPendingSave(null);
+            if (draftValid && !savingRef.current) save.mutate({ draft: pendingSave.draft });
           }}
         />
+        {pendingSave?.step === "version" && (
+          <VersionChangeDialog
+            target={resourceTarget}
+            options={template?.spec}
+            moduleText={moduleText}
+            from={pendingSave.baseline.spec}
+            to={pendingSave.draft.spec}
+            risks={pendingSave.versionRisks}
+            onCancel={() => setPendingSave(null)}
+            onProceed={({ backedUp }) => {
+              setPendingSave(null);
+              save.mutate({ draft: pendingSave.draft, backedUp });
+            }}
+          />
+        )}
       </div>
     </div>
   );

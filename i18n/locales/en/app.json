@@ -16955,13 +16955,9 @@
     "defaultMessage": "Default",
     "description": "Badge marking the template's default version"
   },
-  "web.routes.tabs.settings.version.downgrading_across_game_versions_may_be": {
-    "defaultMessage": "Downgrading across game versions may be unsupported by the game's world data — take a backup first.",
-    "description": "Version: warning under the version section saying a downgrade may not work with the game's world data, so a backup should be taken first"
-  },
   "web.routes.tabs.settings.version.each_loader_keeps_its_own_mod_volume_a": {
-    "defaultMessage": "Each loader keeps its own mod volume — a loader's mods are preserved and restored if you switch back to it later.",
-    "description": "Version: info note under the version choices saying each loader keeps its own mod volume, so its mods come back if you switch to it again"
+    "defaultMessage": "Each loader keeps its own mod volume, so its mods are still there when you switch back to it. This is only about mods: every version and loader uses the same world.",
+    "description": "Version: info note under the version choices saying each loader keeps its own mod volume, so its mods come back if you switch to it again, but that the world is shared by all versions and loaders"
   },
   "web.routes.tabs.settings.version.game_meta": {
     "defaultMessage": "game {version}",
@@ -16986,6 +16982,10 @@
   "web.routes.tabs.settings.version.pick_a_version_loader_from_the_template": {
     "defaultMessage": "Pick a version + loader from the template's catalog. Saving restarts the server on the new version.",
     "description": "Version: hint under the game version heading saying the version and loader come from the template catalog and saving restarts the server"
+  },
+  "web.routes.tabs.settings.version.risky_change_backup": {
+    "defaultMessage": "Back up the world first. You are asked to confirm when you save.",
+    "description": "Version: last line of the risky version warning; saving opens a confirmation dialog that offers a backup when one is possible"
   },
   "web.routes.tabs.settings.version.rollout_automatic": {
     "defaultMessage": "Automatic",
@@ -17030,6 +17030,114 @@
   "web.routes.tabs.settings.version.the_selected_version_s_image_is_ignored": {
     "defaultMessage": "Image override active ({image}) — the selected version's image is ignored until cleared.",
     "description": "Version: warning under the version list when a custom image override is set; {image} is the override image reference, shown in monospace"
+  },
+  "web.routes.tabs.settings.version_change_dialog.back_up_and_change": {
+    "defaultMessage": "Back up and change",
+    "description": "Version change dialog: confirm button that takes a backup and then changes the version"
+  },
+  "web.routes.tabs.settings.version_change_dialog.back_up_first": {
+    "defaultMessage": "Back up first",
+    "description": "Version change dialog: checkbox that takes a backup before the version changes"
+  },
+  "web.routes.tabs.settings.version_change_dialog.backing_up": {
+    "defaultMessage": "Backing up…",
+    "description": "Version change dialog: label of the disabled confirm button while the backup runs"
+  },
+  "web.routes.tabs.settings.version_change_dialog.backup_failed": {
+    "defaultMessage": "The backup failed, so the version was not changed.",
+    "description": "Version change dialog: error shown when the backup failed"
+  },
+  "web.routes.tabs.settings.version_change_dialog.backup_help": {
+    "defaultMessage": "Stops the server and backs it up to {destination}. The version changes only after the backup succeeds.",
+    "description": "Version change dialog: help text under the Back up first checkbox; {destination} is the name of the backup destination"
+  },
+  "web.routes.tabs.settings.version_change_dialog.backup_unconfirmed": {
+    "defaultMessage": "Gameplane could not confirm the backup, so the version was not changed: {reason}",
+    "description": "Version change dialog: error shown when the backup could not be started or its progress could not be read; {reason} is the error text"
+  },
+  "web.routes.tabs.settings.version_change_dialog.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Version change dialog: button that closes the dialog without changing the version"
+  },
+  "web.routes.tabs.settings.version_change_dialog.change_without_backup": {
+    "defaultMessage": "Change without a backup",
+    "description": "Version change dialog: confirm button that changes the version without taking a backup"
+  },
+  "web.routes.tabs.settings.version_change_dialog.destinations_failed": {
+    "defaultMessage": "The backup destinations could not be loaded: {reason}",
+    "description": "Version change dialog: why Back up first is unavailable when loading the backup destinations failed; {reason} is the error text"
+  },
+  "web.routes.tabs.settings.version_change_dialog.from": {
+    "defaultMessage": "From",
+    "description": "Version change dialog: label in front of the version the server runs now; keep it short"
+  },
+  "web.routes.tabs.settings.version_change_dialog.loading_destinations": {
+    "defaultMessage": "Looking for a backup destination…",
+    "description": "Version change dialog: help text under the Back up first checkbox while the backup destinations load"
+  },
+  "web.routes.tabs.settings.version_change_dialog.no_destination": {
+    "defaultMessage": "No backup destination is set up for this server.",
+    "description": "Version change dialog: why Back up first is unavailable when there is no backup destination"
+  },
+  "web.routes.tabs.settings.version_change_dialog.no_permission": {
+    "defaultMessage": "You don't have permission to stop and back up this server.",
+    "description": "Version change dialog: why Back up first is unavailable when the user may not create or read backups, or may not stop and start the server"
+  },
+  "web.routes.tabs.settings.version_change_dialog.progress_checking": {
+    "defaultMessage": "Checking that the backup can be restored…",
+    "description": "Version change dialog: progress text after the copy finished, while the snapshot is still being recorded"
+  },
+  "web.routes.tabs.settings.version_change_dialog.progress_hint": {
+    "defaultMessage": "Keep this page open. If you cancel, the version stays the same, but the backup still finishes before the server can start again.",
+    "description": "Version change dialog: hint under the progress text while the backup runs"
+  },
+  "web.routes.tabs.settings.version_change_dialog.progress_running": {
+    "defaultMessage": "Backing up the server…",
+    "description": "Version change dialog: progress text while the backup is being copied"
+  },
+  "web.routes.tabs.settings.version_change_dialog.progress_waiting": {
+    "defaultMessage": "Stopping the server and starting the backup…",
+    "description": "Version change dialog: progress text before the copy starts, while the server is being stopped"
+  },
+  "web.routes.tabs.settings.version_change_dialog.risk_loader": {
+    "defaultMessage": "The loader changes. Another loader can store the same world in a different way.",
+    "description": "Version change warning: reason shown when the mod loader changes, for example from Vanilla to Paper"
+  },
+  "web.routes.tabs.settings.version_change_dialog.risk_older": {
+    "defaultMessage": "This is an older game version. A world saved by a newer version may not open in it.",
+    "description": "Version change warning: reason shown when the chosen game version is older than the current one"
+  },
+  "web.routes.tabs.settings.version_change_dialog.risk_unknown": {
+    "defaultMessage": "Gameplane can't tell whether this version is older than the current one.",
+    "description": "Version change warning: reason shown when the two game versions cannot be compared"
+  },
+  "web.routes.tabs.settings.version_change_dialog.title": {
+    "defaultMessage": "Change the game version?",
+    "description": "Version change dialog: title of the confirmation shown before saving a risky version change"
+  },
+  "web.routes.tabs.settings.version_change_dialog.to": {
+    "defaultMessage": "To",
+    "description": "Version change dialog: label in front of the version the server changes to; keep it short"
+  },
+  "web.routes.tabs.settings.version_change_dialog.try_again": {
+    "defaultMessage": "Try the backup again",
+    "description": "Version change dialog: confirm button after a failed backup; it takes a new backup and then changes the version"
+  },
+  "web.routes.tabs.settings.version_change_dialog.understand": {
+    "defaultMessage": "I understand this can break the world",
+    "description": "Version change dialog: checkbox that must be ticked before the version can change without a backup"
+  },
+  "web.routes.tabs.settings.version_change_dialog.unknown_version": {
+    "defaultMessage": "Unknown version",
+    "description": "Version change dialog: shown in place of a version name when the server's version is not in the template"
+  },
+  "web.routes.tabs.settings.version_change_dialog.warning_consequence": {
+    "defaultMessage": "The server may not start afterwards, and changing the version back may not repair the world.",
+    "description": "Version change dialog: last sentence of the warning, after the reasons"
+  },
+  "web.routes.tabs.settings.version_change_dialog.warning_title": {
+    "defaultMessage": "This change can damage the world",
+    "description": "Version change warning: heading, shown in the dialog and under the version choices"
   },
   "web.routes.tabs.settings.you_need_permission_to_change_this": {
     "defaultMessage": "You need permission to change this server's settings.",
