@@ -379,7 +379,11 @@ operator/
 │   The add-on installer (spec 058), a program and image of its own
 │   (`Dockerfile.addon-installer`): runs Helm on the packaged add-on charts for
 │   requests the API writes to a ConfigMap. The manager imports none of it.
-│   Contract: specs/058-split-helm-chart/contracts/panel-install.md.
+│   Contract: specs/058-split-helm-chart/contracts/panel-install.md. With
+│   `-migrate` it runs once, as a Job of the main chart's upgrade from before the
+│   split: `oldvalues.go` turns the old settings into add-on values, `migrate.go`
+│   installs the add-ons and removes its own rights. A failed add-on never fails
+│   the upgrade. Contract: specs/058-split-helm-chart/contracts/migration.md.
 │
 ├── api/v1alpha1/
 │   CRD type definitions (gameserver_types.go, gametemplate_types.go, backup_types.go,

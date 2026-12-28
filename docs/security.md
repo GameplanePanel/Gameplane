@@ -1545,6 +1545,24 @@ upgrade the official add-ons in the dashboard ([addons.md](addons.md)).
 Leave the setting off when nobody needs it, or when Argo CD or Flux manages the
 install.
 
+### The upgrade that moves features to add-ons
+
+An upgrade from before the add-ons installs those of the features you use
+([upgrade guide](upgrades/split-charts.md)). This is on by default. The Job
+that does it, `gameplane-addon-migration`, has the same rights as the installer
+above, for less than five minutes and only in that upgrade.
+
+- Its account, role and binding are created after the main upgrade. The Job
+  deletes the binding when it ends, and Helm deletes the rest, also after a
+  failure. If the `helm` command is cut off, a role without a binding can
+  stay; it gives nobody any right, and the next such upgrade replaces it.
+- It installs only the seven official add-ons, from the charts in its image.
+- The old settings are in the Secret `gameplane-addon-migration` until every
+  add-on is installed. They name your credential Secrets, not their content.
+
+Set `addonMigration.enabled=false` to be stopped with a list of commands
+instead.
+
 ## Secrets
 
 The operator's Secret authority is namespace-local. Its manager cache, including

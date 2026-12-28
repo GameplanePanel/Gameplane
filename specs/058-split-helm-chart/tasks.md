@@ -228,6 +228,16 @@ After the stack merges: T113 to T116.
 - [x] T124 [US6] `TestAddon_PanelInstall` in `test/e2e/upgrade_addons_panel_e2e_test.go` (SC-009, SC-010).
 - [x] T125 [P] [US6] `docs/addons.md`, `docs/security.md`, `docs/architecture.md`, the `specs.md` of `addon/`, `api/`, `operator/`, `web/` and `test/e2e/`, and `changelog/unreleased/`.
 
+
+## Phase 12: The upgrade moves the features by itself (PR 10, User Story 1, OD-7)
+
+- [x] T126 [US1] `contracts/migration.md`, OD-7 and the changed requirements in `spec.md`.
+- [x] T127 [US1] `operator/internal/addoninstall/`: old settings to add-on values (`oldvalues.go`), the move with its retries, cleanup and failure record (`migrate.go`), and the two modes of `operator/cmd/addon-installer/`.
+- [x] T128 [US1] `charts/gameplane/templates/{_split.tpl,addon-migration.yaml}` and `addonMigration.enabled` in `values.yaml`.
+- [x] T129 [US1] `addon/migration.go`, `api/internal/handlers/addons.go` and the optional mount of the API: a failed move in the Add-ons section.
+- [x] T130 [US1] `TestUpgrade_SplitCharts` on a cluster with the published previous release (`upgrade-split` bucket, `deploy/kind/upgrade.sh`, `ci.yaml`) and `TestAddon_UpgradeSplit_PartFails` (`addons` bucket).
+- [x] T131 [P] [US1] `docs/upgrades/split-charts.md`, `docs/addons.md`, `docs/security.md`, the `specs.md` files and `changelog/unreleased/`.
+
 ---
 
 ## Dependencies
@@ -236,7 +246,7 @@ After the stack merges: T113 to T116.
 - PR 2 blocks PRs 3 to 6 (they add lines to the hand-over list and the refusal, and tests to the frame). PRs 3, 4 and 5 do not depend on each other, except that T047 (PR 3) sets aside what T058 and T068 use; in a different order, the PR that comes first takes its own group out of the monitoring templates.
 - PR 6 comes after 3, 4 and 5 (T087 to T090 need every feature moved). PR 7 needs T017 and T023. PR 8 comes last.
 - PR 9 comes on top of PR 8 and needs T017 (the route) and T023 (the section). The rest of the split does not depend on it.
-- US1 is complete after T100; US2 after T090; US3 after T097; US4 after T095; US5 after T108; US6 after T125.
+- US1 is complete after T100; US2 after T090; US3 after T097; US4 after T095; US5 after T108; US6 after T125. The automatic move (OD-7) is T126 to T131, on top of PR 9, because it uses its installer.
 
 ## Parallel examples
 

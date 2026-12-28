@@ -2,7 +2,7 @@
 
 Gameplane's optional features are Helm charts of their own. You install each one next to the main chart, with one command, when you want it. The main chart stays small, and an add-on can be installed, upgraded and removed without touching the panel.
 
-Moving from a release where these features were settings of the main chart? Follow the [upgrade guide](upgrades/split-charts.md).
+Moving from a release where these features were settings of the main chart? With Helm or Flux the upgrade installs the add-ons you need by itself. See the [upgrade guide](upgrades/split-charts.md).
 
 ## The seven add-ons
 
