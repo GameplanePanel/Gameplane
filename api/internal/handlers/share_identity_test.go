@@ -6,11 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
@@ -219,6 +221,42 @@ func TestPublicSharesRecheckOwnerClientAndTokenAfterServerRead(t *testing.T) {
 				}
 			} else if status != 404 || !bytes.Equal(body, wantShareNotFoundBody) {
 				t.Fatalf("view %d %s", status, body)
+			}
+		})
+	}
+}
+
+// A starting server writes its status often. That must not hide
+// a valid link, while any other change on every read still does.
+func TestPublicShareViewSurvivesStatusWrites(t *testing.T) {
+	for _, tc := range []struct {
+		change string
+		want   int
+	}{{"status", http.StatusOK}, {"spec", http.StatusNotFound}} {
+		t.Run(tc.change, func(t *testing.T) {
+			store := newTestStore(t)
+			owner := insertShareTestUser(t, store, "status-owner")
+			gs := newShareTestServer("arena", owner)
+			token, _, err := store.CreateShareLinkForServer(t.Context(), "local", gs.GetNamespace(), gs.GetName(), string(gs.GetUID()), owner, false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg := kube.NewRegistry("local")
+			k := shareTestClient(gs)
+			reg.Set("local", k)
+			reads := int64(0)
+			k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
+				reads++
+				live := gs.DeepCopy()
+				live.SetResourceVersion(strconv.FormatInt(reads, 10))
+				if err := unstructured.SetNestedField(live.Object, reads, tc.change, "observedGeneration"); err != nil {
+					t.Error(err)
+				}
+				return true, live, nil
+			})
+			status, body := shareReq(t, mountSharesRouter(reg, store), http.MethodGet, "/shares/"+token, nil, nil, "test-status-"+tc.change+":103")
+			if status != tc.want {
+				t.Fatalf("view after %s changes: %d %s, want %d", tc.change, status, body, tc.want)
 			}
 		})
 	}

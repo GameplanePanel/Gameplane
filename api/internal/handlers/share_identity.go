@@ -251,8 +251,10 @@ func resolvePublicShare(w http.ResponseWriter, r *http.Request, rt *access.Runti
 }
 
 // Template and Service lookups can race an owner, registration or status
-// change. Allow one fresh read after a heartbeat, but never follow another
-// UID or transfer receipt. Wake patches use the final UID and version.
+// change. A view ignores a status change between its reads: the operator and
+// the agent write status at any time and that moves no permission. Any other
+// change gets one fresh read, but never follow another UID or transfer
+// receipt. Wake patches use the final UID and version.
 func liveShareServer(ctx context.Context, rt *access.Runtime, pin kube.WorkloadClientPin, cl string, link db.ShareLink, readAddress bool) (access.Server, *corev1.Service, bool) {
 	var prior access.Server
 	for attempt := 0; attempt < 2; attempt++ {
@@ -277,7 +279,7 @@ func liveShareServer(ctx context.Context, rt *access.Runtime, pin kube.WorkloadC
 			live.GetUID() != obj.GetUID() || live.GetAnnotations()[transferReceiptAnnotation] != receipt {
 			break
 		}
-		if live.GetResourceVersion() == obj.GetResourceVersion() {
+		if live.GetResourceVersion() == obj.GetResourceVersion() || readAddress && onlyServerStatusChanged(obj, live) {
 			id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, link.Namespace)
 			return server, balancer, err == nil && id.RegistrationUID == server.Target.RegistrationUID &&
 				id.NamespaceUID == server.Target.NamespaceUID && pin.Current(rt.Registry, cl)
