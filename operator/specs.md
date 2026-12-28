@@ -282,6 +282,14 @@ the [cold-wake qualification drill](../docs/wake-qualification.md).
   ordinary schema and an explicit different non-empty replacement prove the
   stored ambiguous value has been replaced. Unchanged/marker values stay protected.
 
+- A snapshot saved before v0.7.0 has no template origin, so the panel offers no
+  quick action or metric for its server. When the installed template still has
+  the pinned content, `adoptSnapshotOrigin` replaces the record with one that
+  carries the origin. The revision and the running game stay as they are. A
+  module from a verified source waits for its proof. A server on older content
+  gets its origin with the next rollout. The same path writes a missing snapshot
+  again, but only from installed content that hashes to the pin.
+
 - `GameServer.spec.templateRollout.policy` defaults to Automatic; OnRequest
   admits only `requestedRevision == status.templateRevision.desired`. Initial
   provisioning/baseline uses the installed content once admission succeeds. No fleet scheduler,

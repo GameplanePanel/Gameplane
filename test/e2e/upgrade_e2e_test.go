@@ -242,6 +242,7 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	}
 
 	client := verifyPopulatedUpgrade(t, ns, gs, marker, adminUser, adminPass, claim.UID, seedPod)
+	verifySnapshotOrigins(t, ns, gs, tmpl)
 	verifyDeferredStartupUpgrade(t, ns, gs, tmpl)
 
 	// ---- 6b. telemetry stays off for an install that never opted in ------
