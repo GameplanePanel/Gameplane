@@ -858,7 +858,7 @@ until cancellation or replacement because it may have partially cleared data.
   - Discover cluster version, ping API server.
   - Set status.phase (Unknown/Healthy/Unhealthy), status.message, status.lastCheckTime.
   - Report Healthy condition.
-  - Requeue on interval (2 minutes). Status-only updates never trigger another probe; spec changes and annotation nudges still reconcile immediately, including after a slow or failed health check.
+  - Requeue on interval (2 minutes). Status-only updates never trigger another probe; spec changes and annotation nudges still reconcile immediately, including after a slow or failed health check. A created or changed kubeconfig Secret also re-checks the clusters that use it at once, so a new registration never waits for the timer because its Secret was not cached yet.
 
 ### NetworkCaptureReconciler
 - **Status:** Implemented (Phase 2 Foundational + Phase 2 Implementation + Phase 7 US5 concurrency/failure detection + Phase 6 US4 retention/expiry); the dashboard UI is built. Retention's file-cleanup call to the sidecar has both a real caller and a real callee end to end (sidecar `DELETE /captures/{id}` route + `CaptureClient.DeleteCaptureFile`) — see "Retention / TTL-based expiry" below, including the bounded best-effort cleanup budget that keeps a persistently unreachable sidecar from blocking the CR delete.
