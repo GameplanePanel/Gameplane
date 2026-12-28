@@ -482,6 +482,13 @@ EOF
         --set "api.oidc.clientID=gameplane-e2e-helm-oidc" \
         --set "api.oidc.redirectURL=https://gameplane.e2e.invalid/auth/oidc/helm/callback" \
         --set "api.oidc.roleMappings.admin[0]=gameplane-e2e-oidc-admins" \
+        --set "api.jwt.enabled=true" \
+        --set "api.jwt.header=X-E2E-Proxy-Jwt" \
+        --set "api.jwt.issuer=https://gameplane-test-fakeoidc.gameplane-system.svc.cluster.local:8080" \
+        --set "api.jwt.audience=gameplane-e2e-helm-oidc" \
+        --set "api.jwt.jwksURL=https://gameplane-test-fakeoidc.gameplane-system.svc.cluster.local:8080/jwks" \
+        --set "api.jwt.logoutURL=/e2e-proxy/logout" \
+        --set "api.jwt.defaultRole=viewer" \
         --set "operator.leaderElect=false" \
         --set "operator.addressManager=metallb" \
         --set "operator.portPools[0].name=e2e-pool" \
