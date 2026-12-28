@@ -39,10 +39,11 @@ published() { # tag
 start() {
     local duration="${1:-24h}" commit tag password
     target_need git kubectl helm curl jq openssl
-    [[ "${duration}" =~ ^([0-9]+h)?([0-9]+m)?$ && -n "${duration}" ]] || {
-        echo "the duration must look like 24h or 90m" >&2
+    if ! [[ "${duration}" =~ ^(([0-9]+)h)?(([0-9]+)m)?$ ]] ||
+        [ $((10#0${BASH_REMATCH[2]} * 60 + 10#0${BASH_REMATCH[4]})) -lt 45 ]; then
+        echo "the duration must look like 24h or 90m, and be at least 45m: the first loss of the database comes after 30m" >&2
         return 2
-    }
+    fi
     commit="$(git -C "${REPO}" rev-parse --verify "${2:-HEAD}^{commit}")"
     tag="sha-$(git -C "${REPO}" rev-parse --short=7 "${commit}")"
     published "${tag}" || {

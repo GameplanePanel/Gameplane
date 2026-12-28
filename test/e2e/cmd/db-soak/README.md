@@ -80,7 +80,7 @@ that is what ties the three together.
 From the repository root, on a kind cluster that the script creates:
 
 ```sh
-make db-soak-start      # DURATION=24h, COMMIT=<commit on master, default HEAD>
+make db-soak-start      # DURATION=24h (at least 45m), COMMIT=<commit on master, default HEAD>
 make db-soak-status
 make db-soak-result     # fails unless the run passed
 make db-soak-down
