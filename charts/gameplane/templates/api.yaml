@@ -377,6 +377,9 @@ spec:
             - {{ printf "--jwt-audience=%s" .audience | quote }}
             - {{ printf "--jwt-jwks-url=%s" .jwksURL | quote }}
             - {{ printf "--jwt-logout-url=%s" .logoutURL | quote }}
+            {{- with .displayName }}
+            - {{ printf "--jwt-display-name=%s" . | quote }}
+            {{- end }}
             {{- with .groupsClaim }}
             - {{ printf "--jwt-groups-claim=%s" . | quote }}
             {{- end }}

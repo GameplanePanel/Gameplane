@@ -271,6 +271,29 @@ func TestJWTAdminIsUsable(t *testing.T) {
 	}
 }
 
+// JWT authentication can be the only sign-in method.
+func TestJWTAsTheOnlySignInMethod(t *testing.T) {
+	f := newJWTFixture(t, emailRules())
+	reg := NewRegistry(f.store, nil, nil, "", nil)
+	reg.AttachJWT("")
+	for _, config := range []string{`{"providers":[{"name":"local","kind":"local","enabled":false}]}`, `{"providers":[]}`} {
+		if _, err := f.store.DB.ExecContext(t.Context(),
+			`INSERT INTO config(key, value) VALUES ('auth', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, config); err != nil {
+			t.Fatal(err)
+		}
+		got := reg.Enabled(t.Context())
+		if len(got) != 1 || got[0].Kind != "jwt" || got[0].Label() != "Single sign-on" {
+			t.Fatalf("%s: methods = %+v, want only jwt", config, got)
+		}
+		if reg.LocalEnabled(t.Context()) {
+			t.Fatalf("%s: password sign-in is still on", config)
+		}
+		if rr := f.signIn(f.sign(f.claims("ann"))); rr.Code != http.StatusNoContent {
+			t.Fatalf("%s: sign-in code=%d, want 204", config, rr.Code)
+		}
+	}
+}
+
 func TestJWTConfigValidate(t *testing.T) {
 	valid := JWTConfig{
 		Header: "Cf-Access-Jwt-Assertion", Issuer: "https://team.example.com", Audience: "aud",

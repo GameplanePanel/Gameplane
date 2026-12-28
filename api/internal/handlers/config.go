@@ -58,7 +58,7 @@ func MountConfigWithTelemetry(r chi.Router, store *db.Store, auditor *audit.Audi
 	h := &configHandler{
 		db:                   store,
 		auditor:              auditor,
-		validators:           newValidators(helmOIDCPresent),
+		validators:           newValidators(helmOIDCPresent || store.InstallTimeSignIn()),
 		gameDataStorageClass: gameDataStorageClass,
 		helmPolicy:           helmPolicy,
 		telemetry:            tel,
@@ -679,10 +679,10 @@ func (h *configHandler) buildInstallTimeSettings() json.RawMessage {
 // per-section schema. Each validator returns the canonicalized JSON that
 // gets persisted — it isn't a passthrough of the request body, so
 // unknown fields silently drop instead of accumulating in the database.
-func newValidators(helmOIDCPresent bool) map[string]func([]byte) (json.RawMessage, error) {
+func newValidators(installTimeSignIn bool) map[string]func([]byte) (json.RawMessage, error) {
 	return map[string]func([]byte) (json.RawMessage, error){
 		"general":                           validateGeneral,
-		"auth":                              validateAuth(helmOIDCPresent),
+		"auth":                              validateAuth(installTimeSignIn),
 		"notifications":                     validateNotifications,
 		"telemetry":                         validateTelemetry,
 		"i18n":                              validateI18n,
@@ -915,17 +915,17 @@ func validateProviderMapping(i int, p *authProvider) error {
 	return nil
 }
 
-// validateAuth returns the auth-section validator. helmOIDCPresent makes
-// the Helm-flag provider count as always-enabled for the lockout guard —
-// it can't be disabled from the dashboard.
-func validateAuth(helmOIDCPresent bool) func([]byte) (json.RawMessage, error) {
+// validateAuth returns the auth-section validator. installTimeSignIn makes
+// the Helm-flag provider or JWT authentication count as always-enabled for the
+// lockout guard — neither can be disabled from the dashboard.
+func validateAuth(installTimeSignIn bool) func([]byte) (json.RawMessage, error) {
 	return func(body []byte) (json.RawMessage, error) {
 		var c authCfg
 		if err := json.Unmarshal(body, &c); err != nil {
 			return nil, fmt.Errorf("invalid json: %w", err)
 		}
 		seen := map[string]bool{}
-		anyEnabled := helmOIDCPresent
+		anyEnabled := installTimeSignIn
 		locals := 0
 		for i, p := range c.Providers {
 			if p.Name == "" {

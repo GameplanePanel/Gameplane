@@ -12,7 +12,7 @@ import (
 
 type loginProvider struct {
 	Name  string `json:"name"`  // route slug for /auth/oidc/{name}/start
-	Kind  string `json:"kind"`  // "local" | "oidc" | "google" | "github"
+	Kind  string `json:"kind"`  // "local" | "oidc" | "google" | "github" | "jwt"
 	Label string `json:"label"` // button text for the login page
 }
 

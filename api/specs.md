@@ -553,7 +553,7 @@ On SQLite and PostgreSQL the API checks the original credential and the bound gr
 - **Offer:** a 401 for a request that carries the header has `X-Gameplane-Sign-In: jwt`, and the dashboard then calls `POST /auth/jwt`. Other 401s are unchanged. The endpoint answers 204, 401 (unusable token) or 403 (no role), with generic bodies.
 - **Existing sessions:** `Authenticate` answers 401 when the token names someone other than the session's user, if that user signs in through this issuer. Password and OIDC sessions, and requests with a missing or expired token, are left alone.
 - **Logout:** `POST /auth/logout` answers 200 `{redirect}` with `--jwt-logout-url` for an account linked to this issuer, otherwise 204.
-- **Management guard:** `db.Store.JWTIssuer` counts as an enabled sign-in method.
+- **Only method:** JWT is listed by `GET /auth/providers` as `{name: "jwt", kind: "jwt", label}` (`--jwt-display-name`) and, like Helm OIDC, counts as always enabled. So `PUT /admin/config/auth` may turn off or remove every stored provider, as long as a usable administrator remains: `db.Store.JWTIssuer` accounts count as able to sign in.
 
 ### OIDC role mapping and Helm-seeded provider (install-time configuration)
 

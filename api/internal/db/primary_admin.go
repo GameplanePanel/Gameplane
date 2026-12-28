@@ -42,6 +42,13 @@ func LocalLoginEnabled(providers []SignInProvider) bool {
 	return len(providers) > 0
 }
 
+// InstallTimeSignIn reports whether a sign-in method is configured outside the
+// database: Helm OIDC or JWT authentication. The stored provider list may then
+// be empty or fully disabled.
+func (s *Store) InstallTimeSignIn() bool {
+	return s != nil && (s.HelmOIDCIssuer != "" || s.JWTIssuer != "")
+}
+
 // EnabledSignIns reads the effective local and OIDC methods in the caller's
 // transaction, including the install-time OIDC and JWT issuers.
 func (s *Store) EnabledSignIns(ctx context.Context, q Reader) (bool, map[string]bool, error) {
@@ -60,7 +67,7 @@ func (s *Store) EnabledSignIns(ctx context.Context, q Reader) (bool, map[string]
 	if err != nil {
 		return false, nil, fmt.Errorf("read enabled sign-in methods: %w", err)
 	}
-	providers, err := ParseSignInProviders(raw, s.HelmOIDCIssuer != "")
+	providers, err := ParseSignInProviders(raw, s.InstallTimeSignIn())
 	if err != nil {
 		return false, nil, fmt.Errorf("decode enabled sign-in methods: %w", err)
 	}

@@ -692,6 +692,9 @@ api:
     # otherwise the proxy would sign the person straight back in. A path on the
     # panel's host or an https URL. Cloudflare Access: /cdn-cgi/access/logout
     logoutURL: ""
+    # Label of the button on the login page (no hostname — shown pre-auth).
+    # Default: "Single sign-on".
+    displayName: ""
     # Top-level claim matched against roleRules. Default: "groups" if empty.
     # "email" lets a rule name one person.
     groupsClaim: ""

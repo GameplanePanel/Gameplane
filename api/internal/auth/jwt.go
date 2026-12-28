@@ -18,7 +18,8 @@ import (
 	"github.com/GameplanePanel/gameplane/netguard"
 )
 
-// JWTProviderName names JWT authentication in role-decision audit events.
+// JWTProviderName names JWT authentication in the list of sign-in methods and
+// in role-decision audit events.
 const JWTProviderName = "jwt"
 
 // signInHeader is set on a 401 when the request carried a proxy token, so the

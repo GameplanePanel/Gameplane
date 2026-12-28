@@ -288,6 +288,9 @@ func main() {
 	reg.SetControlPlaneNamespace(moduleConfigMapNS)
 	authRegistry := auth.NewRegistry(store,
 		auth.NewK8sSecretReader(k8s, credentialsNS), oidcAuth, cfg.oidcDisplayName, helmPolicy)
+	if jwtAuth != nil {
+		authRegistry.AttachJWT(cfg.jwtDisplayName)
+	}
 	// Theme marketplace (spec 043): the reserved official source is seeded
 	// and reconciled from the chart on every start. Same code path in combined and standalone mode.
 	themeSvc := themes.New(themes.Deps{
@@ -776,6 +779,7 @@ type config struct {
 	jwtGroupsClaim string
 	jwtDefaultRole string
 	jwtRoleRules   string
+	jwtDisplayName string
 
 	telemetryEndpoint      string
 	telemetryAuth          string
@@ -887,6 +891,8 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.jwtJWKSURL, "jwt-jwks-url", envOr("GAMEPLANE_JWT_JWKS_URL", ""), "https URL of the proxy's public signing keys (JWKS)")
 	fs.StringVar(&c.jwtLogoutURL, "jwt-logout-url", envOr("GAMEPLANE_JWT_LOGOUT_URL", ""),
 		"where signing out sends the browser to end the proxy's session: an absolute path or an https URL")
+	fs.StringVar(&c.jwtDisplayName, "jwt-display-name", envOr("GAMEPLANE_JWT_DISPLAY_NAME", ""),
+		"label for the proxy's button on the login page (no hostname — shown pre-auth); empty defaults to \"Single sign-on\"")
 	fs.StringVar(&c.jwtGroupsClaim, "jwt-groups-claim", envOr("GAMEPLANE_JWT_GROUPS_CLAIM", ""),
 		"top-level JWT claim matched against the role rules; empty defaults to \"groups\"")
 	fs.StringVar(&c.jwtDefaultRole, "jwt-default-role", envOr("GAMEPLANE_JWT_DEFAULT_ROLE", ""),
