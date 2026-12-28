@@ -242,6 +242,7 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	}
 
 	client := verifyPopulatedUpgrade(t, ns, gs, marker, adminUser, adminPass, claim.UID, seedPod)
+	verifySnapshotOrigins(t, ns, gs, tmpl)
 	verifyDeferredStartupUpgrade(t, ns, gs, tmpl)
 
 	// ---- 6b. telemetry stays off for an install that never opted in ------
@@ -779,7 +780,7 @@ func verifyDeferredStartupUpgrade(t *testing.T, ns, gs, tmpl string) {
 // defaultUpgradeFromVersion mirrors FROM_VERSION in deploy/kind/upgrade.sh:
 // the published chart the upgrade cluster was installed from. CI sets
 // GAMEPLANE_UPGRADE_FROM for both.
-const defaultUpgradeFromVersion = "0.6.4"
+const defaultUpgradeFromVersion = "0.6.5"
 
 // upgradeFromChartRefFor mirrors CHART_REF in deploy/kind/upgrade.sh.
 // Releases from v0.4.0 on are published under the GameplanePanel GHCR org;

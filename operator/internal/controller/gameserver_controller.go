@@ -856,7 +856,8 @@ func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&gameplanev1alpha1.Backup{}, handler.EnqueueRequestsFromMapFunc(mapBackupToGameServer),
 			builder.WithPredicates(gameServerBackupEvents())).
 		Watches(&gameplanev1alpha1.GameTemplate{}, handler.EnqueueRequestsFromMapFunc(r.mapTemplateToGameServers),
-			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+			// The verified module origin arrives as an annotation.
+			builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapSecuritySettingsToGameServers))
 	// The DNSRecordSet CRD may be absent, so it is only watched when DNS is on.
 	if r.DNSEnabled {

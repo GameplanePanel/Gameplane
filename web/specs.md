@@ -1,6 +1,6 @@
 # web — Specification
 
-**Status:** pre-v1 (v0.6.4)  
+**Status:** pre-v1 (v0.6.5)  
 **Module / package:** @gameplane/web  
 **Build:** Vite 8.4 + React 19.3 + TypeScript 7.1 (strict)
 
@@ -580,7 +580,7 @@ vitest.config.ts            # Coverage gates (lines 92 / functions 76 / branches
 playwright.config.ts        # Mock + live test modes, serial execution (login state is shared)
 eslint.config.js            # JavaScript, React Hooks and FormatJS rules
 .oxlintrc.json              # React and TypeScript rules, including type-aware promise checks
-package.json                # @gameplane/web v0.6.4; dev: vite, npm scripts for build/test/lint
+package.json                # @gameplane/web v0.6.5; dev: vite, npm scripts for build/test/lint
 ```
 
 ## Access management (spec 039)
@@ -596,6 +596,7 @@ Server Detail → Access separates direct membership from inherited fleet or wor
 ### Invite and activate an account
 
 - In Users, choose a transferable panel role or **Assigned servers only** (`@assigned-servers-only`). That builtin grants zero panel permissions and is excluded from the Panel Roles count. An invitation can also assign access to selected servers. Review each target and its UID. A target, selection or grant change invalidates the review. Type the start of a translated role label to select it from the keyboard. The saved value is the role identifier.
+- A role with `dns:publish` needs at least one connected DNS zone. The panel role editor and the scoped role form list the zones by name and save their DNSZone UIDs. A panel role offers the zones of the home cluster, a scoped role those of its own cluster.
 - An invitation from one server addresses an existing account by default. It preserves the person’s panel role. Selecting **Create account with Assigned servers only** explicitly requests `newAccount.role = "@assigned-servers-only"`. The checkbox starts clear. A username collision must be resolved before proceeding. Other panel roles belong in the general invitation flow.
 - An authorized creator may set an initial password in the general flow. Without a password, offer email delivery only with configured setup links and SMTP. Show a manual one-time link only to an authorized issuer. A passwordless invitation without email can remain pending when local login or the public URL is unavailable. Distinguish pending, sending, delivery failure and successful delivery.
 - Links expire in one hour. The recipient sets a password through `POST /auth/accept-invitation` and then signs in. Setup accepts 12 to 1024 UTF-8 bytes. Password reset is for accounts with an existing local password. Renewal requires reviewing the current account access and invalidates the old link. If the original issuer is deleted, preserve the pending account and its assignments. Only a primary administrator may issue a replacement.

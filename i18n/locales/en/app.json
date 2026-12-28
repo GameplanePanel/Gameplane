@@ -1059,6 +1059,10 @@
     "defaultMessage": "this record is managed by Gameplane and cannot be changed by hand",
     "description": "API error from the DNS records API (handlers/dns_zone_records.go): a change targeted a record that a GameServer owns."
   },
+  "server.dns.publish_forbidden": {
+    "defaultMessage": "publishing {hostname} in the DNS zone {zone} requires the dns:publish permission for that zone",
+    "description": "API error from the GameServer save path (handlers/dns_publish_access.go) when a caller without dns:publish for a connected DNS zone gives a server a new hostname in it. {hostname} is the requested name, {zone} the zone it belongs to."
+  },
   "server.dns.record_exists": {
     "defaultMessage": "a record with this name and type already exists",
     "description": "API error from the DNS records API (handlers/dns_zone_records.go): create or rename refused because the name and type are taken in the zone."
@@ -2371,6 +2375,10 @@
     "defaultMessage": "Backup destinations",
     "description": "Resource group in the role permission picker"
   },
+  "web.access.duty.group.dns": {
+    "defaultMessage": "DNS",
+    "description": "Resource group in the role permission picker"
+  },
   "web.access.duty.group.module_sources": {
     "defaultMessage": "Module sources",
     "description": "Resource group in the role permission picker"
@@ -2657,6 +2665,10 @@
   },
   "web.access.duty.option.destinations.use": {
     "defaultMessage": "Use a selected backup destination",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.dns.publish": {
+    "defaultMessage": "Publish server names in a selected DNS zone",
     "description": "Permission in the panel and workload role editors"
   },
   "web.access.duty.option.module_sources.create": {
@@ -3763,6 +3775,10 @@
     "defaultMessage": "Review access removed during the upgrade",
     "description": "Breaking access reset review banner for primary administrators"
   },
+  "web.access.reset_to_default": {
+    "defaultMessage": "Reset to default",
+    "description": "Role editor: button that fills the form with what a built-in role shipped with, without saving; keep it short"
+  },
   "web.access.restore_overwrite_effect": {
     "defaultMessage": "Confirming a restore can overwrite data on the selected server.",
     "description": "Effect of confirming recovery into an existing server"
@@ -4006,6 +4022,10 @@
   "web.access.server_review_game_roles": {
     "defaultMessage": "Review game template roles",
     "description": "Open this server's installed game template in the role library"
+  },
+  "web.access.server_role_defaults_loaded": {
+    "defaultMessage": "Defaults loaded. Preview and confirm to apply.",
+    "description": "Server role editor: note after Reset to default filled the form; nothing is saved yet"
   },
   "web.access.servers": {
     "defaultMessage": "Server access",
@@ -9846,6 +9866,10 @@
   "web.components.ui.role_editor_modal.create_role": {
     "defaultMessage": "Create role",
     "description": "Role editor modal: save button label when creating a role"
+  },
+  "web.components.ui.role_editor_modal.defaults_loaded": {
+    "defaultMessage": "Defaults loaded. Save to apply.",
+    "description": "Role editor modal: note after Reset to default filled the form; nothing is saved yet"
   },
   "web.components.ui.role_editor_modal.description": {
     "defaultMessage": "Description",

@@ -267,7 +267,7 @@ new requests always get a fresh lookup. Leaving a stream cancels only that
 subscriber's wait. The API cancels the shared lookup when the last
 subscriber leaves or the service shuts down.
 
-The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
+The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. **Reset to default** in the role editor loads the name and permissions the role shipped with, and the same button is in the editor of the built-in panel roles operator and viewer. Nothing changes until you review and save. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
 
 A member manager can save a role for just one server. Creating it requires member view and invite. Deleting it requires member view and remove. Both operations check the manager’s authority over every permission in the role. Remove assignments and Blocks that refer to the role before deleting it. Only the owner of the live server UID or a primary panel administrator may pass on `members.*` duties. A transfer takes effect before the next membership change, even if the former owner keeps a server Administrator role.
 
@@ -275,7 +275,9 @@ In **Users → Server Role Library → Game Template Roles**, a primary panel ad
 
 The operator records changes to each server’s effective template permission definitions, including while the panel is offline. If a delegated command changes or disappears, rolling back the template leaves that grant suspended on the affected server. A primary panel administrator can review its current meaning and affected users under **Game Template Roles**. Other servers still using the approved version keep it.
 
-Only primary panel admins can use [installed Module actions](module-authoring.md#actions) without a separate permission approval. The panel checks the controlling Module, template UID and effective definition. Delegates need a reviewed mapping. Check each new game command against the server's plugins before approving it. Blocks and required player, power and console permissions apply to both paths.
+Anyone with full console access to a server (`server.view`, `console.send` and `logs.live`) can run the [quick actions of its verified installed Module](module-authoring.md#actions) without a separate permission approval. Such a user can already type the same commands in the console. Where a game has no interactive console, only primary panel admins can run these actions without an approval. The panel checks the controlling Module, template UID and effective definition each time.
+
+Everyone else needs a grant for the exact action, which a primary panel admin reviews and publishes first. The one exception is the verified Team Fortress 2 `broadcast` action. Gameplane ships its review, so it needs only the grant. Check each new game command against the server's plugins before approving it. A delegated action also needs the player, power or other permissions it depends on. A Block on the action, on one of its known effects or on a view that effect requires stops both console users and delegates.
 
 The beta upgrade retires collaborator annotations and previous supplemental bindings installation-wide. The old collaborator endpoint returns 410. Operators can inspect what survived, review verified replacements and leave an item unassigned. [Upgrade and reassignment procedure](upgrades/per-server-access.md)
 

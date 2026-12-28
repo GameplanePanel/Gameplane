@@ -3352,43 +3352,59 @@
     "hash": "fd349a766c0c363eef52e644dbf009d240fc3f0f5d335dda6ba9840b63f78012"
   },
   {
-    "file": "1279436000-19",
-    "figId": "1279436000:19",
+    "file": "1539594400-3",
+    "figId": "1539594400:3",
+    "name": "Gameplane/Role Editor Modal — Defaults loaded",
+    "width": 672,
+    "height": 656,
+    "hash": "7f3f18bb374ce17b81ad4c9266fc880afc1e02941de58dd4c5b989823bffa7f2"
+  },
+  {
+    "file": "1539594400-199",
+    "figId": "1539594400:199",
+    "name": "Gameplane/Server Role Editor — Defaults loaded",
+    "width": 820,
+    "height": 520,
+    "hash": "a3537aabdb4db2caff613b82c7af73ec1dc18bbb7f65808c3a5891c468105be0"
+  },
+  {
+    "file": "796951899-19",
+    "figId": "796951899:19",
     "name": "Screen/Server Detail — Settings · Version (Risky change)",
     "width": 1440,
     "height": 900,
-    "hash": "47c8be6650223e40f592673ba8970da7bd90e3dd6fc472e867816db5f2050932"
+    "hash": "e084ee9109bb1ec7debc93fdced434e1a12ff98e63f38824dc94b32b1d3fc01d"
   },
   {
-    "file": "1279436000-359",
-    "figId": "1279436000:359",
+    "file": "796951899-359",
+    "figId": "796951899:359",
     "name": "Screen/Server Detail — Settings · Version (Confirm risky change)",
     "width": 1440,
     "height": 900,
-    "hash": "d2bc7eb622b30e986f4b00c3fc8087210585fa6a7715f6355b633ce2fcc4ab22"
+    "hash": "7c1a7d732e897dbcbc0e3633f7757898e6d2b8f7e44e57bb8ba19eac1822bb3d"
   },
   {
-    "file": "1279436000-736",
-    "figId": "1279436000:736",
+    "file": "796951899-736",
+    "figId": "796951899:736",
     "name": "Screen/Server Detail — Settings · Version (Confirm, no backup destination)",
     "width": 1440,
     "height": 900,
-    "hash": "91d707a8aef1da60325dfb81855fecd5a12326a9c615bc35541213019813bd80"
+    "hash": "e1ff5d7709c57a01f67ccd11de7c67b80f0ba6ab03367f6e06f900313160a85c"
   },
   {
-    "file": "1279436000-1116",
-    "figId": "1279436000:1116",
+    "file": "796951899-1116",
+    "figId": "796951899:1116",
     "name": "Screen/Server Detail — Settings · Version (Backing up)",
     "width": 1440,
     "height": 900,
-    "hash": "249c918d31acfccd195112fe3297dd7f4dea20fb8066bd2efb2da22be5ce15b8"
+    "hash": "7ea77ccbdf3bfd950cfe5cab8e1e45df6b3b4607fc9f842147ad2082b8bbdaa5"
   },
   {
-    "file": "1279436000-1500",
-    "figId": "1279436000:1500",
+    "file": "796951899-1500",
+    "figId": "796951899:1500",
     "name": "Screen/Server Detail — Settings · Version (Backup failed)",
     "width": 1440,
     "height": 900,
-    "hash": "90de6197fa725ce5e57aa5a7f6fab00a0ce856c34f8306e2dc4d9c4ecd2150f5"
+    "hash": "902c8ac2dc40a2a0537f102e40564705243eb624292234055a71a99ea5f23bc1"
   }
 ]

@@ -100,7 +100,7 @@ failed cluster is not a backup.
    The first file holds each object's `spec` without the fields that only make
    sense in the old cluster. Do not keep the annotation
    `gameplane.local/effective-template-revision`: it names a ConfigMap of the
-   old server, and a server applied with it stays `Failed` with
+   old server, and a server applied with it can stay `Failed` with
    `read pinned template snapshot: ... not found`. If you already have an
    export that contains it, remove it with
    `kubectl annotate gameserver <name> gameplane.local/effective-template-revision-`.
