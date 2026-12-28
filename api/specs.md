@@ -458,6 +458,7 @@ remains independent in `X-Gameplane-Server-UID`.
   - Verifies server exists and `spec.capture.enabled = true`; returns 400 if capture not enabled on server
   - Validates pcap-filter expression before CRD creation (FR-003; character whitelist + length check, no full BPF compile); returns 400 on invalid filter (e.g., control chars, >1024 chars)
   - Enforces maximum one Pending/Running capture per server (rejects with 409 Conflict if one exists); checks both `status.capture.activeCapture` and scans all NetworkCaptures as a guard against eventual consistency lag
+  - Status written by the operator or the agent while the request is checked does not refuse it; a change to the server's owner, labels, annotations or spec, or a replaced server, is refused with 403
   - Validates duration (1..3600s) and size (1..cluster-max bytes); returns 400 if out of range
   - Resolves TTL: a missing, zero or negative `ttlSecondsAfterFinished` uses the server's `spec.capture.retentionSeconds`, or the cluster default. Validates the result (60s to the cluster maximum); returns 400 outside that range (cluster maximum is 604800s / 7 days by default, storage-limitation-informed, not a legal requirement)
   - Creates NetworkCapture CR with ownerReference to GameServer (cascade delete on server deletion)
