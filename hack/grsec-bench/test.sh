@@ -143,7 +143,7 @@ EOF
         mv "$WORK/base.img" "$CACHE/base.img"
     fi
     local key
-    key="$(cat "$HERE/provision.sh" "$REPO/.devcontainer/versions.toml" "$CACHE/base.img" "$CACHE/id_ed25519.pub" | sha256sum | cut -c1-16)"
+    key="$({ echo "$DISK"; cat "$HERE/provision.sh" "$REPO/.devcontainer/versions.toml" "$CACHE/base.img" "$CACHE/id_ed25519.pub"; } | sha256sum | cut -c1-16)"
     TOOLS="$CACHE/tools-$key.qcow2"
     if [ ! -f "$TOOLS" ]; then
         say "installing the toolchain in the VM image (cached for later runs)"
@@ -161,7 +161,8 @@ EOF
 build_kernel() {
     local version="$1" patch="$2" out="$3" key name=""
     [ -z "$patch" ] || name="$(basename "$patch")"
-    key="$(cat "$HERE/build-kernel.sh" "$HERE/base.config" "$HERE/grsec.config" ${patch:+"$patch"} | sha256sum | cut -c1-16)"
+    # The tools image is part of the key: it holds the compiler.
+    key="$({ basename "$TOOLS"; cat "$HERE/build-kernel.sh" "$HERE/base.config" "$HERE/grsec.config" ${patch:+"$patch"}; } | sha256sum | cut -c1-16)"
     KERNEL="$CACHE/bzImage-$version-$key"
     [ ! -f "$KERNEL" ] || { say "using the cached kernel"; return 0; }
     say "building the kernel"
@@ -189,6 +190,9 @@ send_repo() {
         {
             git ls-files -z --recurse-submodules
             git ls-files -z -o --exclude-standard
+            git submodule foreach -q 'echo "$sm_path"' | while read -r p; do
+                git -C "$p" ls-files -z -o --exclude-standard | sed -z "s#^#$p/#"
+            done
             hack/submodules.sh components | while read -r c; do printf '%s/.git\0' "$c"; done
         } >"$WORK/files"
         tar -c --ignore-failed-read --exclude='.git/config' --exclude='.git/modules/*/config' \
