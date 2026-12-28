@@ -226,14 +226,15 @@ func TestPublicSharesRecheckOwnerClientAndTokenAfterServerRead(t *testing.T) {
 	}
 }
 
-// A starting server writes its status often. That must not hide
-// a valid link, while any other change on every read still does.
+// A starting server writes its status several times in a row. A view must wait
+// for that to settle, and still refuse a server that never does.
 func TestPublicShareViewSurvivesStatusWrites(t *testing.T) {
 	for _, tc := range []struct {
-		change string
+		name   string
+		writes int64
 		want   int
-	}{{"status", http.StatusOK}, {"spec", http.StatusNotFound}} {
-		t.Run(tc.change, func(t *testing.T) {
+	}{{"settles", 6, http.StatusOK}, {"never-settles", 1000, http.StatusNotFound}} {
+		t.Run(tc.name, func(t *testing.T) {
 			store := newTestStore(t)
 			owner := insertShareTestUser(t, store, "status-owner")
 			gs := newShareTestServer("arena", owner)
@@ -247,16 +248,20 @@ func TestPublicShareViewSurvivesStatusWrites(t *testing.T) {
 			reads := int64(0)
 			k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
 				reads++
+				written := min(reads, tc.writes)
 				live := gs.DeepCopy()
-				live.SetResourceVersion(strconv.FormatInt(reads, 10))
-				if err := unstructured.SetNestedField(live.Object, reads, tc.change, "observedGeneration"); err != nil {
+				live.SetResourceVersion(strconv.FormatInt(written, 10))
+				if err := unstructured.SetNestedField(live.Object, written, "status", "agent", "playersOnline"); err != nil {
 					t.Error(err)
 				}
 				return true, live, nil
 			})
-			status, body := shareReq(t, mountSharesRouter(reg, store), http.MethodGet, "/shares/"+token, nil, nil, "test-status-"+tc.change+":103")
+			status, body := shareReq(t, mountSharesRouter(reg, store), http.MethodGet, "/shares/"+token, nil, nil, "test-status-"+tc.name+":103")
 			if status != tc.want {
-				t.Fatalf("view after %s changes: %d %s, want %d", tc.change, status, body, tc.want)
+				t.Fatalf("view after %d reads: %d %s, want %d", reads, status, body, tc.want)
+			}
+			if tc.want == http.StatusOK && !strings.Contains(string(body), `"playersOnline":6`) {
+				t.Fatalf("view shows old values: %s", body)
 			}
 		})
 	}
