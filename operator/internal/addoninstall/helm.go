@@ -35,6 +35,9 @@ type Helm interface {
 type CLI struct {
 	ChartsDir string
 	Namespace string
+	// NoWait returns once the objects exist, as the documented command does.
+	// An upgrade of the main chart must not hang on one add-on's Pod.
+	NoWait bool
 }
 
 // ChartFile is the packaged chart of an add-on below dir.
@@ -42,12 +45,15 @@ func ChartFile(dir string, n addon.Name) string {
 	return filepath.Join(dir, addon.ChartName(n)+".tgz")
 }
 
-// Apply installs or upgrades the add-on and waits until its parts are ready.
+// Apply installs or upgrades the add-on and, unless NoWait is set, waits until
+// its parts are ready.
 func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, attempt string, values map[string]any) error {
 	args := []string{
 		"upgrade", addon.ChartName(n), ChartFile(c.ChartsDir, n),
-		"--namespace", c.Namespace, "--wait", "--timeout", helmTimeout.String(),
-		"--labels", attemptLabel + "=" + attempt,
+		"--namespace", c.Namespace, "--labels", attemptLabel + "=" + attempt,
+	}
+	if !c.NoWait {
+		args = append(args, "--wait", "--timeout", helmTimeout.String())
 	}
 	if action == addon.ActionUpgrade {
 		// The settings stay, and settings that are new in this version get

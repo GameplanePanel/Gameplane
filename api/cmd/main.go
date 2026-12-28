@@ -599,7 +599,9 @@ func main() {
 			handlers.MountClustersWithSFTP(p, reg, nil, credentialsNS, cfg.clusterOps, sftpMount)
 		}
 		handlers.MountInstallation(p, store, cfg.standalone, Version)
-		handlers.MountAddonsWithInstaller(p, addons, Version, releaseNamespace, addonInstaller)
+		handlers.MountAddonsWithInstaller(p, addons, Version, releaseNamespace, addonInstaller, func() (map[addon.Name]addon.Run, error) {
+			return addon.ReadMigration(addon.DefaultMigrationDir)
+		})
 		handlers.MountEvents(p, reg)
 		handlers.MountDestinations(p, reg)
 		handlers.MountTunnelCredentials(p, reg)

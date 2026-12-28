@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -35,7 +36,8 @@ type addonEntry struct {
 	UpgradeCommand string `json:"upgradeCommand,omitempty"`
 	// Manager is set when something other than Helm manages the add-on, Action
 	// is what this user can start now, and Run is a run that is going on or
-	// failed. All three need the installer (addon_runs.go).
+	// failed. All three need the installer (addon_runs.go), except a Run that
+	// failed while an upgrade moved the feature to its add-on.
 	Manager addon.Manager `json:"manager,omitempty"`
 	Action  addon.Action  `json:"action,omitempty"`
 	Run     *addonRunView `json:"run,omitempty"`
@@ -93,12 +95,14 @@ func addonRequiredSettings(n addon.Name) string {
 // administrators only, and it is mounted in the signed-in group: nothing
 // about add-ons is shown before sign-in.
 func MountAddons(r chi.Router, source AddonSource, version, namespace string) {
-	MountAddonsWithInstaller(r, source, version, namespace, nil)
+	MountAddonsWithInstaller(r, source, version, namespace, nil, nil)
 }
 
 // MountAddonsWithInstaller is MountAddons for a panel that can install add-ons
 // itself. A nil installer means the setting is off, which is the default.
-func MountAddonsWithInstaller(r chi.Router, source AddonSource, version, namespace string, installer *AddonInstaller) {
+// failedMoves returns the features an upgrade could not move to their add-on;
+// nil means there are none.
+func MountAddonsWithInstaller(r chi.Router, source AddonSource, version, namespace string, installer *AddonInstaller, failedMoves func() (map[addon.Name]addon.Run, error)) {
 	r.Get("/admin/addons", func(w http.ResponseWriter, req *http.Request) {
 		statuses := source.Snapshot()
 		var runs *addonRuns
@@ -112,6 +116,13 @@ func MountAddonsWithInstaller(r chi.Router, source AddonSource, version, namespa
 				runs = nil
 			} else {
 				install.Available, install.Version = runs.fresh, runs.installer.Version
+			}
+		}
+		var failed map[addon.Name]addon.Run
+		if failedMoves != nil {
+			var err error
+			if failed, err = failedMoves(); err != nil {
+				slog.WarnContext(req.Context(), "failed add-on moves not read", "err", err)
 			}
 		}
 		entries := make([]addonEntry, 0, len(statuses))
@@ -131,6 +142,10 @@ func MountAddonsWithInstaller(r chi.Router, source AddonSource, version, namespa
 			}
 			if runs != nil {
 				runs.fill(&entry, status, install.Allowed, addonUpgradeCommand(status.Name, version, namespace))
+			}
+			// A run from the panel is newer than the upgrade before it.
+			if run, ok := failed[status.Name]; ok && !entry.Installed && entry.Run == nil {
+				entry.Run = &addonRunView{Action: run.Action, State: run.State, RequestedBy: run.RequestedBy, StartedAt: run.StartedAt, Error: run.Error}
 			}
 			entries = append(entries, entry)
 		}
