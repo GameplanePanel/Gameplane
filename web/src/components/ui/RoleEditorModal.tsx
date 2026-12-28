@@ -25,7 +25,7 @@ import { Roles } from "@/lib/endpoints";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
-const selectedTargetKeys = new Set(["servers:security","templates:use","destinations:use","cluster:registrations:read","cluster:remove","cluster:configureGateway","cluster:joinNode","cluster:issueKubeconfig","cluster:replaceKubeconfig"]);
+const selectedTargetKeys = new Set(["servers:security","templates:use","destinations:use","dns:publish","cluster:registrations:read","cluster:remove","cluster:configureGateway","cluster:joinNode","cluster:issueKubeconfig","cluster:replaceKubeconfig"]);
 type TargetOptions = Record<string,{id:string;name:string;namespace?:string}[]>;
 
 export interface RoleEditorModalProps {

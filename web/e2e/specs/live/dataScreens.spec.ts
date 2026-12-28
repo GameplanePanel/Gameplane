@@ -144,9 +144,9 @@ test.describe("live: data screens render real backend data", () => {
     });
     await expect(response).toBeOK();
     const { grantableKeys }: { grantableKeys: string[] } = await response.json();
-    // 125 contract keys plus the separate theme-source duty.
-    expect(grantableKeys).toHaveLength(126);
-    expect(new Set(grantableKeys).size).toBe(126);
+    // 126 contract keys plus the separate theme-source duty.
+    expect(grantableKeys).toHaveLength(127);
+    expect(new Set(grantableKeys).size).toBe(127);
     expect(grantableKeys).toContain("themes:manage");
     expect(grantableKeys).not.toContain("*");
 
