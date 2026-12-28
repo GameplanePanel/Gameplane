@@ -444,6 +444,56 @@ It runs the `api-auth`, `api-roles` and `api-rbac` buckets. Between buckets
 it restarts the API and waits for the shared login budget to refill.
 PostgreSQL keeps this budget across restarts.
 
+### Test clusters
+
+Every test command uses a kind cluster by default. To use a cluster you
+already have, add `CLUSTER=remote` and name it with both settings:
+
+```sh
+make test-join CLUSTER=remote REMOTE_KUBECONFIG=~/test-cluster.yaml REMOTE_CONTEXT=my-lab
+```
+
+**Name a disposable cluster only.** The tests install, change and delete
+Gameplane, its game servers and its custom resource definitions. There is no
+default and your current context is never used. The scripts refuse a cluster
+that already has a Gameplane they did not install: uninstall it first and
+delete its namespaces.
+
+| Command | What it does | Named cluster |
+|---|---|---|
+| `make e2e-up`, `make e2e-down` | install and remove the test Gameplane | yes |
+| `make test-e2e` | the whole suite | the buckets below, one after another |
+| `make test-e2e-bucket BUCKET=<name>` | one CI bucket, after `make e2e-up` | the buckets below, and `bot-heavy`, `capture-overhead` |
+| `make test-join` | join every game that has a protocol bot, one after another. `GAMES=terraria,factorio` picks some, `JOIN_QUERY=1` adds the games that only answer a query | yes |
+| `make test-web-e2e-live` | the dashboard against the live API, after `make e2e-up` and `BUCKET=api-auth` | yes |
+| `make scale-bench STEPS=10,50,100` | the [scalability benchmark](scalability.md) | yes |
+| `make scale-stability DURATION=4h` | the [stability test](stability.md) | yes, without the restarts when the API server is not a Pod (k3s) |
+| `make scale-down` | remove what the last two installed | yes |
+| `make db-soak-start`, `db-soak-status`, `db-soak-result`, `db-soak-down` | the [24-hour database test](../test/e2e/cmd/db-soak/README.md). It runs inside the cluster, so with a named one your machine can be off | yes |
+| `make dr-drill` | the [disaster recovery drill](disaster-recovery.md) | no, it deletes whole clusters |
+
+Buckets on a named cluster: `operator`, `api-auth`, `api-roles`, `api-rbac`,
+`api-agent`, `api-mods`, `bot-fast`, `telemetry`, `optional-components`,
+`backup-archives`, `recovery`, `standalone`, `sftp`, `themes`, `dns` and
+`ratelimit`. Within them the address pool tests, the cold wake fleet and the
+rollout rehearsal are skipped, because they are fixed to kind. The other
+buckets stop machines, need a second cluster, a special install or a published
+release to start from, so they only run on kind.
+
+Keep in mind for a named cluster:
+
+- Images need no registry: a short-lived privileged Pod on each node imports
+  them. It needs k3s, RKE2 or a containerd with `ctr` on the node, nodes with
+  the same CPU architecture as your machine, and the right to run privileged
+  Pods.
+- It needs a default StorageClass.
+- The logs and the summary of `make test-join` are in `tmp/join-tests/`. One
+  game that fails or hangs does not stop the others.
+- `test-join`, `test-e2e` and the benchmarks leave their install in place.
+  Remove it with `make e2e-down` or `make scale-down`, with the same three
+  settings. The benchmarks and the e2e tests install different builds, so
+  remove one before you start the other.
+
 ## Where design docs go
 
 Two homes, nothing else:

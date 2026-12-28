@@ -516,6 +516,7 @@ test/e2e/
 ├── internal/                   # Per-game protocol clients + shared probe harness — see internal/specs.md
 │   ├── fakeoidc/               # Fake OIDC issuer implementation (not part of the probe harness)
 │   ├── probe/, protocol/, <game>/
+├── run.sh                      # Runs join tests, one bucket or the suite on kind or a named cluster
 ├── joincoverage.sh, joincoverage_test.sh  # JoinDepth coverage reporting for the bot suite
 └── go.mod, go.sum              # Standalone module; workspace-linked via go.work
 ```
@@ -542,6 +543,14 @@ The suite reads these environment variables.
 | `GAMEPLANE_E2E_GAMES` | game scope: unset for `fastGameSet`, `all`, or a comma-separated list |
 | `GAMEPLANE_E2E_BUNDLED_DB` | `1` lets the `TestBundledDB_*` drills run on their dedicated cluster |
 | `KUBECONFIG` | standard kubeconfig path override, honored by `newEnvForContext`'s loader |
+
+`run.sh` and the make targets around it run the suite on kind or on a
+disposable cluster named by `REMOTE_KUBECONFIG` and `REMOTE_CONTEXT`. The
+rules for that choice are in `deploy/kind/target.sh`: no default cluster, a
+private kubeconfig with only the named context, and refusal of a Gameplane the
+scripts did not install. `run.sh` lists the buckets and tests that only work on
+kind; a new bucket or test that needs kind must be left out there too.
+`docs/contributing.md` ("Test clusters") lists the commands.
 
 ### Key exported helpers on `Env` (env.go)
 
@@ -615,5 +624,5 @@ This module *is* a test tier; it carries no unit tests of its own and no `.testc
 - **`.golangci.yml`** — the G204 (`env.go`) and G402 (`internal/satisfactory/app.go`) gosec exclusions, and the `--build-tags=e2e` lint invocation.
 - **`CLAUDE.md`** — "e2e test conventions" section (bucket requirement, `t.Parallel()`, shared-state guards, login budget) this file expands on.
 - **`docs/contributing.md`** — human-facing test-tier overview.
-- **`Makefile`** — `make test-e2e`, `make test-e2e-keep`, `make test-e2e-bucket BUCKET=<name>`.
+- **`Makefile`** — `make test-e2e`, `make test-e2e-keep`, `make test-e2e-bucket BUCKET=<name>`, `make test-join`.
 - **`deploy/kind/`** — cluster bring-up scripts (`cluster.yaml`, `e2e.sh`, `upgrade.sh`) this suite's `TestMain` and the `upgrade` bucket depend on.
