@@ -1,9 +1,9 @@
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { useNavigate } from "@tanstack/react-router";
-import { QueryClient } from "@tanstack/react-query";
-import { renderWithQuery } from "@/test/render";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { makeClient, renderWithQuery } from "@/test/render";
 import { resetSSORedirectForTests } from "@/lib/ssoRedirect";
 import { LoginPage } from "./Login";
 
@@ -319,9 +319,12 @@ describe("LoginPage automatic SSO redirect", () => {
   });
 
   it("redirects once when StrictMode runs the effect twice", async () => {
-    renderWithQuery(
+    // React only runs the effects twice when StrictMode is the outermost element.
+    render(
       <StrictMode>
-        <LoginPage />
+        <QueryClientProvider client={makeClient()}>
+          <LoginPage />
+        </QueryClientProvider>
       </StrictMode>,
     );
     await waitFor(() => expect(replaceMock).toHaveBeenCalled());
