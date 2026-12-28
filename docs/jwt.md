@@ -48,11 +48,11 @@ api:
 
 ## Use only JWT
 
-1. Turn on `api.jwt`, open the panel through the proxy, and check that your account is an administrator.
+1. Turn on `api.jwt`. Open the panel through the proxy in a private browser window, so that no earlier session is used, and check that this account is an administrator.
 2. Remove `api.oidc` from your Helm values, or set `api.oidc.enabled: false`.
 3. In **Admin Settings → Authentication**, turn off local accounts and any other provider.
 
-The panel then accepts nothing but the proxy's token. It refuses step 3 unless an administrator can still sign in.
+The proxy's token is then the only way to sign in. Gameplane refuses step 3 unless an administrator can still sign in.
 
 If you later turn off `api.jwt` or lose access to the proxy, [`bootstrap-admin --enable-local-login`](security.md#lockout-guard-and-break-glass) turns local accounts back on.
 
@@ -73,12 +73,12 @@ The first five are required. The API does not start with a value that cannot wor
 
 ## What to expect
 
-- **Accounts.** The first sign-in creates an account, identified by the token's issuer and subject. Gameplane never links accounts by email address, so someone who used a password or OIDC before gets a second account.
+- **Accounts.** The first sign-in creates an account, identified by the token's issuer and subject. Gameplane never links accounts by email address, so someone who used a password before gets a second account. So does someone who used OIDC, unless the proxy's tokens have the same issuer and subject.
 - **Roles.** The rules run at each sign-in. A role you set by hand is kept.
-- **Signing out** ends both sessions, at Gameplane and at the proxy. Otherwise the proxy would sign the person straight back in.
-- **Switching accounts at the proxy** also switches the account in Gameplane.
+- **Signing out** ends both sessions, at Gameplane and at the proxy, because the proxy would otherwise sign the person straight back in. After a password or OIDC sign-in, it ends only the Gameplane session.
+- **Switching accounts at the proxy** also switches the account in Gameplane, unless you signed in there with a password or OIDC.
 - **Someone with no role** sees "Access denied" instead of the dashboard.
-- **A missing or invalid token** leads to the login page. Requests that bypass the proxy have no token, so they need another sign-in method.
+- **A missing or invalid token** leads to the login page if there is no session yet. Requests that bypass the proxy have no token, so they need another sign-in method. The token is only needed to sign in: a session that has started stays valid without it until it expires.
 - **Service tokens** cannot sign in, because they do not name a person. Use an [MCP token](mcp-tokens.md) for automation.
 
 ## Troubleshooting

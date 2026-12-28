@@ -85,18 +85,18 @@ TLS session tickets are
 disabled so new connections cannot resume authentication against a
 removed CA. Existing connections retain their established TLS state.
 
-Two modes, configurable independently:
+Three modes, configurable independently:
 
 - **Local accounts** — argon2id (64 MiB, t=3, p=2) password hashing.
   Session cookies are HttpOnly, Secure, SameSite=Lax. The database stores only a SHA-256 digest of the session cookie value, so a leaked database or backup does not yield usable session cookies; the digest itself is rejected if presented as a cookie. CSRF protection
   via a double-submit `X-Gameplane-CSRF` header on mutating requests.
 - **OIDC** — Keycloak, Authentik, Google, and other OpenID Connect providers.
+  State validated through a short-lived cookie; `id_token` signature
+  verified against the provider's JWKS.
 - **JWT** — a signed token from an identity-aware proxy in front of the panel,
   such as Cloudflare Access. The signature, issuer, audience and expiry are
   checked, and plain username headers are never trusted. See
   [JWT authentication](jwt.md).
-  State validated through a short-lived cookie; `id_token` signature
-  verified against the provider's JWKS.
 
 A dashboard tab binds requests to the session present when the page loads
 or when its own sign-in succeeds. Signing in from another tab replaces the
