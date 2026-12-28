@@ -3350,5 +3350,21 @@
     "width": 408,
     "height": 241,
     "hash": "fd349a766c0c363eef52e644dbf009d240fc3f0f5d335dda6ba9840b63f78012"
+  },
+  {
+    "file": "1539594400-3",
+    "figId": "1539594400:3",
+    "name": "Gameplane/Role Editor Modal — Defaults loaded",
+    "width": 672,
+    "height": 656,
+    "hash": "7f3f18bb374ce17b81ad4c9266fc880afc1e02941de58dd4c5b989823bffa7f2"
+  },
+  {
+    "file": "1539594400-199",
+    "figId": "1539594400:199",
+    "name": "Gameplane/Server Role Editor — Defaults loaded",
+    "width": 820,
+    "height": 520,
+    "hash": "a3537aabdb4db2caff613b82c7af73ec1dc18bbb7f65808c3a5891c468105be0"
   }
 ]

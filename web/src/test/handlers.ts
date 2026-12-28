@@ -1780,6 +1780,10 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
           description: "Manage game servers, backups, templates, and schedules.",
           builtin: true,
           permissions: ["servers:inventory", "servers:create"],
+          defaults: {
+            description: "Manage game servers, backups, templates, and schedules.",
+            permissions: ["servers:read", "servers:write"],
+          },
         },
         {
           name: "viewer", transferable: true, editable: true, deletable: false,
