@@ -50,11 +50,12 @@ func ChartFile(dir string, n addon.Name) string {
 func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, attempt string, values map[string]any) error {
 	args := []string{
 		"upgrade", addon.ChartName(n), ChartFile(c.ChartsDir, n),
-		"--namespace", c.Namespace, "--labels", attemptLabel + "=" + attempt,
+		"--namespace", c.Namespace,
 	}
 	if !c.NoWait {
 		args = append(args, "--wait", "--timeout", helmTimeout.String())
 	}
+	args = append(args, "--labels", attemptLabel+"="+attempt)
 	if action == addon.ActionUpgrade {
 		// The settings stay, and settings that are new in this version get
 		// their default (FR-037).

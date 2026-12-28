@@ -143,8 +143,9 @@ func MountAddonsWithInstaller(r chi.Router, source AddonSource, version, namespa
 			if runs != nil {
 				runs.fill(&entry, status, install.Allowed, addonUpgradeCommand(status.Name, version, namespace))
 			}
-			// A run from the panel is newer than the upgrade before it.
-			if run, ok := failed[status.Name]; ok && !entry.Installed && entry.Run == nil {
+			// A run from the panel is newer than the upgrade before it, and a
+			// later upgrade that did not try again leaves the failure behind.
+			if run, ok := failed[status.Name]; ok && !entry.Installed && entry.Run == nil && addon.State(run.Version, version) == addon.StateOK {
 				entry.Run = &addonRunView{Action: run.Action, State: run.State, RequestedBy: run.RequestedBy, StartedAt: run.StartedAt, Error: run.Error}
 			}
 			entries = append(entries, entry)

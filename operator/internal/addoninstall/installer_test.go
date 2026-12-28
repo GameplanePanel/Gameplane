@@ -464,6 +464,20 @@ func TestCLI(t *testing.T) {
 	}
 }
 
+func TestCLINoWait(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	t.Setenv("OUT", out)
+	cli := cliWith(t, `echo "$@" > "$OUT"`)
+	cli.NoWait = true
+	if err := cli.Apply(t.Context(), addon.SFTP, addon.ActionInstall, "run-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil || strings.Contains(string(data), "--wait") || !strings.Contains(string(data), "--install --reset-values") {
+		t.Fatalf("helm got %q, %v", data, err)
+	}
+}
+
 func TestCLIErrors(t *testing.T) {
 	err := cliWith(t, `echo "level=WARN msg=old" >&2; echo "Error: UPGRADE FAILED: not ready" >&2; exit 1`).Apply(t.Context(), addon.SFTP, addon.ActionInstall, "run-1", nil)
 	if err == nil || err.Error() != "UPGRADE FAILED: not ready" {
