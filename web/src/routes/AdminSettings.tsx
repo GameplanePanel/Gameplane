@@ -459,17 +459,19 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
   };
   const f = useSectionForm<AuthCfg>(initial ?? defaultAuth, "auth", prepare, verify);
   const [adding, setAdding] = useState(false);
-  // Runtime providers reveal whether a Helm-flag ("helm") provider exists;
-  // it always counts as enabled and is managed in values.yaml, not here.
+  // Runtime providers reveal whether a Helm-flag ("helm") provider or JWT
+  // authentication exists; both always count as enabled and are managed in
+  // values.yaml, not here.
   const { data: runtime } = useQuery({
     queryKey: ["login-providers"],
     queryFn: () => Auth.providers().catch(() => null),
   });
   const helm = runtime?.providers.find((p) => p.name === "helm") ?? null;
+  const jwt = runtime?.providers.find((p) => p.kind === "jwt") ?? null;
   const enabledCount = f.draft.providers.filter((p) => p.enabled).length;
-  // With a Helm provider present, login always stays possible, so the
-  // last dashboard-managed toggle may be turned off.
-  const lastToggleLocked = enabledCount === 1 && !helm;
+  // With one of those present, login always stays possible, so the last
+  // dashboard-managed toggle may be turned off.
+  const lastToggleLocked = enabledCount === 1 && !helm && !jwt;
   const togglerFor = (idx: number) => () => {
     const next = f.draft.providers.map((p, i) =>
       i === idx ? { ...p, enabled: !p.enabled } : p,
@@ -572,18 +574,21 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
               )}
             </li>
           ))}
-          {helm && (
-            <li className="flex items-center gap-3 py-3">
+          {[
+            helm && { label: helm.label, detail: intl.formatMessage({ id: "web.routes.admin_settings.oidc_configured_via_helm_manage_in", defaultMessage: "oidc · configured via Helm — manage in values.yaml", description: "Admin settings: small line under a Helm-configured provider name giving its kind (OIDC, technical term, usually left untranslated) and saying it is managed in values.yaml" }) },
+            jwt && { label: jwt.label, detail: intl.formatMessage({ id: "web.routes.admin_settings.jwt_configured_via_helm", defaultMessage: "jwt · configured via Helm — manage in values.yaml", description: "Admin settings: small line under the sign-in method that accepts an identity-aware proxy's token, giving its kind (JWT, technical term, usually left untranslated) and saying it is managed in values.yaml" }) },
+          ].map((row) => row && (
+            <li key={row.detail} className="flex items-center gap-3 py-3">
               <div className="flex h-8 w-8 items-center justify-center rounded-md bg-surface-secondary">
                 <Lock className="h-4 w-4 text-muted" />
               </div>
               <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                <div className="text-sm">{helm.label}</div>
-                <div className="truncate text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.oidc_configured_via_helm_manage_in", defaultMessage: "oidc · configured via Helm — manage in values.yaml", description: "Admin settings: small line under a Helm-configured provider name giving its kind (OIDC, technical term, usually left untranslated) and saying it is managed in values.yaml" })}</div>
+                <div className="text-sm">{row.label}</div>
+                <div className="truncate text-xs text-muted">{row.detail}</div>
               </div>
               <span className="rounded-full px-1 py-0.5 text-[11px] font-medium font-sans uppercase bg-success-soft text-success-soft-foreground">{intl.formatMessage({ id: "web.routes.admin_settings.enabled", defaultMessage: "Enabled", description: "Admin settings: status badge on a provider row showing the provider is turned on; keep it short" })}</span>
             </li>
-          )}
+          ))}
         </ul>
         {adding ? (
           <p className="text-xs text-muted">{intl.formatMessage({

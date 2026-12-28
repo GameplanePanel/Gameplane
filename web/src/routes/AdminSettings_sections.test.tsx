@@ -468,6 +468,24 @@ describe("AdminSettings sections", () => {
     expect(toggle).toBeEnabled();
   });
 
+  it("shows JWT authentication as a locked row and lets every other method be turned off", async () => {
+    server.use(
+      http.get("/auth/providers", () =>
+        HttpResponse.json({
+          providers: [
+            { name: "local", kind: "local", label: "Local account" },
+            { name: "jwt", kind: "jwt", label: "Company sign-in" },
+          ],
+        }),
+      ),
+    );
+    renderWithQuery(<AdminSettingsPage />);
+    await gotoSection(/Authentication/i);
+    expect(await screen.findByText(/jwt · configured via Helm/i)).toBeInTheDocument();
+    expect(screen.getByText("Company sign-in")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Enabled$/i })).toBeEnabled();
+  });
+
   it("warns when adding a provider without an External URL", async () => {
     server.use(
       http.get("/admin/config", () =>

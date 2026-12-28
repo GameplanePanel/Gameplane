@@ -20,6 +20,7 @@ import {
 } from "@heroui/react";
 import { APIError } from "@/lib/api";
 import { bindBrowserSession } from "@/lib/browserSession";
+import { appURL } from "@/lib/appURL";
 import { Auth } from "@/lib/endpoints";
 import { enforceUnauthenticatedTheme } from "@/lib/enforceUnauthenticatedTheme";
 import { SAFE_MODE_SESSION_KEY } from "@/lib/useThemePreferences";
@@ -295,7 +296,8 @@ function SSOButtons({ providers }: { providers: LoginProvider[] }) {
           type="button"
           variant="outline"
           className="self-start rounded-full font-mono"
-          onPress={() => location.assign(Auth.oidcStartURL(p.name))}
+          // The dashboard itself signs in with the proxy's token (useMe).
+          onPress={() => location.assign(p.kind === "jwt" ? appURL("/") : Auth.oidcStartURL(p.name))}
         >
           <KeyRound className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.login.continue_with_label", defaultMessage: "Continue with {label}", description: "Login: sentence with label in Button" }, { label: p.label })}</Button>
       ))}
