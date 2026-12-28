@@ -97,7 +97,7 @@ describe("LoginPage", () => {
     client.setQueryData(["access","review"], {items:[{subjectId:51}]});
     client.setQueryData(["servers","west"], [{name:"hidden-server"}]);
     renderWithQuery(<LoginPage />, { client });
-    fireEvent.change(screen.getByLabelText(/email or username/i), { target: { value: "admin" } });
+    fireEvent.change(await screen.findByLabelText(/email or username/i), { target: { value: "admin" } });
     // The show/hide toggle also carries "password" in its aria-label, so
     // scope the query to the input element.
     fireEvent.change(screen.getByLabelText(/password/i, { selector: "input" }), {
@@ -127,7 +127,7 @@ describe("LoginPage", () => {
   it("shows an error message on 401", async () => {
     loginResponse = () => new Response("nope", { status: 401 });
     renderWithQuery(<LoginPage />);
-    fireEvent.change(screen.getByLabelText(/email or username/i), { target: { value: "x" } });
+    fireEvent.change(await screen.findByLabelText(/email or username/i), { target: { value: "x" } });
     fireEvent.change(screen.getByLabelText(/password/i, { selector: "input" }), {
       target: { value: "y" },
     });
@@ -224,13 +224,10 @@ describe("LoginPage", () => {
     renderWithQuery(<LoginPage />);
 
     // Brand + heading render regardless of provider mix.
-    expect(screen.getByText("gameplane")).toBeInTheDocument();
+    expect(await screen.findByText("gameplane")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /sign in/i })).toBeInTheDocument();
 
-    // The SSO provider button renders once the providers fetch resolves.
-    expect(
-      await screen.findByRole("button", { name: /Continue with Acme SSO/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Continue with Acme SSO/i })).toBeInTheDocument();
 
     // No local-login form in this state.
     expect(screen.queryByLabelText(/email or username/i)).not.toBeInTheDocument();
@@ -290,11 +287,29 @@ describe("LoginPage automatic SSO redirect", () => {
     autoRedirect = true;
   });
 
-  it("goes to the only SSO provider and keeps its button on screen", async () => {
-    renderWithQuery(<LoginPage />);
+  it("goes to the only SSO provider without showing the login page", async () => {
+    const { container } = renderWithQuery(<LoginPage />);
+    expect(container).toHaveTextContent(/^$/);
     await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/auth/oidc/corp/start"));
-    expect(screen.getByRole("button", { name: /Continue with Acme SSO/i })).toBeEnabled();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(container).toHaveTextContent(/^$/);
     expect(assignMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the provider's button when the redirect hasn't left after two seconds", async () => {
+    renderWithQuery(<LoginPage />);
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("button", { name: /Continue with Acme SSO/i }, { timeout: 3000 })).toBeEnabled();
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the password form when the login methods take over two seconds to load", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) =>
+      String(url).includes("/auth/providers") ? new Promise<Response>(() => {}) : router(url),
+    );
+    renderWithQuery(<LoginPage />);
+    expect(screen.queryByLabelText(/email or username/i)).not.toBeInTheDocument();
+    expect(await screen.findByLabelText(/email or username/i, {}, { timeout: 3000 })).toBeEnabled();
   });
 
   it("uses the legacy start path for the Helm provider", async () => {
@@ -309,7 +324,8 @@ describe("LoginPage automatic SSO redirect", () => {
         <LoginPage />
       </StrictMode>,
     );
-    await screen.findByRole("button", { name: /Continue with Acme SSO/i });
+    await waitFor(() => expect(replaceMock).toHaveBeenCalled());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(fetchMock.mock.calls.filter((c) => String(c[0]).includes("/auth/providers"))).toHaveLength(2);
     expect(replaceMock).toHaveBeenCalledTimes(1);
   });
