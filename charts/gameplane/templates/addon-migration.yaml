@@ -24,8 +24,9 @@ the next upgrade tries it again.
   "serviceMonitors" .Values.serviceMonitors "prometheusRules" .Values.prometheusRules "grafanaDashboards" .Values.grafanaDashboards
   "nodeDiagnostics" (.Values.capture | default dict).nodeDiagnostics }}
 {{- $rights := dict "helm.sh/hook" "post-upgrade" "helm.sh/hook-weight" "-5" "helm.sh/hook-delete-policy" "before-hook-creation,hook-succeeded,hook-failed" }}
-# The Job takes an add-on off this list when it is installed. What is left is
-# what the next upgrade tries again, so Helm must not delete it.
+# The Job takes an add-on off this list when it is installed, and deletes the
+# Secret with the last one. What is left is what the next upgrade tries again,
+# so Helm must not delete it.
 apiVersion: v1
 kind: Secret
 metadata:

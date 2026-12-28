@@ -98,6 +98,9 @@ func (m *Migration) Run(ctx context.Context) {
 
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), migrationCleanup)
 	defer cancel()
+	if err := m.forget(cleanup); err != nil {
+		m.Installer.Logger.Error("old settings not removed, they have no effect any more", "secret", MigrationSecret, "err", err)
+	}
 	if m.RoleBinding == "" {
 		return
 	}
@@ -199,6 +202,28 @@ func (m *Migration) settle(ctx context.Context, n addon.Name) error {
 	}
 	if _, err := core.ConfigMaps(m.Installer.Namespace).Patch(ctx, addon.MigrationConfigMap, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("write ConfigMap %s: %w", addon.MigrationConfigMap, err)
+	}
+	return nil
+}
+
+// forget deletes the old settings once no add-on needs them any more.
+func (m *Migration) forget(ctx context.Context) error {
+	secrets := m.Installer.Client.CoreV1().Secrets(m.Installer.Namespace)
+	secret, err := secrets.Get(ctx, MigrationSecret, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read Secret %s: %w", MigrationSecret, err)
+	}
+	for _, n := range addon.Names() {
+		if _, left := secret.Data[string(n)]; left {
+			return nil
+		}
+	}
+	unchanged := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{ResourceVersion: &secret.ResourceVersion}}
+	if err := secrets.Delete(ctx, MigrationSecret, unchanged); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete Secret %s: %w", MigrationSecret, err)
 	}
 	return nil
 }
