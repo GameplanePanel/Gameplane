@@ -4,7 +4,7 @@ If an identity-aware proxy already guards your panel, people sign in twice: once
 
 The proxy adds a signed token (a JWT) to every request it lets through. Gameplane verifies it and starts a normal session. This works with any proxy that signs its tokens and publishes its keys, such as Cloudflare Access or Google IAP. A proxy that only sends a plain username header is not supported, because anyone who can reach the panel could forge it.
 
-JWT authentication is separate from [OIDC](oidc.md). You can use either, or both.
+JWT authentication is separate from [OIDC](oidc.md). It can be the [only sign-in method](#use-only-jwt), or work next to the others.
 
 ## Cloudflare Access
 
@@ -46,6 +46,16 @@ api:
         role: admin
 ```
 
+## Use only JWT
+
+1. Turn on `api.jwt`, open the panel through the proxy, and check that your account is an administrator.
+2. Remove `api.oidc` from your Helm values, or set `api.oidc.enabled: false`.
+3. In **Admin Settings → Authentication**, turn off local accounts and any other provider.
+
+The panel then accepts nothing but the proxy's token. It refuses step 3 unless an administrator can still sign in.
+
+If you later turn off `api.jwt` or lose access to the proxy, [`bootstrap-admin --enable-local-login`](security.md#lockout-guard-and-break-glass) turns local accounts back on.
+
 ## Settings
 
 | Value | Meaning |
@@ -55,6 +65,7 @@ api:
 | `audience` | Must be one of the token's `aud` values. It ties the token to this panel, so a token for another app behind the same proxy is refused |
 | `jwksURL` | `https://` URL of the proxy's public keys |
 | `logoutURL` | Page that ends the proxy's session: a path on the panel's host, or an `https://` URL |
+| `displayName` | Label of the button on the login page. Default `Single sign-on` |
 | `groupsClaim` | Top-level claim that the role rules match. Default `groups` |
 | `roleRules`, `defaultRole` | Which role each person gets. They work as they do for [OIDC](oidc.md#sso-group-role-rules) |
 
@@ -67,7 +78,7 @@ The first five are required. The API does not start with a value that cannot wor
 - **Signing out** ends both sessions, at Gameplane and at the proxy. Otherwise the proxy would sign the person straight back in.
 - **Switching accounts at the proxy** also switches the account in Gameplane.
 - **Someone with no role** sees "Access denied" instead of the dashboard.
-- **A missing or invalid token** leads to the normal login page. Requests that bypass the proxy have no token, so keep another sign-in method if you reach the panel that way.
+- **A missing or invalid token** leads to the login page. Requests that bypass the proxy have no token, so they need another sign-in method.
 - **Service tokens** cannot sign in, because they do not name a person. Use an [MCP token](mcp-tokens.md) for automation.
 
 ## Troubleshooting
