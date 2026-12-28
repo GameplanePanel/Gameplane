@@ -529,7 +529,7 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
           </>
         }
       >
-        {f.draft.providers.length === 0 && !helm && (
+        {f.draft.providers.length === 0 && !helm && !jwt && (
           <div className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.no_identity_providers_configured_yet", defaultMessage: "No identity providers configured yet.", description: "Admin settings: empty-state text in the Authentication section shown when no identity provider has been added" })}</div>
         )}
         <ul className="divide-y divide-border">

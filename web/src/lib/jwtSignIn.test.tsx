@@ -6,8 +6,8 @@ import type { ReactNode } from "react";
 import { server } from "@/test/server";
 import { api, APIError } from "@/lib/api";
 import { useMe } from "@/lib/auth";
-import { bindBrowserSession } from "@/lib/browserSession";
-import { SignInRefusedError } from "@/lib/jwtSignIn";
+import { bindBrowserSession, takeSignInTurn } from "@/lib/browserSession";
+import { SignInRefusedError, signInWithJWT } from "@/lib/jwtSignIn";
 import { IdentityUnavailable } from "@/components/RequireRole";
 import { signOut } from "@/lib/signOut";
 
@@ -81,6 +81,37 @@ describe("JWT sign-in", () => {
     const { result } = renderHook(() => useMe(), { wrapper });
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect((result.current.error as APIError).status).toBe(status);
+  });
+
+  it("finishes before a sign-in that the person starts meanwhile", async () => {
+    const order: string[] = [];
+    let respond = () => {};
+    server.use(http.post("/auth/jwt", async () => {
+      order.push("jwt starts");
+      await new Promise<void>((resolve) => { respond = resolve; });
+      order.push("jwt ends");
+      return new HttpResponse(null, { status: 204 });
+    }));
+    const background = signInWithJWT();
+    await waitFor(() => expect(order).toEqual(["jwt starts"]));
+    const password = takeSignInTurn(() => { order.push("password"); return Promise.resolve(); });
+    respond();
+    await Promise.all([background, password]);
+    expect(order).toEqual(["jwt starts", "jwt ends", "password"]);
+  });
+
+  it("does not sign in once the page has given up on it", async () => {
+    const state = panel();
+    const controller = new AbortController();
+    let finish = () => {};
+    const response = new Promise<void>((resolve) => { finish = resolve; });
+    const password = takeSignInTurn(() => response);
+    const background = signInWithJWT(controller.signal);
+    controller.abort();
+    finish();
+    await password;
+    await expect(background).rejects.toThrow();
+    expect(state.signIns).toBe(0);
   });
 
   it("tells someone without a role that access is denied", () => {

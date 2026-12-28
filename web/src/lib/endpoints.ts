@@ -323,7 +323,7 @@ export const Auth = {
   // The body names a page that finishes signing out, when there is one.
   logout: () => api<{ redirect?: string } | undefined>("/auth/logout", { method: "POST" }),
   // Trades the token an identity-aware proxy adds to the request for a session.
-  jwt: () => api<void>("/auth/jwt", { method: "POST" }),
+  jwt: (signal?: AbortSignal) => api<void>("/auth/jwt", { method: "POST", signal }),
   // Per-provider start route. The Helm-flag provider ("helm", or an old
   // response without names) uses the legacy path — its state cookies and
   // IdP-registered callback live there.

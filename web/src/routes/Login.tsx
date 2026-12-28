@@ -19,7 +19,7 @@ import {
   Spinner,
 } from "@heroui/react";
 import { APIError } from "@/lib/api";
-import { bindBrowserSession } from "@/lib/browserSession";
+import { bindBrowserSession, takeSignInTurn } from "@/lib/browserSession";
 import { appURL } from "@/lib/appURL";
 import { Auth } from "@/lib/endpoints";
 import { enforceUnauthenticatedTheme } from "@/lib/enforceUnauthenticatedTheme";
@@ -81,11 +81,14 @@ export function LoginPage() {
     setErr(null);
     setBusy(true);
     try {
-      const { user } = await Auth.login({ username: u, password: p });
-      // Returning to /login via browser history keeps the same QueryClient.
-      // Discard prior users' projections, drafts and review receipts.
-      queryClient.clear();
-      bindBrowserSession();
+      const user = await takeSignInTurn(async () => {
+        const result = await Auth.login({ username: u, password: p });
+        // Returning to /login via browser history keeps the same QueryClient.
+        // Discard prior users' projections, drafts and review receipts.
+        queryClient.clear();
+        bindBrowserSession();
+        return result.user;
+      });
       // Seed the identity cache so the app shell renders the real user on
       // first paint — no post-reload "guest" flash, no second /users/me fetch.
       queryClient.setQueryData(["me"], user);

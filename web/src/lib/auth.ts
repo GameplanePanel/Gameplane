@@ -60,7 +60,7 @@ export function useMe(refetchInterval?: number) {
         if (signal.aborted || !(error instanceof APIError) || !error.jwtSignIn) throw error;
         // A failure here replaces the 401: a 403 shows the no-access card, a
         // 401 goes to the login page.
-        await signInWithJWT();
+        await signInWithJWT(signal);
         if (prior) {
           // The session ended under an open page, and the proxy may vouch for
           // someone else now. Start over instead of reusing this document.
