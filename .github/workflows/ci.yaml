@@ -340,6 +340,7 @@ jobs:
               - 'docs/dependencies.md'
               - 'docs/game-coverage.md'
               - 'docs/install.md'
+              - 'docs/jwt.md'
               - 'docs/key-rotation.md'
               - 'docs/module-authoring.md'
               - 'docs/networking.md'
@@ -1514,6 +1515,37 @@ jobs:
             exit 1
           fi
           grep -q 'api.oidc.roleRules and api.oidc.roleMappings' /tmp/api-oidc-both.txt
+      - name: JWT authentication values render
+        # api.jwt renders the --jwt-* flags with the rules as one JSON flag, is
+        # off by default, and fails the render when a required value is missing
+        # or the keys would be fetched over plain http.
+        run: |
+          jwt=(--set api.jwt.enabled=true
+               --set api.jwt.header=Cf-Access-Jwt-Assertion
+               --set api.jwt.issuer=https://team.example
+               --set api.jwt.audience=aud-tag
+               --set api.jwt.jwksURL=https://team.example/certs
+               --set api.jwt.logoutURL=/cdn-cgi/access/logout)
+          render() {
+            helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+              --show-only templates/api.yaml "$@"
+          }
+          render > /tmp/api-jwt-off.yaml
+          if grep -q -- '--jwt-' /tmp/api-jwt-off.yaml; then
+            echo "::error::api.jwt is not off by default"
+            exit 1
+          fi
+          render "${jwt[@]}" --set-json 'api.jwt.roleRules=[{"group":"a@example.com","role":"admin"}]' > /tmp/api-jwt.yaml
+          grep -qF -- '- "--jwt-header=Cf-Access-Jwt-Assertion"' /tmp/api-jwt.yaml
+          grep -qF -- '- "--jwt-audience=aud-tag"' /tmp/api-jwt.yaml
+          grep -qF -- '- "--jwt-role-rules=[{\"group\":\"a@example.com\",\"role\":\"admin\"}]"' /tmp/api-jwt.yaml
+          for bad in api.jwt.audience= api.jwt.logoutURL= api.jwt.jwksURL=http://team.example/certs; do
+            if render "${jwt[@]}" --set "$bad" > /tmp/api-jwt-bad.txt 2>&1; then
+              echo "::error::$bad unexpectedly rendered"
+              exit 1
+            fi
+            grep -q 'api.jwt.' /tmp/api-jwt-bad.txt
+          done
       - name: telemetry install values render (spec 022 FR-005, FR-006)
         # api.telemetry.enabled=false renders --telemetry-disabled; the bundled
         # receiver auto-wires the API and marks it bundled; a custom endpoint

@@ -43,13 +43,16 @@ func LocalLoginEnabled(providers []SignInProvider) bool {
 }
 
 // EnabledSignIns reads the effective local and OIDC methods in the caller's
-// transaction, including the install-time issuer.
+// transaction, including the install-time OIDC and JWT issuers.
 func (s *Store) EnabledSignIns(ctx context.Context, q Reader) (bool, map[string]bool, error) {
 	var raw string
 	err := q.QueryRowContext(ctx, "SELECT value FROM config WHERE key = 'auth'").Scan(&raw)
 	issuers := make(map[string]bool)
 	if s.HelmOIDCIssuer != "" {
 		issuers[s.HelmOIDCIssuer] = true
+	}
+	if s.JWTIssuer != "" {
+		issuers[s.JWTIssuer] = true
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, issuers, nil

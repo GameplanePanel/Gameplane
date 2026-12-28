@@ -167,6 +167,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	jwtConfig, err := cfg.jwtConfig()
+	if err != nil {
+		logger.Error("invalid JWT authentication settings", "err", err)
+		os.Exit(1)
+	}
+
 	// Validate and trim trusted proxies CIDR list.
 	validProxies := []string{}
 	trustedPrefixes := []netip.Prefix{}
@@ -262,6 +268,17 @@ func main() {
 		// with local sign-in, and the Helm "helm" provider stays absent.
 		logger.Error("oidc disabled", "err", err)
 	}
+	var jwtAuth *auth.JWT
+	if jwtConfig != nil {
+		jwtAuth, err = auth.NewJWT(ctx, *jwtConfig)
+		if err != nil {
+			logger.Error("initialize JWT authentication", "err", err)
+			os.Exit(1)
+		}
+		store.JWTIssuer = jwtConfig.Issuer
+		sessions.AttachJWT(jwtAuth)
+		logger.Info("jwt authentication enabled", "issuer", jwtConfig.Issuer, "header", jwtConfig.Header)
+	}
 	credentialsNS, moduleConfigMapNS := cfg.managementNamespaces()
 	if oidcAuth != nil {
 		store.HelmOIDCIssuer = cfg.oidcIssuer
@@ -346,6 +363,9 @@ func main() {
 		oidcAuth.SetProviderName(auth.HelmProviderName)
 	}
 	authRegistry.AttachRoleDecisionCommitter(auditor.CommitRoleDecision)
+	if jwtAuth != nil {
+		jwtAuth.AttachRoleDecisionCommitter(auditor.CommitRoleDecision)
+	}
 	sessions.AttachMCPAudit(auditor.WriteSync)
 	sessions.AttachSFTPAudit(auditor.WriteSync)
 	// Local SFTP endpoint (spec 040): the chart passes the service token its SFTP pod uses in
@@ -436,6 +456,10 @@ func main() {
 		r.With(auth.LoginLimiter.Middleware).Post("/login", localAuth.HandleLogin(sessions, authRegistry))
 		r.With(auth.LoginLimiter.Middleware).Post("/accept-invitation", handlers.AcceptMemberInvitation(serverRuntime, authRegistry))
 		r.Post("/logout", sessions.HandleLogout())
+		// Mounted only when configured: elsewhere it is a plain 404.
+		if jwtAuth != nil {
+			r.With(auth.JWTLimiter.Middleware).Post("/jwt", jwtAuth.HandleSignIn(sessions))
+		}
 		// Dashboard-managed providers, resolved live per request. The
 		// callback triggers an IdP token exchange + DB write per hit; cap
 		// it so a misbehaving client (or a redirect loop) can't flood
@@ -744,6 +768,15 @@ type config struct {
 	oidcRoleRules                 string
 	oidcRoleRulesParsed           []auth.RoleRule
 
+	jwtHeader      string
+	jwtIssuer      string
+	jwtAudience    string
+	jwtJWKSURL     string
+	jwtLogoutURL   string
+	jwtGroupsClaim string
+	jwtDefaultRole string
+	jwtRoleRules   string
+
 	telemetryEndpoint      string
 	telemetryAuth          string
 	telemetryDisabled      bool
@@ -847,6 +880,19 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 		"Comma-separated IdP group(s) seeding the viewer role")
 	fs.StringVar(&c.oidcRoleRules, "oidc-role-rules", envOr("GAMEPLANE_OIDC_ROLE_RULES", ""),
 		"JSON array of {\"group\",\"role\"} rules seeding the Helm OIDC provider; first matching group wins. Replaces the --oidc-role-mapping-* flags (setting both is an error)")
+	fs.StringVar(&c.jwtHeader, "jwt-header", envOr("GAMEPLANE_JWT_HEADER", ""),
+		"request header in which an identity-aware proxy sends its signed JWT; empty turns JWT authentication off")
+	fs.StringVar(&c.jwtIssuer, "jwt-issuer", envOr("GAMEPLANE_JWT_ISSUER", ""), "required iss claim of the proxy's JWT")
+	fs.StringVar(&c.jwtAudience, "jwt-audience", envOr("GAMEPLANE_JWT_AUDIENCE", ""), "required aud claim of the proxy's JWT")
+	fs.StringVar(&c.jwtJWKSURL, "jwt-jwks-url", envOr("GAMEPLANE_JWT_JWKS_URL", ""), "https URL of the proxy's public signing keys (JWKS)")
+	fs.StringVar(&c.jwtLogoutURL, "jwt-logout-url", envOr("GAMEPLANE_JWT_LOGOUT_URL", ""),
+		"where signing out sends the browser to end the proxy's session: an absolute path or an https URL")
+	fs.StringVar(&c.jwtGroupsClaim, "jwt-groups-claim", envOr("GAMEPLANE_JWT_GROUPS_CLAIM", ""),
+		"top-level JWT claim matched against the role rules; empty defaults to \"groups\"")
+	fs.StringVar(&c.jwtDefaultRole, "jwt-default-role", envOr("GAMEPLANE_JWT_DEFAULT_ROLE", ""),
+		"role when no rule matches: \"\" (viewer; refuses new users when no rule is set), \"deny\", or the name of any role")
+	fs.StringVar(&c.jwtRoleRules, "jwt-role-rules", envOr("GAMEPLANE_JWT_ROLE_RULES", ""),
+		"JSON array of {\"group\",\"role\"} rules for JWT sign-ins; first matching group wins")
 	fs.StringVar(&c.telemetryEndpoint, "telemetry-endpoint", envOr("GAMEPLANE_TELEMETRY_ENDPOINT", ""), "URL to POST anonymous usage metrics to (empty = the project default)")
 	fs.BoolVar(&c.telemetryDisabled, "telemetry-disabled", envOr("GAMEPLANE_TELEMETRY_DISABLED", "") == "true",
 		"hard-disable telemetry: nothing is ever sent, whatever the admin toggles say")
@@ -1083,6 +1129,38 @@ func validateOIDCDefaultRole(role string) error {
 		return errors.New("invalid --oidc-default-role: must not be blank (accepted: '', 'deny', or a role name)")
 	}
 	return nil
+}
+
+// jwtConfig returns the validated JWT authentication settings, or nil when no
+// header is set. Unlike an unreachable OIDC issuer, a mistake here is certain
+// at startup, so it stops the API rather than silently leaving sign-in off.
+func (c *config) jwtConfig() (*auth.JWTConfig, error) {
+	if c.jwtHeader == "" {
+		return nil, nil
+	}
+	if c.jwtDefaultRole != "" && strings.TrimSpace(c.jwtDefaultRole) == "" {
+		return nil, errors.New("--jwt-default-role must not be blank")
+	}
+	rules, err := parseOIDCRoleRules(c.jwtRoleRules)
+	if err != nil {
+		return nil, fmt.Errorf("--jwt-role-rules: %w", err)
+	}
+	jc := &auth.JWTConfig{
+		Header:    c.jwtHeader,
+		Issuer:    c.jwtIssuer,
+		Audience:  c.jwtAudience,
+		JWKSURL:   c.jwtJWKSURL,
+		LogoutURL: c.jwtLogoutURL,
+		Policy: &auth.ProviderPolicy{
+			GroupsClaim: c.jwtGroupsClaim,
+			DefaultRole: c.jwtDefaultRole,
+			Rules:       rules,
+		},
+	}
+	if err := jc.Validate(); err != nil {
+		return nil, err
+	}
+	return jc, nil
 }
 
 // parseOIDCRoleRules parses the --oidc-role-rules JSON array of {group, role}

@@ -209,6 +209,18 @@
 {{- if and .Values.api.oidc.enabled $oidcIssuer (not (hasPrefix "https://" (lower $oidcIssuer))) }}
 {{- fail "api.oidc.issuer must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName)" }}
 {{- end }}
+{{- /* An empty header would switch JWT authentication off without a word. */}}
+{{- $jwt := .Values.api.jwt | default dict }}
+{{- if $jwt.enabled }}
+{{- range $key := list "header" "issuer" "audience" "jwksURL" "logoutURL" }}
+{{- if not (index $jwt $key) }}
+{{- fail (printf "api.jwt.%s is required when api.jwt.enabled is true" $key) }}
+{{- end }}
+{{- end }}
+{{- if not (hasPrefix "https://" (lower $jwt.jwksURL)) }}
+{{- fail "api.jwt.jwksURL must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName)" }}
+{{- end }}
+{{- end }}
 {{- $auditWebhookURL := (((.Values.api.audit | default dict).webhook | default dict).url) | default "" | toString | trim }}
 {{- if and $auditWebhookURL (not (regexMatch "^https://[^/?#@]+" (lower $auditWebhookURL))) }}
 {{- fail "api.audit.webhook.url must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName; the bundled syslogBridge needs no url)" }}

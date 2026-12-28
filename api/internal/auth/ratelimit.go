@@ -218,6 +218,11 @@ var LoginUserLimiter = namedBucket("login_user", 3.0/60.0, 6)
 // overwhelm the IdP and the local DB. Tight burst; generous refill.
 var OIDCCallbackLimiter = namedBucket("oidc", 10.0/60.0, 10)
 
+// JWTLimiter guards /auth/jwt. Each hit verifies a signature and, for a valid
+// token, writes a session. The budget is wide because everyone behind the
+// proxy shares its address unless TRUSTED_PROXY_CIDRS names it.
+var JWTLimiter = namedBucket("jwt", 1.0, 30)
+
 // NotifyTestLimiter guards the notification test-send endpoint. Each hit
 // dials an admin-configured external endpoint synchronously, so it gets a
 // far tighter budget than ordinary mutations: enough to poke every sink

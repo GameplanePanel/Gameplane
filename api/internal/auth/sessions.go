@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -69,6 +70,9 @@ type SessionStore struct {
 	db               *db.Store
 	workloads        scope.WorkloadResolver
 	workloadEligible WorkloadEligibility
+
+	// jwt signs people in with an identity-aware proxy's token; nil when off.
+	jwt *JWT
 
 	// mcpAuditFn records MCP token events; nil until AttachMCPAudit runs.
 	mcpAuditFn func(ctx context.Context, method, path, target, reason string, status int) error
@@ -277,12 +281,14 @@ func (s *SessionStore) Authenticate(next http.Handler) http.Handler {
 				s.serveSFTPSession(w, req, raw, next)
 				return
 			}
+			s.offerJWT(w, req)
 			httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 			return
 		}
 		u, csrf, err := s.lookup(req.Context(), cookie.Value)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errSessionInvalid) || errors.Is(err, errSessionExpired) {
+				s.offerJWT(w, req)
 				httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 			} else {
 				// Store failures deny access but do not imply logout. Never put
@@ -290,6 +296,18 @@ func (s *SessionStore) Authenticate(next http.Handler) http.Handler {
 				httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
 			}
 			return
+		}
+		if s.jwt != nil {
+			other, err := s.jwt.otherPerson(req, u.ID)
+			if err != nil {
+				httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
+				return
+			}
+			if other {
+				s.offerJWT(w, req)
+				httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+				return
+			}
 		}
 		if isMutating(req.Method) {
 			if req.Header.Get(csrfHeader) != csrf {
@@ -343,10 +361,22 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 	return &u, csrf, nil
 }
 
-// HandleLogout deletes the current session cookie server-side.
+type logoutResp struct {
+	Redirect string `json:"redirect"`
+}
+
+// HandleLogout deletes the current session cookie server-side. It answers 204,
+// or 200 with the proxy's logout URL when the browser must go there to finish
+// signing out (see logoutRedirect).
 func (s *SessionStore) HandleLogout() http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
+		redirect := ""
 		if c, err := req.Cookie(sessionCookie); err == nil {
+			redirect, err = s.logoutRedirect(req.Context(), sessionDigest(c.Value))
+			if err != nil {
+				// Signing out here still has to work.
+				slog.WarnContext(req.Context(), "logout redirect", "err", err)
+			}
 			if _, err := s.db.DB.ExecContext(req.Context(), `DELETE FROM sessions WHERE token = ?`, sessionDigest(c.Value)); err != nil {
 				httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
 				return
@@ -358,7 +388,14 @@ func (s *SessionStore) HandleLogout() http.HandlerFunc {
 		// Name/Domain/Path — the HttpOnly flag on the clearing Set-Cookie
 		// doesn't matter, so clearCookie always sends HttpOnly.
 		clearCookie(w, csrfCookie)
-		w.WriteHeader(http.StatusNoContent)
+		if redirect == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(logoutResp{Redirect: redirect}); err != nil {
+			slog.WarnContext(req.Context(), "write logout response", "err", err)
+		}
 	}
 }
 
