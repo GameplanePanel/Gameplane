@@ -1,0 +1,646 @@
+{
+  "file": "1539594400-199",
+  "name": "Gameplane/Server Role Editor — Defaults loaded",
+  "type": "FRAME",
+  "x": 1180,
+  "y": 124196,
+  "width": 820,
+  "height": 520,
+  "fills": [{"type": "SOLID", "color": "#1D1B22"}],
+  "strokes": [{"type": "SOLID", "color": "#35313B"}],
+  "strokeWeight": 1,
+  "cornerRadius": 14,
+  "children": [
+    {
+      "name": "Role heading",
+      "type": "TEXT",
+      "x": 24,
+      "y": 20,
+      "width": 760,
+      "height": 21,
+      "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Power User",
+      "font": ["Geist", 600, 14],
+      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Role name",
+      "type": "TEXT",
+      "x": 24,
+      "y": 56,
+      "width": 327,
+      "height": 18,
+      "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Role name",
+      "font": ["Geist", 400, 12],
+      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Role name input",
+      "type": "FRAME",
+      "x": 24,
+      "y": 78,
+      "width": 772,
+      "height": 38,
+      "fills": [{"type": "SOLID", "color": "#222026"}],
+      "cornerRadius": 8,
+      "children": [
+        {
+          "name": "Find an action",
+          "type": "TEXT",
+          "x": 12,
+          "y": 8,
+          "width": 685,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Power User",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Server actions",
+      "type": "TEXT",
+      "x": 24,
+      "y": 130,
+      "width": 327,
+      "height": 18,
+      "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Server actions",
+      "font": ["Geist", 400, 12],
+      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Permission search",
+      "type": "FRAME",
+      "x": 24,
+      "y": 154,
+      "width": 772,
+      "height": 38,
+      "fills": [{"type": "SOLID", "color": "#222026"}],
+      "cornerRadius": 8,
+      "children": [
+        {
+          "name": "Find an action",
+          "type": "TEXT",
+          "x": 12,
+          "y": 8,
+          "width": 685,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Find an action",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Permission picker",
+      "type": "FRAME",
+      "x": 24,
+      "y": 204,
+      "width": 772,
+      "height": 240,
+      "fills": [{"type": "SOLID", "color": "#1D1B22"}],
+      "strokes": [{"type": "SOLID", "color": "#35313B"}],
+      "strokeWeight": 1,
+      "cornerRadius": 8,
+      "children": [
+        {
+          "name": "Server overview",
+          "type": "FRAME",
+          "x": 1,
+          "y": 1,
+          "width": 770,
+          "height": 36,
+          "children": [
+            {
+              "name": "Server overview",
+              "type": "TEXT",
+              "x": 40,
+              "y": 8,
+              "width": 520,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Server overview",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "2",
+              "type": "TEXT",
+              "x": 664,
+              "y": 9,
+              "width": 53,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "2 of 4",
+              "font": ["Geist", 400, 12],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "align": "RIGHT",
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Collapsed group",
+              "type": "VECTOR",
+              "x": 738.5,
+              "y": 14.1,
+              "width": 12.4,
+              "height": 7.4,
+              "rotation": -90,
+              "fills": [{"type": "SOLID", "color": "#A29BA9"}]
+            },
+            {
+              "name": "Checkbox",
+              "type": "FRAME",
+              "x": 12,
+              "y": 10,
+              "width": 16,
+              "height": 16,
+              "strokes": [{"type": "SOLID", "color": "#A29BA9"}],
+              "strokeWeight": 1.5,
+              "cornerRadius": 4
+            },
+            {
+              "name": "Partly selected",
+              "type": "RECTANGLE",
+              "x": 16,
+              "y": 17,
+              "width": 8,
+              "height": 2,
+              "fills": [{"type": "SOLID", "color": "#FF4DA6"}]
+            }
+          ]
+        },
+        {
+          "name": "Server logs",
+          "type": "FRAME",
+          "x": 1,
+          "y": 37,
+          "width": 770,
+          "height": 128,
+          "children": [
+            {
+              "name": "Group divider",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 770,
+              "height": 1,
+              "fills": [{"type": "SOLID", "color": "#35313B"}]
+            },
+            {
+              "name": "Server logs",
+              "type": "TEXT",
+              "x": 40,
+              "y": 8,
+              "width": 520,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Server logs",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "2",
+              "type": "TEXT",
+              "x": 664,
+              "y": 9,
+              "width": 53,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "2 of 3",
+              "font": ["Geist", 400, 12],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "align": "RIGHT",
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Expanded group",
+              "type": "VECTOR",
+              "x": 738,
+              "y": 15,
+              "width": 12.4,
+              "height": 7.4,
+              "fills": [{"type": "SOLID", "color": "#A29BA9"}]
+            },
+            {
+              "name": "Indent guide",
+              "type": "FRAME",
+              "x": 20,
+              "y": 34,
+              "width": 1,
+              "height": 94,
+              "fills": [{"type": "SOLID", "color": "#35313B"}]
+            },
+            {
+              "name": "Granted actions",
+              "type": "FRAME",
+              "x": 32,
+              "y": 35,
+              "width": 728,
+              "height": 91,
+              "children": [
+                {
+                  "name": "Read live logs",
+                  "type": "TEXT",
+                  "x": 26,
+                  "y": 5,
+                  "width": 635,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Read live logs",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Action divider",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 30,
+                  "width": 728,
+                  "height": 1,
+                  "fills": [{"type": "SOLID", "color": "#35313B"}]
+                },
+                {
+                  "name": "Read log history",
+                  "type": "TEXT",
+                  "x": 26,
+                  "y": 35,
+                  "width": 635,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Read log history",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Checkbox · selected",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 7,
+                  "width": 16,
+                  "height": 16,
+                  "fills": [{"type": "SOLID", "color": "#FF4DA6"}],
+                  "cornerRadius": 4
+                },
+                {
+                  "name": "Check",
+                  "type": "VECTOR",
+                  "x": 2,
+                  "y": 10,
+                  "width": 12,
+                  "height": 9.3,
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}]
+                },
+                {
+                  "name": "Checkbox · selected",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 37,
+                  "width": 16,
+                  "height": 16,
+                  "fills": [{"type": "SOLID", "color": "#FF4DA6"}],
+                  "cornerRadius": 4
+                },
+                {
+                  "name": "Check",
+                  "type": "VECTOR",
+                  "x": 2,
+                  "y": 40,
+                  "width": 12,
+                  "height": 9.3,
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}]
+                },
+                {
+                  "name": "Action divider",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 60,
+                  "width": 728,
+                  "height": 1,
+                  "fills": [{"type": "SOLID", "color": "#35313B"}]
+                },
+                {
+                  "name": "Download logs",
+                  "type": "TEXT",
+                  "x": 26,
+                  "y": 65,
+                  "width": 635,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Download logs",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Checkbox",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 67,
+                  "width": 16,
+                  "height": 16,
+                  "strokes": [{"type": "SOLID", "color": "#A29BA9"}],
+                  "strokeWeight": 1.5,
+                  "cornerRadius": 4
+                }
+              ]
+            },
+            {
+              "name": "Checkbox",
+              "type": "FRAME",
+              "x": 12,
+              "y": 10,
+              "width": 16,
+              "height": 16,
+              "strokes": [{"type": "SOLID", "color": "#A29BA9"}],
+              "strokeWeight": 1.5,
+              "cornerRadius": 4
+            },
+            {
+              "name": "Partly selected",
+              "type": "RECTANGLE",
+              "x": 16,
+              "y": 17,
+              "width": 8,
+              "height": 2,
+              "fills": [{"type": "SOLID", "color": "#FF4DA6"}]
+            }
+          ]
+        },
+        {
+          "name": "Power controls",
+          "type": "FRAME",
+          "x": 1,
+          "y": 165,
+          "width": 770,
+          "height": 36,
+          "children": [
+            {
+              "name": "Group divider",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 770,
+              "height": 1,
+              "fills": [{"type": "SOLID", "color": "#35313B"}]
+            },
+            {
+              "name": "Power controls",
+              "type": "TEXT",
+              "x": 40,
+              "y": 8,
+              "width": 520,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Power controls",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "2",
+              "type": "TEXT",
+              "x": 664,
+              "y": 9,
+              "width": 53,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "4 of 4",
+              "font": ["Geist", 400, 12],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "align": "RIGHT",
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Collapsed group",
+              "type": "VECTOR",
+              "x": 738.5,
+              "y": 14.1,
+              "width": 12.4,
+              "height": 7.4,
+              "rotation": -90,
+              "fills": [{"type": "SOLID", "color": "#A29BA9"}]
+            },
+            {
+              "name": "Checkbox · selected",
+              "type": "FRAME",
+              "x": 12,
+              "y": 10,
+              "width": 16,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#FF4DA6"}],
+              "cornerRadius": 4
+            },
+            {
+              "name": "Check",
+              "type": "VECTOR",
+              "x": 14,
+              "y": 13,
+              "width": 12,
+              "height": 9.3,
+              "fills": [{"type": "SOLID", "color": "#FFFFFF"}]
+            }
+          ]
+        },
+        {
+          "name": "Console",
+          "type": "FRAME",
+          "x": 1,
+          "y": 201,
+          "width": 770,
+          "height": 36,
+          "children": [
+            {
+              "name": "Group divider",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 770,
+              "height": 1,
+              "fills": [{"type": "SOLID", "color": "#35313B"}]
+            },
+            {
+              "name": "Power controls",
+              "type": "TEXT",
+              "x": 40,
+              "y": 8,
+              "width": 520,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Console",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "2",
+              "type": "TEXT",
+              "x": 664,
+              "y": 9,
+              "width": 53,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "1 of 1",
+              "font": ["Geist", 400, 12],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "align": "RIGHT",
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Collapsed group",
+              "type": "VECTOR",
+              "x": 738.5,
+              "y": 14.1,
+              "width": 12.4,
+              "height": 7.4,
+              "rotation": -90,
+              "fills": [{"type": "SOLID", "color": "#A29BA9"}]
+            },
+            {
+              "name": "Checkbox · selected",
+              "type": "FRAME",
+              "x": 12,
+              "y": 10,
+              "width": 16,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#FF4DA6"}],
+              "cornerRadius": 4
+            },
+            {
+              "name": "Check",
+              "type": "VECTOR",
+              "x": 14,
+              "y": 13,
+              "width": 12,
+              "height": 9.3,
+              "fills": [{"type": "SOLID", "color": "#FFFFFF"}]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Preview",
+      "type": "FRAME",
+      "x": 656,
+      "y": 464,
+      "width": 140,
+      "height": 36,
+      "fills": [{"type": "SOLID", "color": "#DB2777"}],
+      "cornerRadius": 18,
+      "variables": {"fills/0/color": "accent/accent"},
+      "children": [
+        {
+          "name": "Confirm role edit",
+          "type": "TEXT",
+          "x": 8,
+          "y": 8,
+          "width": 124,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F8DDE9"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Preview impact",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "align": "CENTER",
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "surface/secondary"}
+        }
+      ]
+    },
+    {
+      "name": "Cancel",
+      "type": "FRAME",
+      "x": 568,
+      "y": 464,
+      "width": 80,
+      "height": 36,
+      "cornerRadius": 18,
+      "children": [
+        {
+          "name": "Confirm role edit",
+          "type": "TEXT",
+          "x": 8,
+          "y": 8,
+          "width": 64,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Cancel",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "align": "CENTER",
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Reset to default",
+      "type": "FRAME",
+      "x": 24,
+      "y": 464,
+      "width": 144,
+      "height": 36,
+      "opacity": 0.5,
+      "cornerRadius": 18,
+      "children": [
+        {
+          "name": "Confirm role edit",
+          "type": "TEXT",
+          "x": 8,
+          "y": 8,
+          "width": 128,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Reset to default",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "align": "CENTER",
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Defaults loaded note",
+      "type": "TEXT",
+      "x": 180,
+      "y": 473,
+      "width": 327,
+      "height": 18,
+      "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Defaults loaded. Preview and confirm to apply.",
+      "font": ["Geist", 400, 12],
+      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    }
+  ]
+}
