@@ -2189,12 +2189,11 @@ registry:
   credentials. Browsing still works (titles, thumbnails, subscriber
   counts via the Steam Web API), but `Versions` never returns an
   installable file, so the Mods tab shows "No compatible files." for it.
-  Declaring `modpacks` with a `refEnv` makes the Modpacks tab list Workshop
-  Collections, but a collection can't be installed from there today: the
-  install needs a pack version, and Steam returns none. To let users load a
-  collection, expose the game image's collection variable as a
-  `configSchema` field where they enter the id, as the cs2 module does with
-  `CS2_HOST_WORKSHOP_COLLECTION`.
+  Workshop Collections are the exception: declare `modpacks` with a `refEnv`
+  that names the game image's collection variable, and the Modpacks tab
+  installs a collection by writing its id there. Each collection has one
+  version, `latest`, because Steam keeps no older ones, so leave out
+  `versionEnv`. The cs2 module does this with `CS2_HOST_WORKSHOP_COLLECTION`.
 - **`nexus` is browse-only too, and deliberately stays that way**: Nexus's
   real download links are minted per-caller (this API pod) and are
   premium-account-gated, but the *agent* pod in the game namespace is
