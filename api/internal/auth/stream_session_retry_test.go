@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestRetryStreamCheck(t *testing.T) {
@@ -43,5 +44,18 @@ func TestRetryStreamCheckKeepsDeadline(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("check ran %d times after its deadline, want 1", calls)
+	}
+}
+
+func TestRetryStreamCheckNeedsTimeForSecondAttempt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), streamTickKey{}, true), streamRetryPause)
+	defer cancel()
+	calls := 0
+	started := time.Now()
+	if RetryStreamCheck(ctx, func() bool { calls++; return false }) {
+		t.Error("a failed check kept the stream open")
+	}
+	if calls != 1 || time.Since(started) >= streamRetryPause {
+		t.Errorf("got %d calls in %s, want one without a wait", calls, time.Since(started))
 	}
 }

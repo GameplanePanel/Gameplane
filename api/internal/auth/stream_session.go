@@ -144,6 +144,10 @@ func RetryStreamCheck(ctx context.Context, valid func() bool) bool {
 	if !StreamTick(ctx) {
 		return false
 	}
+	// Report the failure at once when no time is left for a second attempt.
+	if end, ok := ctx.Deadline(); ok && time.Until(end) <= streamRetryPause {
+		return false
+	}
 	wait := time.NewTimer(streamRetryPause)
 	defer wait.Stop()
 	select {
