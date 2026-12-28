@@ -51,7 +51,7 @@
     "react-aria": "^3.54.0",
     "react-aria-components": "^1.23.0",
     "react-dom": "^19.3.1",
-    "react-intl": "^12.2.3",
+    "react-intl": "^13.0.0",
     "tailwind-merge": "^3.7.3",
     "vscode-languageserver-protocol": "3.18.7"
   },
