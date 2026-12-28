@@ -1,0 +1,75 @@
+# JWT authentication
+
+If an identity-aware proxy already guards your panel, people sign in twice: once at the proxy and once at Gameplane. With JWT authentication, Gameplane accepts the proxy's sign-in. There is no login page and no redirect.
+
+The proxy adds a signed token (a JWT) to every request it lets through. Gameplane verifies it and starts a normal session. This works with any proxy that signs its tokens and publishes its keys, such as Cloudflare Access or Google IAP. A proxy that only sends a plain username header is not supported, because anyone who can reach the panel could forge it.
+
+JWT authentication is separate from [OIDC](oidc.md). You can use either, or both.
+
+## Cloudflare Access
+
+You need a self-hosted Access application in front of the panel. Copy its **Application Audience (AUD) Tag** from the application's settings, then set:
+
+```yaml
+api:
+  jwt:
+    enabled: true
+    header: Cf-Access-Jwt-Assertion
+    issuer: https://<team>.cloudflareaccess.com
+    audience: <AUD tag>
+    jwksURL: https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
+    logoutURL: /cdn-cgi/access/logout
+    groupsClaim: email
+    defaultRole: deny
+    roleRules:
+      - group: admin@example.com
+        role: admin
+```
+
+Access does not put group names in the token by default, so this example matches people by `email`.
+
+## Google IAP
+
+```yaml
+api:
+  jwt:
+    enabled: true
+    header: X-Goog-IAP-JWT-Assertion
+    issuer: https://cloud.google.com/iap
+    audience: /projects/<project number>/global/backendServices/<service ID>
+    jwksURL: https://www.gstatic.com/iap/verify/public_key-jwk
+    logoutURL: /?gcp-iap-mode=CLEAR_LOGIN_COOKIE
+    groupsClaim: email
+    defaultRole: deny
+    roleRules:
+      - group: admin@example.com
+        role: admin
+```
+
+## Settings
+
+| Value | Meaning |
+|---|---|
+| `header` | Request header that carries the token |
+| `issuer` | Must equal the token's `iss` claim |
+| `audience` | Must be one of the token's `aud` values. It ties the token to this panel, so a token for another app behind the same proxy is refused |
+| `jwksURL` | `https://` URL of the proxy's public keys |
+| `logoutURL` | Page that ends the proxy's session: a path on the panel's host, or an `https://` URL |
+| `groupsClaim` | Top-level claim that the role rules match. Default `groups` |
+| `roleRules`, `defaultRole` | Which role each person gets. They work as they do for [OIDC](oidc.md#sso-group-role-rules) |
+
+The first five are required. The API does not start with a value that cannot work.
+
+## What to expect
+
+- **Accounts.** The first sign-in creates an account, identified by the token's issuer and subject. Gameplane never links accounts by email address, so someone who used a password or OIDC before gets a second account.
+- **Roles.** The rules run at each sign-in. A role you set by hand is kept.
+- **Signing out** ends both sessions, at Gameplane and at the proxy. Otherwise the proxy would sign the person straight back in.
+- **Switching accounts at the proxy** also switches the account in Gameplane.
+- **Someone with no role** sees "Access denied" instead of the dashboard.
+- **A missing or invalid token** leads to the normal login page. Requests that bypass the proxy have no token, so keep another sign-in method if you reach the panel that way.
+- **Service tokens** cannot sign in, because they do not name a person. Use an [MCP token](mcp-tokens.md) for automation.
+
+## Troubleshooting
+
+If the login page still appears, look for `jwt sign-in` in the API log. It says which check failed, for example a different issuer or audience. If there is no such line, the token did not arrive: check `header`, and that the request went through the proxy.
