@@ -3763,6 +3763,10 @@
     "defaultMessage": "Review access removed during the upgrade",
     "description": "Breaking access reset review banner for primary administrators"
   },
+  "web.access.reset_to_default": {
+    "defaultMessage": "Reset to default",
+    "description": "Role editor: button that fills the form with what a built-in role shipped with, without saving; keep it short"
+  },
   "web.access.restore_overwrite_effect": {
     "defaultMessage": "Confirming a restore can overwrite data on the selected server.",
     "description": "Effect of confirming recovery into an existing server"
@@ -4006,6 +4010,10 @@
   "web.access.server_review_game_roles": {
     "defaultMessage": "Review game template roles",
     "description": "Open this server's installed game template in the role library"
+  },
+  "web.access.server_role_defaults_loaded": {
+    "defaultMessage": "Defaults loaded. Preview and confirm to apply.",
+    "description": "Server role editor: note after Reset to default filled the form; nothing is saved yet"
   },
   "web.access.servers": {
     "defaultMessage": "Server access",
@@ -9846,6 +9854,10 @@
   "web.components.ui.role_editor_modal.create_role": {
     "defaultMessage": "Create role",
     "description": "Role editor modal: save button label when creating a role"
+  },
+  "web.components.ui.role_editor_modal.defaults_loaded": {
+    "defaultMessage": "Defaults loaded. Save to apply.",
+    "description": "Role editor modal: note after Reset to default filled the form; nothing is saved yet"
   },
   "web.components.ui.role_editor_modal.description": {
     "defaultMessage": "Description",
