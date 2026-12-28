@@ -196,10 +196,12 @@ target_archive() {
 
 # target_load <image>... puts local Docker images on every node of the target.
 target_load() {
-    local image pod pods arch archive
+    local image pod pods arch archive="${TARGET_TMP}/image.tar"
     if ! target_is_remote; then
         for image in "$@"; do
-            kind load docker-image "${image}" --name "${KUBE_CONTEXT#kind-}" || return 1
+            target_archive "${image}" "${archive}" || return 1
+            kind load image-archive "${archive}" --name "${KUBE_CONTEXT#kind-}" || return 1
+            rm -f "${archive}"
         done
         return 0
     fi
@@ -211,7 +213,6 @@ target_load() {
     target_loader || return 1
     pods="$(kubectl get pods --namespace "${TARGET_LOADER_NS}" -l app=loader -o name)" || return 1
     [ -n "${pods}" ] || { echo "no node of ${KUBE_CONTEXT} can take images" >&2; return 1; }
-    archive="${TARGET_TMP}/image.tar"
     for image in "$@"; do
         echo "loading ${image} into ${KUBE_CONTEXT}"
         target_archive "${image}" "${archive}" || return 1

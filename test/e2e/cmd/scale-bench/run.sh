@@ -72,17 +72,7 @@ up() {
         docker pull "mirror.gcr.io/library/${GAME_IMAGE}"
         docker tag "mirror.gcr.io/library/${GAME_IMAGE}" "${GAME_IMAGE}"
     }
-    if target_is_remote; then
-        target_load "${GAME_IMAGE}"
-    else
-        # In a subshell, so that the archive is removed also when a step fails.
-        (
-            archive="$(mktemp)"
-            trap 'rm -f "${archive}"' EXIT
-            target_archive "${GAME_IMAGE}" "${archive}"
-            kind load image-archive "${archive}" --name "${CLUSTER}"
-        )
-    fi
+    target_load "${GAME_IMAGE}"
 
     # A KWOK that a named cluster already has stays, also after `down`.
     if [ -z "$(kubectl get deployment -n kube-system kwok-controller --ignore-not-found -o name)" ]; then
