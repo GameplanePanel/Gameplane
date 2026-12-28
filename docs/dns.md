@@ -370,6 +370,11 @@ cluster. For another cluster, use a role of that cluster or namespace.
 - A zone that is disconnected and added again is a new zone, so select it again
   in the roles that used it.
 
+On a remote cluster the panel must be able to list DNSZones, or only admins can
+set new hostnames there: the panel cannot tell a cluster without DNS from one
+whose zones it may not read. See
+[Remote DNS zones](gateway-install.md#remote-dns-zones).
+
 The check is in the Gameplane API. Someone who can write `GameServer` objects
 with `kubectl` can still set any hostname.
 

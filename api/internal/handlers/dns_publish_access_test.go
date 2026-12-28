@@ -179,6 +179,43 @@ func TestPublishingANameWhenZonesCannotBeRead(t *testing.T) {
 	}
 }
 
+// The registered identity of a remote cluster may lack access while DNS is on
+// there, so a refusal does not mean that the cluster has no zones.
+func TestDeniedZonesOnARemoteClusterAreAnError(t *testing.T) {
+	k := fakeKubeClient()
+	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "dnszones", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(kube.GVRDNSZone.GroupResource(), "", errors.New("denied"))
+	})
+	if zones, err := listDNSZones(t.Context(), k, scope.DefaultCluster); err != nil || len(zones) != 0 {
+		t.Fatalf("home cluster: %v %v, want no zones", zones, err)
+	}
+	if _, err := listDNSZones(t.Context(), k, "remote"); !apierrors.IsForbidden(err) {
+		t.Fatalf("remote cluster: %v, want the refusal", err)
+	}
+	server := fleetObject("GameServer", scope.DefaultNamespace, "arena", "")
+	setTestHostname(t, server, "play.example.com")
+	if err := validateDNSName(t.Context(), k, "remote", scope.DefaultNamespace, server, nil); !errors.Is(err, errDNSZonesUnavailable) {
+		t.Fatalf("remote save: %v, want unavailable", err)
+	}
+	if err := validateDNSName(t.Context(), k, "remote", scope.DefaultNamespace, server, server); err != nil {
+		t.Fatalf("remote save with the name unchanged: %v", err)
+	}
+}
+
+// An admin may publish anywhere, so unreadable zones do not stop them.
+func TestAdminSavesANameWhenZonesCannotBeRead(t *testing.T) {
+	f := resourceDefaultsFixture(t)
+	bindAccountActor(t, f.rt.Store, f.u, "admin")
+	f.k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "dnszones", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("unavailable")
+	})
+	next := f.src.DeepCopy()
+	setTestHostname(t, next, "play.example.com")
+	if rr := doWithUser(t, f.router, http.MethodPut, "/servers/arena", next, f.u); rr.Code != http.StatusOK {
+		t.Fatalf("got %d %s, want 200", rr.Code, rr.Body)
+	}
+}
+
 func TestCreatingAServerWithANameNeedsItsZone(t *testing.T) {
 	for _, granted := range []bool{false, true} {
 		f := newInitialContentFixture(t)

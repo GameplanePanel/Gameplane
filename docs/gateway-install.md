@@ -239,6 +239,22 @@ request and leaves the account's primary panel role unchanged. See
 [workload roles](multicluster-ui.md#user-access) for namespace assignments
 and role changes.
 
+### Remote DNS zones
+
+Before a user who is not an admin gives a server on this cluster a new hostname,
+the panel checks which [DNS zone](dns.md#who-may-publish-a-name) the name belongs
+to. If the registered identity may not list DNSZones, the save is refused with
+"the cluster's DNS zones cannot be checked right now", also when the cluster does
+not use Gameplane's DNS. Add this rule to the ClusterRole of that identity:
+
+```yaml
+- apiGroups: [gameplane.local]
+  resources: [dnszones]
+  verbs: [list]
+```
+
+`dns.panelSubjects` already grants it when the DNS layer is on.
+
 ### Remote security settings
 
 To let the central panel change the [root override setting](security.md#server-security-overrides)

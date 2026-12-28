@@ -121,7 +121,7 @@ func (h *userHandler) targetOptions(ctx context.Context, u *auth.User, id scope.
 			continue
 		}
 		if key == dnsPublishKey {
-			zones, err := listDNSZones(ctx, k)
+			zones, err := listDNSZones(ctx, k, id.Cluster)
 			if err != nil {
 				return nil, err
 			}

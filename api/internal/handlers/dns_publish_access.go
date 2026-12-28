@@ -27,12 +27,15 @@ const dnsPublishKey = "dns:publish"
 // cannot be read, so nobody can tell whether the name belongs to one.
 var errDNSZonesUnavailable = errors.New("the cluster's DNS zones cannot be checked right now")
 
-// listDNSZones returns the DNSZones of k's cluster. A cluster without the DNS
-// layer (no CRD, or no access for the API's service account) has none.
-func listDNSZones(ctx context.Context, k *kube.Client) ([]unstructured.Unstructured, error) {
+// listDNSZones returns the DNSZones of cluster cl. A cluster without the DNS
+// CRD has none. The chart always lets the home cluster's API read zones when
+// the DNS layer is on, so a refusal there means it is off. The registered
+// identity of a remote cluster can lack that access while DNS is on, so a
+// refusal there is an error.
+func listDNSZones(ctx context.Context, k *kube.Client, cl string) ([]unstructured.Unstructured, error) {
 	list, err := k.Dynamic.Resource(kube.GVRDNSZone).List(ctx, metav1.ListOptions{})
 	switch {
-	case meta.IsNoMatchError(err), apierrors.IsNotFound(err), dnsZonesDenied(err):
+	case meta.IsNoMatchError(err), apierrors.IsNotFound(err), cl == scope.DefaultCluster && dnsZonesDenied(err):
 		return nil, nil
 	case err != nil:
 		return nil, fmt.Errorf("list DNS zones: %w", err)
@@ -85,8 +88,12 @@ func validateDNSName(ctx context.Context, k *kube.Client, cl, ns string, desired
 	if name == "" || name == publishedDNSName(prior) {
 		return nil
 	}
-	zones, err := listDNSZones(ctx, k)
+	zones, err := listDNSZones(ctx, k, cl)
 	if err != nil {
+		// Holders of every permission may publish in any zone.
+		if allowed, accessErr := mayPublishInZone(ctx, k, cl, ns, ""); accessErr == nil && allowed {
+			return nil
+		}
 		return fmt.Errorf("%w: %w", errDNSZonesUnavailable, err)
 	}
 	zone := dnsZoneOf(name, zones)
@@ -104,11 +111,12 @@ func validateDNSName(ctx context.Context, k *kube.Client, cl, ns string, desired
 
 // mayPublishInZone checks the original credential, the current grant and its
 // zone selection together. Holders of every permission on the server's
-// namespace need no selection.
+// namespace need no selection. An empty zoneUID asks for any zone, which only
+// they may use.
 func mayPublishInZone(ctx context.Context, k *kube.Client, cl, ns, zoneUID string) (bool, error) {
 	rt := access.RuntimeFrom(ctx)
 	caller := auth.UserFromContext(ctx)
-	if !accessRuntimeReady(rt) || !isPanelSession(ctx) || caller.ID <= 0 || zoneUID == "" || cl == "" || ns == "" || ns == "*" {
+	if !accessRuntimeReady(rt) || !isPanelSession(ctx) || caller.ID <= 0 || cl == "" || ns == "" || ns == "*" {
 		return false, errScopeDenied
 	}
 	var zones map[string]bool
@@ -126,5 +134,5 @@ func mayPublishInZone(ctx context.Context, k *kube.Client, cl, ns, zoneUID strin
 	if actor == nil || !actor.Can(dnsPublishKey, true, cl, ns) {
 		return false, nil
 	}
-	return actor.IsPrimaryAdmin() || actor.Can("*", true, cl, ns) || zones[zoneUID], nil
+	return actor.IsPrimaryAdmin() || actor.Can("*", true, cl, ns) || zoneUID != "" && zones[zoneUID], nil
 }
