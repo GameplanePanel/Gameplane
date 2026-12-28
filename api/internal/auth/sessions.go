@@ -60,9 +60,12 @@ type User struct {
 	// password hash at login, so the session is bound to that credential.
 	sessionEpoch  int64
 	browserDigest string
-	mcpDigest     string
-	suspended     bool
-	pendingSetup  bool
+	// signInMethod is JWTProviderName for a session started from the proxy's
+	// token, otherwise empty.
+	signInMethod string
+	mcpDigest    string
+	suspended    bool
+	pendingSetup bool
 }
 
 // SessionStore manages session lifecycle for authenticated users.
@@ -123,15 +126,15 @@ func FileEditOwner(req *http.Request, registrationUID, namespaceUID string) stri
 // values that need to go back on the response (raw session cookie value +
 // CSRF token). Only the digest of the session value is persisted.
 func (s *SessionStore) Create(ctx context.Context, userID int64) (session, csrf string, err error) {
-	return insertBrowserSession(ctx, s.db.DB, userID, nil)
+	return insertBrowserSession(ctx, s.db.DB, userID, nil, "")
 }
 
-func insertBrowserSession(ctx context.Context, ex db.Execer, userID int64, epoch *int64) (session, csrf string, err error) {
+func insertBrowserSession(ctx context.Context, ex db.Execer, userID int64, epoch *int64, method string) (session, csrf string, err error) {
 	session = randomToken()
 	csrf = randomToken()
-	query := `INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch)
-		SELECT ?,id,?,?,session_epoch FROM users u WHERE u.id=? AND ` + activeAccountSQL
-	args := []any{sessionDigest(session), csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), userID}
+	query := `INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch, sign_in_method)
+		SELECT ?,id,?,?,session_epoch,? FROM users u WHERE u.id=? AND ` + activeAccountSQL
+	args := []any{sessionDigest(session), csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), method, userID}
 	if epoch != nil {
 		query += " AND u.session_epoch=?"
 		args = append(args, *epoch)
@@ -153,6 +156,12 @@ func insertBrowserSession(ctx context.Context, ex db.Execer, userID int64, epoch
 // createAtEpoch issues a local or SSO browser session bound to the epoch seen
 // at authentication. The recorded sign-in survives expiry and logout.
 func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64, checks ...signInCheck) (session, csrf string, err error) {
+	return s.createWithMethod(ctx, userID, epoch, "", checks...)
+}
+
+// createWithMethod is createAtEpoch for a sign-in method that later requests
+// must recognize (see User.signInMethod).
+func (s *SessionStore) createWithMethod(ctx context.Context, userID, epoch int64, method string, checks ...signInCheck) (session, csrf string, err error) {
 	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("begin browser sign-in: %w", err)
@@ -170,7 +179,7 @@ func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64, c
 		signedIn, userID, epoch, signedIn); err != nil {
 		return "", "", fmt.Errorf("record browser sign-in: %w", err)
 	}
-	session, csrf, err = insertBrowserSession(ctx, tx, userID, &epoch)
+	session, csrf, err = insertBrowserSession(ctx, tx, userID, &epoch, method)
 	if err != nil {
 		return "", "", fmt.Errorf("authorize browser session: %w", err)
 	}
@@ -297,7 +306,7 @@ func (s *SessionStore) Authenticate(next http.Handler) http.Handler {
 			}
 			return
 		}
-		if s.jwt != nil {
+		if s.jwt != nil && u.signInMethod == JWTProviderName {
 			other, err := s.jwt.otherPerson(req, u.ID)
 			if err != nil {
 				httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
@@ -332,10 +341,10 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 		expires string
 	)
 	err := s.db.DB.QueryRowContext(ctx, `
-		SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, s.csrf_token, s.expires_at, s.session_epoch
+		SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, s.csrf_token, s.expires_at, s.session_epoch, s.sign_in_method
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token = ? AND s.session_epoch = u.session_epoch AND `+activeAccountSQL, digest,
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires, &u.sessionEpoch)
+	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires, &u.sessionEpoch, &u.signInMethod)
 	if err != nil {
 		return nil, "", err
 	}
@@ -370,14 +379,17 @@ type logoutResp struct {
 // signing out (see logoutRedirect).
 func (s *SessionStore) HandleLogout() http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		redirect := ""
+		digest := ""
 		if c, err := req.Cookie(sessionCookie); err == nil {
-			redirect, err = s.logoutRedirect(req.Context(), sessionDigest(c.Value))
-			if err != nil {
-				// Signing out here still has to work.
-				slog.WarnContext(req.Context(), "logout redirect", "err", err)
-			}
-			if _, err := s.db.DB.ExecContext(req.Context(), `DELETE FROM sessions WHERE token = ?`, sessionDigest(c.Value)); err != nil {
+			digest = sessionDigest(c.Value)
+		}
+		redirect, err := s.logoutRedirect(req, digest)
+		if err != nil {
+			// Signing out here still has to work.
+			slog.WarnContext(req.Context(), "logout redirect", "err", err)
+		}
+		if digest != "" {
+			if _, err := s.db.DB.ExecContext(req.Context(), `DELETE FROM sessions WHERE token = ?`, digest); err != nil {
 				httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
 				return
 			}

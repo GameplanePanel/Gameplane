@@ -207,7 +207,7 @@ func (j *JWT) HandleSignIn(sessions *SessionStore) http.HandlerFunc {
 			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login not permitted"))
 			return
 		}
-		session, csrf, err := sessions.createAtEpoch(req.Context(), user.ID, user.sessionEpoch)
+		session, csrf, err := sessions.createWithMethod(req.Context(), user.ID, user.sessionEpoch, JWTProviderName)
 		if errors.Is(err, errSessionInvalid) {
 			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login not permitted"))
 			return
@@ -226,10 +226,11 @@ func (j *JWT) HandleSignIn(sessions *SessionStore) http.HandlerFunc {
 
 // otherPerson reports whether the proxy vouches for someone other than the
 // session's user, as when two people share a browser and only the proxy's
-// login changed. Only accounts that sign in through the proxy are compared: a
-// password or OIDC session was a deliberate choice. A missing or expired token
-// is not a mismatch, because the session has its own expiry and a long-lived
-// stream keeps the headers it was opened with.
+// login changed. Call it only for sessions that a proxy token started: a
+// password or OIDC session was a deliberate choice, even when OIDC uses the
+// proxy's issuer. A missing or expired token is not a mismatch, because the
+// session has its own expiry and a long-lived stream keeps the headers it was
+// opened with.
 func (j *JWT) otherPerson(req *http.Request, userID int64) (bool, error) {
 	if !j.presented(req) {
 		return false, nil
@@ -249,21 +250,25 @@ func (j *JWT) otherPerson(req *http.Request, userID int64) (bool, error) {
 	return linked > 0 && same == 0, nil
 }
 
-// logoutRedirect returns the proxy's logout URL when the session belongs to an
-// account that signs in through the proxy. Without that second step the proxy
-// would sign the person straight back in.
-func (s *SessionStore) logoutRedirect(ctx context.Context, digest string) (string, error) {
+// logoutRedirect returns the proxy's logout URL when a proxy token started the
+// session. Without that second step the proxy would sign the person straight
+// back in. A session that has already expired leaves nothing to look up, so then
+// a valid token on the request decides.
+func (s *SessionStore) logoutRedirect(req *http.Request, digest string) (string, error) {
 	if s.jwt == nil {
 		return "", nil
 	}
-	var linked bool
-	if err := s.db.DB.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM sessions s JOIN oidc_links l ON l.user_id = s.user_id
-		 WHERE s.token = ? AND l.issuer = ?)`, digest, s.jwt.issuer,
-	).Scan(&linked); err != nil {
+	var method string
+	err := s.db.DB.QueryRowContext(req.Context(),
+		`SELECT sign_in_method FROM sessions WHERE token = ?`, digest).Scan(&method)
+	if errors.Is(err, sql.ErrNoRows) {
+		if tok, _ := s.jwt.verify(req); tok != nil {
+			method = JWTProviderName
+		}
+	} else if err != nil {
 		return "", fmt.Errorf("read sign-in method: %w", err)
 	}
-	if !linked {
+	if method != JWTProviderName {
 		return "", nil
 	}
 	return s.jwt.logoutURL, nil

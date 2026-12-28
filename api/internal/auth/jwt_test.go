@@ -244,6 +244,32 @@ func TestJWTLeavesPasswordSessionsAlone(t *testing.T) {
 	}
 }
 
+// The proxy may pass on the ID token of the same identity provider that OIDC
+// uses, so an OIDC session's account can be linked to the proxy's issuer.
+func TestJWTLeavesOIDCSessionsWithTheSameIssuerAlone(t *testing.T) {
+	f := newJWTFixture(t, emailRules())
+	ann := f.sign(f.claims("ann"))
+	f.signIn(ann)
+	var id, epoch int64
+	if err := f.store.DB.QueryRowContext(t.Context(),
+		`SELECT id, session_epoch FROM users WHERE username = 'ann@example.com'`).Scan(&id, &epoch); err != nil {
+		t.Fatal(err)
+	}
+	// The OIDC callback creates its session this way.
+	raw, _, err := f.sessions.createAtEpoch(t.Context(), id, epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &http.Cookie{Name: sessionCookie, Value: raw}
+	bob := f.sign(f.claims("bob"))
+	if rr, name := f.me(bob, session); rr.Code != http.StatusOK || name != "ann@example.com" {
+		t.Fatalf("code=%d user=%q, want ann@example.com", rr.Code, name)
+	}
+	if rr := f.do(f.sessions.HandleLogout(), http.MethodPost, "/auth/logout", bob, session); rr.Code != http.StatusNoContent {
+		t.Fatalf("logout code=%d, want 204", rr.Code)
+	}
+}
+
 func TestJWTLogoutGoesToTheProxy(t *testing.T) {
 	f := newJWTFixture(t, emailRules())
 	token := f.sign(f.claims("ann"))
@@ -255,6 +281,36 @@ func TestJWTLogoutGoesToTheProxy(t *testing.T) {
 	}
 	if rr, _ := f.me(token, session); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("after logout: code=%d, want 401", rr.Code)
+	}
+}
+
+// The panel's session can end first, while the proxy still vouches for the
+// person. Signing out must then end the proxy's session all the same.
+func TestJWTLogoutWithoutALiveSession(t *testing.T) {
+	f := newJWTFixture(t, emailRules())
+	token := f.sign(f.claims("ann"))
+	session := jwtSessionCookie(t, f.signIn(token))
+	if _, err := f.store.DB.ExecContext(t.Context(), `DELETE FROM sessions`); err != nil {
+		t.Fatal(err)
+	}
+	expired := f.claims("ann")
+	expired.Expiry = jwt.NewNumericDate(time.Now().Add(-time.Minute))
+	for _, tc := range []struct {
+		name, token string
+		cookies     []*http.Cookie
+		want        int
+	}{
+		{"cleaned-up session", token, []*http.Cookie{session}, http.StatusOK},
+		{"no cookie", token, nil, http.StatusOK},
+		{"no token", "", []*http.Cookie{session}, http.StatusNoContent},
+		{"expired token", f.sign(expired), []*http.Cookie{session}, http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := f.do(f.sessions.HandleLogout(), http.MethodPost, "/auth/logout", tc.token, tc.cookies...)
+			if rr.Code != tc.want {
+				t.Fatalf("code=%d body=%q, want %d", rr.Code, rr.Body, tc.want)
+			}
+		})
 	}
 }
 
