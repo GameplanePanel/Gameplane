@@ -12,12 +12,11 @@ import {
   DropdownSection,
   Separator,
 } from "@heroui/react";
-import { Auth } from "@/lib/endpoints";
 import type { User } from "@/types";
 import type { JSX } from "react";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { panelRoleLabel } from "@/lib/panelRole";
-import { appURL } from "@/lib/appURL";
+import { signOut } from "@/lib/signOut";
 
 export interface TopBarProps {
   /** Breadcrumb navigation slot — typically <Breadcrumbs items={...} /> */
@@ -56,13 +55,7 @@ export function TopBar({
   const initials = name.slice(0, 2).toUpperCase();
   const navigate = useNavigate();
 
-  const handleLogout = async () => {
-    try {
-      await Auth.logout().catch(() => {});
-    } finally {
-      location.assign(appURL("/login"));
-    }
-  };
+  const handleLogout = () => signOut();
 
   return (
     <header className="flex h-16 items-center justify-between gap-2 border-b border-border bg-background px-3 sm:gap-4 sm:px-6">

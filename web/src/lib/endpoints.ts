@@ -320,7 +320,10 @@ export const Roles = {
 export const Auth = {
   login: (body: { username: string; password: string }) =>
     api<LoginResponse>("/auth/login", { method: "POST", body }),
-  logout: () => api<void>("/auth/logout", { method: "POST" }),
+  // The body names a page that finishes signing out, when there is one.
+  logout: () => api<{ redirect?: string } | undefined>("/auth/logout", { method: "POST" }),
+  // Trades the token an identity-aware proxy adds to the request for a session.
+  jwt: () => api<void>("/auth/jwt", { method: "POST" }),
   // Per-provider start route. The Helm-flag provider ("helm", or an old
   // response without names) uses the legacy path — its state cookies and
   // IdP-registered callback live there.

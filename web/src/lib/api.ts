@@ -96,6 +96,9 @@ export class APIError extends Error {
   body: string;
   isHTML: boolean;
   retryAfter: string | null;
+  /** On a 401: the proxy in front already vouches for this visitor, so
+   *  POST /auth/jwt can sign them in without the login page. */
+  jwtSignIn = false;
   /** English detail from a problem+json body; undefined for other responses. */
   detail?: string;
   /** Stable message identifier (problem+json `messageId`), used for translation. */
@@ -140,6 +143,10 @@ export interface Options {
   cluster?: string;
 }
 
+function startsSession(path: string) {
+  return path === "/auth/login" || path === "/auth/jwt";
+}
+
 export async function api<T>(path: string, opts: Options = {}): Promise<T> {
   const method = opts.method ?? "GET";
   const headers: Record<string, string> = {
@@ -148,14 +155,14 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
     ...(opts.headers ?? {}),
   };
   const mutating = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-  if (mutating && (path !== "/auth/login" || !sessionChanged())) Object.assign(headers, csrfHeaders());
+  if (mutating && (!startsSession(path) || !sessionChanged())) Object.assign(headers, csrfHeaders());
 
   // Thread cluster query param for multi-cluster support.
   // Only append when non-local to preserve back-compat (local = default, omit param).
   const requestPath = withClusterParam(path, opts.cluster ?? "local");
 
-  // These two endpoints issue or clear the browser session themselves.
-  const send = path === "/auth/login" || path === "/auth/logout" ? fetch : sessionFetch;
+  // These endpoints issue or clear the browser session themselves.
+  const send = startsSession(path) || path === "/auth/logout" ? fetch : sessionFetch;
   const res = await send(requestPath, {
     method,
     headers,
@@ -168,7 +175,9 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
   });
   if (!res.ok) {
     const text = await sessionBody(res, res.text().catch(() => ""));
-    throw new APIError(res.status, text, res.statusText, res.headers.get("content-type") ?? undefined, res.headers.get("retry-after"));
+    const error = new APIError(res.status, text, res.statusText, res.headers.get("content-type") ?? undefined, res.headers.get("retry-after"));
+    error.jwtSignIn = res.status === 401 && res.headers.get("x-gameplane-sign-in") === "jwt";
+    throw error;
   }
   if (res.status === 204) return undefined as T;
   // Some 2xx responses (e.g. 202 Accepted from fire-and-forget actions) carry

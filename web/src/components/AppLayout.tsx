@@ -12,7 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import { APIError } from "@/lib/api";
-import { Clusters, Auth } from "@/lib/endpoints";
+import { Clusters } from "@/lib/endpoints";
 import { canRegisterCluster, registrationUIDFor } from "@/lib/registration";
 import { useMe, auditScopes, can, canOpenAdminSettings, canOpenAudit, canOpenModules, canOpenUsers, canUseConfigSection } from "@/lib/auth";
 import { useInstallation } from "@/lib/useInstallation";
@@ -45,6 +45,7 @@ import { ThemePreviewBanner } from "@/components/ThemePreviewBanner";
 import { TelemetryNotice } from "@/components/ui/TelemetryNotice";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { appURL } from "@/lib/appURL";
+import { signOut } from "@/lib/signOut";
 
 // The localStorage key the theme boot script in index.html reads before
 // React mounts — must stay in sync (see index.html and theme-tokens.md).
@@ -203,8 +204,7 @@ export function AppLayout() {
 
   const onLogout = async () => {
     unmountCustomCssOverlay();
-    await Auth.logout().catch(() => {});
-    location.assign(appURL("/login"));
+    await signOut();
   };
 
   // Sidebar is deliberately router-free (its tests mock the router module),

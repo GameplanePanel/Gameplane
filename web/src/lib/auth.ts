@@ -2,6 +2,7 @@ import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { appURL } from "./appURL";
 import { sessionChanged } from "./browserSession";
 import { api, APIError } from "@/lib/api";
+import { signInWithJWT } from "@/lib/jwtSignIn";
 import type { User, Role } from "@/types";
 
 // Only the server can evaluate the delegator's primary grants, selector
@@ -42,7 +43,10 @@ export function useMe(refetchInterval?: number) {
         // A new document also isolates notices, component state and any late
         // mutation callbacks. Never publish the new identity in the old tab.
         forgetAccount(client);
-        location.replace(appURL("/"));
+        // With no identity loaded yet there is nothing to leave behind, so a
+        // tab that opened while another one signed in keeps its page.
+        if (prior) location.replace(appURL("/"));
+        else location.reload();
         return null;
       };
       if (!signal.aborted && sessionChanged()) return restart();
@@ -53,7 +57,21 @@ export function useMe(refetchInterval?: number) {
       } catch (error) {
         if (!signal.aborted && sessionChanged()) return restart();
         if (!signal.aborted && prior && identityDenied(error)) forgetAccount(client);
-        throw error;
+        if (signal.aborted || !(error instanceof APIError) || !error.jwtSignIn) throw error;
+        // A failure here replaces the 401: a 403 shows the no-access card, a
+        // 401 goes to the login page.
+        await signInWithJWT();
+        if (prior) {
+          // The session ended under an open page, and the proxy may vouch for
+          // someone else now. Start over instead of reusing this document.
+          location.reload();
+          return null;
+        }
+        // Everything else the page asked for was refused along with us.
+        const others = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey[0] !== "me" };
+        await client.cancelQueries(others);
+        void client.resetQueries(others);
+        return await api<User>("/users/me", { signal });
       }
     },
     select: (user: User | null) => user ?? undefined,

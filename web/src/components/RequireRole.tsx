@@ -7,6 +7,7 @@ import type { User } from "@/types";
 import { Button, Card } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { appURL } from "@/lib/appURL";
+import { SignInRefusedError } from "@/lib/jwtSignIn";
 
 function isUnauthorized(error: unknown): boolean {
   return error instanceof APIError && error.status === 401;
@@ -55,10 +56,11 @@ function RoleSkeleton() {
  * The user's permissions are unknown, not absent, so claiming "access denied"
  * would be a lie that only a manual reload could undo. Exported so
  * in-page permission gates (e.g. the server Capture tab) can show the same
- * state instead of a false denial.
+ * state instead of a false denial. A refused proxy sign-in is a real denial.
  */
 export function IdentityUnavailable({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const intl = useOptionalIntl();
+  if (error instanceof SignInRefusedError) return <Forbidden dashboardLink={false} />;
   const detail = error instanceof APIError ? `HTTP ${error.status}` : null;
   return (
     <div className="flex h-full items-center justify-center p-6">
@@ -76,7 +78,7 @@ export function IdentityUnavailable({ error, onRetry }: { error: unknown; onRetr
   );
 }
 
-function Forbidden() {
+function Forbidden({ dashboardLink = true }: { dashboardLink?: boolean }) {
   const intl = useOptionalIntl();
   return (
     <div className="flex h-full items-center justify-center p-6">
@@ -88,10 +90,10 @@ function Forbidden() {
         </div>
         <div className="pt-4 text-base font-medium text-fg">{intl.formatMessage({ id: "web.components.require_role.access_denied", defaultMessage: "Access denied", description: "Require role: heading of the card shown when the user's role does not allow the page they opened" })}</div>
         <p className="pt-1 text-sm text-muted">{intl.formatMessage({ id: "web.components.require_role.your_role_doesn_t_permit_access_to_this", defaultMessage: "Your role doesn't permit access to this page. Ask an administrator if you believe this is a mistake.", description: "Require role: explanation under the access denied heading saying the user's role does not allow this page and to ask an administrator if this is a mistake" })}</p>
-        <Link
+        {dashboardLink && <Link
           to="/"
           className="mt-4 inline-block rounded-md bg-primary px-4 py-2 text-sm text-primary-fg hover:opacity-90"
-        >{intl.formatMessage({ id: "web.components.require_role.back_to_dashboard", defaultMessage: "Back to dashboard", description: "Require role: link on the access denied card that returns to the home dashboard; keep it short" })}</Link>
+        >{intl.formatMessage({ id: "web.components.require_role.back_to_dashboard", defaultMessage: "Back to dashboard", description: "Require role: link on the access denied card that returns to the home dashboard; keep it short" })}</Link>}
       </Card>
     </div>
   );
