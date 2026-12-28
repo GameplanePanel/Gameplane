@@ -1,3 +1,0 @@
-# The bundled database changes its PostgreSQL version only when you ask
-
-The database the chart creates (still experimental) keeps the PostgreSQL major version it runs across chart upgrades. Set `api.db.bundled.postgresVersion` to move it, after a backup; the panel is away for about two minutes. An admission policy refuses a major version change nobody asked for, so with Argo CD or `helm template` set `api.db.bundled.postgresVersion` to the version the database runs. See [Upgrading the bundled database](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#upgrading-the-bundled-database). [PR #1396](https://github.com/GameplanePanel/Gameplane/pull/1396)
