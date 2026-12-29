@@ -363,6 +363,48 @@ func TestNodeCaptureExclusivityUsesLiveList(t *testing.T) {
 	}
 }
 
+// The add-on's record moves to a namespace without the privileged label after
+// the first check of a reconcile: the capture must not be bound to it.
+func TestNodeCaptureBindsOnlyACheckedNamespace(t *testing.T) {
+	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "game", Namespace: "games", UID: "server"}, Spec: gameplanev1alpha1.GameServerSpec{Capture: &gameplanev1alpha1.CaptureConfiguration{Enabled: true, NodeDiagnostic: true}}}
+	owner := metav1.OwnerReference{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: gs.Name, UID: gs.UID, Controller: ptrTo(true)}
+	nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", Namespace: "games", UID: "capture", OwnerReferences: []metav1.OwnerReference{owner}}}
+	nc.Spec.ServerRef.Name = gs.Name
+	ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace, UID: "statefulset", OwnerReferences: []metav1.OwnerReference{owner}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "game-0", Namespace: "games", UID: "pod", OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: ss.Name, UID: ss.UID, Controller: ptrTo(true)}}}, Spec: corev1.PodSpec{NodeName: "node"}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "game", ContainerID: "containerd://" + strings.Repeat("a", 64), State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+	checked := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "diagnostics", Labels: map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}}}
+	moved := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "moved"}}
+	r := nodeReconcilerFixture(t, gs, nc, ss, pod, checked, moved)
+	reads := 0
+	r.NodeDiagnostics = func() NodeDiagnostics {
+		reads++
+		if reads == 1 {
+			return NodeDiagnostics{Namespace: "diagnostics"}
+		}
+		return NodeDiagnostics{Namespace: "moved"}
+	}
+	if result, err := r.reconcileNodeCapture(t.Context(), nc); err != nil || result.RequeueAfter == 0 {
+		t.Fatalf("reconcile = %+v, %v, want another pass", result, err)
+	}
+	var live gameplanev1alpha1.NetworkCapture
+	if err := r.Get(t.Context(), client.ObjectKeyFromObject(nc), &live); err != nil {
+		t.Fatal(err)
+	}
+	if bound := live.Annotations[nodeCaptureNamespaceAnnotation]; bound != "" {
+		t.Fatalf("capture bound to %q, which was not checked", bound)
+	}
+	var anchors corev1.ConfigMapList
+	if err := r.List(t.Context(), &anchors); err != nil || len(anchors.Items) != 0 {
+		t.Fatalf("artifacts in an unchecked namespace: %v %+v", err, anchors)
+	}
+	if _, err := r.reconcileNodeCapture(t.Context(), &live); err != nil {
+		t.Fatal(err)
+	}
+	if live.Status.Phase != gameplanev1alpha1.CapturePhaseFailed || !strings.Contains(live.Status.Message, "privileged") {
+		t.Fatalf("status = %+v, want the refusal of the new namespace", live.Status)
+	}
+}
+
 func TestDeletingNodeCaptureReleasesOnlyItsOwnLock(t *testing.T) {
 	for _, test := range []struct {
 		name, active, serverUID string

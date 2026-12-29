@@ -1,6 +1,6 @@
 # gameplane-mcp-server
 
-A strictly read-only MCP server for cluster debugging. It has no network port: reach it with `kubectl exec -i deploy/gameplane-mcp-server -- /mcp-server serve`.
+A strictly read-only MCP server for cluster debugging. It has no network port: reach it with `kubectl exec -i -n gameplane-system deploy/gameplane-mcp-server -- /mcp-server serve`.
 
 ```sh
 helm install gameplane-mcp-server oci://ghcr.io/gameplanepanel/charts/gameplane-mcp-server \
