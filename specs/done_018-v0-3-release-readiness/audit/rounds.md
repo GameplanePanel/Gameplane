@@ -29,7 +29,7 @@ Pre-RC round: component reviews, inventory enumeration and the known-bug import.
 - **Tag**: none (pre-RC)
 - **Helm overrides vs baseline**: none
 - **DB snapshot location (off-git)**: `~/gameplane-audit-018/db-snapshots/`
-- **kubelab connectivity (T004, OD-007)**: ok on 2026-09-23. `getent hosts kubelab-api` → `10.43.153.36 kubelab-control.kubelab.svc.cluster.local`. `kubectl get nodes -o wide` → `kubelab-control` (control-plane), `kubelab-worker-1`, `kubelab-worker-2`, all Ready, k3s `v1.36.2+k3s1`. Helm release `gameplane` in namespace `gameplane-system`, revision 6, chart `gameplane-0.2.0-beta.8`.
+- **Test cluster connectivity (T004, OD-007)**: ok on 2026-09-23. `getent hosts cluster-api` → `10.43.153.36 cluster-control.test-cluster.svc.cluster.local`. `kubectl get nodes -o wide` → `cluster-control` (control-plane), `cluster-worker-1`, `cluster-worker-2`, all Ready, k3s `v1.36.2+k3s1`. Helm release `gameplane` in namespace `gameplane-system`, revision 6, chart `gameplane-0.2.0-beta.8`.
 - **Rows run**: 0
 - **New findings**: see [findings.md](findings.md)
 - **Cleanup**: Delete `audit018-admin` account (see test resources table).
@@ -50,7 +50,7 @@ Release candidate round that never became installable. The tag was pushed, but t
 - **DB snapshot location (off-git)**: none (never deployed).
 - **Rows run**: 0
 - **New findings**: [F-257](findings.md) (S2, fixed by #435, merged 2026-09-24T22:45:26Z)
-- **Cleanup**: nothing was created on kubelab for this round.
+- **Cleanup**: nothing was created on the test cluster for this round.
 
 ### Release run
 
@@ -93,7 +93,7 @@ None created.
 Informal live feature sweep of `master`, recorded after the fact from the descriptions of #548 and #549 (both merged 2026-10-05). It was not run as a formal per-row round (see OD-029 for how it is counted): per-row inventory outcomes (the T025-T033 format) were **not** recorded, so this sweep does not replace the formal per-row round, which is still pending rc.2.
 
 - **Target**: `master` at the time (not an RC tag; RC-TAG-2 is still pending).
-- **Cluster**: kubelab, 3-node k3s.
+- **Cluster**: the test cluster, 3-node k3s.
 - **Method**: browser-driven smoke test of the dashboard plus the admin bootstrap guide (`docs/install.md`), and a feature sweep (the PR text gives no more detail).
 - **Run by**: session [session_01NsN6bnAMRM9XQtrTQ6KC7U](https://claude.ai/code/session_01NsN6bnAMRM9XQtrTQ6KC7U).
 - **Rows run**: not recorded.
@@ -179,12 +179,12 @@ Release record for the public `v0.3.0` tag (T073). The maintainer chose to skip 
 
 None created.
 
-### Final kubelab state and cleanup (T034, T074)
+### Final test cluster state and cleanup (T034, T074)
 
-The maintainer decided (2026-10-06, T074) that kubelab stays on public `v0.3.0`. The maintainer ran the upgrade and the final checks from the devbox; the evidence is in [evidence/v0.3.0/](evidence/v0.3.0/).
+The maintainer decided (2026-10-06, T074) that the test cluster stays on public `v0.3.0`. The maintainer ran the upgrade and the final checks from the devbox; the evidence is in [evidence/v0.3.0/](evidence/v0.3.0/).
 
-- **Upgrade**: Helm release `gameplane` revision 10, chart `oci://ghcr.io/valgulnecron/charts/gameplane` `0.3.0`. Values are the baseline values without the side-loaded `gameplane-test/*` image keys, so every component pulls the public `:0.3.0` images; `capture.enabled` (set during the live sweep) is back to the default, off. kubelab keeps its `defaultModuleSource.git.ref: main` override from the baseline.
-- **CRDs**: kubelab runs with `crds.autoApply.enabled: false`, so the 0.3.0 CRDs were applied by hand (`kubectl apply --server-side --field-manager=helm`). The `backupschedules` CRD had three earlier field managers and needed `--force-conflicts`.
+- **Upgrade**: Helm release `gameplane` revision 10, chart `oci://ghcr.io/valgulnecron/charts/gameplane` `0.3.0`. Values are the baseline values without the side-loaded `gameplane-test/*` image keys, so every component pulls the public `:0.3.0` images; `capture.enabled` (set during the live sweep) is back to the default, off. The test cluster keeps its `defaultModuleSource.git.ref: main` override from the baseline.
+- **CRDs**: the test cluster runs with `crds.autoApply.enabled: false`, so the 0.3.0 CRDs were applied by hand (`kubectl apply --server-side --field-manager=helm`). The `backupschedules` CRD had three earlier field managers and needed `--force-conflicts`.
 - **DB snapshot (off-git)**: the API was scaled to 0 for about a minute and its SQLite data directory archived on the devbox as `~/gameplane-audit-018/db-pre-v0.3.0-20261006T220427Z/api-data.tgz` (sha256 `60e572c5…`).
 - **After the upgrade**: API, operator and web run 0.3.0 and the API started cleanly; the four game servers that were running restarted on the 0.3.0 agent and are Ready; the operator logged no errors.
 - **cleanup-check.sh**: exit 0, no `audit018-` resources ([cleanup-check.txt](evidence/v0.3.0/cleanup-check.txt)).

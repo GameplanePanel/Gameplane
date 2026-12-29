@@ -17,7 +17,7 @@ import (
 // multi-GB SteamCMD downloads on first boot and has extended initialization time.
 // This test DELIBERATELY NEVER RUNS IN CI. It is validated only by maintainer hand-run with:
 //
-//	GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAMES=all make test-e2e-keep
+//	GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 //
 // This test requires at least 10Gb of free disk (declared PVC size) and 10+ minutes
 // wall-clock time for the Rust server to initialize and be ready for queries.
