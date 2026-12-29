@@ -16,13 +16,13 @@ NAMESPACE      ?= gameplane-system
 # CLUSTER selects where the dev/deploy targets act:
 #   kind   (default) — a local kind cluster these targets create + load into
 #   remote          — an existing cluster reached via REMOTE_KUBECONFIG
-#                     (e.g. the kubelab k3s test cluster)
+#                     (e.g. a k3s test cluster)
 # Remote can't use `kind load`, so images must already be in a registry the
 # remote nodes can pull (set REGISTRY + run `make dev-push`) and the modules
 # pushed to a registry the in-cluster operator can reach (MODULE_REGISTRY +
 # MODULE_SOURCE_URL). The kind defaults below keep `make dev-up` unchanged.
 CLUSTER           ?= kind
-REMOTE_KUBECONFIG ?= $(HOME)/kubelab.yaml
+REMOTE_KUBECONFIG ?= $(HOME)/test-cluster.yaml
 REMOTE_CONTEXT    ?= default
 MODULE_SOURCE_URL      ?= kind-registry:5000
 MODULE_SOURCE_INSECURE ?= true

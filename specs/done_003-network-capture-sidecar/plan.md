@@ -385,7 +385,7 @@ a behavior that has been observed — all of it is planned.
    payload/result column, and the exact RBAC rule-table ordering requirement with a
    mandatory regression test named.
 
-4. **quickstart.md**: Runnable (on CI or the live kubelab cluster only — never locally,
+4. **quickstart.md**: Runnable (on CI or the live test cluster only — never locally,
    per Constitution VI) validation scenarios mapped to SC-001 through SC-008, including
    the SC-002 performance-comparison scenario now explicitly flagged as weak/manual (see
    Complexity Tracking) and the US2.2 disable scenario now written to show the
