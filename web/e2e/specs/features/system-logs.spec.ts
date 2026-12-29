@@ -27,7 +27,8 @@ test.describe("live: admin system logs", () => {
       const url = new URL(r.url());
       return url.pathname === "/admin/system-logs/operator" && url.searchParams.get("follow") === "true";
     });
-    await page.getByRole("switch", { name: "Follow" }).click();
+    // The input is visually hidden behind the drawn switch, so use the keyboard.
+    await page.getByRole("switch", { name: "Follow" }).press("Space");
     expect((await followed).status()).toBe(200);
     await expect(scroller).not.toBeEmpty();
 

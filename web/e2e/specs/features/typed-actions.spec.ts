@@ -54,10 +54,7 @@ test.describe("live: typed admin actions", () => {
     await dialog.getByRole("button", { name: /Tone/ }).click();
     await page.getByRole("option", { name: "loud" }).click();
     await run.click();
-    await expect(page.getByText("Announce sent", { exact: true })).toBeVisible();
-
-    await page.getByRole("tablist", { name: "Server detail tabs" }).getByRole("tab", { name: "Console" }).click();
-    await expect(page.locator(".xterm-rows").filter({ hasText: "got:say dinner 3 loud" }).first())
-      .toBeVisible({ timeout: 30_000 });
+    // The panel shows what the game answered.
+    await expect(page.getByText(/got:say dinner 3 loud/).first()).toBeVisible({ timeout: 30_000 });
   });
 });

@@ -189,10 +189,7 @@ func TestFeatureStorage_VolumeSnapshotBackup(t *testing.T) {
 	})
 
 	t.Run("deleting the Backup removes the VolumeSnapshot", func(t *testing.T) {
-		resp, body, err := admin.Delete("/backups/" + backup + query)
-		if err != nil || resp.StatusCode != http.StatusNoContent {
-			t.Fatalf("delete backup: resp=%v err=%v body=%s", resp, err, body)
-		}
+		checkedWorkloadRequest(t, admin, http.MethodDelete, "/backups/"+backup+query, nil, http.StatusNoContent)
 		envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
 			_, err := envInstance.Dyn.Resource(featureStorageSnapshotGVR).Namespace(ns).Get(t.Context(), backup, metav1.GetOptions{})
 			if !apierrors.IsNotFound(err) {
@@ -209,15 +206,12 @@ func TestFeatureStorage_VolumeSnapshotBackup(t *testing.T) {
 // removes exactly that object when owner, the longer-lived test, ends.
 func featureStorageCreate(t, owner *testing.T, admin *APIClient, path string, gvr schema.GroupVersionResource, ns, name, kind string, spec map[string]any) {
 	t.Helper()
-	resp, body, err := admin.Post(path, map[string]any{
+	checkedWorkloadRequest(t, admin, http.MethodPost, path, map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       kind,
 		"metadata":   map[string]any{"name": name},
 		"spec":       spec,
-	})
-	if err != nil || resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST %s: resp=%v err=%v body=%s", path, resp, err, body)
-	}
+	}, http.StatusCreated)
 	resources := envInstance.Dyn.Resource(gvr).Namespace(ns)
 	created, err := resources.Get(t.Context(), name, metav1.GetOptions{})
 	if err != nil {

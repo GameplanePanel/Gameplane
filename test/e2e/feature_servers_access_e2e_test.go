@@ -84,7 +84,12 @@ func TestFeatureServers_SettingsConfig(t *testing.T) {
 			UID             string `json:"uid"`
 			ResourceVersion string `json:"resourceVersion"`
 		}
-		featureServersGet(t, &selected, path, &section)
+		// A server that is still settling answers 404 or 409.
+		status, body := featureServersDo(t, &selected, http.MethodGet, path, nil)
+		if status != http.StatusOK {
+			return status, body
+		}
+		featureServersDecode(t, body, &section)
 		return featureServersDo(t, &selected, http.MethodPut, path, map[string]any{
 			"uid": section.UID, "resourceVersion": section.ResourceVersion, "fields": map[string]any{field: value},
 		})

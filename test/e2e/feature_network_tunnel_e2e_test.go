@@ -160,9 +160,9 @@ func TestFeatureNetwork_TunnelWhileAsleep(t *testing.T) {
 		if ref != secretName {
 			t.Fatalf("credentialsSecretRef = %q, want %q", ref, secretName)
 		}
-		resp, body, err := admin.Get("/servers/" + name + ":tunnel-credentials")
-		if err != nil || resp.StatusCode != http.StatusOK || strings.Contains(string(body), ocFrpsToken) {
-			t.Fatalf("GET tunnel-credentials: %v %v %s", resp, err, body)
+		status, body, err := featureStatus(admin, http.MethodGet, "/servers/"+name+":tunnel-credentials", nil)
+		if err != nil || status != http.StatusOK || strings.Contains(string(body), ocFrpsToken) {
+			t.Fatalf("GET tunnel-credentials: %d %v %s", status, err, body)
 		}
 	}) {
 		return

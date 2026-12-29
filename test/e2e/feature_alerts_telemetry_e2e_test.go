@@ -338,6 +338,9 @@ func TestFeatureAlerts_StandaloneTelemetryProvider(t *testing.T) {
 		// The receiver counts a change between days only, so age the records.
 		sql := featureAlertsToolPod(t, ns, "telemetry-receiver-data")
 		sql(featureAlertsSQL, "UPDATE activity SET last_seen = date(last_seen, '-1 day')")
+		// The receiver keeps whole seconds and takes a second report from the
+		// same second as a replay.
+		time.Sleep(time.Second)
 		for i, in := range installs {
 			sentAt := time.Now()
 			body, sig := clients[i].sign(t, clients[i].report(t, in.id, in.second, 1, sentAt))

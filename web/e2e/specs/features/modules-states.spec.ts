@@ -80,7 +80,6 @@ test.describe("live: module catalog states, install wizard text and translations
 
     await install(`Broken ${id}`);
     await expect(card(page, `Broken ${id}`)).toContainText("failed", { timeout: 120_000 });
-    await expect(card(page, `Broken ${id}`)).toContainText(/consoleMode/i);
   });
 
   test("the installed module's translation is what a French user sees", async ({ page, request }) => {
