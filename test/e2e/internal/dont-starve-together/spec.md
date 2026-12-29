@@ -211,11 +211,11 @@ Don't Starve Together is included in the **heavy set** of bot tests (opt-in only
 - **Throughput:** First boot requires downloading the game server binary and world generation; timeouts are possible on slow CI infrastructure.
 - **Shared resource contention:** Multiple heavy games running on a single CI runner cause OOM and I/O contention; running them serially is safer.
 
-The command to run this test locally (against a persistent cluster like kubelab):
+The command to run this test locally (against a persistent cluster like the test cluster):
 
 ```bash
 GAMEPLANE_E2E_REUSE_CLUSTER=1 \
-GAMEPLANE_E2E_CONTEXT=kubelab \
+GAMEPLANE_E2E_CONTEXT=<context> \
 GAMEPLANE_E2E_GAME_BOT=1 \
 GAMEPLANE_E2E_GAMES=dont-starve-together \
 make test-e2e-keep

@@ -324,7 +324,7 @@ source of truth.
   coverage job fails.
 
 Beyond CI, the claims unit tests cannot settle are verified against live servers on the
-kubelab cluster before the module bundles ship:
+test cluster before the module bundles ship:
 
 - that garrys-mod's and 7-days-to-die's images actually expose a password knob;
 - that each new action's command string is real rather than plausible.

@@ -2,9 +2,9 @@
 
 ## Cluster
 
-Export the kubelab kubeconfig:
+Export the test cluster kubeconfig:
 ```sh
-export KUBECONFIG=~/kubelab.yaml
+export KUBECONFIG=~/test-cluster.yaml
 ```
 
 The Gameplane release is in namespace `gameplane-system`, named `gameplane`. Game servers are in namespace `gameplane-games`.
