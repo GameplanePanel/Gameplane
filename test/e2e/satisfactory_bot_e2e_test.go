@@ -21,7 +21,7 @@ import (
 // download, which is not practical on GitHub-hosted runners. This test is
 // hand-run only via:
 //
-//	GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> \
+//	GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> \
 //	  GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 //
 // Admin password and authenticated functions (RunCommand, PasswordLogin) are

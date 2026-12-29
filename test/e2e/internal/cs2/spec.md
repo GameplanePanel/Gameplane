@@ -127,7 +127,7 @@ type ConnectResult struct {
 
 1. **Depth is QUERY.** A2S query success is the only criterion; A2S is verified against Valve's spec. The Source protocol handshake (Challenge + Connect) is attempted diagnostically after A2S succeeds but is **unverified** — the exact packet format may diverge on CS2 (Source 2 engine) from earlier implementations — so it determines no depth and never fails the probe. If Source Connect were to be asserted as a depth gate, that would require a verified-correct implementation; today, we retain the attempt only for evidence: does the server speak Source protocol? Where does it fail?
 
-2. **Heavy game — never in CI.** CS2 declares 60Gi storage on the shipped module and pulls multi-GB SteamCMD content on first boot. This test is run only by maintainer hand-run with `GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep` against a pre-existing cluster (e.g., `kubelab`). No CI job ever runs this test. The test is runnable only on a cluster with at least 60Gb of free disk.
+2. **Heavy game — never in CI.** CS2 declares 60Gi storage on the shipped module and pulls multi-GB SteamCMD content on first boot. This test is run only by maintainer hand-run with `GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep` against a pre-existing cluster (e.g., the test cluster). No CI job ever runs this test. The test is runnable only on a cluster with at least 60Gb of free disk.
 
 3. **SRCDS_TOKEN placeholder:** The module's `configSchema` marks `SRCDS_TOKEN` as `required: true` (type: password, no default). The e2e GameServer spec supplies a placeholder token (e.g., `"test-gslt-placeholder"`) so the CR reconciles without error. Note: a placeholder token is **not** a valid Valve GSLT; real player connections would be rejected at the GSLT gate (PARTIAL depth), but that is not tested here.
 
@@ -209,7 +209,7 @@ The CS2 bot test is registered in `test/e2e/buckets.sh` in the **heavy bucket** 
 4. **Standing decision:** This is NOT temporary. CS2's A2S and Source protocol packages still ship in `test/e2e/internal/protocol/` and their unit tests run in CI (job `go-e2e-unit`). Only the real-image boot test is maintainer-initiated via hand-run:
 
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 ```
 
 No CI job ever sets `GAMEPLANE_E2E_GAMES=all` or runs the `bot-heavy` bucket.

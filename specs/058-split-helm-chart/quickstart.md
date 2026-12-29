@@ -1,6 +1,6 @@
 # Quickstart: checking the split (spec 058)
 
-Run on a disposable cluster (kind or kubelab), never on a real install. `$V` is the split release's version, `$P` the last release before it. Names and fields are in [contracts/](contracts/).
+Run on a disposable cluster (kind or a test cluster), never on a real install. `$V` is the split release's version, `$P` the last release before it. Names and fields are in [contracts/](contracts/).
 
 ## 1. A fresh panel and one add-on (User Story 3)
 

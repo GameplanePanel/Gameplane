@@ -1,4 +1,4 @@
-# Contract: Publishing a Release Candidate and Deploying It to kubelab
+# Contract: Publishing a Release Candidate and Deploying It to the test cluster
 
 Covers FR-018 and FR-019. Background is in [../research.md](../research.md) sections R4 to R6.
 
@@ -23,12 +23,12 @@ Expected results, recorded in `rounds.md`:
 - The `0.3` image tag was **not** created or moved. If it was, that's a finding.
 - Module bundles were republished with the same signing. Note: the chart's default git module source is pinned to `ref: v0.2.0-beta.6` (`charts/gameplane/values.yaml:473`). A matching `gameplane-module` tag for v0.3.0 has to exist before the final release. That's seeded as a finding.
 
-## 2. Deploy to kubelab
+## 2. Deploy to the test cluster
 
-Preconditions: `audit/kubelab-baseline.md` has been captured, and the DB snapshot has been taken and stored off-git (research R6).
+Preconditions: `audit/cluster-baseline.md` has been captured, and the DB snapshot has been taken and stored off-git (research R6).
 
 ```sh
-export KUBECONFIG=~/kubelab.yaml
+export KUBECONFIG=~/test-cluster.yaml
 helm upgrade <release> oci://ghcr.io/valgulnecron/charts/gameplane \
   --version 0.3.0-rc.N -n <ns> --reuse-values \
   <only the overrides listed in rounds.md for this round>
@@ -41,7 +41,7 @@ helm upgrade <release> oci://ghcr.io/valgulnecron/charts/gameplane \
 ## 2a. beta.8 baseline for the upgrade round (OD-005)
 
 1. Take a real DB snapshot, off-git.
-2. If kubelab's migration level is ahead of beta.8, uninstall kubelab's Gameplane release without deleting the CRDs or game PVCs, and reinstall `v0.2.0-beta.8` with a fresh API database. Otherwise run `helm upgrade` to beta.8 directly.
+2. If the test cluster's migration level is ahead of beta.8, uninstall the test cluster's Gameplane release without deleting the CRDs or game PVCs, and reinstall `v0.2.0-beta.8` with a fresh API database. Otherwise run `helm upgrade` to beta.8 directly.
 3. Seed the `audit018-` state, upgrade to the RC, and verify.
 4. Restore the real database snapshot and re-verify the baseline.
 
@@ -58,4 +58,4 @@ Expected: the previous release serves logins, lists the `audit018-` server, and 
 
 ## 4. After the audit
 
-The maintainer decides whether kubelab stays on public `v0.3.0` or goes back to the baseline values. The decision is recorded in `rounds.md`.
+The maintainer decides whether the test cluster stays on public `v0.3.0` or goes back to the baseline values. The decision is recorded in `rounds.md`.
