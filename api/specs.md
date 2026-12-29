@@ -1,6 +1,6 @@
 # api — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** github.com/GameplanePanel/gameplane/api
 
 ## Purpose
@@ -818,10 +818,10 @@ The API resolves the actual server or node capture backend before authorizing th
 
 **External (go.mod):**
 - `github.com/go-chi/chi/v5` v5.5.0 — HTTP router, middleware
-- `github.com/coder/websocket` v1.8.16 — WebSocket upgrade + streaming
+- `github.com/coder/websocket` v1.8.17 — WebSocket upgrade + streaming
 - `github.com/coreos/go-oidc/v3` v3.22.0 — OIDC provider discovery + token validation
 - `github.com/go-jose/go-jose/v4` v4.1.9 — OIDC JWT parsing (transitive via go-oidc)
-- `github.com/jackc/pgx/v5` v5.13.0 — PostgreSQL driver (build tag: postgres, experimental)
+- `github.com/jackc/pgx/v5` v5.14.1 — PostgreSQL driver (build tag: postgres, experimental)
 - `github.com/minio/minio-go/v7` v7.4.1 — S3-compatible client (audit sink)
 - `github.com/prometheus/client_golang` v1.25.0 — Prometheus metrics
 - `modernc.org/sqlite` v1.64.0 — SQLite driver (production, tested)
