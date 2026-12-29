@@ -2031,8 +2031,8 @@ jobs:
         # wide; the api buckets stay within the login limiter's budget).
         # The arm64 job below uses the same steps/settings except for the
         # wake-hostport, network-isolation, management-placement,
-        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns and bundled-db buckets, which run once on amd64.
-        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, bundled-db, bundled-db-single]
+        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns, bundled-db and features-* buckets, which run once on amd64.
+        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, bundled-db, bundled-db-single, features-servers, features-content, features-network, features-alerts, features-access, features-clusters, features-storage]
         arch: [amd64]
         include:
           - bucket: monitoring
@@ -2124,6 +2124,34 @@ jobs:
             parallel: 1
             test_timeout: 30m # one copy, a drain and three copies of the bundled database on the cluster's only node (spec 055)
             job_timeout: 60 # Boots a kind cluster, installs the chart and CloudNativePG, runs the bucket's suite.
+          - bucket: features-servers
+            parallel: 3
+            test_timeout: 50m # mod and modpack installs from the public registries, console protocols, clones
+            job_timeout: 90
+          - bucket: features-content
+            parallel: 3
+            test_timeout: 60m # restic repositories, signed bundles, module sources and Helm options
+            job_timeout: 100
+          - bucket: features-network
+            parallel: 3
+            test_timeout: 60m # idle tests wait out the real five-minute floor
+            job_timeout: 100
+          - bucket: features-alerts
+            parallel: 3
+            test_timeout: 50m # one-minute report intervals and a real Prometheus
+            job_timeout: 90
+          - bucket: features-access
+            parallel: 3
+            test_timeout: 50m # Keycloak sign-in, a second panel and enforced network policies
+            job_timeout: 90
+          - bucket: features-clusters
+            parallel: 1
+            test_timeout: 50m # two kind clusters, a standalone panel and Docker Compose
+            job_timeout: 100
+          - bucket: features-storage
+            parallel: 1
+            test_timeout: 20m # one snapshot backup and restore
+            job_timeout: 60
     env:
       CLUSTER: gameplane-e2e
       CTX: kind-gameplane-e2e
@@ -2184,7 +2212,7 @@ jobs:
       - name: bring up cluster + helm install
         if: env.RUN_REGEX != '' || env.TAIL_REGEX != ''
         env:
-          GAMEPLANE_E2E_CNI: ${{ (matrix.bucket == 'network-isolation' || matrix.bucket == 'monitoring') && 'cilium' || 'kindnet' }}
+          GAMEPLANE_E2E_CNI: ${{ (matrix.bucket == 'network-isolation' || matrix.bucket == 'monitoring' || matrix.bucket == 'features-network') && 'cilium' || 'kindnet' }}
           GAMEPLANE_E2E_PROFILE: ${{ matrix.bucket == 'wake-hostport' && 'two-node' || (matrix.bucket == 'management-placement' || matrix.bucket == 'backup-preparation') && 'management' || matrix.bucket == 'bundled-db' && 'bundled-db' || 'default' }}
         run: ./deploy/kind/e2e.sh up "$CLUSTER" e2e "$GAMEPLANE_E2E_PROFILE"
       - name: install real monitoring fixture
@@ -2195,6 +2223,17 @@ jobs:
         run: |
           kubectl config use-context "$CTX"
           bash deploy/kind/cnpg.sh install
+      - name: install oras for the feature tests
+        if: matrix.bucket == 'features-content' && env.RUN_REGEX != ''
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+      - name: install cosign for the feature tests
+        if: matrix.bucket == 'features-content' && env.RUN_REGEX != ''
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: install what the feature tests need
+        if: startsWith(matrix.bucket, 'features-') && env.RUN_REGEX != ''
+        env:
+          E2E_BUCKET: ${{ matrix.bucket }}
+        run: ./deploy/kind/features.sh "$E2E_BUCKET" "$CLUSTER" e2e
       - name: run go e2e (${{ matrix.bucket }})
         if: env.RUN_REGEX != ''
         env:
@@ -2205,6 +2244,9 @@ jobs:
           # bundled-db bucket (spec 055): its drills stop database copies and workers,
           # so they run only where this is set.
           GAMEPLANE_E2E_BUNDLED_DB: ${{ (matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && '1' || '' }}
+          # features-clusters bucket: the second cluster that features.sh starts.
+          GAMEPLANE_E2E_CLUSTER_B: ${{ matrix.bucket == 'features-clusters' && 'gameplane-e2e-b' || '' }}
+          GAMEPLANE_E2E_REQUIRE_GATEWAY: ${{ matrix.bucket == 'features-clusters' && '1' || '' }}
           GAMEPLANE_E2E_GAME_BOT: ${{ matrix.bucket == 'dns' && '1' || '' }}
           GAMEPLANE_E2E_GAMES: ${{ matrix.bucket == 'dns' && 'minecraft-java' || '' }}
           DNS_E2E_CLOUDFLARE_ZONE: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_CLOUDFLARE_ZONE || '' }}
@@ -2249,7 +2291,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || startsWith(matrix.bucket, 'features-') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-features-access,e2e-dns,monitoring' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:
@@ -3277,7 +3319,7 @@ jobs:
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
               'api-postgres': (n) => n.startsWith('api (postgres) / '),
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
-              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|bundled-db|bundled-db-single) \//.test(n) && n.includes('/ amd64 '),
+              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|bundled-db|bundled-db-single|features-[a-z]+) \//.test(n) && n.includes('/ amd64 '),
               'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|bundled-db-single) \//.test(n) && n.includes('/ arm64 '),
               'e2e-multicluster': (n) => n.startsWith('e2e multicluster /') && n.includes('/ amd64 '),
               'e2e-multicluster-arm64': (n) => n.startsWith('e2e multicluster /') && n.includes('/ arm64 '),
@@ -3430,8 +3472,8 @@ jobs:
             const bucketSet = new Set();
             for (const j of apiJobs) {
               const n = j.name || '';
-              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|bundled-db|bundled-db-single) \//);
-              const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes', 'bundled-db', 'bundled-db-single'].includes(m[1]);
+              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|bundled-db|bundled-db-single|features-[a-z]+) \//);
+              const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes', 'bundled-db', 'bundled-db-single'].includes(m[1]) || m && m[1].startsWith('features-');
               if (m && !executionGated) bucketSet.add(m[1]);
               // Partial selection can complete these legs without running
               // their drills. Count completed execution, including failure.
