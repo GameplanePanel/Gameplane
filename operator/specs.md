@@ -283,6 +283,14 @@ the [cold-wake qualification drill](../docs/wake-qualification.md).
   ordinary schema and an explicit different non-empty replacement prove the
   stored ambiguous value has been replaced. Unchanged/marker values stay protected.
 
+- A snapshot saved before v0.7.0 has no template origin, so the panel offers no
+  quick action or metric for its server. When the installed template still has
+  the pinned content, `adoptSnapshotOrigin` replaces the record with one that
+  carries the origin. The revision and the running game stay as they are. A
+  module from a verified source waits for its proof. A server on older content
+  gets its origin with the next rollout. The same path writes a missing snapshot
+  again, but only from installed content that hashes to the pin.
+
 - `GameServer.spec.templateRollout.policy` defaults to Automatic; OnRequest
   admits only `requestedRevision == status.templateRevision.desired`. Initial
   provisioning/baseline uses the installed content once admission succeeds. No fleet scheduler,
@@ -857,7 +865,7 @@ until cancellation or replacement because it may have partially cleared data.
   - Discover cluster version, ping API server.
   - Set status.phase (Unknown/Healthy/Unhealthy), status.message, status.lastCheckTime.
   - Report Healthy condition.
-  - Requeue on interval (2 minutes). Status-only updates never trigger another probe; spec changes and annotation nudges still reconcile immediately, including after a slow or failed health check.
+  - Requeue on interval (2 minutes). Status-only updates never trigger another probe; spec changes and annotation nudges still reconcile immediately, including after a slow or failed health check. A created or changed kubeconfig Secret also re-checks the clusters that use it at once, so a new registration never waits for the timer because its Secret was not cached yet.
 
 ### NetworkCaptureReconciler
 - **Status:** Implemented (Phase 2 Foundational + Phase 2 Implementation + Phase 7 US5 concurrency/failure detection + Phase 6 US4 retention/expiry); the dashboard UI is built. Retention's file-cleanup call to the sidecar has both a real caller and a real callee end to end (sidecar `DELETE /captures/{id}` route + `CaptureClient.DeleteCaptureFile`) — see "Retention / TTL-based expiry" below, including the bounded best-effort cleanup budget that keeps a persistently unreachable sidecar from blocking the CR delete.

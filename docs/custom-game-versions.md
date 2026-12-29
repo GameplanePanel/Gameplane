@@ -26,14 +26,62 @@ Below the fields, the dashboard shows which image the server will use.
 
 ## Change an existing server
 
-1. Take a backup. Going back to an older game version can damage a world.
-2. Open **Settings → Version** and select **Custom version**.
-3. Enter the version and loader, then save. The server restarts.
+1. Open **Settings → Version** and select **Custom version**.
+2. Enter the version and loader, then save. If the change can damage the world,
+   the dashboard asks you to confirm and offers a
+   [backup first](#version-changes-that-can-damage-the-world).
+3. The server restarts.
 
 To go back to a listed version, select it on the same page.
 
 Installing a [modpack](modpacks.md#all-loaders) with **All loaders** turned on
 can also set a custom version for you.
+
+## Version changes that can damage the world
+
+**Settings → Version** warns you, and saving asks for confirmation, when the
+new version (listed or custom):
+
+- is an older game version than the current one;
+- uses another loader, in either direction, for example Vanilla to Paper;
+- cannot be compared with the current one, for example because an entry has no
+  game version, or one of the two is a snapshot.
+
+A newer version on the same loader is saved without a question.
+
+**Back up first** is ticked when a backup is possible. Gameplane then stops the
+server, backs it up and changes the version only after the backup has
+succeeded. If the backup fails, or you cancel or leave the page, the version
+stays the same. A backup that has already started still finishes, and a running server
+starts again after it. The backup goes to the destination of the server's own
+schedule, or else to the first destination by name. The dialog names it.
+
+Without a backup, you must tick **I understand this can break the world**.
+
+### Go back after a bad change
+
+1. Stop the server.
+2. In **Settings → Version**, select the version the server ran before and save.
+   The dialog appears again. You can untick the backup, because you are about to
+   replace the damaged world.
+3. In the **Backups** tab, restore the backup named
+   `<server>-version-change-…`.
+4. Start the server.
+
+### What the warning does not cover
+
+- Changes made with `kubectl`, GitOps or the API directly.
+- A [modpack](modpacks.md#all-loaders) that also changes the server's version. It
+  has its own dialog, and the version changes before that backup has finished.
+- An image override (`spec.image`). Gameplane cannot tell which game version an
+  image runs.
+- Older history. The new version is compared with the current one, not with the
+  newest one the world has ever run. After 26.4.1 → 26.3, going to 26.4 on the
+  same loader counts as newer, although 26.4.1 already changed the world.
+
+The backup holds the server's main data volume. Mods volumes and extra volumes
+of a module are not in it. See
+[backup coverage](operator-operations.md#backup-consistency-and-volume-coverage).
 
 ## Accepted Minecraft versions
 

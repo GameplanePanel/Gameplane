@@ -13471,13 +13471,9 @@
     "defaultMessage": "Par défaut",
     "description": "Badge marking the template's default version"
   },
-  "web.routes.tabs.settings.version.downgrading_across_game_versions_may_be": {
-    "defaultMessage": "Revenir à une version antérieure du jeu peut ne pas être pris en charge par les données de monde du jeu : faites d'abord une sauvegarde.",
-    "description": "Version: warning under the version section saying a downgrade may not work with the game's world data, so a backup should be taken first"
-  },
   "web.routes.tabs.settings.version.each_loader_keeps_its_own_mod_volume_a": {
-    "defaultMessage": "Chaque loader conserve son propre volume de mods : les mods d'un loader sont conservés et restaurés si vous y revenez plus tard.",
-    "description": "Version: info note under the version choices saying each loader keeps its own mod volume, so its mods come back if you switch to it again"
+    "defaultMessage": "Chaque loader conserve son propre volume de mods : ses mods sont toujours là si vous y revenez. Cela ne concerne que les mods : toutes les versions et tous les loaders utilisent le même monde.",
+    "description": "Version: info note under the version choices saying each loader keeps its own mod volume, so its mods come back if you switch to it again, but that the world is shared by all versions and loaders"
   },
   "web.routes.tabs.settings.version.game_meta": {
     "defaultMessage": "jeu {version}",
