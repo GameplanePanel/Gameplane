@@ -43,9 +43,9 @@ ingress-nginx provider instead, as in the
 
 Keeping Traefik with its normal settings also works for the dashboard
 (`--set ingress.className=traefik`) once Traefik knows the dashboard's
-certificate; see [Traefik](networking.md#traefik). The chart's nginx annotations
-for upload size, long-lived connections and rate limits then do nothing, and
-that setup is not tested.
+certificate and lets uploads take longer than a minute; see
+[Traefik](networking.md#traefik). The chart's nginx annotations for upload size
+and rate limits then do nothing. That setup was checked by hand, not in CI.
 
 ## 2. Install Gameplane
 

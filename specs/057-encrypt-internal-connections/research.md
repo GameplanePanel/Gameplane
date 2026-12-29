@@ -169,9 +169,11 @@ So the server list, the uploads and the memory stay within SC-007 once web may u
 | `helm rollback`, then the upgrade again | Both servers went back to the old CA and answered; the second upgrade moved them again |
 | CA replacement with a request a second through web, API and agent | 11 min 42 s, 958 requests, 0 failed, 0 Pods restarted (SC-008) |
 | The chart's Ingress through ingress-nginx 1.15.1 | The dashboard and the API answer with no extra setting; with verification on, a certificate of another name gives 502 |
+| k3s 1.37.4 with its own Traefik 3.8.1 (2026-12-29) | Works with the two settings in `docs/networking.md`, as Ingress and as Gateway; also in Traefik's ingress-nginx mode without them. Traefik's default read limit of 60 s cuts longer uploads in every mode |
+| CA replacement on that k3s, a request a second through the Ingress and the Gateway | 1,910 requests, 0 failed, 0 Pods restarted |
 | Packaged main chart | 140,299 bytes of the 166,608 allowed |
 
-Not measured: a changed Secret on k3s, opening a console, and the gap of an upgrade between two older releases. The waits of the CA replacement do not depend on the first: the issuer waits until every certificate followed and then five minutes, several times what a kubelet needs.
+Not measured: opening a console, and the gap of an upgrade between two older releases. The waits of the CA replacement do not depend on how fast the kubelet updates a changed Secret: the issuer waits until every certificate followed and then five minutes, several times what a kubelet needs.
 
 ## R15: Smaller findings
 

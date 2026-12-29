@@ -119,6 +119,17 @@ http:
           - url: https://127.0.0.1:8443
 ```
 
+Traefik also cuts off uploads that take longer than 60 seconds. Lift that in its
+static configuration, for the entry point your browsers use (here `websecure`):
+
+```yaml
+entryPoints:
+  websecure:
+    transport:
+      respondingTimeouts:
+        readTimeout: 0
+```
+
 A proxy that runs in a container of its own cannot reach `127.0.0.1` of the
 host. Run it with host networking, or attach it to the Compose network and use
 the address `https://web:8443`.
