@@ -237,8 +237,9 @@ test.describe("live: login and shell", () => {
 
       await logoutButton.click();
 
-      // Should redirect to /login
-      await page.waitForURL(/\/login$/, { timeout: 5_000 });
+      // Should land on /login, marked so an SSO-only install doesn't sign
+      // straight back in.
+      await page.waitForURL(/\/login\?signed-out/, { timeout: 5_000 });
       expect(new URL(page.url()).pathname).toBe("/login");
     });
   });

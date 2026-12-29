@@ -544,6 +544,10 @@ Top-level knobs (see `values.yaml` for the full list):
     (Keycloak, Authentik, Google) live in [oidc.md](oidc.md). `issuer` must be
     an `https://` URL: an `http://` issuer fails the chart render (see
     [URLs that carry credentials](security.md#urls-that-carry-credentials))
+  - `autoRedirect` (default `true`): when one SSO provider is the only way to
+    sign in, skip the login page and go straight to it. It also applies to a
+    provider added in the dashboard, with `api.oidc.enabled` left `false`. See
+    [Skipping the login page](oidc.md#skipping-the-login-page).
   - `roleRules`: ordered list of `{group, role}` rules (default `[]`). The first
     rule whose group the user is in decides the role; `role` is any built-in or
     custom role. Prefer it to the per-role `roleMappings` below; setting both

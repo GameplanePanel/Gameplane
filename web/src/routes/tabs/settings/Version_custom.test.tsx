@@ -75,6 +75,15 @@ describe("VersionSection custom version", () => {
     expect(screen.getByLabelText("Version")).toHaveAttribute("aria-invalid", "true");
   });
 
+  it("holds the world warning back until the typed version is one the template accepts", () => {
+    const stored = makeServer({ spec: { version: "1.21.4-paper" } });
+    const typed = (version: string) => makeServer({ spec: { customVersion: { version, loader: "forge" } } });
+    const view = render(<VersionSection draft={typed("1.")} onChange={() => {}} template={customTemplate()} storedServer={stored} />);
+    expect(screen.queryByText("This change can damage the world")).not.toBeInTheDocument();
+    view.rerender(<VersionSection draft={typed("1.12.2")} onChange={() => {}} template={customTemplate()} storedServer={stored} />);
+    expect(screen.getByText(/older game version/)).toBeInTheDocument();
+  });
+
   it("picking a catalog entry clears spec.customVersion", async () => {
     const onChange = vi.fn();
     const draft = makeServer();

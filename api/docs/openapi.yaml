@@ -971,6 +971,7 @@ components:
               id: { type: string }
               displayName: { type: string }
               loader: { type: string }
+              gameVersion: { type: string }
               default: { type: boolean }
         customVersion:
           type: object
