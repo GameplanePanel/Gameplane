@@ -19,7 +19,7 @@ on:
         required: false
         type: string
       e2e_buckets:
-        description: Run only these e2e buckets of the amd64 matrix, separated by spaces (for example features-servers). Never counts as a passed CI run
+        description: Run only these e2e buckets of the amd64 matrix, separated by spaces (for example features-servers; web-live runs the live dashboard tests). Never counts as a passed CI run
         required: false
         type: string
 # Cancel superseded runs so rapid pushes to the same ref don't waste
@@ -443,7 +443,7 @@ jobs:
             echo "charts=$chv"
             echo "standalone=$standalonev"
             echo "e2e=$e2ev"
-            echo "weblive=$([ -n "$E2E_ONLY" ] && echo false || echo "$wlv")"
+            echo "weblive=$wlv"
             echo "images=$wlv"
             echo "github=$ghv"
             echo "specs=$specsv"

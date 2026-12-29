@@ -487,6 +487,7 @@ class E2ESelectionTests(unittest.TestCase):
         self.assertEqual(set(values["e2e-run"]), {"features-storage", "operator"})
         for job in ("e2e-multicluster", "e2e-upgrade", "e2e-capture-overhead", "e2e-web-live", "bots-any"):
             self.assertFalse(values[job])
+        self.assertTrue(only_buckets(values, ["web-live"])["e2e-web-live"])
         with self.assertRaises(SystemExit):
             only_buckets(values, ["multicluster"])
 

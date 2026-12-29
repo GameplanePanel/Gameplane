@@ -569,13 +569,13 @@ def e2e_outputs(root, paths, reason):
 
 
 def only_buckets(values, only):
-    """Narrow a manual run to the named e2e-go buckets (ci.yaml input e2e_buckets)."""
-    if unknown := set(only) - set(E2E_BUCKETS):
+    """Narrow a manual run to the named e2e-go buckets and web-live (ci.yaml input e2e_buckets)."""
+    if unknown := set(only) - {*E2E_BUCKETS, "web-live"}:
         raise SystemExit(f"no such e2e-go bucket: {', '.join(sorted(unknown))}")
     return values | {
         "e2e-run": {bucket: regex for bucket, regex in values["e2e-run"].items() if bucket in only},
         "e2e-multicluster": False, "e2e-upgrade": False, "e2e-capture-overhead": False,
-        "e2e-web-live": False, "bots-any": False,
+        "e2e-web-live": "web-live" in only, "bots-any": False,
     }
 
 

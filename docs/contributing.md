@@ -454,11 +454,12 @@ usually a test, in the same PR.
 A PR runs every test that uses a component it changes: edit the API, and every
 feature test of the API runs. To run everything, whatever changed:
 
-- **On a PR:** a maintainer comments `full ci`. The label `ci: full-run` does the
-  same on the next push, also for a fork.
+- **On a PR:** add the label `ci: full-run`. It starts a full run at once, and every
+  later push runs in full while the label is there. On a fork's PR the run starts
+  with the next push. You can also ask an AI agent for `full ci`.
 - **On any branch:** `gh workflow run ci.yaml --ref <branch>`. With
   `-f e2e_buckets="features-servers dns"` only those buckets run, for a quick check;
-  such a run never sets `ci gate`.
+  such a run never sets `ci gate`. The name `web-live` runs the live dashboard tests.
 - **On your machine:** `make test-all`. It gives each suite a kind cluster of its own,
   one after another, takes many hours and keeps the logs in `tmp/all-tests/`.
   `SUITES="operator web-live"` runs a few (`test/e2e/all.sh list` names them), and
