@@ -38,6 +38,7 @@ A feature is off from the main upgrade until its add-on runs.
 ## The Job
 
 - It tries each add-on every 10 seconds, for 3 minutes in all. It does not wait for the add-on's Pods.
+- It installs with server-side apply and `--force-conflicts`. The data it takes over carries the labels of the program that wrote it, and after Flux that is `helm-controller`, not `helm`. Tried on a kind cluster on 2026-12-29 with helm-controller 1.7.1: without the flag DNS, SFTP, the syslog bridge and the telemetry receiver failed, with it all seven were installed on the first try.
 - An add-on that is already a deployed release, or that Argo CD or Flux applies, is left alone and counts as done.
 - It takes a finished add-on off the Secret and deletes the Secret with the last one.
 - It writes a failure to the ConfigMap `gameplane-addon-migration`, one key per add-on, in the shape of `Run` in [panel-install.md](panel-install.md). Its text is Helm's own reason.
