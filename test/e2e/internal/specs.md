@@ -343,10 +343,10 @@ Heavy games are not a testing gap — they are a provisioning constraint:
 **This is a standing decision, not temporary.** Heavy games' protocol packages and unit tests still ship and still run in the `go (test/e2e)` CI job — it is only the real-image boot that is maintainer-initiated. The command:
 
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 ```
 
-runs all 34 games with an implemented e2e bot test (`fastGameSet` plus `heavyGameSet` in `gamebot_helpers_e2e_test.go`) against a pre-existing cluster (e.g., the `kubelab` remote k3s). No CI job ever executes `bot-heavy` or sets `GAMEPLANE_E2E_GAMES` to `all` or `heavy`.
+runs all 34 games with an implemented e2e bot test (`fastGameSet` plus `heavyGameSet` in `gamebot_helpers_e2e_test.go`) against a pre-existing cluster (e.g., a remote k3s test cluster). No CI job ever executes `bot-heavy` or sets `GAMEPLANE_E2E_GAMES` to `all` or `heavy`.
 
 ## Shared protocol families
 

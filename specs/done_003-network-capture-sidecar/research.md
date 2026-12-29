@@ -551,7 +551,7 @@ func TestGameServer_NetworkCaptureEphemeralContainer(t *testing.T) {
 
 ### 3. Distroless + CAP_NET_RAW Interaction
 - **Risk**: Unconfirmed whether distroless/static:nonroot can successfully acquire raw sockets with CAP_NET_RAW capability only (no CAP_NET_ADMIN). Linux kernel behavior varies slightly by version; K8s versions have different security defaults.
-- **Mitigation**: Run a quick PoC on the target K8s version (e.g., on the e2e kind cluster or kubelab) before implementation. Create an ephemeral container with CAP_NET_RAW in a distroless base and attempt to create an AF_PACKET socket. If successful, risk is mitigated. If it fails (requires CAP_NET_ADMIN), escalate to that capability or use unprivileged capture (eBPF).
+- **Mitigation**: Run a quick PoC on the target K8s version (e.g., on the e2e kind cluster or the test cluster) before implementation. Create an ephemeral container with CAP_NET_RAW in a distroless base and attempt to create an AF_PACKET socket. If successful, risk is mitigated. If it fails (requires CAP_NET_ADMIN), escalate to that capability or use unprivileged capture (eBPF).
 - **Timeline**: Test recommended in Phase 0 before design finalization. No-blocker if confirmed; blocker if AF_PACKET fails without CAP_NET_ADMIN.
 
 ### 4. Ephemeral Container Lifecycle on Pod Template Updates

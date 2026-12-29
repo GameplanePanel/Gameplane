@@ -6,7 +6,7 @@
 
 **Format**: `- [ ] Tnnn [P] [USn] description with path`. `[P]` = different files, no dependency on an unfinished task.
 
-**PRs (OD-6)**: one Gameplane PR on branch `feat/050-custom-game-version` (T001-T034 incl. T003a and T009a, T036-T040) and one module PR on branch `feat/050-minecraft-custom-version` in `GameplanePanel/module` (T035). The modules pointer bump (T041) goes into the Gameplane PR once the module PR merges, or a follow-up bump PR if the Gameplane PR merges first. T042 (quickstart walk on kubelab) comes after both merge and a module republish.
+**PRs (OD-6)**: one Gameplane PR on branch `feat/050-custom-game-version` (T001-T034 incl. T003a and T009a, T036-T040) and one module PR on branch `feat/050-minecraft-custom-version` in `GameplanePanel/module` (T035). The modules pointer bump (T041) goes into the Gameplane PR once the module PR merges, or a follow-up bump PR if the Gameplane PR merges first. T042 (quickstart walk on the test cluster) comes after both merge and a module republish.
 
 **User stories** (spec scenarios): US1 create on a custom version (scenario 1, 5); US2 switch an existing server (scenario 3, includes snapshots, scenario 2); US3 Mods tab on a custom version (scenario 4); US4 modpacks offer a custom version (FR-007).
 
@@ -82,7 +82,7 @@
 - [X] T039 [P] `changelog/unreleased/<PR>-custom-game-version.md` (feature: custom Minecraft version in the picker; new CRD fields).
 - [ ] T040 Full code review of the PR diff (Claude), every CodeRabbit item fixed or skip agreed, 0 unresolved threads, merges cleanly, CI green; report overlap with Baylem's #1237 (research R9) on the PR.
 - [X] T041 After the module PR merges: bump `modules` to its merged master SHA in the Gameplane PR (`git add modules`), or a follow-up bump PR.
-- [ ] T042 After merge and a module republish: walk `quickstart.md` on kubelab (never valgul's real install).
+- [ ] T042 After merge and a module republish: walk `quickstart.md` on the test cluster (never valgul's real install).
 
 ## Dependencies
 

@@ -20,7 +20,7 @@ import (
 // multi-GB SteamCMD download (10–30 min+), and extended boot time. This test
 // DELIBERATELY NEVER RUNS IN CI. It is validated only by maintainer hand-run with:
 //
-//	GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAMES=all make test-e2e-keep
+//	GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 //
 // This test is runnable only on a cluster with at least 60Gb of free disk, as
 // the vendor's joedwards32/cs2 image pulls multi-GB SteamCMD content into the

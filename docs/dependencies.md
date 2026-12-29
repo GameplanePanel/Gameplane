@@ -506,7 +506,7 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 
 kind + Helm + real-component end-to-end suite (build tag `e2e`), run
 against a throwaway kind cluster per CI bucket or a reused
-cluster/kubelab via `GAMEPLANE_E2E_REUSE_CLUSTER`. Direct deps from
+test cluster via `GAMEPLANE_E2E_REUSE_CLUSTER`. Direct deps from
 `test/e2e/go.mod`:
 
 | Dependency | Version | Why |
