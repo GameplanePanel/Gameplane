@@ -10,7 +10,7 @@ from unittest.mock import patch
 from subprocess import CompletedProcess
 
 from ci_scope import (E2E_AMD64_ONLY, E2E_BUCKETS, FORCE_ALL_FILES, ROOT, affected_modules, bot_matrix,
-                      bucket_lists, changed_paths, e2e_outputs, full_scope_reason, image_inputs,
+                      bucket_lists, changed_paths, e2e_outputs, full_scope_reason, image_inputs, only_buckets,
                       is_unmapped, load_suites, main, publish_paths, select_images, summarize,
                       verify_suites, go_packages, web_tests, CI_FILE, ci_blocks, ci_jobs,
                       widen_e2e, widen_units,
@@ -467,6 +467,28 @@ class E2ESelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("TestPanel_OfflineRecovery",
                               self.select(path)["e2e-run"].get("recovery", ""))
+
+    def test_a_component_change_selects_every_feature_test_that_uses_it(self):
+        """An api, operator or agent edit runs all feature buckets; a library only its own."""
+        features = {bucket for bucket in E2E_BUCKETS if bucket.startswith("features-")}
+        buckets = bucket_lists(ROOT)
+        for path in ("api/cmd/main.go", "operator/internal/controller/gameserver_controller.go",
+                     "agent/cmd/main.go"):
+            with self.subTest(path=path):
+                run = self.select(path)["e2e-run"]
+                for bucket in features:
+                    self.assertEqual(run.get(bucket), "^(" + "|".join(buckets[bucket]) + ")$")
+        self.assertEqual(features & set(self.select("test/e2e/testdata/features/alerts/x.yaml")["e2e-run"]),
+                         {"features-alerts"})
+
+    def test_a_manual_run_can_name_its_buckets(self):
+        """ci.yaml's e2e_buckets input leaves only those buckets, and refuses unknown names."""
+        values = only_buckets(e2e_outputs(ROOT, None, "manual run"), ["features-storage", "operator"])
+        self.assertEqual(set(values["e2e-run"]), {"features-storage", "operator"})
+        for job in ("e2e-multicluster", "e2e-upgrade", "e2e-capture-overhead", "e2e-web-live", "bots-any"):
+            self.assertFalse(values[job])
+        with self.assertRaises(SystemExit):
+            only_buckets(values, ["multicluster"])
 
     def test_theme_inputs_select_the_themes_bucket(self):
         """Theme service, handler, shared fetch and package code select the spec 043 e2e tests."""

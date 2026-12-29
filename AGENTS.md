@@ -2,7 +2,7 @@
 
 ## CI before completion
 
-**Never force a full CI run.** Push the feature branch and let [CI select tests](docs/contributing.md#how-ci-picks-tests). A `partial` selection is valid. Jobs excluded by design do not block completion.
+**Never force a full CI run**, unless the maintainer asks for one (“full ci”): then start `gh api -X POST repos/GameplanePanel/Gameplane/actions/workflows/ci.yaml/dispatches -f ref=<branch>` and report its [feature report](docs/contributing.md#testing-every-feature). Push the feature branch and let [CI select tests](docs/contributing.md#how-ci-picks-tests). A `partial` selection is valid. Jobs excluded by design do not block completion.
 
 **Zero failures.** Before calling work done, verified, green or ready to merge, wait for every selected test and check on the latest PR commit to pass, including `ci gate` and `code health`. A single failure blocks sign-off even if the gate passes. Human approval is separate.
 

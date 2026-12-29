@@ -1,0 +1,50 @@
+name: full ci
+
+# A maintainer comments "full ci" on a pull request to run every test on its
+# branch, whatever the change touches. The run is ci.yaml started by hand
+# (docs/contributing.md, "Testing every feature"). Pull requests from forks are
+# refused: their branch is not in this repository, so it cannot be dispatched.
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: full-ci-${{ github.event.issue.number }}-${{ github.event.comment.id }}
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: start a full run
+    if: >-
+      github.event.issue.pull_request &&
+      (startsWith(github.event.comment.body, 'full ci') || startsWith(github.event.comment.body, '/full-ci')) &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts ci.yaml
+      pull-requests: write # answers on the pull request
+    steps:
+      - name: dispatch ci.yaml on the pull request's branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+          COMMENT: ${{ github.event.comment.id }}
+        run: |
+          reply() { gh api "repos/$REPO/issues/$PR/comments" -f body="$1" >/dev/null; }
+          read -r state head_repo branch < <(gh api "repos/$REPO/pulls/$PR" \
+            --jq '[.state, .head.repo.full_name // "deleted", .head.ref] | join(" ")')
+          if [ "$state" != open ]; then
+            reply "No full run: this pull request is closed."
+            exit 0
+          fi
+          if [ "${head_repo,,}" != "${REPO,,}" ]; then
+            reply "No full run: the branch of this pull request is in another repository. Add the label \`ci: full-run\` instead; the next push then runs every test."
+            exit 0
+          fi
+          gh api "repos/$REPO/actions/workflows/ci.yaml/dispatches" -f ref="$branch"
+          gh api "repos/$REPO/issues/comments/$COMMENT/reactions" -f content=rocket >/dev/null
+          reply "Started every test on \`$branch\`. The run is in the [list of ci runs](https://github.com/$REPO/actions/workflows/ci.yaml?query=event%3Aworkflow_dispatch); its summary ends with a result for each feature."

@@ -43,7 +43,8 @@ NO_E2E_FILES = {
     ".gitattributes", ".gitignore", ".gitmodules", ".hadolint.yaml",
     "deploy/kind/up.sh", "deploy/kind/down.sh",
     "test/e2e/joincoverage.sh", "test/e2e/joincoverage_test.sh",
-    "test/e2e/lint-gate-verify.sh", "test/e2e/lint-gate-verify_test.sh",
+    "test/e2e/lint-gate-verify.sh", "test/e2e/lint-gate-verify_test.sh", "test/e2e/features.json",
+    "test/e2e/all.sh",
 }
 NO_E2E_DIRS = ("docs", "specs", "assets", "website", "hack", ".github", ".claude", ".devcontainer",
                ".githooks", ".jules", ".specify", "deploy/standalone", "test/e2e/testdata")
@@ -129,6 +130,9 @@ ROW_JOBS = (
     ("e2e web live", ("e2e-web-live", "e2e-web-live-arm64")),
     ("e2e capture overhead", ("e2e-capture-overhead",)),
     ("ingress-nginx smoke", ("e2e-kind-ingress-smoke",)),
+    ("e2e disaster recovery drill", ("e2e-recovery-drill",)),
+    ("e2e local dev loop", ("e2e-dev-loop",)),
+    ("feature report", ("feature-report",)),
     ("e2e ", ("e2e-go", "e2e-go-arm64")),
 )
 
@@ -564,6 +568,17 @@ def e2e_outputs(root, paths, reason):
     }
 
 
+def only_buckets(values, only):
+    """Narrow a manual run to the named e2e-go buckets (ci.yaml input e2e_buckets)."""
+    if unknown := set(only) - set(E2E_BUCKETS):
+        raise SystemExit(f"no such e2e-go bucket: {', '.join(sorted(unknown))}")
+    return values | {
+        "e2e-run": {bucket: regex for bucket, regex in values["e2e-run"].items() if bucket in only},
+        "e2e-multicluster": False, "e2e-upgrade": False, "e2e-capture-overhead": False,
+        "e2e-web-live": False, "bots-any": False,
+    }
+
+
 def go_imports(text):
     """Return the import paths named in a Go file's import declarations."""
     found = re.findall(r'^import\s+(?:[\w.]+\s+)?"([^"]+)"', text, re.MULTILINE)
@@ -980,6 +995,9 @@ def summarize(env, paths, reason):
             event != "pull_request" or flag(e2e, "e2e-capture-overhead"), "capture-overhead",
             filtered("capture_overhead"))
     add("ingress-nginx smoke (kind)", gate("kindsmoke"), filtered("kindsmoke"))
+    add("e2e disaster recovery drill (kind)", gate("e2e"), e2e_feed())
+    add("e2e local dev loop (kind)", gate("kindsmoke"), filtered("kindsmoke"))
+    add("feature report", gate("weblive"), e2e_feed() + filtered("web"))
 
     kind = "full" if reason else "partial"
     lines = [f"### Test selection ({kind})", ""]
@@ -1067,6 +1085,8 @@ def main():
         except Exception as exc:  # any doubt selects every e2e test (FR-002)
             print(f"::warning::e2e selection failed, running every e2e test: {exc}")
             values = e2e_outputs(ROOT, None, f"error: {exc}")
+        if only := env.get("E2E_ONLY", "").split():
+            values = only_buckets(values, only)
         emit(values)
         return
     if args.mode == "jobs":

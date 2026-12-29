@@ -346,8 +346,7 @@ Everything still runs on every push to `master`, and when a selection input chan
 `test/e2e/suite-components.json`). It also runs everything for a `ci.yaml` edit outside
 any job or in `changes`/`report`, a path no rule maps, and any selection error.
 
-To force a full run on your PR, add the label `ci: full-run` (read on the next push), or
-start the `ci` workflow by hand on your branch (`workflow_dispatch`).
+To force a full run, see [Testing every feature](#testing-every-feature).
 
 When you add an e2e test or a component, keep `test/e2e/suite-components.json` in step:
 add the test name pattern under `suites` with the components and paths it exercises, or
@@ -444,6 +443,31 @@ It runs the `api-auth`, `api-roles` and `api-rbac` buckets. Between buckets
 it restarts the API and waits for the shared login budget to refill.
 PostgreSQL keeps this budget across restarts.
 
+### Testing every feature
+
+`test/e2e/features.json` lists the tests that prove each feature of `FEATURES.md`,
+and, under `open`, the claims that no test here can prove, with the reason. The
+`e2e bucket coverage` job fails when a feature is missing from it or names a test
+that does not exist or does not run in CI. So a new feature needs an entry, and
+usually a test, in the same PR.
+
+A PR runs every test that uses a component it changes: edit the API, and every
+feature test of the API runs. To run everything, whatever changed:
+
+- **On a PR:** a maintainer comments `full ci`. The label `ci: full-run` does the
+  same on the next push, also for a fork.
+- **On any branch:** `gh workflow run ci.yaml --ref <branch>`. With
+  `-f e2e_buckets="features-servers dns"` only those buckets run, for a quick check;
+  such a run never sets `ci gate`.
+- **On your machine:** `make test-all`. It gives each suite a kind cluster of its own,
+  one after another, takes many hours and keeps the logs in `tmp/all-tests/`.
+  `SUITES="operator web-live"` runs a few (`test/e2e/all.sh list` names them), and
+  `GAMES=all` also joins the games that are too large for CI.
+
+Each ends with the **feature report**: passed, failed, partly run or not run, for
+every feature. In CI it is in the summary of the run. In a full run a feature with
+no result fails the `feature report` job.
+
 ### Test clusters
 
 Every test command uses a kind cluster by default. To use a cluster you
@@ -470,6 +494,7 @@ delete its namespaces.
 | `make scale-stability DURATION=4h` | the [stability test](stability.md) | yes, without the restarts when the API server is not a Pod (k3s) |
 | `make scale-down` | remove what the last two installed | yes |
 | `make db-soak-start`, `db-soak-status`, `db-soak-result`, `db-soak-down` | the [24-hour database test](../test/e2e/cmd/db-soak/README.md). It runs inside the cluster, so with a named one your machine can be off | yes |
+| `make test-all` | [every feature](#testing-every-feature) | no, it makes a cluster for each suite |
 | `make dr-drill` | the [disaster recovery drill](disaster-recovery.md) | no, it deletes whole clusters |
 
 Buckets on a named cluster: `operator`, `api-auth`, `api-roles`, `api-rbac`,

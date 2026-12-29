@@ -231,6 +231,11 @@ test-e2e-bucket: ## Run one CI e2e bucket against an already-up cluster, CLUSTER
 	@hack/need.sh go kubectl helm
 	$(E2E_RUN) bucket "$(BUCKET)"
 
+.PHONY: test-all
+test-all: ## Test every feature on kind, suite after suite, with a result for each feature (many hours; SUITES="operator web-live" runs a few, GAMES=all joins every game)
+	@hack/need.sh go docker kind kubectl helm jq oras cosign npm python3
+	GAMES="$(if $(filter command line environment,$(origin GAMES)),$(GAMES))" test/e2e/all.sh $(SUITES)
+
 # GAMES=all or a list such as GAMES=terraria,factorio.
 GAMES ?= all
 
@@ -605,4 +610,5 @@ test-ci-scope: ## Verify dependency-aware CI and image selection (CI only)
 	python3 -m unittest discover -s hack -p 'test_check_changed_coverage.py' -v
 	python3 -m unittest discover -s hack -p 'test_move_parity.py' -v
 	python3 -m unittest discover -s hack -p 'test_release_report.py' -v
+	python3 -m unittest discover -s hack -p 'test_feature_report.py' -v
 	python3 -m unittest discover -s hack -p 'test_scalability_docs.py' -v

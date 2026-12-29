@@ -18,6 +18,10 @@ on:
         description: Run only release qualification for this published tag (for example v1.0.0)
         required: false
         type: string
+      e2e_buckets:
+        description: Run only these e2e buckets of the amd64 matrix, separated by spaces (for example features-servers). Never counts as a passed CI run
+        required: false
+        type: string
 # Cancel superseded runs so rapid pushes to the same ref don't waste
 # runner minutes on stale commits.
 concurrency:
@@ -88,11 +92,12 @@ jobs:
       specs: ${{ steps.combine.outputs.specs }}
       docs: ${{ steps.combine.outputs.docs }}
       kindsmoke: ${{ steps.combine.outputs.kindsmoke }}
-      lint: ${{ steps.scope.outputs.lint }}
-      modules: ${{ steps.scope.outputs.modules }}
+      # A manual run of named e2e buckets skips the unit and lint jobs.
+      lint: ${{ inputs.e2e_buckets && 'false' || steps.scope.outputs.lint }}
+      modules: ${{ inputs.e2e_buckets && '[]' || steps.scope.outputs.modules }}
       lint-exclude: ${{ steps.scope.outputs.lint-exclude }}
       go-exclude: ${{ steps.scope.outputs.go-exclude }}
-      e2e-unit: ${{ steps.scope.outputs.e2e-unit }}
+      e2e-unit: ${{ inputs.e2e_buckets && 'false' || steps.scope.outputs.e2e-unit }}
       bot-matrix: ${{ steps.bots.outputs.matrix }}
       capture_overhead: ${{ steps.combine.outputs.capture_overhead }}
       submodules: ${{ steps.combine.outputs.submodules }}
@@ -134,6 +139,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           CI_FULL_RUN: "${{ contains(github.event.pull_request.labels.*.name, 'ci: full-run') }}"
+          E2E_ONLY: ${{ inputs.e2e_buckets }}
         run: python3 hack/ci_scope.py e2e --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: select the unit test packages and web tests the change affects
         id: units
@@ -302,6 +308,8 @@ jobs:
               - 'hack/test_move_parity.py'
               - 'hack/release_report.py'
               - 'hack/test_release_report.py'
+              - 'hack/feature_report.py'
+              - 'hack/test_feature_report.py'
               - 'hack/scalability_docs.py'
               - 'hack/test_scalability_docs.py'
               - 'hack/check-ci-report-coverage.sh'
@@ -404,6 +412,7 @@ jobs:
           CODEGEN: ${{ steps.filter.outputs.codegen }}
           GITHUB: ${{ steps.filter.outputs.github }}
           SPECS: ${{ steps.filter.outputs.specs }}
+          E2E_ONLY: ${{ inputs.e2e_buckets }}
           DOCS: ${{ steps.filter.outputs.docs }}
           KINDSMOKE: "${{ steps.filter.outputs.kindsmoke == 'true' || steps.scope.outputs.all == 'true' || steps.e2e.outputs.all == 'true' || steps.units.outputs.all == 'true' || steps.jobs.outputs.all == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ci: full-run') }}"
         run: |
@@ -423,13 +432,18 @@ jobs:
           # master push and forced full run (manual dispatch or ci: full-run
           # label), independently of its file filter.
           ksv=false; [ "$KINDSMOKE" = true ] && ksv=true
+          # A manual run of named buckets needs the images and nothing else.
+          if [ -n "$E2E_ONLY" ]; then
+            gov=false webv=false chv=false standalonev=false e2ev=false ghv=false specsv=false
+            docsv=false capov=false subv=false cgv=false ksv=false wlv=true
+          fi
           {
             echo "go=$gov"
             echo "web=$webv"
             echo "charts=$chv"
             echo "standalone=$standalonev"
             echo "e2e=$e2ev"
-            echo "weblive=$wlv"
+            echo "weblive=$([ -n "$E2E_ONLY" ] && echo false || echo "$wlv")"
             echo "images=$wlv"
             echo "github=$ghv"
             echo "specs=$specsv"
@@ -1991,6 +2005,8 @@ jobs:
         run: ./test/e2e/buckets.sh verify
       - name: verify every e2e test declares what it exercises
         run: python3 hack/ci_scope.py verify-suites
+      - name: verify every feature has a test
+        run: python3 hack/feature_report.py verify
       - name: selection rules map every changed path
         # An unmapped path already forced the full suite; this makes the gap visible
         # so a rule gets added to hack/ci_scope.py (spec 023 quickstart scenario 12).
@@ -2016,7 +2032,7 @@ jobs:
   e2e-go:
     name: e2e ${{ matrix.bucket }} / ${{ matrix.arch }} (kind)
     needs: [changes, build-images]
-    if: (needs.changes.outputs.e2e == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-go')
+    if: (needs.changes.outputs.e2e == 'true') || inputs.e2e_buckets != '' || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-go')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.job_timeout }}
     permissions:
@@ -3032,6 +3048,87 @@ jobs:
         if: always()
         run: kind delete cluster --name "$CLUSTER" || true
 
+  # Rehearses docs/disaster-recovery.md with this change's images: loses a whole
+  # cluster and rebuilds it (`make dr-drill`).
+  e2e-recovery-drill:
+    name: e2e disaster recovery drill (kind)
+    needs: [changes, build-images]
+    if: (needs.changes.outputs.e2e == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-recovery-drill')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - name: load images
+        uses: ./.github/actions/e2e-images
+      - name: run the drill
+        env:
+          DR_VALUES: deploy/kind/drill-values.yaml
+          DR_REPORT: ${{ runner.temp }}/disaster-recovery-report.json
+          DR_NODE_SETUP: kind load image-archive ${{ runner.temp }}/e2e-images/e2e-images.tar --name
+        run: make dr-drill
+
+  # The commands a contributor starts with: `make dev-up`, `make web-dev` and
+  # `make dev-down`. Same gate as the ingress smoke: the kind setup and full runs.
+  e2e-dev-loop:
+    name: e2e local dev loop (kind)
+    needs: [changes]
+    if: (needs.changes.outputs.kindsmoke == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-dev-loop')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90 # Builds every image.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/go-cache
+        with:
+          key-suffix: e2e
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24", cache: "npm", cache-dependency-path: web/package-lock.json }
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+      - name: dev-up, web-dev and dev-down
+        run: |
+          git submodule update --init modules
+          deploy/kind/dev-loop-check.sh
+      - name: dump cluster state on failure (e2e-dev-loop)
+        if: failure()
+        uses: ./.github/actions/dump-cluster-state
+        with:
+          context: kind-gameplane-dev
+
+  # What this run says about each feature of FEATURES.md, from the logs of the
+  # e2e jobs (hack/feature_report.py). In a full run it fails when a feature got
+  # no result; a failed test already fails its own job.
+  feature-report:
+    name: feature report
+    needs: [changes, e2e-buckets, e2e-go, e2e-go-arm64, e2e-multicluster, e2e-multicluster-arm64, e2e-upgrade, e2e-upgrade-arm64, e2e-web-live, e2e-web-live-arm64, e2e-game-bot, e2e-postgres, e2e-recovery-drill, e2e-dev-loop, standalone-compose, helm, chart-template, telemetry-default-gate]
+    if: always() && needs.changes.outputs.weblive == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Reads this run's jobs and their logs.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: result of each feature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          FULL: ${{ fromJSON(needs.changes.outputs.scope || '""') == 'full' && '--full' || '' }}
+        run: python3 hack/feature_report.py run "$RUN_ID" ${FULL:+"$FULL"}
+
   # Meant to be the one required status check of the "protect main" ruleset
   # (the maintainer adds "ci gate" there; until then it only reports). It fails
   # when any job of this run failed, was cancelled or timed out, so a red suite
@@ -3043,7 +3140,8 @@ jobs:
   # second step reads the run's job list, so any other job that is missing from
   # `needs` fails the gate instead of slipping past it.
   gate:
-    name: ci gate
+    # The required check must not turn green for a run of a few buckets.
+    name: ${{ inputs.e2e_buckets && 'chosen e2e buckets' || 'ci gate' }}
     needs:
       [
         changes,
@@ -3078,6 +3176,9 @@ jobs:
         e2e-game-bot,
         e2e-postgres,
         e2e-kind-ingress-smoke,
+        e2e-recovery-drill,
+        e2e-dev-loop,
+        feature-report,
         telemetry-default-gate,
         move-parity,
       ]
@@ -3132,13 +3233,13 @@ jobs:
               exit 0
             fi
             jobs="$fresh"
-            running="$(awk -F'\t' '$2 != "completed" && $1 != "ci gate" && $1 != "ci report" && $1 != "e2e capture overhead (kind)"' <<<"$jobs")"
+            running="$(awk -F'\t' '$2 != "completed" && $1 != "ci gate" && $1 != "chosen e2e buckets" && $1 != "ci report" && $1 != "e2e capture overhead (kind)"' <<<"$jobs")"
             [ -z "$running" ] && break
             [ "$round" -lt 4 ] && sleep 15
           done
           bad=0
           while IFS=$'\t' read -r name status conclusion; do
-            case "$name" in "ci gate" | "ci report" | "e2e capture overhead (kind)") continue ;; esac
+            case "$name" in "ci gate" | "chosen e2e buckets" | "ci report" | "e2e capture overhead (kind)") continue ;; esac
             if [ "$status" != completed ]; then
               echo "::error::job '$name' was still $status when the gate ran: add it to the gate job's needs"
               bad=1
@@ -3198,6 +3299,9 @@ jobs:
         e2e-capture-overhead,
         e2e-postgres,
         e2e-kind-ingress-smoke,
+        e2e-recovery-drill,
+        e2e-dev-loop,
+        feature-report,
       ]
     if: always() && (github.event_name != 'workflow_dispatch' || inputs.published_release == '')
     runs-on: ubuntu-latest
@@ -3295,6 +3399,7 @@ jobs:
               'api-postgres',
               'e2e-buckets', 'e2e-go', 'e2e-go-arm64', 'e2e-multicluster', 'e2e-multicluster-arm64', 'e2e-upgrade', 'e2e-upgrade-arm64',
               'e2e-web-live', 'e2e-web-live-arm64', 'e2e-game-bot', 'e2e-capture-overhead', 'e2e-postgres', 'e2e-kind-ingress-smoke',
+              'e2e-recovery-drill', 'e2e-dev-loop', 'feature-report',
             ];
 
             // Maps each workflow job id to how its `name:` field (as reported by
@@ -3331,6 +3436,9 @@ jobs:
               'e2e-capture-overhead': (n) => n === 'e2e capture overhead (kind)',
               'e2e-postgres': (n) => n === 'e2e postgres / amd64 (kind)',
               'e2e-kind-ingress-smoke': (n) => n === 'ingress-nginx smoke (kind)',
+              'e2e-recovery-drill': (n) => n === 'e2e disaster recovery drill (kind)',
+              'e2e-dev-loop': (n) => n === 'e2e local dev loop (kind)',
+              'feature-report': (n) => n === 'feature report',
               'submodule-freshness': (n) => n === 'submodule freshness',
               'dependency-review': (n) => n === 'dependency review',
               'vuln-go': (n) => n === 'vuln (go)',
