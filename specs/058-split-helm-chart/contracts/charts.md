@@ -19,7 +19,7 @@ Every chart lives in `charts/` of the Gameplane repository, carries the Gameplan
 
 1. **One command.** `helm install <chart> oci://ghcr.io/gameplanepanel/charts/<chart> --version <Gameplane version> -n <control-plane namespace>` with the feature's settings. The release name is the chart name.
 2. **Fixed name and namespace.** Any other release name, or a namespace other than the one in the install record, stops the render with a message that gives the right command.
-3. **Preflight.** The chart reads the install record. It stops when the record is missing, when the main install's minor version differs from its own, or when the feature cannot run on that kind of install. An offline render uses the `main.*` values instead and stops when a required one is missing.
+3. **Preflight.** The chart reads the install record. It stops when the record is missing, when the main install's minor version differs from its own, when the chart is newer than the main install, or when the feature cannot run on that kind of install. An offline render uses the `main.*` values instead and stops when a required one is missing.
 4. **Presence record.** The chart renders `gameplane-addon-<name>` ([addon-presence.md](addon-presence.md)). It is an ordinary release object: it goes with `helm uninstall`.
 5. **Same behaviour.** Object names, labels, ports, permissions and defaults of the feature are the ones the main chart renders today, so that hand-over finds them and docs, alerts and dashboards keep matching.
 6. **Network rules.** When the install record says network rules are on, the chart renders the rules for its own Pods and the rules that let its traffic into or out of main parts (for example SFTP endpoint to API). When they are off it renders none.
