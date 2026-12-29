@@ -851,7 +851,7 @@
                           },
                           "layoutAlignSelf": "STRETCH",
                           "variables": {"strokes/0/color": "separator/separator"},
-                          "texts": ["kubelab-control"]
+                          "texts": ["cluster-control"]
                         },
                         {
                           "name": "Table Cell",
@@ -1286,7 +1286,7 @@
                           },
                           "layoutAlignSelf": "STRETCH",
                           "variables": {"strokes/0/color": "separator/separator"},
-                          "texts": ["kubelab-worker-2"]
+                          "texts": ["cluster-worker-2"]
                         },
                         {
                           "name": "Table Cell",

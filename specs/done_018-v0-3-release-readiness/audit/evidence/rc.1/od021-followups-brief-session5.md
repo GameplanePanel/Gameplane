@@ -160,7 +160,7 @@ hand-count every line to 73 across groups, only confirmed the total via
 
 ---
 
-## (b) Items 3/23a — nuclear-option / terraria / minecraft-java Failed/Pulling on kubelab
+## (b) Items 3/23a — nuclear-option / terraria / minecraft-java Failed/Pulling on the test cluster
 
 `modules/` was already populated (`ff19983c` fetched, not empty) — no
 `submodule update --init` needed. Built `gp-module` from `origin/master`
@@ -181,7 +181,7 @@ terraria `passivelemon/terraria-docker:terraria-latest@sha256:d60f2805...`,
 minecraft-java `itzg/minecraft-server:java21@sha256:f7155587...`). This
 rules out a `gp-module validate`-catchable defect as the cause; the "Failed/
 stuck Pulling" symptom lives in the **Module CR reconcile path**
-(`operator/internal/controller/module_controller.go`) and/or kubelab's live
+(`operator/internal/controller/module_controller.go`) and/or the test cluster's live
 `ModuleSource`/registry reachability, not in the checked-in fixtures.
 
 **Reconcile() failure paths** (`module_controller.go:76-153`):
@@ -214,7 +214,7 @@ preview fixes, `audit/findings.md` gp-module section, already merged
 they don't explain the symptom by themselves — but F-161 in particular
 ("schema validation skips required CRD fields") means a bundle that used
 to silently pass `gp-module validate`/the controller's own schema check
-pre-#441 could now legitimately fail post-#441 if kubelab's currently
+pre-#441 could now legitimately fail post-#441 if the test cluster's currently
 *applied* Module version predates that fix and has a real schema gap that
 was never caught. That's a second, independent candidate cause worth
 checking live.
@@ -222,11 +222,11 @@ checking live.
 **Per-module assessment (bundle content is clean; root cause needs live
 confirmation):**
 
-| Module | Likely cause | Evidence (repo-only) | Live kubelab confirmation needed |
+| Module | Likely cause | Evidence (repo-only) | Live test cluster confirmation needed |
 |---|---|---|---|
 | **minecraft-java** | Matches F-258's churn signature exactly — OD-021's own item 23(a) resolution says "check it against F-258/#445" before copying it for the audit's `audit018-test-template` fixture. | `module_controller.go:115,378-397` (`markPullingTransition`, no generation predicate on the watch — verify against `SetupWithManager`, not re-checked here); `findings.md:2915-2927`. | `kubectl get module minecraft-java -o yaml` watched over ~30s: if `status.phase` and the `Pulling` condition's `lastTransitionTime` are flapping every reconcile with `status.conditions[Failed].reason` non-empty underneath, it's F-258, not a real pull failure — the fix is PR #445 merging, not a modules-repo change. |
-| **nuclear-option** | `ghcr.io/valgulnecron/...@sha256:1be11d39...` is an org-owned GHCR image; a genuine `PullFailed` on kubelab (vs. the F-258 churn) would mean either the digest was never pushed / was pushed under a different tag+digest since the module bundle's `module.yaml` version (`1.0.0`) was last cut, or GHCR auth/anonymous-pull is failing from kubelab's nodes specifically. | Digest is well-formed (64 hex chars) but its *existence in the registry* can't be checked without registry/network access from this scout session. | `kubectl describe module nuclear-option -n gameplane-system` for the `Reason`/`Message` on the `Ready`/`Pulling` conditions (distinguishes `PullFailed` "manifest unknown" from `DigestMismatch` from F-258 churn); if `PullFailed`, `crane manifest ghcr.io/valgulnecron/gameplane/nuclear-option@sha256:1be11d39...` (or equivalent) from a node/pod with kubelab's network path to confirm the digest actually resolves. |
-| **terraria** | `passivelemon/terraria-docker:terraria-latest@sha256:d60f2805...` is a third-party Docker Hub image; Docker Hub's anonymous-pull rate limit (100 pulls/6h per source IP) is a standing hazard for a shared-egress cluster like kubelab and is a very plausible non-code cause distinct from F-258 — this would show as `ImagePullBackOff` on the **GameServer pod**, not the Module CR, so it may be a *different* failure than what "Module Failed" implies; needs disambiguating live whether "Failed" here means the Module CR or a resulting GameServer's pod. | None in-repo; this is an operational/registry-availability question. | Check whether `kubectl get module terraria` itself is `Failed` (Module-bundle pull, i.e. the git/OCI `ModuleSource` fetch of `modules/terraria/`) vs. a `GameServer` using the `terraria` `GameTemplate` sitting in pod `ImagePullBackOff` (image pull of `passivelemon/terraria-docker`) — these are two different Kubernetes objects and OD-021 items 3/23(a) don't disambiguate which is actually broken on kubelab. If it's the pod, check `kubectl describe pod` for `429 Too Many Requests` from Docker Hub. |
+| **nuclear-option** | `ghcr.io/valgulnecron/...@sha256:1be11d39...` is an org-owned GHCR image; a genuine `PullFailed` on the test cluster (vs. the F-258 churn) would mean either the digest was never pushed / was pushed under a different tag+digest since the module bundle's `module.yaml` version (`1.0.0`) was last cut, or GHCR auth/anonymous-pull is failing from the test cluster's nodes specifically. | Digest is well-formed (64 hex chars) but its *existence in the registry* can't be checked without registry/network access from this scout session. | `kubectl describe module nuclear-option -n gameplane-system` for the `Reason`/`Message` on the `Ready`/`Pulling` conditions (distinguishes `PullFailed` "manifest unknown" from `DigestMismatch` from F-258 churn); if `PullFailed`, `crane manifest ghcr.io/valgulnecron/gameplane/nuclear-option@sha256:1be11d39...` (or equivalent) from a node/pod with the test cluster's network path to confirm the digest actually resolves. |
+| **terraria** | `passivelemon/terraria-docker:terraria-latest@sha256:d60f2805...` is a third-party Docker Hub image; Docker Hub's anonymous-pull rate limit (100 pulls/6h per source IP) is a standing hazard for a shared-egress cluster like the test cluster and is a very plausible non-code cause distinct from F-258 — this would show as `ImagePullBackOff` on the **GameServer pod**, not the Module CR, so it may be a *different* failure than what "Module Failed" implies; needs disambiguating live whether "Failed" here means the Module CR or a resulting GameServer's pod. | None in-repo; this is an operational/registry-availability question. | Check whether `kubectl get module terraria` itself is `Failed` (Module-bundle pull, i.e. the git/OCI `ModuleSource` fetch of `modules/terraria/`) vs. a `GameServer` using the `terraria` `GameTemplate` sitting in pod `ImagePullBackOff` (image pull of `passivelemon/terraria-docker`) — these are two different Kubernetes objects and OD-021 items 3/23(a) don't disambiguate which is actually broken on the test cluster. If it's the pod, check `kubectl describe pod` for `429 Too Many Requests` from Docker Hub. |
 | **modules submodule vs. operator** | Given F-258 as the leading hypothesis, the fix is **operator-side** (PR #445, already open) — no `modules/` submodule change needed for minecraft-java. `nuclear-option`/`terraria` may turn out to be operator-side (F-258 churn again) or `modules/`-side (a stale/rotated digest pin needing a `module.yaml`/`template.yaml` version bump + re-push), but that split can't be determined without the live `describe`/`get -o yaml` output above. | — | Live `describe` output for all three, cross-referenced against whether `#445` alone (once merged) makes the "stuck Pulling" symptom disappear without any `modules/` change. |
 
 ---
@@ -335,7 +335,7 @@ elsewhere in the operator, but no reconciler ever sets either one.
   (would need the actual API routes/handlers per procedure, out of scope
   for a read-only scout pass) — flagged as an open sizing question rather
   than a settled bucket split.
-- For (b), could not reach kubelab from this scout session (read-only,
+- For (b), could not reach the test cluster from this scout session (read-only,
   no live-cluster tooling used), so per-module root cause is evidence-based
   hypothesis (F-258 churn as leading cause, registry-reachability as
   secondary) rather than a confirmed diagnosis; the "what needs live

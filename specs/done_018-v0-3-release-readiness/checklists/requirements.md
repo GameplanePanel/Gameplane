@@ -31,5 +31,5 @@
 
 ## Notes
 
-- The product under audit is a cluster control panel, so "kubelab", "cluster", and "game server" are domain terms, not implementation leakage.
+- The product under audit is a cluster control panel, so "test cluster", "cluster", and "game server" are domain terms, not implementation leakage.
 - Unsettled values (deploy strategy, severity threshold, meaning of "no longer beta", report location) are tracked in `OPEN-DECISIONS.md` rather than as clarification markers, per project rule.
