@@ -183,8 +183,17 @@ Then:
 1. Pause automated sync on the Gameplane Application.
 2. Change its version and remove the old settings in one commit. Sync, and look at the preview: only workloads, roles and network rules may be listed for deletion.
 3. Check that the kept objects are still there: `kubectl -n gameplane-system get pvc,secret,service`.
-4. Add one Application per add-on, with `helm.releaseName` set to the chart name and the same destination namespace.
-5. Turn automated sync on again.
+4. Add one Application for each add-on you use except DNS, with `helm.releaseName` set to the chart name and the same destination namespace. An add-on cannot read the main install in a render, so give it the facts under [`main.*`](../addons.md#renders-without-a-cluster).
+5. Install DNS with Helm instead, because [Argo CD must not manage it](../argocd.md). Helm 4 takes over what Argo CD had applied, with the two flags at the end:
+
+   ```sh
+   helm install gameplane-dns oci://ghcr.io/gameplanepanel/charts/gameplane-dns \
+     --version <version> --namespace gameplane-system -f dns-values.yaml \
+     --take-ownership --force-conflicts
+   ```
+
+   Without `--take-ownership`, Helm refuses the kept objects. Without `--force-conflicts`, the API server does.
+6. Turn automated sync on again.
 
 Argo CD cannot read a generated Secret back, so an add-on would write a new one over it. Name the existing Secrets in the add-on's values: `hostKeySecret` and `serviceTokenSecret` for SFTP, `authSecretRef` for the syslog bridge, with the same Secret in `api.audit.webhook.authSecretRef` of the main chart.
 
@@ -194,9 +203,14 @@ Flux runs Helm in the cluster, so the move works as it does with Helm: change th
 
 ## Going back
 
-You can return to the release before the split. First read what else that release changes: a newer database cannot always be opened by an older panel, so restore the backup you made if the older panel refuses to start.
+You can return to the release before the split. The older panel refuses to start on the database of the newer one, so you need the backup you made before the upgrade. Restore it after step 3.
 
-1. Uninstall the add-ons. **`gameplane-node-diagnostics` deletes its captures**, so copy the ones you need first.
+1. Uninstall the add-ons. **`gameplane-node-diagnostics` deletes its captures**, so copy the ones you need first. If you had it, wait until its namespace is gone:
+
+   ```sh
+   kubectl wait --for=delete namespace/gameplane-diagnostics --timeout=5m
+   ```
+
 2. Give the kept objects back to the main release. Run the commands of the add-ons you had.
 
    Telemetry receiver:
