@@ -36,6 +36,11 @@ const loginRoute = new Route({
   getParentRoute: () => rootRoute,
   path: "/login",
   component: LoginPage,
+  // /login?signed-out, with or without a value, keeps the page from
+  // redirecting to the only SSO provider.
+  validateSearch: (search: Record<string, unknown>): { "signed-out"?: true } => ({
+    "signed-out": search["signed-out"] === undefined ? undefined : true,
+  }),
 });
 
 const shareRoute = new Route({

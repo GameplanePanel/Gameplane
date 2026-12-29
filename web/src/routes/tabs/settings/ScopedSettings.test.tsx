@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -203,6 +203,12 @@ it("previews and saves the combined custom version and loader on the selected se
   await refresh();
   await waitFor(() => expect(save).toBeEnabled());
   fireEvent.click(save);
+  // The current version is not comparable, so the change must be confirmed.
+  // This user cannot create backups, so the dialog asks for the acknowledgement.
+  const dialog = await screen.findByRole("dialog");
+  expect(writes).toHaveLength(0);
+  await userEvent.click(within(dialog).getByRole("checkbox", { name: "I understand this can break the world" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Change without a backup" }));
   await waitFor(() => expect(writes).toEqual([
     { uid: target.uid, resourceVersion: "23", fields: { version: "1.19+fabric" } },
   ]));

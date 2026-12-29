@@ -75,4 +75,41 @@ test.describe("login", () => {
     expect(text).not.toContain("no such user");
     expect(text).not.toContain("wrong password");
   });
+
+  test("an SSO-only install goes straight to its provider, but not after signing out", async ({ page }) => {
+    test.skip(
+      process.env.GAMEPLANE_E2E_TARGET === "live",
+      "turning local accounts off would lock the other live tests out",
+    );
+    // The mock API runs in a service worker, which page.route cannot override.
+    await page.addInitScript(() => {
+      const fetchFromNetwork = window.fetch.bind(window);
+      window.fetch = (resource, options) => {
+        const url = resource instanceof Request ? resource.url : resource;
+        if (new URL(url, location.href).pathname !== "/auth/providers") return fetchFromNetwork(resource, options);
+        return Promise.resolve(Response.json({
+          providers: [{ name: "corp", kind: "oidc", label: "Acme SSO" }],
+          autoRedirect: true,
+        }));
+      };
+    });
+    // The worker forwards page loads itself, so only the context sees them.
+    let starts = 0;
+    await page.context().route("**/auth/oidc/corp/start", (route) => {
+      starts++;
+      return route.fulfill({ contentType: "text/html", body: "<h1>Acme sign-in</h1>" });
+    });
+
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "Acme sign-in" })).toBeVisible();
+    expect(starts).toBe(1);
+
+    // The mock API treats every visitor as signed in.
+    await page.goto("/");
+    await page.getByRole("button", { name: /user menu/i }).click();
+    await page.getByRole("menuitem", { name: /sign out/i }).click();
+    await page.waitForURL(/\/login\?signed-out/);
+    await expect(page.getByRole("button", { name: /Continue with Acme SSO/ })).toBeVisible();
+    expect(starts).toBe(1);
+  });
 });

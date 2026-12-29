@@ -124,6 +124,9 @@ var Catalog = []PermGroup{
 		{Key: "destinations:read", Label: "View backup destinations", Namespaced: true},
 		{Key: "destinations:manage", Label: "Create, edit, and delete backup destinations", Namespaced: true},
 	}},
+	{Resource: "dns", Label: "DNS", Permissions: []Permission{
+		{Key: "dns:publish", Label: "Publish server names in a selected DNS zone", Namespaced: true},
+	}},
 	{Resource: "cluster", Label: "Cluster", Permissions: []Permission{
 		{Key: "cluster:registrations:read", Label: "View selected registrations"},
 		{Key: "cluster:register", Label: "Register a workload cluster"},

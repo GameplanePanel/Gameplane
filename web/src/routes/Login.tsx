@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   Archive,
   Code,
@@ -22,11 +22,16 @@ import { APIError } from "@/lib/api";
 import { bindBrowserSession } from "@/lib/browserSession";
 import { Auth } from "@/lib/endpoints";
 import { enforceUnauthenticatedTheme } from "@/lib/enforceUnauthenticatedTheme";
+import { autoRedirectToSSO } from "@/lib/ssoRedirect";
 import { SAFE_MODE_SESSION_KEY } from "@/lib/useThemePreferences";
 import { CompactLanguagePicker } from "@/components/settings/CompactLanguagePicker";
 import { AcceptMemberInvitation } from "@/components/access/AcceptMemberInvitation";
 import type { LoginProvider } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
+
+// How long the page may stay blank before it shows anyway, so a slow API or a
+// redirect that goes nowhere can't block sign-in.
+const MAX_BLANK_MS = 2000;
 
 // IMPORTANT: This pre-auth surface must not display any internal
 // cluster metrics, server counts, hostnames, or version strings. The
@@ -35,6 +40,9 @@ export function LoginPage() {
   const intl = useOptionalIntl();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  // Set by the sign-out links: redirecting then would sign the user straight
+  // back in, because the identity provider's own session is still open.
+  const signedOut = useSearch({ from: "/login" })["signed-out"] === true;
   const [u, setU] = useState("");
   const [p, setP] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -45,9 +53,11 @@ export function LoginPage() {
     if (invitation) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
   }, [invitation]);
   // Enabled login methods, fetched pre-auth. null = not loaded (failed or
-  // pending) — the password form stays visible then, so a failed/slow
-  // fetch never blocks sign-in.
+  // slow) — the password form shows then, so that never blocks sign-in.
   const [providers, setProviders] = useState<LoginProvider[] | null>(null);
+  // Blank until the login methods are known, and while leaving for the only
+  // SSO provider, so the page doesn't flash on the way there.
+  const [blank, setBlank] = useState(true);
   // Self-service reset isn't wired up (admins reset via the CLI), so "Forgot?"
   // just reveals an inline hint rather than linking to a non-existent flow.
   const [forgot, setForgot] = useState(false);
@@ -59,17 +69,24 @@ export function LoginPage() {
 
   useEffect(() => {
     let active = true;
+    const timer = setTimeout(() => setBlank(false), MAX_BLANK_MS);
     void Auth.providers()
       .then((r) => {
-        if (active) setProviders(r.providers);
+        if (!active) return;
+        setProviders(r.providers);
+        // An invited person sets a password on this page first.
+        const leaving = !signedOut && !invitation && autoRedirectToSSO(r);
+        if (!leaving) setBlank(false);
       })
       .catch(() => {
-        /* local-only fallback — leave providers null */
+        // local-only fallback — leave providers null
+        if (active) setBlank(false);
       });
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, []);
+  }, [signedOut, invitation]);
 
   // Shared by the form submit and the safe-mode link below the form: the
   // same credentials flow, but the safe-mode variant plants the session
@@ -114,6 +131,7 @@ export function LoginPage() {
   const localEnabled = providers === null || providers.some((x) => x.kind === "local");
 
   if (invitation) return <AcceptMemberInvitation token={invitation} onSignIn={() => setInvitation(null)} />;
+  if (blank) return <div className="h-full bg-background" aria-busy="true" />;
 
   return (
     <div className="grid h-full grid-cols-1 md:grid-cols-2">

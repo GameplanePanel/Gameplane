@@ -182,6 +182,7 @@ export const handlers = [
         { kind: "local", label: "Local account" },
         { kind: "oidc", label: "Keycloak" },
       ],
+      autoRedirect: true,
     }),
   ),
   // Pre-auth instance default language (spec 019). The dashboard asks for it
@@ -859,7 +860,7 @@ export const handlers = [
  * username/password form, just the provider button). MSW matches array
  * order, so this override must precede the default `/auth/providers`
  * handler. Served when localStorage.getItem("gameplane-e2e-dataset") ===
- * "sso-only".
+ * "sso-only". Two providers, so the page stays instead of redirecting.
  */
 export function buildSsoOnlyHandlers() {
   return [
@@ -869,6 +870,7 @@ export function buildSsoOnlyHandlers() {
           { kind: "oidc", label: "Keycloak" },
           { kind: "oidc", label: "Google" },
         ],
+        autoRedirect: true,
       }),
     ),
     ...handlers,
@@ -1066,6 +1068,7 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
           { kind: "oidc", label: "Keycloak" },
           { kind: "oidc", label: "Google" },
         ],
+        autoRedirect: true,
       }),
     ),
 
@@ -1780,6 +1783,10 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
           description: "Manage game servers, backups, templates, and schedules.",
           builtin: true,
           permissions: ["servers:inventory", "servers:create"],
+          defaults: {
+            description: "Manage game servers, backups, templates, and schedules.",
+            permissions: ["servers:read", "servers:write"],
+          },
         },
         {
           name: "viewer", transferable: true, editable: true, deletable: false,
