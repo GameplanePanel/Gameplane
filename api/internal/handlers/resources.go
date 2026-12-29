@@ -866,6 +866,8 @@ var errTemplateRefImmutable = errors.New(
 //     mapping points the server's DNS records at an address the user types. On an existing
 //     server checkServerFieldDiff and the typed settings route require
 //     settings.networking.edit on that field, which broad write access does not include.
+//   - spec.networking.hostname and spec.networking.dns.publish: Publishing a new name in a
+//     connected DNS zone requires dns:publish for that zone (see dns_publish_access.go).
 //   - spec.networking.serviceAnnotations: Requires admin privileges. The
 //     annotations reach the server's Service unchanged, and external-dns reads the DNS name
 //     and the address to publish from them.
@@ -972,7 +974,13 @@ func validateGameServer(ctx context.Context, k *kube.Client, cl, ns, name string
 		}
 	}
 
-	// 3c. Validate spec.networking.serviceAnnotations and the commands of
+	// 3c. Validate the name the server publishes in a connected DNS zone. A
+	// CSI restore keeps the name of its source.
+	if err := validateDNSName(ctx, k, cl, ns, desired, inputOwner); err != nil {
+		return err
+	}
+
+	// 3d. Validate spec.networking.serviceAnnotations and the commands of
 	// spec.probes. No settings permission covers them, so broad write access
 	// must not either. A CSI restore keeps those of its source.
 	if !isAdmin {

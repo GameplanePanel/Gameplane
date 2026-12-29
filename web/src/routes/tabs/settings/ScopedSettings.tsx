@@ -3,6 +3,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { Button, Tabs } from "@heroui/react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { api, APIError, settingsRevisionHeaders } from "@/lib/api";
+import { MAX_SAVE_ATTEMPTS, isWriteConflict } from "@/lib/backupBeforeChange";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { useMediaQuery } from "@/lib/media";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
@@ -12,9 +13,11 @@ import { ManagedContentField } from "@/components/server/ManagedContentField";
 import { plainLaunchArguments } from "@/lib/contentConfig";
 import { resolveCustomVersion, selectedVersion, versionChoice } from "@/lib/customVersion";
 import { publicCertificatePem, settingFieldLabel, settingLabels, validShutdownGrace } from "@/lib/settingFields";
+import { versionChangeRisks, type VersionOptions, type VersionRisk, type VersionSelection } from "@/lib/versionChange";
 import { validRolloutEdit, validTemplateRollout } from "@/lib/templateRollout";
 import { VersionPicker } from "./Version";
 import { TemplateRolloutEditor } from "./TemplateRolloutEditor";
+import { VersionChangeDialog } from "./VersionChangeDialog";
 import { ScopedTunnelCredentials } from "./ScopedTunnelCredentials";
 import { tunnelRecipient, useTunnelPresence } from "./useTunnelPresence";
 import { editableControl, fieldPreview, useSettingsDrafts, useTypedSettings, type Draft, type Section } from "./useTypedSettings";
@@ -159,6 +162,14 @@ export function ScopedSettings({
   );
 }
 
+// A risky version change waiting for the user's confirmation.
+interface PendingVersion {
+  options?: VersionOptions;
+  from: VersionSelection;
+  to: VersionSelection;
+  risks: VersionRisk[];
+}
+
 export function FieldEditor({
   target,
   section,
@@ -181,6 +192,7 @@ export function FieldEditor({
   const canEnable = !tunnel.read || tunnel.status?.configured === true;
   // Reopening this section while its PUT is in flight must not offer a second
   // edit that would then be cleared by the first request's success handler.
+  const [pendingVersion, setPendingVersion] = useState<PendingVersion | null>(null);
   const saving = useIsMutating({mutationKey: queryKey}) > 0 || (networking && tunnel.saving);
   const baseline = draft?.base ?? data;
   const values: Record<string, unknown> = {};
@@ -230,19 +242,37 @@ export function FieldEditor({
     requests[key] = fieldPreview(section, key, parsed.value, ctrl.kind === "password");
   }
   const permitted = useServerActionDecisions(target, requests);
-  const canSave =
-    valid && !saving && Object.keys(values).length > 0 && Object.keys(requests).every((key) => permitted(key));
+  const writable =
+    valid && Object.keys(values).length > 0 && Object.keys(requests).every((key) => permitted(key));
+  const canSave = writable && !saving;
   const save = useMutation({
     mutationKey: queryKey,
-    mutationFn: async () => {
-      if (!canSave || !baseline || baseline.uid !== target.uid)
+    mutationFn: async ({ backedUp = false }: { backedUp?: boolean }) => {
+      // Not canSave: a render between mutate() and this call already sees this
+      // save as the one in progress.
+      if (!writable || !baseline || baseline.uid !== target.uid)
         throw new Error(intl.formatMessage(messages.denied));
-      return api<Section>(path, {
+      const write = (reviewed: Section) => api<Section>(path, {
         method: "PUT",
         cluster: target.cluster,
-        headers: settingsRevisionHeaders(baseline.settingsRevision),
-        body: { uid: baseline.uid, resourceVersion: baseline.resourceVersion, fields: values },
+        headers: settingsRevisionHeaders(reviewed.settingsRevision),
+        body: { uid: reviewed.uid, resourceVersion: reviewed.resourceVersion, fields: values },
       });
+      if (!backedUp) return write(baseline);
+      // The backup itself changed the server's revision, and the operator may
+      // still be updating the server. Only the edited fields must be unchanged.
+      for (let attempt = 1; ; attempt++) {
+        const latest = await api<Section>(path, { cluster: target.cluster, captureSettingsRevision: true });
+        const changed = latest.uid !== baseline.uid || Object.keys(values).some((key) =>
+          JSON.stringify(latest.fields[key]) !== JSON.stringify(baseline.fields[key]) ||
+          !editableControl(latest.controls?.[key], baseline.controls?.[key]));
+        if (changed) throw new APIError(409, intl.formatMessage(messages.conflict));
+        try {
+          return await write(latest);
+        } catch (error) {
+          if (attempt >= MAX_SAVE_ATTEMPTS || !isWriteConflict(error)) throw error;
+        }
+      }
     },
     onSuccess: async () => {
       changeDraft();
@@ -253,11 +283,40 @@ export function FieldEditor({
       ]);
     },
   });
+  // Kept mounted when a refresh fails, so that does not end a running backup.
+  const versionDialog = pendingVersion && (
+    <VersionChangeDialog
+      key="version-change"
+      target={target}
+      {...pendingVersion}
+      onCancel={() => setPendingVersion(null)}
+      onProceed={({ backedUp }) => {
+        setPendingVersion(null);
+        save.mutate({ backedUp });
+      }}
+    />
+  );
   if (loading) return <p role="status">{intl.formatMessage(messages.loading)}</p>;
-  if (!data || !baseline) return <p role="alert">{intl.formatMessage(messages.denied)}</p>;
+  if (!data || !baseline) return <>{versionDialog}<p role="alert">{intl.formatMessage(messages.denied)}</p></>;
+  const locked = saving || pendingVersion !== null;
+  const requestSave = () => {
+    if (!canSave || locked) return;
+    const edited = section === "version" ? draft?.edits.version : undefined;
+    if (edited !== undefined) {
+      const options = data.controls?.version?.versionChoices;
+      const from = versionChoice(displayInput(baseline.fields.version, "string"));
+      const to = versionChoice(edited);
+      const risks = versionChangeRisks(options, from, to);
+      if (risks.length > 0) {
+        setPendingVersion({ options, from, to, risks });
+        return;
+      }
+    }
+    save.mutate({});
+  };
   const change = (key: string, text: string, useDefault = false) => {
     const control = data.controls?.[key];
-    if (saving || !editableControl(control, baseline.controls?.[key])) return;
+    if (locked || !editableControl(control, baseline.controls?.[key])) return;
     save.reset();
     const edits = { ...draft?.edits };
     const original = baseline.fields[key];
@@ -271,7 +330,7 @@ export function FieldEditor({
   const inputStyle =
     "min-h-9 w-full max-w-xl rounded-md border border-border bg-surface px-3 py-1.5 text-sm disabled:opacity-65";
   return (
-    <div className="space-y-5">
+    <>{versionDialog}<div className="space-y-5">
       {Object.entries(data.fields).map(([key, val]) => {
         const control = data.controls?.[key];
         const kind = control?.kind ?? "string";
@@ -285,7 +344,7 @@ export function FieldEditor({
               controls={tunnel}
               savedProvider={data.fields["tunnel.provider"]}
               enabled={data.fields["tunnel.enabled"] === true}
-              locked={saving || !!draft}
+              locked={locked || !!draft}
             />
           );
         const label =
@@ -302,10 +361,10 @@ export function FieldEditor({
           return <ManagedContentField key={key} label={label}
             canRemove={editable && control.removalOnly}
             removing={editable && draft?.edits[key] === ""}
-            onRemove={() => change(key,"",true)} onUndo={() => change(key,"")} disabled={saving}/>;
+            onRemove={() => change(key,"",true)} onUndo={() => change(key,"")} disabled={locked}/>;
         }
         const text = (editable ? draft?.edits[key] : undefined) ?? displayInput(val, kind, control?.choices);
-        const disabled = !editable || saving || (recipientLocked && tunnelRecipient(key));
+        const disabled = !editable || locked || (recipientLocked && tunnelRecipient(key));
         if (section === "version" && key === "templateRollout") {
           const parsed = parseInput(text, kind);
           if (kind !== "json" || !parsed.valid || !validTemplateRollout(parsed.value)) {
@@ -315,11 +374,12 @@ export function FieldEditor({
             disabled={disabled} onChange={value => change(key, displayInput(value, kind))} />;
         }
         if (section === "version" && key === "version") {
-          const locked = disabled || !control?.versionChoices;
+          const readOnly = disabled || !control?.versionChoices;
           return <div key={key} className="space-y-3">
-            <VersionPicker value={versionChoice(text)} options={control?.versionChoices} disabled={locked}
+            <VersionPicker value={versionChoice(text)} options={control?.versionChoices} disabled={readOnly}
+              stored={versionChoice(displayInput(baseline.fields[key], kind))}
               onChange={(choice) => change(key, selectedVersion(choice))} />
-            {!locked && text && <Button size="sm" variant="outline" onPress={() => change(key, "", true)}>
+            {!readOnly && text && <Button size="sm" variant="outline" onPress={() => change(key, "", true)}>
               {intl.formatMessage(messages.inherit)}
             </Button>}
           </div>;
@@ -433,7 +493,7 @@ export function FieldEditor({
           <Button
             size="sm"
             variant="ghost"
-            isDisabled={!draft || saving}
+            isDisabled={!draft || locked}
             onPress={() => {
               changeDraft();
               save.reset();
@@ -442,13 +502,13 @@ export function FieldEditor({
           >
             {intl.formatMessage(messages.discard)}
           </Button>
-          <Button size="sm" isDisabled={!canSave || saving} onPress={() => save.mutate()}>
+          <Button size="sm" isDisabled={!canSave || locked} onPress={requestSave}>
             {intl.formatMessage(messages.save)}
           </Button>
         </div>
       ) : section === "game" && (
         <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.you_need_permission_to_change_this", defaultMessage: "You need permission to change this server's settings.", description: "Settings tab: footer text shown to users who can view but not change this server's settings" })}</p>
       )}
-    </div>
+    </div></>
   );
 }
