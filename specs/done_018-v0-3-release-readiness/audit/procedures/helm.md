@@ -4,7 +4,7 @@ Shared conventions: [conventions.md](conventions.md). Every live `helm upgrade g
 
 ### oidc-authentication
 
-**Preconditions:** External OIDC IdP available (e.g., Keycloak, Auth0, or similar; kubelab cluster must reach it). Credentials and IdP metadata configured but not yet enabled in Gameplane.
+**Preconditions:** External OIDC IdP available (e.g., Keycloak, Auth0, or similar; the test cluster must reach it). Credentials and IdP metadata configured but not yet enabled in Gameplane.
 
 **Resources created:** none.
 
@@ -83,7 +83,7 @@ Shared conventions: [conventions.md](conventions.md). Every live `helm upgrade g
 
 **Cleanup:** Helm upgrade with S3 settings empty; delete Secret; clear S3 bucket.
 
-**Automatable?** no (blocked candidate: needs S3-compatible storage; alternative: mock S3 via MinIO if available on kubelab).
+**Automatable?** no (blocked candidate: needs S3-compatible storage; alternative: mock S3 via MinIO if available on the test cluster).
 
 ---
 
@@ -203,12 +203,12 @@ Shared conventions: [conventions.md](conventions.md). Every live `helm upgrade g
 **Resources created:** audit018-netpol-test (GameServer in gamesNamespace, created and deleted by this procedure, used only to produce a game pod to check selectors against). The NetworkPolicy objects themselves are the chart's own fixed-name objects — with default values this is `default-deny-ingress`, `default-deny-egress`, `allow-agent-to-apiserver`, `allow-api-to-agent`, `allow-kubelet-probes`, `allow-game-public-egress` (gameEgress.enabled defaults true), `allow-backup-restore-egress` (backupEgress defaults enabled), `allow-sentinel-ingress`, `allow-sentinel-to-apiserver`, `allow-sentinel-to-game`, and `allow-sentinel-to-game-egress`, plus `allow-prometheus-to-agent` when serviceMonitors.enabled is set with a non-empty scrapeNamespaceSelector — not audit018-named or audit018-labeled; they are Helm-managed, not created by this procedure with `kubectl`. The operator additionally creates per-GameServer ingress (and tunnel) NetworkPolicies outside this chart template.
 
 **Steps:**
-1. Run: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'networkPolicies.enabled=true'` and wait for Helm to apply. Note: `networkPolicies.enabled` defaults to `true` in `charts/gameplane/values.yaml:327-328`, and kubelab's baseline (`audit/evidence/baseline/helm-values.json`) does not override it, so this is a no-op against kubelab — it does not newly enable anything.
+1. Run: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'networkPolicies.enabled=true'` and wait for Helm to apply. Note: `networkPolicies.enabled` defaults to `true` in `charts/gameplane/values.yaml:327-328`, and the test cluster's baseline (`audit/evidence/baseline/helm-values.json`) does not override it, so this is a no-op against the test cluster — it does not newly enable anything.
 2. Verify NetworkPolicy objects exist in gamesNamespace: `kubectl get networkpolicies -n gameplane-games | wc -l` (expect >0 — with the chart's default values this is 11 fixed-name policies, see Resources created above, plus any per-GameServer policies the operator has created).
 3. Verify the default-deny-ingress policy renders as the chart defines it (`templates/networkpolicies.yaml`): `kubectl get networkpolicy default-deny-ingress -n gameplane-games -o jsonpath='{.spec.podSelector} {.spec.ingress}'` (expect `{}` for podSelector, matching every pod in the namespace, and an empty list for ingress — the default-deny baseline the template actually renders when networkPolicies.enabled=true).
 4. Create a test GameServer (`audit018-netpol-test`, labeled `gameplane.io/audit: "018"`, using the `minecraft-java` template) and wait for its pod to start. Do **not** try to find "the" NetworkPolicy applied to it by filtering `kubectl get networkpolicies -n gameplane-games -l app.kubernetes.io/name=gameplane-game` or any other label selector — the chart labels these NetworkPolicy *objects* only via the shared `gameplane.labels` helper (`app.kubernetes.io/instance`, `app.kubernetes.io/version`, `app.kubernetes.io/managed-by`; `charts/gameplane/templates/_helpers.tpl:88-92`), which never includes `app.kubernetes.io/name`, so that filter returns zero objects even though the policies exist and apply. Instead list every policy unfiltered and read `spec.podSelector` from each: `kubectl get networkpolicies -n gameplane-games -o yaml`. Confirm the test pod's own labels (`kubectl get pod -n gameplane-games -l app.kubernetes.io/instance=audit018-netpol-test -o jsonpath='{.items[0].metadata.labels}'`, expect `app.kubernetes.io/name=gameplane-game` among them, set by the StatefulSet pod-template builder at `operator/internal/controller/gameserver_controller.go:1371-1375` (name at line 1372; `ss.Spec.Template.Labels = labels` at line 1379) — not line 573, which is the game Service's selector, not a pod label) match `default-deny-ingress`'s empty podSelector (matches every pod) and `allow-kubelet-probes`'/`allow-api-to-agent`'s `matchLabels: {app.kubernetes.io/name: gameplane-game}` (`charts/gameplane/templates/networkpolicies.yaml:85` for allow-api-to-agent, `:145` for allow-kubelet-probes).
 5. Delete the test GameServer: `kubectl delete gameserver audit018-netpol-test -n gameplane-games --wait=true`.
-6. **Do not run this step against kubelab as written.** `networkPolicies.enabled` defaults to `true` (`charts/gameplane/values.yaml:327-328`) and kubelab's baseline does not override it, so `--set 'networkPolicies.enabled=false'` is not a "revert" — it is a baseline write that deletes every pre-existing chart NetworkPolicy (all 11 fixed-name policies listed under Resources created, including `default-deny-egress`, which `conventions.md`/`rounds.md` setup relies on staying present for the `audit018-restic` NetworkPolicy to make sense) from any pre-existing GameServers, not just this procedure's test object. Setting it `false` also flips the operator to `--game-ingress-policy=false` (`charts/gameplane/templates/operator.yaml:314-323`), which deletes the per-GameServer ingress NetworkPolicies of every pre-existing GameServer in the cluster. Disabling and re-enabling it, even temporarily, is a baseline change requiring OD-level approval before it is attempted; absent that approval, skip this step (there is nothing to revert, since step 1 was a no-op) and leave/confirm `networkPolicies.enabled=true`.
+6. **Do not run this step against the test cluster as written.** `networkPolicies.enabled` defaults to `true` (`charts/gameplane/values.yaml:327-328`) and the test cluster's baseline does not override it, so `--set 'networkPolicies.enabled=false'` is not a "revert" — it is a baseline write that deletes every pre-existing chart NetworkPolicy (all 11 fixed-name policies listed under Resources created, including `default-deny-egress`, which `conventions.md`/`rounds.md` setup relies on staying present for the `audit018-restic` NetworkPolicy to make sense) from any pre-existing GameServers, not just this procedure's test object. Setting it `false` also flips the operator to `--game-ingress-policy=false` (`charts/gameplane/templates/operator.yaml:314-323`), which deletes the per-GameServer ingress NetworkPolicies of every pre-existing GameServer in the cluster. Disabling and re-enabling it, even temporarily, is a baseline change requiring OD-level approval before it is attempted; absent that approval, skip this step (there is nothing to revert, since step 1 was a no-op) and leave/confirm `networkPolicies.enabled=true`.
 
 **Expected:** NetworkPolicy objects exist in gamesNamespace under the chart's default values (`networkPolicies.enabled=true`, unchanged by this procedure). Policies enforce ingress/egress rules as defined in the chart.
 
@@ -247,13 +247,13 @@ Shared conventions: [conventions.md](conventions.md). Every live `helm upgrade g
 **Resources created:** none (policies are defined in chart; test may create audit018-game-egress-test GameServer).
 
 **Steps:**
-0. Record the current gameEgress.enabled setting: `helm get values gameplane -n gameplane-system -a -o json | jq -r '.networkPolicies.gameEgress.enabled' > /tmp/audit018-gameegressenabled-before.txt`. `-a` returns the computed values, chart defaults included, so this is the effective value even when the release never overrode it (`true` on kubelab). Do not add jq's `// "true"` fallback: `//` also replaces an explicit `false`.
+0. Record the current gameEgress.enabled setting: `helm get values gameplane -n gameplane-system -a -o json | jq -r '.networkPolicies.gameEgress.enabled' > /tmp/audit018-gameegressenabled-before.txt`. `-a` returns the computed values, chart defaults included, so this is the effective value even when the release never overrode it (`true` on the test cluster). Do not add jq's `// "true"` fallback: `//` also replaces an explicit `false`.
 1. Ensure networkPolicies.enabled=true (run network-policies-enforcement first if needed).
 2. Run: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'networkPolicies.gameEgress.enabled=true'` and wait for Helm to apply.
 3. Verify NetworkPolicy for game egress exists: `kubectl get networkpolicies -n gameplane-games | grep -i egress` or inspect the policy YAML to confirm it allows only TCP 80/443 and blocks RFC1918 ranges.
 4. Create a test GameServer in gameplane-games and start it, then attempt to download an asset from the public internet (should succeed) and from an internal service (should fail): simulate by running a curl command inside the game pod.
 5. Revert: restore the pre-test value recorded in step 0: `EGRESS_VAL=$(cat /tmp/audit018-gameegressenabled-before.txt) && helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set "networkPolicies.gameEgress.enabled=$EGRESS_VAL"`.
-6. Verify the egress policy matches the restored setting. With kubelab's recorded `true`, `kubectl get networkpolicy allow-game-public-egress -n gameplane-games` still succeeds and the game pod still cannot reach internal services. Only a recorded `false` removes `allow-game-public-egress`, and that does not unrestrict the pod: `default-deny-egress` still applies.
+6. Verify the egress policy matches the restored setting. With the test cluster's recorded `true`, `kubectl get networkpolicy allow-game-public-egress -n gameplane-games` still succeeds and the game pod still cannot reach internal services. Only a recorded `false` removes `allow-game-public-egress`, and that does not unrestrict the pod: `default-deny-egress` still applies.
 
 **Expected:** Game pods are restricted to TCP 80/443 egress to non-RFC1918 ranges when enabled. When disabled, `allow-game-public-egress` is removed while `default-deny-egress` stays, so public downloads are blocked too (the `networkPolicies.gameEgress` comment in `charts/gameplane/values.yaml`); disabling never unrestricts game pods.
 
@@ -270,7 +270,7 @@ Shared conventions: [conventions.md](conventions.md). Every live `helm upgrade g
 **Resources created:** none (test may create audit018-game-ingress-test GameServer).
 
 **Steps:**
-0. Record the current gameIngress.enabled setting: `helm get values gameplane -n gameplane-system -a -o json | jq -r '.networkPolicies.gameIngress.enabled' > /tmp/audit018-gameingressenabled-before.txt`. `-a` includes chart defaults, so this is the effective value (`true` on kubelab). Do not add jq's `// "true"` fallback: `//` also replaces an explicit `false`.
+0. Record the current gameIngress.enabled setting: `helm get values gameplane -n gameplane-system -a -o json | jq -r '.networkPolicies.gameIngress.enabled' > /tmp/audit018-gameingressenabled-before.txt`. `-a` includes chart defaults, so this is the effective value (`true` on the test cluster). Do not add jq's `// "true"` fallback: `//` also replaces an explicit `false`.
 1. Ensure networkPolicies.enabled=true.
 2. Run: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'networkPolicies.gameIngress.enabled=true'` and wait for Helm to apply.
 3. Verify NetworkPolicy for game ingress exists: `kubectl get networkpolicies -n gameplane-games | grep game-ingress`.
@@ -355,7 +355,7 @@ Shared conventions: [conventions.md](conventions.md). Every live `helm upgrade g
 
 ### default-module-source
 
-**OD-021 item 5 (resolved):** `defaultModuleSource.enabled` gates whether the chart's Helm-managed `default` ModuleSource exists at all — toggling it to `false` against the live release **deletes** the pre-existing `default` ModuleSource (and back to `true` recreates it as a new object with a new UID), and `default` is one of the pre-existing objects the audit must never write to (conventions.md). The live toggle is therefore **blocked**. This procedure is a `helm template` rendering check only: it never runs `helm upgrade` against kubelab.
+**OD-021 item 5 (resolved):** `defaultModuleSource.enabled` gates whether the chart's Helm-managed `default` ModuleSource exists at all — toggling it to `false` against the live release **deletes** the pre-existing `default` ModuleSource (and back to `true` recreates it as a new object with a new UID), and `default` is one of the pre-existing objects the audit must never write to (conventions.md). The live toggle is therefore **blocked**. This procedure is a `helm template` rendering check only: it never runs `helm upgrade` against the test cluster.
 
 **Preconditions:** A local checkout of `charts/gameplane` (no cluster access required for this check).
 
@@ -366,7 +366,7 @@ Shared conventions: [conventions.md](conventions.md). Every live `helm upgrade g
 2. Render with the source disabled, same scoped template: `helm template gameplane charts/gameplane -n gameplane-system --set 'defaultModuleSource.enabled=false' --show-only templates/modulesource.yaml > /tmp/audit018-tpl-default-off.yaml` and confirm no `ModuleSource` named `default` is rendered: `grep -c '^kind: ModuleSource' /tmp/audit018-tpl-default-off.yaml` (expect `0`, or if other ModuleSources are enabled by other values in the same render, confirm none of them is named `default`).
 3. Save both rendered files as evidence: `mkdir -p ~/Gameplane/specs/done_018-v0-3-release-readiness/audit/evidence/INV-HELM-017 && cp /tmp/audit018-tpl-default-on.yaml /tmp/audit018-tpl-default-off.yaml ~/Gameplane/specs/done_018-v0-3-release-readiness/audit/evidence/INV-HELM-017/` (see conventions.md; scoped to `templates/modulesource.yaml` only, so this contains no secrets or cluster state, only chart output for that one template).
 
-**Expected:** The rendered manifest includes a `default` ModuleSource when `defaultModuleSource.enabled=true` and omits it when `false`. This is not verified live against kubelab's actual `default` ModuleSource.
+**Expected:** The rendered manifest includes a `default` ModuleSource when `defaultModuleSource.enabled=true` and omits it when `false`. This is not verified live against the test cluster's actual `default` ModuleSource.
 
 **Cleanup:** none (no cluster resources touched); remove the two `/tmp/audit018-tpl-default-*.yaml` scratch files once copied to evidence.
 
@@ -376,7 +376,7 @@ Shared conventions: [conventions.md](conventions.md). Every live `helm upgrade g
 
 ### module-signature-verification
 
-**OD-021 items 6 and 21 (resolved):** kubelab's `default` ModuleSource is `type: git` (not `oci`), and `ModuleSourceSpec.verify` is only valid when `spec.type == "oci"` (`operator/api/v1alpha1/modulesource_types.go:31`, a CEL rule). The Helm value `defaultModuleSource.oci.verify.enabled` does exist (`charts/gameplane/values.yaml:553-554`, default `false`), but it is inert on kubelab: `templates/modulesource.yaml` only renders `verify:` inside the `{{- else if eq $type "oci" }}` branch (lines 20-36), and kubelab's baseline sets `defaultModuleSource.type: git` (`audit/evidence/baseline/helm-values.json`), so that branch never executes and the value has no effect on a git source. This procedure never touches Helm or the `default`/`uploads` ModuleSources at all. Instead it stands up an in-cluster registry (`audit018-registry`) and a `kubectl`-created OCI ModuleSource (`audit018-verify-source`) with `spec.verify.key` set, then pushes one signed and one unsigned test bundle to it: the unsigned one must be rejected. This mirrors the operator's own e2e coverage in `test/e2e/module_verify_e2e_test.go` and `test/e2e/module_verify_signed_e2e_test.go`, scaled down to `kubectl`/`oras`/`cosign` one-shot Jobs run by hand instead of Go test helpers.
+**OD-021 items 6 and 21 (resolved):** The test cluster's `default` ModuleSource is `type: git` (not `oci`), and `ModuleSourceSpec.verify` is only valid when `spec.type == "oci"` (`operator/api/v1alpha1/modulesource_types.go:31`, a CEL rule). The Helm value `defaultModuleSource.oci.verify.enabled` does exist (`charts/gameplane/values.yaml:553-554`, default `false`), but it is inert on the test cluster: `templates/modulesource.yaml` only renders `verify:` inside the `{{- else if eq $type "oci" }}` branch (lines 20-36), and the test cluster's baseline sets `defaultModuleSource.type: git` (`audit/evidence/baseline/helm-values.json`), so that branch never executes and the value has no effect on a git source. This procedure never touches Helm or the `default`/`uploads` ModuleSources at all. Instead it stands up an in-cluster registry (`audit018-registry`) and a `kubectl`-created OCI ModuleSource (`audit018-verify-source`) with `spec.verify.key` set, then pushes one signed and one unsigned test bundle to it: the unsigned one must be rejected. This mirrors the operator's own e2e coverage in `test/e2e/module_verify_e2e_test.go` and `test/e2e/module_verify_signed_e2e_test.go`, scaled down to `kubectl`/`oras`/`cosign` one-shot Jobs run by hand instead of Go test helpers.
 
 **Preconditions:** None beyond cluster access. No Helm change and no interaction with the `default` or `uploads` ModuleSources.
 
@@ -657,7 +657,7 @@ kubectl get module audit018-verify-signed -o jsonpath='{.status.phase}' | tee ~/
 kubectl get gametemplate audit018-verify-signed | tee ~/Gameplane/specs/done_018-v0-3-release-readiness/audit/evidence/INV-HELM-018/signed-gametemplate.txt  # must exist
 ```
 
-**Expected:** The unsigned bundle drives `Module.status.phase=Failed` with a `cosign verify` error in `status.lastError`, and materializes no GameTemplate. The signed bundle reaches `Ready` and materializes its GameTemplate. `kubelab`'s real `default` (git) ModuleSource is untouched throughout.
+**Expected:** The unsigned bundle drives `Module.status.phase=Failed` with a `cosign verify` error in `status.lastError`, and materializes no GameTemplate. The signed bundle reaches `Ready` and materializes its GameTemplate. The test cluster's real `default` (git) ModuleSource is untouched throughout.
 
 **Cleanup:** `kubectl delete module audit018-verify-unsigned audit018-verify-signed; kubectl delete modulesource audit018-verify-source; kubectl delete job audit018-oras-push-unsigned audit018-oras-push-signed audit018-cosign-sign -n gameplane-system; kubectl delete secret audit018-cosign-keypair -n gameplane-system; kubectl delete configmap audit018-module-bundle-unsigned audit018-module-bundle-signed -n gameplane-system; kubectl delete deployment,service audit018-registry -n gameplane-system; kubectl delete serviceaccount,role,rolebinding audit018-cosign-signer -n gameplane-system` (the ServiceAccount/Role/RoleBinding created in step 3).
 
@@ -678,7 +678,7 @@ kubectl get gametemplate audit018-verify-signed | tee ~/Gameplane/specs/done_018
 2. Render with the source disabled, same scoped template: `helm template gameplane charts/gameplane -n gameplane-system --set 'uploadModuleSource.enabled=false' --show-only templates/modulesource.yaml > /tmp/audit018-tpl-upload-off.yaml` and confirm no `ModuleSource` named `uploads` is rendered.
 3. Save both rendered files as evidence: `mkdir -p ~/Gameplane/specs/done_018-v0-3-release-readiness/audit/evidence/INV-HELM-019 && cp /tmp/audit018-tpl-upload-on.yaml /tmp/audit018-tpl-upload-off.yaml ~/Gameplane/specs/done_018-v0-3-release-readiness/audit/evidence/INV-HELM-019/` (conventions.md; scoped to `templates/modulesource.yaml` only, so this is chart output with no secrets or cluster state).
 
-**Expected:** The rendered manifest includes an `uploads` ModuleSource when `uploadModuleSource.enabled=true` and omits it when `false`. This is not verified live against kubelab's actual `uploads` ModuleSource.
+**Expected:** The rendered manifest includes an `uploads` ModuleSource when `uploadModuleSource.enabled=true` and omits it when `false`. This is not verified live against the test cluster's actual `uploads` ModuleSource.
 
 **Cleanup:** none (no cluster resources touched); remove the two `/tmp/audit018-tpl-upload-*.yaml` scratch files once copied to evidence.
 
@@ -783,13 +783,13 @@ kubectl get svc gameplane-web -n gameplane-system 2>&1 | tee ~/Gameplane/specs/d
 **Resources created:** none (toggles the chart's fixed-name `gameplane` Ingress object, not an audit018-named object).
 
 **Steps:**
-0. Record the current ingress.enabled setting: `helm get values gameplane -n gameplane-system -a -o json | jq -r '.ingress.enabled' > /tmp/audit018-ingress-enabled-before.txt`. `-a` includes chart defaults, so this is the effective value (`true` on kubelab). Do not add jq's `// "true"` fallback: `//` also replaces an explicit `false`.
+0. Record the current ingress.enabled setting: `helm get values gameplane -n gameplane-system -a -o json | jq -r '.ingress.enabled' > /tmp/audit018-ingress-enabled-before.txt`. `-a` includes chart defaults, so this is the effective value (`true` on the test cluster). Do not add jq's `// "true"` fallback: `//` also replaces an explicit `false`.
 1. Run: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'ingress.enabled=true'` and wait for Helm to apply.
 2. Verify Ingress object is created: `kubectl get ingress -n gameplane-system gameplane` (fixed object name; the Ingress carries no `app` label at all).
 3. Verify ingress routing rules: `kubectl get ingress -n gameplane-system -o yaml | grep -A5 'host: gameplane.local'` (or your configured host).
 4. Attempt to reach the dashboard via the configured host (e.g., `https://gameplane.local/`); expect success if ingress controller is present and routes are working.
 5. Revert: restore the pre-test value recorded in step 0: `INGRESS_VAL=$(cat /tmp/audit018-ingress-enabled-before.txt) && helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set "ingress.enabled=$INGRESS_VAL"` and verify Ingress state.
-6. Attempt to reach the dashboard via the same host; expect the result to match the value restored in step 5. It is still reachable for kubelab's recorded `true`. Only a recorded `false` removes the `gameplane` Ingress and gives no route or 404.
+6. Attempt to reach the dashboard via the same host; expect the result to match the value restored in step 5. It is still reachable for the test cluster's recorded `true`. Only a recorded `false` removes the `gameplane` Ingress and gives no route or 404.
 
 **Expected:** Ingress object is created when enabled; is removed when disabled. Routes are active and reachable when ingress is enabled (if ingress controller is present).
 
@@ -848,7 +848,7 @@ kubectl delete pod audit018-db-tool -n gameplane-system --wait=true
 kubectl scale deployment gameplane-api --replicas=1 -n gameplane-system
 kubectl rollout status deployment/gameplane-api -n gameplane-system --timeout=300s
 ```
-1. Create a test PVC (omits `storageClassName` to use the cluster's default — kubelab-baseline.md and evidence/baseline/pvcs.json record no StorageClass named `standard`, and this is a k3s cluster, whose built-in default class is `local-path`):
+1. Create a test PVC (omits `storageClassName` to use the cluster's default — cluster-baseline.md and evidence/baseline/pvcs.json record no StorageClass named `standard`, and this is a k3s cluster, whose built-in default class is `local-path`):
 ```sh
 kubectl apply -f - <<'EOF'
 apiVersion: v1
@@ -867,7 +867,7 @@ spec:
 EOF
 ```
 and wait for it to bind (may be immediate if dynamic provisioning is available).
-2. Protect the live database PVC first — required, or the chart's `fail()` guard aborts this upgrade to stop Helm from later pruning and erasing the real SQLite database. Check the annotation before writing it: the chart's own `templates/api.yaml:187` sets `helm.sh/resource-policy: keep` on `gameplane-api-data` whenever it renders that PVC (sqlite driver, `existingClaim` empty), which is kubelab's normal state, so this is expected to already be a no-op. Confirm first, and only annotate if it is actually missing: `kubectl get pvc gameplane-api-data -n gameplane-system -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}'` (expect `keep`; if it prints nothing, run `kubectl annotate pvc gameplane-api-data -n gameplane-system helm.sh/resource-policy=keep --overwrite` — this write to the pre-existing PVC is covered by the OD-021 item 8 approval of this procedure, the same as the `kubectl scale` calls in steps 0 and 7, and needs no separate `rounds.md` override entry). Then run: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'api.storage.existingClaim=audit018-api-storage'` and wait for API pod to restart.
+2. Protect the live database PVC first — required, or the chart's `fail()` guard aborts this upgrade to stop Helm from later pruning and erasing the real SQLite database. Check the annotation before writing it: the chart's own `templates/api.yaml:187` sets `helm.sh/resource-policy: keep` on `gameplane-api-data` whenever it renders that PVC (sqlite driver, `existingClaim` empty), which is the test cluster's normal state, so this is expected to already be a no-op. Confirm first, and only annotate if it is actually missing: `kubectl get pvc gameplane-api-data -n gameplane-system -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}'` (expect `keep`; if it prints nothing, run `kubectl annotate pvc gameplane-api-data -n gameplane-system helm.sh/resource-policy=keep --overwrite` — this write to the pre-existing PVC is covered by the OD-021 item 8 approval of this procedure, the same as the `kubectl scale` calls in steps 0 and 7, and needs no separate `rounds.md` override entry). Then run: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'api.storage.existingClaim=audit018-api-storage'` and wait for API pod to restart.
 3. Verify API pod is running and mounts the PVC, saving the check as evidence: `mkdir -p ~/Gameplane/specs/done_018-v0-3-release-readiness/audit/evidence/INV-HELM-023 && kubectl get pod -n gameplane-system -l app.kubernetes.io/name=gameplane-api -o jsonpath='{.items[0].spec.volumes[?(@.name=="data")].persistentVolumeClaim.claimName}' | tee ~/Gameplane/specs/done_018-v0-3-release-readiness/audit/evidence/INV-HELM-023/pod-mounts-audit018-pvc.txt` (expect `audit018-api-storage`).
 4. Verify the original `gameplane-api-data` PVC still exists, kept (not deleted) by the annotation in step 2 — it should no longer be the API pod's mounted volume, but the object itself must remain: `kubectl get pvc -n gameplane-system gameplane-api-data audit018-api-storage | tee ~/Gameplane/specs/done_018-v0-3-release-readiness/audit/evidence/INV-HELM-023/pvcs-both-present.txt` (expect both present).
 5. Revert: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'api.storage.existingClaim='` and wait for API pod to restart.
@@ -995,7 +995,7 @@ EOF
 3. Observe the pre-upgrade hook job: `kubectl get job -n gameplane-system gameplane-crd-apply` (fixed name `<release>-crd-apply`; no `job-type` label exists). Note: `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded` deletes the Job immediately on success, so by the time step 2's `helm upgrade` returns, it is very likely already gone — start `kubectl get job -n gameplane-system gameplane-crd-apply --watch` in a second terminal just before running step 2 if you need to catch it live.
 4. Verify the job completes successfully — run this in the second terminal, started just before step 2, since the Job is hook-deleted right after success: `kubectl wait --for=condition=complete job/gameplane-crd-apply -n gameplane-system --timeout=300s`.
 5. Verify CRDs are updated to the new schema: `kubectl get crd gameservers.gameplane.local -o jsonpath='{.spec.versions[0].name}'` and compare with chart's CRD definition.
-6. Revert (required — this cluster's baseline is `crds.autoApply.enabled=false`, per kubelab-baseline.md, and step 2 persisted `true` via `--reuse-values`): `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'crds.autoApply.enabled=false'`.
+6. Revert (required — this cluster's baseline is `crds.autoApply.enabled=false`, per cluster-baseline.md, and step 2 persisted `true` via `--reuse-values`): `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'crds.autoApply.enabled=false'`.
 
 **Expected:** Pre-upgrade hook job runs `kubectl apply --server-side` on CRDs when enabled. CRDs are updated to the new schema. Job completes successfully and does not block the upgrade.
 
@@ -1016,11 +1016,11 @@ EOF
 1. Run: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'image.registry=my-private-registry.example.com/gameplane'` and wait for pods to restart with the new image.
 2. Verify operator pod is running with the new image: `kubectl get pod -n gameplane-system -l app.kubernetes.io/name=gameplane-operator -o jsonpath='{.items[0].spec.containers[0].image}'` (expect `my-private-registry.example.com/gameplane/operator:...`).
 3. Verify API pod is running with the new image: `kubectl get pod -n gameplane-system -l app.kubernetes.io/name=gameplane-api -o jsonpath='{.items[0].spec.containers[0].image}'` (expect `my-private-registry.example.com/gameplane/api:...`).
-4. Revert to the registry recorded in step 0, not a hardcoded value: `REG=$(cat /tmp/audit018-imageregistry-before.txt) && helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set "image.registry=$REG"` and wait for pods to restart. Restoring the pre-audit `gameplane-test` during an RC round would put kubelab back on the private side-loaded images.
+4. Revert to the registry recorded in step 0, not a hardcoded value: `REG=$(cat /tmp/audit018-imageregistry-before.txt) && helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set "image.registry=$REG"` and wait for pods to restart. Restoring the pre-audit `gameplane-test` during an RC round would put the test cluster back on the private side-loaded images.
 
 **Expected:** Pods are pulled from the specified registry when image.registry is set. Pulling fails if the registry is not accessible (blocked candidate).
 
-**Cleanup:** Restore `image.registry` to the value recorded in step 0 (step 4). Do **not** hardcode `gameplane-test` (kubelab-baseline.md's pre-audit value): once an RC is deployed, the recorded value is the RC's registry.
+**Cleanup:** Restore `image.registry` to the value recorded in step 0 (step 4). Do **not** hardcode `gameplane-test` (cluster-baseline.md's pre-audit value): once an RC is deployed, the recorded value is the RC's registry.
 
 **Automatable?** no (blocked candidate: requires access to alternative registry; alternative: verify Deployment image field is updated correctly in the generated manifests without actually pulling).
 
@@ -1042,7 +1042,7 @@ EOF
 
 **Expected:** Pods are pulled with the specified tag. Image pulling may fail if the tag does not exist in the registry.
 
-**Cleanup:** Restore `image.tag` to the value recorded in step 0 (step 5). Do **not** hardcode `016` (kubelab-baseline.md's pre-audit private tag): once an RC is deployed, the recorded value is the RC's tag.
+**Cleanup:** Restore `image.tag` to the value recorded in step 0 (step 5). Do **not** hardcode `016` (cluster-baseline.md's pre-audit private tag): once an RC is deployed, the recorded value is the RC's tag.
 
 **Automatable?** yes (bucket: api-auth or web e2e; Deployment image field observation; does not require actual pulling if image already exists locally).
 

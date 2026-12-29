@@ -11,7 +11,7 @@ This guide shows how to validate the install-time configuration feature (feature
 ### Environment Setup
 
 1. **Kubernetes Cluster**
-   - A kind cluster (for local testing) or kubelab cluster (for integration testing)
+   - A kind cluster (for local testing) or the test cluster (for integration testing)
    - kubectl context configured and authenticated
    - Helm 3.13+ installed
 

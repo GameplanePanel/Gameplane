@@ -1,6 +1,6 @@
-# Contract: Live Test Resources on kubelab
+# Contract: Live Test Resources on the test cluster
 
-Enforces FR-009 and SC-006. kubelab is long-lived and holds real servers, accounts and data.
+Enforces FR-009 and SC-006. The test cluster is long-lived and holds real servers, accounts and data.
 
 ## Identification
 
@@ -10,7 +10,7 @@ Enforces FR-009 and SC-006. kubelab is long-lived and holds real servers, accoun
 
 ## Baseline snapshot (before round 0, and again after final cleanup)
 
-Save the snapshot as `audit/kubelab-baseline.md`, redacted, together with the machine-readable `audit/evidence/baseline/*.json`:
+Save the snapshot as `audit/cluster-baseline.md`, redacted, together with the machine-readable `audit/evidence/baseline/*.json`:
 
 | Scope | Captured fields |
 |---|---|
