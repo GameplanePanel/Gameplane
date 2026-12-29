@@ -110,8 +110,8 @@ func capturePolicyFixture(t *testing.T, privilege string, running bool) (*access
 	return rt, actor, k, k.Dynamic.(*dynamicfake.FakeDynamicClient)
 }
 
-func TestCaptureStartAllowsOnlyAnInterveningHeartbeat(t *testing.T) {
-	for _, change := range []string{"heartbeat", "owner", "backend", "spec", "active", "replacement", "revoked"} {
+func TestCaptureStartAllowsOnlyAnInterveningStatusChange(t *testing.T) {
+	for _, change := range []string{"heartbeat", "status", "owner", "backend", "spec", "active", "replacement", "revoked"} {
 		t.Run(change, func(t *testing.T) {
 			rt, actor, k, dyn := capturePolicyFixture(t, "captures:manage", false)
 			const ns, path = scope.DefaultNamespace, "/servers/arena:capture-start"
@@ -130,6 +130,8 @@ func TestCaptureStartAllowsOnlyAnInterveningHeartbeat(t *testing.T) {
 					live.SetResourceVersion("16")
 					live.Object["status"] = map[string]any{"agent": map[string]any{"lastHeartbeat": "2026-12-25T12:00:20Z"}}
 					switch change {
+					case "status":
+						live.Object["status"] = map[string]any{"phase": "Running", "capture": map[string]any{"ready": true}}
 					case "owner":
 						live.SetAnnotations(map[string]string{ownerIDAnnotation: "99"})
 					case "backend":
@@ -161,8 +163,11 @@ func TestCaptureStartAllowsOnlyAnInterveningHeartbeat(t *testing.T) {
 			rr := doWithUser(t, r, http.MethodPost, path, captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024}, actor)
 			ctx := t.Context()
 			want, wantWrites := http.StatusForbidden, 0
-			if change == "heartbeat" {
+			switch change {
+			case "heartbeat", "status":
 				want, wantWrites = http.StatusAccepted, 1
+			case "active":
+				want = http.StatusConflict
 			}
 			writes := 0
 			for _, action := range dyn.Actions() {

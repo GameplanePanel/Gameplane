@@ -35,6 +35,7 @@ func fleetTestClient(objects ...runtime.Object) *kube.Client {
 		kube.GVRNetworkCapture: "NetworkCaptureList",
 		kube.GVRs["backups"]:   "BackupList", kube.GVRs["schedules"]: "BackupScheduleList",
 		kube.GVRs["restores"]: "RestoreList", kube.GVRs["templates"]: "GameTemplateList",
+		kube.GVRDNSZone: "DNSZoneList",
 	}
 	return &kube.Client{Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds, objects...), Typed: kubefake.NewClientset()}
 }
