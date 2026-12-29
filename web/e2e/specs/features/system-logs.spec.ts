@@ -37,7 +37,7 @@ test.describe("live: admin system logs", () => {
     const download = await downloading;
     expect(download.suggestedFilename()).toMatch(/^gameplane-operator-.+\.log$/);
     const saved = await readFile(await download.path(), "utf8");
-    // Raw records: the operator logs structured JSON lines.
-    expect(saved).toMatch(/^\{.*"(msg|level)".*\}$/m);
+    // Raw records: the kubelet's timestamp, then the operator's own log line.
+    expect(saved).toMatch(/^\d{4}-\S+Z \d{4}-\S+Z\s+INFO\s/m);
   });
 });

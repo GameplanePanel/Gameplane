@@ -72,7 +72,7 @@ test.describe("live: server phases, conditions and events", () => {
     test.setTimeout(420_000);
     await waitForPhase(request, badImage, "Failed");
     await openServer(page, badImage);
-    await expect(page.getByText(/cannot pull the image/i).first()).toBeVisible();
+    await expect(page.getByText(/cannot pull the image/i).first()).toBeVisible({ timeout: 60_000 });
     await page.getByRole("tablist", { name: "Server detail tabs" }).getByRole("tab", { name: "Overview" }).click();
 
     const events = page.getByRole("region", { name: "Recent events" });

@@ -3126,7 +3126,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
-          FULL: ${{ fromJSON(needs.changes.outputs.scope || '""') == 'full' && '--full' || '' }}
+          FULL: ${{ !inputs.e2e_buckets && fromJSON(needs.changes.outputs.scope || '""') == 'full' && '--full' || '' }}
         run: python3 hack/feature_report.py run "$RUN_ID" ${FULL:+"$FULL"}
 
   # Meant to be the one required status check of the "protect main" ruleset
