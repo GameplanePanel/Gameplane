@@ -125,6 +125,20 @@ func TestFeatureContent_BackupQuiesceDefault(t *testing.T) {
 	}
 }
 
+// featureContentDumpBackup logs why a Backup does not finish.
+func featureContentDumpBackup(t *testing.T, name string) {
+	t.Helper()
+	const ns = "gameplane-games"
+	for _, args := range [][]string{
+		{"get", "backup", name, "-n", ns, "-o", "yaml"},
+		{"describe", "pods", "-n", ns, "-l", "app.kubernetes.io/name=gameplane-backup-restore"},
+		{"logs", "-n", ns, "-l", "app.kubernetes.io/name=gameplane-backup-restore", "--all-containers", "--prefix", "--tail=40"},
+	} {
+		out, err := envInstance.Kubectl(context.WithoutCancel(t.Context()), args...)
+		t.Logf("kubectl %v: %v\n%s", args, err, out)
+	}
+}
+
 // featureContentRoundTrip backs a server up into the repository of secret,
 // removes a file and restores it. It returns the Backup's and Restore's names.
 func featureContentRoundTrip(t *testing.T, prefix, secret string) (string, string) {
@@ -148,6 +162,12 @@ func featureContentRoundTrip(t *testing.T, prefix, secret string) (string, strin
 		"strategy":  "restic-snapshot",
 		"quiesce":   false,
 	}))
+	// Runs before the Backup is deleted.
+	t.Cleanup(func() {
+		if t.Failed() {
+			featureContentDumpBackup(t, gs+"-bk")
+		}
+	})
 	waitBackupSucceeded(t, ns, gs+"-bk", 6*time.Minute)
 	if out, err := envInstance.KubectlExec(t, ns, "pod/"+gs+"-0", "rm", "/data/marker.txt"); err != nil {
 		t.Fatalf("remove marker: %v\n%s", err, out)

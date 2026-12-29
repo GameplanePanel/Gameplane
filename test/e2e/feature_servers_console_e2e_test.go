@@ -109,7 +109,9 @@ func TestFeatureServers_ConsoleProtocols(t *testing.T) {
 			var server map[string]any
 			passwordless := tc.protocol == "nuclearoption"
 			if passwordless {
-				spec["rcon"].(map[string]any)["authentication"] = false
+				rcon := spec["rcon"].(map[string]any)
+				rcon["authentication"] = false
+				delete(rcon, "passwordEnv")
 			}
 			if tc.protocol == "satisfactory" {
 				server = map[string]any{"env": []any{map[string]any{"name": "TLS_PEM", "value": featureServersCertificate(t)}}}
@@ -142,7 +144,9 @@ func TestFeatureServers_ConsoleProtocols(t *testing.T) {
 func TestFeatureServers_PTYActions(t *testing.T) {
 	t.Parallel()
 	admin := featureAdmin(t)
-	name := featureServersStart(t, "action", map[string]any{
+	name := featureServersName("action")
+	// Quick actions run only on a template a Module installed.
+	featureModuleTemplate(t, name, map[string]any{
 		"command":     []any{"sh", "-c", featureServersLogger},
 		"consoleMode": "pty",
 		"capabilities": map[string]any{"actions": []any{map[string]any{
@@ -154,7 +158,9 @@ func TestFeatureServers_PTYActions(t *testing.T) {
 				map[string]any{"name": "mode", "type": "enum", "enum": []any{"calm", "loud"}, "required": true},
 			},
 		}}},
-	}, nil)
+	})
+	featureServersServer(t, featureServersNS, name, name, nil)
+	featureServersWaitUp(t, featureServersNS, name)
 	selected := *admin
 	selected.serverUID = string(featureServersCR(t, featureServersNS, name).GetUID())
 	run := "/servers/" + name + "/actions/run?cluster=local&namespace=" + featureServersNS

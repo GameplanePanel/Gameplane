@@ -3,14 +3,23 @@
 package e2e
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os/exec"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // The TestFeature* tests fill what the other suites leave open in FEATURES.md.
@@ -97,4 +106,100 @@ func featureHelm(t *testing.T, args ...string) {
 	if out, err := run(append([]string{"upgrade", "gameplane", chart, "--reuse-values"}, args...)...); err != nil {
 		t.Fatalf("helm upgrade %v: %v\n%s", args, err, out)
 	}
+}
+
+// featureModuleTemplate installs a GameTemplate the way a user does, from a
+// module in a ModuleSource, and returns when it exists. spec is laid over the
+// busybox template. A template applied by hand cannot run quick actions.
+func featureModuleTemplate(t *testing.T, name string, spec map[string]any) {
+	t.Helper()
+	const ns = "gameplane-system"
+	tmpl := newBusyboxTemplate(name)
+	maps.Copy(tmpl.Object["spec"].(map[string]any), spec)
+	template, err := json.Marshal(tmpl.Object) // JSON is YAML
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	files := tar.NewWriter(gz)
+	for file, data := range map[string]string{
+		"module.yaml": "apiVersion: gameplane.local/module/v1\nname: " + name + "\ndisplayName: " + name +
+			"\nversion: \"1\"\ngame: busybox\nsummary: e2e module\n",
+		"template.yaml": string(template),
+		"README.md":     "# " + name + "\n",
+	} {
+		header := &tar.Header{Name: name + "/" + file, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg}
+		if err := files.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := files.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := files.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	core := envInstance.K8s.CoreV1()
+	labels := map[string]string{"app.kubernetes.io/name": name}
+	meta := metav1.ObjectMeta{Name: name, Labels: labels}
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(t.Context())
+		_ = core.Services(ns).Delete(ctx, name, metav1.DeleteOptions{})
+		_ = core.Pods(ns).Delete(ctx, name, metav1.DeleteOptions{})
+		_ = core.ConfigMaps(ns).Delete(ctx, name, metav1.DeleteOptions{})
+	})
+	if _, err := core.ConfigMaps(ns).Create(t.Context(), &corev1.ConfigMap{ObjectMeta: meta,
+		BinaryData: map[string][]byte{"module.tar.gz": archive.Bytes()}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("module archive: %v", err)
+	}
+	if _, err := core.Pods(ns).Create(t.Context(), &corev1.Pod{ObjectMeta: meta, Spec: corev1.PodSpec{
+		Containers: []corev1.Container{{
+			Name: "http", Image: "busybox:1.36", Command: []string{"httpd", "-f", "-p", "8000", "-h", "/srv"},
+			VolumeMounts: []corev1.VolumeMount{{Name: "files", MountPath: "/srv"}},
+		}},
+		Volumes: []corev1.Volume{{Name: "files", VolumeSource: corev1.VolumeSource{
+			ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: name}},
+		}}},
+	}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("module server: %v", err)
+	}
+	if _, err := core.Services(ns).Create(t.Context(), &corev1.Service{ObjectMeta: meta, Spec: corev1.ServiceSpec{
+		Selector: labels, Ports: []corev1.ServicePort{{Port: 8000}},
+	}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("module service: %v", err)
+	}
+	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
+		pod, err := core.Pods(ns).Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		return pod.Status.Phase == corev1.PodRunning, "module server is " + string(pod.Status.Phase)
+	})
+
+	object := func(kind string, spec map[string]any) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "gameplane.local/v1alpha1", "kind": kind, "metadata": map[string]any{"name": name}, "spec": spec,
+		}}
+	}
+	applyBusyboxResource(t, envInstance.Dyn.Resource(moduleSourceGVR), object("ModuleSource", map[string]any{
+		"type": "http", "refreshInterval": "1m",
+		"http": map[string]any{"url": "http://" + name + "." + ns + ".svc:8000/module.tar.gz", "insecure": true},
+	}))
+	modules := envInstance.Dyn.Resource(moduleGVR)
+	applyBusyboxResource(t, modules, object("Module", map[string]any{
+		"source": map[string]any{"name": name}, "name": name,
+	}))
+	envInstance.Eventually(t, 4*time.Minute, func() (bool, string) {
+		module, err := modules.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		phase, _, _ := unstructured.NestedString(module.Object, "status", "phase")
+		return phase == "Ready", fmt.Sprintf("module %s: %v", name, module.Object["status"])
+	})
 }

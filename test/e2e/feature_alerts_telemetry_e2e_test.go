@@ -330,10 +330,15 @@ func TestFeatureAlerts_StandaloneTelemetryProvider(t *testing.T) {
 			t.Fatalf("trend before any change = %+v", d)
 		}
 		// The receiver counts a change between days only, so age the records.
-		featureAlertsToolPod(t, ns, "telemetry-receiver-data")(featureAlertsSQL, "UPDATE activity SET last_seen = date(last_seen, '-1 day')")
+		sql := featureAlertsToolPod(t, ns, "telemetry-receiver-data")
+		sql(featureAlertsSQL, "UPDATE activity SET last_seen = date(last_seen, '-1 day')")
 		for i, in := range installs {
-			body, sig := clients[i].sign(t, clients[i].report(t, in.id, in.second, 1, time.Now()))
+			sentAt := time.Now()
+			body, sig := clients[i].sign(t, clients[i].report(t, in.id, in.second, 1, sentAt))
 			status, code := clients[i].postPoW(ctx, t, body, sig, clients[i].solvedPoW(ctx, t, 0))
+			if status != http.StatusNoContent {
+				t.Logf("sent at %s, stored: %s", sentAt.UTC(), sql(featureAlertsSQL, "SELECT last_seen, last_sent_at, last_version FROM activity"))
+			}
 			featureAlertsStatus(t, "the report of "+in.second, status, code, http.StatusNoContent)
 		}
 		d := today()

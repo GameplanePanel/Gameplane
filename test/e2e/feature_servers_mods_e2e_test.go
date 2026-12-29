@@ -323,12 +323,15 @@ func TestFeatureServers_Modpack(t *testing.T) {
 		if project == "" {
 			t.Fatalf("none of %d modpacks is small enough to install", len(packs))
 		}
+		// The dashboard installs each file by its address.
 		for _, f := range files {
-			featureServersInstall(t, admin, name, "thunderstore", project, f.Filename, f.DownloadURL)
+			featureServersRegistry(t, admin, http.MethodPost, "/servers/"+name+"/mods/install",
+				map[string]any{"url": f.DownloadURL, "name": f.Filename}, f.DownloadURL)
 		}
+		mods := listServerMods(t, admin, name)
 		for _, f := range files {
-			if !featureServersInstalled(t, admin, name, "thunderstore", f.Filename) {
-				t.Errorf("%s of %s is not listed: %+v", f.Filename, project, listServerMods(t, admin, name))
+			if !slices.ContainsFunc(mods, func(m modEntry) bool { return m.Name == f.Filename }) {
+				t.Errorf("%s of %s is not listed: %+v", f.Filename, project, mods)
 			}
 		}
 	})

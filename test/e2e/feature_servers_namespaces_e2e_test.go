@@ -13,6 +13,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // featureServersNamespace creates a second game namespace with the same Pod
@@ -94,9 +95,14 @@ func TestFeatureServers_Namespaces(t *testing.T) {
 		if !slices.Contains(namespaces.Namespaces, other) || !slices.Contains(namespaces.Namespaces, featureServersNS) {
 			t.Errorf("namespaces = %v", namespaces.Namespaces)
 		}
-		filtered := string(checkedWorkloadRequest(t, admin, http.MethodGet, "/servers?namespace="+other, nil, http.StatusOK))
-		if !strings.Contains(filtered, second) || strings.Contains(filtered, first) {
-			t.Errorf("list filtered to %s: %s", other, filtered)
+		var filtered unstructured.UnstructuredList
+		featureServersGet(t, admin, "/servers?namespace="+other, &filtered)
+		var names []string
+		for _, item := range filtered.Items {
+			names = append(names, item.GetNamespace()+"/"+item.GetName())
+		}
+		if !slices.Equal(names, []string{other + "/" + second}) {
+			t.Errorf("list filtered to %s: %v", other, names)
 		}
 	})
 }

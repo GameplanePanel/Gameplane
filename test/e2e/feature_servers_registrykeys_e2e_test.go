@@ -117,7 +117,7 @@ func TestFeatureServers_KeyedRegistries(t *testing.T) {
 	})
 
 	t.Run("an empty key and an unknown provider are refused", func(t *testing.T) {
-		checkedWorkloadRequest(t, admin, http.MethodPut, secretPath("nexus"), map[string]any{"apiKey": ""}, http.StatusBadRequest)
+		checkedWorkloadRequest(t, admin, http.MethodPut, secretPath("nexus"), map[string]any{"apiKey": ""}, http.StatusUnprocessableEntity)
 		checkedWorkloadRequest(t, admin, http.MethodPut, secretPath("modrinth"), map[string]any{"apiKey": "x"}, http.StatusBadRequest)
 		if len(featureServersKeySecrets(t, "", "nexus"))+len(featureServersKeySecrets(t, "", "modrinth")) != 0 {
 			t.Error("a refused key was stored")

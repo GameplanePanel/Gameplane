@@ -122,9 +122,11 @@ func featureAccessMTLS(t *testing.T, pod, host string, port int) {
 	if !pool.AppendCertsFromPEM(ca.Data["ca.crt"]) {
 		t.Fatal("agent CA cannot be loaded")
 	}
-	local, stop := envInstance.PortForward(t, featureAccessGames, "pod/"+pod, port)
-	t.Cleanup(stop)
 	get := func(config *tls.Config) error {
+		// kubectl ends a port-forward whose connection the pod resets, as a
+		// refused handshake does.
+		local, stop := envInstance.PortForward(t, featureAccessGames, "pod/"+pod, port)
+		defer stop()
 		config.RootCAs = pool
 		cli := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{
 			TLSClientConfig: config, DisableKeepAlives: true,

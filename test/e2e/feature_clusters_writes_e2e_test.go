@@ -6,9 +6,12 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -50,6 +53,17 @@ func TestFeatureClusters_ModWrites(t *testing.T) {
 		"registry": map[string]any{"providers": []any{map[string]any{"provider": "modrinth", "modpacks": map[string]any{"refEnv": "E2E_MODPACK"}}}}}}}
 	home := featureClustersServer(t, envInstance, name, mods)
 	away := featureClustersServer(t, remote, name, mods)
+	// The operator still writes to a new server, and a write that meets a
+	// change of the server is refused.
+	envInstance.Eventually(t, 4*time.Minute, func() (bool, string) {
+		pod, err := remote.K8s.CoreV1().Pods(featureClustersNS).Get(t.Context(), name+"-0", metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		return slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
+			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
+		}), "remote pod phase " + string(pod.Status.Phase)
+	})
 	staleUID, liveUID := string(home.GetUID()), string(away.GetUID())
 
 	path := "/servers/" + name + "/mods/ids?cluster=" + cluster + "&namespace=" + featureClustersNS

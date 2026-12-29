@@ -71,37 +71,50 @@ func featureNetworkExternalIP(t *testing.T, ip string) {
 func featureNetworkRecords(t *testing.T, admin *APIClient, method, path string, body any, want int) []byte {
 	t.Helper()
 	path = "/dns/zones/" + dnsZoneObjectName(dnsHostedZone) + path
-	var reader io.Reader
+	var payload string
 	contentType := "application/json"
 	switch v := body.(type) {
 	case nil:
 	case string:
-		reader, contentType = strings.NewReader(v), "text/dns"
+		payload, contentType = v, "text/dns"
 	default:
 		data, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
 		}
-		reader = strings.NewReader(string(data))
+		payload = string(data)
 	}
-	// Cleanups call this too, after the test context has ended.
-	req, err := http.NewRequestWithContext(context.WithoutCancel(t.Context()), method, admin.BaseURL+path, reader)
-	if err != nil {
-		t.Fatal(err)
+	send := func() (int, []byte) {
+		// Cleanups call this too, after the test context has ended.
+		req, err := http.NewRequestWithContext(context.WithoutCancel(t.Context()), method, admin.BaseURL+path, strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("X-Gameplane-CSRF", admin.CSRF)
+		resp, err := admin.HTTP.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		out, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("%s %s: read: %v", method, path, err)
+		}
+		return resp.StatusCode, out
 	}
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("X-Gameplane-CSRF", admin.CSRF)
-	resp, err := admin.HTTP.Do(req)
-	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
+	status, out := send()
+	// The DNS hub writes the zone's status between two edits; the API then
+	// asks to try again.
+	for range 5 {
+		if status != http.StatusConflict || !strings.Contains(string(out), "conflict, retry") {
+			break
+		}
+		time.Sleep(time.Second)
+		status, out = send()
 	}
-	defer func() { _ = resp.Body.Close() }()
-	out, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("%s %s: read: %v", method, path, err)
-	}
-	if resp.StatusCode != want {
-		t.Fatalf("%s %s: status %d, want %d: %s", method, path, resp.StatusCode, want, out)
+	if status != want {
+		t.Fatalf("%s %s: status %d, want %d: %s", method, path, status, want, out)
 	}
 	return out
 }

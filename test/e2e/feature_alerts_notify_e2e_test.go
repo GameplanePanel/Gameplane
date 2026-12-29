@@ -152,10 +152,15 @@ func TestFeatureAlerts_Notifications(t *testing.T) {
 	admin := featureAdmin(t)
 	id := featureAlertsID()
 	s := &featureAlertsSinks{admin: admin, id: id, instance: "fa-inst-" + id}
-	s.ns = strings.TrimSpace(featureAlertsKubectl(t, "get", "deploy/gameplane-api", "-n", "gameplane-system", "-o",
-		`jsonpath={.spec.template.spec.containers[0].env[?(@.name=="GAMEPLANE_CREDENTIALS_NAMESPACE")].value}`))
-	if s.ns == "" {
-		s.ns = "gameplane-system"
+	s.ns = "gameplane-system"
+	api, err := envInstance.K8s.AppsV1().Deployments("gameplane-system").Get(t.Context(), "gameplane-api", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get the API deployment: %v", err)
+	}
+	for _, env := range api.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "GAMEPLANE_CREDENTIALS_NAMESPACE" && env.Value != "" {
+			s.ns = env.Value
+		}
 	}
 	featureAlertsStartSink(t)
 	featureAlertsInstanceName(t, admin, s.instance)

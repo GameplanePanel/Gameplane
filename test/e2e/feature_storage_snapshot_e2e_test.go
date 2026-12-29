@@ -270,9 +270,12 @@ func featureStorageWriteMarker(t *testing.T, ns, server, marker string) {
 
 func featureStorageReadMarker(t *testing.T, ns, server string) string {
 	t.Helper()
-	out, err := envInstance.KubectlExec(t, ns, "pod/"+server+"-0", "cat", "/data/marker.txt")
-	if err != nil {
-		t.Fatalf("read marker on %s: %v\n%s", server, err, out)
-	}
+	// The pod of a restored server may be replaced once after it first starts.
+	var out string
+	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
+		var err error
+		out, err = envInstance.KubectlExec(t, ns, "pod/"+server+"-0", "cat", "/data/marker.txt")
+		return err == nil, fmt.Sprintf("read marker on %s: %v\n%s", server, err, out)
+	})
 	return out
 }

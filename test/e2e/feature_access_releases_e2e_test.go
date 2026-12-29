@@ -144,8 +144,10 @@ func TestFeatureAccess_ThemeHTTPSource(t *testing.T) {
 	}, http.StatusCreated)
 
 	t.Run("http_source_lists_its_theme", func(t *testing.T) {
-		checkedWorkloadRequest(t, admin, http.MethodPost, "/themes/sources/"+source+"/refresh", nil, http.StatusAccepted)
 		envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
+			// A refresh runs once, and the new Service may not answer yet.
+			checkedWorkloadRequest(t, admin, http.MethodPost, "/themes/sources/"+source+"/refresh", nil, http.StatusAccepted)
+			time.Sleep(3 * time.Second)
 			raw := checkedWorkloadRequest(t, admin, http.MethodGet, "/themes/catalog", nil, http.StatusOK)
 			var catalog e2eThemeCatalog
 			if err := json.Unmarshal(raw, &catalog); err != nil {

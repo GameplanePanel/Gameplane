@@ -241,7 +241,7 @@ func TestFeatureAccess_IsolatedPanel(t *testing.T) {
 			} `json:"account"`
 		}
 		raw := p.expect(admin, http.MethodPost, "/users",
-			map[string]any{"username": name, "displayName": name, "email": name + "@example.invalid", "role": "viewer"}, http.StatusOK)
+			map[string]any{"username": name, "displayName": name, "role": "viewer"}, http.StatusOK)
 		p.decode(raw, &out)
 		token, ok := strings.CutPrefix(out.Account.SetupURL, featureAccessPublicURL+"/login#invite=")
 		if !ok || token == "" {
@@ -365,6 +365,22 @@ func TestFeatureAccess_IsolatedPanel(t *testing.T) {
 // then breaks the chain.
 func featureAccessRetention(t *testing.T, p featureAccessPanel) {
 	t.Helper()
+	newest := func() int {
+		var rows [][]int
+		p.decode([]byte(p.sql("SELECT MAX(id) FROM audit_events")), &rows)
+		return rows[0][0]
+	}
+	// The webhook owes only what happens after it is turned on.
+	before := newest()
+	p.upgrade("api.audit.webhook.url=https://nowhere.e2e.invalid/audit")
+	anon := p.anonymous()
+	for range 3 {
+		featureAccessLogout(t, anon, "undelivered", nil)
+	}
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		n := newest()
+		return n >= before+3, fmt.Sprintf("newest event %d, want %d or later", n, before+3)
+	})
 	script, err := os.ReadFile(filepath.Join("testdata", "features", "access", "age-audit.py"))
 	if err != nil {
 		t.Fatal(err)
@@ -373,17 +389,19 @@ func featureAccessRetention(t *testing.T, p featureAccessPanel) {
 	if _, err := fmt.Sscan(p.python(string(script)), &count, &last); err != nil || count < 3 {
 		t.Fatalf("aged %d events: %v", count, err)
 	}
-	old := func() int {
+	// old counts the aged events after the one with id from.
+	old := func(from int) int {
 		var rows [][]int
-		p.decode([]byte(p.sql("SELECT COUNT(*) FROM audit_events WHERE id<="+strconv.Itoa(last))), &rows)
+		p.decode([]byte(p.sql(fmt.Sprintf("SELECT COUNT(*) FROM audit_events WHERE id>%d AND id<=%d", from, last))), &rows)
 		return rows[0][0]
 	}
-	stays := func(why string) {
+	stays := func(why string, from, want int) {
 		envInstance.Consistently(t, 20*time.Second, 5*time.Second, func() (bool, string) {
-			n := old()
-			return n == count, fmt.Sprintf("%s: %d of %d old events left", why, n, count)
+			n := old(from)
+			return n == want, fmt.Sprintf("%s: %d of %d old events left", why, n, want)
 		})
 	}
+	owed := old(before)
 	verify := func() (ok bool, firstBad int64) {
 		c := p.loginIn(featureAccessPanelNS)
 		var out struct {
@@ -398,9 +416,9 @@ func featureAccessRetention(t *testing.T, p featureAccessPanel) {
 		t.Fatalf("restart: %v: %s", err, out)
 	}
 	featureAccessRollout(t, featureAccessPanelNS, "gameplane-api")
-	stays("default retention 0")
+	stays("default retention 0", 0, count)
 
-	p.upgrade("api.audit.retentionDays=1,api.audit.retentionKeepUndelivered=true,api.audit.webhook.url=https://nowhere.e2e.invalid/audit")
+	p.upgrade("api.audit.retentionDays=1,api.audit.retentionKeepUndelivered=true")
 	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
 		out, err := envInstance.Kubectl(t.Context(), "logs", "-n", featureAccessPanelNS, "deploy/gameplane-api")
 		if err != nil {
@@ -408,11 +426,11 @@ func featureAccessRetention(t *testing.T, p featureAccessPanel) {
 		}
 		return strings.Contains(out, "audit retention kept events"), "no retention sweep that kept events yet"
 	})
-	stays("keep undelivered")
+	stays("keep undelivered", 0, owed)
 
 	p.upgrade("api.audit.retentionKeepUndelivered=false")
 	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
-		n := old()
+		n := old(0)
 		return n == 0, fmt.Sprintf("%d old events left after retention of one day", n)
 	})
 	if ok, bad := verify(); !ok {
@@ -420,9 +438,7 @@ func featureAccessRetention(t *testing.T, p featureAccessPanel) {
 	}
 
 	// The newest event is inside the window; rewrite its actor.
-	var rows [][]int64
-	p.decode([]byte(p.sql("SELECT MAX(id) FROM audit_events")), &rows)
-	victim := rows[0][0]
+	victim := int64(newest())
 	p.sql("UPDATE audit_events SET actor='intruder' WHERE id=" + strconv.FormatInt(victim, 10))
 	if ok, bad := verify(); ok || bad != victim {
 		t.Fatalf("verify of a rewritten event %d: ok=%t firstBadId=%d", victim, ok, bad)

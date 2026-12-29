@@ -17,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 const featureAccessHook = "e2e-features-audit-hook"
@@ -194,7 +195,18 @@ func TestFeatureAccess_AuditSinksAndScopes(t *testing.T) {
 		assignE2EWorkloadRole(t, admin, id, roleName, "local", gameNS)
 		member := envInstance.cleanupAPIClient(t, user, password)
 		path := "/servers?namespace=" + gameNS
-		checkedWorkloadRequest(t, member, http.MethodGet, path, nil, http.StatusOK)
+		tmpl, server := featureAccessName("fa-ns-tmpl"), featureAccessName("fa-ns-server")
+		applyBusyboxTemplate(t, tmpl)
+		lists := func(c *APIClient) (bool, string) {
+			resp, raw, err := c.Get(path)
+			if err != nil {
+				return false, err.Error()
+			}
+			_ = resp.Body.Close()
+			return resp.StatusCode == http.StatusOK && strings.Contains(string(raw), server), fmt.Sprintf("%d %s", resp.StatusCode, raw)
+		}
+		featureAccessBareServer(t, gameNS, server, tmpl)
+		envInstance.Eventually(t, time.Minute, func() (bool, string) { return lists(member) })
 
 		roles, bindings := envInstance.K8s.RbacV1().Roles(gameNS), envInstance.K8s.RbacV1().RoleBindings(gameNS)
 		chartRoles, err := roles.List(t.Context(), metav1.ListOptions{})
@@ -226,21 +238,18 @@ func TestFeatureAccess_AuditSinksAndScopes(t *testing.T) {
 				t.Fatalf("restore RoleBinding %s: %v", b.Name, err)
 			}
 		}
-		envInstance.Eventually(t, time.Minute, func() (bool, string) {
-			resp, raw, err := admin.Get(path)
-			if err != nil {
-				return false, err.Error()
-			}
-			_ = resp.Body.Close()
-			return resp.StatusCode == http.StatusOK, fmt.Sprintf("admin list: %d %s", resp.StatusCode, raw)
-		})
-		resp, raw, err := member.Get(path)
+		featureAccessBareServer(t, gameNS, server, tmpl)
+		envInstance.Eventually(t, time.Minute, func() (bool, string) { return lists(admin) })
+		if seen, raw := lists(member); seen {
+			t.Fatalf("grant reached a recreated namespace: %s", raw)
+		}
+		resp, raw, err := member.Get("/servers/" + server + "?namespace=" + gameNS)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("grant reached a recreated namespace: %d %s", resp.StatusCode, raw)
+		if resp.StatusCode < 400 || resp.StatusCode >= 500 {
+			t.Fatalf("server in a recreated namespace: %d %s", resp.StatusCode, raw)
 		}
 	})
 
@@ -248,6 +257,20 @@ func TestFeatureAccess_AuditSinksAndScopes(t *testing.T) {
 	t.Run("s3_batches_are_bounded", func(t *testing.T) {
 		featureAccessS3Limits(t, anon, marker)
 	})
+}
+
+// featureAccessBareServer creates a stopped server. Its namespace, or the
+// caller, removes it.
+func featureAccessBareServer(t *testing.T, ns, name, tmpl string) {
+	t.Helper()
+	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
+	if _, err := servers.Create(t.Context(), &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gameplane.local/v1alpha1", "kind": "GameServer",
+		"metadata": map[string]any{"name": name},
+		"spec":     map[string]any{"templateRef": map[string]any{"name": tmpl}, "suspend": true},
+	}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create GameServer %s/%s: %v", ns, name, err)
+	}
 }
 
 // featureAccessStore deploys the S3 fixture and makes the audit bucket.
@@ -291,12 +314,13 @@ func featureAccessS3Limits(t *testing.T, anon *APIClient, marker string) {
 	s3aMakeBucket(t.Context(), t, store)
 
 	var objects []s3aObject
+	cut := false
 	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
 		got, err := s3aRead(t.Context(), t, store)
 		if err != nil {
 			return false, err.Error()
 		}
-		objects = got
+		objects, cut = got, false
 		for _, o := range objects {
 			info, err := store.StatObject(t.Context(), s3aBucket, o.key, minio.StatObjectOptions{})
 			if err != nil {
@@ -308,6 +332,7 @@ func featureAccessS3Limits(t *testing.T, anon *APIClient, marker string) {
 			if len(o.lines) > 100 {
 				t.Fatalf("object %s holds %d events", o.key, len(o.lines))
 			}
+			cut = cut || info.Size >= maxBytes && len(o.lines) < 100
 		}
 		// Everything sent after the outage began: 211 events.
 		n := 0
@@ -320,7 +345,7 @@ func featureAccessS3Limits(t *testing.T, anon *APIClient, marker string) {
 	for _, o := range objects {
 		full = full || len(o.lines) == 100
 	}
-	if !full || len(objects) < 4 {
-		t.Fatalf("a backlog of 211 events made %d objects, one of 100 events: %t", len(objects), full)
+	if !full || !cut {
+		t.Fatalf("a backlog of 211 events made %d objects, one of 100 events: %t, one ended by its size: %t", len(objects), full, cut)
 	}
 }

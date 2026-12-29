@@ -122,12 +122,9 @@ func TestFeatureContent_ActionInputValidation(t *testing.T) {
 	const ns = "gameplane-games"
 	suffix := time.Now().UnixNano()
 	tmpl, gs := fmt.Sprintf("e2e-content-action-%d", suffix), fmt.Sprintf("e2e-content-action-gs-%d", suffix%1_000_000)
-	featureContentCreate(t, envInstance.Dyn.Resource(gameTemplateGVR), featureContentObject("GameTemplate", "", tmpl, map[string]any{
-		"displayName": tmpl, "game": "busybox", "version": "1", "image": "busybox:1.36",
+	// Quick actions run only on a template a Module installed.
+	featureModuleTemplate(t, tmpl, map[string]any{
 		"command": []any{"sh"}, "consoleMode": "pty",
-		"ports": []any{
-			map[string]any{"name": "noop", "containerPort": int64(12345), "advertise": true, "protocol": "TCP"},
-		},
 		"capabilities": map[string]any{"actions": []any{map[string]any{
 			"id": "mark", "displayName": "Mark", "transport": "stdin",
 			"command": "echo ran-{{.Params.word}}-{{.Params.count}}-{{.Params.mode}} >> /data/actions.log",
@@ -137,7 +134,7 @@ func TestFeatureContent_ActionInputValidation(t *testing.T) {
 				map[string]any{"name": "mode", "type": "enum", "enum": []any{"day", "night"}, "default": "day"},
 			},
 		}}},
-	}))
+	})
 	applyBusyboxGameServer(t, ns, gs, tmpl)
 	featureContentGamePodReady(t, gs)
 	admin := featureAdmin(t)
@@ -152,6 +149,11 @@ func TestFeatureContent_ActionInputValidation(t *testing.T) {
 	}
 
 	t.Run("the API rejects invalid and missing action inputs", func(t *testing.T) {
+		// Refused until the operator has recorded the action of this server.
+		envInstance.Eventually(t, time.Minute, func() (bool, string) {
+			status, body := run(t, map[string]any{"id": "mark", "params": map[string]string{"word": "first"}})
+			return status == http.StatusOK, fmt.Sprintf("first run: %d %s", status, body)
+		})
 		for name, params := range map[string]map[string]string{
 			"missing required":   {},
 			"empty required":     {"word": ""},
