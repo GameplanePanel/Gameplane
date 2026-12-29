@@ -85,7 +85,7 @@
 - [ ] T030 [P] `operator/specs.md` (class order, restore, status field), `api/specs.md` (route and update refusal), `web/specs.md` (wizard field, read-only row).
 - [ ] T031 [P] `changelog/unreleased/<PR number>-storage-choice.md` per `changelog/unreleased/README.md`: the dropdown, the read-only setting, and that later volumes follow the server's data.
 - [ ] T032 Compile checks (`go build ./...` in `operator`, `api` and `test/e2e`; `npx tsc --noEmit` in `web`), browser smoke test of the wizard and Settings against the approved design, push, and get CI green.
-- [ ] T033 After the merge and a build on kubelab: walk `quickstart.md`, then archive the spec folder (CLAUDE.md rule 16).
+- [ ] T033 After the merge and a build on the test cluster: walk `quickstart.md`, then archive the spec folder (CLAUDE.md rule 16).
 
 ## Dependencies
 

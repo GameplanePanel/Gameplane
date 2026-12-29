@@ -4210,7 +4210,7 @@
                                   "width": 126,
                                   "height": 18,
                                   "fills": [{"type": "SOLID", "color": "#8FA3BF"}],
-                                  "text": "kubelab-control",
+                                  "text": "cluster-control",
                                   "font": ["JetBrains Mono", 400, 14],
                                   "variables": {"fontFamily": "typography/font-sans"}
                                 }
@@ -4862,7 +4862,7 @@
                                   "width": 135,
                                   "height": 18,
                                   "fills": [{"type": "SOLID", "color": "#8FA3BF"}],
-                                  "text": "kubelab-worker-2",
+                                  "text": "cluster-worker-2",
                                   "font": ["JetBrains Mono", 400, 14],
                                   "variables": {"fontFamily": "typography/font-sans"}
                                 }

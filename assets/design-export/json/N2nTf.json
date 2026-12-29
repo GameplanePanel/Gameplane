@@ -232,7 +232,7 @@
         },
         {
           "id": "1:11096",
-          "name": "Stacked node kubelab-control",
+          "name": "Stacked node cluster-control",
           "type": "FRAME",
           "x": 16,
           "y": 286,
@@ -263,7 +263,7 @@
               "height": 22,
               "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
               "layoutAlignSelf": "STRETCH",
-              "text": "kubelab-control",
+              "text": "cluster-control",
               "font": ["Geist", 600, 15],
               "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
@@ -562,7 +562,7 @@
         },
         {
           "id": "1:11115",
-          "name": "Stacked node kubelab-worker-1",
+          "name": "Stacked node cluster-worker-1",
           "type": "FRAME",
           "x": 16,
           "y": 493,
@@ -593,7 +593,7 @@
               "height": 22,
               "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
               "layoutAlignSelf": "STRETCH",
-              "text": "kubelab-worker-1",
+              "text": "cluster-worker-1",
               "font": ["Geist", 600, 15],
               "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
@@ -892,7 +892,7 @@
         },
         {
           "id": "1:11134",
-          "name": "Stacked node kubelab-worker-2",
+          "name": "Stacked node cluster-worker-2",
           "type": "FRAME",
           "x": 16,
           "y": 700,
@@ -923,7 +923,7 @@
               "height": 22,
               "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
               "layoutAlignSelf": "STRETCH",
-              "text": "kubelab-worker-2",
+              "text": "cluster-worker-2",
               "font": ["Geist", 600, 15],
               "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}

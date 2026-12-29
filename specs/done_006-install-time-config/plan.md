@@ -18,7 +18,7 @@ This feature enables operators to configure two critical Gameplane settings at i
 
 **Testing**: `go test` + `testing/quick` (unit), envtest 1.31 (integration), `kind` v0.24+ with e2e suite (test/e2e/, bucketed per buckets.sh). Vitest 2.1 for frontend. All test tiers run in CI only (GitHub Actions), not locally.
 
-**Target Platform**: Kubernetes 1.28+ (API minimum); tested on kind clusters and kubelab live cluster. CRDs are cluster-scoped (Module, ModuleSource, Cluster) and namespaced (GameTemplate, GameServer, Backup, BackupSchedule, Restore).
+**Target Platform**: Kubernetes 1.28+ (API minimum); tested on kind clusters and the live test cluster. CRDs are cluster-scoped (Module, ModuleSource, Cluster) and namespaced (GameTemplate, GameServer, Backup, BackupSchedule, Restore).
 
 **Project Type**: Kubernetes control plane (operator + CRDs) + REST/WebSocket API gateway + React SPA dashboard + in-pod sidecar agents. Multi-module Go workspace shared via go.work.
 
@@ -39,7 +39,7 @@ This feature enables operators to configure two critical Gameplane settings at i
 | **III. Language & Ecosystem Best Practice** | PASS | Go errors wrap with `%w` throughout (operator PVC validation, API OIDC role mapping). TypeScript strict (no `any` without comment). ESLint/gofmt enforced in CI; no suppressions. CRD types unchanged (existing GameServer.Spec.Storage.StorageClassName already present) — no `make generate`/`make manifests` in scope. No database migration is added (the overlay reuses the existing `"auth"` config row), so no migration review is in scope either. |
 | **IV. Spec-Driven Development** | PASS | Spec at ./spec.md (complete, verified claims in research wave). This plan (here) governs implementation. Each of 14 Go modules and the web tree maintain specs.md; updates required to `api/specs.md` (CLI flags + OIDC flow + `helmOverride` merge/reset/provenance, no migration + audit events), `operator/specs.md` (PVC materialization), and `web/specs.md` (installTimeSettings display + `helmOverride` mapping editing surface + admin-mapping warning); docs/install.md, docs/security.md, docs/oidc.md updated post-implementation. Module specs updated in same commit as behavior change. |
 | **V. Delegate to Workflows & Subagents** | PASS | Main loop writes a single Workflow orchestrating 7 concurrent subagents (haiku): 2 operator (PVC reconciliation + status), 2 API (OIDC provider + config view), 1 web (admin settings display), 1 Helm chart values, 1 test authoring. Sonnet reviews combined output (phase-wise), then haiku fix wave on any findings. No Fable involvement (explicit user auth required, not requested). |
-| **VI. CI Bears the Heavy Lifting** | PASS | All builds, tests, lint, coverage, envtest, e2e run on GitHub Actions only. No local test execution. Operator-provided kubelab cluster (remote) may be used for manual validation after CI-green, not as substitute for CI. Change considered done only after all CI checks pass green, including e2e buckets. |
+| **VI. CI Bears the Heavy Lifting** | PASS | All builds, tests, lint, coverage, envtest, e2e run on GitHub Actions only. No local test execution. Operator-provided test cluster (remote) may be used for manual validation after CI-green, not as substitute for CI. Change considered done only after all CI checks pass green, including e2e buckets. |
 
 ## Project Structure
 

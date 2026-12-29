@@ -202,7 +202,7 @@ After the stack merges: T113 to T116.
 - [ ] T106 [P] [US5] Component repositories, one PR each on its own branch: `sftp`, `mcp`, `audit-syslog-bridge` (docs, `specs.md` and any workflow value that names an old setting; `dns` and `capture-sidecar` had none on 2026-12-24, check again). After each merges, bump its pointer in the Gameplane PR with the `submodule-bump` skill.
 - [ ] T107 [US5] Website PR in `GameplanePanel/website`: the 15 pages that name an old setting, an Add-ons page, the upgrade guide, the page "Component communication" and the roadmap, per that repository's rules; then the pointer bump in Gameplane.
 - [x] T108 [US5] SC-008 check as a CI step in `hack/` (`check-old-chart-settings.sh`, part of `make lint`): the old setting names appear only in `docs/upgrades/split-charts.md`, `changelog/`, `specs/`, `docs/archive/`, the refusal helper and its tests.
-- [ ] T109 Run quickstart sections 1 to 7 on kubelab by hand, including Flux (R12 item 6), and write the results and the measured times (R12 item 7, SC-004, SC-006) into `specs/058-split-helm-chart/research.md`.
+- [ ] T109 Run quickstart sections 1 to 7 on the test cluster by hand, including Flux (R12 item 6), and write the results and the measured times (R12 item 7, SC-004, SC-006) into `specs/058-split-helm-chart/research.md`.
 - [x] T110 Update `specs/057-encrypt-internal-connections/tasks.md` and `contracts/chart-values.md` there: the chart paths of the DNS, SFTP, bridge, telemetry and monitoring parts become the add-on charts' paths, and its issuer's part list covers parts installed by add-ons (OD-5). Mark changed tasks with a citation of spec 058; delete none.
 - [x] T111 Mark every finished task in `specs/058-split-helm-chart/tasks.md`, and note in `specs/055-ha-postgres-default/OPEN-DECISIONS.md` OD-8 that the split settled the size question, with the measured numbers.
 - [x] T112 Open PR 8 on the stack, labels `type: docs`, `area: chart`, `breaking`. Tell the maintainer the stack is complete and must merge together before the next release tag.
@@ -211,7 +211,7 @@ After the stack merges: T113 to T116.
 
 - [ ] T113 Confirm on `master` that publish-edge pushed every chart, that `hack/check-chart-size.sh` is green, and that the `upgrade` and `addons` buckets passed on the merge commit.
 - [ ] T114 After the split release is tagged: run `TestUpgradeSplit_Everything` against the published charts through the release qualification workflow and add the result to the release report.
-- [ ] T115 Ask the walk thread to walk `specs/058-split-helm-chart/quickstart.md` on kubelab against the published release.
+- [ ] T115 Ask the walk thread to walk `specs/058-split-helm-chart/quickstart.md` on the test cluster against the published release.
 - [ ] T116 Archive: `git mv specs/058-split-helm-chart specs/done_058-split-helm-chart` with its reference updates in one commit (the `spec-archive` skill), once every task is done or withdrawn.
 
 ## Phase 11: Install and upgrade from the panel (PR 9, User Story 6)

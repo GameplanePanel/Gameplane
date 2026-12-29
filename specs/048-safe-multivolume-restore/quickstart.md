@@ -1,6 +1,6 @@
 # Quickstart: check safe multi-volume restore by hand
 
-Run on a disposable cluster (kubelab), never on a real install. Needs a default storage class (or `backups.uploadStagingStorageClass`) with room for archive + 2 × the server's claims.
+Run on a disposable test cluster, never on a real install. Needs a default storage class (or `backups.uploadStagingStorageClass`) with room for archive + 2 × the server's claims.
 
 1. Create a server with one extra volume (for example a Minecraft server with a `mods` volume). Start it, let it write its world, stop it. Note a checksum of each volume (`find . -type f -exec sha256sum {} + | sort | sha256sum` from a debug Pod).
 2. **Later volume fails**: download a backup, unpack it, add a file to `volumes/mods/` larger than the `mods` claim, repack, upload and confirm. Expect: the restore ends Failed, the message names `mods`, says the data was put back, and both checksums match step 1. The staging claim is gone.
