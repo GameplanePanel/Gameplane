@@ -83,6 +83,25 @@ The other two store nothing.
 
 ## Renders without a cluster
 
-`helm template` and Argo CD cannot read the main install, so an add-on asks for the facts it needs under `main.*` and stops with the names of the missing ones. See [Argo CD](argocd.md) for the values, and create generated Secrets yourself there: without a cluster, every render would write new ones.
+`helm template` and Argo CD cannot read the main install, so an add-on asks for the facts it needs under `main.*` and stops with the names of the missing ones. The main chart writes them down in a ConfigMap, under the same names:
+
+```sh
+kubectl -n gameplane-system get configmap gameplane-install -o yaml
+```
+
+For a default install they are:
+
+```yaml
+main:
+  version: "0.7.1"                  # the version of the main chart
+  gamesNamespaces: gameplane-games  # comma-separated when there are several
+  networkPolicies: true
+  apiEnabled: true
+  operatorEnabled: true
+  standalone: false
+  # captureEnabled: true            # node diagnostics only, which needs capture.enabled in the main chart
+```
+
+Create generated Secrets yourself and name them in the add-on's values: without a cluster, every render would write new ones.
 
 [Flux](flux.md) runs Helm in the cluster and needs none of this. Use one `HelmRelease` per add-on, with `releaseName` set to the chart name.
