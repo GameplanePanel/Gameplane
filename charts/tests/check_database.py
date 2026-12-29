@@ -277,7 +277,7 @@ def check_backups(base):
     # A second try of one job finds the backup of the first by the job's own id.
     for container in pod["initContainers"] + pod["containers"]:
         assert env(container, "JOB")["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.labels['batch.kubernetes.io/controller-uid']"
-    assert restic["image"] == "restic/restic:0.19.1", restic["image"]
+    assert restic["image"] == "restic/restic:0.20.0", restic["image"]
     assert restic["envFrom"] == [{"secretRef": {"name": "db-s3"}}]
     # k3s refuses a new Pod for a moment before its network policy applies: the job must wait, not fail.
     assert env(pod["initContainers"][0], "WAIT")["value"] == "300"

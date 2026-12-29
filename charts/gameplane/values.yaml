@@ -222,7 +222,7 @@ operator:
   # Images the operator injects into game/backup pods. Retag these to a
   # private registry mirror for air-gapped installs (Docker Hub blocked).
   configInitImage: busybox:1.38.0
-  resticImage: restic/restic:0.19.1
+  resticImage: restic/restic:0.20.0
   # Bounds for the restic backup and restore Jobs the operator creates.
   # backupJobBackoffLimit: retries before a Job is marked Failed (>= 0).
   # backupJobActiveDeadlineSeconds: wall-clock cap per Job (> 0), so a stuck

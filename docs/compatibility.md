@@ -81,7 +81,7 @@ Details: [what upgrades are tested](install.md#what-upgrades-are-tested).
 
 | Image | Default | Value |
 | --- | --- | --- |
-| Backup, restore and prune workers | `restic/restic:0.19.1` | `operator.resticImage` |
+| Backup, restore and prune workers | `restic/restic:0.20.0` | `operator.resticImage` |
 | Config initializer | `busybox:1.38.0` | `operator.configInitImage` |
 | CRD apply hook | `registry.k8s.io/kubectl:v1.36.3` | `crds.autoApply.image` |
 
