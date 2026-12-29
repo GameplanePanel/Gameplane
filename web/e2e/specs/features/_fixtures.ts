@@ -1,6 +1,9 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { apiSend, loginIfNeeded, seededServer, type Seeded, type SeededServer } from "../live/_seed";
+import {
+  apiSend, loginIfNeeded, seededServer, seedHeaders, writeWithBudget, type Seeded, type SeededServer,
+} from "../live/_seed";
+import { tarGz } from "./_bundle";
 
 export const notLive = process.env.GAMEPLANE_E2E_TARGET !== "live";
 export const NS = "gameplane-games";
@@ -26,13 +29,8 @@ export async function mustSend(
   return res;
 }
 
-// seedTemplate in live/_seed.ts has no configSchema or action params.
-export async function makeTemplate(
-  request: APIRequestContext,
-  name: string,
-  spec: Record<string, unknown> = {},
-): Promise<Seeded> {
-  await mustSend(request, "POST", "/templates", {
+function templateObject(name: string, spec: Record<string, unknown>) {
+  return {
     apiVersion: "gameplane.local/v1alpha1",
     kind: "GameTemplate",
     metadata: { name },
@@ -46,7 +44,61 @@ export async function makeTemplate(
       consoleMode: "pty",
       ...spec,
     },
-  });
+  };
+}
+
+export async function uploadModule(request: APIRequestContext, source: string, body: Buffer): Promise<void> {
+  const res = await writeWithBudget(async () => request.post(`/modules/sources/${source}/upload`, {
+    headers: { ...(await seedHeaders(request)), "Content-Type": "application/gzip" },
+    data: body,
+  }));
+  expect(res.status(), await res.text().catch(() => "")).toBe(201);
+}
+
+// Quick actions run only from a template that a module installed, so this
+// uploads one, installs it and waits for its GameTemplate.
+export async function makeModuleTemplate(
+  request: APIRequestContext,
+  name: string,
+  spec: Record<string, unknown>,
+): Promise<Seeded> {
+  const source = `${name}-src`;
+  await mustSend(request, "POST", "/modules/sources", { name: source, type: "upload" });
+  // JSON is YAML.
+  await uploadModule(request, source, tarGz({
+    [`${name}/module.yaml`]: JSON.stringify({
+      apiVersion: "gameplane.local/module/v1", name, displayName: name, version: "1.0.0", game: "busybox",
+    }),
+    [`${name}/template.yaml`]: JSON.stringify(templateObject(name, { version: "1.0.0", ...spec })),
+  }));
+  await expect
+    .poll(async () => (await apiSend(request, "POST", "/modules", { source, module: name, name })).status(),
+      { timeout: 90_000, intervals: [3_000] })
+    .toBe(201);
+  await expect
+    .poll(async () => {
+      const res = await request.get("/modules", { headers: { Accept: "application/json" } });
+      const { items } = (await res.json()) as { items: { metadata: { name: string }; status?: { phase?: string } }[] };
+      return items.find((m) => m.metadata.name === name)?.status?.phase;
+    }, { timeout: 120_000, intervals: [2_000] })
+    .toBe("Ready");
+  return {
+    name,
+    cleanup: async (req) => {
+      await apiSend(req, "DELETE", `/modules/${name}`).catch(() => undefined);
+      await apiSend(req, "DELETE", `/modules/sources/${source}/upload/${name}`).catch(() => undefined);
+      await apiSend(req, "DELETE", `/modules/sources/${source}`).catch(() => undefined);
+    },
+  };
+}
+
+// seedTemplate in live/_seed.ts has no configSchema or action params.
+export async function makeTemplate(
+  request: APIRequestContext,
+  name: string,
+  spec: Record<string, unknown> = {},
+): Promise<Seeded> {
+  await mustSend(request, "POST", "/templates", templateObject(name, spec));
   return {
     name,
     cleanup: async (req) => {

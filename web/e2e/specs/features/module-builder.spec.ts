@@ -10,6 +10,8 @@ test.describe("live: module builder", () => {
   const id = stamp();
   const source = `e2e-build-src-${id}`;
   const name = `e2e-built-${id}`;
+  // The builder accepts only an image pinned by digest; nothing here pulls it.
+  const image = `busybox:1.36@sha256:${"0".repeat(64)}`;
 
   test.beforeAll(async ({ request }) => {
     await mustSend(request, "POST", "/modules/sources", { name: source, type: "upload" });
@@ -35,7 +37,7 @@ test.describe("live: module builder", () => {
     await expect(dialog.getByText(/Valid DNS-1123 label/)).toBeVisible();
     await dialog.getByRole("textbox", { name: "Display Name" }).fill(`Built ${id}`);
     await next.click();
-    await dialog.getByRole("textbox", { name: /Container Image/ }).fill("busybox:1.36");
+    await dialog.getByRole("textbox", { name: /Container Image/ }).fill(image);
     await dialog.getByRole("button", { name: "Continue to Review & Export" }).click();
     await expect(dialog.getByText("Module Validated Cleanly")).toBeVisible({ timeout: 30_000 });
 
@@ -44,7 +46,7 @@ test.describe("live: module builder", () => {
     const download = await downloading;
     expect(download.suggestedFilename()).toBe(`${name}.tar.gz`);
     const tar = gunzipSync(await readFile(await download.path())).toString("utf8");
-    for (const part of ["module.yaml", "template.yaml", `name: ${name}`, "busybox:1.36"]) {
+    for (const part of ["module.yaml", "template.yaml", `name: ${name}`, image]) {
       expect(tar).toContain(part);
     }
 
@@ -57,7 +59,7 @@ test.describe("live: module builder", () => {
 
     await expect(async () => {
       await page.reload();
-      await page.getByRole("textbox", { name: "Search modules" }).fill(name);
+      await page.getByRole("textbox", { name: "Search modules" }).fill(id);
       await expect(page.getByTestId("modules-grid")).toContainText(`Built ${id}`, { timeout: 5_000 });
     }).toPass({ timeout: 120_000 });
   });

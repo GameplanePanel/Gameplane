@@ -88,7 +88,9 @@ test.describe("live: forms generated from configSchema", () => {
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await expect
       .poll(async () => (await getServer(request, server)).spec.config)
-      .toMatchObject({ slots: "12", mode: "survival", motd: "hello from the wizard" });
+      .toMatchObject({ slots: "12", motd: "hello from the wizard" });
+    // "survival" is the default, which the form leaves out of the config.
+    expect((await getServer(request, server)).spec.config?.mode ?? "survival").toBe("survival");
 
     await page.reload();
     await openServer(page, server, "Settings");

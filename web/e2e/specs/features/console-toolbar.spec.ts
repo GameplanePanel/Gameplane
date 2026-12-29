@@ -39,6 +39,8 @@ test.describe("live: console toolbar", () => {
       await expect(terminal).toContainText(`${text}-42`, { timeout: 30_000 });
     };
     await send("first");
+    // React opens the stream twice when the tab mounts in development mode.
+    const opened = sockets.length;
     await send("second");
 
     await input.press("ArrowUp");
@@ -67,6 +69,6 @@ test.describe("live: console toolbar", () => {
     await page.evaluate(() => document.exitFullscreen());
     await send("after-fullscreen");
 
-    expect(sockets, "toolbar buttons must not reconnect the stream").toHaveLength(1);
+    expect(sockets, "toolbar buttons must not reconnect the stream").toHaveLength(opened);
   });
 });

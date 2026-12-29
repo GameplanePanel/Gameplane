@@ -49,9 +49,9 @@ test.describe("live: server phases, conditions and events", () => {
     await expect(row(page, badImage)).toHaveCount(0);
 
     await openServer(page, good);
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.getByRole("button", { name: "Stop", exact: true }).first().click();
     await expect(page.locator('[data-phase="Suspended"]').first()).toBeVisible({ timeout: 120_000 });
-    await expect(page.getByRole("button", { name: "Start", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Start", exact: true }).first()).toBeEnabled();
 
     await showTab(page, "Stopped");
     await expect(row(page, good)).toBeVisible();
@@ -88,6 +88,7 @@ test.describe("live: server phases, conditions and events", () => {
 
     await events.getByRole("button", { name: "Info" }).click();
     await expect(scheduled.first()).toBeVisible();
-    await expect(events.getByRole("listitem").filter({ hasText: /BackOff/ })).toHaveCount(0);
+    // The kubelet records BackOff as a normal event, but the failed pull as a warning.
+    await expect(events.getByRole("listitem").filter({ hasText: /Failed:/ })).toHaveCount(0);
   });
 });

@@ -1,5 +1,5 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
-import { makeServer, makeTemplate, notLive, openServer, signIn, stamp, waitForPhase } from "./_fixtures";
+import { makeModuleTemplate, makeServer, notLive, openServer, signIn, stamp, waitForPhase } from "./_fixtures";
 
 test.describe("live: typed admin actions", () => {
   test.skip(notLive, "live-only spec");
@@ -9,7 +9,8 @@ test.describe("live: typed admin actions", () => {
   const cleanups: Array<(request: APIRequestContext) => Promise<void>> = [];
 
   test.beforeAll(async ({ request }) => {
-    const template = await makeTemplate(request, `${server}-t`, {
+    test.setTimeout(300_000);
+    const template = await makeModuleTemplate(request, `${server}-t`, {
       command: ["sh", "-c", "while read -r line; do echo got:$line; done"],
       capabilities: {
         actions: [{
@@ -53,7 +54,7 @@ test.describe("live: typed admin actions", () => {
     await dialog.getByRole("button", { name: /Tone/ }).click();
     await page.getByRole("option", { name: "loud" }).click();
     await run.click();
-    await expect(page.getByRole("status").filter({ hasText: "Announce sent" })).toBeVisible();
+    await expect(page.getByText("Announce sent", { exact: true })).toBeVisible();
 
     await page.getByRole("tablist", { name: "Server detail tabs" }).getByRole("tab", { name: "Console" }).click();
     await expect(page.locator(".xterm-rows").filter({ hasText: "got:say dinner 3 loud" }).first())

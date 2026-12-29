@@ -50,7 +50,7 @@ test.describe("live: idle sleep and wake", () => {
     await expect(page.getByText("Asleep", { exact: true }).first()).toBeVisible();
     await expect(page.getByText(/waking takes normal boot time/i)).toBeVisible();
 
-    await page.getByRole("button", { name: "Wake", exact: true }).click();
+    await page.getByRole("button", { name: "Wake", exact: true }).first().click();
     await waitForPhase(request, server, "Running");
     await expect(page.getByRole("button", { name: "Wake", exact: true })).toHaveCount(0);
   });

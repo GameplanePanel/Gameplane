@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
-import { apiSend, seedHeaders, writeWithBudget } from "../live/_seed";
+import { apiSend } from "../live/_seed";
 import { tarGz } from "./_bundle";
-import { mustSend, notLive, signIn, stamp } from "./_fixtures";
+import { mustSend, notLive, signIn, stamp, uploadModule } from "./_fixtures";
 
 test.describe("live: module catalog states, install wizard text and translations", () => {
   test.skip(notLive, "live-only spec");
@@ -28,21 +28,16 @@ test.describe("live: module catalog states, install wizard text and translations
     });
   }
 
-  async function upload(request: APIRequestContext, body: Buffer) {
-    const res = await writeWithBudget(async () => request.post(`/modules/sources/${source}/upload`, {
-      headers: { ...(await seedHeaders(request)), "Content-Type": "application/gzip" },
-      data: body,
-    }));
-    expect(res.status(), await res.text().catch(() => "")).toBe(201);
-  }
-
   const card = (page: Page, name: string) => page.getByTestId("modules-grid").locator("> *").filter({ hasText: name });
+
+  // The French test needs the module that the first test installs.
+  test.describe.configure({ mode: "serial" });
 
   test.beforeAll(async ({ request }) => {
     await mustSend(request, "POST", "/modules/sources", { name: source, type: "upload" });
-    await upload(request, bundle(good, title, "1.0.0"));
+    await uploadModule(request, source, bundle(good, title, "1.0.0"));
     // Accepted by the upload, refused by the CRD when the operator applies it.
-    await upload(request, bundle(broken, `Broken ${id}`, "1.0.0", ["  consoleMode: bogus"]));
+    await uploadModule(request, source, bundle(broken, `Broken ${id}`, "1.0.0", ["  consoleMode: bogus"]));
   });
 
   test.afterAll(async ({ request }) => {
@@ -73,13 +68,15 @@ test.describe("live: module catalog states, install wizard text and translations
     await expect(card(page, title)).toContainText("installed", { timeout: 120_000 });
     await expect(card(page, title).getByRole("button", { name: "Uninstall" })).toBeVisible();
 
-    await upload(request, bundle(good, title, "1.1.0"));
+    await uploadModule(request, source, bundle(good, title, "1.1.0"));
     await expect(async () => {
       await page.reload();
       await search.fill(id);
       await expect(card(page, title)).toContainText("v1.1.0 available", { timeout: 5_000 });
     }).toPass({ timeout: 120_000 });
-    await expect(card(page, title).getByRole("button", { name: "Upgrade" })).toBeVisible();
+    // An upload source keeps only the newest version, so the installed one left the catalog.
+    await card(page, title).getByRole("button", { name: /^(Upgrade|Update to v1\.1\.0)$/ }).click();
+    await expect(card(page, title)).toContainText("v1.1.0 installed", { timeout: 120_000 });
 
     await install(`Broken ${id}`);
     await expect(card(page, `Broken ${id}`)).toContainText("failed", { timeout: 120_000 });
@@ -87,6 +84,7 @@ test.describe("live: module catalog states, install wizard text and translations
   });
 
   test("the installed module's translation is what a French user sees", async ({ page, request }) => {
+    test.setTimeout(120_000);
     await signIn(page);
     await page.goto("/servers/new?cluster=local&ns=gameplane-games");
     // Positive control: English shows the bundle's own name.

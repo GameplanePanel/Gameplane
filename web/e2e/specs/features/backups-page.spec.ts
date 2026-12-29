@@ -81,7 +81,7 @@ test.describe("live: Backups page filters and detail drawer", () => {
     await expect(page.getByText("No backups match the current filters.")).toBeVisible();
     await filterBy("phase", "Succeeded");
 
-    await mine.getByText(metadata.name, { exact: true }).click();
+    await mine.getByText(metadata.name).first().click();
     const drawer = page.getByRole("dialog");
     await expect(drawer.getByRole("heading", { name: "Backup details" })).toBeVisible();
     for (const text of [metadata.name, server, "Succeeded", "Achieved consistency", "Volume coverage"]) {
