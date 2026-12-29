@@ -23,9 +23,9 @@ Argo CD renders the chart without seeing the cluster, so the chart cannot tell a
 | --- | --- |
 | Already runs on SQLite (every install that never set a driver) | `driver: sqlite`, in the same commit that raises the chart version or before it |
 | Already runs on a PostgreSQL server of your own | `driver: postgres` with your `existingSecret`, as today |
-| New | `driver: postgres`, which `examples/argocd-values.yaml` sets. Sync [CloudNativePG](install.md#bundled-postgresql-database) first |
+| New | `driver: postgres`. Sync [CloudNativePG](install.md#bundled-postgresql-database) first |
 
-`examples/argocd-values.yaml` now names `postgres`. An existing SQLite install that takes this file from the new release **must** override it: with `postgres` the panel would start on a new, empty database. The SQLite volume would stay, and `driver: sqlite` would bring the panel back.
+`examples/argocd-values.yaml` leaves the driver empty, so the choice is always yours. Do not set `postgres` on an install that runs on SQLite: the panel would start on a new, empty database. The SQLite volume would stay, and `driver: sqlite` would bring the panel back.
 
 Before you return to a chart up to v0.6.5, make sure the driver is still written down: [Going back to an older chart](install.md#going-back-to-an-older-chart).
 
@@ -71,13 +71,13 @@ Do not let Argo CD manage the [DNS add-on](dns.md) `gameplane-dns`: it renders t
 
 Carry the installation's `nativeRBAC` settings, additional game namespaces, and credentials namespace into the workload Application. For a single-cluster panel where GitOps owns catalogs, configure the reduced Kubernetes permissions described in the [native RBAC guide](native-rbac.md).
 
-Argo CD ordinarily passes the destination cluster’s API capabilities to Helm. Verify that both `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` and `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding` are served and that admission is enabled. For an offline comparison, set `registry`, `tag` and `checkpoint` to the values from the workload Application and pass the discovered capabilities and destination Kubernetes version. This example assumes both kinds on Kubernetes 1.34 and an API outside maintenance.
+Argo CD ordinarily passes the destination cluster’s API capabilities to Helm. Verify that both `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` and `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding` are served and that admission is enabled. For an offline comparison, set `registry`, `tag`, `checkpoint` and `driver` to the values from the workload Application and pass the discovered capabilities and destination Kubernetes version. This example assumes both kinds on Kubernetes 1.34 and an API outside maintenance.
 
 ```sh
 for run in 1 2; do
   helm template gameplane charts/gameplane -n gameplane-system \
     --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
-    --set-string "api.accessResetCheckpoint=$checkpoint" \
+    --set-string "api.accessResetCheckpoint=$checkpoint" --set "api.db.driver=$driver" \
     -f charts/gameplane/examples/argocd-values.yaml --kube-version 1.34.0 \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding \

@@ -91,11 +91,12 @@ def check_offline_render_needs_a_choice():
 
 
 def check_example_values():
-    """The example values for new installs name the bundled database."""
+    """The example values name no database, so an install on SQLite that takes one never lands on an empty database."""
     for name in ("argocd", "standalone-panel", "hardened-hosting"):
         values = yaml.safe_load((CHART / "examples" / f"{name}-values.yaml").read_text(encoding="utf-8"))
-        assert values["api"]["db"] == {"driver": "postgres"}, name
-        assert one(render(values, api_versions=CNPG + ADMISSION), "Cluster", "gameplane-db")
+        assert values["api"]["db"] == {"driver": ""}, name
+        render(values, api_versions=CNPG + ADMISSION, failure="Set api.db.driver to sqlite")
+        assert one(render(merged(values, BUNDLED), api_versions=CNPG + ADMISSION), "Cluster", "gameplane-db")
 
 
 def check_bundled_database(base):

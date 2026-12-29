@@ -93,7 +93,7 @@ charts/gameplane/
 ├── templates/{api,validate,crd-apply-hook,NOTES}  # read the helper instead of .Values.api.db
 ├── templates/servicemonitors.yaml   # database metrics
 ├── files/db-{backup,restore}.sh     # new
-├── examples/                        # driver written down for Argo CD and standalone
+├── examples/                        # driver left empty, with a comment on what to write
 └── values.yaml, values.schema.json
 api/
 ├── internal/db/db_postgres.go       # read the CA file again for each new connection
