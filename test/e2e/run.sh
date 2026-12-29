@@ -2,8 +2,9 @@
 # Run e2e tests on a kind cluster, or on a cluster that already exists.
 #
 # Usage:
-#   run.sh join [games]   every game join test, one after another. `games` is
-#                         "all" (default) or a list such as "terraria,factorio"
+#   run.sh join [games]   every game join test, one after another unless JOIN_JOBS
+#                         is set. `games` is "all" (default) or a list such as
+#                         "terraria,factorio"
 #   run.sh bucket <name>  one bucket of buckets.sh, on a cluster that is up
 #   run.sh suite          every bucket that works on a named cluster (named
 #                         clusters only; for kind use `make test-e2e`)
@@ -17,6 +18,8 @@
 # Settings (environment):
 #   GAMEPLANE_E2E_TAG   tag of the local test images (default e2e)
 #   JOIN_QUERY=1        `join` also runs the games that only have a query test
+#   JOIN_JOBS           games that `join` runs at the same time (default 1; more
+#                       needs bash 4.3 or later)
 #   JOIN_TIMEOUT        longest time for one game (default 100m)
 #   JOIN_OUT            where `join` keeps the logs (default tmp/join-tests)
 set -euo pipefail
@@ -37,7 +40,7 @@ REMOTE_BUCKETS="operator api-auth api-roles api-rbac api-agent api-mods bot-fast
 # fixed to kind's Docker network, and two drills check for a kind context.
 REMOTE_SKIP='^(TestAddressPool_.*|TestGameServer_RestoredRolloutRehearsal|TestColdWakeFleet_ConcurrentJoins)$'
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 installed() { helm status gameplane --namespace "${TARGET_SYSTEM_NS}" >/dev/null 2>&1; }
 
@@ -123,8 +126,21 @@ join_tests() {
         }' "${HERE}"/*_test.go | sort
 }
 
+# join_one <test> <game> <folder> runs one join test and notes its result.
+join_one() {
+    local name="$1" game="$2" out="$3" log="$3/$1.log" result
+    # A process for each game, so one that hangs ends alone.
+    (cd "${HERE}" && GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES="${game}" "${out}/e2e.test" \
+        -test.v -test.timeout "${JOIN_TIMEOUT:-100m}" -test.run "^${name}\$") >"${log}" 2>&1 || true
+    result="$(sed -nE "s/^--- (PASS|FAIL|SKIP): ${name} .*/\1/p" "${log}" | tail -n 1)"
+    result="${result:-FAIL}" # no result line: the process died or ran out of time
+    if [ "${result}" = FAIL ]; then tail -n 25 "${log}"; fi
+    echo "${result}  ${game}  ${name}" | tee -a "${out}/summary.txt"
+}
+
 join() {
-    local games="$1" out="${JOIN_OUT:-${REPO}/tmp/join-tests}" picked name game log result ran=0 failed=0
+    local games="$1" out="${JOIN_OUT:-${REPO}/tmp/join-tests}" jobs="${JOIN_JOBS:-1}" picked name game failed
+    [[ "${jobs}" =~ ^[1-9][0-9]*$ ]] || { echo "JOIN_JOBS must be a number from 1" >&2; return 2; }
     picked="$(join_tests)"
     if [ "${games}" != all ]; then
         for game in ${games//,/ }; do
@@ -147,25 +163,21 @@ join() {
     while read -r name game <&3; do
         # Game files can fill a node, which then drops images that no Pod uses.
         target_load "gameplane-test/agent:${TAG}" "gameplane-test/gameprobe:${TAG}"
-        log="${out}/${name}.log"
-        echo "=== ${name} (${log})"
-        # A process for each game, so one that hangs ends alone.
-        (cd "${HERE}" && GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES="${game}" "${out}/e2e.test" \
-            -test.v -test.timeout "${JOIN_TIMEOUT:-100m}" -test.run "^${name}\$") >"${log}" 2>&1 || true
-        result="$(sed -nE "s/^--- (PASS|FAIL|SKIP): ${name} .*/\1/p" "${log}" | tail -n 1)"
-        result="${result:-FAIL}" # no result line: the process died or ran out of time
-        ran=$((ran + 1))
-        if [ "${result}" = FAIL ]; then
-            failed=$((failed + 1))
-            tail -n 25 "${log}"
+        echo "=== ${name} (${out}/${name}.log)"
+        if [ "${jobs}" -gt 1 ]; then
+            join_one "${name}" "${game}" "${out}" 3<&- &
+            while [ "$(jobs -pr | wc -l)" -ge "${jobs}" ]; do wait -n || true; done
+            continue
         fi
-        echo "${result}  ${game}  ${name}" | tee -a "${out}/summary.txt"
+        join_one "${name}" "${game}" "${out}"
         # Free this game's files before the next one downloads its own.
         kubectl wait --for=delete pvc --all --namespace gameplane-games --timeout=2m >/dev/null 2>&1 || true
     done 3<<<"${picked}"
+    wait
     rm -f "${out}/e2e.test"
     printf '\n%s\n' "$(cat "${out}/summary.txt")"
-    echo "${failed} of ${ran} failed. Logs: ${out}"
+    failed="$(grep -c '^FAIL' "${out}/summary.txt" || true)"
+    echo "${failed} of $(wc -l <"${out}/summary.txt") failed. Logs: ${out}"
     [ "${failed}" = 0 ]
 }
 

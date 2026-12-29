@@ -5,11 +5,14 @@
 # Usage:
 #   all.sh              every suite (`make test-all`)
 #   all.sh <suite>...   only these (`make test-all SUITES="operator web-live"`)
+#   all.sh test:<name>  one game test of buckets.sh, on a cluster of its own
 #   all.sh list         print the suites
+#   all.sh prepare      only build the images
 #
 # It creates and deletes kind clusters whose names start with `gameplane-`, on
-# this machine only, and takes many hours. It refuses to start while one of
-# them exists. A failed suite does not stop the rest.
+# this machine only, and takes many hours. It refuses to start while one it
+# needs exists. A failed suite does not stop the rest. test/e2e/hardware.py
+# runs several of these at a time, as many as the machine has room for.
 #
 # Settings (environment):
 #   ALL_OUT           new folder for the logs and report.md
@@ -17,6 +20,9 @@
 #   GAMES             real clients also join these games: "all" or a list such as
 #                     "terraria,factorio". The default is the games CI covers; the
 #                     others need up to 100 GB of downloads (run.sh join)
+#   ALL_NAME          first part of the cluster names (default gameplane), so that
+#                     two runs of different suites do not meet
+#   ALL_PREPARED=1    the images are there already, from `all.sh prepare`
 #   DNS_E2E_*         accounts for the hosted DNS providers (docs/contributing.md)
 set -euo pipefail
 
@@ -24,10 +30,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${HERE}/../.." && pwd)"
 OUT="${ALL_OUT:-${REPO}/tmp/all-tests/$(date +%Y%m%d-%H%M%S)}"
 TAG=e2e
-CLUSTER=gameplane-e2e
-CLUSTER_B=gameplane-e2e-b
-UPGRADE=gameplane-upgrade
-CLUSTERS="${CLUSTER} ${CLUSTER_B} ${UPGRADE} gameplane-dev gameplane-dr-old gameplane-dr-new"
+CLUSTER="${ALL_NAME:-gameplane}-e2e"
+CLUSTER_B="${CLUSTER}-b"
+UPGRADE="${ALL_NAME:-gameplane}-upgrade"
+# These tests refuse any other name.
+POSTGRES=gameplane-e2e
+POSTGRES_HA=gameplane-postgres-ha
 cd "${REPO}"
 
 # matrix prints "<bucket> <parallel> <timeout>" for each leg of ci.yaml's e2e-go.
@@ -84,7 +92,7 @@ bucket() {
 }
 
 postgres() {
-    local name
+    local name CLUSTER="${POSTGRES}"
     export GAMEPLANE_E2E_CLUSTER="${CLUSTER}"
     up postgres
     for name in api-auth api-roles api-rbac postgres-availability postgres-pitr; do
@@ -99,8 +107,9 @@ postgres() {
     GAMEPLANE_UPGRADE_DB=postgres deploy/kind/upgrade.sh up "${UPGRADE}" "${TAG}"
     GAMEPLANE_E2E_CLUSTER="${UPGRADE}" gotest postgres-upgrade 1 15m "$(regex postgres-upgrade)"
     kind delete cluster --name "${UPGRADE}"
+    CLUSTER="${POSTGRES_HA}"
     up postgres-ha
-    gotest postgres-ha 1 20m "$(regex postgres-ha)"
+    GAMEPLANE_E2E_CLUSTER="${CLUSTER}" gotest postgres-ha 1 20m "$(regex postgres-ha)"
 }
 
 upgrade() {
@@ -116,11 +125,41 @@ games() {
         cat "${OUT}"/games/*.log >"${OUT}/go-games.log"
         return "${status}"
     fi
-    docker build -t "gameplane-test/gameprobe:${TAG}" -f test/e2e/Dockerfile .
-    docker build -t gameplane-test/wake-teeworlds:ci test/e2e/testdata/wake-burst
+    game_cluster
+    gotest bot-fast 1 5h "$(regex bot-fast)"
+}
+
+# game_cluster starts a cluster with the images that the game tests need.
+game_cluster() {
+    game_images
     up
     kind load docker-image --name "${CLUSTER}" gameplane-test/wake-teeworlds:ci
-    gotest bot-fast 1 5h "$(regex bot-fast)"
+}
+
+game_images() {
+    [ "${ALL_PREPARED:-}" != 1 ] || return 0
+    docker build -t "gameplane-test/gameprobe:${TAG}" -f test/e2e/Dockerfile .
+    docker build -t gameplane-test/wake-teeworlds:ci test/e2e/testdata/wake-burst
+}
+
+# game_test <test> joins or checks one game, in or out of CI's own list.
+game_test() {
+    export GAMEPLANE_E2E_CLUSTER="${CLUSTER}" GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all
+    game_cluster
+    gotest "$1" 1 150m "^$1\$"
+}
+
+# prepare builds every image of the tests from this working tree.
+prepare() {
+    local image
+    hack/submodules.sh init
+    make e2e-images KIND_E2E_TAG="${TAG}"
+    for image in sentinel capture-sidecar mcp-server sftp audit-syslog-bridge; do
+        docker build -t "gameplane-test/${image}:${TAG}" -f "${image}/Dockerfile" .
+    done
+    docker build -t "gameplane-test/tunnel-frp:${TAG}" -f tunnel/Dockerfile.frp .
+    docker build -t "gameplane-test/dns-hub:${TAG}" -f dns/Dockerfile.hub .
+    docker build -t "gameplane-test/dns-manager:${TAG}" -f dns/Dockerfile.manager .
 }
 
 web_live() {
@@ -197,15 +236,31 @@ run() {
     compose) job "standalone Compose smoke" compose ;;
     helm-lint) job "helm lint" helm_lint ;;
     telemetry-default) job "telemetry default gate" sh hack/check-telemetry-default.sh ;;
+    test:*) game_test "${1#test:}" ;;
     dev-loop) job "e2e local dev loop (kind)" deploy/kind/dev-loop-check.sh ;;
     *) bucket "$@" ;;
     esac
 }
 
+# clusters_of <suite> prints the clusters that the suite creates.
+clusters_of() {
+    case "$1" in
+    postgres) echo "${POSTGRES} ${UPGRADE} ${POSTGRES_HA}" ;;
+    upgrade) echo "${UPGRADE}" ;;
+    dr-drill) echo "gameplane-dr-old gameplane-dr-new" ;;
+    dev-loop) echo gameplane-dev ;;
+    compose | helm-lint | telemetry-default) ;;
+    multicluster | features-clusters) echo "${CLUSTER} ${CLUSTER_B}" ;;
+    *) echo "${CLUSTER}" ;;
+    esac
+}
+
 clean() {
-    local name
-    for name in ${CLUSTERS}; do
-        kind delete cluster --name "${name}" >/dev/null 2>&1 || true
+    local suite name
+    for suite in "${picked[@]}"; do
+        for name in $(clusters_of "${suite}"); do
+            kind delete cluster --name "${name}" >/dev/null 2>&1 || true
+        done
     done
 }
 
@@ -214,9 +269,15 @@ if [ "${1:-}" = list ]; then
     echo "${known}"
     exit 0
 fi
+if [ "${1:-}" = prepare ]; then
+    prepare
+    game_images
+    exit 0
+fi
 picked=("$@")
 if [ "$#" = 0 ]; then mapfile -t picked <<<"${known}"; fi
 for name in "${picked[@]}"; do
+    if [[ "${name}" == test:* ]] && grep -q "^func ${name#test:}(" "${HERE}"/*_test.go; then continue; fi
     grep -qx -- "${name}" <<<"${known}" || {
         echo "no suite ${name}. Suites: $(paste -sd' ' <<<"${known}")" >&2
         exit 2
@@ -226,7 +287,7 @@ if [ -n "${REMOTE_KUBECONFIG:-}${REMOTE_CONTEXT:-}" ]; then
     echo "all.sh creates its own kind clusters. On a named cluster use make test-e2e CLUSTER=remote" >&2
     exit 2
 fi
-for name in ${CLUSTERS}; do
+for name in $(for suite in "${picked[@]}"; do clusters_of "${suite}"; done | tr ' ' '\n' | sort -u); do
     if grep -qx "${name}" <<<"$(kind get clusters 2>/dev/null)"; then
         echo "kind cluster ${name} exists and would be deleted; remove it first: kind delete cluster --name ${name}" >&2
         exit 1
@@ -242,8 +303,7 @@ OUT="$(cd "${OUT}" && pwd)"
 # A kubeconfig of its own, so no other cluster can be reached by accident.
 export KUBECONFIG="${OUT}/kubeconfig"
 trap clean EXIT
-hack/submodules.sh init
-make e2e-images KIND_E2E_TAG="${TAG}"
+[ "${ALL_PREPARED:-}" = 1 ] || prepare
 
 failed=""
 for name in "${picked[@]}"; do

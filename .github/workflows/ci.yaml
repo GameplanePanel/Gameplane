@@ -310,6 +310,8 @@ jobs:
               - 'hack/test_release_report.py'
               - 'hack/feature_report.py'
               - 'hack/test_feature_report.py'
+              - 'test/e2e/hardware.py'
+              - 'hack/test_hardware.py'
               - 'hack/scalability_docs.py'
               - 'hack/test_scalability_docs.py'
               - 'hack/check-ci-report-coverage.sh'

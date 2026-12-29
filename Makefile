@@ -236,6 +236,13 @@ test-all: ## Test every feature on kind, suite after suite, with a result for ea
 	@hack/need.sh go docker kind kubectl helm jq oras cosign npm python3
 	GAMES="$(if $(filter command line environment,$(origin GAMES)),$(GAMES))" test/e2e/all.sh $(SUITES)
 
+.PHONY: test-hardware
+test-hardware: ## Propose long tests that fit the free CPU, memory and disk, and run them side by side (CLUSTER=kind|remote, PLAN=1, RUN=all|games,database, STABILITY=4h, DATABASE=24h, STEPS=10,50, RESUME=<folder>)
+	@hack/need.sh python3 git $(if $(filter remote,$(CLUSTER)),go docker kubectl helm jq,go docker kind kubectl helm jq oras cosign npm)
+	@$(TARGET_ENV) test/e2e/hardware.py $(if $(PLAN),--plan) $(if $(RUN),--run "$(RUN)") $(if $(RESUME),--resume "$(RESUME)") \
+		$(if $(STABILITY),--stability "$(STABILITY)") $(if $(DATABASE),--database "$(DATABASE)") \
+		$(if $(filter command line environment,$(origin STEPS)),--steps "$(STEPS)") $(if $(COMMIT),--commit "$(COMMIT)")
+
 # GAMES=all or a list such as GAMES=terraria,factorio.
 GAMES ?= all
 
@@ -611,4 +618,5 @@ test-ci-scope: ## Verify dependency-aware CI and image selection (CI only)
 	python3 -m unittest discover -s hack -p 'test_move_parity.py' -v
 	python3 -m unittest discover -s hack -p 'test_release_report.py' -v
 	python3 -m unittest discover -s hack -p 'test_feature_report.py' -v
+	python3 -m unittest discover -s hack -p 'test_hardware.py' -v
 	python3 -m unittest discover -s hack -p 'test_scalability_docs.py' -v

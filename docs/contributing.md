@@ -464,10 +464,43 @@ feature test of the API runs. To run everything, whatever changed:
   one after another, takes many hours and keeps the logs in `tmp/all-tests/`.
   `SUITES="operator web-live"` runs a few (`test/e2e/all.sh list` names them), and
   `GAMES=all` also joins the games that are too large for CI.
+- **On stronger hardware:** `make test-hardware` runs these suites side by side and
+  adds the [long tests](#long-tests-on-real-hardware).
 
 Each ends with the **feature report**: passed, failed, partly run or not run, for
 every feature. In CI it is in the summary of the run. In a full run a feature with
 no result fails the `feature report` job.
+
+### Long tests on real hardware
+
+```sh
+make test-hardware
+```
+
+It reads the free CPU, memory and disk, proposes the tests that fit, asks which
+groups you want, and runs as many at the same time as there is room for:
+
+| Group | What it runs |
+|---|---|
+| `features` | every suite of `make test-all` |
+| `games` | every game test, also the big games that CI leaves out |
+| `scale` | the [scalability benchmark](scalability.md), with more servers on a stronger machine. It runs alone, because it measures speed |
+| `stability` | the [stability test](stability.md), 4 hours (`STABILITY=12h`) |
+| `database` | the [database test](../test/e2e/cmd/db-soak/README.md), 24 hours (`DATABASE=48h`). It tests the published image of the newest `master` commit in your branch, not your changes |
+
+A test that needs more memory or disk than there is gets listed with the reason.
+Before it starts, the plan shows about how long your choice takes, and how long it
+would take with 1, 2, 4 or more CPUs. That is theory: it adds up times from CI and
+guesses for the big games.
+
+- `PLAN=1` only shows the plan. `RUN=all` or `RUN=games,database` starts without
+  questions, for example in `tmux`.
+- With `CLUSTER=remote` it measures and uses a [named cluster](#test-clusters).
+  Everything there shares one Gameplane, so only the games and the database test
+  run side by side.
+- Logs, `results.json` and `report.md` are in `tmp/hardware-tests/`. A failed test
+  does not stop the others. `RESUME=<folder>` runs what has not passed yet.
+- Ctrl+C stops the tests and removes their clusters.
 
 ### Test clusters
 
@@ -489,12 +522,13 @@ delete its namespaces.
 | `make e2e-up`, `make e2e-down` | install and remove the test Gameplane | yes |
 | `make test-e2e` | the whole suite | the buckets below, one after another |
 | `make test-e2e-bucket BUCKET=<name>` | one CI bucket, after `make e2e-up` | the buckets below, and `bot-heavy`, `capture-overhead` |
-| `make test-join` | join every game that has a protocol bot, one after another. `GAMES=terraria,factorio` picks some, `JOIN_QUERY=1` adds the games that only answer a query | yes |
+| `make test-join` | join every game that has a protocol bot, one after another. `GAMES=terraria,factorio` picks some, `JOIN_JOBS=4` runs four at a time, `JOIN_QUERY=1` adds the games that only answer a query | yes |
 | `make test-web-e2e-live` | the dashboard against the live API, after `make e2e-up` and `BUCKET=api-auth` | yes |
 | `make scale-bench STEPS=10,50,100` | the [scalability benchmark](scalability.md) | yes |
 | `make scale-stability DURATION=4h` | the [stability test](stability.md) | yes, without the restarts when the API server is not a Pod (k3s) |
 | `make scale-down` | remove what the last two installed | yes |
 | `make db-soak-start`, `db-soak-status`, `db-soak-result`, `db-soak-down` | the [24-hour database test](../test/e2e/cmd/db-soak/README.md). It runs inside the cluster, so with a named one your machine can be off | yes |
+| `make test-hardware` | [long tests](#long-tests-on-real-hardware) that fit the free CPU, memory and disk | yes, without the suites that only run on kind |
 | `make test-all` | [every feature](#testing-every-feature) | no, it makes a cluster for each suite |
 | `make dr-drill` | the [disaster recovery drill](disaster-recovery.md) | no, it deletes whole clusters |
 

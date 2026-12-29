@@ -45,6 +45,7 @@ NO_E2E_FILES = {
     "test/e2e/joincoverage.sh", "test/e2e/joincoverage_test.sh",
     "test/e2e/lint-gate-verify.sh", "test/e2e/lint-gate-verify_test.sh", "test/e2e/features.json",
     "test/e2e/all.sh",
+    "test/e2e/hardware.py",
 }
 NO_E2E_DIRS = ("docs", "specs", "assets", "website", "hack", ".github", ".claude", ".devcontainer",
                ".githooks", ".jules", ".specify", "deploy/standalone", "test/e2e/testdata")

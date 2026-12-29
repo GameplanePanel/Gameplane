@@ -5,6 +5,7 @@
 #
 #   run.sh start [duration] [commit]   install and start (default 24h, HEAD)
 #   run.sh status                      is it running, and its last log lines
+#   run.sh wait                        wait for the end, then do the same as result
 #   run.sh result                      print the result; fails unless it passed
 #   run.sh down                        remove it
 #
@@ -115,8 +116,20 @@ status() {
     kubectl -n "${NS}" logs job/db-soak --tail=5
 }
 
+# finish waits for the end of the run. A cluster that does not answer for a
+# moment is no end.
+finish() {
+    target_open "${CLUSTER}"
+    while [ "$(job_state 2>/dev/null)" = running ]; do sleep 60; done
+    print_result
+}
+
 result() {
     target_open "${CLUSTER}"
+    print_result
+}
+
+print_result() {
     local state
     state="$(job_state)"
     kubectl -n "${NS}" get configmap db-soak-result -o jsonpath='{.data.summary\.txt}' || true
@@ -144,7 +157,8 @@ down() {
 case "${1:-}" in
 start) shift; start "$@" ;;
 status) status ;;
+wait) finish ;;
 result) result ;;
 down) down ;;
-*) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+*) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
