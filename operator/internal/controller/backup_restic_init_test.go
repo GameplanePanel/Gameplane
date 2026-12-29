@@ -30,12 +30,12 @@ func TestResticInitScript(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			log := filepath.Join(dir, "calls")
-			fake := "#!/bin/sh\necho \"$1\" >> " + log + "\ncase \"$1\" in init) exit " + tt.init + " ;; cat) exit " + tt.cat + " ;; esac\n"
+			fake := "#!/bin/sh\necho \"$1\" >> \"$CALLS\"\ncase \"$1\" in init) exit " + tt.init + " ;; cat) exit " + tt.cat + " ;; esac\n"
 			if err := os.WriteFile(filepath.Join(dir, "restic"), []byte(fake), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", resticInitScript)
-			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RESTIC_REPOSITORY=" + tt.repo}
+			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RESTIC_REPOSITORY=" + tt.repo, "CALLS=" + log}
 			code := 0
 			if out, err := cmd.CombinedOutput(); err != nil {
 				var exit *exec.ExitError
