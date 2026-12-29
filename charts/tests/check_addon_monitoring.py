@@ -99,7 +99,7 @@ def check_install_shapes(chart):
     assert "GameplaneAPIDown" not in alerts(remote, "gameplane-platform")
     assert "gameplane-api-dashboard" not in names(remote, "ConfigMap")
     render(chart, release="monitoring", failure=f'must be installed under the release name "{NAME}", not "monitoring"')
-    render(chart, main=main_values(version="0.7.0"), failure="an add-on must have the same minor version as the main chart")
+    render(chart, main=main_values(version="999.0.0"), failure="an add-on must have the same minor version as the main chart")
 
 
 def check_main_chart():
