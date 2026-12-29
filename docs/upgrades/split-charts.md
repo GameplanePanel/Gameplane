@@ -266,9 +266,9 @@ Then:
 
 1. Pause automated sync on the Gameplane Application.
 2. Change its version and remove the old settings in one commit. Sync, and look at the preview: only workloads, roles and network rules may be listed for deletion.
-3. Check that the kept objects are still there: `kubectl -n gameplane-system get pvc,secret,service`.
+3. Check that the kept objects are still there: `kubectl -n gameplane-system get pvc,secret,service`. Then **wait until the Deployments of the removed features are gone** from `kubectl -n gameplane-system get deployments`. Argo CD deletes them in the background, usually within a minute. An add-on installed before that loses its workloads again, although the install reports success. If that happened, repeat the install of that add-on.
 4. Add one Application for each add-on you use except DNS, with `helm.releaseName` set to the chart name and the same destination namespace. An add-on cannot read the main install in a render, so give it the facts under [`main.*`](../addons.md#renders-without-a-cluster).
-5. Install DNS with Helm instead, because [Argo CD must not manage it](../argocd.md). Helm 4 takes over what Argo CD had applied, with the two flags at the end:
+5. If you use DNS (which the main chart never allowed together with `argoCD.enabled: true`), install it with Helm instead, because [Argo CD must not manage it](../argocd.md). Helm 4 takes over what Argo CD had applied, with the two flags at the end:
 
    ```sh
    helm install gameplane-dns oci://ghcr.io/gameplanepanel/charts/gameplane-dns \
