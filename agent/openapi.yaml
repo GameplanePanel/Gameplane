@@ -7,7 +7,7 @@ info:
     This contract is consumed by the Gameplane API gateway, which proxies
     authenticated dashboard traffic through to the agent.
 
-    Auth: all /files, /logs, /console, /players routes require either
+    Auth: every route except /healthz requires either
     (a) an mTLS client cert signed by the operator's CA, or (b) a
     shared-secret bearer token mounted from a per-pod Secret. The /healthz
     endpoint on this same listener is unauthenticated.
@@ -19,11 +19,29 @@ info:
     a scraper never needs the mTLS client cert that unlocks the control
     routes described above.
 
+    The same routes are served again below /v1/targets/{uid} (the second
+    server entry). The agent answers there only when uid is the UID of its
+    GameServer, so a replaced server cannot receive the request.
+
+    Each /files/<operation> also exists as /scoped/files/<operation>, with
+    the same parameters, bodies and answers. A scoped request carries the
+    caller's file policy in the X-Gameplane-File-Policy header, and the
+    agent refuses with 403 what that policy does not allow.
+
+    An agent that runs next to a stopped game serves only /healthz, the
+    file routes and their scoped copies.
+
 servers:
   - url: https://{pod}.{namespace}.svc.cluster.local:8090
     variables:
       pod:        { default: "<gameserver-pod-0>" }
       namespace:  { default: "gameplane-games" }
+  - url: https://{pod}.{namespace}.svc.cluster.local:8090/v1/targets/{uid}
+    description: The same routes, bound to one GameServer UID
+    variables:
+      pod:        { default: "<gameserver-pod-0>" }
+      namespace:  { default: "gameplane-games" }
+      uid:        { default: "<gameserver-uid>", description: "UID of the GameServer" }
 
 security:
   - mtls: []
@@ -47,6 +65,8 @@ components:
         mode:    { type: string }
         dir:     { type: boolean }
         modTime: { type: string, format: date-time }
+        uid:     { type: integer }
+        gid:     { type: integer }
     Players:
       type: object
       required: [online, max, players, asOf, capabilities]
@@ -120,6 +140,66 @@ components:
       required: [error]
       properties:
         error: { type: string }
+    ModMeta:
+      type: object
+      description: Where a mod came from. Absent for a plain URL install or an upload.
+      required:
+        - provider
+      properties:
+        provider:
+          type: string
+        projectId:
+          type: string
+        projectName:
+          type: string
+        versionId:
+          type: string
+        versionNumber:
+          type: string
+        gameVersion:
+          type: string
+        loader:
+          type: string
+        sourceUrl:
+          type: string
+        installedAt:
+          type: string
+    Mod:
+      type: object
+      required:
+        - name
+        - size
+        - modTime
+      properties:
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        modTime:
+          type: string
+        meta:
+          $ref: '#/components/schemas/ModMeta'
+    ModInstallRequest:
+      type: object
+      required:
+        - url
+      properties:
+        url:
+          type: string
+        name:
+          type: string
+        replaces:
+          type: string
+          description: Installed mod to remove once the new one is in place.
+        meta:
+          $ref: '#/components/schemas/ModMeta'
+        intent:
+          type: string
+          enum:
+            - url
+            - install
+            - update
 
 paths:
   /healthz:
@@ -270,10 +350,14 @@ paths:
         - in: query
           name: gid
           schema: { type: integer }
+        - name: nofollow
+          in: query
+          schema:
+            type: boolean
       responses:
         "204": { description: OK }
         "400": { description: Bad path or id }
-        "403": { description: Owner not allowed (only the game's uid/gid, the shared group and the agent's own) }
+        "403": { description: "Owner not allowed (only the game's uid/gid, the shared group and the agent's own)" }
         "501": { description: Chown is off (no --chown-uid) }
   /files/setattr:
     post:
@@ -313,7 +397,53 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "200": { description: "{blockSize, fragmentSize, blocks, blocksFree, blocksAvailable, files, filesFree, nameMax, readOnly, id}" }
+        "200":
+          description: Volume figures
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - blockSize
+                  - fragmentSize
+                  - blocks
+                  - blocksFree
+                  - blocksAvailable
+                  - files
+                  - filesFree
+                  - nameMax
+                  - readOnly
+                  - id
+                properties:
+                  blockSize:
+                    type: integer
+                    format: int64
+                  fragmentSize:
+                    type: integer
+                    format: int64
+                  blocks:
+                    type: integer
+                    format: int64
+                  blocksFree:
+                    type: integer
+                    format: int64
+                  blocksAvailable:
+                    type: integer
+                    format: int64
+                  files:
+                    type: integer
+                    format: int64
+                  filesFree:
+                    type: integer
+                    format: int64
+                  nameMax:
+                    type: integer
+                    format: int64
+                  readOnly:
+                    type: boolean
+                  id:
+                    type: integer
+                    format: int64
   /files/symlink:
     post:
       summary: Create a symbolic link; the target is stored as given
@@ -353,7 +483,17 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "200": { description: "{target}" }
+        "200":
+          description: Link target
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - target
+                properties:
+                  target:
+                    type: string
         "409": { description: Not a link }
   /files/editopen:
     post:
@@ -430,7 +570,18 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "200": { description: OK }
+        "200":
+          description: Size of the temp copy
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - size
+                properties:
+                  size:
+                    type: integer
+                    format: int64
         "404": { description: Unknown id or a different path }
   /files/edittruncate:
     post:
@@ -524,6 +675,17 @@ paths:
       responses:
         "200":
           description: Up to 100 lines and 64 KiB of text, with an optional cursor for the preceding page
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - text
+                properties:
+                  text:
+                    type: string
+                  before:
+                    type: string
         "400": { description: Invalid cursor }
         "404": { description: File unavailable }
         "409": { description: File replaced or truncated }
@@ -759,3 +921,730 @@ paths:
                   reason: { type: string }
         "502": { description: Transport failure or unacknowledged command }
         "404": { description: Missing or mismatched pod UID }
+  /files/stat:
+    get:
+      summary: Read one entry's metadata
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: follow
+          in: query
+          description: Read the target of a link.
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileEntry'
+        "400":
+          description: Bad path
+        "404":
+          description: No such entry
+  /files/create:
+    post:
+      summary: Create a file that does not exist yet
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "204":
+          description: Created
+        "400":
+          description: Bad path
+        "409":
+          description: The file already exists
+        "413":
+          description: Over the upload limit
+  /files/stream:
+    put:
+      summary: Write a file, or resume an upload
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: offset
+          in: query
+          description: Keep this many bytes of the existing file and write the body after them.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "204":
+          description: Written. The file is replaced only once the whole body has arrived.
+        "400":
+          description: Bad path or offset
+        "413":
+          description: Over the upload limit
+        "507":
+          description: Not enough disk space
+  /files/rename:
+    post:
+      summary: Move a file or directory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - from
+                - to
+              properties:
+                from:
+                  type: string
+                to:
+                  type: string
+                overwrite:
+                  type: boolean
+      responses:
+        "204":
+          description: Moved
+        "400":
+          description: Bad path
+        "404":
+          description: No such entry
+        "409":
+          description: The destination exists and overwrite is not set
+  /scoped/files/ready:
+    get:
+      summary: Confirm that the agent supports scoped file operations
+      description: Works only below /v1/targets/{uid}, with an empty policy for that UID.
+      parameters:
+        - name: X-Gameplane-File-Policy
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The GameServer UID
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - uid
+                properties:
+                  uid:
+                    type: string
+        "403":
+          description: Wrong target or policy
+  /scoped/files/review:
+    get:
+      summary: Find which actions the policy allows on a whole directory
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: policyTag
+          in: query
+          description: Tag from an earlier answer.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Allowed actions. Without actions, the result for policyTag has not changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - policyTag
+                properties:
+                  policyTag:
+                    type: string
+                  actions:
+                    type: object
+                    additionalProperties:
+                      type: boolean
+        "403":
+          description: The selection is not allowed
+        "503":
+          description: Another review is running
+  /players/whitelist:
+    get:
+      summary: List the players on the allowlist
+      responses:
+        "200":
+          description: Allowlist as the game reports it. Empty when the game has none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        "502":
+          description: Upstream RCON unavailable
+  /players/whitelist/add:
+    post:
+      summary: Add a player to the allowlist
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationRequest'
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationResponse'
+        "400":
+          description: Invalid name
+        "501":
+          description: Not supported by this game
+        "502":
+          description: Upstream RCON unavailable
+  /players/whitelist/remove:
+    post:
+      summary: Remove a player from the allowlist
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationRequest'
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationResponse'
+        "400":
+          description: Invalid name
+        "501":
+          description: Not supported by this game
+        "502":
+          description: Upstream RCON unavailable
+  /scoped/players:
+    get:
+      summary: Current player count and names, for an access-checked request
+      responses:
+        "200":
+          description: Player list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Players'
+        "502":
+          description: Upstream RCON unavailable
+  /mods:
+    get:
+      summary: List the installed mods
+      responses:
+        "200":
+          description: Installed mods
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Mod'
+    delete:
+      summary: Remove one installed mod
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Removed
+        "400":
+          description: Invalid name
+        "404":
+          description: No such mod
+        "501":
+          description: Mods are not configured for this game
+  /mods/install:
+    post:
+      summary: Download and install a mod
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModInstallRequest'
+      responses:
+        "200":
+          description: Installed file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mod'
+        "400":
+          description: Invalid file, name or intent
+        "403":
+          description: Download host not allowed
+        "409":
+          description: Already installed, or the installed project changed
+        "413":
+          description: Over the size limit
+        "501":
+          description: Mods are not enabled for this game
+        "502":
+          description: Download failed
+  /mods/upload:
+    post:
+      summary: Install an uploaded mod
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Installed file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mod'
+        "400":
+          description: Invalid file or name
+        "409":
+          description: Already installed
+        "413":
+          description: Over the size limit
+        "501":
+          description: Mods are not configured for this game
+  /scoped/content/v1/mods:
+    get:
+      summary: List the installed mods
+      responses:
+        "200":
+          description: Installed mods
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Mod'
+    delete:
+      summary: Remove one installed mod
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Removed
+        "400":
+          description: Invalid name
+        "404":
+          description: No such mod
+        "501":
+          description: Mods are not configured for this game
+  /scoped/content/v1/mods/install:
+    post:
+      summary: Download and install a mod, for an access-checked request
+      description: intent is required and must match the other fields.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModInstallRequest'
+      responses:
+        "200":
+          description: Installed file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mod'
+        "400":
+          description: Invalid file, name or intent
+        "403":
+          description: Download host not allowed
+        "409":
+          description: Already installed, or the installed project changed
+        "413":
+          description: Over the size limit
+        "501":
+          description: Mods are not enabled for this game
+        "502":
+          description: Download failed
+  /scoped/content/v1/mods/upload:
+    post:
+      summary: Install an uploaded mod without replacing a file
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Installed file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mod'
+        "400":
+          description: Invalid file or name
+        "409":
+          description: Already installed
+        "413":
+          description: Over the size limit
+        "501":
+          description: Mods are not configured for this game
+  /scoped/mods/install:
+    post:
+      summary: Download and install a mod, for an access-checked request
+      description: intent is required and must match the other fields.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModInstallRequest'
+      responses:
+        "200":
+          description: Installed file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mod'
+        "400":
+          description: Invalid file, name or intent
+        "403":
+          description: Download host not allowed
+        "409":
+          description: Already installed, or the installed project changed
+        "413":
+          description: Over the size limit
+        "501":
+          description: Mods are not enabled for this game
+        "502":
+          description: Download failed
+  /scoped/mods/upload:
+    post:
+      summary: Install an uploaded mod without replacing a file
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Installed file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mod'
+        "400":
+          description: Invalid file or name
+        "409":
+          description: Already installed
+        "413":
+          description: Over the size limit
+        "501":
+          description: Mods are not configured for this game
+  /status:
+    get:
+      summary: Read the values the module declares
+      responses:
+        "200":
+          description: Readings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required:
+                    - id
+                    - value
+                  properties:
+                    id:
+                      type: string
+                    displayName:
+                      type: string
+                    value:
+                      type: string
+                    unit:
+                      type: string
+  /scoped/status/v1:
+    get:
+      summary: Read selected status values
+      description: Works only below /v1/targets/{uid}.
+      parameters:
+        - name: metric
+          in: query
+          required: true
+          description: Repeat it. Each value is the metric id, a colon and its definition.
+          schema:
+            type: array
+            items:
+              type: string
+            minItems: 1
+      responses:
+        "200":
+          description: Readings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required:
+                    - id
+                    - definition
+                    - value
+                  properties:
+                    id:
+                      type: string
+                    definition:
+                      type: string
+                    value:
+                      type: string
+        "204":
+          description: No reading yet
+        "409":
+          description: Unknown or changed metric
+        "503":
+          description: A reading is missing
+  /actions/run:
+    post:
+      summary: Run an action the module declares
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - id
+              properties:
+                id:
+                  type: string
+                params:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          description: Command sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationResponse'
+        "400":
+          description: Invalid body or parameters
+        "404":
+          description: Unknown action
+        "422":
+          description: The action produced an empty command
+        "501":
+          description: The game has no RCON
+        "502":
+          description: Upstream RCON unavailable
+  /scoped/actions/run:
+    post:
+      summary: Run an action, for an access-checked request
+      description: definition is the action definition the API checked. The agent refuses one that differs
+        from its own.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - id
+                - definition
+              properties:
+                id:
+                  type: string
+                definition:
+                  type: string
+                params:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          description: Command sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationResponse'
+        "400":
+          description: Invalid body or parameters
+        "404":
+          description: Unknown action
+        "409":
+          description: The action changed since the request was prepared
+        "422":
+          description: The action produced an empty command
+        "501":
+          description: The game has no RCON
+        "502":
+          description: Upstream RCON unavailable
+  /lifecycle/stop:
+    post:
+      summary: Ask the game to stop cleanly
+      responses:
+        "200":
+          description: stopped is false when the game declares no stop command
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - stopped
+                properties:
+                  stopped:
+                    type: boolean
+                  reason:
+                    type: string
+  /logs/download:
+    get:
+      summary: Download the configured log file
+      responses:
+        "200":
+          description: Log file
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: No log file yet
+        "503":
+          description: No log file is configured
+  /logs/live:
+    get:
+      summary: WebSocket that sends only new log lines
+      responses:
+        "101":
+          description: Switching to WebSocket
+        "503":
+          description: No log file is configured
+  /v1/pods/{uid}/identity:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Verify the pod UID
+      responses:
+        "204":
+          description: Matching pod UID
+        "404":
+          description: Missing or mismatched pod UID
+  /v1/pods/{uid}/quiesce:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Pause writes on this pod
+      description: Same as /quiesce, bound to one pod.
+      responses:
+        "200":
+          description: Attempted
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - quiesced
+                properties:
+                  quiesced:
+                    type: boolean
+                  outcome:
+                    type: string
+                  reason:
+                    type: string
+        "404":
+          description: Missing or mismatched pod UID
+        "502":
+          description: RCON unavailable
+  /v1/pods/{uid}/unquiesce:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Resume writes on this pod
+      description: Same as /unquiesce, bound to one pod.
+      responses:
+        "200":
+          description: Attempted
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - quiesced
+                properties:
+                  quiesced:
+                    type: boolean
+                  outcome:
+                    type: string
+                  reason:
+                    type: string
+        "404":
+          description: Missing or mismatched pod UID
+        "502":
+          description: RCON unavailable

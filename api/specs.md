@@ -95,7 +95,7 @@ api/
 
 ## External interface / contracts
 
-The [OpenAPI document](docs/openapi.yaml) describes the public request shapes and status codes for Spec 039. From the repository root, regenerate the dashboard types with `npx --yes openapi-typescript@7.13.0 api/docs/openapi.yaml -o web/src/api/types.ts`. Keep the source, generated file and `TestServerAccessOpenAPI` in step.
+The [OpenAPI document](docs/openapi.yaml) describes every API route: sign-in, parameters, request bodies, answers and status codes. A PR that adds or changes a route updates it too. From the repository root, regenerate the dashboard types with `npx --yes openapi-typescript@7.13.0 api/docs/openapi.yaml -o web/src/api/types.ts`. Keep the source, generated file and `TestServerAccessOpenAPI` in step.
 
 ### Entry point: api/cmd/main.go
 

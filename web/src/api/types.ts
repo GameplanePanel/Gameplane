@@ -25,6 +25,10 @@ export interface paths {
                     /** @description Workload namespace. Defaults to gameplane-games. */
                     namespace?: components["parameters"]["Namespace"];
                     path: string;
+                    /** @description Read the target of a link. */
+                    follow?: boolean;
+                    /** @description For SFTP sessions only. Checks this access and returns fewer fields. */
+                    intent?: "read" | "write" | "delete";
                 };
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
@@ -46,6 +50,7 @@ export interface paths {
                         "application/json": components["schemas"]["FileEntry"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -109,6 +114,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -183,6 +189,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -244,6 +251,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -296,6 +304,7 @@ export interface paths {
                         })[];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -342,6 +351,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -404,6 +414,7 @@ export interface paths {
                         "application/json": components["schemas"]["PolicyImpact"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -485,6 +496,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The caller is not a current primary panel administrator. */
                 403: {
                     headers: {
@@ -530,6 +542,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -576,6 +589,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -638,6 +652,7 @@ export interface paths {
                         "application/json": components["schemas"]["PolicyImpact"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -689,6 +704,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -751,6 +767,7 @@ export interface paths {
                         "application/json": components["schemas"]["PolicyImpact"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -808,6 +825,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Protected policy management requires a primary administrator */
                 403: {
                     headers: {
@@ -859,8 +877,37 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            before: {
+                                [key: string]: unknown;
+                            } | null;
+                            after: {
+                                [key: string]: unknown;
+                            } | null;
+                            references: {
+                                /** Format: int64 */
+                                userId?: number;
+                                scopeRole?: string;
+                                cluster?: string;
+                                namespace?: string;
+                                server?: string;
+                                registrationUid?: string;
+                                namespaceUid?: string;
+                                serverUid?: string;
+                            }[];
+                            targets: {
+                                [key: string]: unknown;
+                            }[];
+                            future: boolean;
+                            partial: boolean;
+                            directAssignments: number;
+                            coveredServers: components["schemas"]["ScopeCount"];
+                            coveredAssignees: components["schemas"]["ScopeCount"];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -923,6 +970,7 @@ export interface paths {
                         "application/json": components["schemas"]["PolicyImpact"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -996,6 +1044,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Primary panel administrator required */
                 403: {
                     headers: {
@@ -1062,6 +1111,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -1153,6 +1203,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required management duty is missing */
                 403: {
                     headers: {
@@ -1233,6 +1284,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Archive download is denied */
                 403: {
                     headers: {
@@ -1315,6 +1367,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registration changed since selection */
                 409: {
                     headers: {
@@ -1354,6 +1407,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registration changed since selection */
                 409: {
                     headers: {
@@ -1416,6 +1470,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registration changed since selection */
                 409: {
                     headers: {
@@ -1462,6 +1517,7 @@ export interface paths {
                         "application/json": components["schemas"]["SftpRegistrationView"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         /** Update the registration's SFTP endpoint */
@@ -1508,6 +1564,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registration or endpoint changed, or invalid version header */
                 409: {
                     headers: {
@@ -1571,6 +1628,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registration changed or invalid version header */
                 409: {
                     headers: {
@@ -1632,6 +1690,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registration changed or invalid version header */
                 409: {
                     headers: {
@@ -1703,6 +1762,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Upload is denied */
                 403: {
                     headers: {
@@ -1802,6 +1862,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -1834,7 +1895,10 @@ export interface paths {
         /** Read panel role selector options */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Repeat it to read several permissions. */
+                    key?: string[];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1850,6 +1914,7 @@ export interface paths {
                         "application/json": components["schemas"]["DutySelections"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -1899,6 +1964,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The actor cannot grant the proposed permissions or change this role */
                 403: {
                     headers: {
@@ -1987,6 +2053,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Scoped audit permission is required for this target */
                 403: {
                     headers: {
@@ -2061,6 +2128,7 @@ export interface paths {
                         }[];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -2114,6 +2182,7 @@ export interface paths {
                         }[];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -2154,6 +2223,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The role or selected effects exceed the caller's delegation authority */
                 403: {
                     headers: {
@@ -2225,6 +2295,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The role or selected effects exceed the caller's delegation authority */
                 403: {
                     headers: {
@@ -2274,6 +2345,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The role or selected effects exceed the caller's delegation authority */
                 403: {
                     headers: {
@@ -2333,6 +2405,7 @@ export interface paths {
                         "application/json": components["schemas"]["ScopeRoleOptions"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -2387,6 +2460,7 @@ export interface paths {
                         "application/json": components["schemas"]["ScopeImpact"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The role or selected effects exceed the caller's delegation authority */
                 403: {
                     headers: {
@@ -2488,6 +2562,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -2557,6 +2632,7 @@ export interface paths {
                         }[];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -2612,6 +2688,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Account lookup, invitation authority, or a proposed permission is unavailable */
                 403: {
                     headers: {
@@ -2692,6 +2769,7 @@ export interface paths {
                         "application/json": components["schemas"]["MemberEnrollment"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing invitation authority or setup is unavailable */
                 403: {
                     headers: {
@@ -2767,6 +2845,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The actor cannot convey the proposed rights */
                 403: {
                     headers: {
@@ -2823,6 +2902,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The actor cannot convey the proposed rights */
                 403: {
                     headers: {
@@ -2914,6 +2994,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing membership duty or delegation authority */
                 403: {
                     headers: {
@@ -2990,6 +3071,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing membership removal duty or delegation authority */
                 403: {
                     headers: {
@@ -3079,6 +3161,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Insufficient authority */
                 403: {
                     headers: {
@@ -3151,6 +3234,7 @@ export interface paths {
                         "application/json": components["schemas"]["MemberOptions"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -3214,6 +3298,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The actor cannot convey the proposed rights */
                 403: {
                     headers: {
@@ -3283,6 +3368,7 @@ export interface paths {
                         "application/json": components["schemas"]["AccessDecision"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -3351,6 +3437,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable, hidden or has a different UID */
                 404: {
                     headers: {
@@ -3418,6 +3505,7 @@ export interface paths {
                         "application/json": components["schemas"]["ServerActivity"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -3478,6 +3566,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -3519,6 +3608,7 @@ export interface paths {
                     cluster?: components["parameters"]["Cluster"];
                     /** @description Workload namespace. Defaults to gameplane-games. */
                     namespace?: components["parameters"]["Namespace"];
+                    expectedUid?: string;
                 };
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
@@ -3543,6 +3633,7 @@ export interface paths {
                         "application/json": components["schemas"]["SettingsProjection"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -3588,6 +3679,7 @@ export interface paths {
                         "application/json": components["schemas"]["SettingsProjection"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description A field, prerequisite or protected duty is unavailable */
                 403: {
                     headers: {
@@ -3654,6 +3746,7 @@ export interface paths {
                         "application/json": components["schemas"]["ScopeImpact"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Workload identity unavailable for verification */
                 503: {
                     headers: {
@@ -3702,6 +3795,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing duty or protected account */
                 403: {
                     headers: {
@@ -3754,6 +3848,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing duty or protected account */
                 403: {
                     headers: {
@@ -3806,6 +3901,7 @@ export interface paths {
                         "application/json": components["schemas"]["TokenMetadata"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -3849,6 +3945,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         options?: never;
@@ -3886,6 +3983,7 @@ export interface paths {
                         "application/json": components["schemas"]["AccountProfile"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -3928,6 +4026,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -3971,6 +4070,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         options?: never;
@@ -4009,6 +4109,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         options?: never;
@@ -4045,6 +4146,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing invitation or lookup rights */
                 403: {
                     headers: {
@@ -4095,6 +4197,7 @@ export interface paths {
                         "application/json": components["schemas"]["MemberEnrollment"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Invitation, authority or local setup unavailable */
                 403: {
                     headers: {
@@ -4149,6 +4252,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Policy or identity changed since preview */
                 409: {
                     headers: {
@@ -4196,6 +4300,7 @@ export interface paths {
                         "application/json": components["schemas"]["PolicyImpact"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         delete?: never;
@@ -4236,6 +4341,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Exact lookup duty is missing */
                 403: {
                     headers: {
@@ -4286,6 +4392,7 @@ export interface paths {
                         "application/json": components["schemas"]["TokenMetadata"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -4314,6 +4421,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         delete?: never;
@@ -4353,6 +4461,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         options?: never;
@@ -4369,20 +4478,27 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    limit?: number;
+                    /** @description Return events older than this id. */
+                    before?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Newest events first */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["AuditEvent"][];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -4402,20 +4518,31 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    format?: "csv" | "json";
+                    since?: string;
+                    until?: string;
+                    actor?: string;
+                    method?: string;
+                    status?: "2xx" | "4xx" | "5xx";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Audit events as a file */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/csv": string;
+                        "application/json": unknown;
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -4442,13 +4569,23 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Result of the integrity check */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            /** Format: int64 */
+                            firstBadId?: number;
+                            /** Format: int64 */
+                            checked: number;
+                            message: string;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -4507,7 +4644,9 @@ export interface paths {
                         ETag?: string;
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["StoredCredential"];
+                    };
                 };
                 /** @description Malformed or ambiguous credential document */
                 400: {
@@ -4516,6 +4655,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unmanaged reference or conflicting credential recipient */
                 409: {
                     headers: {
@@ -4565,6 +4705,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Provider references a different Secret */
                 409: {
                     headers: {
@@ -4637,6 +4778,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description No readable sections */
                 403: {
                     headers: {
@@ -4683,7 +4825,15 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            /** @constant */
+                            section: "auth";
+                            value: {
+                                [key: string]: unknown;
+                            } | null;
+                        };
+                    };
                 };
                 /** @description Invalid legacy role */
                 400: {
@@ -4692,6 +4842,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Protected authentication settings */
                 403: {
                     headers: {
@@ -4761,6 +4912,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Protected section or credential effect */
                 403: {
                     headers: {
@@ -4900,7 +5052,9 @@ export interface paths {
                         ETag?: string;
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["StoredCredential"];
+                    };
                 };
                 /** @description Malformed or ambiguous credential document */
                 400: {
@@ -4909,6 +5063,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unmanaged reference or conflicting credential recipient */
                 409: {
                     headers: {
@@ -4957,6 +5112,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description No API-managed Secret found */
                 404: {
                     headers: {
@@ -5020,6 +5176,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Testing unavailable */
                 403: {
                     headers: {
@@ -5101,7 +5258,9 @@ export interface paths {
                         ETag?: string;
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["StoredCredential"];
+                    };
                 };
                 /** @description Malformed credential or unknown provider */
                 400: {
@@ -5110,6 +5269,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unmanaged reference or conflicting credential recipient */
                 409: {
                     headers: {
@@ -5158,6 +5318,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unmanaged reference or conflicting credential recipient */
                 409: {
                     headers: {
@@ -5205,6 +5366,7 @@ export interface paths {
                         "application/json": components["schemas"]["RegistryShare"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         /**
@@ -5242,6 +5404,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description No matching panel-managed key */
                 409: {
                     headers: {
@@ -5269,7 +5432,11 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    tailLines?: number;
+                    follow?: boolean;
+                    pod?: string;
+                };
                 header?: never;
                 path: {
                     component: string;
@@ -5278,13 +5445,16 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Log lines. The X-Gameplane-Pod header names the pod. */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": string;
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -5341,6 +5511,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description No telemetry view */
                 403: {
                     headers: {
@@ -5391,6 +5562,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing installation ID view or telemetry management */
                 403: {
                     headers: {
@@ -5447,6 +5619,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing telemetry view */
                 403: {
                     headers: {
@@ -5488,6 +5661,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing consent management authority */
                 403: {
                     headers: {
@@ -5819,12 +5993,21 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Sign-in methods */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            providers: {
+                                name: string;
+                                kind: string;
+                                label: string;
+                            }[];
+                            autoRedirect: boolean;
+                        };
+                    };
                 };
             };
         };
@@ -5874,6 +6057,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -5931,6 +6115,7 @@ export interface paths {
                         "application/json": components["schemas"]["DestinationView"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Name in use by an inactive or unrelated Secret */
                 409: {
                     headers: {
@@ -5992,6 +6177,7 @@ export interface paths {
                         "application/json": components["schemas"]["DestinationView"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -6023,6 +6209,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Invalid preconditions or changed destination */
                 412: {
                     headers: {
@@ -6068,8 +6255,16 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            apiVersion?: string;
+                            kind?: string;
+                            metadata?: Record<string, never>;
+                            items: components["schemas"]["RecoveryObject"][];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -6111,6 +6306,7 @@ export interface paths {
                         "application/json": components["schemas"]["RecoveryObject"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -6165,6 +6361,7 @@ export interface paths {
                         "application/json": components["schemas"]["RecoveryObject"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Backup unavailable or hidden */
                 404: {
                     headers: {
@@ -6190,6 +6387,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
+                401: components["responses"]["SignInRequired"];
                 /** @description Stored backups cannot be edited */
                 403: {
                     headers: {
@@ -6241,6 +6439,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Backup hidden, unauthorized or no longer matches a supplied UID header */
                 404: {
                     headers: {
@@ -6290,8 +6489,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            connected?: boolean;
+                            name?: string;
+                            version?: string;
+                            nodes?: components["schemas"]["ClusterNode"][];
+                            ready?: number;
+                            total?: number;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -6325,13 +6534,24 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Fields the caller may read */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            connected?: boolean;
+                            clusterName?: string;
+                            /** @description Kubernetes version. */
+                            version?: string;
+                            gameplaneVersion?: string;
+                            clusterOps?: boolean;
+                            updateChannel?: string;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -6392,6 +6612,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registration changed since selection */
                 409: {
                     headers: {
@@ -6463,6 +6684,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registration changed since selection */
                 409: {
                     headers: {
@@ -6506,8 +6728,28 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            nodes?: number;
+                            storageCapacitySource?: string;
+                            /** Format: int64 */
+                            totalStorageBytes?: number;
+                            /**
+                             * Format: int64
+                             * @description Storage handed out to volumes, not disk usage.
+                             */
+                            usedStorageBytes?: number;
+                            usage?: {
+                                [key: string]: {
+                                    capacity: number;
+                                    measuredCapacity: number;
+                                    used?: number;
+                                };
+                            };
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -6558,6 +6800,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Fleet read limit reached */
                 429: {
                     headers: {
@@ -6615,6 +6858,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Fleet read limit reached */
                 429: {
                     headers: {
@@ -6672,6 +6916,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Fleet read limit reached */
                 429: {
                     headers: {
@@ -6729,6 +6974,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Fleet read limit reached */
                 429: {
                     headers: {
@@ -6786,6 +7032,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Fleet read limit reached */
                 429: {
                     headers: {
@@ -6841,6 +7088,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Fleet read limit reached */
                 429: {
                     headers: {
@@ -6903,6 +7151,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -6939,6 +7188,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         delete?: never;
@@ -6994,6 +7244,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registration changed since selection */
                 409: {
                     headers: {
@@ -7054,6 +7305,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -7080,12 +7332,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description The process is running */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": string;
+                    };
                 };
             };
         };
@@ -7119,13 +7373,21 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Installed modules */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            apiVersion?: string;
+                            kind?: string;
+                            metadata?: Record<string, never>;
+                            items: components["schemas"]["Module"][];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -7139,15 +7401,30 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description ModuleSource name. */
+                        source: string;
+                        module: string;
+                        /** @description Name of the installed module. Defaults to module. */
+                        name?: string;
+                        /** @description Pins a version. Omit to follow the latest one. */
+                        version?: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Module installed */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Module"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         delete?: never;
@@ -7172,13 +7449,18 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Starter templates */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            archetypes: components["schemas"]["ModuleArchetype"][];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -7205,15 +7487,42 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        moduleYaml: string;
+                        templateYaml: string;
+                        readmeMd: string;
+                        iconBase64?: string;
+                        /** @description Upload source that receives the module. Omit to download an archive. */
+                        targetSource?: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Module archive, when targetSource is absent */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/gzip": string;
+                    };
                 };
+                /** @description Uploaded to targetSource */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            installed: boolean;
+                            moduleName: string;
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
             };
         };
         delete?: never;
@@ -7238,15 +7547,50 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        templateYaml: string;
+                        versionId?: string;
+                        memory?: string;
+                        config?: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Effective runtime settings */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            versionId?: string;
+                            resolvedImage: string;
+                            effectiveEnv: {
+                                name: string;
+                                value: string;
+                                source: string;
+                            }[];
+                            computedConfig: {
+                                [key: string]: string;
+                            };
+                            ports: {
+                                name: string;
+                                containerPort: number;
+                                protocol: string;
+                                advertise: boolean;
+                            }[];
+                            storage: {
+                                size: string;
+                                mountPath: string;
+                            };
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         delete?: never;
@@ -7271,15 +7615,42 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        displayName?: string;
+                        archetype?: string;
+                        image?: string;
+                        ports?: {
+                            name: string;
+                            containerPort: number;
+                            protocol: string;
+                            advertise: boolean;
+                        }[];
+                        categories?: string[];
+                        summary?: string;
+                        storageSize?: string;
+                        storageMountPath?: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Generated files */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            moduleYaml: string;
+                            templateYaml: string;
+                            readmeMd: string;
+                            iconBase64?: string;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         delete?: never;
@@ -7304,15 +7675,39 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        moduleYaml: string;
+                        templateYaml: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Findings */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            clean: boolean;
+                            errorCount: number;
+                            warningCount: number;
+                            findings: {
+                                level: string;
+                                ruleId: string;
+                                file: string;
+                                line: number;
+                                column?: number;
+                                field?: string;
+                                message: string;
+                                remediation: string;
+                            }[];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         delete?: never;
@@ -7343,13 +7738,18 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Modules in every source */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["ModuleCatalogEntry"][];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -7395,6 +7795,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -7412,15 +7813,22 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ModuleSourceRequest"];
+                };
+            };
             responses: {
                 /** @description Source created */
                 201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ModuleSource"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Source or credential selection is unavailable */
                 403: {
                     headers: {
@@ -7465,15 +7873,22 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ModuleSourceRequest"];
+                };
+            };
             responses: {
                 /** @description Updated source */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ModuleSource"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Source or credential selection is unavailable */
                 403: {
                     headers: {
@@ -7505,6 +7920,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Source is in use */
                 409: {
                     headers: {
@@ -7538,6 +7954,8 @@ export interface paths {
                 query?: {
                     /** @description Workload cluster registration. The configured default applies when omitted. */
                     cluster?: components["parameters"]["Cluster"];
+                    /** @description Check the bundle without storing it. */
+                    dryRun?: boolean;
                 };
                 header?: never;
                 path: {
@@ -7545,10 +7963,53 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Checked only, because dryRun is true */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            module: {
+                                name: string;
+                                displayName: string;
+                                version: string;
+                                game: string;
+                                summary?: string;
+                            };
+                            configMap?: string;
+                            dryRun?: boolean;
+                        };
+                    };
+                };
+                /** @description Uploaded */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            module: {
+                                name: string;
+                                displayName: string;
+                                version: string;
+                                game: string;
+                                summary?: string;
+                            };
+                            configMap?: string;
+                            dryRun?: boolean;
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description The bundle is over 900 KiB */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7593,13 +8054,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Removed */
+                204: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         options?: never;
@@ -7633,13 +8095,16 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Installed module */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Module"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -7658,13 +8123,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Uninstalled */
+                204: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         options?: never;
@@ -7681,15 +8147,24 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        version: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Changed module */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Module"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         trace?: never;
@@ -7722,13 +8197,18 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Texts in this language */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            [key: string]: string;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -7761,13 +8241,18 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Namespaces the caller can use */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            namespaces: string[];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -7809,8 +8294,16 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            apiVersion?: string;
+                            kind?: string;
+                            metadata?: Record<string, never>;
+                            items: components["schemas"]["RecoveryObject"][];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -7854,6 +8347,7 @@ export interface paths {
                         "application/json": components["schemas"]["RecoveryObject"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Source, target, effects or placement unavailable */
                 403: {
                     headers: {
@@ -7915,6 +8409,7 @@ export interface paths {
                         "application/json": components["schemas"]["RecoveryObject"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Restore unavailable or hidden */
                 404: {
                     headers: {
@@ -7945,15 +8440,22 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RecoveryObject"];
+                };
+            };
             responses: {
                 /** @description Confirmed upload */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["RecoveryObject"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unauthorized, unsupported or stale change */
                 403: {
                     headers: {
@@ -7980,6 +8482,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
+                401: components["responses"]["SignInRequired"];
                 /** @description Restore deletion is unavailable */
                 404: {
                     headers: {
@@ -8028,6 +8531,7 @@ export interface paths {
                         }[];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -8053,8 +8557,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["PanelRole"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Role name reserved or a matching credential preview is required */
                 409: {
                     headers: {
@@ -8091,8 +8598,24 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            groups: {
+                                resource: string;
+                                label: string;
+                                permissions: {
+                                    key: string;
+                                    label: string;
+                                    namespaced: boolean;
+                                    broad: boolean;
+                                    overlaps?: string[];
+                                }[];
+                            }[];
+                            grantableKeys: string[];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -8133,6 +8656,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Role still referenced */
                 409: {
                     headers: {
@@ -8168,8 +8692,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["PanelRole"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Role changed or a matching credential preview is required */
                 409: {
                     headers: {
@@ -8212,8 +8739,16 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            apiVersion?: string;
+                            kind?: string;
+                            metadata?: Record<string, never>;
+                            items: components["schemas"]["RecoveryObject"][];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -8255,6 +8790,7 @@ export interface paths {
                         "application/json": components["schemas"]["RecoveryObject"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -8309,6 +8845,7 @@ export interface paths {
                         "application/json": components["schemas"]["RecoveryObject"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         /**
@@ -8334,15 +8871,22 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RecoveryObject"];
+                };
+            };
             responses: {
                 /** @description Updated schedule */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["RecoveryObject"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Generated schedule, changed selection or unauthorized effect */
                 403: {
                     headers: {
@@ -8391,6 +8935,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Generated, hidden or unavailable schedule */
                 404: {
                     headers: {
@@ -8461,6 +9006,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Policy view unavailable */
                 403: {
                     headers: {
@@ -8525,6 +9071,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing permission or changed registration */
                 403: {
                     headers: {
@@ -8600,8 +9147,16 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            apiVersion?: string;
+                            kind?: string;
+                            metadata?: Record<string, never>;
+                            items: components["schemas"]["GameServer"][];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -8624,15 +9179,22 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GameServer"];
+                };
+            };
             responses: {
                 /** @description Server created. Returns the current projection for its UID, or an empty body if read access or identity cannot be verified. Do not retry the write. */
                 201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["GameServer"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unavailable placement, configuration or policy */
                 403: {
                     headers: {
@@ -8691,8 +9253,11 @@ export interface paths {
                         "X-Gameplane-Settings-Revision"?: string;
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["GameServer"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         /**
@@ -8720,7 +9285,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GameServer"];
+                };
+            };
             responses: {
                 /** @description Updated projection */
                 200: {
@@ -8729,8 +9298,11 @@ export interface paths {
                         "X-Gameplane-Settings-Revision"?: string;
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["GameServer"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing authorization, identity or required version, or protected change */
                 403: {
                     headers: {
@@ -8774,6 +9346,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         options?: never;
@@ -8849,6 +9422,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Command or required effect is unavailable */
                 403: {
                     headers: {
@@ -8948,6 +9522,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -9010,8 +9585,22 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            id: string;
+                            /** Format: date-time */
+                            time: string;
+                            /** @enum {string} */
+                            type: "Normal" | "Warning";
+                            reason: string;
+                            message: string;
+                            source: string;
+                            object: string;
+                            count: number;
+                        }[];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -9090,6 +9679,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Deletion or access to a descendant is forbidden */
                 403: {
                     headers: {
@@ -9173,6 +9763,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description A selected path does not exist */
                 404: {
                     headers: {
@@ -9238,6 +9829,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description A selected path does not exist */
                 404: {
                     headers: {
@@ -9322,8 +9914,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/octet-stream": string;
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description File download is forbidden */
                 403: {
                     headers: {
@@ -9406,6 +10001,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The selected directory cannot be reviewed. */
                 403: {
                     headers: {
@@ -9484,6 +10080,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description File permission denied */
                 403: {
                     headers: {
@@ -9531,6 +10128,7 @@ export interface paths {
                     path: string;
                     uid?: number;
                     gid?: number;
+                    nofollow?: boolean;
                 };
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
@@ -9550,6 +10148,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Owner not allowed (only the game's uid and gid, the pod's shared filesystem group and the agent's own ids) */
                 403: {
                     headers: {
@@ -9624,6 +10223,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Not permitted */
                 403: {
                     headers: {
@@ -9677,13 +10277,36 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Volume figures */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            /** Format: int64 */
+                            blockSize: number;
+                            /** Format: int64 */
+                            fragmentSize: number;
+                            /** Format: int64 */
+                            blocks: number;
+                            /** Format: int64 */
+                            blocksFree: number;
+                            /** Format: int64 */
+                            blocksAvailable: number;
+                            /** Format: int64 */
+                            files: number;
+                            /** Format: int64 */
+                            filesFree: number;
+                            /** Format: int64 */
+                            nameMax: number;
+                            readOnly: boolean;
+                            /** Format: int64 */
+                            id: number;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -9735,6 +10358,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Name exists */
                 409: {
                     headers: {
@@ -9791,6 +10415,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Name exists or target is a folder */
                 409: {
                     headers: {
@@ -9837,13 +10462,18 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Link target */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            target: string;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Not a link */
                 409: {
                     headers: {
@@ -9911,6 +10541,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Insufficient path rights or credential scope */
                 403: {
                     headers: {
@@ -9979,7 +10610,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
             responses: {
                 /** @description Written */
                 204: {
@@ -9988,6 +10623,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unknown session */
                 404: {
                     headers: {
@@ -10052,13 +10688,16 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Raw bytes */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/octet-stream": string;
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unknown session */
                 404: {
                     headers: {
@@ -10108,13 +10747,19 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Size of the session copy */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            /** Format: int64 */
+                            size: number;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unknown session */
                 404: {
                     headers: {
@@ -10174,6 +10819,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unknown session */
                 404: {
                     headers: {
@@ -10230,6 +10876,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unknown session */
                 404: {
                     headers: {
@@ -10286,6 +10933,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unknown session */
                 404: {
                     headers: {
@@ -10350,6 +10998,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Unknown session */
                 404: {
                     headers: {
@@ -10422,6 +11071,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description File permission denied */
                 403: {
                     headers: {
@@ -10490,14 +11140,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/octet-stream": string;
+                    };
                 };
                 /** @description Requested byte range */
                 206: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/octet-stream": string;
+                    };
                 };
                 /** @description Invalid path or request */
                 400: {
@@ -10506,6 +11160,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description File permission denied */
                 403: {
                     headers: {
@@ -10600,6 +11255,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description File permission denied */
                 403: {
                     headers: {
@@ -10684,6 +11340,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description File permission denied */
                 403: {
                     headers: {
@@ -10750,8 +11407,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/octet-stream": string;
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Download unavailable */
                 403: {
                     headers: {
@@ -10829,6 +11489,7 @@ export interface paths {
                         "text/plain": string;
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description History or requested container unavailable */
                 403: {
                     headers: {
@@ -10899,8 +11560,14 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            text: string;
+                            before?: string;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description File replaced or truncated */
                 409: {
                     headers: {
@@ -10962,8 +11629,16 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            text: string;
+                            source?: string;
+                            before?: string;
+                            limited?: boolean;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Container replaced or requested boundary unavailable */
                 409: {
                     headers: {
@@ -11031,6 +11706,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -11083,7 +11759,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ModpackState"];
+                    };
                 };
                 /** @description Invalid selection or version */
                 400: {
@@ -11092,6 +11770,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing permission or stale backup destination */
                 403: {
                     headers: {
@@ -11150,8 +11829,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ModpackState"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing permission or stale backup destination */
                 403: {
                     headers: {
@@ -11212,6 +11894,7 @@ export interface paths {
                         "application/json": components["schemas"]["InstalledMod"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Content view unavailable */
                 403: {
                     headers: {
@@ -11258,6 +11941,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Removal unavailable */
                 403: {
                     headers: {
@@ -11320,6 +12004,7 @@ export interface paths {
                         "application/json": components["schemas"]["ModIDs"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Content view unavailable */
                 403: {
                     headers: {
@@ -11382,6 +12067,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Requested effects are unavailable */
                 403: {
                     headers: {
@@ -11479,6 +12165,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Content operation unavailable */
                 403: {
                     headers: {
@@ -11553,7 +12240,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["RegistryFile"][];
+                    };
                 };
                 /** @description Invalid project ID */
                 400: {
@@ -11562,6 +12251,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description No supported provider */
                 501: {
                     headers: {
@@ -11635,7 +12325,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["RegistryVersion"][];
+                    };
                 };
                 /** @description Invalid project ID */
                 400: {
@@ -11644,6 +12336,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Catalog or version access unavailable */
                 403: {
                     headers: {
@@ -11727,6 +12420,7 @@ export interface paths {
                         }[];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Content browsing unavailable */
                 403: {
                     headers: {
@@ -11796,8 +12490,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["RegistryProject"][];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Registry unavailable */
                 501: {
                     headers: {
@@ -11864,8 +12561,29 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            /** Format: date-time */
+                            checkedAt: string;
+                            updates: {
+                                name: string;
+                                provider: string;
+                                projectId: string;
+                                projectName?: string;
+                                installedVersionId: string;
+                                installedVersionNumber?: string;
+                                latestVersionId: string;
+                                latestVersionNumber?: string;
+                                file: components["schemas"]["RegistryFile"];
+                            }[];
+                            errors?: {
+                                name: string;
+                                error: string;
+                            }[];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Requires both content.view and content.browse */
                 403: {
                     headers: {
@@ -11948,6 +12666,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Content operation unavailable */
                 403: {
                     headers: {
@@ -12027,6 +12746,7 @@ export interface paths {
                         "application/json": components["schemas"]["RosterProjection"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -12090,8 +12810,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ModerationResult"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -12148,6 +12871,7 @@ export interface paths {
                         "application/json": components["schemas"]["PlayerProjection"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -12211,8 +12935,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ModerationResult"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -12274,8 +13001,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ModerationResult"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -12332,6 +13062,7 @@ export interface paths {
                         "application/json": components["schemas"]["PlayerProjection"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -12394,6 +13125,7 @@ export interface paths {
                         "application/json": string[] | components["schemas"]["PlayerProjection"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -12456,8 +13188,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ModerationResult"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -12516,8 +13251,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ModerationResult"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -12582,6 +13320,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Caller does not own this server */
                 403: {
                     headers: {
@@ -12644,6 +13383,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Caller does not own this server */
                 403: {
                     headers: {
@@ -12698,13 +13438,21 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Status readings the module declares */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            id: string;
+                            displayName?: string;
+                            value: string;
+                            unit?: string;
+                        }[];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -12787,6 +13535,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description The server is hidden or the effective template is unavailable. */
                 404: {
                     headers: {
@@ -12857,6 +13606,7 @@ export interface paths {
                         "application/json": components["schemas"]["NetworkCapture"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Hidden, expired or replaced capture */
                 404: {
                     headers: {
@@ -12904,6 +13654,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Hidden or replaced capture */
                 404: {
                     headers: {
@@ -12976,8 +13727,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["CaptureState"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required capture duties are missing for one or more backends */
                 403: {
                     headers: {
@@ -13047,8 +13801,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["CaptureState"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Required capture duties are missing */
                 403: {
                     headers: {
@@ -13129,8 +13886,13 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            nodeDiagnostic: boolean;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Requires cluster administrator authority and applicable capture duties */
                 403: {
                     headers: {
@@ -13190,8 +13952,13 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            nodeDiagnostic: boolean;
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Requires cluster administrator authority and applicable capture duties */
                 403: {
                     headers: {
@@ -13257,8 +14024,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/vnd.tcpdump.pcap": string;
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Hidden, expired or replaced capture */
                 404: {
                     headers: {
@@ -13356,6 +14126,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing authority on the current backend */
                 403: {
                     headers: {
@@ -13457,6 +14228,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Capture is unavailable or hidden */
                 404: {
                     headers: {
@@ -13530,6 +14302,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
                 404: {
                     headers: {
@@ -13598,6 +14371,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Hidden or unavailable source */
                 404: {
                     headers: {
@@ -13672,8 +14446,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["GameServer"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Insufficient source or destination authority */
                 403: {
                     headers: {
@@ -13745,6 +14522,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
+                401: components["responses"]["SignInRequired"];
                 /** @description Insufficient ownership authority */
                 403: {
                     headers: {
@@ -13821,6 +14599,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Power action unavailable */
                 403: {
                     headers: {
@@ -13883,13 +14662,16 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Share links of this server */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ServerShare"][];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -13932,7 +14714,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ServerShare"];
+                    };
                 };
                 /** @description Invalid or ambiguous expiry */
                 400: {
@@ -13941,6 +14725,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Owner access required */
                 403: {
                     headers: {
@@ -14009,6 +14794,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Power action unavailable */
                 403: {
                     headers: {
@@ -14077,6 +14863,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Power action unavailable */
                 403: {
                     headers: {
@@ -14155,6 +14942,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Ownership authority required */
                 403: {
                     headers: {
@@ -14234,6 +15022,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Cannot view tunnel credential status */
                 403: {
                     headers: {
@@ -14315,6 +15104,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Credential operation unavailable */
                 403: {
                     headers: {
@@ -14363,6 +15153,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing removal authority or shared credential */
                 403: {
                     headers: {
@@ -14430,6 +15221,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Power action unavailable */
                 403: {
                     headers: {
@@ -14512,6 +15304,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Requires the owner or a primary panel administrator */
                 403: {
                     headers: {
@@ -14560,7 +15353,21 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            serverName: string;
+                            instanceName: string;
+                            description?: string;
+                            status: string;
+                            manuallyStopped: boolean;
+                            canStart: boolean;
+                            address?: {
+                                host: string;
+                                port: number;
+                            };
+                            playersOnline?: number;
+                        };
+                    };
                 };
                 /** @description Link unavailable */
                 404: {
@@ -14663,8 +15470,16 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            apiVersion?: string;
+                            kind?: string;
+                            metadata?: Record<string, never>;
+                            items: components["schemas"]["GameTemplate"][];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -14679,15 +15494,22 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GameTemplate"];
+                };
+            };
             responses: {
                 /** @description Template created */
                 201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["GameTemplate"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing template permissions on the target cluster */
                 403: {
                     headers: {
@@ -14734,8 +15556,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["GameTemplate"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         /** @description Requires templates:read and either templates:edit or templates:write on the target cluster. Changes beyond display name, description, categories, icon and accent color also require templates:admin. Supply the reviewed UID and resourceVersion. A presentation-only edit can round-trip masked fields at that revision. Other changes require fresh credentials for new recipients. Provider changes require the applicable registry credential permissions. */
@@ -14751,15 +15576,22 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GameTemplate"];
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Changed template */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["GameTemplate"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing template permissions on the target cluster */
                 403: {
                     headers: {
@@ -14799,6 +15631,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing permission or protected credential reference */
                 403: {
                     headers: {
@@ -14848,6 +15681,7 @@ export interface paths {
                         "application/json": components["schemas"]["AccountResponse"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -14881,6 +15715,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Account, role or delivery method unavailable */
                 403: {
                     headers: {
@@ -14921,6 +15756,7 @@ export interface paths {
                         "application/json": components["schemas"]["CurrentAccount"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -14947,13 +15783,16 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Saved preferences */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["UserPreferences"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put: {
@@ -14963,15 +15802,37 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        themeType: "preset" | "custom_colors" | "installed";
+                        /** @enum {string} */
+                        presetId: "pink" | "legacy";
+                        /** @enum {string} */
+                        appearanceMode: "light" | "dark" | "system";
+                        customColors?: {
+                            accent: string;
+                            surface: string;
+                        } | null;
+                        customCssEnabled: boolean;
+                        customCss?: string | null;
+                        /** Format: int64 */
+                        installedThemeId?: number | null;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Saved preferences */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["UserPreferences"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         post?: never;
@@ -14997,15 +15858,27 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        presetId?: "pink" | "legacy";
+                        /** @enum {string} */
+                        appearanceMode?: "light" | "dark" | "system";
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Default preferences */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["UserPreferences"];
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         delete?: never;
@@ -15030,13 +15903,21 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Servers the caller can see in every allowed namespace */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            apiVersion?: string;
+                            kind?: string;
+                            metadata?: Record<string, never>;
+                            items: components["schemas"]["GameServer"][];
+                        };
+                    };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -15077,6 +15958,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         options?: never;
@@ -15122,6 +16004,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Account or role change unavailable */
                 403: {
                     headers: {
@@ -15172,6 +16055,7 @@ export interface paths {
                         }[];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
             };
         };
         put?: never;
@@ -15202,6 +16086,7 @@ export interface paths {
                         };
                     };
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Policy or identity changed since preview */
                 409: {
                     headers: {
@@ -15256,6 +16141,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Policy or identity changed since preview */
                 409: {
                     headers: {
@@ -15309,6 +16195,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Missing authority or protected account */
                 403: {
                     headers: {
@@ -15373,6 +16260,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Access or transport unavailable */
                 403: {
                     headers: {
@@ -15453,6 +16341,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Access or transport unavailable */
                 403: {
                     headers: {
@@ -15536,6 +16425,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Access or transport unavailable */
                 403: {
                     headers: {
@@ -15617,6 +16507,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
                 /** @description Access or transport unavailable */
                 403: {
                     headers: {
@@ -15633,6 +16524,2536 @@ export interface paths {
                 };
                 /** @description Selected server UID changed */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/locale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the panel's default language */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default language, readable before sign-in */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            defaultLanguage: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish single sign-on with the default provider
+         * @description The identity provider sends the browser here. API clients do not call it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    code?: string;
+                    state?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Signed in. Redirects to the dashboard. */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or expired sign-in attempt */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The identity provider's answer is not valid */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sign-in not permitted */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Single sign-on or the provider is not configured */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Too many attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sign-in unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/oidc/{provider}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Finish single sign-on with a named provider
+         * @description The identity provider sends the browser here. API clients do not call it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    code?: string;
+                    state?: string;
+                };
+                header?: never;
+                path: {
+                    provider: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Signed in. Redirects to the dashboard. */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or expired sign-in attempt */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The identity provider's answer is not valid */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sign-in not permitted */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Single sign-on or the provider is not configured */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Too many attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sign-in unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/readyz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Readiness probe */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ready */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+                /** @description Not ready */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/readyz/postgres-ha": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Readiness probe of a highly available PostgreSQL setup
+         * @description Exists only when the panel uses PostgreSQL.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ready */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+                /** @description Not ready */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List pods in a namespace
+         * @description Requires servers:read. Only an administrator can read the control plane namespace, on the local cluster.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    labelSelector?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A Kubernetes PodList */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            apiVersion?: string;
+                            kind?: string;
+                            metadata?: Record<string, never>;
+                            items: components["schemas"]["KubernetesObject"][];
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Namespace unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pods/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one pod
+         * @description Requires servers:read. Only an administrator can read the control plane namespace, on the local cluster.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The Pod */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KubernetesObject"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Namespace unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such pod */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kube-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Kubernetes events in a namespace
+         * @description Requires servers:read. Only an administrator can read the control plane namespace, on the local cluster.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    fieldSelector?: string;
+                    labelSelector?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Newest events, at most 100 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            apiVersion: string;
+                            kind: string;
+                            items: {
+                                [key: string]: unknown;
+                            }[];
+                            truncated: boolean;
+                            total: number;
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Namespace unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose the display language */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description null follows the panel default. */
+                        language: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown language or invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/sftp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the caller's SFTP sign-in details
+         * @description Needs a browser session. Personal tokens are refused.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sign-in details. The password itself is never returned. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            username: string;
+                            loginName: string;
+                            customLoginName: string;
+                            /** @description null when no endpoint is configured. */
+                            endpoint: {
+                                address: string;
+                                port: number;
+                                hostKeyFingerprint: string;
+                            } | null;
+                            keys: components["schemas"]["SftpKey"][];
+                            password: {
+                                length: number;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                lastUsedAt: string | null;
+                            } | null;
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Not a browser session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/sftp/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an SSH public key
+         * @description Needs a browser session. Personal tokens are refused.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        publicKey: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Key added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SftpKey"];
+                    };
+                };
+                /** @description Invalid name or key */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Not a browser session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Key or name already in use */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/sftp/keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an SSH public key
+         * @description Needs a browser session. Personal tokens are refused.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Not a browser session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such key */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/sftp/login-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the SFTP login name
+         * @description Needs a browser session. Personal tokens are refused.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description Empty goes back to the default name. */
+                        loginName: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Login name in use */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            loginName: string;
+                            customLoginName: string;
+                        };
+                    };
+                };
+                /** @description Invalid name */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Not a browser session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Name already in use */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/sftp/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate a new SFTP password
+         * @description Needs a browser session. Personal tokens are refused.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        length: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The password, shown only once */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            password: string;
+                            length: number;
+                            /** Format: date-time */
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Invalid length */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Not a browser session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /**
+         * Remove the SFTP password
+         * @description Needs a browser session. Personal tokens are refused.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Not a browser session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No password is set */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/themes/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the themes that can be installed */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Search text. */
+                    q?: string;
+                    tag?: string;
+                    source?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Themes and the state of each source */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            themes: components["schemas"]["ThemeCatalogItem"][];
+                            sources: {
+                                name: string;
+                                lastError: string;
+                            }[];
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/themes/catalog/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        /** Read one theme of the catalog */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Theme details */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ThemeCatalogItem"] & {
+                            changelog: string;
+                            homepage: string;
+                            /** @description Validation findings. */
+                            problems: unknown;
+                            tokens?: {
+                                [key: string]: unknown;
+                            };
+                            css?: string;
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description No such theme */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/themes/catalog/{id}/preview/{mode}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                mode: "light" | "dark";
+            };
+            cookie?: never;
+        };
+        /** Read a theme's preview picture */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                    mode: "light" | "dark";
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description PNG or WebP picture */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/png": string;
+                        "image/webp": string;
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description No such theme or picture */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/themes/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List theme sources
+         * @description Requires themes:manage.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Theme sources */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ThemeSource"][];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a theme source
+         * @description Requires themes:manage.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ThemeSourceRequest"];
+                };
+            };
+            responses: {
+                /** @description Source added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ThemeSource"];
+                    };
+                };
+                /** @description Invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Name already in use */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid source settings */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/themes/sources/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a theme source
+         * @description Requires themes:manage.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ThemeSourceRequest"];
+                };
+            };
+            responses: {
+                /** @description Source saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ThemeSource"];
+                    };
+                };
+                /** @description Invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such source */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Change refused */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid source settings */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Remove a theme source
+         * @description Requires themes:manage.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such source */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The source cannot be removed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/themes/sources/{name}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch a theme source again
+         * @description Requires themes:manage.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Refresh requested */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such source */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The source is disabled */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the caller's installed themes */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Installed themes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InstalledTheme"][];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+            };
+        };
+        put?: never;
+        /** Install a theme from the catalog */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: int64 */
+                        catalogId: number;
+                        /** @description Also use the theme now. */
+                        select?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Installed theme */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InstalledThemeDetail"];
+                    };
+                };
+                /** @description Invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description No such theme */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Already installed, source disabled or limit reached */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The theme is not valid */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/themes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        /** Read one installed theme */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Installed theme */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InstalledThemeDetail"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description No such theme */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Remove an installed theme */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description No such theme */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/themes/{id}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update an installed theme to the catalog version */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Updated theme */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InstalledThemeDetail"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description No such theme */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No newer version, or the source is disabled or removed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The new version is not valid */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List DNS zones */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description DNS zones */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["DnsZone"][];
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a DNS zone
+         * @description The body is limited to 64 KiB.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        zone: string;
+                        /** @enum {string} */
+                        kind: "Provider" | "Hosted";
+                        /** @enum {string} */
+                        provider?: "cloudflare" | "ovh" | "hetzner" | "rfc2136";
+                        credentials?: components["schemas"]["DnsCredentials"];
+                        /** @default 300 */
+                        defaultTTL?: number;
+                        hosted?: components["schemas"]["DnsHostedSettings"];
+                        clusters?: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description The zone, or one row per cluster when clusters names several */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnsZone"] | {
+                            items: {
+                                cluster: string;
+                                zone: components["schemas"]["DnsZone"];
+                            }[];
+                        };
+                    };
+                };
+                /** @description Invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The zone already exists */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid zone settings */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/zones/{name}": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Read one DNS zone */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The zone */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnsZone"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such zone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Remove a DNS zone */
+        delete: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description true leaves the records Gameplane made at the provider. The default is false. */
+                    keep_records?: boolean;
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description keep_records is neither true nor false */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such zone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Change a DNS zone */
+        patch: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        defaultTTL?: number;
+                        credentials?: components["schemas"]["DnsCredentials"];
+                        hosted?: components["schemas"]["DnsHostedSettings"];
+                        paused?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The changed zone */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnsZone"];
+                    };
+                };
+                /** @description Invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such zone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid zone settings */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/dns/zones/{name}/test": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test the connection to the zone's provider */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Test result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            state: string;
+                            message: string;
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such zone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/zones/{name}/records": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** List the records of a zone */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Records */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["DnsRecord"][];
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such zone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a record to a hosted zone
+         * @description A zone holds at most 64 records added by administrators.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** @enum {string} */
+                        type: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "CAA" | "NS";
+                        ttl?: number;
+                        values: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Record added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnsRecord"];
+                    };
+                };
+                /** @description Invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission, or the record belongs to Gameplane */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such zone or record */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The record already exists, or the zone is not hosted here */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid record */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/zones/{name}/records/{id}": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: never;
+            path: {
+                name: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a record of a hosted zone */
+        put: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        /** @enum {string} */
+                        type?: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "CAA" | "NS";
+                        ttl?: number;
+                        values: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Changed record */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnsRecord"];
+                    };
+                };
+                /** @description Invalid body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission, or the record belongs to Gameplane */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such zone or record */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The record already exists, or the zone is not hosted here */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid record */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /** Remove a record of a hosted zone */
+        delete: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission, or the record belongs to Gameplane */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such zone or record */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The record already exists, or the zone is not hosted here */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/zones/{name}/import": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import a zone file into a hosted zone */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "text/plain": string;
+                };
+            };
+            responses: {
+                /** @description Import result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            parsed: number;
+                            ignored: number;
+                            rejected: {
+                                line: number;
+                                text: string;
+                                reason: string;
+                            }[];
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such zone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The zone is not hosted here */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The file is over 1 MiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid zone file */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sftp/v1/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign a user in to SFTP
+         * @description Only for the SFTP service.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        username: string;
+                        password?: string;
+                        publicKey?: string;
+                        remoteAddr?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description SFTP session */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            sessionToken: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            user: string;
+                            target: {
+                                uid?: string;
+                                namespace: string;
+                                server: string;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Wrong credentials or service token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sign-in unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sftp/v1/sessions/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find SFTP sessions that ended
+         * @description Only for the SFTP service.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        sessionTokens: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Sessions that must be closed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            revoked: string[];
+                        };
+                    };
+                };
+                /** @description Wrong service token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sftp/v1/sessions/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End SFTP sessions
+         * @description Only for the SFTP service.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        sessionTokens: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Ended. Unknown tokens are ignored. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Wrong service token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sftp/v1/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the servers an SFTP session can open
+         * @description Only for the SFTP service.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Servers */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                uid?: string;
+                                namespace: string;
+                                server: string;
+                                write: boolean;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Session ended */
+                401: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -16546,8 +19967,608 @@ export interface components {
             /** Format: date-time */
             expiresAt?: string;
         };
+        /** @description A Kubernetes object. The fields of spec and status follow its CustomResourceDefinition or the Kubernetes API. */
+        KubernetesObject: {
+            apiVersion?: string;
+            kind?: string;
+            metadata: {
+                name?: string;
+                namespace?: string;
+                uid?: string;
+                resourceVersion?: string;
+                /** Format: int64 */
+                generation?: number;
+                /** Format: date-time */
+                creationTimestamp?: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                annotations?: {
+                    [key: string]: string;
+                };
+            };
+            spec?: {
+                [key: string]: unknown;
+            };
+            status?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A GameServer in the caller's projection, with hidden values removed. spec and status follow the GameServer CustomResourceDefinition. */
+        GameServer: {
+            apiVersion?: string;
+            kind?: string;
+            metadata: {
+                name?: string;
+                namespace?: string;
+                uid?: string;
+                resourceVersion?: string;
+                /** Format: int64 */
+                generation?: number;
+                /** Format: date-time */
+                creationTimestamp?: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                annotations?: {
+                    [key: string]: string;
+                };
+            };
+            spec?: {
+                [key: string]: unknown;
+            };
+            status?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A GameTemplate with credential fields redacted. spec follows the GameTemplate CustomResourceDefinition. */
+        GameTemplate: {
+            apiVersion?: string;
+            kind?: string;
+            metadata: {
+                name?: string;
+                namespace?: string;
+                uid?: string;
+                resourceVersion?: string;
+                /** Format: int64 */
+                generation?: number;
+                /** Format: date-time */
+                creationTimestamp?: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                annotations?: {
+                    [key: string]: string;
+                };
+            };
+            spec?: {
+                [key: string]: unknown;
+            };
+            status?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description An installed module. spec and status follow the Module CustomResourceDefinition. */
+        Module: {
+            apiVersion?: string;
+            kind?: string;
+            metadata: {
+                name?: string;
+                namespace?: string;
+                uid?: string;
+                resourceVersion?: string;
+                /** Format: int64 */
+                generation?: number;
+                /** Format: date-time */
+                creationTimestamp?: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                annotations?: {
+                    [key: string]: string;
+                };
+            };
+            spec?: {
+                [key: string]: unknown;
+            };
+            status?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A module source without its credentials. spec and status follow the ModuleSource CustomResourceDefinition. */
+        ModuleSource: {
+            apiVersion?: string;
+            kind?: string;
+            metadata: {
+                name?: string;
+                namespace?: string;
+                uid?: string;
+                resourceVersion?: string;
+                /** Format: int64 */
+                generation?: number;
+                /** Format: date-time */
+                creationTimestamp?: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                annotations?: {
+                    [key: string]: string;
+                };
+            };
+            spec?: {
+                [key: string]: unknown;
+            };
+            status?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        ModuleSourceRequest: {
+            /** @description Needed on create. */
+            name?: string;
+            /** @enum {string} */
+            type: "oci" | "git" | "http" | "local" | "upload";
+            oci?: {
+                url: string;
+                modules?: {
+                    name: string;
+                }[];
+                pullSecretRef?: {
+                    [key: string]: unknown;
+                };
+                insecure?: boolean;
+            };
+            git?: {
+                url: string;
+                ref?: string;
+                subPath?: string;
+                secretRef?: {
+                    [key: string]: unknown;
+                };
+            };
+            http?: {
+                url: string;
+                secretRef?: {
+                    [key: string]: unknown;
+                };
+                insecure?: boolean;
+            };
+            local?: {
+                path: string;
+            };
+            allow?: string[];
+            refreshInterval?: string;
+            verify?: {
+                key?: {
+                    name: string;
+                };
+                keyless?: {
+                    issuer: string;
+                    identity: string;
+                };
+                requireTransparencyLog?: boolean;
+            };
+        };
+        ModuleCatalogEntry: {
+            name: string;
+            displayName?: string;
+            summary?: string;
+            game?: string;
+            categories?: string[];
+            icon?: string;
+            sources: {
+                name: string;
+                type: string;
+                versions?: string[];
+                latestVersion?: string;
+            }[];
+            versions?: string[];
+            latestVersion?: string;
+            digest?: string;
+            installed: boolean;
+            installedVersion?: string;
+            /** @description ModuleSource name. */
+            installedFrom?: string;
+            /** @description Name of the installed Module, which is also its template name. */
+            moduleName?: string;
+            phase?: string;
+            lastError?: string;
+            /** @description Version the module is pinned to. Omitted when it follows the latest version. */
+            pinnedVersion?: string;
+            reason?: string;
+            appliedDigest?: string;
+            verifiedDigest?: string;
+            verifyPolicy?: string;
+            previousVersion?: string;
+            previousDigest?: string;
+        };
+        ModuleArchetype: {
+            id: string;
+            title: string;
+            description: string;
+            defaultImage: string;
+            defaultPorts: {
+                name: string;
+                containerPort: number;
+                protocol: string;
+                advertise: boolean;
+            }[];
+            defaultStorage: {
+                size: string;
+                mountPath: string;
+            };
+            defaultEnv: {
+                name: string;
+                value: string;
+            }[];
+            configSchema: {
+                name: string;
+                displayName?: string;
+                description?: string;
+                type: string;
+                default?: string;
+                required?: boolean;
+                /** Format: int64 */
+                min?: number;
+                /** Format: int64 */
+                max?: number;
+                autoFromMemoryLimit?: {
+                    percent: number;
+                };
+            }[];
+            capabilities: {
+                lifecycle?: {
+                    stop?: string[];
+                };
+            };
+            defaultCategories: string[];
+            defaultSecurity?: {
+                /** Format: int64 */
+                runAsUser: number;
+                /** Format: int64 */
+                runAsGroup: number;
+                /** Format: int64 */
+                fsGroup: number;
+            };
+        };
+        UserPreferences: {
+            /** @enum {string} */
+            themeType: "preset" | "custom_colors" | "installed";
+            /** @enum {string} */
+            presetId: "pink" | "legacy";
+            /** @enum {string} */
+            appearanceMode: "light" | "dark" | "system";
+            customColors: {
+                accent: string;
+                surface: string;
+            } | null;
+            customCssEnabled: boolean;
+            customCss: string | null;
+            language: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: int64 */
+            installedThemeId: number | null;
+            installedTheme?: {
+                tokens: {
+                    [key: string]: unknown;
+                };
+                css: string | null;
+                version: string;
+            };
+        };
+        AuditEvent: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            ts: string;
+            actor: string;
+            method: string;
+            path: string;
+            target?: string;
+            status: number;
+            ip?: string;
+            reason?: string;
+            source?: string;
+        };
+        /** @description Names only. The value is never returned. */
+        StoredCredential: {
+            /** @description Secret name. */
+            name: string;
+            keys: string[];
+        };
+        PanelRole: {
+            name: string;
+            description: string;
+            builtin: boolean;
+            permissions: string[];
+            selections?: components["schemas"]["DutySelections"];
+            transferable?: boolean;
+            editable?: boolean;
+            deletable?: boolean;
+            /** @description What an editable built-in role shipped with. */
+            defaults?: {
+                [key: string]: unknown;
+            };
+        };
+        ClusterNode: {
+            name: string;
+            roles?: string[];
+            status: string;
+            /** Format: date-time */
+            startedAt?: string;
+            pods?: {
+                /** @description Omitted when no measurement is available. */
+                used?: number;
+                /** Format: int64 */
+                capacity: number;
+            };
+            cpu?: {
+                /** @description Omitted when no measurement is available. */
+                used?: number;
+                /** Format: int64 */
+                capacity: number;
+            };
+            memory?: {
+                /** @description Omitted when no measurement is available. */
+                used?: number;
+                /** Format: int64 */
+                capacity: number;
+            };
+        };
+        RegistryFile: {
+            filename: string;
+            downloadUrl: string;
+            /** Format: int64 */
+            size?: number;
+            primary?: boolean;
+            /** @description The portal serves this file only with the user's own credentials. */
+            requiresAuth?: boolean;
+        };
+        RegistryVersion: {
+            id: string;
+            name?: string;
+            versionNumber?: string;
+            gameVersions?: string[];
+            loaders?: string[];
+            /** @enum {string} */
+            releaseType?: "release" | "beta" | "alpha";
+            /** Format: date-time */
+            publishedAt?: string;
+            serverVersion?: string;
+            serverVersionName?: string;
+            customVersion?: {
+                version: string;
+                loader: string;
+            };
+            files: components["schemas"]["RegistryFile"][];
+        };
+        RegistryProject: {
+            id: string;
+            slug?: string;
+            title: string;
+            description?: string;
+            author?: string;
+            iconUrl?: string;
+            /** Format: int64 */
+            downloads?: number;
+            pageUrl?: string;
+            provider: string;
+        };
+        ModpackState: {
+            active: {
+                provider: string;
+                project: string;
+                version: string;
+                title: string;
+                versionName: string;
+                pinned: boolean;
+                pendingRemoval?: boolean;
+            } | null;
+            phase: string;
+            message: string;
+            backupName: string;
+            keyShared: boolean;
+            missingFiles: {
+                mod: string;
+                versionName: string;
+                filename: string;
+                downloadPage: string;
+            }[];
+            missingFilesUnknown: boolean;
+            downloadsPath: string;
+            backupAvailable: boolean;
+            backupDestination?: string;
+            backupDestinationUid?: string;
+        };
+        ServerShare: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** Format: date-time */
+            revokedAt: string | null;
+            canStart: boolean;
+            /** @description Returned only when the link is created. */
+            token?: string;
+        };
+        CaptureState: {
+            name: string;
+            status: {
+                capture: {
+                    ready: boolean;
+                    activeCapture: string | null;
+                    lastCaptureTime: string | null;
+                    sidecarRestarts: number;
+                };
+            };
+        };
+        ModerationResult: {
+            ok: boolean;
+            /** @description Reply of the game. */
+            raw?: string;
+        };
+        SftpKey: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            publicKey: string;
+            fingerprint: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt: string | null;
+        };
+        ThemeCatalogItem: {
+            /** Format: int64 */
+            id: number;
+            source: string;
+            name: string;
+            displayName: string;
+            author: string;
+            description: string;
+            tags: string[];
+            license: string;
+            version: string;
+            modes: ("light" | "dark")[];
+            status: string;
+            lowContrast: boolean;
+            installed?: {
+                version: string;
+            };
+            updateAvailable: boolean;
+        };
+        ThemeSource: {
+            name: string;
+            type: string;
+            spec: {
+                [key: string]: unknown;
+            };
+            verify: {
+                [key: string]: unknown;
+            } | null;
+            credentialSecret: string | null;
+            refreshInterval: number;
+            enabled: boolean;
+            builtin: boolean;
+            /** Format: date-time */
+            lastSyncAt: string | null;
+            lastError: string | null;
+            themeCount: number;
+        };
+        /** @description Unknown fields are refused. */
+        ThemeSourceRequest: {
+            name?: string;
+            type?: string;
+            spec?: {
+                [key: string]: unknown;
+            };
+            credentialSecret?: string | null;
+            verify?: {
+                [key: string]: unknown;
+            } | null;
+            refreshInterval?: number;
+            enabled?: boolean;
+        };
+        InstalledTheme: {
+            /** Format: int64 */
+            id: number;
+            source: string;
+            name: string;
+            displayName: string;
+            version: string;
+            modes: ("light" | "dark")[];
+            updateAvailable: boolean;
+            sourceRemoved: boolean;
+            selected: boolean;
+        };
+        InstalledThemeDetail: {
+            /** Format: int64 */
+            id: number;
+            source: string;
+            name: string;
+            displayName: string;
+            version: string;
+            modes: ("light" | "dark")[];
+            updateAvailable: boolean;
+            sourceRemoved: boolean;
+            selected: boolean;
+            tokens: {
+                [key: string]: unknown;
+            };
+            css: string | null;
+        };
+        DnsHostedSettings: {
+            soa?: {
+                mname?: string;
+                rname?: string;
+                refresh?: number;
+                retry?: number;
+                expire?: number;
+                minimum?: number;
+            };
+            nameservers?: string[];
+            secondaries?: {
+                address: string;
+                tsigSecretRef?: string;
+            }[];
+        };
+        /** @description Write-only. cloudflare and hetzner take apiToken. ovh takes endpoint, applicationKey, applicationSecret and consumerKey. rfc2136 takes server, tsigName, tsigAlgorithm and tsigSecret. */
+        DnsCredentials: {
+            [key: string]: string;
+        };
+        DnsZone: {
+            name: string;
+            zone: string;
+            /** @enum {string} */
+            kind: "Provider" | "Hosted";
+            provider?: string;
+            state: string;
+            message: string;
+            /** Format: date-time */
+            lastSyncTime: string | null;
+            ownedRecords: number;
+            credentialsSet: boolean;
+            defaultTTL: number;
+            paused: boolean;
+            hosted?: components["schemas"]["DnsHostedSettings"];
+            /** Format: int64 */
+            serial?: number;
+            cluster: string;
+        };
+        DnsRecord: {
+            id: string;
+            name: string;
+            type: string;
+            ttl: number;
+            values: string[];
+            /** @enum {string} */
+            owner: "admin" | "gameplane";
+            /** @description Set on a record that Gameplane manages for a server. */
+            server?: string;
+            state: string;
+        };
     };
-    responses: never;
+    responses: {
+        /** @description Not signed in, or the session has ended */
+        SignInRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
+    };
     parameters: {
         /** @description Workload cluster registration. The configured default applies when omitted. */
         Cluster: string;

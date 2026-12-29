@@ -87,7 +87,7 @@ agent/
 │   ├── status/              # Live metrics extraction via RCON + regex
 │   ├── target/              # Binds versioned agent routes to an immutable resource UID
 │   └── usage/               # Resource usage reader (/proc or cgroups; asynchronous per-directory disk usage)
-├── openapi.yaml             # Partial machine-readable HTTP contract (subset of routes)
+├── openapi.yaml             # Machine-readable HTTP contract of every route
 └── .testcoverage.yml        # Coverage gate (90% total, unit-only)
 ```
 
@@ -178,7 +178,7 @@ Resource usage env vars (set by the operator):
 
 While a GameServer is stopped, the operator can run a short-lived `<gs>-files` pod. Its agent serves file routes, including [UID-scoped readiness](#versioned-gateway-targets), `/healthz` and the metrics listener. The agent runs no heartbeat, RCON polling or status writer. The pod mounts the data volume, agent TLS Secret and active mod volume. It has no RCON password, mod-portal credentials or service-account token.
 
-### Endpoint groups (from mounted routes in cmd/main.go; openapi.yaml documents a subset)
+### Endpoint groups (from mounted routes in cmd/main.go; openapi.yaml documents them in full)
 
 **Outside the auth middleware, on the `--addr` control mux:**
 - `GET /healthz` — Liveness probe; returns `200 ok`. Registered outside the auth middleware. In mTLS mode (always used by the operator) the TLS handshake requires a verified client certificate for every path, including this one. In bearer-token fallback mode it answers without a token.
@@ -386,7 +386,7 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 
 ## References
 
-- **`agent/openapi.yaml`** — Partial machine-readable HTTP contract documenting a subset of the routes (security schemes, endpoint paths, request/response schemas).
+- **`agent/openapi.yaml`** — Machine-readable HTTP contract of every route (security schemes, endpoint paths, request/response schemas).
 - **`docs/architecture.md`** — System overview, data flow, and the "operator is authoritative" design principle.
 - **`docs/security.md`** — Auth model, threat boundaries, pod security defaults, and the module-trust relationship.
 - **`go.mod`** (agent) — Dependency versions and workspace references.
