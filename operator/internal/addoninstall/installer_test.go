@@ -452,7 +452,7 @@ func TestCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "upgrade gameplane-sftp /charts/gameplane-sftp.tgz --namespace gameplane-system --wait --timeout 5m0s --labels gameplane.local/addon-attempt=run-1 --install --reset-values --values -\n{\"serviceType\":\"NodePort\"}"
+	want := "upgrade gameplane-sftp /charts/gameplane-sftp.tgz --namespace gameplane-system --wait --timeout 5m0s --labels gameplane.local/addon-attempt=run-1 --install --reset-values --values - --server-side=true --force-conflicts\n{\"serviceType\":\"NodePort\"}"
 	if string(data) != want {
 		t.Fatalf("helm got %q, want %q", data, want)
 	}
