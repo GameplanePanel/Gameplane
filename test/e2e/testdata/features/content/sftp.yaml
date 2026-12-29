@@ -18,12 +18,15 @@ spec:
       containers:
         - name: sftp
           image: atmoz/sftp:alpine
-          args: ["e2e::65532:65532:repo"]
+          # Some nodes allow a billion open files, and a server that closes
+          # every possible one for each new session then takes minutes.
+          command: ["/bin/sh", "-c", "ulimit -n 4096; exec /entrypoint e2e::65532:65532:repo"]
           ports:
             - { name: ssh, containerPort: 22 }
           readinessProbe:
             tcpSocket: { port: ssh }
-            periodSeconds: 2
+            periodSeconds: 15
+            initialDelaySeconds: 3
           volumeMounts:
             - { name: keys, mountPath: /etc/ssh/ssh_host_ed25519_key, subPath: host_key }
             - { name: keys, mountPath: /home/e2e/.ssh/keys/id.pub, subPath: id.pub }

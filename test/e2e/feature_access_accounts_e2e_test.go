@@ -272,8 +272,18 @@ func TestFeatureAccess_ShareFollowsCreator(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkedWorkloadRequest(t, admin, http.MethodPost, "/servers/"+name+":transfer?namespace="+ns,
-			map[string]any{"userId": heir}, http.StatusNoContent)
+		// The operator may write to the server between the API's read and write.
+		envInstance.Eventually(t, time.Minute, func() (bool, string) {
+			resp, raw, err := admin.Post("/servers/"+name+":transfer?namespace="+ns, map[string]any{"userId": heir})
+			if err != nil {
+				return false, err.Error()
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusConflict {
+				t.Fatalf("transfer: %d %s", resp.StatusCode, raw)
+			}
+			return resp.StatusCode == http.StatusNoContent, fmt.Sprintf("transfer: %d %s", resp.StatusCode, raw)
+		})
 		obj, err := servers.Get(t.Context(), name, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)

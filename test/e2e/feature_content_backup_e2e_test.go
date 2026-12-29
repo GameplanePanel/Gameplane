@@ -135,7 +135,9 @@ func featureContentDumpBackup(t *testing.T, name string) {
 		// One container at a time: kubectl gives nothing when one has not started.
 		{"logs", "-n", ns, "-l", "app.kubernetes.io/name=gameplane-backup-restore", "-c", "restic-init", "--prefix", "--tail=40"},
 		{"logs", "-n", ns, "-l", "app.kubernetes.io/name=gameplane-backup-restore", "-c", "restic", "--prefix", "--tail=40"},
-		{"logs", "-n", "gameplane-system", "deploy/e2e-content-sftp", "--tail=40"},
+		{"exec", "-n", ns, "job/" + name, "-c", "restic-init", "--", "ps", "-o", "pid,ppid,time,args"},
+		{"exec", "-n", "gameplane-system", "deploy/e2e-content-sftp", "--", "sh", "-c", "ulimit -n; ps -o pid,ppid,time,args"},
+		{"logs", "-n", "gameplane-system", "deploy/e2e-content-sftp", "--tail=60"},
 	} {
 		out, err := envInstance.Kubectl(context.WithoutCancel(t.Context()), args...)
 		t.Logf("kubectl %v: %v\n%s", args, err, out)
