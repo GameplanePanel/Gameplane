@@ -142,6 +142,31 @@ func TestFollowingWebhook_HoldsNothingWithoutAReceiver(t *testing.T) {
 	}
 }
 
+// A receiver that is installed but cannot get events for a while, for example
+// without its token, still holds the rows it has not got. Once it is
+// uninstalled it holds none.
+func TestFollowingWebhook_HoldsRowsForAReceiverThatWaits(t *testing.T) {
+	_, url := newWebhookReceiver(t)
+	store := newStore(t)
+	target := &movingTarget{}
+	target.set(url, "")
+	sink := newFollowingSink(target, store)
+	a := New(store, WithWebhookSink(sink))
+	writeAudit(t, a, "/one") // creates the position; the worker is not running
+
+	target.value.Store(&WebhookTarget{Waiting: true})
+	if sink.active() {
+		t.Error("the sink sends to a receiver that waits")
+	}
+	if got := len(a.durableSinks()); got != 1 {
+		t.Errorf("sinks that hold rows = %d while the receiver waits, want 1", got)
+	}
+	target.remove()
+	if got := len(a.durableSinks()); got != 0 {
+		t.Errorf("sinks that hold rows = %d after the uninstall, want 0", got)
+	}
+}
+
 func TestFollowingWebhook_SendsTheTargetsToken(t *testing.T) {
 	seen := make(chan string, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

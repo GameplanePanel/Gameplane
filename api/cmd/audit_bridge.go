@@ -39,8 +39,8 @@ type bridgeTarget struct {
 // is a ConfigMap, not a setting of this process, so its address counts only
 // when it is the bridge's own Service in this namespace: nothing else may get
 // events, or the token, over plain http. The bridge refuses every event
-// without a token, so an add-on whose token is not there yet does not count
-// either.
+// without a token, so an add-on whose token is not there yet gets none, but
+// what waits for it is kept.
 func (b *bridgeTarget) current() audit.WebhookTarget {
 	status := b.status()
 	if !status.Usable() || status.Record.Bridge == nil {
@@ -55,7 +55,7 @@ func (b *bridgeTarget) current() audit.WebhookTarget {
 		auth = b.readToken()
 	}
 	if auth == "" {
-		return audit.WebhookTarget{}
+		return audit.WebhookTarget{Waiting: true}
 	}
 	return audit.WebhookTarget{URL: url, Auth: auth}
 }
