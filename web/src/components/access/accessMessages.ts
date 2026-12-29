@@ -151,6 +151,11 @@ const descriptors = defineMessages({
     defaultMessage: "Remove",
     description: "Remove the selected access entry",
   },
+  resetToDefault: {
+    id: "web.access.reset_to_default",
+    defaultMessage: "Reset to default",
+    description: "Role editor: button that fills the form with what a built-in role shipped with, without saving; keep it short",
+  },
   preview: {
     id: "web.access.preview",
     defaultMessage: "Preview impact",

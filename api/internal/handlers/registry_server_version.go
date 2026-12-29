@@ -138,6 +138,11 @@ func matchServerVersionsFrom(tmpl *unstructured.Unstructured, current map[string
 		if entry == nil {
 			entry = customTargetFor(tmpl, v, permitted)
 		}
+		// A game without loaders and game versions (CS2) has nothing to
+		// match: its packs run on the version the server has.
+		if entry == nil && nothingToMatch(current, v) {
+			entry = current
+		}
 		if entry == nil {
 			continue
 		}
@@ -151,6 +156,14 @@ func matchServerVersionsFrom(tmpl *unstructured.Unstructured, current map[string
 		out = append(out, v)
 	}
 	return out
+}
+
+// nothingToMatch reports whether neither the entry nor the pack version names
+// a loader or a game version. An untagged pack version never runs on an entry
+// that has one, and a tagged one never runs on an entry without.
+func nothingToMatch(entry map[string]any, v registry.Version) bool {
+	loader, gameVersion := loaderGameVersion(entry)
+	return entry != nil && loader == "" && gameVersion == "" && len(v.Loaders) == 0 && len(v.GameVersions) == 0
 }
 
 // entryFits reports whether a template version entry can run a pack version.
