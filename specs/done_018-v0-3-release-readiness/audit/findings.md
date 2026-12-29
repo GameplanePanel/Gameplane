@@ -3115,7 +3115,7 @@ Control: the optional telemetry-receiver Service accepts ingress on port 8080 on
 ### F-204
 
 **Repro / observation**
-1. Pick a container whose last 5000 log lines exceed 256 KiB. On kubelab, `kubectl logs -n gameplane-games soak-pool-west-0 -c game --tail=5000 | wc -lc` prints `5000 510000`.
+1. Pick a container whose last 5000 log lines exceed 256 KiB. On the test cluster, `kubectl logs -n gameplane-games soak-pool-west-0 -c game --tail=5000 | wc -lc` prints `5000 510000`.
 2. Reproduce what `PodLogs` returns: `kubectl logs ... --tail=5000 | head -c 262144 | wc -l` prints `2570`. The last complete line has log time `127248.515`, and `kubectl logs ... --tail=1` shows `145468.515`.
 3. Through the MCP server, call `get_pod_logs` with `namespace: gameplane-games`, `pod: soak-pool-west-0`, `container: game` and `tailLines: 5000`. The text returned ends at the same line as in step 2 and doesn't say it was truncated.
 
@@ -3130,7 +3130,7 @@ Control: the optional telemetry-receiver Service accepts ingress on port 8080 on
 **Repro / observation**
 1. `git grep -n "gameplane.local/server=\|gameplane.local/backup="` matches only `mcp-server/tools.go:149` and `mcp-server/fixadvice.go:74`. Nothing in `operator/` or `api/` sets either key.
 2. The operator labels game pods with `app.kubernetes.io/name=gameplane-game`, `app.kubernetes.io/instance=<server>` and `gameplane.local/template=<template>`, on the StatefulSet pod template only. Backup Jobs are created as `Name: b.Name` with no labels.
-3. On kubelab, `kubectl get pods -A -l gameplane.local/server` prints "No resources found". `kubectl get gameservers.gameplane.local -A --show-labels` lists five GameServers with labels `<none>`. `kubectl get gameservers.gameplane.local -A -l gameplane.local/template=minecraft-java` prints "No resources found".
+3. On the test cluster, `kubectl get pods -A -l gameplane.local/server` prints "No resources found". `kubectl get gameservers.gameplane.local -A --show-labels` lists five GameServers with labels `<none>`. `kubectl get gameservers.gameplane.local -A -l gameplane.local/template=minecraft-java` prints "No resources found".
 
 **Expected:** The schema examples and suggested commands use selectors that match objects Gameplane creates.
 

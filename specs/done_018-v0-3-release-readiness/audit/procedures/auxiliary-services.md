@@ -58,7 +58,7 @@ Shared conventions: [conventions.md](conventions.md).
 
 ### sentinel-terraria-generic-udp
 
-**Preconditions:** sentinel deployed; the `tmodloader` and `ark-survival-evolved` Modules both `Ready` (per kubelab-baseline.md; the `terraria` Module itself is `Failed` there, so a fresh GameServer built from the `terraria` GameTemplate is unlikely to reach Running — use `tmodloader` instead, which sets the same `wakeProtocol: terraria` and is classified by the same `gameproto.TerrariaClassifier`).
+**Preconditions:** sentinel deployed; the `tmodloader` and `ark-survival-evolved` Modules both `Ready` (per cluster-baseline.md; the `terraria` Module itself is `Failed` there, so a fresh GameServer built from the `terraria` GameTemplate is unlikely to reach Running — use `tmodloader` instead, which sets the same `wakeProtocol: terraria` and is classified by the same `gameproto.TerrariaClassifier`).
 
 **Resources created:** `audit018-test-sentinel-terraria` (GameServer from the `tmodloader` GameTemplate, idle, sleeping — exercises INV-AUX-003, the registered Terraria classifier); `audit018-test-sentinel-udp` (GameServer from the `ark-survival-evolved` GameTemplate, idle, sleeping — its `game` port sets no `wakeProtocol` in `modules/ark-survival-evolved/template.yaml`, so the GameTemplate CRD's schema default of `generic` applies; exercises INV-AUX-004, the generic UDP packet-counting heuristic).
 
@@ -97,7 +97,7 @@ Shared conventions: [conventions.md](conventions.md).
 **Resources created:** `audit018-capture-test` (GameServer, opted into capture).
 
 **Steps:**
-1. Enable capture cluster-wide: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'capture.enabled=true'` and wait for the operator/API rollout (`--reuse-values` is required — a bare `--set` drops every other site-specific value in kubelab-baseline.md; mirrors helm.md's own capture-toggle procedure, which also reverts this at the end).
+1. Enable capture cluster-wide: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'capture.enabled=true'` and wait for the operator/API rollout (`--reuse-values` is required — a bare `--set` drops every other site-specific value in cluster-baseline.md; mirrors helm.md's own capture-toggle procedure, which also reverts this at the end).
 2. Create `audit018-capture-test` GameServer and wait for it to reach Running.
 3. Opt the server into capture: `POST $GP/servers/audit018-capture-test:capture-enable` (session cookie + `X-Gameplane-CSRF` header). This patches `spec.capture.enabled`; without it no sidecar is injected and Step 5's capture-start 400s with "capture is not enabled on this server".
 4. Verify the capture-sidecar is injected: `kubectl get pod -n gameplane-games -l gameplane.io/game-server=audit018-capture-test -o jsonpath='{.items[0].spec.containers[*].name}' | grep capture`.
@@ -119,14 +119,14 @@ Shared conventions: [conventions.md](conventions.md).
 
 ### tunnel-frp-blocked-candidate
 
-**Preconditions:** tunnelImages.frp is configured (values.yaml line 85); external frp server not available on kubelab.
+**Preconditions:** tunnelImages.frp is configured (values.yaml line 85); external frp server not available on the test cluster.
 
 **Resources created:** none (blocked).
 
 **Steps:**
 1. Note: Testing frp relay requires an external frp server and a GameServer configured with tunnel.provider=frp.
-2. This is a blocked candidate on kubelab: no frp server is deployed in the shared test environment.
-3. Alternative on kubelab: test the operator's tunnel-pod injection and config rendering without a running relay (verify the Pod spec includes the tunnel init container and frpc config mount).
+2. This is a blocked candidate on the test cluster: no frp server is deployed in the shared test environment.
+3. Alternative on the test cluster: test the operator's tunnel-pod injection and config rendering without a running relay (verify the Pod spec includes the tunnel init container and frpc config mount).
 
 **Expected:** Tunnel pod is created with frpc config, but cannot connect (expected failure) since no relay server exists.
 
@@ -138,13 +138,13 @@ Shared conventions: [conventions.md](conventions.md).
 
 ### tunnel-tailscale-blocked-candidate
 
-**Preconditions:** tunnelImages.tailscale configured (line 86); external Tailscale account not available on kubelab.
+**Preconditions:** tunnelImages.tailscale configured (line 86); external Tailscale account not available on the test cluster.
 
 **Resources created:** none (blocked).
 
 **Steps:**
 1. Note: Testing Tailscale relay requires a Tailscale account, auth key, and network access to tailscale.com.
-2. This is a blocked candidate on kubelab: no Tailscale credentials or network path to Tailscale's servers.
+2. This is a blocked candidate on the test cluster: no Tailscale credentials or network path to Tailscale's servers.
 3. Alternative: test the operator's tunnel pod injection and tailscaled config rendering (verify the auth key Secret is mounted and config.json is correctly rendered).
 
 **Expected:** Tunnel pod starts but cannot authenticate to Tailscale (expected).
@@ -157,13 +157,13 @@ Shared conventions: [conventions.md](conventions.md).
 
 ### tunnel-playit-blocked-candidate
 
-**Preconditions:** tunnelImages.playit configured (line 87); external playit.gg account not available on kubelab.
+**Preconditions:** tunnelImages.playit configured (line 87); external playit.gg account not available on the test cluster.
 
 **Resources created:** none (blocked).
 
 **Steps:**
 1. Note: Testing playit relay requires a playit.gg account and secret key.
-2. This is a blocked candidate on kubelab: no playit.gg account or credentials.
+2. This is a blocked candidate on the test cluster: no playit.gg account or credentials.
 3. Alternative: test the operator's tunnel pod injection and playitd config rendering.
 
 **Expected:** Tunnel pod starts but cannot authenticate to playit.gg.
@@ -178,17 +178,17 @@ Shared conventions: [conventions.md](conventions.md).
 
 **Preconditions:** api.audit.webhook.syslogBridge.enabled=true (values.yaml line 183); api.audit.webhook.syslogBridge.syslog.addr is set to a real syslog collector.
 
-**Resources created:** none on kubelab (no external syslog collector); `audit018-syslog-listener` (local netcat listener pod) and a same-named Service fronting it (a bare Pod has no DNS name, so the bridge — running in a different pod — cannot resolve it by hostname without one).
+**Resources created:** none on the test cluster (no external syslog collector); `audit018-syslog-listener` (local netcat listener pod) and a same-named Service fronting it (a bare Pod has no DNS name, so the bridge — running in a different pod — cannot resolve it by hostname without one).
 
 **Steps:**
-1. Note: kubelab has no external syslog collector deployed. The bridge is a blocked candidate for full end-to-end testing.
-2. Alternative on kubelab: deploy a netcat listener pod in `gameplane-system` that mimics a syslog server (busybox's `nc` has no `-q`; the listener just runs until the pod is deleted):
+1. Note: the test cluster has no external syslog collector deployed. The bridge is a blocked candidate for full end-to-end testing.
+2. Alternative on the test cluster: deploy a netcat listener pod in `gameplane-system` that mimics a syslog server (busybox's `nc` has no `-q`; the listener just runs until the pod is deleted):
    ```bash
    kubectl run audit018-syslog-listener -n gameplane-system \
      --image=busybox:1.36 -i -d -- nc -l -p 514
    ```
 3. Expose it so the bridge can reach it by hostname: `kubectl expose pod audit018-syslog-listener -n gameplane-system --port=514 --target-port=514`.
-4. Reconfigure the bridge to point at the listener: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'api.audit.webhook.syslogBridge.enabled=true' --set 'api.audit.webhook.syslogBridge.syslog.addr=audit018-syslog-listener.gameplane-system:514'` and wait for the syslog-bridge pod to start (`--reuse-values` is required — a bare `--set` drops every other site-specific value in kubelab-baseline.md).
+4. Reconfigure the bridge to point at the listener: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'api.audit.webhook.syslogBridge.enabled=true' --set 'api.audit.webhook.syslogBridge.syslog.addr=audit018-syslog-listener.gameplane-system:514'` and wait for the syslog-bridge pod to start (`--reuse-values` is required — a bare `--set` drops every other site-specific value in cluster-baseline.md).
 5. Create an audit event by logging in or making an API call.
 6. Tail the listener logs: `kubectl logs -n gameplane-system audit018-syslog-listener` and verify RFC 5424 formatted syslog records arrive.
 7. Login cost: 1 (one login triggers an audit event).
@@ -208,7 +208,7 @@ Shared conventions: [conventions.md](conventions.md).
 **Resources created:** none (Helm toggle only; see helm.md's telemetry-receiver toggle procedure).
 
 **Steps:**
-1. Enable the bundled receiver: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'api.telemetry.receiver.enabled=true'` and wait for the `gameplane-telemetry-receiver` deployment to start (`api.telemetry.receiver.enabled` is `false` by default — values.yaml line 235 — and is not among kubelab's site-specific overrides in kubelab-baseline.md, so it is not already running; `--reuse-values` is required or this drops every other site-specific value).
+1. Enable the bundled receiver: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'api.telemetry.receiver.enabled=true'` and wait for the `gameplane-telemetry-receiver` deployment to start (`api.telemetry.receiver.enabled` is `false` by default — values.yaml line 235 — and is not among the test cluster's site-specific overrides in cluster-baseline.md, so it is not already running; `--reuse-values` is required or this drops every other site-specific value).
 2. Verify the telemetry-receiver deployment exists: `kubectl get deploy gameplane-telemetry-receiver -n gameplane-system`.
 3. Log in to the dashboard as admin.
 4. Navigate to **Admin Settings → Telemetry**.
@@ -228,12 +228,12 @@ Shared conventions: [conventions.md](conventions.md).
 
 ### mcp-server-read-only-check
 
-**Preconditions:** an MCP client available (Claude Code, Claude Desktop, or standalone MCP client); `mcpServer.enabled` is `false` by default (values.yaml line 400) and is not among kubelab's site-specific overrides in kubelab-baseline.md, so it must be enabled first (step 1).
+**Preconditions:** an MCP client available (Claude Code, Claude Desktop, or standalone MCP client); `mcpServer.enabled` is `false` by default (values.yaml line 400) and is not among the test cluster's site-specific overrides in cluster-baseline.md, so it must be enabled first (step 1).
 
 **Resources created:** none (Helm toggle only; see helm.md's mcp-server toggle procedure).
 
 **Steps:**
-1. Enable the server: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'mcpServer.enabled=true'` and wait for the `gameplane-mcp-server` deployment to start (`--reuse-values` is required or this drops every other site-specific value in kubelab-baseline.md).
+1. Enable the server: `helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values --set 'mcpServer.enabled=true'` and wait for the `gameplane-mcp-server` deployment to start (`--reuse-values` is required or this drops every other site-specific value in cluster-baseline.md).
 2. Verify the mcp-server deployment exists: `kubectl get deploy gameplane-mcp-server -n gameplane-system`.
 3. Connect an MCP client to the server via `kubectl exec`:
    ```bash

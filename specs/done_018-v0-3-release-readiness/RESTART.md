@@ -5,7 +5,7 @@ Live hand-off, last updated during session 7 (a cloud session, 2026-09-27 ~05:00
 ## 0. Setup
 
 1. `git fetch origin && git checkout 018-v0-3-release-readiness` (draft PR #424 holds the audit records).
-2. The held security material (`audit/held/`, `SECURITY_AUDIT.md` rewording, `~/gameplane-audit-018/`, `~/kubelab.yaml`) exists **only on the devbox** and is git-ignored (OD-019). Never commit it or paste it anywhere public.
+2. The held security material (`audit/held/`, `SECURITY_AUDIT.md` rewording, `~/gameplane-audit-018/`, `~/test-cluster.yaml`) exists **only on the devbox** and is git-ignored (OD-019). Never commit it or paste it anywhere public.
 3. `git submodule update --init modules`.
 
 ## 1. Working rules
@@ -122,7 +122,7 @@ Local `npm ci` fails with ERESOLVE (`@eslint/js` 10 vs `eslint` 9, from merged #
   - Group 33 waits for #430 (shared `httperr.go`/`api/specs.md`). Group 51 has an external blocker. Re-check F-181 (group 41), which may already be fixed by #446. F-253's citation exists only on the 018 branch.
 - **OD-021 follow-ups** (from `od021-brief.md`):
   - (a) new `api-web` Go e2e bucket: 71 web.md procedures in 13 table-driven test functions; the login-budget sizing is still open;
-  - (b) the nuclear-option, terraria and minecraft-java bundles all pass `gp-module validate`; the likely cause is F-258 churn (#445, now merged) plus live factors, which need kubelab to confirm;
+  - (b) the nuclear-option, terraria and minecraft-java bundles all pass `gp-module validate`; the likely cause is F-258 churn (#445, now merged) plus live factors, which need the test cluster to confirm;
   - (c) filed as F-260.
 - **F-259 follow-up:** the operator-side redesign goes on the new branch `fix/018-capture-stop-operator`, because #449 merged the API-side wait first.
 
@@ -161,17 +161,17 @@ The cloud container restarted three times; the third restart (session 6, 2026-09
    - item 14: `servers-filter-by-namespace` is blocked on **F-263** (S3, filed 2026-09-27: the Servers page lists only `gameplane-games`); F-263 fixed by #498 (merged 2026-09-27);
    - item 22's S4 finding already exists (F-260);
    - fixing the Failed nuclear-option, terraria and minecraft-java Modules (items 3 and 23a) happens live, at the start of the round (devbox).
-5. rc.2 (T057): the CHANGELOG PR is **#496 (draft)**, and RC-TAG-2 is logged PENDING. The maintainer chose (2026-09-27) to cut rc.2 only after the held PRs merge: #471–#474 are in, and rc.2 also waits for #502–#517. Merge master into #496 as each lands; the CHANGELOG union merge driver (#484) can drop a new line at the end of the rc.2 Highlights, so check that every new line lands in the right Unreleased section. Then add their neutral hardening lines and the date to #496, mark it ready, get it merged, get the RC-TAG-2 approval, tag, check the release run against contracts/rc-deploy.md §1, and deploy to kubelab.
+5. rc.2 (T057): the CHANGELOG PR is **#496 (draft)**, and RC-TAG-2 is logged PENDING. The maintainer chose (2026-09-27) to cut rc.2 only after the held PRs merge: #471–#474 are in, and rc.2 also waits for #502–#517. Merge master into #496 as each lands; the CHANGELOG union merge driver (#484) can drop a new line at the end of the rc.2 Highlights, so check that every new line lands in the right Unreleased section. Then add their neutral hardening lines and the date to #496, mark it ready, get it merged, get the RC-TAG-2 approval, tag, check the release run against contracts/rc-deploy.md §1, and deploy to the test cluster.
 6. The devbox-only work:
    - held fixes H31a onward;
    - the T012 user list;
    - T046 and the live rounds T025–T034 and T047–T049, using the OD-021 resolutions in OPEN-DECISIONS.md.
 
-## 5. kubelab facts
+## 5. Test cluster facts
 
 Unchanged from session 3.
 
-- `KUBECONFIG=~/kubelab.yaml`. Nodes: `kubelab-control` and `kubelab-worker-{1,2}`, on k3s v1.36.2.
+- `KUBECONFIG=~/test-cluster.yaml`. Nodes: `cluster-control` and `cluster-worker-{1,2}`, on k3s v1.36.2.
 - Helm release `gameplane` in `gameplane-system`, revision 6, chart 0.2.0-beta.8.
 - Site settings to preserve: `image.registry=gameplane-test`, `image.tag=016`, `operator.addressManager=metallb`, `ingress.host=gameplane.local`, `defaultModuleSource` git `ref: main`, `crds.autoApply.enabled=false`.
 - Pre-existing GameServers (never write to them): `mc-fabric`, `soak-bogus-pool`, `soak-no-preference`, `squad` and `soak-pool-west`. ModuleSources `default` and `uploads` are also off limits.
