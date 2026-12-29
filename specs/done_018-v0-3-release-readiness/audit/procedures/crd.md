@@ -219,7 +219,7 @@ Evidence: save the final `kubectl get … -o yaml` of every object a procedure c
 **Steps:**
 1. Arm wake-on-connect: `kubectl patch gameserver audit018-server-create -n gameplane-games --type merge -p '{"spec":{"idle":{"wakeOnConnect":true}}}'`, then wait (6+ minutes, no players) until `kubectl get gameserver audit018-server-create -n gameplane-games -o jsonpath='{.status.idle.asleep}'` prints `true`.
 2. Locate the sentinel pod: `kubectl get pod -n gameplane-games -l app.kubernetes.io/name=gameplane-waker,app.kubernetes.io/instance=audit018-server-create`.
-3. The devbox has no Minecraft client or ping tool, and the sentinel's Service DNS resolves only in-cluster, so `kubectl port-forward` from the devbox cannot reach it (OD-021 item 23d). Instead, run the repo's own headless protocol bot as an in-cluster Job, the same way `test/e2e/wake_on_connect_e2e_test.go`'s `TestGameServer_WakeOnConnect_LoginWakes` does via `RunGameProbe` (`test/e2e/gameprobe_job.go`): a Job in the `default` namespace (never `gameplane-games` — its default-deny-egress NetworkPolicy would drop the probe's connection) running the `gameplane-test/gameprobe:<tag>` image with `-mode wake`, dialing `audit018-server-create.gameplane-games.svc:25565` directly. Build/side-load that image on kubelab first if it isn't already there (`docker-bake.hcl` target `e2e-gameprobe`, loaded by `deploy/kind/e2e.sh`). This simulates a player joining.
+3. The devbox has no Minecraft client or ping tool, and the sentinel's Service DNS resolves only in-cluster, so `kubectl port-forward` from the devbox cannot reach it (OD-021 item 23d). Instead, run the repo's own headless protocol bot as an in-cluster Job, the same way `test/e2e/wake_on_connect_e2e_test.go`'s `TestGameServer_WakeOnConnect_LoginWakes` does via `RunGameProbe` (`test/e2e/gameprobe_job.go`): a Job in the `default` namespace (never `gameplane-games` — its default-deny-egress NetworkPolicy would drop the probe's connection) running the `gameplane-test/gameprobe:<tag>` image with `-mode wake`, dialing `audit018-server-create.gameplane-games.svc:25565` directly. Build/side-load that image on the test cluster first if it isn't already there (`docker-bake.hcl` target `e2e-gameprobe`, loaded by `deploy/kind/e2e.sh`). This simulates a player joining.
 4. Watch sentinel detect the connection and trigger wake (may trigger via webhook or controller event).
 5. Confirm game pod is created: `kubectl get pod -n gameplane-games -l app.kubernetes.io/name=gameplane-game,app.kubernetes.io/instance=audit018-server-create`.
 6. Verify phase: `kubectl get gameserver audit018-server-create -n gameplane-games -o jsonpath='{.status.phase}'`.
@@ -592,7 +592,7 @@ Evidence: save the final `kubectl get … -o yaml` of every object a procedure c
 
 ### modulesource-oci-sync
 
-**Preconditions:** OCI registry `ghcr.io/valgulnecron/gameplane-modules` reachable from the operator. The pre-existing ModuleSource `default` is git-based on kubelab and is not written to, so this procedure creates its own oci source.
+**Preconditions:** OCI registry `ghcr.io/valgulnecron/gameplane-modules` reachable from the operator. The pre-existing ModuleSource `default` is git-based on the test cluster and is not written to, so this procedure creates its own oci source.
 
 **Resources created:** ModuleSource named `audit018-oci-source`.
 
@@ -663,13 +663,13 @@ Evidence: save the final `kubectl get … -o yaml` of every object a procedure c
 
 ### cluster-register-blocked-candidate
 
-**Preconditions:** User/admin role. (OD-021 item 19, RESOLVED blocked: no second Kubernetes cluster's kubeconfig is available to the audit, and kubelab's own kubeconfig is not used as a stand-in — registering kubelab as its own "remote" Cluster would not exercise cross-cluster reachability. This was decided blocked rather than choosing kubelab's own kubeconfig or a second test cluster.)
+**Preconditions:** User/admin role. (OD-021 item 19, RESOLVED blocked: no second Kubernetes cluster's kubeconfig is available to the audit, and the test cluster's own kubeconfig is not used as a stand-in — registering the test cluster as its own "remote" Cluster would not exercise cross-cluster reachability. This was decided blocked rather than choosing the test cluster's own kubeconfig or a second test cluster.)
 
 **Resources created:** none (blocked).
 
 **Steps:**
-1. Note: registering a Cluster CR (`cluster_controller.go:31-170`) needs a target cluster's kubeconfig in a Secret (key `kubeconfig`, label `gameplane.local/cluster-kubeconfig=true`) distinct from kubelab itself.
-2. This is a blocked candidate on kubelab: no second cluster is available to the audit devbox.
+1. Note: registering a Cluster CR (`cluster_controller.go:31-170`) needs a target cluster's kubeconfig in a Secret (key `kubeconfig`, label `gameplane.local/cluster-kubeconfig=true`) distinct from the test cluster itself.
+2. This is a blocked candidate on the test cluster: no second cluster is available to the audit devbox.
 3. Alternative (recorded, not run here): the operator's Cluster reconciler and health-check loop (Unknown → Healthy/Unhealthy) have envtest coverage; this exercises only the live "no live remote cluster available" gap.
 4. Related, verified against this checkout's code (not a substitute test, but confirms the API's current cluster-scoping boundary independent of having a remote cluster registered): the `rejectRemoteCluster` guard defined in `api/internal/handlers/resources.go:104-110` (called from `mod_ids.go:73,93`, `mod_updates.go:119`, and `registry.go:72,97`) rejects a non-local `?cluster=` selector with `httperr.WriteRemoteClusterNotImplemented(w)` — HTTP **501**, body `httperr.RemoteClusterNotImplemented` ("not implemented: no cross-cluster agent yet; this route only serves the home cluster", `api/internal/httperr/httperr.go:24,33-34`); `api/internal/handlers/cluster_guard_test.go` (e.g. :75-79) and `api/internal/ws/cluster_guard_test.go:29,75-76,111-112` both assert 501 for `?cluster=remote-1`. This matches OD-021 item 19's resolution: "Home-cluster-only routes answer 501 for a remote cluster (#430)". Also note: `rejectRemoteCluster` only runs after `rbac.Middleware` (`api/internal/rbac/rbac.go:106-110`) has already resolved the `?cluster=` value via `scope.ResolveCluster` (`api/internal/scope/cluster.go:31-42`); a value that is not in `reg.IDs()` — like `audit018-nonexistent-cluster` below, which is never registered — never reaches the guard at all and is rejected first with HTTP 400 `cluster not permitted`. Confirm the 400 live with `curl -s -w '\nHTTP %{http_code}\n' -H "Cookie: gameplane_session=$SESS; gameplane_csrf=$CSRF" "$GP/servers/audit018-server-create/mods/ids?namespace=gameplane-games&cluster=audit018-nonexistent-cluster"` (expect HTTP 400, `cluster not permitted` body) — save the curl output (headers plus body) to `audit/evidence/INV-CRD-029/cluster-selector-400.txt`. Exercising the guard itself (501) needs a *registered* remote cluster, which this audit does not have (the same blocker as this whole procedure).
 
@@ -689,7 +689,7 @@ Evidence: save the final `kubectl get … -o yaml` of every object a procedure c
 
 **Steps:**
 1. Note: the intended test replaces a registered Cluster's kubeconfig Secret with one whose `server:` is unroutable (e.g. `https://192.0.2.1:6443`, TEST-NET-1) and waits for the controller's periodic health check (every 2 minutes) to flip `status.phase` to Unhealthy with an explanatory `status.message`.
-2. This is a blocked candidate on kubelab for the same reason as `cluster-register-blocked-candidate`: no Cluster can be registered live to begin with.
+2. This is a blocked candidate on the test cluster for the same reason as `cluster-register-blocked-candidate`: no Cluster can be registered live to begin with.
 3. Alternative (recorded, not run here): `cluster_controller.go:130-165`'s Unhealthy transition has envtest coverage using a fake unreachable kubeconfig.
 
 **Expected:** Not exercised live; see envtest coverage instead.
@@ -702,7 +702,7 @@ Evidence: save the final `kubectl get … -o yaml` of every object a procedure c
 
 ### networkcapture-create-pending
 
-**Preconditions:** Helm value `capture.enabled=true` for this round (it is `false` in the kubelab baseline; OD-021 item 17 approves this as a per-round override — the pre-round value, the `helm upgrade --set capture.enabled=true` command and its revert are recorded in `rounds.md`, and the toggle is restored at teardown). GameServer `audit018-server-create` running. Admin role (capture needs `captures:manage`).
+**Preconditions:** Helm value `capture.enabled=true` for this round (it is `false` in the test cluster baseline; OD-021 item 17 approves this as a per-round override — the pre-round value, the `helm upgrade --set capture.enabled=true` command and its revert are recorded in `rounds.md`, and the toggle is restored at teardown). GameServer `audit018-server-create` running. Admin role (capture needs `captures:manage`).
 
 **Resources created:** NetworkCapture named `audit018-capture-1`.
 
@@ -820,12 +820,12 @@ Evidence: save the final `kubectl get … -o yaml` of every object a procedure c
 
 ### backup-volumesnapshot-strategy
 
-**Preconditions:** GameServer `audit018-server-create` running on a CSI StorageClass (e.g., `csi-hostpath-sc` from `csi-driver-host-path`). k3s local-path has no CSI snapshot support out of the box (`github.com/kubernetes-csi/external-snapshotter/client/v8`, `docs/dependencies.md`), so this and `restore-volumesnapshot-strategy` (INV-CRD-036/037) need `csi-driver-host-path` plus the external-snapshotter's snapshot controller and CRDs installed on kubelab for the round (OD-021 item 20; the manifests/Helm release used are recorded in `rounds.md`, and both are uninstalled at round teardown). Confirm the install with `kubectl get volumesnapshotclass` (expect a default VolumeSnapshotClass, or one named via `spec.volumeSnapshotClassName` below).
+**Preconditions:** GameServer `audit018-server-create` running on a CSI StorageClass (e.g., `csi-hostpath-sc` from `csi-driver-host-path`). k3s local-path has no CSI snapshot support out of the box (`github.com/kubernetes-csi/external-snapshotter/client/v8`, `docs/dependencies.md`), so this and `restore-volumesnapshot-strategy` (INV-CRD-036/037) need `csi-driver-host-path` plus the external-snapshotter's snapshot controller and CRDs installed on the test cluster for the round (OD-021 item 20; the manifests/Helm release used are recorded in `rounds.md`, and both are uninstalled at round teardown). Confirm the install with `kubectl get volumesnapshotclass` (expect a default VolumeSnapshotClass, or one named via `spec.volumeSnapshotClassName` below).
 
 **Resources created:** Backup named `audit018-backup-vs` with `spec.strategy: volume-snapshot` (no `repoRef`).
 
 **Steps:**
-0. Put `audit018-server-create` on the CSI class. `gameserver-create-from-template` created it with no storage class, so its `audit018-server-create-data` PVC is on kubelab's default `local-path`. A bound PVC's StorageClass cannot be changed in place, and an annotation does not move it. Find the CSI class name with `kubectl get storageclass` (`csi-driver-host-path`'s example class is `csi-hostpath-sc`). Then `kubectl delete gameserver audit018-server-create -n gameplane-games --wait=true` and repeat `gameserver-create-from-template` step 3 with `"storage":{"storageClassName":"csi-hostpath-sc"}` added to `spec`. `GameServer.spec.storage.storageClassName` overrides the template's class (`GameStorageSpec`, `operator/api/v1alpha1/gametemplate_types.go`). Wait for Running, then confirm `kubectl get pvc audit018-server-create-data -n gameplane-games -o jsonpath='{.spec.storageClassName}'` prints the CSI class.
+0. Put `audit018-server-create` on the CSI class. `gameserver-create-from-template` created it with no storage class, so its `audit018-server-create-data` PVC is on the test cluster's default `local-path`. A bound PVC's StorageClass cannot be changed in place, and an annotation does not move it. Find the CSI class name with `kubectl get storageclass` (`csi-driver-host-path`'s example class is `csi-hostpath-sc`). Then `kubectl delete gameserver audit018-server-create -n gameplane-games --wait=true` and repeat `gameserver-create-from-template` step 3 with `"storage":{"storageClassName":"csi-hostpath-sc"}` added to `spec`. `GameServer.spec.storage.storageClassName` overrides the template's class (`GameStorageSpec`, `operator/api/v1alpha1/gametemplate_types.go`). Wait for Running, then confirm `kubectl get pvc audit018-server-create-data -n gameplane-games -o jsonpath='{.spec.storageClassName}'` prints the CSI class.
 1. Create Backup: `kubectl apply -f audit018-backup-vs.yaml` with `metadata.name: audit018-backup-vs`, `metadata.namespace: gameplane-games`, label `gameplane.io/audit: "018"`, `spec.serverRef.name: audit018-server-create`, `spec.strategy: volume-snapshot`, `spec.repoRef` omitted.
 2. Watch phase: `kubectl get backup audit018-backup-vs -n gameplane-games -w -o jsonpath='{.status.phase}{"\n"}'`.
 3. Confirm a VolumeSnapshot is created: `kubectl get volumesnapshot -n gameplane-games | grep audit018-backup-vs`.

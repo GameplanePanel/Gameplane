@@ -19,7 +19,8 @@
 //
 // Two providers (steam, nexus) never populate Version.Files: Steam Workshop
 // content is fetched by steamcmd running inside the game container (there is
-// no HTTP download URL to hand back), and Nexus's real download links are
+// no HTTP download URL to hand back; a Workshop Collection still has one
+// file-less version so it can be installed by id), and Nexus's real download links are
 // premium-account-gated and IP-bound to the caller that mints them, which
 // would be this API pod rather than the agent pod that actually downloads.
 // Both engines are deliberate title/thumbnail-only browsers, not stubs — see

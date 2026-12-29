@@ -13,7 +13,10 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	"github.com/GameplanePanel/gameplane/operator/kubeconfig"
@@ -172,5 +175,29 @@ func (r *ClusterStatusReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&gameplanev1alpha1.Cluster{}, builder.WithPredicates(predicate.Or(
 			predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{},
 		))).
+		// The API writes the Secret just before the Cluster, but the two caches
+		// fill independently: a probe can miss the Secret and would then report
+		// the cluster Unhealthy until the next timer tick.
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.mapKubeconfigSecretToClusters)).
 		Complete(r)
+}
+
+// mapKubeconfigSecretToClusters returns the clusters that use the changed
+// kubeconfig Secret.
+func (r *ClusterStatusReconciler) mapKubeconfigSecretToClusters(ctx context.Context, obj client.Object) []reconcile.Request {
+	if obj.GetNamespace() != r.Namespace || obj.GetLabels()[gameplanev1alpha1.LabelClusterKubeconfig] != "true" {
+		return nil
+	}
+	var clusters gameplanev1alpha1.ClusterList
+	if err := r.List(ctx, &clusters); err != nil {
+		log.FromContext(ctx).Error(err, "list clusters for kubeconfig secret", "secret", obj.GetName())
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range clusters.Items {
+		if clusters.Items[i].Spec.KubeconfigSecret.Name == obj.GetName() {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&clusters.Items[i])})
+		}
+	}
+	return requests
 }

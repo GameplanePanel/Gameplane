@@ -264,7 +264,7 @@ export const screenshotServers: GameServer[] = [
       namespace: "gameplane-games",
       uid: "c61f171c-6304-4e0c-a2aa-20983fb2bfe2",
       // The screenshot session (user 1) owns this server and exercises share-link dialogs.
-      annotations: { "gameplane.local/node": "kubelab-control", "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" },
+      annotations: { "gameplane.local/node": "cluster-control", "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" },
     },
     spec: {
       templateRef: { name: "minecraft-java" },
@@ -325,7 +325,7 @@ export const screenshotServers: GameServer[] = [
     metadata: {
       name: "mc-test",
       namespace: "gameplane-games",
-      annotations: { "gameplane.local/node": "kubelab-worker-2" },
+      annotations: { "gameplane.local/node": "cluster-worker-2" },
     },
     spec: { templateRef: { name: "minecraft-java" } },
     status: {
@@ -402,7 +402,7 @@ export const screenshotServers: GameServer[] = [
       // the pre-rename name here to keep the fixture set unique.
       name: "test-server-01",
       namespace: "gameplane-games",
-      annotations: { "gameplane.local/node": "kubelab-control" },
+      annotations: { "gameplane.local/node": "cluster-control" },
     },
     spec: {
       templateRef: { name: "minecraft-modded" },
@@ -591,7 +591,7 @@ export const screenshotServers: GameServer[] = [
 
 export const screenshotNodes = [
   {
-    name: "kubelab-control",
+    name: "cluster-control",
     roles: ["control-plane", "worker"],
     status: "Ready" as const,
     startedAt: "2026-08-01T00:00:00Z",
@@ -600,7 +600,7 @@ export const screenshotNodes = [
     pods: { used: 12, capacity: 110 },
   },
   {
-    name: "kubelab-worker-1",
+    name: "cluster-worker-1",
     roles: ["worker"],
     status: "Ready" as const,
     startedAt: "2026-08-10T12:00:00Z",
@@ -609,7 +609,7 @@ export const screenshotNodes = [
     pods: { used: 18, capacity: 110 },
   },
   {
-    name: "kubelab-worker-2",
+    name: "cluster-worker-2",
     roles: ["worker"],
     status: "Ready" as const,
     startedAt: "2026-07-20T08:15:00Z",
@@ -677,7 +677,7 @@ export const screenshotEvents: ServerEvent[] = [
     time: new Date(Date.now() - 180 * 1000).toISOString(),
     type: "Normal",
     reason: "Scheduled",
-    message: "Successfully assigned gameplane-games/mc-survival-0 to kubelab-control",
+    message: "Successfully assigned gameplane-games/mc-survival-0 to cluster-control",
     source: "default-scheduler",
     object: "mc-survival",
     count: 1,

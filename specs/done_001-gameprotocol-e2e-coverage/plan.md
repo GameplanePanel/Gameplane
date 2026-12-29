@@ -54,7 +54,7 @@ derived from files in the tree, never stored as mutable state.
 `e2e bucket coverage` job in `.github/workflows/ci.yaml`.
 
 **Target Platform**: Linux; Kubernetes 1.28+; kind on `ubuntu-latest` in CI, and the
-operator-provided k3s cluster (`~/kubelab.yaml`) for deferred/heavy runs via
+operator-provided k3s cluster (`~/test-cluster.yaml`) for deferred/heavy runs via
 `GAMEPLANE_E2E_REUSE_CLUSTER=1` + `GAMEPLANE_E2E_CONTEXT`.
 
 **Project Type**: test infrastructure + documentation inside the existing monorepo. No

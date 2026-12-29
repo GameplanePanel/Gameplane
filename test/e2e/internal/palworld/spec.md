@@ -122,7 +122,7 @@ This is a standard, citable protocol with no fabrication. Implementation lives i
 Palworld is in the **heavy set** and **never runs in CI**. Run it manually:
 
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=palworld make test-e2e-keep
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=palworld make test-e2e-keep
 ```
 
 First boot downloads several GB via steamcmd; see module template's startup probe budget (120 failures × 15 seconds = 30 minutes).

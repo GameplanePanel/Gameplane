@@ -31,6 +31,8 @@ export interface ServerRole {
   retired: boolean;
   templateIdentity?: string;
 }
+/** The name and grants a permanent role shipped with. */
+export type DefaultServerRole = Pick<ServerRole, "id" | "name" | "grants">;
 export interface RoleReference {
   userId?: number;
   scopeRole?: string;
@@ -86,7 +88,7 @@ export const permanentRoles = new Set([
 ]);
 export const serverRoles = {
   list: () =>
-    api<{ roles: ServerRole[]; actions: ServerAction[]; templateGrants?: Grant[]; roleTemplateGrants?: Record<string, Grant[]> }>("/access/roles", {
+    api<{ roles: ServerRole[]; actions: ServerAction[]; templateGrants?: Grant[]; roleTemplateGrants?: Record<string, Grant[]>; defaultRoles?: DefaultServerRole[] }>("/access/roles", {
       cluster: "local",
     }),
   preview: (id: string, body: RoleChange) =>

@@ -16297,6 +16297,7 @@ export interface components {
                 id?: string;
                 displayName?: string;
                 loader?: string;
+                gameVersion?: string;
                 default?: boolean;
             }[];
             customVersion?: {

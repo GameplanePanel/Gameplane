@@ -426,8 +426,8 @@ input:-webkit-autofill:focus {
   display: flex;
   flex-direction: column;
   gap: 16px;                /* x3beP mBody gap */
-  padding: 16px 0 0;        /* x3beP mBody padding [16,0,0,0] */
-  margin: 0;
+  padding: 16px 4px 0;      /* x3beP mBody padding [16,0,0,0], plus 4px that */
+  margin: 0 -4px;           /* the margin cancels: this box clips focus rings */
 }
 
 /* Per-dialog gap overrides some callers already pass to <ModalBody> — kept

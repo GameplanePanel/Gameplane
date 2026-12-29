@@ -159,6 +159,15 @@ For a malformed row, first inspect the error and take a database backup. Only if
 
 To create a recovery administrator, add `--username recovery-admin --password-stdin`, use `kubectl exec -i` and supply the password from a private file. Prefer a new username. The command rejects a pending invitation even with `--force`. For an existing account, `--force` replaces its password, lifts suspension, sets a manual primary `admin` role, invalidates earlier sessions and tokens, and deletes the account's SFTP keys and SFTP password, as a dashboard password reset does. Pass `--display-name` and `--email` to retain those values. They otherwise default to the username and an empty address. The provider change, optional archive and administrator update commit together. A failure leaves all three unchanged.
 
+While one SSO provider is the only sign-in method and
+`api.oidc.autoRedirect` is `true` (the default), the login page goes straight
+to it (see [Skipping the login page](oidc.md#skipping-the-login-page)). An
+invitation link opens the invitation first.
+The break-glass adds a second method, which stops that. A failed sign-in ends
+on an error response and never returns to the login page, so there is no
+redirect loop. `/login?signed-out` shows the login page in every case. Signing
+out ends the Gameplane session only, not the one at the identity provider.
+
 ### Client IP extraction from forwarded headers
 
 The API records a client IP for every request. Login rate limiting
@@ -267,7 +276,7 @@ new requests always get a fresh lookup. Leaving a stream cancels only that
 subscriber's wait. The API cancels the shared lookup when the last
 subscriber leaves or the service shuts down.
 
-The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
+The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. **Reset to default** in the role editor loads the name and permissions the role shipped with, and the same button is in the editor of the built-in panel roles operator and viewer. Nothing changes until you review and save. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
 
 A member manager can save a role for just one server. Creating it requires member view and invite. Deleting it requires member view and remove. Both operations check the manager’s authority over every permission in the role. Remove assignments and Blocks that refer to the role before deleting it. Only the owner of the live server UID or a primary panel administrator may pass on `members.*` duties. A transfer takes effect before the next membership change, even if the former owner keeps a server Administrator role.
 
@@ -1878,6 +1887,11 @@ servers for people who do not trust each other are collected in
 No internal infrastructure metrics are displayed on the login page or
 any other unauthenticated surface. This is a hard requirement — see
 `web/src/routes/Login.tsx` for the enforcement.
+
+`GET /auth/providers`, which the login page reads before anyone signs in,
+returns the name, kind and label of each enabled sign-in method and one
+boolean, `autoRedirect`: the `api.oidc.autoRedirect` setting. It carries no
+version, cluster name, host, issuer URL, client ID or count.
 
 The API's Prometheus metrics follow the same rule. They are served on a
 dedicated listener (`--metrics-addr`, chart value `api.metricsPort`,

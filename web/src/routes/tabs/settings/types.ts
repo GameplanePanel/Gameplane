@@ -13,6 +13,8 @@ export interface SectionProps {
    * across remounts.
    */
   storedConfig?: Record<string, string>;
+  /** The last saved server. Lets the version section warn about a risky change. */
+  storedServer?: GameServer;
   onValidityChange?: (valid: boolean) => void;
 }
 

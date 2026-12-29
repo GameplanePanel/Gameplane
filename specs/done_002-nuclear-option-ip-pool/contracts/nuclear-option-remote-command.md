@@ -13,7 +13,7 @@ This document specifies the wire protocol for the Nuclear Option dedicated serve
 
 **Primary Source**: Shockfront Studios' official Nuclear Option Server Tools documentation, `ServerCommands/Readme.md`, retrieved from <https://github.com/Shockfront-Studios/Nuclear-Option-Server-Tools>.
 
-**Live Observation (2026-08-22)**: This contract has been verified against a real running Nuclear Option server on a 3-node k3s cluster (kubelab). The server was instantiated via anonymous SteamCMD install of app 3930080, launched with the `-ServerRemoteCommands` flag, and probed over TCP 127.0.0.1:7779. Observed build hash: `cb745d6c44f1`. All response formats, status codes, command names, and edge cases in this document that are marked **VERIFIED** are transcribed exactly from live packet captures below in the "Live Protocol Verification" section.
+**Live Observation (2026-08-22)**: This contract has been verified against a real running Nuclear Option server on a 3-node k3s test cluster. The server was instantiated via anonymous SteamCMD install of app 3930080, launched with the `-ServerRemoteCommands` flag, and probed over TCP 127.0.0.1:7779. Observed build hash: `cb745d6c44f1`. All response formats, status codes, command names, and edge cases in this document that are marked **VERIFIED** are transcribed exactly from live packet captures below in the "Live Protocol Verification" section.
 
 **Previous Local Copy (Obsolete)**: The prior transcript at `/tmp/claude-1000/.../516a9c4f-.../scratchpad/nocmd.md` is no longer available. The live capture dated 2026-08-22 supersedes it as the primary evidence.
 
@@ -160,7 +160,7 @@ The server registers 20 commands at startup. This document previously listed 19.
 
 Where the live capture covers a command, that observed behavior is marked **VERIFIED**. Where the capture did not reach a command (no player was connected to test player-list hydration, no error scenarios were exhaustively probed), it remains **UNVERIFIED**.
 
-**Second live capture (2026-10-11, T019, no player connected)**: run against a server from the repo template on kubelab, over TCP 7779 from inside the game container (4-byte LE length prefix + JSON; response 4-byte LE status + 4-byte LE body length + body). Observed:
+**Second live capture (2026-10-11, T019, no player connected)**: run against a server from the repo template on the test cluster, over TCP 7779 from inside the game container (4-byte LE length prefix + JSON; response 4-byte LE status + 4-byte LE body length + body). Observed:
 
 | Command | Status | Body | Server log |
 |---|---|---|---|
@@ -629,7 +629,7 @@ Note (from official source): Kicked player cannot rejoin until the server restar
 
 ## Live Protocol Verification — 2026-08-22
 
-**Test Environment**: 3-node k3s cluster (kubelab). Nuclear Option dedicated server deployed from Steam app 3930080 via anonymous SteamCMD install. Build hash: `cb745d6c44f1`. Binary: `NuclearOptionServer.x86_64` (native Linux, 891 MB total installed footprint).
+**Test Environment**: 3-node k3s test cluster. Nuclear Option dedicated server deployed from Steam app 3930080 via anonymous SteamCMD install. Build hash: `cb745d6c44f1`. Binary: `NuclearOptionServer.x86_64` (native Linux, 891 MB total installed footprint).
 
 **Invocation**: `./NuclearOptionServer.x86_64 -batchmode -nographics -ServerRemoteCommands`. Server bound to 127.0.0.1:7779 (TCP, loopback only). No player was connected during the probe.
 

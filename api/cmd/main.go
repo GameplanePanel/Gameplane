@@ -424,8 +424,9 @@ func main() {
 	r.Route("/auth", func(r chi.Router) {
 		// Pre-auth: which login methods are enabled, resolved through the
 		// registry per request so config saves apply without a restart.
-		// No version/host/count — login-privacy.
-		r.Get("/providers", handlers.AuthProvidersHandler(authRegistry))
+		// Beyond that only the --oidc-auto-redirect setting: no
+		// version/host/count — login-privacy.
+		r.Get("/providers", handlers.AuthProvidersHandler(authRegistry, cfg.oidcAutoRedirect))
 		// Pre-auth: the instance default language for the login page. Only the
 		// tag is returned, never more (login privacy); not rate-limited, like
 		// /providers.
@@ -733,6 +734,7 @@ type config struct {
 	oidcClientSecret              string
 	oidcRedirectURL               string
 	oidcDisplayName               string
+	oidcAutoRedirect              bool
 	oidcGroupsClaim               string
 	oidcDefaultRole               string
 	oidcRoleMappingAdmin          string
@@ -835,6 +837,8 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	secretStringVar(fs, &c.oidcClientSecret, "oidc-client-secret", envOr("GAMEPLANE_OIDC_CLIENT_SECRET", ""), "OIDC client secret")
 	fs.StringVar(&c.oidcRedirectURL, "oidc-redirect-url", envOr("GAMEPLANE_OIDC_REDIRECT_URL", ""), "OIDC redirect URL")
 	fs.StringVar(&c.oidcDisplayName, "oidc-display-name", envOr("GAMEPLANE_OIDC_DISPLAY_NAME", "Single sign-on"), "label for the OIDC login button (no hostname — shown pre-auth)")
+	fs.BoolVar(&c.oidcAutoRedirect, "oidc-auto-redirect", envOr("GAMEPLANE_OIDC_AUTO_REDIRECT", "true") != "false",
+		"skip the login page when one SSO provider, from Helm or the dashboard, is the only enabled login method; false always shows the page")
 	fs.StringVar(&c.oidcGroupsClaim, "oidc-groups-claim", envOr("GAMEPLANE_OIDC_GROUPS_CLAIM", ""),
 		"OIDC claim name containing group memberships; empty defaults to \"groups\"")
 	fs.StringVar(&c.oidcDefaultRole, "oidc-default-role", envOr("GAMEPLANE_OIDC_DEFAULT_ROLE", ""),
