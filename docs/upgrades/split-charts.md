@@ -1,58 +1,106 @@
-# Upgrading to the split charts
+# Upgrade from 0.7.0 to 0.7.1: the split charts
 
-From this release on, seven optional features are [add-on charts](../addons.md) and no longer settings of the main chart. If you use none of them, upgrade as always: nothing here applies to you.
+In 0.7.1, seven optional features leave the main chart and become [add-on charts](../addons.md): DNS, SFTP, the MCP server, the syslog bridge, the telemetry receiver, monitoring and node diagnostics. For most people the upgrade is one command, as always. This page says what it does, what to check and what to do when it does not work.
 
-If you use one, upgrade as always too: with Helm or Flux the upgrade [moves it by itself](#the-automatic-move). With Argo CD, or if you turn the automatic move off, the upgrade stops before it changes anything and you [move by hand](#before-you-start).
+| Your setup | What to do |
+| --- | --- |
+| None of the seven features is on | Upgrade as always. Nothing else on this page applies to you |
+| Helm | [Upgrade as always](#upgrade-with-helm). Your features move by themselves |
+| Flux | [Change the version](#flux). Your features move by themselves, then you add them to Git |
+| Argo CD | [Move by hand](#argo-cd), and read the section before you sync |
+| Helm, but no job with near-admin rights is allowed | [Move by hand](#move-by-hand-with-helm) |
+| Several clusters | The panel's cluster first, then [each remote cluster](#remote-clusters) |
+| Docker Compose | Nothing. It does not use the charts |
+| A version before 0.7.0 | Upgrade to 0.7.0 first, with [its own guide](per-server-access.md). Come back here when that panel works |
 
-**What is kept:** the telemetry history, the SFTP host key and service token, the DNS identity, certificates and credentials, the syslog bridge token, node captures, and the addresses of the SFTP and DNS zone Services. The main upgrade hands them over and the add-on takes them over as they are.
+## What happens to your features
 
-**What pauses:** each feature is off from the main upgrade until its add-on runs, usually less than a minute with the automatic move. Game servers and the panel are not affected by the move itself. Published DNS records stay as they are.
+**Kept, as the same objects:** the telemetry history, the SFTP host key and service token, the DNS identity, certificates and credentials, the syslog bridge token, node captures, and the addresses of the SFTP and DNS zone Services. SFTP clients see no new host key.
 
-## The automatic move
+**Off for a moment:** each feature stops when the main chart is upgraded and starts again with its add-on, usually within a minute when it moves by itself. Open SFTP sessions are cut. The panel can take two more minutes to notice an add-on.
 
-1. Back up the panel, as before any upgrade. See [disaster recovery](../disaster-recovery.md).
-2. Upgrade with the values you have. Leave `--timeout` at its default of five minutes or set it higher.
+**Not touched by the move:** game servers, their files and backups, and DNS records that are already published.
 
-   ```sh
-   helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
-     --version <version> --namespace gameplane-system -f values.yaml
-   ```
-
-   A job in the cluster installs the add-on of each feature you use, with the settings and data it had. It needs the image `gameplane/addon-installer`, so mirror that one too if you use a private registry.
-3. Open **Admin settings, Add-ons**, or run `helm list -n gameplane-system`. Each feature is now a Helm release of its own.
-4. Take the old settings out of your values file. They have no effect any more. From now on you change a feature in its own release, for example with `helm upgrade gameplane-sftp`, under [the new names](#your-settings-feature-by-feature).
-
-**The rights it uses:** the job's account is close to cluster admin, because add-ons create namespaces and cluster roles. It exists only while the job runs, at most five minutes, and is deleted also when something fails. If that is not acceptable, set `addonMigration.enabled=false` and move by hand.
-
-**If an add-on cannot be installed,** the upgrade still succeeds, the other features run, and the data of the missing one is kept. The Add-ons page shows the reason. Fix it, then run the same upgrade once more, with the old settings still in your values. Installing that add-on yourself works too.
-
-**Remote clusters** have their own release, and the same upgrade moves their features. Upgrade the cluster of the panel first.
+**Different afterwards:** each feature is a Helm release of its own, with its own values and its own upgrade command. **Admin settings, Add-ons** lists them all.
 
 ## Before you start
 
-The rest of this page is for a move by hand: with Argo CD, or with `addonMigration.enabled=false`. The upgrade then stops and tells you which settings to remove:
+1. See what would move. This changes nothing:
 
-```text
-This release of Gameplane ships optional features as separate add-on charts, and these
-settings no longer exist in the main chart:
+   ```sh
+   helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+     --version 0.7.1 --namespace gameplane-system -f values.yaml --dry-run=server
+   ```
 
-  sftp.enabled=true
-    helm install gameplane-sftp oci://ghcr.io/gameplanepanel/charts/gameplane-sftp --version <version> -n gameplane-system
+   The end of the output names the add-ons. If it names none, no feature moves.
+2. Back up the panel's database: [SQLite](../disaster-recovery.md#back-up-the-panel-database) or [the bundled PostgreSQL](../panel-recovery.md#what-is-backed-up-and-where). You need this backup to [go back](#going-back).
+3. Save the values you use today. You need them to go back too:
 
-Nothing was changed.
+   ```sh
+   helm get values gameplane -n gameplane-system -o yaml > old-values.yaml
+   ```
+
+4. If your cluster pulls from a private registry, mirror one new image, `addon-installer`, next to the others. If you pin images by digest, add it to `image.digests`.
+
+## Upgrade with Helm
+
+1. Upgrade with the values you have, old settings included. Leave `--timeout` at its default of five minutes or set it higher.
+
+   ```sh
+   helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+     --version 0.7.1 --namespace gameplane-system -f values.yaml
+   ```
+
+2. [Check the result](#check-the-result).
+3. Take the old settings out of your values file. They have no effect any more. From now on you change a feature in its own release, for example with `helm upgrade gameplane-sftp`, under [its new names](#your-settings-feature-by-feature).
+
+### What the upgrade does
+
+1. A job checks your old settings and that the new image can be pulled. If not, the upgrade stops here and nothing has changed.
+2. A second job marks the data, keys and addresses, so that Helm keeps them.
+3. The main chart is upgraded, and the features stop.
+4. A third job installs the add-on of each feature you had, with its settings and data.
+
+**The rights it uses:** the account of the third job is close to cluster admin, because add-ons create namespaces and cluster roles. It exists only while the job runs, at most five minutes, and is deleted also when something fails. To do without it, set `addonMigration.enabled=false` and [move by hand](#move-by-hand-with-helm).
+
+## Check the result
+
+```sh
+helm list -n gameplane-system
+kubectl -n gameplane-system get pods
 ```
 
-The move has three steps: remove the old settings, upgrade the main chart, install the add-ons.
+Each feature you use is a release with the status `deployed` and the version 0.7.1. **Admin settings, Add-ons** shows the same within two minutes. Then check what matters to you:
 
-1. Back up the panel, as before any upgrade. See [disaster recovery](../disaster-recovery.md).
-2. Write down the values you use today: `helm get values gameplane -n gameplane-system -o yaml > old-values.yaml`.
-3. Read the row of each feature you use in the next section and write its add-on values file.
+| Feature | Check |
+| --- | --- |
+| SFTP | A client connects to the same address without a host key warning |
+| DNS | Your zones still list their records |
+| Telemetry receiver | The dashboard shows the old history |
+| Syslog bridge | A sign-in to the panel arrives at your collector |
+| Monitoring | Prometheus lists the Gameplane targets as up |
+| Node diagnostics | The captures you had are still listed |
+| MCP server | Your client connects |
 
-Using Argo CD? Read [its section](#argo-cd) first. The order of the steps matters more there.
+## If something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| The upgrade stops at `gameplane-addon-migration-check` | The image `addon-installer` cannot be pulled, or a setting cannot be read. Nothing has changed. `kubectl -n gameplane-system describe job gameplane-addon-migration-check` and its Pod say which. Correct it and upgrade again |
+| The upgrade stops with "ships optional features as separate add-on charts" | The move is turned off, or the chart is rendered without your cluster. Nothing has changed. [Move by hand](#move-by-hand-with-helm) |
+| The upgrade succeeds, but an add-on is missing or `failed` | Its data is kept and the rest runs. The Add-ons page shows the reason. Correct it, then run the same upgrade once more with the old settings still in your values. Installing that add-on yourself works too |
+| Helm ends with a timeout | The job may still be at work. Wait five minutes, look at `helm list`, then run the same upgrade once more. It continues with what is left |
+| An add-on is `deployed`, but its Pod does not start | The move is done. Look at that Pod as at any other: `kubectl -n gameplane-system describe pod <pod>` |
+
+The job's log says what it did for each add-on. It is kept for an hour:
+
+```sh
+kubectl -n gameplane-system logs job/gameplane-addon-migration
+```
 
 ## Your settings, feature by feature
 
-The settings keep their names. Only the prefix goes away, with the exceptions named below.
+Use this section to change a feature after the move, or to write the values files for a move by hand. The settings keep their names. Only the prefix goes away, with the exceptions named below.
 
 ### DNS
 
@@ -151,37 +199,51 @@ If you used only one or two of the three, turn the others off, for example `--se
 
 ## Move by hand with Helm
 
-1. Take the settings above out of your values file. With `--reuse-values`, turn each one off instead, for example `--set sftp.enabled=false`.
-2. Upgrade the main chart. A short job marks the kept objects before Helm removes the features.
+With `addonMigration.enabled=false` the upgrade stops as long as an old setting is on, and names what to remove:
+
+```text
+This release of Gameplane ships optional features as separate add-on charts, and these
+settings no longer exist in the main chart:
+
+  sftp.enabled=true
+    helm install gameplane-sftp oci://ghcr.io/gameplanepanel/charts/gameplane-sftp --version 0.7.1 -n gameplane-system
+
+Nothing was changed.
+```
+
+1. Do the steps under [Before you start](#before-you-start).
+2. Write a values file for each feature you use, from [the section above](#your-settings-feature-by-feature).
+3. Take the old settings out of your values file. With `--reuse-values`, turn each one off instead, for example `--set sftp.enabled=false`.
+4. Upgrade the main chart. A short job marks the kept objects before Helm removes the features.
 
    ```sh
    helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
-     --version <version> --namespace gameplane-system -f values.yaml
+     --version 0.7.1 --namespace gameplane-system -f values.yaml
    ```
 
-3. Install each add-on with its values file:
+5. Install each add-on with its values file:
 
    ```sh
    helm install gameplane-sftp oci://ghcr.io/gameplanepanel/charts/gameplane-sftp \
-     --version <version> --namespace gameplane-system -f sftp-values.yaml
+     --version 0.7.1 --namespace gameplane-system -f sftp-values.yaml
    ```
 
-4. Open **Admin settings, Add-ons**. Each add-on shows as installed within two minutes.
+6. [Check the result](#check-the-result).
 
-Check what matters to you: an SFTP client connects without a host key warning, the telemetry dashboard shows the old history, a DNS zone still lists its records.
+The features are off from step 4 until step 5, so have the values files ready.
 
 ## Remote clusters
 
-Each cluster has its own `gameplane` release, and its own add-ons. Move one cluster at a time:
+Each cluster has its own `gameplane` release and its own add-ons, and each upgrade moves the features of its own cluster. Finish one cluster before you start the next:
 
-1. The cluster of the panel: main chart, then its add-ons.
-2. Each remote cluster: main chart, then its add-ons.
+1. The cluster of the panel.
+2. Each remote cluster.
 
-Finish a cluster before you start the next one. A remote SFTP add-on needs the same `apiURL`, `serviceTokenSecret` and `apiCASecret` as before.
+If you move by hand, a remote SFTP add-on needs the same `apiURL`, `serviceTokenSecret` and `apiCASecret` as before.
 
 ## Argo CD
 
-Argo CD does not run Helm upgrades. It compares what the chart renders with what is in the cluster, and with pruning on it **deletes** what is no longer rendered. So the kept objects must be marked before the sync that removes a feature.
+Argo CD does not run Helm upgrades, so nothing moves by itself. It compares what the chart renders with what is in the cluster, and with pruning on it **deletes** what is no longer rendered. So the kept objects must be marked before the sync that removes a feature.
 
 - **With `argoCD.enabled: true`** ([the Argo CD profile](../argocd.md)) the main chart does this itself. A PreSync job marks the objects before every sync.
 - **Without it, or if you had set another namespace for node diagnostics**, mark them yourself before you sync. A missing object gives a "not found" line, which you can ignore:
@@ -205,22 +267,46 @@ Then:
 1. Pause automated sync on the Gameplane Application.
 2. Change its version and remove the old settings in one commit. Sync, and look at the preview: only workloads, roles and network rules may be listed for deletion.
 3. Check that the kept objects are still there: `kubectl -n gameplane-system get pvc,secret,service`.
-4. Add one Application per add-on, with `helm.releaseName` set to the chart name and the same destination namespace.
-5. Turn automated sync on again.
+4. Add one Application for each add-on you use except DNS, with `helm.releaseName` set to the chart name and the same destination namespace. An add-on cannot read the main install in a render, so give it the facts under [`main.*`](../addons.md#renders-without-a-cluster).
+5. Install DNS with Helm instead, because [Argo CD must not manage it](../argocd.md). Helm 4 takes over what Argo CD had applied, with the two flags at the end:
+
+   ```sh
+   helm install gameplane-dns oci://ghcr.io/gameplanepanel/charts/gameplane-dns \
+     --version 0.7.1 --namespace gameplane-system -f dns-values.yaml \
+     --take-ownership --force-conflicts
+   ```
+
+   Without `--take-ownership`, Helm refuses the kept objects. Without `--force-conflicts`, the API server does.
+6. Turn automated sync on again.
 
 Argo CD cannot read a generated Secret back, so an add-on would write a new one over it. Name the existing Secrets in the add-on's values: `hostKeySecret` and `serviceTokenSecret` for SFTP, `authSecretRef` for the syslog bridge, with the same Secret in `api.audit.webhook.authSecretRef` of the main chart.
 
 ## Flux
 
-Flux runs Helm in the cluster, so the [automatic move](#the-automatic-move) works: change the version of the `gameplane` HelmRelease and wait until it is ready. The add-ons it installed are not in Git yet. Add one HelmRelease per add-on, with `releaseName` set to the chart name, the values under [their new names](#your-settings-feature-by-feature) and `dependsOn` naming `gameplane`. Flux takes the existing release over. Then remove the old settings from the `gameplane` HelmRelease.
+Flux runs Helm in the cluster, so your features move by themselves:
 
-To have everything in Git from the start, set `addonMigration.enabled: false`, change the version and remove the old settings in one commit, wait until `gameplane` is ready, and add the HelmReleases then.
+1. Do steps 2 to 4 of [Before you start](#before-you-start).
+2. Change the version of the `gameplane` HelmRelease to 0.7.1. Leave the old settings in. Wait until it is ready.
+3. [Check the result](#check-the-result). The add-ons run, but they are not in Git yet.
+4. Add one HelmRelease per add-on, as in [the Flux guide](../flux.md#add-ons): `releaseName` is the chart name, `dependsOn` names `gameplane`, and the values have [their new names](#your-settings-feature-by-feature). Flux takes the existing release over and applies your values.
+5. Take the old settings out of the `gameplane` HelmRelease.
+
+Write every setting you had into the add-on's values in step 4. Flux replaces the values the move had filled in with the ones in Git.
+
+To have everything in Git from the start, set `addonMigration.enabled: false`, change the version and remove the old settings in one commit, wait until `gameplane` is ready, and add the HelmReleases then. The features are off in between.
 
 ## Going back
 
-You can return to the release before the split. First read what else that release changes: a newer database cannot always be opened by an older panel, so restore the backup you made if the older panel refuses to start.
+You can return to 0.7.0, but **not without the backup you made before the upgrade**. 0.7.1 changes the panel's database, and the panel of 0.7.0 refuses to start on it. What was changed in the panel since the backup is lost. Files of game servers and their backups are not affected.
 
-1. Uninstall the add-ons. **`gameplane-node-diagnostics` deletes its captures**, so copy the ones you need first.
+If only one add-on is the problem, you do not need to go back: uninstall that add-on, and the rest keeps running.
+
+1. Uninstall the add-ons, for example `helm uninstall gameplane-sftp -n gameplane-system`. **`gameplane-node-diagnostics` deletes its captures**, so copy the ones you need first. If you had it, wait until its namespace is gone:
+
+   ```sh
+   kubectl wait --for=delete namespace/gameplane-diagnostics --timeout=5m
+   ```
+
 2. Give the kept objects back to the main release. Run the commands of the add-ons you had.
 
    Telemetry receiver:
@@ -259,11 +345,13 @@ You can return to the release before the split. First read what else that releas
    done
    ```
 
-3. Install the older version with the values you saved. Use `helm upgrade`, not `helm rollback`: older Helm 3 versions refuse a rollback over objects that exist.
+3. Install 0.7.0 with the values you saved. Use `helm upgrade`, not `helm rollback`: older Helm 3 versions refuse a rollback over objects that exist.
 
    ```sh
    helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
-     --version <older version> --namespace gameplane-system -f old-values.yaml
+     --version 0.7.0 --namespace gameplane-system -f old-values.yaml
    ```
 
-The SFTP and DNS zone Services are created again, so a cloud load balancer can give them another address.
+4. Restore the panel's database from the backup: [SQLite](../disaster-recovery.md#3-restore-the-panel-database) or [the bundled PostgreSQL](../panel-recovery.md#restore). Until then the panel does not start.
+
+The SFTP and DNS zone Services are created again, so a cloud load balancer can give them another address. The DNS certificates are new too. They are used only between Gameplane's own parts.
