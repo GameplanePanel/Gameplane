@@ -6,12 +6,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -623,9 +625,18 @@ func TestBundledDB_Recovery(t *testing.T) {
 	revokeE2EWorkloadRole(t, admin, userID, ended.role, "local", "gameplane-games")
 	checkedWorkloadRequest(t, admin, http.MethodDelete, "/users/"+goneID, nil, http.StatusNoContent)
 	admin.Close()
-	if ok, detail := haStatus(ctx, ended.session, "/users/me", http.StatusUnauthorized); !ok {
-		t.Fatalf("the sign-in of a removed account: %s", detail)
-	}
+	// This session goes through the node port, which can refuse connections
+	// for a moment after the panel Pod was replaced. Only that is tried again.
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		status, body, err := tlDo(ctx, ended.session, http.MethodGet, "/users/me", nil)
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return false, err.Error()
+		}
+		if err != nil || status != http.StatusUnauthorized {
+			t.Fatalf("the sign-in of a removed account: %d %s (%v)", status, body, err)
+		}
+		return true, ""
+	})
 
 	replace := func(backups bool) {
 		t.Helper()
