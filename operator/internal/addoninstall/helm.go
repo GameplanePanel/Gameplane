@@ -62,7 +62,11 @@ func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, attem
 		args = append(args, "--reset-then-reuse-values")
 	} else {
 		// "upgrade --install" also repeats a first install that failed.
-		args = append(args, "--install", "--reset-values", "--values", "-")
+		// The data an add-on takes over from the main release still carries the
+		// labels of the program that wrote it. After Flux that is another one
+		// than helm, and the API server then refuses the change unless it is
+		// forced. Helm has checked before that the object is the add-on's.
+		args = append(args, "--install", "--reset-values", "--values", "-", "--server-side=true", "--force-conflicts")
 	}
 	encoded, err := json.Marshal(values)
 	if err != nil {
