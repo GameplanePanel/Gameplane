@@ -97,7 +97,7 @@ its loss. On a single machine set api.db.bundled.instances=1 to save memory.
 {{- end }}
 {{- if $addons }}
 
-These add-ons are at another version than this chart. They keep running; bring
-them to the same version with:
+These add-ons are at another version than this chart and may not work until they
+are at the same one. Bring them there with:
 {{ join "\n" ($addons | sortAlpha) }}
 {{- end }}
