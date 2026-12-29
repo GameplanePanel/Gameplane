@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ func seedAuthConfig(t *testing.T, store *db.Store, blob string) {
 func getProviders(t *testing.T, reg *auth.Registry) (loginProvidersResp, string) {
 	t.Helper()
 	rr := httptest.NewRecorder()
-	AuthProvidersHandler(reg)(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/providers", nil))
+	AuthProvidersHandler(reg, true)(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/providers", nil))
 	var resp loginProvidersResp
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -104,6 +105,29 @@ func TestAuthProviders_LabelFallsBackToName(t *testing.T) {
 	for _, p := range resp.Providers {
 		if p.Name == "corp-sso" && p.Label != "corp-sso" {
 			t.Fatalf("label = %q, want the provider name", p.Label)
+		}
+	}
+}
+
+// The pre-auth body is a closed set of keys: the provider list and the
+// auto-redirect setting, and per provider its name, kind and label.
+func TestAuthProviders_ResponseShape(t *testing.T) {
+	reg := providersRegistry(t, `{"providers":[
+		{"name":"local","kind":"local","enabled":false},
+		{"name":"corp","kind":"oidc","displayName":"Acme SSO","enabled":true,"issuer":"https://idp.example","clientID":"g"}]}`)
+	for _, autoRedirect := range []bool{true, false} {
+		rr := httptest.NewRecorder()
+		AuthProvidersHandler(reg, autoRedirect)(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/providers", nil))
+		var got map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		want := map[string]any{
+			"providers":    []any{map[string]any{"name": "corp", "kind": "oidc", "label": "Acme SSO"}},
+			"autoRedirect": autoRedirect,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("autoRedirect=%v: body = %v, want exactly %v", autoRedirect, got, want)
 		}
 	}
 }

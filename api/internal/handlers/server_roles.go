@@ -79,7 +79,11 @@ func (h serverRolesHandler) library(w http.ResponseWriter, r *http.Request) {
 		httperr.Write(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"roles": roles, "actions": serveraccess.Catalog(), "templateGrants": grants, "roleTemplateGrants": contributions})
+	writeJSON(w, map[string]any{
+		"roles": roles, "actions": serveraccess.Catalog(), "templateGrants": grants, "roleTemplateGrants": contributions,
+		// What the permanent roles shipped with, for a reset in the role editor.
+		"defaultRoles": serveraccess.BaseRoleSeeds(),
+	})
 }
 
 // decodeAccessRequest enforces the same payload boundary for preview and save.

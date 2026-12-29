@@ -60,7 +60,7 @@ export function TopBar({
     try {
       await Auth.logout().catch(() => {});
     } finally {
-      location.assign(appURL("/login"));
+      location.assign(appURL("/login?signed-out"));
     }
   };
 

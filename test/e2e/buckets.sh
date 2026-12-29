@@ -613,11 +613,13 @@ EOF
 # and leaves that add-on for the others. The cloud provider tests skip unless their DNS_E2E_* secrets
 # are set. TestDNS_MinecraftJavaSRVJoin_Joined needs GAMEPLANE_E2E_GAME_BOT=1
 # (the CI leg sets it). Login tally: one e2e-admin login for the shared
-# fixture plus one per provider test that runs, at most 4 of the ~7 ceiling.
+# fixture, one for the publish permission test and one per provider test that
+# runs, at most 5 of the ~7 ceiling.
 # amd64 only, like sftp.
 bucket_dns() { cat <<'EOF'
 TestDNS_UpgradeSplit
 TestDNS_RecordManagers
+TestDNS_PublishPermission
 TestDNS_MinecraftJavaSRVJoin_Joined
 TestDNS_ProviderCloudflare
 TestDNS_ProviderOVH

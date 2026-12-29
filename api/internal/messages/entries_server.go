@@ -588,6 +588,12 @@ var serverEntries = []Entry{
 		Status:      http.StatusForbidden,
 	},
 	{
+		ID:          "server.dns.publish_forbidden",
+		English:     "publishing {hostname} in the DNS zone {zone} requires the dns:publish permission for that zone",
+		Description: "API error from the GameServer save path (handlers/dns_publish_access.go) when a caller without dns:publish for a connected DNS zone gives a server a new hostname in it. {hostname} is the requested name, {zone} the zone it belongs to.",
+		Status:      http.StatusForbidden,
+	},
+	{
 		ID:          "server.dns.zone_not_hosted",
 		English:     "records can only be edited in a zone hosted by Gameplane",
 		Description: "API error from the DNS records and import API (handlers/dns_zone_records.go, dns_zone_import.go): a record write or import targeted a Provider zone.",
