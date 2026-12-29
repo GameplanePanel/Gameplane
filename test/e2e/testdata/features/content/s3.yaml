@@ -1,0 +1,64 @@
+# A plain-http S3 store for restic (restic in the Job trusts no test CA).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-content-s3
+  namespace: gameplane-system
+  labels: { app.kubernetes.io/name: e2e-content-s3 }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: e2e-content-s3 }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: e2e-content-s3 }
+    spec:
+      containers:
+        - name: minio
+          # Same image as fixtures/s3-store.yaml.
+          image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+          args: ["server", "--address", ":9000", "/data"]
+          env:
+            - { name: MINIO_ROOT_USER, value: e2e-content-access }
+            - { name: MINIO_ROOT_PASSWORD, value: e2e-content-secret-0123456789 }
+            - { name: MINIO_BROWSER, value: "off" }
+            - { name: MINIO_UPDATE, value: "off" }
+            - { name: HOME, value: /tmp }
+          ports:
+            - { name: http, containerPort: 9000 }
+          readinessProbe:
+            httpGet: { path: /minio/health/ready, port: http }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-content-s3
+  namespace: gameplane-system
+spec:
+  selector: { app.kubernetes.io/name: e2e-content-s3 }
+  ports:
+    - { name: http, port: 9000, targetPort: http }
+---
+# Port 9000 is not among the chart's default backup egress ports.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-to-content-s3
+  namespace: gameplane-games
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: gameplane-backup-restore }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: gameplane-system }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: e2e-content-s3 }
+      ports:
+        - { protocol: TCP, port: 9000 }
