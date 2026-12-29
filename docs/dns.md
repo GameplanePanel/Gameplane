@@ -550,6 +550,9 @@ as the zone holds any admin record.
 - A target without a trailing dot in a CNAME, NS, MX or SRV record is relative
   to the origin in a zone file. Gameplane makes it absolute, so `www IN CNAME web`
   in `example.com` becomes `web.example.com.`.
+- TXT values are stored as plain text, as you would type them in the panel: the
+  quotes go, `\"` and `\DDD` escapes are decoded, and the strings of one record
+  (a long DKIM key, for example) are joined.
 - A CNAME must be alone on its name, and a name that already has a CNAME takes
   no other record. Offending lines are rejected.
 - An import that yields more than 64 records is refused as a whole, and so is
