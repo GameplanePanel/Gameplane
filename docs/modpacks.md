@@ -2,7 +2,8 @@
 
 Gameplane can install a whole modpack on a server: you pick a pack and one of
 its versions, and the server restarts on it. The version is pinned, so a later
-restart never upgrades the pack by surprise.
+restart never upgrades the pack by surprise. Steam Workshop collections are the
+[exception](#workshop-collections-for-counter-strike-2).
 
 This page is for people who run servers. Module authors find the template
 fields in [Modpacks (`providers[].modpacks`)](module-authoring.md#modpacks-providersmodpacks).
@@ -13,7 +14,7 @@ fields in [Modpacks (`providers[].modpacks`)](module-authoring.md#modpacks-provi
 | --- | --- | --- |
 | `minecraft-java` | Modrinth, CurseForge, FTB | The server pins one pack and its image installs it at start. This page describes this case. |
 | `valheim` | Thunderstore | Not yet from the dashboard: the module declares Thunderstore packs, but the **Modpacks** tab is hidden for its BepInEx loader. Install the pack's mods one by one in the **Mods** tab. Turn on **Enable BepInEx mods** in the game configuration first. |
-| `cs2` | Steam Workshop | The tab lists Workshop collections, but they have no versions, so you cannot install one there. Enter the collection's ID as **Workshop Collection ID** in the game configuration instead. |
+| `cs2` | Steam Workshop | The server gets the collection's ID and loads the collection when it starts. Read [Workshop collections for Counter-Strike 2](#workshop-collections-for-counter-strike-2). |
 
 For Minecraft, the server must run Fabric, Forge, NeoForge or Quilt. The
 **Modpacks** tab is hidden on other loaders, such as Vanilla or Paper. To use
@@ -52,6 +53,16 @@ download and start, so watch the **Logs** tab.
 If the backup fails, the pack is not changed and the card shows
 **Backup failed**. To use **Back up first**, you need backup access and a
 destination you can use. See [Permissions](#permissions).
+
+## Workshop collections for Counter-Strike 2
+
+Steam keeps no older versions of a collection, so the picker offers one
+version, **Latest**. The server loads what the collection holds each time it
+starts, so unlike a Minecraft pack, a collection can change on a restart.
+
+**Workshop Collection ID** in the game configuration sets the same value. While
+it holds an ID, clear it before you install a collection in the **Modpacks**
+tab, otherwise the install is refused.
 
 ## All loaders
 
