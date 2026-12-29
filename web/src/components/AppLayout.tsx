@@ -204,7 +204,7 @@ export function AppLayout() {
   const onLogout = async () => {
     unmountCustomCssOverlay();
     await Auth.logout().catch(() => {});
-    location.assign(appURL("/login"));
+    location.assign(appURL("/login?signed-out"));
   };
 
   // Sidebar is deliberately router-free (its tests mock the router module),

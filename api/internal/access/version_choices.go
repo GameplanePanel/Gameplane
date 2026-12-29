@@ -85,7 +85,7 @@ func displayVersions(spec map[string]any) []any {
 	view := make([]any, 0, len(versions))
 	for _, raw := range versions {
 		version, _ := raw.(map[string]any)
-		view = append(view, displayFields(version, "id", "displayName", "loader", "default"))
+		view = append(view, displayFields(version, "id", "displayName", "loader", "gameVersion", "default"))
 	}
 	return view
 }

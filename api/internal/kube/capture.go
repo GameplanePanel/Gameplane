@@ -171,9 +171,15 @@ func (c *Client) GetGameServer(ctx context.Context, ns, name string) (*GameServe
 	if err != nil {
 		return nil, fmt.Errorf("get game server %s: %w", name, err)
 	}
+	return GameServerFrom(u)
+}
+
+// GameServerFrom converts a server that was already read, for callers that
+// need both the typed fields and the complete object of the same version.
+func GameServerFrom(u *unstructuredpkg.Unstructured) (*GameServer, error) {
 	gs := &GameServer{}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, gs); err != nil {
-		return nil, fmt.Errorf("get game server %s: convert from unstructured: %w", name, err)
+		return nil, fmt.Errorf("get game server %s: convert from unstructured: %w", u.GetName(), err)
 	}
 	return gs, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -47,7 +48,9 @@ func StreamGrantValidator(fetch ServerFetcher) func(context.Context, int64) bool
 			return watch.permitted(ctx, userID)
 		}
 		if binding, ok := access.ServerFrom(ctx); ok {
-			return binding.Revalidate != nil && binding.Revalidate(ctx, userID)
+			return binding.Revalidate != nil && auth.RetryStreamCheck(ctx, func() bool {
+				return binding.Revalidate(ctx, userID)
+			})
 		}
 		grant, bound := ctx.Value(serverIdentityKey{}).(serverGrant)
 		if !bound {

@@ -773,7 +773,7 @@
     "name": "Screen/Server Detail — Settings · Version",
     "width": 1440,
     "height": 900,
-    "hash": "e34cf54a38573aec8106fac3dff9dd5b3e527a013e6f4c650ff7bfe6e1a81fb0"
+    "hash": "36353ff785fcfd5d445d26b8361bfe4bd60d2cbf0128b7847f1af068ee008ca3"
   },
   {
     "file": "iLm38",
@@ -3352,12 +3352,68 @@
     "hash": "fd349a766c0c363eef52e644dbf009d240fc3f0f5d335dda6ba9840b63f78012"
   },
   {
+    "file": "1539594400-3",
+    "figId": "1539594400:3",
+    "name": "Gameplane/Role Editor Modal — Defaults loaded",
+    "width": 672,
+    "height": 656,
+    "hash": "0a5563f0672c6195c83e45312d56e36af17ac047c03598088a8fb7e43f84fde3"
+  },
+  {
+    "file": "1539594400-199",
+    "figId": "1539594400:199",
+    "name": "Gameplane/Server Role Editor — Defaults loaded",
+    "width": 820,
+    "height": 520,
+    "hash": "d7bc5d51ad84b8bc802161a7be342043e24a7a04ee56c5e599b130a2dc5feda8"
+  },
+  {
+    "file": "796951899-19",
+    "figId": "796951899:19",
+    "name": "Screen/Server Detail — Settings · Version (Risky change)",
+    "width": 1440,
+    "height": 900,
+    "hash": "68d2350472c653255121f97cea4663a24e54c549dd0e37fbdb66a20647a3ace2"
+  },
+  {
+    "file": "796951899-359",
+    "figId": "796951899:359",
+    "name": "Screen/Server Detail — Settings · Version (Confirm risky change)",
+    "width": 1440,
+    "height": 900,
+    "hash": "be8c96beece57b5c1b7a53cc0e4d98fb6c033178a7fcf3e4b5b4d0de2f956641"
+  },
+  {
+    "file": "796951899-736",
+    "figId": "796951899:736",
+    "name": "Screen/Server Detail — Settings · Version (Confirm, no backup destination)",
+    "width": 1440,
+    "height": 900,
+    "hash": "1daa4cbfdcb4c2a64509a55f2299fa82574054149d84fdc51b01b2b271af7cc4"
+  },
+  {
+    "file": "796951899-1116",
+    "figId": "796951899:1116",
+    "name": "Screen/Server Detail — Settings · Version (Backing up)",
+    "width": 1440,
+    "height": 900,
+    "hash": "bde956871720452c5044af578e466fb42c8138b2284e52532d1aee034c58e777"
+  },
+  {
+    "file": "796951899-1500",
+    "figId": "796951899:1500",
+    "name": "Screen/Server Detail — Settings · Version (Backup failed)",
+    "width": 1440,
+    "height": 900,
+    "hash": "a7b67f4dfe171cdb04aee55bed1ba22f982cbc3b776513e082e29714061c9438"
+  },
+  {
     "file": "757114568-523",
     "figId": "757114568:523",
     "name": "Screen/Admin Settings — Add-ons",
     "width": 1440,
     "height": 1077,
-    "hash": "1b7bdf0c075d3fc865f08c2221fccb6d3554d7bf7a872bcdd3988eeb5e7106aa"
+    "hash": "429c76c5ec1e6387a03b76e1f46c865585e281eb7acc87859af3e7e1cf9a2308"
   },
   {
     "file": "757114568-1216",
@@ -3365,7 +3421,7 @@
     "name": "Screen/Admin Settings — Add-ons (Light)",
     "width": 1440,
     "height": 1077,
-    "hash": "f9b14e4fc1803f4b0888b9af056ed778b764b5e0b2d8bb51f0a6b2534d577373"
+    "hash": "c4d85d14c95f7bd6067100546d17e47cb4f8ae6680a9a7e9ec7317af4de74ab8"
   },
   {
     "file": "757114568-1909",
@@ -3373,7 +3429,7 @@
     "name": "Screen/Admin Settings — Add-ons (Problems)",
     "width": 1440,
     "height": 900,
-    "hash": "370380d4ba92bc68bdfa3a09c10c1a77ec8e8a930ce6b0436e906043c5c877c5"
+    "hash": "ebda460fe22029abe4859b6e332132c394816bf8354d1be52699b24137bd2aa8"
   },
   {
     "file": "757114568-2602",
@@ -3381,6 +3437,6 @@
     "name": "Screen/Mobile — Admin Settings — Add-ons",
     "width": 390,
     "height": 1613,
-    "hash": "35cf7f83aeaa419fb637fc83de11620b51c781fee62eebb91cb3666e4caf8d06"
+    "hash": "8767dc1c95ba2b9f264829652fcea7a3d36f6b99d9db663e4ac6d75565006bef"
   }
 ]
