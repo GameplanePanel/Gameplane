@@ -1,6 +1,6 @@
-# Quickstart: validate spec 050 on kubelab
+# Quickstart: validate spec 050 on the test cluster
 
-Prerequisites: kubelab (never valgul's real install) running the implementation build; minecraft-java module 2.15.0 published (republish-modules or release); an admin login.
+Prerequisites: the test cluster (never valgul's real install) running the implementation build; minecraft-java module 2.15.0 published (republish-modules or release); an admin login.
 
 1. **Create on a custom release.** New Server → Minecraft (Java) → Version → Custom version, type `1.12.2`, loader Forge. Expect "Runs on java8-multiarch". Create. Expect the pod image `itzg/minecraft-server:java8-multiarch`, env `TYPE=FORGE`, `VERSION=1.12.2`, PVC `<server>-cmods-1-12-2-forge`, and the Forge 1.12.2 server log reaching "Done".
 2. **Bad input.** Type `1.7.10b`: inline error, Create disabled. `kubectl patch` the GameServer to `customVersion: {version: "1.7.10b", loader: forge}`: the server shows the "does not match the template's version pattern" condition.

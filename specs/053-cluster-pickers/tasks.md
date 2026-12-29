@@ -86,7 +86,7 @@
 - [ ] T034 [P] `changelog/unreleased/<PR number>-cluster-pickers.md`, per `changelog/unreleased/README.md`: the dropdowns, the read-only pool permission, and that remote clusters need the optional grant.
 - [ ] T035 Browser smoke test of all seven fields in mock mode against the design export: light and dark, 1440 and 390 px, keyboard only once, list and unavailable states.
 - [ ] T036 Check SC-001 to SC-007 against the diff and CI, then open the PR with its labels, get CI green and settle every review comment.
-- [ ] T037 Walk `specs/053-cluster-pickers/quickstart.md` on kubelab after the merge (handed to the walk thread), fix what it finds, then archive the spec folder per CLAUDE.md rule 16.
+- [ ] T037 Walk `specs/053-cluster-pickers/quickstart.md` on the test cluster after the merge (handed to the walk thread), fix what it finds, then archive the spec folder per CLAUDE.md rule 16.
 
 ## Dependencies
 

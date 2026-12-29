@@ -37,7 +37,7 @@
     "name": "Screen/Dashboard Home",
     "width": 1440,
     "height": 1150,
-    "hash": "70f12806f138a9107330685d0f4e3908bdb7c6e8ab3f23355685ad0a09ec326d"
+    "hash": "d956b88b1c5b2eff368cfb2e4daf27c8b168fa197874098fd7f2bb5a7c353ee6"
   },
   {
     "file": "EZFW0",
@@ -333,7 +333,7 @@
     "name": "Legacy/Cluster Settings — Superseded",
     "width": 1440,
     "height": 900,
-    "hash": "ec02a70b8892d21b8b352f0638f8b8b74e669c8bbb92b078afcf26aa54760aae"
+    "hash": "732dfa534806523b10808c4f82e7a023173ad9a71d5ccbdb4720dae2f726385d"
   },
   {
     "file": "bYDHC",
@@ -653,7 +653,7 @@
     "name": "Legacy/Cluster Settings — Default storage — Superseded",
     "width": 1440,
     "height": 900,
-    "hash": "a7f5ddf5a6db47c2212bfa551ecd85107e88bba3594b310073380388285dba72"
+    "hash": "dfd94de511dc824226c627d13b095c45b4bde5a202da4b3947b55b7e35c514b3"
   },
   {
     "file": "QgW58",
@@ -685,7 +685,7 @@
     "name": "Screen/Servers (Light)",
     "width": 1440,
     "height": 1010,
-    "hash": "87029758b99bb8f44b56fc5e560679b81279933e6d939aeaa86e948211d4d329"
+    "hash": "bd53bfc7ed0c7366f991f9ab0f915088d540b2334ef7755806f664df9649dd17"
   },
   {
     "file": "F9pUrx",
@@ -693,7 +693,7 @@
     "name": "Screen/Servers",
     "width": 1440,
     "height": 900,
-    "hash": "b20595b79986065d4eaf879e1f4ce2c898365b15e7c5e1a4febdd2720f404092"
+    "hash": "78c2645a5797a68a08767d578b608f754dbae71f81bb5976b647d70d919f6872"
   },
   {
     "file": "Hy9r0",
@@ -725,7 +725,7 @@
     "name": "Screen/Dashboard Home (Light)",
     "width": 1440,
     "height": 1150,
-    "hash": "25509d972bfd2e9ff2a15caf172edeeb48a1bb7e828c7c27387566423310d39f"
+    "hash": "61ed59e02bf2974b533f17d4d6075e2e7f0b3fe3a39b8b39ef162f788d13e3b2"
   },
   {
     "file": "DWztv",
@@ -981,7 +981,7 @@
     "name": "Screen/Servers — Cluster filters open",
     "width": 1440,
     "height": 900,
-    "hash": "8e164ecc5f5d4f932713907e875d6ed2c39d1c934129c10f68484c65219ae611"
+    "hash": "01c0197f2fa05e242659e4d4d57f36c9f5e7e280e5970c3a8d89bd34450371f0"
   },
   {
     "file": "pnAbF",
@@ -1013,7 +1013,7 @@
     "name": "Screen/Dashboard — Partial cluster coverage",
     "width": 1440,
     "height": 1220,
-    "hash": "2cadab2c98dd9f2f7193eba633b3c6472b6e89dc27fe79e6310a1e8e378e8f95"
+    "hash": "51b015b5416893ae1003c9d52385c86f879d9d96675efca818fcc8e3fe191526"
   },
   {
     "file": "w1QYmf",
@@ -1117,7 +1117,7 @@
     "name": "Screen/Dashboard Home — Telemetry notice (default)",
     "width": 1440,
     "height": 1380,
-    "hash": "179975bd327a65959a8e20fa62a21472f16435020fab87169c273d32eaf86f13"
+    "hash": "d591b8fcf902c2bd69974c6f83ccb47ad4dd71e3b929960d813391403bb852a8"
   },
   {
     "file": "l7TRz9",
@@ -1133,7 +1133,7 @@
     "name": "Screen/Dashboard Home — Telemetry notice (bundled)",
     "width": 1440,
     "height": 1380,
-    "hash": "e8ab8d26b929ed810b3abf3448f01788a045fade7c06ce154d79f7f7012d0934"
+    "hash": "695b009c00cf09679155a13416cefab8941e493a80f6881aa7160e40e98d1d55"
   },
   {
     "file": "r0heh",
@@ -1397,7 +1397,7 @@
     "name": "Screen/Nodes — All clusters",
     "width": 1440,
     "height": 900,
-    "hash": "e7df2f714f3d219bf8134f6e8b30b5644428f495b830fcd8d6c3a208ec94c5e0"
+    "hash": "f212a216f936a6cc4e60fef1e2b17236d4410bc469702fc1ffda5273f3f03c50"
   },
   {
     "file": "wqnM9",
@@ -1413,7 +1413,7 @@
     "name": "Screen/Cluster Details — Nodes",
     "width": 1440,
     "height": 900,
-    "hash": "cc60be41039d9beab79b8fda288e9c0e80345dc40328c23e2ca590f1daeefed0"
+    "hash": "3063b0ad6b74533427dea0c159a3c11affadc3a84d07827c03b6b13fc438d71a"
   },
   {
     "file": "OecJ5",
@@ -1437,7 +1437,7 @@
     "name": "Screen/Nodes — Add node target",
     "width": 1440,
     "height": 900,
-    "hash": "8e3604e8a5f5ce494939a8299d4e95b29a6a072aa2356782ae4a54f5304fef53"
+    "hash": "29e52fc4952e32b87eea8c819272dda06d58c14bc76aa3b268a0a614602c51e0"
   },
   {
     "file": "N2nTf",
@@ -1445,7 +1445,7 @@
     "name": "Screen/Mobile — Nodes — All clusters",
     "width": 390,
     "height": 1620,
-    "hash": "a015bb6d3e7931ad9b88a65998a95d70161e42c8fcc80344cdfe41da8b9110a5"
+    "hash": "edb15ba6c2edf661d2e53796d0c5b51db35ca35853ac03c84de59d3c1a4b7a9f"
   },
   {
     "file": "T70dJ",
@@ -2021,7 +2021,7 @@
     "name": "Screen/Servers — Row action hover",
     "width": 1440,
     "height": 900,
-    "hash": "845ca54a5a8f167f6555fd4ff0f75c6ad3d9f4c9f8b54748464afa08e84f6761"
+    "hash": "ce0bc386c798892dae3d0bb255bb7957e0e13e1f080647736387c3b888c8dc5c"
   },
   {
     "file": "1-50620",
@@ -2189,7 +2189,7 @@
     "name": "Screen/Theme preview — banner",
     "width": 1440,
     "height": 944,
-    "hash": "c1533ed3b0e82d546bcf55ac1a03da57a778bcbe79aaf499fe014ba7c2072744"
+    "hash": "652961f4a2160d364fdbc48fd94a3eafdd38ab5d57b25f7a4231e2108c0bd700"
   },
   {
     "file": "1-59058",
@@ -2781,7 +2781,7 @@
     "name": "Screen/Dashboard Home — Demo",
     "width": 1440,
     "height": 1194,
-    "hash": "73d44f09f699fa3c04aa0a829da8f34125c5d52b1dbac19b3208681cdd70c085"
+    "hash": "fc4ed36bd614f31f2a23c014d791f33921076eeec52d43489ba08fb43ab69e64"
   },
   {
     "file": "319096369-1",

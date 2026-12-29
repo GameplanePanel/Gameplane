@@ -70,7 +70,7 @@ This validation has two independent tracks. **Start with Track B (IP Pool Overri
 **Cluster & Test Infrastructure**:
 - A test Kubernetes cluster with sufficient resources:
   - **Local kind cluster** (`make dev-up`): May be too small for heavy games (spec notes 8–16 GB RAM requirement); useful for **lightweight validation only**
-  - **Remote kubelab cluster** (`CLUSTER=remote REMOTE_KUBECONFIG=~/kubelab.yaml`): Preferred for real e2e validation; has more resources
+  - **Remote test cluster** (`CLUSTER=remote REMOTE_KUBECONFIG=~/test-cluster.yaml`): Preferred for real e2e validation; has more resources
   - Minimum for Nuclear Option test: 8 GB RAM, 2–4 CPU cores, 30 GB storage allocated to the test pod
 - Gameplane operator, API, and agent installed and operational
 - Real-time access to pod logs and kubectl exec
@@ -1099,7 +1099,7 @@ This checklist maps each SC-001 through SC-008 to the concrete observable that p
      kubectl top nodes
      kubectl get pvc
      ```
-   - **Fix**: Free resources or use a larger cluster (kubelab recommended).
+   - **Fix**: Free resources or use a larger cluster (a remote test cluster is recommended).
 
 **Symptom**: Server pod runs but remote-command port (TCP 7779) is not reachable.
 
@@ -1161,7 +1161,7 @@ This checklist maps each SC-001 through SC-008 to the concrete observable that p
 
 ---
 
-## Local Development Workflow (make dev-up vs. Remote kubelab)
+## Local Development Workflow (make dev-up vs. Remote test cluster)
 
 ### Using make dev-up (kind cluster, lightweight)
 
@@ -1176,23 +1176,23 @@ make web-dev         # Starts Vite dashboard (http://localhost:5173)
 # Run validation scenarios B.2–B.5 directly
 
 # Track A (Nuclear Option module) is NOT recommended on kind due to resource constraints
-# Use kubelab for A-track testing
+# Use the test cluster for A-track testing
 ```
 
-### Using Remote kubelab (k3s, higher capacity)
+### Using Remote test cluster (k3s, higher capacity)
 
 **Good for**: Full end-to-end validation including heavy games, real protocol tests.
 
 ```bash
-# Set cluster target to kubelab
+# Set cluster target to the test cluster
 export CLUSTER=remote
-export REMOTE_KUBECONFIG=~/kubelab.yaml
+export REMOTE_KUBECONFIG=~/test-cluster.yaml
 
-# Redeploy to kubelab
+# Redeploy to the test cluster
 make dev-install
 
 # Port-forward the API
-kubectl --kubeconfig ~/kubelab.yaml port-forward -n gameplane-system svc/gameplane-api 8000:8000
+kubectl --kubeconfig ~/test-cluster.yaml port-forward -n gameplane-system svc/gameplane-api 8000:8000
 
 # Start web dev
 cd web && npm run dev

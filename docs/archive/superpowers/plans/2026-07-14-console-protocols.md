@@ -304,5 +304,5 @@ Do **not** add `capabilities.players`. Verify the image's admin-password env var
 **Risks, stated honestly:**
 - **Rust's unsolicited-frame Identifier is unconfirmed.** Mitigated by design (discard non-matching Identifiers) rather than by knowledge, so it cannot bite us. Test 2 in Task 2 is the guard.
 - **BattlEye's CRC byte range is the likeliest bug.** Pinned by a hard-coded-expectation test, not a tautological one.
-- **The image password knobs for garrys-mod, 7dtd, rust, dayz and satisfactory are all unverified.** Every task says: verify against the real image, and if there is no knob, leave the module at `none` rather than invent an env var. These get smoke-tested on kubelab before the module bundles ship.
+- **The image password knobs for garrys-mod, 7dtd, rust, dayz and satisfactory are all unverified.** Every task says: verify against the real image, and if there is no knob, leave the module at `none` rather than invent an env var. These get smoke-tested on the test cluster before the module bundles ship.
 - **Satisfactory has no player list.** Design accommodates it (no `capabilities.players`) rather than pretending.
