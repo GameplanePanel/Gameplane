@@ -18,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 )
 
 // addonCase is one add-on as the tests that need all of them install it.
@@ -273,13 +275,47 @@ func giveBack(t *testing.T) {
 	}
 }
 
+// movedMarker is the content the tests put into the kept places before a move.
+const movedMarker = "written before the split"
+
+// onReceiverVolume runs a shell command with the receiver's volume at /data,
+// as the receiver's own user.
+func onReceiverVolume(t *testing.T, name, command string) {
+	t.Helper()
+	pods := envInstance.K8s.CoreV1().Pods(addonsNamespace)
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: addonsNamespace}, Spec: corev1.PodSpec{
+		RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: ptr.To(false),
+		SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To(int64(65532)), FSGroup: ptr.To(int64(65532)),
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
+		Containers: []corev1.Container{{Name: "data", Image: "busybox:1.36", Command: []string{"sh", "-ec", command, name, movedMarker},
+			VolumeMounts:    []corev1.VolumeMount{{Name: "data", MountPath: "/data"}},
+			SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}}}},
+		Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: receiverVolume}}}},
+	}}
+	if _, err := pods.Create(t.Context(), pod, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create Pod %s: %v", name, err)
+	}
+	t.Cleanup(func() { _ = pods.Delete(context.Background(), name, metav1.DeleteOptions{}) })
+	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
+		got, err := pods.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		if got.Status.Phase == corev1.PodFailed {
+			t.Fatalf("Pod %s failed on the receiver's volume: %+v", name, got.Status.ContainerStatuses)
+		}
+		return got.Status.Phase == corev1.PodSucceeded, fmt.Sprintf("Pod %s is %s", name, got.Status.Phase)
+	})
+}
+
 // TestAddon_UpgradeSplit_Everything moves an install that has all seven
 // optional features on (spec 058 quickstart 2, FR-029). The bucket's release
 // first renders all their objects itself, as it did before the split:
 //
 //   - one refusal names every old setting, and changes nothing;
 //   - the upgrade keeps every object of the hand-over list, and the seven
-//     add-ons take the same objects over;
+//     add-ons take the same objects over, with what was stored in the
+//     receiver's volume and the diagnostics namespace;
 //   - the add-ons go in another order than they came, and each works alone
 //     (FR-010): the others keep running, and the kept data stays;
 //   - the way back of the upgrade guide (quickstart 7): its commands and an
@@ -314,6 +350,12 @@ func TestAddon_UpgradeSplit_Everything(t *testing.T) {
 		t.Fatalf("give the main release the objects of all features: %v\n%s", err, out)
 	}
 	p.requireAddons(t, "before the split", inMainChart(addons))
+	onReceiverVolume(t, "e2e-addons-data-write", `printf %s "$1" > /data/e2e-marker`)
+	diagnostics := envInstance.K8s.CoreV1().ConfigMaps("gameplane-diagnostics")
+	if _, err := diagnostics.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "e2e-addons-marker"},
+		Data: map[string]string{"marker": movedMarker}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("store data in the diagnostics namespace: %v", err)
+	}
 	kept := p.handedOver(t)
 	for _, name := range []string{"telemetry-receiver", "dns", "sftp", "audit-syslog-bridge", "node-diagnostics"} {
 		if len(kept["gameplane-"+name]) == 0 {
@@ -363,6 +405,10 @@ func TestAddon_UpgradeSplit_Everything(t *testing.T) {
 	t.Logf("moved all seven features in %s", time.Since(started).Round(time.Second))
 	p.requireAddons(t, "with every add-on installed", addons)
 	p.requireHandedOver(t, "after the add-on installs", kept)
+	onReceiverVolume(t, "e2e-addons-data-read", `test "$(cat /data/e2e-marker)" = "$1"; rm /data/e2e-marker`)
+	if marker, err := diagnostics.Get(ctx, "e2e-addons-marker", metav1.GetOptions{}); err != nil || marker.Data["marker"] != movedMarker {
+		t.Fatalf("data in the diagnostics namespace after the move: %v, %v", marker, err)
+	}
 	for release, objects := range p.handedOver(t) {
 		for name, object := range objects {
 			if owner := object.Metadata.Annotations["meta.helm.sh/release-name"]; owner != release {
@@ -519,6 +565,9 @@ spec:
 // way k3s users do (spec.chartContent) and applies it client-side (spec 058
 // quickstart 5). kubectl copies the whole object into an annotation, which the
 // API server limits to 262,144 bytes. Nothing reconciles the object.
+//
+// On a real k3s cluster the CRD is already there and its controller would
+// install the chart, so the test leaves such a cluster alone.
 func TestEmbeddedChart_Applies(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -544,8 +593,21 @@ func TestEmbeddedChart_Applies(t *testing.T) {
 			t.Fatalf("kubectl apply %s (chart of %d bytes): %v\n%s", name, len(chart), err, out)
 		}
 	}
+	const crd = "helmcharts.helm.cattle.io"
+	if out, err := envInstance.Kubectl(ctx, "get", "crd/"+crd, "--ignore-not-found", "-o", "name"); err != nil {
+		t.Fatalf("look for the HelmChart CRD: %v\n%s", err, out)
+	} else if strings.TrimSpace(out) != "" {
+		t.Skip("the cluster has its own " + crd + " CRD")
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if out, err := envInstance.Kubectl(cleanup, "delete", "crd/"+crd, "--ignore-not-found"); err != nil {
+			t.Logf("delete the HelmChart CRD: %v\n%s", err, out)
+		}
+	})
 	apply("crd.yaml", helmChartCRD)
-	if out, err := envInstance.Kubectl(ctx, "wait", "--for=condition=Established", "--timeout=60s", "crd/helmcharts.helm.cattle.io"); err != nil {
+	if out, err := envInstance.Kubectl(ctx, "wait", "--for=condition=Established", "--timeout=60s", "crd/"+crd); err != nil {
 		t.Fatalf("wait for the HelmChart CRD: %v\n%s", err, out)
 	}
 	apply("chart.yaml", fmt.Sprintf(`apiVersion: helm.cattle.io/v1
@@ -553,12 +615,5 @@ kind: HelmChart
 metadata: {name: e2e-addons-embedded, namespace: default}
 spec: {targetNamespace: gameplane-system, chartContent: %s}
 `, base64.StdEncoding.EncodeToString(chart)))
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if out, err := envInstance.Kubectl(cleanup, "delete", "crd/helmcharts.helm.cattle.io", "--ignore-not-found"); err != nil {
-			t.Logf("delete the HelmChart CRD: %v\n%s", err, out)
-		}
-	})
 	t.Logf("applied the main chart, %d bytes packaged", len(chart))
 }
