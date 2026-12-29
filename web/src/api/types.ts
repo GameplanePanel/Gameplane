@@ -4476,6 +4476,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List recent audit events */
         get: {
             parameters: {
                 query?: {
@@ -4516,6 +4517,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Download audit events as CSV or JSON */
         get: {
             parameters: {
                 query?: {
@@ -4560,6 +4562,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Check that the audit log was not altered */
         get: {
             parameters: {
                 query?: never;
@@ -5088,6 +5091,7 @@ export interface paths {
             };
         };
         post?: never;
+        /** Remove a notification sink's stored credential */
         delete: {
             parameters: {
                 query?: {
@@ -5430,6 +5434,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read the logs of the API or the operator */
         get: {
             parameters: {
                 query?: {
@@ -5785,6 +5790,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Sign out */
         post: {
             parameters: {
                 query?: never;
@@ -5823,6 +5829,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Start single sign-on with the default provider */
         get: {
             parameters: {
                 query?: never;
@@ -5872,6 +5879,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Start single sign-on with a named provider */
         get: {
             parameters: {
                 query?: never;
@@ -5984,6 +5992,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List the sign-in methods */
         get: {
             parameters: {
                 query?: never;
@@ -6152,6 +6161,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read one backup destination */
         get: {
             parameters: {
                 query?: {
@@ -6236,6 +6246,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List backups */
         get: {
             parameters: {
                 query?: {
@@ -6336,6 +6347,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read one backup */
         get: {
             parameters: {
                 query?: {
@@ -6371,6 +6383,7 @@ export interface paths {
                 };
             };
         };
+        /** Refused, because stored backups cannot be edited */
         put: {
             parameters: {
                 query?: {
@@ -7323,6 +7336,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Liveness probe */
         get: {
             parameters: {
                 query?: never;
@@ -7361,6 +7375,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List installed modules */
         get: {
             parameters: {
                 query?: {
@@ -7391,6 +7406,7 @@ export interface paths {
             };
         };
         put?: never;
+        /** Install a module */
         post: {
             parameters: {
                 query?: {
@@ -7440,6 +7456,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List the module builder's starter templates */
         get: {
             parameters: {
                 query?: never;
@@ -7480,6 +7497,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Download a built module, or upload it to a source */
         post: {
             parameters: {
                 query?: never;
@@ -7540,6 +7558,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Preview the runtime settings of a template */
         post: {
             parameters: {
                 query?: never;
@@ -7608,6 +7627,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Generate the files of a new module */
         post: {
             parameters: {
                 query?: never;
@@ -7668,6 +7688,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Check module files */
         post: {
             parameters: {
                 query?: never;
@@ -7726,6 +7747,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List the modules that can be installed */
         get: {
             parameters: {
                 query?: {
@@ -7770,6 +7792,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List module sources */
         get: {
             parameters: {
                 query?: {
@@ -7899,6 +7922,7 @@ export interface paths {
             };
         };
         post?: never;
+        /** Remove a module source */
         delete: {
             parameters: {
                 query?: {
@@ -7949,6 +7973,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Upload a module bundle */
         post: {
             parameters: {
                 query?: {
@@ -8039,6 +8064,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Remove an uploaded module bundle */
         delete: {
             parameters: {
                 query?: {
@@ -8081,6 +8107,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read one installed module */
         get: {
             parameters: {
                 query?: {
@@ -8109,6 +8136,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        /** Uninstall a module */
         delete: {
             parameters: {
                 query?: {
@@ -8135,6 +8163,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
+        /** Change the version of an installed module */
         patch: {
             parameters: {
                 query?: {
@@ -8182,6 +8211,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read a module's texts in one language */
         get: {
             parameters: {
                 query?: {
@@ -8229,6 +8259,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List the namespaces the caller can use */
         get: {
             parameters: {
                 query?: {
@@ -8275,6 +8306,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List restores */
         get: {
             parameters: {
                 query?: {
@@ -8384,6 +8416,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read one restore */
         get: {
             parameters: {
                 query?: {
@@ -8466,6 +8499,7 @@ export interface paths {
             };
         };
         post?: never;
+        /** Refused, because restores cannot be deleted */
         delete: {
             parameters: {
                 query?: {
@@ -8504,6 +8538,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List panel roles */
         get: {
             parameters: {
                 query?: never;
@@ -8584,6 +8619,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List the permissions a panel role can hold */
         get: {
             parameters: {
                 query?: never;
@@ -8638,6 +8674,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Delete a panel role */
         delete: {
             parameters: {
                 query?: never;
@@ -8720,6 +8757,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List backup schedules */
         get: {
             parameters: {
                 query?: {
@@ -8820,6 +8858,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read one backup schedule */
         get: {
             parameters: {
                 query?: {
@@ -8897,7 +8936,10 @@ export interface paths {
             };
         };
         post?: never;
-        /** @description Only independent schedules may be deleted. To stop a generated schedule, edit its GameServer policy. */
+        /**
+         * Delete a backup schedule
+         * @description Only independent schedules may be deleted. To stop a generated schedule, edit its GameServer policy.
+         */
         delete: {
             parameters: {
                 query?: {
@@ -9128,6 +9170,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List servers */
         get: {
             parameters: {
                 query?: {
@@ -9227,6 +9270,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read one server */
         get: {
             parameters: {
                 query?: {
@@ -9320,6 +9364,7 @@ export interface paths {
             };
         };
         post?: never;
+        /** Delete a server */
         delete: {
             parameters: {
                 query?: {
@@ -12117,7 +12162,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Send one JSON object within 4096 bytes. For registry installs, the API resolves the artifact from its approved provider and verifies any supplied URL. A replacement also requires update authority. For direct URL installs, omit meta and replaces. All modes require a scoped agent route. A modpacksOnly provider using image-based pack selection cannot install or update individual mods. Dependency-based pack installs still support individual files. */
+        /**
+         * Install or update a file from a registry or a URL
+         * @description Send one JSON object within 4096 bytes. For registry installs, the API resolves the artifact from its approved provider and verifies any supplied URL. A replacement also requires update authority. For direct URL installs, omit meta and replaces. All modes require a scoped agent route. A modpacksOnly provider using image-based pack selection cannot install or update individual mods. Dependency-based pack installs still support individual files.
+         */
         post: {
             parameters: {
                 query?: {
@@ -13419,6 +13467,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read the status values the module declares */
         get: {
             parameters: {
                 query?: {
@@ -13574,6 +13623,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read one network capture */
         get: {
             parameters: {
                 query: {
@@ -13618,6 +13668,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        /** Delete one network capture */
         delete: {
             parameters: {
                 query: {
@@ -15453,6 +15504,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List server templates */
         get: {
             parameters: {
                 query?: {
@@ -15483,7 +15535,10 @@ export interface paths {
             };
         };
         put?: never;
-        /** @description Requires templates:read, templates:admin and either templates:create or templates:write on the selected cluster. Provider keys require registry credential permissions. */
+        /**
+         * Create a server template
+         * @description Requires templates:read, templates:admin and either templates:create or templates:write on the selected cluster. Provider keys require registry credential permissions.
+         */
         post: {
             parameters: {
                 query?: {
@@ -15537,6 +15592,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** Read one server template */
         get: {
             parameters: {
                 query?: {
@@ -15563,7 +15619,10 @@ export interface paths {
                 401: components["responses"]["SignInRequired"];
             };
         };
-        /** @description Requires templates:read and either templates:edit or templates:write on the target cluster. Changes beyond display name, description, categories, icon and accent color also require templates:admin. Supply the reviewed UID and resourceVersion. A presentation-only edit can round-trip masked fields at that revision. Other changes require fresh credentials for new recipients. Provider changes require the applicable registry credential permissions. */
+        /**
+         * Update a server template
+         * @description Requires templates:read and either templates:edit or templates:write on the target cluster. Changes beyond display name, description, categories, icon and accent color also require templates:admin. Supply the reviewed UID and resourceVersion. A presentation-only edit can round-trip masked fields at that revision. Other changes require fresh credentials for new recipients. Provider changes require the applicable registry credential permissions.
+         */
         put: {
             parameters: {
                 query?: {
@@ -15609,7 +15668,10 @@ export interface paths {
             };
         };
         post?: never;
-        /** @description Requires templates:read and either templates:delete or templates:write. Provider credentials also require removal authority. Referenced fields remain protected. */
+        /**
+         * Delete a server template
+         * @description Requires templates:read and either templates:delete or templates:write. Provider credentials also require removal authority. Referenced fields remain protected.
+         */
         delete: {
             parameters: {
                 query?: {
@@ -15660,6 +15722,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List users */
         get: {
             parameters: {
                 query?: {
@@ -15738,6 +15801,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Read the signed-in account */
         get: {
             parameters: {
                 query?: never;
@@ -15774,6 +15838,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Read the caller's appearance preferences */
         get: {
             parameters: {
                 query?: never;
@@ -15795,6 +15860,7 @@ export interface paths {
                 401: components["responses"]["SignInRequired"];
             };
         };
+        /** Save the caller's appearance preferences */
         put: {
             parameters: {
                 query?: never;
@@ -15851,6 +15917,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Reset the caller's appearance preferences */
         post: {
             parameters: {
                 query?: never;
@@ -15894,6 +15961,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List the servers the caller can see */
         get: {
             parameters: {
                 query?: never;
@@ -15940,6 +16008,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Delete a user */
         delete: {
             parameters: {
                 query?: never;

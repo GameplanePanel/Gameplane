@@ -4635,6 +4635,7 @@ paths:
   '/admin/audit':
     get:
       tags: [Administration]
+      summary: List recent audit events
       parameters:
         - name: limit
           in: query
@@ -4659,6 +4660,7 @@ paths:
   '/admin/audit/export':
     get:
       tags: [Administration]
+      summary: Download audit events as CSV or JSON
       parameters:
         - name: format
           in: query
@@ -4706,6 +4708,7 @@ paths:
   '/admin/audit/verify':
     get:
       tags: [Administration]
+      summary: Check that the audit log was not altered
       responses:
         '200':
           description: Result of the integrity check
@@ -4909,6 +4912,7 @@ paths:
       - { name: name, in: path, required: true, schema: { type: string } }
     delete:
       tags: [Administration]
+      summary: Remove a notification sink's stored credential
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters:
         - { in: query, name: unreferenced, schema: { type: string, const: "true" }, description: "Remove only an unreferenced managed Secret. Requires If-Match." }
@@ -5086,6 +5090,7 @@ paths:
       - { name: component, in: path, required: true, schema: { type: string } }
     get:
       tags: [Administration]
+      summary: Read the logs of the API or the operator
       parameters:
         - name: tailLines
           in: query
@@ -5230,6 +5235,7 @@ paths:
   '/auth/logout':
     post:
       tags: [Sign-in]
+      summary: Sign out
       security: []
       responses:
         '204': { description: Session cleared }
@@ -5237,6 +5243,7 @@ paths:
   '/auth/oidc/start':
     get:
       tags: [Sign-in]
+      summary: Start single sign-on with the default provider
       security: []
       responses:
         '302': { description: Redirect to the configured identity provider }
@@ -5247,6 +5254,7 @@ paths:
       - { name: provider, in: path, required: true, schema: { type: string } }
     get:
       tags: [Sign-in]
+      summary: Start single sign-on with a named provider
       security: []
       responses:
         '302': { description: Redirect to the configured identity provider }
@@ -5276,6 +5284,7 @@ paths:
   '/auth/providers':
     get:
       tags: [Sign-in]
+      summary: List the sign-in methods
       security: []
       responses:
         '200':
@@ -5413,6 +5422,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      summary: Read one backup destination
       responses:
         '200':
           description: The selected destination
@@ -5449,6 +5459,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      summary: List backups
       responses:
         '200':
           description: Projected backup history for authorized live servers
@@ -5493,6 +5504,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      summary: Read one backup
       responses:
         '200':
           description: Projected backup
@@ -5503,6 +5515,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     put:
       tags: [Backups]
+      summary: Refused, because stored backups cannot be edited
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '403': { description: Stored backups cannot be edited }
@@ -5851,6 +5864,7 @@ paths:
   '/healthz':
     get:
       tags: [Health]
+      summary: Liveness probe
       security: []
       responses:
         '200':
@@ -5864,6 +5878,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Modules]
+      summary: List installed modules
       responses:
         '200':
           description: Installed modules
@@ -5887,6 +5902,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     post:
       tags: [Modules]
+      summary: Install a module
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: true
@@ -5921,6 +5937,7 @@ paths:
   '/modules/builder/archetypes':
     get:
       tags: [Modules]
+      summary: List the module builder's starter templates
       responses:
         '200':
           description: Starter templates
@@ -5939,6 +5956,7 @@ paths:
   '/modules/builder/export':
     post:
       tags: [Modules]
+      summary: Download a built module, or upload it to a source
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: true
@@ -5992,6 +6010,7 @@ paths:
   '/modules/builder/preview':
     post:
       tags: [Modules]
+      summary: Preview the runtime settings of a template
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: true
@@ -6081,6 +6100,7 @@ paths:
   '/modules/builder/scaffold':
     post:
       tags: [Modules]
+      summary: Generate the files of a new module
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: true
@@ -6151,6 +6171,7 @@ paths:
   '/modules/builder/validate':
     post:
       tags: [Modules]
+      summary: Check module files
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: true
@@ -6219,6 +6240,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Modules]
+      summary: List the modules that can be installed
       responses:
         '200':
           description: Modules in every source
@@ -6239,6 +6261,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Modules]
+      summary: List module sources
       responses:
         '200':
           description: Visible module sources and credential linking authority
@@ -6276,6 +6299,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     delete:
       tags: [Modules]
+      summary: Remove a module source
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '204': { description: Source removed }
@@ -6307,6 +6331,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     post:
       tags: [Modules]
+      summary: Upload a module bundle
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters:
         - name: dryRun
@@ -6395,6 +6420,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     delete:
       tags: [Modules]
+      summary: Remove an uploaded module bundle
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         "204":
@@ -6407,6 +6433,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     delete:
       tags: [Modules]
+      summary: Uninstall a module
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         "204":
@@ -6415,6 +6442,7 @@ paths:
           $ref: '#/components/responses/SignInRequired'
     get:
       tags: [Modules]
+      summary: Read one installed module
       responses:
         '200':
           description: Installed module
@@ -6425,6 +6453,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     patch:
       tags: [Modules]
+      summary: Change the version of an installed module
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: true
@@ -6452,6 +6481,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Modules]
+      summary: Read a module's texts in one language
       responses:
         '200':
           description: Texts in this language
@@ -6468,6 +6498,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Clusters]
+      summary: List the namespaces the caller can use
       responses:
         '200':
           description: Namespaces the caller can use
@@ -6519,6 +6550,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      summary: List restores
       responses:
         '200':
           description: Projected restore history in this namespace
@@ -6547,12 +6579,14 @@ paths:
       - { "$ref": "#/components/parameters/Namespace" }
     delete:
       tags: [Backups]
+      summary: Refused, because restores cannot be deleted
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '404': { description: Restore deletion is unavailable }
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      summary: Read one restore
       responses:
         '200':
           description: Restore status and the permitted confirmation fields
@@ -6586,6 +6620,7 @@ paths:
   '/roles':
     get:
       tags: [Users and roles]
+      summary: List panel roles
       responses:
         '200':
           description: Panel roles and actions allowed for each role
@@ -6628,6 +6663,7 @@ paths:
   '/roles/permissions':
     get:
       tags: [Users and roles]
+      summary: List the permissions a panel role can hold
       responses:
         '200':
           description: Catalog groups and the subset of grantable keys
@@ -6684,6 +6720,7 @@ paths:
       - { name: name, in: path, required: true, schema: { type: string } }
     delete:
       tags: [Users and roles]
+      summary: Delete a panel role
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '204': { description: Role deleted }
@@ -6739,6 +6776,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      summary: List backup schedules
       responses:
         '200':
           description: Authorized schedules. A serverManaged schedule reflects its parent backupPolicy and is read-only
@@ -6768,6 +6806,7 @@ paths:
       - { "$ref": "#/components/parameters/Namespace" }
     delete:
       tags: [Backups]
+      summary: Delete a backup schedule
       security: [{ sessionCookie: [], csrfHeader: [] }]
       description: "Only independent schedules may be deleted. To stop a generated schedule, edit its GameServer policy."
       parameters:
@@ -6785,6 +6824,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      summary: Read one backup schedule
       responses:
         '200':
           description: Projected schedule
@@ -6878,6 +6918,7 @@ paths:
       - { "$ref": "#/components/parameters/Namespace" }
     get:
       tags: [Servers]
+      summary: List servers
       responses:
         '200':
           description: Visible servers with redacted configuration. An inventory grant permits only its inventory
@@ -6934,12 +6975,14 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     delete:
       tags: [Servers]
+      summary: Delete a server
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '204': { description: Server deleted by the owner or a primary panel administrator with effective server access }
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Servers]
+      summary: Read one server
       responses:
         '200':
           description: Current server projection. An AddressInUse condition names the holder only after independent
@@ -8081,6 +8124,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     post:
       tags: [Mods]
+      summary: Install or update a file from a registry or a URL
       security: [{ sessionCookie: [], csrfHeader: [] }]
       description: >-
         Send one JSON object within 4096 bytes. For registry installs, the API resolves the
@@ -8633,6 +8677,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Servers]
+      summary: Read the status values the module declares
       responses:
         '200':
           description: Status readings the module declares
@@ -8707,6 +8752,7 @@ paths:
       - { name: id, in: query, required: true, schema: { type: string }, description: "Capture ID on this server." }
     delete:
       tags: [Network captures]
+      summary: Delete one network capture
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '200':
@@ -8728,6 +8774,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Network captures]
+      summary: Read one network capture
       responses:
         '200':
           description: "Selected capture in an authorized backend. The filter can be redacted."
@@ -9351,6 +9398,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Templates]
+      summary: List server templates
       responses:
         '200':
           description: Templates on the selected cluster with credential fields redacted. Requires templates:read.
@@ -9374,6 +9422,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     post:
       tags: [Templates]
+      summary: Create a server template
       security: [{ sessionCookie: [], csrfHeader: [] }]
       description: >-
         Requires templates:read, templates:admin and either templates:create or templates:write
@@ -9400,6 +9449,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     delete:
       tags: [Templates]
+      summary: Delete a server template
       security: [{ sessionCookie: [], csrfHeader: [] }]
       description: >-
         Requires templates:read and either templates:delete or templates:write.
@@ -9411,6 +9461,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Templates]
+      summary: Read one server template
       responses:
         '200':
           description: Redacted template, including its UID and resource version.
@@ -9421,6 +9472,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     put:
       tags: [Templates]
+      summary: Update a server template
       security: [{ sessionCookie: [], csrfHeader: [] }]
       description: >-
         Requires templates:read and either templates:edit or templates:write on the target cluster.
@@ -9449,6 +9501,7 @@ paths:
   '/users':
     get:
       tags: [Users and roles]
+      summary: List users
       parameters:
         - name: usernamePrefix
           in: query
@@ -9482,6 +9535,7 @@ paths:
   '/users/me':
     get:
       tags: [Own account]
+      summary: Read the signed-in account
       responses:
         '200':
           description: Current account and cluster-specific permission summaries
@@ -9492,6 +9546,7 @@ paths:
   '/users/me/preferences':
     get:
       tags: [Own account]
+      summary: Read the caller's appearance preferences
       responses:
         '200':
           description: Saved preferences
@@ -9502,6 +9557,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     put:
       tags: [Own account]
+      summary: Save the caller's appearance preferences
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: true
@@ -9566,6 +9622,7 @@ paths:
   '/users/me/preferences/reset':
     post:
       tags: [Own account]
+      summary: Reset the caller's appearance preferences
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: false
@@ -9596,6 +9653,7 @@ paths:
   '/users/me/servers':
     get:
       tags: [Own account]
+      summary: List the servers the caller can see
       responses:
         '200':
           description: Servers the caller can see in every allowed namespace
@@ -9622,6 +9680,7 @@ paths:
       - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
     delete:
       tags: [Users and roles]
+      summary: Delete a user
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '204': { description: Account deleted }
