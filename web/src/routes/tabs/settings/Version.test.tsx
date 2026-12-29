@@ -49,6 +49,16 @@ describe("VersionSection", () => {
     expect(screen.getByText(/keeps its own mod volume/)).toBeInTheDocument();
   });
 
+  it("warns about a risky selection only, compared with the saved server", () => {
+    const stored = makeServer({ spec: { version: "1.21.4-paper" } });
+    const fabric = makeServer({ spec: { version: "1.21.4-fabric" } });
+    const view = render(<VersionSection draft={stored} onChange={() => {}} template={versionedTemplate()} storedServer={stored} />);
+    expect(screen.queryByText("This change can damage the world")).not.toBeInTheDocument();
+    view.rerender(<VersionSection draft={fabric} onChange={() => {}} template={versionedTemplate()} storedServer={stored} />);
+    expect(screen.getByText("This change can damage the world")).toBeInTheDocument();
+    expect(screen.getByText(/The loader changes/)).toBeInTheDocument();
+  });
+
   it("hides the mod-volume callout without loader volumes", () => {
     const tmpl = versionedTemplate();
     tmpl.spec.capabilities = undefined;

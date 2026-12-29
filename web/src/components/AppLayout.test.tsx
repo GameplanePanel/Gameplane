@@ -675,7 +675,7 @@ describe("AppLayout", () => {
       const logoutBtn = screen.getAllByRole("button", { name: /sign out/i })[0];
       await userEvent.click(logoutBtn);
       await waitFor(() => {
-        expect(window.location.assign).toHaveBeenCalledWith("/login");
+        expect(window.location.assign).toHaveBeenCalledWith("/login?signed-out");
       });
     } finally {
       Object.defineProperty(window, "location", { value: originalLocation });

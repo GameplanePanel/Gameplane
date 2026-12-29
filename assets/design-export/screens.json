@@ -773,7 +773,7 @@
     "name": "Screen/Server Detail — Settings · Version",
     "width": 1440,
     "height": 900,
-    "hash": "cba95133f346eee8452f25fab607a5dba82ae42bf079720504cc6630767a5588"
+    "hash": "f9228d4a8b66c16e63d678bd3ba1649c9ad25d48cd19f899ea81f14b02ebd1c3"
   },
   {
     "file": "iLm38",
@@ -3352,12 +3352,68 @@
     "hash": "07afc0f8d6d31cd81e232620ba669d3beb824bb1220b08a5a5775d38e02932c5"
   },
   {
+    "file": "1539594400-3",
+    "figId": "1539594400:3",
+    "name": "Gameplane/Role Editor Modal — Defaults loaded",
+    "width": 672,
+    "height": 656,
+    "hash": "07f33a5fed4faf9753381bde628b3d288104ef4b4deeee6d741ac39013a9dea3"
+  },
+  {
+    "file": "1539594400-199",
+    "figId": "1539594400:199",
+    "name": "Gameplane/Server Role Editor — Defaults loaded",
+    "width": 820,
+    "height": 520,
+    "hash": "12f67233a83ecbe2dd971e59058e928361477791c5747f2fdc8001a497f36a1d"
+  },
+  {
+    "file": "796951899-19",
+    "figId": "796951899:19",
+    "name": "Screen/Server Detail — Settings · Version (Risky change)",
+    "width": 1440,
+    "height": 900,
+    "hash": "5a2e0d017b63e3f1ec371e2e3d5d14f453c8d3b5601ccede1b3c7b5204570eff"
+  },
+  {
+    "file": "796951899-359",
+    "figId": "796951899:359",
+    "name": "Screen/Server Detail — Settings · Version (Confirm risky change)",
+    "width": 1440,
+    "height": 900,
+    "hash": "ff24f72d4b8149219d6c94eeea0b7765322149652d497acacb86d0c51104a150"
+  },
+  {
+    "file": "796951899-736",
+    "figId": "796951899:736",
+    "name": "Screen/Server Detail — Settings · Version (Confirm, no backup destination)",
+    "width": 1440,
+    "height": 900,
+    "hash": "ffc3b41926da099abc773cf85183eb9f251d92595b10c4baf5eb1a1974f605bf"
+  },
+  {
+    "file": "796951899-1116",
+    "figId": "796951899:1116",
+    "name": "Screen/Server Detail — Settings · Version (Backing up)",
+    "width": 1440,
+    "height": 900,
+    "hash": "9cee44470b2e69c83bec8e244fdc77cb3a990fac18666ea00f18f1aba888004e"
+  },
+  {
+    "file": "796951899-1500",
+    "figId": "796951899:1500",
+    "name": "Screen/Server Detail — Settings · Version (Backup failed)",
+    "width": 1440,
+    "height": 900,
+    "hash": "3a109057843008b605ba46c5505eb591bc45f1fa3f480f4417ec66d9ce8d43db"
+  },
+  {
     "file": "757114568-523",
     "figId": "757114568:523",
     "name": "Screen/Admin Settings — Add-ons",
     "width": 1440,
     "height": 1077,
-    "hash": "409e11807f8aea7d0c7c3e930046761fccae97236d3f499fbbfc9b9a2aa4770e"
+    "hash": "e2734ccf7e82ea70b4889daac6b771109117ba2a79fca6722006f1bb75cc61bc"
   },
   {
     "file": "757114568-1216",
@@ -3365,7 +3421,7 @@
     "name": "Screen/Admin Settings — Add-ons (Light)",
     "width": 1440,
     "height": 1077,
-    "hash": "9eecede06bc9769fb5502ca4411ef8ad9600e039c425d5793781d876cbe404bd"
+    "hash": "3698f108785912adcb2db6dee68d96a18d7f6571f8a9943af4a642448d2250bf"
   },
   {
     "file": "757114568-1909",
@@ -3373,7 +3429,7 @@
     "name": "Screen/Admin Settings — Add-ons (Problems)",
     "width": 1440,
     "height": 900,
-    "hash": "d36c12c28e43781224fda8ccd0fc0738ab26aa99481054bc7566eeaed3e7c59e"
+    "hash": "a66cd91ca9992e7f4cea79c203d54760df09c46d1cb02c07362fcd6f1ba6e2ac"
   },
   {
     "file": "757114568-2602",
@@ -3381,7 +3437,7 @@
     "name": "Screen/Mobile — Admin Settings — Add-ons",
     "width": 390,
     "height": 1613,
-    "hash": "455730e6acfd70f27a449d75a52351b3bffa1e1e9b5a9ec43ae741ea612c128d"
+    "hash": "d2b5a31c4f19354d04d76477732e479109bcb837c621d0a43b82dd4175fb87e3"
   },
   {
     "file": "174484253-1600",
@@ -3389,7 +3445,7 @@
     "name": "Screen/Admin Settings — Add-ons (Install from the panel)",
     "width": 1440,
     "height": 1143,
-    "hash": "62f4c73b303e7bab86cd12412ba0687a5bf66df9e1c0fe7dd653329d3a2dcef9"
+    "hash": "8853bf2a6e8d5d7b14dd9b49918c718828f854891d795ca5824f7f617b9a39db"
   },
   {
     "file": "174484253-2163",
@@ -3397,7 +3453,7 @@
     "name": "Screen/Admin Settings — Add-ons (Install from the panel) (Light)",
     "width": 1440,
     "height": 1143,
-    "hash": "017117dc0fff0a4c763fe6b42f933eaf9d461baae9dbe7d9d5a132aaa02e175f"
+    "hash": "00f2e3bd1e149fb85d9a99037c7c1e7562e95900cf661706a2474f1e1081e849"
   },
   {
     "file": "174484253-2726",
@@ -3405,7 +3461,7 @@
     "name": "Screen/Mobile — Admin Settings — Add-ons (Install from the panel)",
     "width": 390,
     "height": 1783,
-    "hash": "667acd9ad314a33691501298c80de266ed4e802c40db28a07d941e4e1e99683d"
+    "hash": "0f00e299fab476f63d2a30fed22489c3cba41a810ebce38c78e3b91bdf484515"
   },
   {
     "file": "174484253-3042",
@@ -3413,7 +3469,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (DNS)",
     "width": 1440,
     "height": 1143,
-    "hash": "d64ed882196cd857ed3653c464bf48eb9d465137d9cd1c9aebfa115dc948f997"
+    "hash": "41a88687ed7e2d3b2e3074fb97fc821e1bcae179e2364e53b5cdaf852ee9352c"
   },
   {
     "file": "174484253-3505",
@@ -3421,7 +3477,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (SFTP)",
     "width": 1440,
     "height": 1143,
-    "hash": "c3eddaad81a5ab26c93d9a6f8c74e9ce61dba009efd4285bdc0915450387efab"
+    "hash": "d189c653c725fc6dd22a0f6cc593f32b3637b7afe8778e292b8089ef359ca22a"
   },
   {
     "file": "174484253-3953",
@@ -3429,7 +3485,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (MCP server)",
     "width": 1440,
     "height": 1143,
-    "hash": "7b4dc5bd3d756ca7da1fbc8b5d31229285274c1544dba0b85b978db73b65fbe3"
+    "hash": "bd0419c73d10b558b1721afcfbe5ffc321f88de54ee252a169d0f9eb86956963"
   },
   {
     "file": "174484253-4382",
@@ -3437,7 +3493,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (Syslog bridge)",
     "width": 1440,
     "height": 1143,
-    "hash": "b62a1298677835f1fbafa259013ac94922e0a997393d1d2f23cd4c29b077c173"
+    "hash": "d5439e0fdcec4637d8af7f0cf562227bc731471fffb4962e5afdcc078e9b4d50"
   },
   {
     "file": "174484253-4830",
@@ -3445,7 +3501,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (Telemetry receiver)",
     "width": 1440,
     "height": 1143,
-    "hash": "1d9856f164cfbd3abda598e9368e95c5b1a1a3ce608d5b824682b04c6440291f"
+    "hash": "12713bcf66600997dbb39be68ea231b6142f25e4061b3c039dd4a13a03dec72c"
   },
   {
     "file": "174484253-5264",
@@ -3453,7 +3509,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (Monitoring)",
     "width": 1440,
     "height": 1143,
-    "hash": "842d4e6f75c7327e704171c17c7299eb64a08073b133b74d4cad4d472d8f4bb2"
+    "hash": "cff31d3e788402d978860ef0b6ee65190f33c71a2ee18c173e57b28d793b4c2d"
   },
   {
     "file": "174484253-5703",
@@ -3461,7 +3517,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (Node diagnostics)",
     "width": 1440,
     "height": 1143,
-    "hash": "f8a494664098e053c32e715c648928fccc9909a64b2a1ff3c11f6fb5cd128a0a"
+    "hash": "d05384483bf61c6af9fd82e3f5b5e99e08f9278b7384d179d77e6ccf1c55a455"
   },
   {
     "file": "174484253-6137",
@@ -3469,6 +3525,6 @@
     "name": "Screen/Admin Settings — Add-ons · Upgrade dialog (SFTP)",
     "width": 1440,
     "height": 1143,
-    "hash": "b25b3ba84e053c0ddd4d2f267fa3c4b8d2818bd467660b4c2d369438d69a24f3"
+    "hash": "c0e7865c2ce1bccbbc81933a13d572fdede35b066f075d74e9814fdcec236d60"
   }
 ]
