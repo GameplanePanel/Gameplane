@@ -87,13 +87,17 @@ var snapshotIDPattern = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
 //     running backup, another Backup's forget) instead of failing at once.
 //   - A snapshot that is already gone (forgotten by hand, or by another pruner)
 //     counts as success: the goal state, "snapshot absent", already holds.
+//     restic 0.20 exits 1 for it, with a text that depends on the storage
+//     backend, so the script asks the repository which snapshots it holds. When
+//     that question fails too, the forget counts as failed.
 const forgetScript = `set -u
 restic unlock || true
 out=$(restic forget "$` + forgetSnapshotIDEnv + `" --prune --retry-lock 10m 2>&1); rc=$?
 echo "$out"
 [ "$rc" -eq 0 ] && exit 0
-echo "$out" | grep -qiE 'no matching ID|could not find snapshot|id not found' && exit 0
-exit "$rc"
+ids=$(restic list snapshots --no-lock) || exit "$rc"
+echo "$ids" | grep -q "^$` + forgetSnapshotIDEnv + `" && exit "$rc"
+echo "snapshot is already gone"
 `
 
 // wantsSnapshotFinalizer reports whether b owns (or may come to own) a snapshot
