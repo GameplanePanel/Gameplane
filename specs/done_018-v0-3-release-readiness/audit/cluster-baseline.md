@@ -1,6 +1,6 @@
-# kubelab Baseline
+# Test cluster baseline
 
-Captured by T012 before any change to kubelab. Machine-readable snapshot: [evidence/baseline/](evidence/baseline/). Secret-looking values are redacted; only key names appear.
+Captured by T012 before any change to the test cluster. Machine-readable snapshot: [evidence/baseline/](evidence/baseline/). Secret-looking values are redacted; only key names appear.
 
 ## Helm release
 
@@ -82,9 +82,9 @@ Keys matching `secret|token|password|key|dsn` are redacted by the snapshot scrip
 
 | Name | UID | Roles | Schedulable | Kubelet Version |
 |------|-----|-------|-------------|-----------------|
-| kubelab-control | 7dc653ab-d4d2-4ff8-8939-00c827743102 | control-plane | true | v1.36.2+k3s1 |
-| kubelab-worker-1 | daf806bc-1137-4a84-8126-2f0bcdc9403f | (worker) | true | v1.36.2+k3s1 |
-| kubelab-worker-2 | a0d20e24-d778-41c8-8584-46198f35e820 | (worker) | true | v1.36.2+k3s1 |
+| cluster-control | 7dc653ab-d4d2-4ff8-8939-00c827743102 | control-plane | true | v1.36.2+k3s1 |
+| cluster-worker-1 | daf806bc-1137-4a84-8126-2f0bcdc9403f | (worker) | true | v1.36.2+k3s1 |
+| cluster-worker-2 | a0d20e24-d778-41c8-8584-46198f35e820 | (worker) | true | v1.36.2+k3s1 |
 
 ## Pre-existing resources
 
@@ -166,11 +166,11 @@ Count: 30 Modules; 28 are generation 1, phase `Ready`. Exceptions: `minecraft-ja
 
 Observed 2026-09-23 with kubectl get pods -o wide:
 
-- `mc-fabric-0` on kubelab-control
-- `soak-bogus-pool-0` on kubelab-control
-- `soak-no-preference-0` on kubelab-worker-1
-- `squad-0` on kubelab-worker-1
-- `soak-pool-west-0` on kubelab-worker-2
+- `mc-fabric-0` on cluster-control
+- `soak-bogus-pool-0` on cluster-control
+- `soak-no-preference-0` on cluster-worker-1
+- `squad-0` on cluster-worker-1
+- `soak-pool-west-0` on cluster-worker-2
 
 Note: relevant to OD-017 (node-loss test node selection).
 
@@ -195,7 +195,7 @@ The API image is distroless (no shell, `sqlite3`, or `tar`), and `Store.Migrate`
 
 Read-only method used instead: an endpoint probe. `011_user_theme_preferences.sql` (the highest migration on `master`) creates the `user_preferences` table and is the only thing `GET /users/me/preferences` depends on; a DB still at migration 006 would 500 on that route (missing table) instead of returning a preferences object. Reusing the already-open `audit018-admin` session (no extra login), `GET /users/me/preferences` returned `200` with a normal preferences payload (`{"themeType":"preset","presetId":"pink",...}`) for the newly-bootstrapped admin — proving migration 011 is applied.
 
-- kubelab's live migration level: **011** (`011_user_theme_preferences.sql`), confirmed applied via the probe above.
+- The test cluster's live migration level: **011** (`011_user_theme_preferences.sql`), confirmed applied via the probe above.
 - `v0.2.0-beta.8` highest migration: `006_share_links.sql` (`git -C /home/dev/Gameplane ls-tree --name-only v0.2.0-beta.8 api/internal/db/migrations/`).
-- `master` highest migration: `011_user_theme_preferences.sql` (`git -C /home/dev/Gameplane ls-tree --name-only master api/internal/db/migrations/`) — same level as kubelab's live DB.
-- **OD-005 path: (b) applies.** kubelab's schema (011) is ahead of beta.8's (006), so beta.8 is not simply installed in place: the real database gets snapshotted, kubelab's release is reinstalled at public `v0.2.0-beta.8` with a fresh DB, `audit018-` state is seeded, the upgrade to the RC is run and verified, and the real (011-level) database is restored afterwards.
+- `master` highest migration: `011_user_theme_preferences.sql` (`git -C /home/dev/Gameplane ls-tree --name-only master api/internal/db/migrations/`) — same level as the test cluster's live DB.
+- **OD-005 path: (b) applies.** The test cluster's schema (011) is ahead of beta.8's (006), so beta.8 is not simply installed in place: the real database gets snapshotted, the test cluster's release is reinstalled at public `v0.2.0-beta.8` with a fresh DB, `audit018-` state is seeded, the upgrade to the RC is run and verified, and the real (011-level) database is restored afterwards.

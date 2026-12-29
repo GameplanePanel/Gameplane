@@ -6,7 +6,7 @@ This guide shows how to run one audit round and check that its output meets the 
 
 - `git submodule update --init modules`, needed for the module inventory and category mapping.
 - `gh auth status` shows a logged-in account.
-- `KUBECONFIG=~/kubelab.yaml kubectl get nodes` lists 3 Ready nodes. If `kubelab-api` doesn't resolve, the live steps are blocked (OD-007). The code reviews and the inventory work can still go ahead.
+- `KUBECONFIG=~/test-cluster.yaml kubectl get nodes` lists 3 Ready nodes. If `cluster-api` doesn't resolve, the live steps are blocked (OD-007). The code reviews and the inventory work can still go ahead.
 - `helm`, `curl`, `jq` and `cosign` are installed. Chrome MCP is available for dashboard rows.
 - Login budget: IP burst 10 (5/min), user burst 6 (3/min). Plan one login per role per round.
 
@@ -17,7 +17,7 @@ This guide shows how to run one audit round and check that its output meets the 
 3. Write `audit/coverage.md` with a row for every required component. **Check:** the row count matches the list in the contract.
 4. Import the known bugs into `audit/findings.md` (research R11). **Check:** every listed source has an `F-` row with origin `imported:<source>`.
 5. Run the component reviews (sonnet reviewers, opus verifiers) and record the findings. **Check:** every coverage row is `complete`.
-6. Capture `audit/kubelab-baseline.md` and the evidence JSON. **Check:** it contains no secret values (`grep -iE 'secret|token|password' audit/kubelab-baseline.md` shows key names only).
+6. Capture `audit/cluster-baseline.md` and the evidence JSON. **Check:** it contains no secret values (`grep -iE 'secret|token|password' audit/cluster-baseline.md` shows key names only).
 
 ## Round N (`rc.N`)
 
@@ -32,7 +32,7 @@ Repeat until `findings.md` has no rows in `imported`, `open`, `fixing` or `fixed
 
 ## Upgrade round (once, subject to OD-005)
 
-Start with kubelab on public `v0.2.0-beta.8` and seed an `audit018-` server with a data marker plus an `audit018-admin` user. Upgrade to the latest RC. **Expect:** the server comes back Running, the marker is intact, the admin can log in, and the audit chain `Verify` is ok. Then roll back (rc-deploy §3). **Expect:** the previous release is functional. Record the rows under `INV-UPG-*`.
+Start with the test cluster on public `v0.2.0-beta.8` and seed an `audit018-` server with a data marker plus an `audit018-admin` user. Upgrade to the latest RC. **Expect:** the server comes back Running, the marker is intact, the admin can log in, and the audit chain `Verify` is ok. Then roll back (rc-deploy §3). **Expect:** the previous release is functional. Record the rows under `INV-UPG-*`.
 
 ## Final validation (go/no-go)
 
