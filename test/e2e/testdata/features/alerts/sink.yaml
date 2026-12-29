@@ -76,7 +76,7 @@ data:
                     for item in offer:
                         self.reply(item)
                     self.reply('250 AUTH PLAIN')
-                elif verb == 'STARTTLS':
+                elif verb == 'STARTTLS' and port == 2525:
                     self.reply('220 go ahead')
                     self.secure()
                     encrypted = True

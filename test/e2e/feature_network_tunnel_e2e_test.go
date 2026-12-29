@@ -139,6 +139,8 @@ func TestFeatureNetwork_TunnelWhileAsleep(t *testing.T) {
 	})
 	featureNetworkRelayPolicies(t, name)
 	uid := featureNetworkGet(t, name).GetUID()
+	// The API answers 404 for a server whose template is not admitted yet.
+	waitForAccessTemplate(t, featureNetworkNS, name, tmpl, uid)
 
 	if !t.Run("PUT_tunnel-credentials_creates_an_owned_Secret", func(t *testing.T) {
 		featureNetworkEnableTunnel(t, admin, name)

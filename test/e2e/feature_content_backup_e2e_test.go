@@ -132,7 +132,10 @@ func featureContentDumpBackup(t *testing.T, name string) {
 	for _, args := range [][]string{
 		{"get", "backup", name, "-n", ns, "-o", "yaml"},
 		{"describe", "pods", "-n", ns, "-l", "app.kubernetes.io/name=gameplane-backup-restore"},
-		{"logs", "-n", ns, "-l", "app.kubernetes.io/name=gameplane-backup-restore", "--all-containers", "--prefix", "--tail=40"},
+		// One container at a time: kubectl gives nothing when one has not started.
+		{"logs", "-n", ns, "-l", "app.kubernetes.io/name=gameplane-backup-restore", "-c", "restic-init", "--prefix", "--tail=40"},
+		{"logs", "-n", ns, "-l", "app.kubernetes.io/name=gameplane-backup-restore", "-c", "restic", "--prefix", "--tail=40"},
+		{"logs", "-n", "gameplane-system", "deploy/e2e-content-sftp", "--tail=40"},
 	} {
 		out, err := envInstance.Kubectl(context.WithoutCancel(t.Context()), args...)
 		t.Logf("kubectl %v: %v\n%s", args, err, out)

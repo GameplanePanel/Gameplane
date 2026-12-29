@@ -74,6 +74,9 @@ func (s *featureAlertsSinks) mail(t *testing.T, name, port, mode string, auth bo
 
 func (s *featureAlertsSinks) save(t *testing.T, sinks ...map[string]any) {
 	t.Helper()
+	if sinks == nil {
+		sinks = []map[string]any{} // null is refused
+	}
 	featureAlertsDo(t, s.admin, http.MethodPut, "/admin/config/notifications", map[string]any{"sinks": sinks}, http.StatusOK)
 }
 
@@ -367,15 +370,16 @@ func TestFeatureAlerts_Notifications(t *testing.T) {
 	t.Run("5xx responses are retried twice with backoff, 4xx are not", func(t *testing.T) {
 		var tries []featureAlertsRecord
 		envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
-			tries = featureAlertsSinkRecords(t, featureAlertsPost(s.path("fail/2", "retry"), backup))
-			// The restore reaching the sink after "retry" proves both events
-			// are through it, so later attempts can no longer appear.
+			// Both events reaching the sink after "retry" proves they are
+			// through it, so later attempts can no longer appear.
 			last := featureAlertsSinkRecords(t, featureAlertsPost(s.path("status/404", "refused"), restore))
 			both := featureAlertsSinkRecords(t, featureAlertsPost(s.path("status/404", "refused"), backup))
+			tries = featureAlertsSinkRecords(t, featureAlertsPost(s.path("fail/2", "retry")))
 			return len(last) > 0 && len(both) > 0, fmt.Sprintf("%d attempts on the retry sink", len(tries))
 		})
-		if len(tries) != 3 {
-			t.Fatalf("attempts = %d, want 3 (two 500s, then 204)", len(tries))
+		// Whichever event comes first meets the two 500s; the other gets 204.
+		if len(tries) != 4 || tries[1].Body != tries[0].Body || tries[2].Body != tries[0].Body || tries[3].Body == tries[0].Body {
+			t.Fatalf("attempts = %+v, want 3 of the first event (two 500s, then 204) and 1 of the second", tries)
 		}
 		if first, second := tries[1].At-tries[0].At, tries[2].At-tries[1].At; first < 1.9 || second < 7.9 {
 			t.Errorf("backoffs = %.1fs and %.1fs, want 2s and 8s", first, second)

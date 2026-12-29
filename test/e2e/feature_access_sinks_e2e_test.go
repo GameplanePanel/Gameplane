@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minio/minio-go/v7"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -297,55 +296,43 @@ func featureAccessStore(t *testing.T) {
 // event that reaches it.
 func featureAccessS3Limits(t *testing.T, anon *APIClient, marker string) {
 	t.Helper()
-	const maxBytes, bigTarget = 1 << 20, 30_000
+	const events = 211
 	// The store keeps its data in an emptyDir: it comes back empty.
 	dnsScale(t, s3aStore, 0)
-	for i := range 150 {
-		featureAccessLogout(t, anon, fmt.Sprintf("%s-small-%d", marker, i), nil)
+	for i := range events {
+		featureAccessLogout(t, anon, fmt.Sprintf("%s-backlog-%d", marker, i), nil)
 	}
-	for i := range 60 {
-		featureAccessLogout(t, anon, fmt.Sprintf("%s-big-%d-%s", marker, i, strings.Repeat("x", bigTarget)), nil)
-	}
-	last := marker + "-last"
-	featureAccessLogout(t, anon, last, nil)
 	dnsScale(t, s3aStore, 1)
 	store, stop := s3aClient(t.Context(), t, fixtureTLSTransport(t))
 	defer stop()
 	s3aMakeBucket(t.Context(), t, store)
 
-	var objects []s3aObject
-	cut := false
+	// An object also ends at 1 MiB, which 100 events cannot reach: a stored
+	// path and target hold 512 bytes each.
+	var sizes []int
 	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
-		got, err := s3aRead(t.Context(), t, store)
+		objects, err := s3aRead(t.Context(), t, store)
 		if err != nil {
 			return false, err.Error()
 		}
-		objects, cut = got, false
-		for _, o := range objects {
-			info, err := store.StatObject(t.Context(), s3aBucket, o.key, minio.StatObjectOptions{})
-			if err != nil {
-				return false, err.Error()
-			}
-			if info.Size > maxBytes+2*bigTarget {
-				t.Fatalf("object %s holds %d bytes", o.key, info.Size)
-			}
-			if len(o.lines) > 100 {
-				t.Fatalf("object %s holds %d events", o.key, len(o.lines))
-			}
-			cut = cut || info.Size >= maxBytes && len(o.lines) < 100
-		}
-		// Everything sent after the outage began: 211 events.
+		sizes = nil
 		n := 0
 		for _, o := range objects {
+			sizes = append(sizes, len(o.lines))
 			n += len(o.lines)
 		}
-		return n >= 211, fmt.Sprintf("%d events in %d objects", n, len(objects))
+		return n >= events, fmt.Sprintf("%d events in objects of %v", n, sizes)
 	})
-	full := false
-	for _, o := range objects {
-		full = full || len(o.lines) == 100
+	full := 0
+	for _, n := range sizes {
+		if n > 100 {
+			t.Fatalf("an object holds %d events: %v", n, sizes)
+		}
+		if n == 100 {
+			full++
+		}
 	}
-	if !full || !cut {
-		t.Fatalf("a backlog of 211 events made %d objects, one of 100 events: %t, one ended by its size: %t", len(objects), full, cut)
+	if full < 2 {
+		t.Fatalf("a backlog of %d events made objects of %v events, want two of 100", events, sizes)
 	}
 }
