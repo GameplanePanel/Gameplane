@@ -100,7 +100,7 @@ func TestFeatureAccess_AuditTrail(t *testing.T) {
 		}
 	})
 
-	export := func(t *testing.T, query url.Values) (*http.Response, []byte) {
+	export := func(t *testing.T, query url.Values) (http.Header, []byte) {
 		t.Helper()
 		resp, raw, err := admin.Get("/admin/audit/export?" + query.Encode())
 		if err != nil {
@@ -110,7 +110,7 @@ func TestFeatureAccess_AuditTrail(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("export %v: HTTP %d %s", query, resp.StatusCode, raw)
 		}
-		return resp, raw
+		return resp.Header, raw
 	}
 	paths := func(t *testing.T, query url.Values) []string {
 		t.Helper()
@@ -130,11 +130,11 @@ func TestFeatureAccess_AuditTrail(t *testing.T) {
 	}
 
 	t.Run("exports_csv_and_json_downloads", func(t *testing.T) {
-		resp, raw := export(t, url.Values{"format": {"csv"}, "since": {since}})
-		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
+		header, raw := export(t, url.Values{"format": {"csv"}, "since": {since}})
+		if ct := header.Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
 			t.Fatalf("CSV content type %q", ct)
 		}
-		if cd := resp.Header.Get("Content-Disposition"); !strings.HasPrefix(cd, `attachment; filename="gameplane-audit-`) || !strings.HasSuffix(cd, `.csv"`) {
+		if cd := header.Get("Content-Disposition"); !strings.HasPrefix(cd, `attachment; filename="gameplane-audit-`) || !strings.HasSuffix(cd, `.csv"`) {
 			t.Fatalf("CSV disposition %q", cd)
 		}
 		rows, err := csv.NewReader(strings.NewReader(string(raw))).ReadAll()
@@ -149,8 +149,8 @@ func TestFeatureAccess_AuditTrail(t *testing.T) {
 		}) {
 			t.Fatalf("CSV export lacks the delete of %s", path)
 		}
-		resp, _ = export(t, url.Values{"format": {"json"}, "since": {since}})
-		if cd := resp.Header.Get("Content-Disposition"); !strings.HasSuffix(cd, `.json"`) {
+		header, _ = export(t, url.Values{"format": {"json"}, "since": {since}})
+		if cd := header.Get("Content-Disposition"); !strings.HasSuffix(cd, `.json"`) {
 			t.Fatalf("JSON disposition %q", cd)
 		}
 	})

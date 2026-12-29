@@ -119,7 +119,7 @@ func TestFeatureAccess_AccountRemoval(t *testing.T) {
 	}
 	session := &APIClient{BaseURL: anon.BaseURL, HTTP: anon.HTTP}
 	cookies := map[string]*http.Cookie{}
-	for _, c := range resp.Cookies() {
+	for _, c := range resp.Cookies {
 		cookies[c.Name] = c
 	}
 
@@ -178,7 +178,7 @@ func TestFeatureAccess_ShareFollowsCreator(t *testing.T) {
 	tmpl := featureAccessName("fa-share-tmpl")
 	applyBusyboxTemplate(t, tmpl)
 	name := featureAccessName("fa-share")
-	var uid types.UID = createGameServerViaAPI(t, owner, ns, name, tmpl)
+	uid := createGameServerViaAPI(t, owner, ns, name, tmpl)
 	waitForAccessTemplate(t, ns, name, tmpl, uid)
 	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
 

@@ -289,6 +289,8 @@ func TestFeatureAlerts_MonitoringObjects(t *testing.T) {
 	})
 
 	t.Run("a Grafana sidecar imports the six dashboards", func(t *testing.T) {
+		// A fresh context per subtest: contextcheck flags a captured one.
+		ctx := context.WithoutCancel(t.Context())
 		featureAlertsApply(t, featureAlertsFixture(t, "grafana.yaml"))
 		const ns = "feature-alerts-grafana"
 		featureAlertsKubectl(t, "rollout", "status", "-n", ns, "deploy/grafana", "--timeout=5m")

@@ -43,8 +43,7 @@ func featureAdmin(t *testing.T) *APIClient {
 	if featureSession.jar != nil {
 		client := featureAnonymous(t)
 		client.CSRF, client.HTTP.Jar = featureSession.csrf, featureSession.jar
-		resp, _, err := client.Get("/users/me")
-		if err == nil && resp.StatusCode == http.StatusOK {
+		if status, _, err := featureStatus(client, http.MethodGet, "/users/me", nil); err == nil && status == http.StatusOK {
 			return client
 		}
 	}
@@ -53,6 +52,17 @@ func featureAdmin(t *testing.T) *APIClient {
 	client.retryMutationLimit = true
 	featureSession.csrf, featureSession.jar = client.CSRF, client.HTTP.Jar
 	return client
+}
+
+// featureStatus sends one request and returns the status and body of the answer.
+func featureStatus(client *APIClient, method, path string, body any) (int, []byte, error) {
+	resp, raw, err := client.Do(method, path, body)
+	if err != nil {
+		return 0, raw, err
+	}
+	// Do has read and closed the body already; this satisfies bodyclose.
+	_ = resp.Body.Close()
+	return resp.StatusCode, raw, nil
 }
 
 // featureAnonymous returns a client without a session, behind a port-forward

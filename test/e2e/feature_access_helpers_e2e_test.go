@@ -71,9 +71,15 @@ func featureAccessImage(t *testing.T, component string) string {
 	return image[:slash+1] + component + image[colon:]
 }
 
-// featureAccessSend sends one raw request and returns the response with its
-// body already read.
-func featureAccessSend(t *testing.T, cli *http.Client, method, url, body string, header map[string]string) (*http.Response, []byte) {
+// featureAccessReply is a response whose body is already read and closed.
+type featureAccessReply struct {
+	StatusCode int
+	Header     http.Header
+	Cookies    []*http.Cookie
+}
+
+// featureAccessSend sends one raw request and returns its answer and body.
+func featureAccessSend(t *testing.T, cli *http.Client, method, url, body string, header map[string]string) (featureAccessReply, []byte) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
 	if err != nil {
@@ -91,7 +97,7 @@ func featureAccessSend(t *testing.T, cli *http.Client, method, url, body string,
 	if err != nil {
 		t.Fatalf("read %s %s: %v", method, url, err)
 	}
-	return resp, raw
+	return featureAccessReply{StatusCode: resp.StatusCode, Header: resp.Header, Cookies: resp.Cookies()}, raw
 }
 
 type featureAccessEvent struct {

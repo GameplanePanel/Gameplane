@@ -138,11 +138,13 @@ func TestFeatureAlerts_BundledReceiver(t *testing.T) {
 	})
 
 	t.Run("each source is limited to 20 reports a day", func(t *testing.T) {
+		// A fresh context per subtest: contextcheck flags a captured one.
+		ctx := context.WithoutCancel(t.Context())
 		keepClearOfUTCMidnight(t, 2*time.Minute)
 		// A restart empties the in-memory limiter.
 		featureAlertsKubectl(t, "rollout", "restart", "-n", ns, deploy)
 		featureAlertsKubectl(t, "rollout", "status", "-n", ns, deploy, "--timeout=3m")
-		fresh, stopFresh := detachedPortForward(context.WithoutCancel(ctx), t, ns, "svc/gameplane-telemetry-receiver", 8080)
+		fresh, stopFresh := detachedPortForward(ctx, t, ns, "svc/gameplane-telemetry-receiver", 8080)
 		defer stopFresh()
 		sender := newTelemetryTestClient(t, fresh)
 		for i := 1; i <= 21; i++ {
@@ -302,6 +304,8 @@ func TestFeatureAlerts_StandaloneTelemetryProvider(t *testing.T) {
 	}
 
 	t.Run("public summary and private dashboard and metrics", func(t *testing.T) {
+		// A fresh context per subtest: contextcheck flags a captured one.
+		ctx := context.WithoutCancel(t.Context())
 		status, body := featureAlertsGet(t, fmt.Sprintf("http://127.0.0.1:%d/v1/summary", public), "")
 		var summary map[string]any
 		if status != http.StatusOK || json.Unmarshal([]byte(body), &summary) != nil || len(summary) != 5 {
@@ -325,6 +329,8 @@ func TestFeatureAlerts_StandaloneTelemetryProvider(t *testing.T) {
 	})
 
 	t.Run("the version-trend view counts upgrades, downgrades and unordered changes", func(t *testing.T) {
+		// A fresh context per subtest: contextcheck flags a captured one.
+		ctx := context.WithoutCancel(t.Context())
 		keepClearOfUTCMidnight(t, 3*time.Minute)
 		if d := today(); d.Upgraded+d.Downgraded+d.Unordered != 0 {
 			t.Fatalf("trend before any change = %+v", d)
@@ -356,6 +362,8 @@ func TestFeatureAlerts_StandaloneTelemetryProvider(t *testing.T) {
 	})
 
 	t.Run("the database is backed up and restored as the runbook says", func(t *testing.T) {
+		// A fresh context per subtest: contextcheck flags a captured one.
+		ctx := context.WithoutCancel(t.Context())
 		keepClearOfUTCMidnight(t, 3*time.Minute)
 		_, _, saved := views()
 		run := featureAlertsToolPod(t, ns, "telemetry-receiver-data")
@@ -432,10 +440,14 @@ func TestFeatureAlerts_TelemetryReport(t *testing.T) {
 	ctx := context.WithoutCancel(t.Context())
 	admin := featureAdmin(t)
 	prior := getTelemetryView(ctx, t, admin).Consent
-	t.Cleanup(func() { putTelemetryConsent(ctx, t, featureAdmin(t), prior.Basic, prior.Extended) })
+	t.Cleanup(func() {
+		putTelemetryConsent(context.WithoutCancel(t.Context()), t, featureAdmin(t), prior.Basic, prior.Extended)
+	})
 	putTelemetryConsent(ctx, t, admin, true, true)
 
 	t.Run("the report holds banded environment, module counts and feature flags", func(t *testing.T) {
+		// A fresh context per subtest: contextcheck flags a captured one.
+		ctx := context.WithoutCancel(t.Context())
 		id := featureAlertsID()
 		source, official, custom := "fa-official-"+id, "fa-tmpl-off-"+id, "fa-tmpl-own-"+id
 		featureAlertsKubectl(t, "set", "env", "-n", "gameplane-system", "deploy/gameplane-api", "GAMEPLANE_OFFICIAL_MODULE_SOURCE="+source)
@@ -522,6 +534,8 @@ spec:
 	})
 
 	t.Run("without a configured receiver the destination is the project receiver", func(t *testing.T) {
+		// A fresh context per subtest: contextcheck flags a captured one.
+		ctx := context.WithoutCancel(t.Context())
 		// Consent off first, so nothing leaves the cluster.
 		putTelemetryConsent(ctx, t, featureAdmin(t), false, false)
 		featureHelm(t, "--set", "api.telemetry.receiver.enabled=false")

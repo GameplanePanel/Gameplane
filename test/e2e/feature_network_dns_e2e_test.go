@@ -217,8 +217,8 @@ func TestFeatureNetwork_DNS(t *testing.T) {
 			"secondaries": []map[string]string{{"address": fx.probeIP + "/32", "tsigSecretRef": dnsXfrSecretName}},
 		}})
 		t.Cleanup(func() {
-			if resp, body, err := admin.Delete("/dns/zones/" + dnsZoneObjectName(sub)); err != nil || resp.StatusCode != http.StatusNoContent {
-				t.Errorf("delete zone %s: %v %s", sub, err, body)
+			if status, body, err := featureStatus(admin, http.MethodDelete, "/dns/zones/"+dnsZoneObjectName(sub), nil); err != nil || status != http.StatusNoContent {
+				t.Errorf("delete zone %s: %d %v %s", sub, status, err, body)
 			}
 		})
 		waitDNSZoneState(t, dnsZoneObjectName(sub), "Connected", 3*time.Minute)

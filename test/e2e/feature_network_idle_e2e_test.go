@@ -190,10 +190,7 @@ func TestFeatureNetwork_IdleSleepAndWake(t *testing.T) {
 	}
 
 	t.Run("the_wake_verb_brings_it_back", func(t *testing.T) {
-		resp, body, err := admin.Post("/servers/"+name+":wake", nil)
-		if err != nil || resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("POST :wake: %v %v %s", resp, err, body)
-		}
+		checkedWorkloadRequest(t, admin, http.MethodPost, "/servers/"+name+":wake", nil, http.StatusAccepted)
 		envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
 			obj := featureNetworkGet(t, name)
 			ann := obj.GetAnnotations()

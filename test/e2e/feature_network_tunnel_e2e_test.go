@@ -91,12 +91,13 @@ func featureNetworkFRPSpec(remotePort int) map[string]any {
 func featureNetworkEnableTunnel(t *testing.T, admin *APIClient, server string) {
 	t.Helper()
 	path := "/servers/" + server + ":tunnel-credentials"
-	resp, body, err := admin.Do(http.MethodPut, path, map[string]any{
-		"provider": "frp", "values": map[string]string{"token": ocFrpsToken},
+	credentials := map[string]any{"provider": "frp", "values": map[string]string{"token": ocFrpsToken}}
+	// The API refuses a server that the operator changes during the request,
+	// which happens while a new server settles.
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		status, body, err := featureStatus(admin, http.MethodPut, path, credentials)
+		return err == nil && status == http.StatusNoContent, fmt.Sprintf("PUT %s: %d %v %s", path, status, err, body)
 	})
-	if err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("PUT %s: %v %v %s", path, resp, err, body)
-	}
 	featureNetworkPatch(t, server, `{"spec":{"networking":{"tunnel":{"enabled":true}}}}`)
 }
 
