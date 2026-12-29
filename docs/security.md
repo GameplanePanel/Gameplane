@@ -698,8 +698,11 @@ over mTLS. A capture finalizer deletes its same-namespace anchor and waits for
 garbage collection of Pods, PVC, Secret and Service on expiry, capture deletion
 or GameServer deletion. Do not force-remove the finalizer without cleaning its
 labeled diagnostic resources. Keep the operator and diagnostic namespace
-installed until cleanup finishes. Disabling the deployment option deletes the
-diagnostics namespace and retained files. No games-namespace or RuntimeClass
+installed until cleanup finishes. Setting `capture.enabled=false` stops new node
+captures but keeps the namespace and its files. To remove them, delete the
+captures, wait until they are gone, then run
+`helm uninstall gameplane-node-diagnostics`: it deletes the namespace and every
+file still in it. No games-namespace or RuntimeClass
 exemption is used.
 
 Captures contain player IP addresses and may contain chat or credentials. Exporting

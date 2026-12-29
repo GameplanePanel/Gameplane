@@ -1025,9 +1025,6 @@ The root hold is decided in `security_settings.go`. The operator reads the Confi
 | `--capture-sidecar-image` | string | `ghcr.io/gameplanepanel/gameplane/capture-sidecar:dev` | Container image for the network capture sidecar injected when capture is enabled. |
 | `--restricted-workloads` | bool | `false` | Require compatible nonroot templates and render Restricted game workloads. |
 | `--agent-token-expiration-seconds` | int64 | `3600` (600 to 3600) | Lifetime of the projected agent token. |
-| `--diagnostics-namespace` | string | `` | Opt in to node diagnostics in this dedicated privileged namespace. |
-| `--diagnostics-storage-class` | string | `` | StorageClass for node capture artifact PVCs. |
-| `--dns-enabled` | bool | `false` | Build DNSRecordSets for game servers (spec 046); needs the DNS hub. |
 | `--remote-clusters` | bool | `true` | Watch registered clusters and their kubeconfig credentials. |
 | `--wake-start-limit` | int | `0` (0 to 128) | Concurrent idle cold starts across the fleet; 0 disables admission. |
 | `--files-idle-timeout` | duration | `10m` | Remove a stopped server's file-only pod after this long without a file operation. |
