@@ -104,6 +104,11 @@ can read the same annotations, so the chart needs no changes:
 providers:
   kubernetesIngressNGINX:
     enabled: true
+ports:
+  websecure:
+    transport:
+      respondingTimeouts:
+        readTimeout: 0   # the default of 60s cuts off longer uploads
 service:
   spec:
     externalTrafficPolicy: Local
@@ -301,7 +306,7 @@ check the chart's signature with
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```sh
-VERSION=0.6.5
+VERSION=0.7.0
 curl -fsSLO "https://github.com/GameplanePanel/Gameplane/releases/download/v$VERSION/image-digests.yaml"
 curl -fsSLo gameplane-cosign.pub \
   "https://raw.githubusercontent.com/GameplanePanel/Gameplane/v$VERSION/signing/cosign.pub"

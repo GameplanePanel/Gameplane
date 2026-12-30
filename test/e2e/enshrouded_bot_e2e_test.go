@@ -18,7 +18,7 @@ import (
 // via GAMEPLANE_E2E_GAMES=all.
 //
 // The test is deliberately NOT t.Parallel(): concurrent real-game boots exhaust resources
-// on a single kind node. The heavy set is hand-run on a real cluster (kubelab, prod, etc.)
+// on a single kind node. The heavy set is hand-run on a real cluster (a test cluster, prod, etc.)
 // against an already-up cluster.
 //
 // DEPTH EXPECTATION: This test expects QUERY depth, proven by the query port (UDP 15637)

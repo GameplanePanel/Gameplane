@@ -272,9 +272,25 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 		if obj == nil || obj.GetNamespace() != id.Namespace || obj.GetUID() != row.uid || obj.GetDeletionTimestamp() != nil {
 			return
 		}
-		servers[i] = catalog.resolve(evidence, k, id, obj, proofs)
+		server := catalog.resolve(evidence, k, id, obj, proofs)
+		// Only the fleet scan reports missing evidence to the caller.
+		if scan.maxPages > 0 && server.snapshotMissing && serverGone(ctx, k, id, row) {
+			return
+		}
+		servers[i] = server
 	})
 	return servers, readErr
+}
+
+// Deleting a server also removes its template snapshot. A row listed just
+// before that has no evidence left, but nothing is unavailable.
+// Any doubt keeps the row and its warning.
+func serverGone(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, row InventoryRef) bool {
+	obj, err := readLiveServer(ctx, k, id, row.name)
+	if err != nil {
+		return apierrors.IsNotFound(err)
+	}
+	return obj.GetUID() != row.uid
 }
 
 // Bound concurrent reads of private snapshots and per-server history.
@@ -303,6 +319,9 @@ func (c *pageTemplates) resolve(ctx context.Context, k *kube.Client, id scope.Wo
 	server.template = tmpl
 	if err != nil || !complete {
 		server.templateErr = errInventoryRead
+	}
+	if apierrors.IsNotFound(err) {
+		_, server.snapshotMissing = obj.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation]
 	}
 	return server
 }
