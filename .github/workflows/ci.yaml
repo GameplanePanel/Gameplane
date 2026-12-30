@@ -2466,10 +2466,11 @@ jobs:
         run: bash deploy/kind/argocd.sh
       - name: run go e2e (upgrade)
         env:
+          BUCKET: ${{ matrix.bucket || 'upgrade' }}
           GAMEPLANE_E2E_ARGOCD: ${{ matrix.arch == 'amd64' && '1' || '' }}
           UPGRADE_TEST_TIMEOUT: ${{ matrix.arch == 'amd64' && '55m' || '35m' }}
         run: |
-          RUN_REGEX="$(./test/e2e/buckets.sh regex upgrade)"
+          RUN_REGEX="$(./test/e2e/buckets.sh regex "$BUCKET")"
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
@@ -2498,6 +2499,12 @@ jobs:
         # Keep 0.6.2 for the access cutover. Advance the second entry with
         # deploy/kind/upgrade.sh when the previous published release changes.
         upgrade_from: ["0.6.2", "0.7.0"]
+        # The first public release, with a stop at v0.6.5 on the way. It never
+        # advances.
+        include:
+          - arch: arm64
+            upgrade_from: "0.2.0-beta.3"
+            bucket: upgrade-first-release
     env:
       CLUSTER: gameplane-upgrade
       CTX: kind-gameplane-upgrade
@@ -3440,7 +3447,7 @@ jobs:
                 if (drill && ['success', 'failure'].includes(drill.conclusion)) bucketSet.add(m[1]);
               }
               if (/^e2e multicluster \//.test(n)) bucketSet.add('multicluster');
-              if (/^e2e upgrade \//.test(n)) bucketSet.add('upgrade');
+              if (/^e2e upgrade \//.test(n)) bucketSet.add(n.endsWith(' / v0.2.0-beta.3') ? 'upgrade-first-release' : 'upgrade');
               if (/^e2e postgres \//.test(n) && Array.isArray(j.steps)) {
                 const availability = j.steps.find((s) => s.name === 'run go e2e (PostgreSQL singleton upgrade and outage recovery)');
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');

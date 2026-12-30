@@ -448,6 +448,11 @@ TestUpgrade_FromPreviousRelease
 EOF
 }
 
+# The same start from the first public release (v0.2.0-beta.3), with a stop at
+# v0.6.5 on the way to the working tree. Owns its cluster in the arm64 upgrade
+# job. Two logins of each account per stop.
+bucket_upgrade_first_release() { printf '%s\n' TestUpgrade_FromFirstRelease; }
+
 # Runs alone after the normal PostgreSQL API buckets: upgrades the populated
 # release and stops/restores its database. No parallel tests may share it.
 bucket_postgres_availability() { cat <<'EOF'
@@ -672,7 +677,7 @@ EOF
 }
 
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns bundled-db bundled-db-single
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-first-release postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns bundled-db bundled-db-single
 }
 
 list_bucket() {
@@ -688,6 +693,7 @@ list_bucket() {
 	bot-heavy) bucket_bot_heavy ;;
 	multicluster) bucket_multicluster ;;
 	upgrade) bucket_upgrade ;;
+	upgrade-first-release) bucket_upgrade_first_release ;;
 	postgres-availability) bucket_postgres_availability ;;
 	postgres-pitr) bucket_postgres_pitr ;;
 	postgres-upgrade) bucket_postgres_upgrade ;;
