@@ -18,6 +18,9 @@ type loginProvider struct {
 
 type loginProvidersResp struct {
 	Providers []loginProvider `json:"providers"`
+	// AutoRedirect is the install-wide --oidc-auto-redirect setting. The
+	// login page decides from Providers whether it applies.
+	AutoRedirect bool `json:"autoRedirect"`
 }
 
 // AuthProvidersHandler serves GET /auth/providers — a public, pre-auth
@@ -25,14 +28,19 @@ type loginProvidersResp struct {
 // offers providers that actually work. Resolved through the registry per
 // request, so a config save shows up without a restart.
 //
-// Per the login-privacy rule this returns ONLY names, kinds, and labels:
-// no version, cluster name, host, issuer URL, client ID, or counts.
+// Per the login-privacy rule this returns ONLY names, kinds, and labels,
+// plus the autoRedirect setting: no version, cluster name, host, issuer
+// URL, client ID, or counts. autoRedirect is the same whatever providers
+// are enabled, so it says nothing about them.
 // Labels are admin-configured display names (or neutral fallbacks) and
 // never derive from the issuer URL, which would leak a hostname.
-func AuthProvidersHandler(reg *auth.Registry) http.HandlerFunc {
+func AuthProvidersHandler(reg *auth.Registry, autoRedirect bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		enabled := reg.Enabled(req.Context())
-		resp := loginProvidersResp{Providers: make([]loginProvider, 0, len(enabled))}
+		resp := loginProvidersResp{
+			Providers:    make([]loginProvider, 0, len(enabled)),
+			AutoRedirect: autoRedirect,
+		}
 		for _, p := range enabled {
 			resp.Providers = append(resp.Providers, loginProvider{
 				Name:  p.Name,

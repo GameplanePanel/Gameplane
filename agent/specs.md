@@ -1,6 +1,6 @@
 # agent — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** `github.com/GameplanePanel/gameplane/agent`
 
 ## Purpose
@@ -341,7 +341,7 @@ For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspec
 | Module | Version | Purpose |
 |--------|---------|---------|
 | `github.com/go-chi/chi/v5` | v5.5.0 | HTTP router |
-| `github.com/coder/websocket` | v1.8.16 | WebSocket library for the console, log tail and Rust WebRcon |
+| `github.com/coder/websocket` | v1.8.17 | WebSocket library for the console, log tail and Rust WebRcon |
 | `k8s.io/apimachinery` | v0.37.4 | Kubernetes types for status patches |
 | `k8s.io/client-go` | v0.37.4 | Kubernetes client for heartbeat (GameServer status patches) |
 | `github.com/prometheus/client_golang` | v1.25.0 | Prometheus metrics (`/metrics` endpoint) |

@@ -47,6 +47,9 @@ type Installer struct {
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 
+	// migrating is set for the one run of an upgrade (migrate.go).
+	migrating bool
+
 	mu     sync.Mutex
 	active map[addon.Name]bool
 	runs   sync.WaitGroup

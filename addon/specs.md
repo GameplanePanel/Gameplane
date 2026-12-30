@@ -18,6 +18,7 @@ Shared contract of the add-on presence records (spec 058). Each add-on chart (`g
 3. Compare versions (`State`): `ok`, `behind` or `ahead` by semantic version, pre-releases included; `unreadable` when a side is not a version (two equal strings are always `ok`).
 4. Follow mounted records (`Reader`): reads `<dir>/<name>/<key>` files every 30 seconds, reads a record again until two reads agree (a record can be replaced mid-read), keeps the last known state when a read fails, and tells subscribers when something changed.
 5. Check a run asked for in the panel (`DecodeRequest`, `SettingValues`): the action, and the answers of each add-on's short form, which it turns into Helm values. `RunRequest`, `Run` and `InstallerStatus` are what the API and the installer exchange in two ConfigMaps.
+6. Read the add-ons an upgrade across the split could not install (`ReadMigration`), from the mounted ConfigMap `MigrationConfigMap`.
 
 ## Non-goals / boundaries
 
@@ -31,6 +32,7 @@ Shared contract of the add-on presence records (spec 058). Each add-on chart (`g
 addon/
 ├── addon.go        # Name, keys, Record and its parts, Decode, State, version comparison
 ├── form.go         # Settings, the short form of each add-on, SettingValues
+├── migration.go    # ReadMigration: failed moves of the upgrade across the split
 ├── run.go          # Action, RunRequest, Run, InstallerStatus, ConfigMap names, DecodeRequest
 ├── reader.go       # Status, Reader (Run, Refresh, Get, Snapshot, Subscribe)
 ├── addon_test.go

@@ -1,6 +1,6 @@
-# Quickstart: validate spec 052 on kubelab
+# Quickstart: validate spec 052 on the test cluster
 
-Prerequisites: kubelab (never a real install) running the implementation build, an admin login, and two StorageClasses. If there is only one, copy it under another name:
+Prerequisites: the test cluster (never a real install) running the implementation build, an admin login, and two StorageClasses. If there is only one, copy it under another name:
 
 ```sh
 kubectl get storageclass

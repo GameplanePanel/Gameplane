@@ -31,7 +31,7 @@ GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E
 
 A successful run is the only event that licenses updating `Last Verified` to the current date.
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/project-zomboid`  
 **Dependencies:** stdlib + shared `protocol/a2sproto` and `protocol/joindepth`; tested against sknnr/zomboid-dedicated-server:v1.1.1 (UNMEASURED against a real server — see "Measured connectivity")
 
@@ -147,7 +147,7 @@ Built with `GOWORK=off go build -o /tmp/p-project-zomboid ./internal/project-zom
 - **Live listener**: a throwaway local UDP server bound to 127.0.0.1:16261 that parses a real A2S_INFO request and replies with a spec-correct A2S_INFO response — exits 0, logging the parsed fake server name/map/player count.
 
 **Future escalation path:**
-- Capture real server responses from a real CI/kubelab run (logs will show the parsed A2S fields).
+- Capture real server responses from a real CI or test cluster run (logs will show the parsed A2S fields).
 - Independently reverse-engineer the join handshake based on community documentation, if pursued.
 - Implement PARTIAL depth once a rejection packet from the join protocol is identified.
 - Implement JOINED depth once a full login sequence is confirmed.
@@ -235,7 +235,7 @@ The shipped template declares `rcon: protocol: source` and `passwordEnv: RCON_PA
 **This test is part of the HEAVY SET and deliberately never runs in CI.** It is only executed when a maintainer explicitly hand-runs the full suite:
 
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> \
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> \
   GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 ```
 
@@ -261,7 +261,7 @@ This test is named `TestGameServer_ProjectZomboidBot_Query` and expects `ExpectD
 **Measured on:** Not yet — UNMEASURED against a real server (heavy set, opt-in only). Verified locally only (see "Local verification" under "Measured connectivity").
 
 **Future escalation:**
-- If the join protocol can be reverse-engineered from captured server responses (via community docs or a real CI/kubelab run), escalate to PARTIAL once a rejection packet is identified.
+- If the join protocol can be reverse-engineered from captured server responses (via community docs or a real CI or test cluster run), escalate to PARTIAL once a rejection packet is identified.
 - If a full login sequence can be implemented and verified, escalate to JOINED.
 - Evidence for any escalation must come from captured server responses, not speculation.
 

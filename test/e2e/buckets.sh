@@ -449,6 +449,12 @@ TestUpgrade_FromPreviousRelease
 EOF
 }
 
+# Same start, on a cluster of its own: the test turns every optional feature on
+# in the published release and upgrades across the split into add-on charts
+# (spec 058). The e2e-upgrade job sets it up with GAMEPLANE_UPGRADE_ADDONS=1.
+# One admin login.
+bucket_upgrade_split() { printf '%s\n' TestUpgrade_SplitCharts; }
+
 # Runs alone after the normal PostgreSQL API buckets: upgrades the populated
 # release and stops/restores its database. No parallel tests may share it.
 bucket_postgres_availability() { cat <<'EOF'
@@ -614,11 +620,13 @@ EOF
 # and leaves that add-on for the others. The cloud provider tests skip unless their DNS_E2E_* secrets
 # are set. TestDNS_MinecraftJavaSRVJoin_Joined needs GAMEPLANE_E2E_GAME_BOT=1
 # (the CI leg sets it). Login tally: one e2e-admin login for the shared
-# fixture plus one per provider test that runs, at most 4 of the ~7 ceiling.
+# fixture, one for the publish permission test and one per provider test that
+# runs, at most 5 of the ~7 ceiling.
 # amd64 only, like sftp.
 bucket_dns() { cat <<'EOF'
 TestDNS_UpgradeSplit
 TestDNS_RecordManagers
+TestDNS_PublishPermission
 TestDNS_MinecraftJavaSRVJoin_Joined
 TestDNS_ProviderCloudflare
 TestDNS_ProviderOVH
@@ -685,6 +693,7 @@ bucket_addons() { cat <<'EOF'
 TestAddon_TelemetryReceiver_InstallRemove
 TestAddon_UpgradeSplit_TelemetryReceiver
 TestAddon_UpgradeSplit_NothingToMove
+TestAddon_UpgradeSplit_PartFails
 TestAddon_UpgradeSplit_Monitoring
 TestAddon_Monitoring_InstallRemove
 TestAddon_UpgradeSplit_Everything
@@ -695,7 +704,7 @@ EOF
 }
 
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single
 }
 
 list_bucket() {
@@ -711,6 +720,7 @@ list_bucket() {
 	bot-heavy) bucket_bot_heavy ;;
 	multicluster) bucket_multicluster ;;
 	upgrade) bucket_upgrade ;;
+	upgrade-split) bucket_upgrade_split ;;
 	postgres-availability) bucket_postgres_availability ;;
 	postgres-pitr) bucket_postgres_pitr ;;
 	postgres-upgrade) bucket_postgres_upgrade ;;
