@@ -58,7 +58,7 @@ For dial-time SSRF checks in `netguard`, use `IsAllowed` for operator module sou
 | Website | `website/website.fig` | `website/website-export/` |
 
 - **CRD field.** Follow rule 7, then update `<kind>_controller.go`, `web/src/types.ts`, affected `web/src/routes/` and `<kind>_envtest_test.go`.
-- **API route.** Add `api/internal/handlers/` handler and `<name>_envtest_test.go`. Mount in `api/cmd/main.go` with `api/internal/rbac/` middleware. Never break v1: extend it, or put the new behaviour in the next version ([API versioning](docs/api-versioning.md)). Describe the route in `api/docs/openapi.yaml`. Update `web/src/lib/api.ts`.
+- **API route.** Add `api/internal/handlers/` handler and `<name>_envtest_test.go`. Mount in `api/cmd/main.go` with `api/internal/rbac/` middleware. Never break v1: extend it, or give that route a v2 (a v3 only if it already has its own v2) ([API versioning](docs/api-versioning.md)). Describe the route in `api/docs/openapi.yaml`. Update `web/src/lib/api.ts`.
 - **Dashboard.** After design and export, add `web/src/routes/<name>.tsx` and `<name>.test.tsx`. Register in `web/src/router/tree.tsx`. Use TanStack Query with `web/src/lib/api.ts`.
 - **DB.** Append sequential `api/internal/db/migrations/common/<NNN>_<name>.sql` from 013. Dialect sets 001–012 stay frozen. SQL runs unchanged on SQLite and PostgreSQL at API startup. Bind timestamps in Go. Never use `datetime('now')`, `strftime`, `AUTOINCREMENT`, `INSERT OR …` or `COLLATE NOCASE`. See the [migration guide](api/internal/db/migrations/README.md).
 

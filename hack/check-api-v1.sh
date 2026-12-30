@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# check-api-v1.sh: Fail when a change breaks v1 of the HTTP API.
+# check-api-v1.sh: Fail when a change breaks a version of the HTTP API.
 #
 # Purpose:
 #   The API is versioned and non-breaking (docs/api-versioning.md). A route that
 #   is part of v1 keeps its request and response contract. New behaviour extends
 #   v1 (a new path or a new optional field); a change v1 cannot carry is added
-#   in the next version of the API and v1 stays as it was.
+#   in a v2 of that route and v1 stays as it was. A route with its own v2 is in the
+#   file as /api/v2/<route>, so that version is protected the same way, and the
+#   next breaking change to it needs a v3.
 #
 # Check:
 #   api/docs/openapi.yaml is compared with the baseline using oasdiff's breaking
@@ -113,8 +115,8 @@ fi
 if ! "${oasdiff[@]}" "${breaking_args[@]}"; then
   cat >&2 <<EOF
 
-✗ API v1 is broken: this change removes or alters a route or field that v1 clients use.
-  Keep v1 as it was. Put the new behaviour in the next version of the API instead.
+✗ The API is broken: this change removes or alters a route or field that clients use.
+  Keep that version as it was. Give the route a v2 instead, or a v3 if it already has its own v2.
   See ${DOCS_LINK}
 EOF
   exit 1

@@ -32,6 +32,7 @@ trap cleanup EXIT
 edit_spec() {
   local mode="$1" in="$2" out="$3"
   python3 -I - "$mode" "$in" "$out" <<'PY'
+import copy
 import sys
 import yaml
 
@@ -45,8 +46,14 @@ if mode == "add-path":
     }
 elif mode == "remove-path":
     del doc["paths"]["/healthz"]
-elif mode == "remove-response-field":
-    schema = doc["paths"]["/servers/{name}/status"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+elif mode == "add-v2":
+    # What a route with its own v2 looks like: a second entry, v1 untouched.
+    v2 = copy.deepcopy(doc["paths"]["/servers/{name}/status"])
+    v2["servers"] = [{"url": "/"}]
+    doc["paths"]["/api/v2/servers/{name}/status"] = v2
+elif mode in ("remove-response-field", "remove-v2-response-field"):
+    prefix = "/api/v2" if mode == "remove-v2-response-field" else ""
+    schema = doc["paths"][prefix + "/servers/{name}/status"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
     item = schema["items"]
     del item["properties"]["value"]
     item["required"].remove("value")
@@ -100,6 +107,25 @@ if run_gate "$tmp/removed-field.yaml"; then
   exit 1
 fi
 echo "✓ gate failed on a removed required response field"
+
+echo
+echo "== Case 5: a route gets its own v2 (expect PASS)"
+edit_spec add-v2 "$SRC" "$tmp/v2.yaml"
+if ! run_gate "$tmp/v2.yaml"; then
+  echo "✗ gate failed on a route that got its own v2" >&2
+  exit 1
+fi
+echo "✓ gate passed on a route that got its own v2"
+
+echo
+echo "== Case 6: a breaking change to a released v2 (expect FAIL)"
+BASE="$tmp/v2.yaml"
+edit_spec remove-v2-response-field "$BASE" "$tmp/v2-broken.yaml"
+if run_gate "$tmp/v2-broken.yaml"; then
+  echo "✗ gate passed on a breaking change to a released v2" >&2
+  exit 1
+fi
+echo "✓ gate failed on a breaking change to a released v2"
 
 echo
 echo "✓ API v1 gate behaves as expected in all cases"

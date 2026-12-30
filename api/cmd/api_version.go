@@ -11,8 +11,8 @@ import (
 )
 
 // latestAPIVersion is the newest version of the API that has an address. Raise
-// it in the release that ships the first route with a newer behaviour, not
-// earlier: from then on that version is a promise to clients.
+// it when the first route gets its own newer version, not earlier: a client must
+// not use a version that has nothing of its own yet (docs/api-versioning.md).
 const latestAPIVersion = 1
 
 // versionedPath serves /api/v<n>/<route> as <route>, for every version up to

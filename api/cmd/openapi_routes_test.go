@@ -184,6 +184,30 @@ func openAPIKey(method, path string) (string, bool) {
 	return method + " " + chiParam.ReplaceAllString(path, "{}"), true
 }
 
+// openAPIServedPath returns the route that serves a documented path. A route with
+// its own later version is documented a second time as /api/v<n>/<route>, for n
+// from 2 up to latest, and the same route serves it. v1 is documented without a
+// prefix, so any other prefix stays and matches no route.
+func openAPIServedPath(path string, latest int) string {
+	if version, prefix := requestedVersion(path, latest); version >= 2 {
+		return strings.TrimPrefix(path, prefix)
+	}
+	return path
+}
+
+func TestOpenAPIServedPath(t *testing.T) {
+	for path, want := range map[string]string{
+		"/servers":        "/servers",
+		"/api/v2/servers": "/servers",
+		"/api/v1/servers": "/api/v1/servers",
+		"/api/v3/servers": "/api/v3/servers",
+	} {
+		if got := openAPIServedPath(path, 2); got != want {
+			t.Errorf("openAPIServedPath(%q, 2) = %q, want %q", path, got, want)
+		}
+	}
+}
+
 // openAPIOperations returns the operation keys of an OpenAPI document, each
 // mapped to its "METHOD /path" for messages.
 func openAPIOperations(t *testing.T, file string) map[string]string {
@@ -207,7 +231,7 @@ func openAPIOperations(t *testing.T, file string) map[string]string {
 			if !openAPIHTTPMethods[strings.ToLower(method)] {
 				continue
 			}
-			key, ok := openAPIKey(method, path)
+			key, ok := openAPIKey(method, openAPIServedPath(path, latestAPIVersion))
 			if !ok {
 				continue
 			}

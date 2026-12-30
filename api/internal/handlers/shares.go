@@ -68,7 +68,7 @@ func publicSharePrivacy(next http.Handler) http.Handler {
 
 type createShareReq struct {
 	// ExpiresIn is deprecated as of the expiresAt/neverExpires fields below and
-	// stays as long as API v1 (docs/api-versioning.md). It carries a Go
+	// stays as long as v1 of this route (docs/api-versioning.md). It carries a Go
 	// duration string (e.g. "24h", "168h"); an omitted or empty value defaults
 	// to 7 days, but only on this deprecated path.
 	ExpiresIn *string `json:"expiresIn"`

@@ -3,7 +3,8 @@ openapi: 3.1.0
 info:
   title: Gameplane API
   version: 1.0.0
-# Both addresses are v1 (docs/api-versioning.md). Paths with their own servers entry have no version.
+# Both addresses are v1 (docs/api-versioning.md). A route with its own v2 is also listed as /api/v2/<route>.
+# The other paths with their own servers entry have no version.
 servers:
   - url: /api/v1
   - url: /
