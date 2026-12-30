@@ -3,7 +3,7 @@
   "name": "Screen/Server Detail — Console (read-only output)",
   "type": "FRAME",
   "x": 4920,
-  "y": 35979,
+  "y": 37546,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

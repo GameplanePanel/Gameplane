@@ -69,6 +69,8 @@
     { "tests": "^TestMultiCluster_", "components": ["operator", "api", "agent", "capture-sidecar", "sftp"] },
     { "tests": "^TestSFTP_", "components": ["operator", "api", "agent", "sftp", "charts"] },
     { "tests": "^Test(Addon|EmbeddedChart)_", "components": ["api", "addon", "telemetry-receiver", "charts"] },
+    { "tests": "^TestAddon_PanelInstall$",
+      "components": ["operator", "sftp", "dns", "audit-syslog-bridge", "mcp-server"] },
     { "tests": "^TestUpgrade_", "components": ["operator", "api", "agent"] },
     { "tests": "^TestPanel_Postgres(ActiveActiveFailover|PointInTimeRecovery)$", "components": ["api", "operator", "agent"] },
     { "tests": "^TestTelemetry", "components": ["operator", "api", "telemetry-receiver", "telemetryschema"],

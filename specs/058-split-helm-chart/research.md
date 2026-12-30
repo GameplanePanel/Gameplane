@@ -165,3 +165,17 @@ Measured on 2026-12-26 (T003):
 
 7. The time of a move (SC-004), **measured in CI** on 2026-12-26 by `TestAddon_UpgradeSplit_Everything` (kind, amd64, images already loaded): the main upgrade and the install of all seven add-ons took 1 minute 21 seconds together. The time a person needs to read the guide and gather the settings comes on top; the walk by hand (T109) measures that.
 8. The way back, **measured** on 2026-12-26 with sample charts. After `helm uninstall` of the add-on and giving the kept objects back, `helm rollback` of the main release works with Helm 4.3.1 and **fails with Helm 3.13.3** (`no Secret with the name "..." found`): Helm 3 refuses a rollback over an object the current release does not have. `helm upgrade` to the older chart version works on both and keeps the same objects and values. The guide uses the upgrade. Services and DNS certificates go with the add-on and are created anew.
+
+## R13: Installing from the panel (User Story 6, FR-030 to FR-039)
+
+**Found.** Add-on charts create namespaces, cluster roles and Secrets, and Kubernetes lets nobody hand out a right they do not hold, so whoever installs them is close to cluster admin. The API holds nothing of the kind today. A Job started by the API would need an account with those rights, and the right to create Pods in that namespace is the right to use the account.
+
+**Decision.** A separate part, `gameplane-addon-installer`, runs all the time while the setting is on and polls a ConfigMap for requests ([panel-install.md](contracts/panel-install.md)). The API can write that ConfigMap and nothing else. The charts are in the installer's image, so a request cannot name a chart, a version or an address, and an install needs no internet access beyond the images.
+
+**Helm itself, not its library.** The image runs the Helm 4 command the documentation uses. That keeps the Helm library, with its large dependency tree, out of the operator module, and shows Helm's own words when a run fails.
+
+**Upgrade with `--reset-then-reuse-values`.** `--reuse-values` keeps the old chart's defaults, so a setting that is new in this version would be missing (FR-037).
+
+**Not chosen.** The Helm library in the operator (its account would need the rights on every install, also with the setting off); the API running Helm (FR-035); fetching charts from the registry (a second address to trust and a failure without internet access).
+
+**Measured** on 2026-12-26 on a kind cluster, with the real API, installer and dashboard: installing DNS and upgrading SFTP by one version took about 20 seconds each and kept the values; a chart whose Pod never got ready ended as failed with Helm's reason, and could be started again. Releases made by Helm 4 can be upgraded and removed with Helm 3.13.3, and the other way round.

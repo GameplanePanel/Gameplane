@@ -703,6 +703,10 @@ flowchart LR
   operation is decided by the API as the signed-in user, and each cluster
   endpoint authenticates to the API with its own service token. See
   [sftp.md](sftp.md) and [security.md](security.md#sftp-endpoint-spec-040-optional).
+- **addon-installer [optional]**: a program of the operator module with its own
+  image, which holds Helm and the add-on charts. With `addonInstaller.enabled`
+  it installs and upgrades add-ons the main admin asks for in the dashboard
+  ([addons.md](addons.md)).
 - **mcp-server [optional]**: a standalone, strictly read-only MCP server
   (submodule `GameplanePanel/mcp`) over stdio, with no network port. Its tool
   handlers only ever hold a `reader.Reader` (`mcp-server/internal/reader`),

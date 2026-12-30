@@ -57,9 +57,9 @@ The chart's `appVersion` pins matching component images under
 `ghcr.io/gameplanepanel/gameplane/<name>:<version>`, so no image overrides are
 needed for a released version. A default install pulls four of them:
 `operator`, `api`, `web`, and `agent` (the last is pulled per-GameServer, on
-demand). The remaining eleven — `audit-syslog-bridge`, `telemetry-receiver`,
+demand). The remaining twelve — `audit-syslog-bridge`, `telemetry-receiver`,
 `sentinel`, `tunnel-frp`, `tunnel-tailscale`, `tunnel-playit`, `mcp-server`,
-`capture-sidecar`, `sftp`, `dns-hub`, and `dns-manager` — are only pulled when the optional component they
+`capture-sidecar`, `sftp`, `dns-hub`, `dns-manager`, and `addon-installer` — are only pulled when the optional component they
 belong to is enabled (and, for `sentinel` and `capture-sidecar`, only for
 GameServers that opt in). See each component's values block for its enable
 flag.

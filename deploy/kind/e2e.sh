@@ -233,8 +233,8 @@ EOF
     install_metallb
     apply_metallb_pools
 
-    echo "loading gameplane-test/{operator,api,agent,sentinel,capture-sidecar,telemetry-receiver,mcp-server,sftp,audit-syslog-bridge,tunnel-frp,dns-hub,dns-manager}:${TAG} images into kind"
-    for img in operator api agent sentinel capture-sidecar telemetry-receiver mcp-server sftp audit-syslog-bridge tunnel-frp dns-hub dns-manager; do
+    echo "loading gameplane-test/{operator,api,agent,sentinel,capture-sidecar,telemetry-receiver,mcp-server,sftp,audit-syslog-bridge,tunnel-frp,dns-hub,dns-manager,addon-installer}:${TAG} images into kind"
+    for img in operator api agent sentinel capture-sidecar telemetry-receiver mcp-server sftp audit-syslog-bridge tunnel-frp dns-hub dns-manager addon-installer; do
         if ! docker image inspect "gameplane-test/${img}:${TAG}" >/dev/null 2>&1; then
             echo "  missing local image gameplane-test/${img}:${TAG} — building"
             dockerfile="${REPO}/${img}/Dockerfile"
@@ -243,6 +243,7 @@ EOF
             # The DNS layer (spec 046): two images from the dns submodule.
             dns-hub) dockerfile="${REPO}/dns/Dockerfile.hub" ;;
             dns-manager) dockerfile="${REPO}/dns/Dockerfile.manager" ;;
+            addon-installer) dockerfile="${REPO}/operator/Dockerfile.addon-installer" ;;
             esac
             # Component images build from a submodule (hack/submodules.sh).
             "${REPO}/hack/submodules.sh" ensure "$(basename "$(dirname "${dockerfile}")")"

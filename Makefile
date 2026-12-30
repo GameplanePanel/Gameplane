@@ -346,17 +346,17 @@ IMAGES := operator api web agent telemetry-receiver sentinel mcp-server capture-
 
 # The full set of image names `make images` builds, by their docker tag
 # names (not their Makefile target names — audit-syslog-bridge, the three
-# tunnel-* images and the two dns-* images use non-standard target names but
+# tunnel-* images, the two dns-* images and addon-installer use non-standard target names but
 # standard tags). Kept in
 # sync with `images`'s prerequisite list below; `dev-load` (F-255) loads
 # every name here so opt-in components (mcp-server, capture, quiesce/
 # sentinel, a tunnel relay, telemetry-receiver, the audit-syslog bridge)
 # work out of the box on a Kind dev cluster instead of silently failing to
 # pull their image.
-ALL_IMAGE_NAMES := $(IMAGES) audit-syslog-bridge tunnel-frp tunnel-tailscale tunnel-playit dns-hub dns-manager
+ALL_IMAGE_NAMES := $(IMAGES) audit-syslog-bridge tunnel-frp tunnel-tailscale tunnel-playit dns-hub dns-manager addon-installer
 
 .PHONY: images
-images: $(addprefix image-,$(IMAGES)) image-audit-syslog image-tunnel-frp image-tunnel-tailscale image-tunnel-playit image-dns-hub image-dns-manager ## Build all container images
+images: $(addprefix image-,$(IMAGES)) image-audit-syslog image-tunnel-frp image-tunnel-tailscale image-tunnel-playit image-dns-hub image-dns-manager image-addon-installer ## Build all container images
 
 # Pattern rule for standard-shaped images
 image-%: ## Build container image
@@ -394,6 +394,10 @@ image-dns-manager: ## Build dns-manager image
 	@hack/need.sh docker
 	@hack/submodules.sh ensure dns
 	docker build -t $(REGISTRY)/dns-manager:$(TAG) -f dns/Dockerfile.manager .
+
+image-addon-installer: ## Build addon-installer image (helm plus the seven add-on charts)
+	@hack/need.sh docker
+	docker build -t $(REGISTRY)/addon-installer:$(TAG) --build-arg VERSION=$(TAG) -f operator/Dockerfile.addon-installer .
 
 # -------- codegen --------
 .PHONY: generate manifests module-schema module-pin
