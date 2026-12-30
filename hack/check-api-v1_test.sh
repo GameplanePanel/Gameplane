@@ -40,6 +40,16 @@ mode, src, dst = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(src, encoding="utf-8") as f:
     doc = yaml.safe_load(f)
 
+
+def resolve(node):
+    while "$ref" in node:
+        target = doc
+        for key in node["$ref"][2:].split("/"):
+            target = target[key]
+        node = target
+    return node
+
+
 if mode == "add-path":
     doc["paths"]["/api-v1-gate-probe"] = {
         "get": {"responses": {"200": {"description": "probe"}}}
@@ -51,6 +61,13 @@ elif mode == "add-v2":
     v2 = copy.deepcopy(doc["paths"]["/servers/{name}/status"])
     v2["servers"] = [{"url": "/"}]
     doc["paths"]["/api/v2/servers/{name}/status"] = v2
+elif mode == "remove-optional-response-field":
+    schema = resolve(doc["paths"]["/shares/{token}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"])
+    assert "address" not in schema["required"]
+    del schema["properties"]["address"]
+elif mode == "remove-request-field":
+    schema = resolve(doc["paths"]["/servers/{name}:shares"]["post"]["requestBody"]["content"]["application/json"]["schema"])
+    del schema["properties"]["expiresIn"]
 elif mode in ("remove-response-field", "remove-v2-response-field"):
     prefix = "/api/v2" if mode == "remove-v2-response-field" else ""
     schema = doc["paths"][prefix + "/servers/{name}/status"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
@@ -126,6 +143,20 @@ if run_gate "$tmp/v2-broken.yaml"; then
   exit 1
 fi
 echo "✓ gate failed on a breaking change to a released v2"
+BASE="$tmp/baseline.yaml"
+
+case_number=7
+for mode in remove-optional-response-field remove-request-field; do
+  echo
+  echo "== Case ${case_number}: ${mode//-/ } (expect FAIL)"
+  edit_spec "$mode" "$SRC" "$tmp/$mode.yaml"
+  if run_gate "$tmp/$mode.yaml"; then
+    echo "✗ gate passed: $mode" >&2
+    exit 1
+  fi
+  echo "✓ gate failed: $mode"
+  case_number=$((case_number + 1))
+done
 
 echo
 echo "✓ API v1 gate behaves as expected in all cases"

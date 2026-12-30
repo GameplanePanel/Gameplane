@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -204,6 +205,40 @@ func TestOpenAPIServedPath(t *testing.T) {
 	} {
 		if got := openAPIServedPath(path, 2); got != want {
 			t.Errorf("openAPIServedPath(%q, 2) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+// TestOpenAPIServersMatchVersions checks the documented addresses: a route is v1
+// at /api/v1 and without a prefix, and a route without a versioned address, or
+// one listed under its own later version, has only the address as written.
+func TestOpenAPIServersMatchVersions(t *testing.T) {
+	raw, err := os.ReadFile("../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("read openapi.yaml: %v", err)
+	}
+	type server struct {
+		URL string `json:"url"`
+	}
+	var doc struct {
+		Servers []server `json:"servers"`
+		Paths   map[string]struct {
+			Servers []server `json:"servers"`
+		} `json:"paths"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse openapi.yaml: %v", err)
+	}
+	if want := []server{{"/api/v1"}, {"/"}}; !slices.Equal(doc.Servers, want) {
+		t.Errorf("servers = %v, want %v", doc.Servers, want)
+	}
+	for path, item := range doc.Paths {
+		var want []server
+		if versionless(path) {
+			want = []server{{"/"}}
+		}
+		if !slices.Equal(item.Servers, want) {
+			t.Errorf("%s: servers = %v, want %v", path, item.Servers, want)
 		}
 	}
 }

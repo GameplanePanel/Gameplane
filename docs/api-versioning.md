@@ -77,4 +77,12 @@ The first check only sees what the document describes. Fields left open there, s
 as most of a Kubernetes object's `spec`, and changes of meaning need a reviewer.
 
 When v1 of a route ends, or the document was wrong and the API did not change, a
-maintainer lists the reported message in `api/docs/v1-allowed-breaks.txt`. Say why in the pull request.
+maintainer adds one line per change to `api/docs/v1-allowed-breaks.txt`: the method,
+the path and the message, separated by spaces, with the message exactly as CI prints
+it. For example:
+
+```text
+GET /example removed the success response with the status `200`
+```
+
+Say why in the pull request.

@@ -11,7 +11,9 @@
 #
 # Check:
 #   api/docs/openapi.yaml is compared with the baseline using oasdiff's breaking
-#   rules; any ERR-level change fails. Changes listed in
+#   rules; any ERR-level change fails. hack/check-api-v1-severity.txt raises the
+#   removals that oasdiff only reports as warnings or notes: a client can use any
+#   documented field, and a deprecated one is still part of v1. Changes listed in
 #   api/docs/v1-allowed-breaks.txt (when that file exists) are ignored.
 #
 #   The baseline is the same file at the newest released tag vX.Y.Z (no
@@ -107,7 +109,8 @@ fi
 oasdiff=(go run "$OASDIFF_PKG")
 "${oasdiff[@]}" --version >/dev/null || die "could not run oasdiff ${OASDIFF_VERSION}"
 
-breaking_args=(breaking "$BASE_FILE" "$NEW_FILE" --fail-on ERR)
+breaking_args=(breaking "$BASE_FILE" "$NEW_FILE" --fail-on ERR --color never
+  --severity-levels "$SCRIPT_DIR/check-api-v1-severity.txt")
 if [[ -f "$ALLOWED_BREAKS" ]]; then
   breaking_args+=(--err-ignore "$ALLOWED_BREAKS")
 fi
