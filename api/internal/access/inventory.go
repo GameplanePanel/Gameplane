@@ -274,7 +274,7 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 		}
 		server := catalog.resolve(evidence, k, id, obj, proofs)
 		// Only the fleet scan reports missing evidence to the caller.
-		if scan.maxPages > 0 && server.snapshotMissing && serverGone(ctx, k, id, row) {
+		if scan.maxPages > 0 && server.snapshotMissing && serverGone(evidence, k, id, row) {
 			return
 		}
 		servers[i] = server
