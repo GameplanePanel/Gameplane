@@ -243,14 +243,6 @@ true
 
 {{- /* Resolve new diagnostics defaults for upgrades using older reuse-values.
 mergeOverwrite preserves explicit zero/empty values so validation can reject them. */ -}}
-{{- define "gameplane.podSecurityLevel" -}}
-{{- /* Pod Security level of the game namespaces: "restricted" (enforced),
-       "baseline" (auto: a game that sets no user runs as its image's default
-       user, which "restricted" would reject), or empty (off). */ -}}
-{{- $mode := toString .Values.podSecurity.enforceRestricted -}}
-{{- if eq $mode "true" -}}restricted{{- else if eq $mode "auto" -}}baseline{{- end -}}
-{{- end -}}
-
 {{- define "gameplane.nodeDiagnostics" -}}
 {{- $configured := (.Values.capture | default dict).nodeDiagnostics | default dict -}}
 {{- mergeOverwrite (dict "enabled" false "namespace" "gameplane-diagnostics" "maxCaptures" 10 "storageQuota" "10Gi" "storageClass" "") $configured | toJson -}}
@@ -447,4 +439,12 @@ Secret is used so the bridge never runs without inbound authentication.
 {{- else if and $w.syslogBridge.enabled (not $w.url) -}}
 gameplane-audit-syslog-bridge-token/token
 {{- end -}}
+{{- end -}}
+
+{{- define "gameplane.podSecurityLevel" -}}
+{{- /* Pod Security level of the game namespaces: "restricted" (enforced),
+       "baseline" (auto: a game that sets no user runs as its image's default
+       user, which "restricted" would reject), or empty (off). */ -}}
+{{- $mode := toString .Values.podSecurity.enforceRestricted -}}
+{{- if eq $mode "true" -}}restricted{{- else if eq $mode "auto" -}}baseline{{- end -}}
 {{- end -}}

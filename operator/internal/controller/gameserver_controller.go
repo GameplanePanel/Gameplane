@@ -2790,7 +2790,7 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 		return nil
 	}
 
-	if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] != "" || (gs.Spec.Capture != nil && gs.Spec.Capture.NodeDiagnostic) {
+	if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] == "restricted" || (gs.Spec.Capture != nil && gs.Spec.Capture.NodeDiagnostic) {
 		gs.Status.Capture.Ready = r.DiagnosticsNamespace != "" && gs.Spec.Capture.NodeDiagnostic && pod.Status.Phase == corev1.PodRunning
 		return r.patchCaptureStatus(ctx, gs, base)
 	}

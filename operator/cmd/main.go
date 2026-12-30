@@ -166,8 +166,8 @@ func main() {
 		portPoolTemplateFlags            cidrListFlag
 		gameDataStorageClass             string
 		captureEnabled                   bool
-		restrictedWorkloads              bool
 		allowImageDefaultUser            bool
+		restrictedWorkloads              bool
 		dnsEnabled                       bool
 		agentTokenExpirationSeconds      int64
 		diagnosticsNamespace             string
@@ -252,9 +252,9 @@ func main() {
 	flag.StringVar(&tunnelPlayitImage, "tunnel-playit-image", controller.DefaultTunnelPlayitImage,
 		"Image for the Playit tunnel relay pod that routes players through a Playit tunnel. "+
 			"Point at a private registry mirror for air-gapped installs.")
-	flag.BoolVar(&restrictedWorkloads, "restricted-workloads", false, "Require compatible nonroot templates and render Restricted game workloads")
 	flag.BoolVar(&allowImageDefaultUser, "allow-image-default-user", false,
 		"With --restricted-workloads, run a game whose template and server set no run-as user as its image's default user, which may be root, instead of refusing it")
+	flag.BoolVar(&restrictedWorkloads, "restricted-workloads", false, "Require compatible nonroot templates and render Restricted game workloads")
 	flag.BoolVar(&dnsEnabled, "dns-enabled", false, "Build DNSRecordSet resources for game servers (spec 046); needs the DNS hub.")
 	flag.Int64Var(&agentTokenExpirationSeconds, "agent-token-expiration-seconds", 3600, "Projected agent token lifetime (600-3600 seconds)")
 	flag.StringVar(&diagnosticsNamespace, "diagnostics-namespace", "", "Opt in to node diagnostics in this dedicated privileged namespace")
