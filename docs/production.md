@@ -104,6 +104,11 @@ can read the same annotations, so the chart needs no changes:
 providers:
   kubernetesIngressNGINX:
     enabled: true
+ports:
+  websecure:
+    transport:
+      respondingTimeouts:
+        readTimeout: 0   # the default of 60s cuts off longer uploads
 service:
   spec:
     externalTrafficPolicy: Local
