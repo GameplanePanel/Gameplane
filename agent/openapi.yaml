@@ -142,7 +142,7 @@ components:
         error: { type: string }
     ModMeta:
       type: object
-      description: Where a mod came from. Absent for a plain URL install or an upload.
+      description: Where a mod came from. Absent for a plain URL install. An upload has provider "upload".
       required:
         - provider
       properties:
@@ -1001,6 +1001,8 @@ paths:
           description: Bad path or offset
         "413":
           description: Over the upload limit
+        "416":
+          description: The offset is past the end of the existing file
         "507":
           description: Not enough disk space
   /files/rename:
@@ -1039,6 +1041,7 @@ paths:
         - name: X-Gameplane-File-Policy
           in: header
           required: true
+          description: The caller's file policy for this UID, as canonical JSON in unpadded base64url.
           schema:
             type: string
       responses:
@@ -1059,6 +1062,12 @@ paths:
     get:
       summary: Find which actions the policy allows on a whole directory
       parameters:
+        - name: X-Gameplane-File-Policy
+          in: header
+          required: true
+          description: The caller's file policy for this UID, as canonical JSON in unpadded base64url.
+          schema:
+            type: string
         - name: path
           in: query
           required: true
@@ -1284,7 +1293,11 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ModInstallRequest'
+              allOf:
+                - $ref: '#/components/schemas/ModInstallRequest'
+                - type: object
+                  required:
+                    - intent
       responses:
         "200":
           description: Installed file
@@ -1343,7 +1356,11 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ModInstallRequest'
+              allOf:
+                - $ref: '#/components/schemas/ModInstallRequest'
+                - type: object
+                  required:
+                    - intent
       responses:
         "200":
           description: Installed file

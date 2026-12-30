@@ -4,10 +4,9 @@ info:
   title: Gameplane API
   version: 1.0.0
 # Signed-in routes take the browser session. A route that changes something also needs the CSRF
-# header. Personal tokens reach only the read routes that the MCP server uses.
+# header. Routes that also take a personal token or an SFTP session list it themselves.
 security:
   - sessionCookie: []
-  - personalToken: []
 tags:
   - name: Sign-in
   - name: Own account
@@ -1568,6 +1567,7 @@ components:
       additionalProperties: true
     ModuleSourceRequest:
       type: object
+      additionalProperties: false
       required:
         - type
       properties:
@@ -1584,6 +1584,7 @@ components:
             - upload
         oci:
           type: object
+          additionalProperties: false
           required:
             - url
           properties:
@@ -1593,6 +1594,7 @@ components:
               type: array
               items:
                 type: object
+                additionalProperties: false
                 required:
                   - name
                 properties:
@@ -1605,6 +1607,7 @@ components:
               type: boolean
         git:
           type: object
+          additionalProperties: false
           required:
             - url
           properties:
@@ -1619,6 +1622,7 @@ components:
               additionalProperties: true
         http:
           type: object
+          additionalProperties: false
           required:
             - url
           properties:
@@ -1631,6 +1635,7 @@ components:
               type: boolean
         local:
           type: object
+          additionalProperties: false
           required:
             - path
           properties:
@@ -1644,9 +1649,11 @@ components:
           type: string
         verify:
           type: object
+          additionalProperties: false
           properties:
             key:
               type: object
+              additionalProperties: false
               required:
                 - name
               properties:
@@ -1654,6 +1661,7 @@ components:
                   type: string
             keyless:
               type: object
+              additionalProperties: false
               required:
                 - issuer
                 - identity
@@ -2243,8 +2251,7 @@ components:
         - canStart
       properties:
         id:
-          type: integer
-          format: int64
+          type: string
         createdAt:
           type: string
           format: date-time
@@ -2683,6 +2690,7 @@ paths:
         schema: { type: "string" }
     get:
       tags: [Files]
+      security: [{ sessionCookie: [] }, { sftpSession: [] }]
       summary: "Read one authorized entry's metadata"
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
@@ -2754,7 +2762,7 @@ paths:
         schema: { type: "string" }
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: "Move a confined file or directory"
       description: "Checks source, destination and affected descendants. Overwriting an existing entry also checks authority on that entry."
       parameters:
@@ -2785,7 +2793,7 @@ paths:
         schema: { type: "string" }
     put:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: "Write or resume an authorized file stream"
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
@@ -3822,6 +3830,7 @@ paths:
         schema: { type: "string" }
     get:
       tags: [Server access]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Read effective server access"
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
@@ -4242,6 +4251,7 @@ paths:
         schema: { type: "string" }
     get:
       tags: [Servers]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "List pods owned by this server"
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
@@ -4635,6 +4645,7 @@ paths:
   '/admin/audit':
     get:
       tags: [Administration]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List recent audit events
       parameters:
         - name: limit
@@ -4708,6 +4719,7 @@ paths:
   '/admin/audit/verify':
     get:
       tags: [Administration]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Check that the audit log was not altered
       responses:
         '200':
@@ -4883,6 +4895,7 @@ paths:
   '/admin/installation':
     get:
       tags: [Administration]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read authenticated installation metadata
       description: Available to signed-in dashboard users. Other general settings are not exposed by this endpoint.
       responses:
@@ -5090,6 +5103,7 @@ paths:
       - { name: component, in: path, required: true, schema: { type: string } }
     get:
       tags: [Administration]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read the logs of the API or the operator
       parameters:
         - name: tailLines
@@ -5320,6 +5334,7 @@ paths:
       - { "$ref": "#/components/parameters/Namespace" }
     get:
       tags: [Backups]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List visible backup destinations
       responses:
         '200':
@@ -5422,6 +5437,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read one backup destination
       responses:
         '200':
@@ -5459,6 +5475,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List backups
       responses:
         '200':
@@ -5504,6 +5521,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read one backup
       responses:
         '200':
@@ -5525,6 +5543,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Clusters]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Read permitted health and node sections of the selected cluster"
       responses:
         '200':
@@ -5555,6 +5574,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Clusters]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Read selected cluster connectivity and version"
       responses:
         '200':
@@ -5626,6 +5646,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Clusters]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Read the selected cluster's authorized resource totals"
       responses:
         '200':
@@ -5733,6 +5754,7 @@ paths:
   '/fleet/placements':
     get:
       tags: [Clusters]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List permitted server placements and creation fields
       parameters:
         - { "$ref": "#/components/parameters/FleetCluster" }
@@ -5750,6 +5772,7 @@ paths:
   '/fleet/inventory':
     get:
       tags: [Clusters]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Return authorized inventory sections across visible cluster registrations"
       parameters:
         - { "$ref": "#/components/parameters/FleetCluster" }
@@ -5766,6 +5789,7 @@ paths:
   '/clusters':
     get:
       tags: [Clusters]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "List visible registrations"
       responses:
         "200":
@@ -5878,6 +5902,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Modules]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List installed modules
       responses:
         '200':
@@ -5910,6 +5935,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required:
                 - source
                 - module
@@ -6261,6 +6287,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Modules]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List module sources
       responses:
         '200':
@@ -6442,6 +6469,7 @@ paths:
           $ref: '#/components/responses/SignInRequired'
     get:
       tags: [Modules]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read one installed module
       responses:
         '200':
@@ -6461,6 +6489,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required:
                 - version
               properties:
@@ -6498,6 +6527,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Clusters]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List the namespaces the caller can use
       responses:
         '200':
@@ -6550,6 +6580,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List restores
       responses:
         '200':
@@ -6586,6 +6617,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read one restore
       responses:
         '200':
@@ -6620,6 +6652,7 @@ paths:
   '/roles':
     get:
       tags: [Users and roles]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List panel roles
       responses:
         '200':
@@ -6663,6 +6696,7 @@ paths:
   '/roles/permissions':
     get:
       tags: [Users and roles]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List the permissions a panel role can hold
       responses:
         '200':
@@ -6776,6 +6810,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List backup schedules
       responses:
         '200':
@@ -6824,6 +6859,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Backups]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read one backup schedule
       responses:
         '200':
@@ -6918,6 +6954,7 @@ paths:
       - { "$ref": "#/components/parameters/Namespace" }
     get:
       tags: [Servers]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List servers
       responses:
         '200':
@@ -6982,6 +7019,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Servers]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read one server
       responses:
         '200':
@@ -7100,6 +7138,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Servers]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read the capture capabilities advertised for a visible server
       description: "Platform support and limits do not grant permission to start a capture or read its files."
       responses:
@@ -7140,6 +7179,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Servers]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read the selected server's events
       description: "Requires events.view. Only events belonging to the verified workload appear."
       responses:
@@ -7192,7 +7232,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     delete:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Delete a file or directory
       description: >-
         Omit type for recursive deletion. The server root cannot be removed.
@@ -7255,6 +7295,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Files]
+      security: [{ sessionCookie: [] }, { sftpSession: [] }]
       summary: Download a regular file with files.read and files.download
       parameters:
         - { in: path, name: name, required: true, schema: { type: string } }
@@ -7309,6 +7350,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Files]
+      security: [{ sessionCookie: [] }, { sftpSession: [] }]
       summary: List entries in an authorized directory
       parameters:
         - { name: path, in: query, schema: { type: string, default: "." } }
@@ -7327,7 +7369,7 @@ paths:
   '/servers/{name}/files/chown':
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Change the owner and/or group of one path (SFTP chown/chgrp)
       description: >-
         Requires read and write permission across the volume. The agent enforces workload restrictions.
@@ -7354,7 +7396,7 @@ paths:
   '/servers/{name}/files/setattr':
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Set mode, times or size of one path (SFTP setstat)
       description: >-
         Requires read and write permission across the volume. The agent enforces workload restrictions.
@@ -7382,6 +7424,7 @@ paths:
   '/servers/{name}/files/statfs':
     get:
       tags: [Files]
+      security: [{ sessionCookie: [] }, { sftpSession: [] }]
       summary: Statistics of the volume that holds a path
       description: >-
         Requires a fresh stat decision for the requested path.
@@ -7443,7 +7486,7 @@ paths:
   '/servers/{name}/files/symlink':
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Create a symbolic link
       description: >-
         Requires permission to create the link and read and download its source across the volume.
@@ -7463,7 +7506,7 @@ paths:
   '/servers/{name}/files/link':
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Create a hard link
       description: >-
         Requires permission to create the link and read and download its source across the volume.
@@ -7483,6 +7526,7 @@ paths:
   '/servers/{name}/files/readlink':
     get:
       tags: [Files]
+      security: [{ sessionCookie: [] }, { sftpSession: [] }]
       summary: Read the target of a symbolic link
       description: >-
         Requires a fresh stat decision for the requested path.
@@ -7510,7 +7554,7 @@ paths:
   '/servers/{name}/files/editopen':
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Open an edit session
       description: >-
         The credential, server UID, path and effective file policy must match through commit.
@@ -7550,7 +7594,7 @@ paths:
   '/servers/{name}/files/editwrite':
     put:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Write the raw body at an offset of the session copy
       description: >-
         The caller, file path and live server identity must match throughout the session.
@@ -7583,6 +7627,7 @@ paths:
   '/servers/{name}/files/editread':
     get:
       tags: [Files]
+      security: [{ sessionCookie: [] }, { sftpSession: [] }]
       summary: Read from the session copy
       description: >-
         The caller, file path and live server identity must match throughout the session.
@@ -7610,6 +7655,7 @@ paths:
   '/servers/{name}/files/editstat':
     get:
       tags: [Files]
+      security: [{ sessionCookie: [] }, { sftpSession: [] }]
       summary: Size of the session copy
       description: >-
         The caller, file path and live server identity must match throughout the session.
@@ -7640,7 +7686,7 @@ paths:
   '/servers/{name}/files/edittruncate':
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Truncate or extend the session copy
       description: >-
         The caller, file path and live server identity must match throughout the session.
@@ -7662,7 +7708,7 @@ paths:
   '/servers/{name}/files/editsync':
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Flush the session copy to disk
       description: >-
         The caller, file path and live server identity must match throughout the session.
@@ -7683,7 +7729,7 @@ paths:
   '/servers/{name}/files/editcommit':
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Atomically replace the target with the session copy
       description: >-
         The caller, file path and live server identity must match throughout the session.
@@ -7706,7 +7752,7 @@ paths:
   '/servers/{name}/files/editabort':
     delete:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Drop the session
       description: >-
         The caller, file path and live server identity must match throughout the session.
@@ -7732,7 +7778,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     post:
       tags: [Files]
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }, { sftpSession: [] }]
       summary: Create directories
       description: >-
         Missing directories require files.mkdir and files.list at each new path.
@@ -7868,6 +7914,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Logs and console]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read a bounded tail from the selected server pod
       description: "Requires logs.history. Server-only readers receive game output. Other containers require full baseline read."
       parameters:
@@ -7891,6 +7938,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Logs and console]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read game-file history through the selected server's agent
       description: "Requires logs.history. A live-only grant cannot retrieve earlier lines."
       parameters:
@@ -7920,6 +7968,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Logs and console]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read earlier output of an authorized game or init container
       description: "Requires logs.history. Only full baseline readers can see setup and init output."
       parameters:
@@ -8054,6 +8103,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Mods]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List installed files using the scoped agent route
       responses:
         '200':
@@ -8275,6 +8325,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Mods]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Check installed content for available updates
       responses:
         '200':
@@ -8376,6 +8427,7 @@ paths:
         schema: { type: "string" }
     get:
       tags: [Players]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Read permitted player counts, roster and moderation options"
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
@@ -8429,6 +8481,7 @@ paths:
         schema: { type: "string" }
     get:
       tags: [Players]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Read the authorized ban list"
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
@@ -8515,6 +8568,7 @@ paths:
         schema: { type: "string" }
     get:
       tags: [Players]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Read the authorized operator list"
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
@@ -8539,6 +8593,7 @@ paths:
         schema: { type: "string" }
     get:
       tags: [Players]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Read the server allowlist"
       description: "The entries projection includes an action-specific removal reference when the caller may remove that entry."
       parameters:
@@ -8677,6 +8732,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Servers]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read the status values the module declares
       responses:
         '200':
@@ -8708,6 +8764,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Servers]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read the effective template for this server
       responses:
         '200':
@@ -8981,6 +9038,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     get:
       tags: [Network captures]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List visible unexpired captures on this server
       responses:
         '200':
@@ -9398,6 +9456,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
     get:
       tags: [Templates]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List server templates
       responses:
         '200':
@@ -9461,6 +9520,7 @@ paths:
         "401": { "$ref": "#/components/responses/SignInRequired" }
     get:
       tags: [Templates]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read one server template
       responses:
         '200':
@@ -9501,6 +9561,7 @@ paths:
   '/users':
     get:
       tags: [Users and roles]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List users
       parameters:
         - name: usernamePrefix
@@ -9535,6 +9596,7 @@ paths:
   '/users/me':
     get:
       tags: [Own account]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read the signed-in account
       responses:
         '200':
@@ -9653,6 +9715,7 @@ paths:
   '/users/me/servers':
     get:
       tags: [Own account]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List the servers the caller can see
       responses:
         '200':
@@ -9722,6 +9785,7 @@ paths:
         schema: { type: "string" }
     get:
       tags: [Users and roles]
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: "Read the account's role bindings"
       responses:
         "200":
@@ -10018,6 +10082,7 @@ paths:
     get:
       tags:
         - Clusters
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List pods in a namespace
       description: Requires servers:read. Only an administrator can read the control plane namespace, on
         the local cluster.
@@ -10062,6 +10127,7 @@ paths:
     get:
       tags:
         - Clusters
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read one pod
       description: Requires servers:read. Only an administrator can read the control plane namespace, on
         the local cluster.
@@ -10085,6 +10151,7 @@ paths:
     get:
       tags:
         - Clusters
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List Kubernetes events in a namespace
       description: Requires servers:read. Only an administrator can read the control plane namespace, on
         the local cluster.
@@ -10784,6 +10851,7 @@ paths:
     get:
       tags:
         - DNS
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List DNS zones
       parameters:
         - $ref: '#/components/parameters/Cluster'
@@ -10898,6 +10966,7 @@ paths:
     get:
       tags:
         - DNS
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: Read one DNS zone
       responses:
         "200":
@@ -11026,6 +11095,7 @@ paths:
     get:
       tags:
         - DNS
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
       summary: List the records of a zone
       responses:
         "200":

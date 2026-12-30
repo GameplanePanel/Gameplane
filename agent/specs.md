@@ -456,11 +456,11 @@ roll existing game workloads during an operator upgrade.
 
 Disk scans run every five minutes, with a one-minute budget, a two-million-entry ceiling, and at most 128 nested directories. A failed or incomplete scan clears the reading. A blocked filesystem call can delay cancellation of the single reader. The heartbeat continues and expires stale usage. On shared filesystems a scan counts allocated blocks, so sparse files can use less space than their logical length.
 
-The access-checked routes, in one list. The panel calls them directly or under `/v1/targets/{uid}`. They apply the server access policy the panel sends:
+The access-checked routes, in one list. The panel calls them directly or under `/v1/targets/{uid}`. The API decides whether the caller may use them. The agent only checks what each route needs:
 
-- `/scoped/files/{operation}`: the `/files/*` operations, plus `GET /scoped/files/ready` and `GET /scoped/files/review`.
-- `/scoped/players`: `GET`, the player count and names.
-- `/scoped/content/v1/mods`: list and remove, plus `/install` and `/upload` (see [Scoped mod installs](#scoped-mod-installs)). `/scoped/mods/install` and `/scoped/mods/upload` are served too.
+- `/scoped/files/{operation}`: the `/files/*` operations, plus `GET /scoped/files/ready` and `GET /scoped/files/review`. The agent enforces the file policy that the panel sends in `X-Gameplane-File-Policy`.
+- `/scoped/players`: `GET`, the player count and names, always read fresh. No policy check in the agent.
+- `/scoped/content/v1/mods`: list and remove, plus `/install` and `/upload` (see [Scoped mod installs](#scoped-mod-installs)). `/scoped/mods/install` and `/scoped/mods/upload` are served too. Installs need a matching `intent`; list and removal have no extra check.
 - `/scoped/actions/run`: `POST`, one named action.
 - `/scoped/status/v1`: `GET`, the selected status readings. Served only under `/v1/targets/{uid}`, and not by a file-only pod.
 

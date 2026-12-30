@@ -20460,8 +20460,7 @@ export interface components {
             backupDestinationUid?: string;
         };
         ServerShare: {
-            /** Format: int64 */
-            id: number;
+            id: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
