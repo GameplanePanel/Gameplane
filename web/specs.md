@@ -1,6 +1,6 @@
 # web — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** @gameplane/web  
 **Build:** Vite 8.4 + React 19.3 + TypeScript 7.1 (strict)
 
@@ -580,7 +580,7 @@ vitest.config.ts            # Coverage gates (lines 92 / functions 76 / branches
 playwright.config.ts        # Mock + live test modes, serial execution (login state is shared)
 eslint.config.js            # JavaScript, React Hooks and FormatJS rules
 .oxlintrc.json              # React and TypeScript rules, including type-aware promise checks
-package.json                # @gameplane/web v0.6.5; dev: vite, npm scripts for build/test/lint
+package.json                # @gameplane/web v0.7.0; dev: vite, npm scripts for build/test/lint
 ```
 
 ## Access management (spec 039)
@@ -1100,8 +1100,8 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `react@19.3.1` — React library
 - `react-dom@19.3.1` — DOM renderer
 - `@tanstack/react-router@1.171.0` — code-based routing (`router/tree.tsx`)
-- `@tanstack/react-query@5.108.8` — data fetching, caching, invalidation
-- `@tanstack/react-virtual@3.15.3` — virtualized lists for large tables
+- `@tanstack/react-query@5.109.0` — data fetching, caching, invalidation
+- `@tanstack/react-virtual@3.15.5` — virtualized lists for large tables
 - `@heroui/react@3.2.9` — component library (Button, Card, Modal, Table, Tabs, etc.); underlies every atom in `web/src/components/ui/`
 - `@heroui/styles` — HeroUI's semantic token / theme layer, mapped to Gameplane brand tokens (see `specs/done_014-heroui-web-rebuild/contracts/theme-tokens.md`)
 - `clsx@2.1.1` — conditional classNames
@@ -1111,7 +1111,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `@monaco-editor/react@^4.7.0` — code editor (lazy-loaded, file/config edit tabs)
 - `@xterm/xterm@^6.0.0` — terminal emulator (Console tab)
 - `@xterm/addon-fit@^0.11.0` — xterm fit-to-container addon
-- `react-intl@^12.2.3` — message formatting (spec 019)
+- `react-intl@^13.0.0` — message formatting (spec 019)
 
 **Dev:**
 - `typescript@^7.1.2` — strict type checking
