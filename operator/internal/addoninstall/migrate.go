@@ -32,6 +32,9 @@ const (
 	MigrationBudget  = 3 * time.Minute
 	migrationRetry   = 10 * time.Second
 	migrationCleanup = 30 * time.Second
+	// migrationForget is shorter: what it leaves behind has no effect, and
+	// the rights must still go before Kubernetes kills a stopped Pod.
+	migrationForget = 10 * time.Second
 
 	// migrationAttempt starts the attempt of every revision a migration
 	// makes, so that the installer of the panel never takes one for its own.
@@ -54,6 +57,12 @@ type Migration struct {
 	// The Job removes it itself, so the rights end with the work even when
 	// the helm command that started it is gone.
 	RoleBinding string
+	// ServiceAccount is the account of this Job, and JobName and JobUID name
+	// the Job. Kubernetes deletes the account together with the Job, so the
+	// rights end even when neither helm nor this process gets to it.
+	ServiceAccount string
+	JobName        string
+	JobUID         types.UID
 	// Retry is the pause between two tries; zero means the default.
 	Retry time.Duration
 }
@@ -90,23 +99,65 @@ func LoadMigration(dir string) (OldValues, []addon.Name, error) {
 // then gives its rights back.
 func (m *Migration) Run(ctx context.Context) {
 	m.Installer.migrating = true
+	if err := m.tieAccount(ctx); err != nil {
+		m.Installer.Logger.Warn("account of the migration not tied to its Job, this process removes its rights at the end", "err", err)
+	}
 	var work sync.WaitGroup
 	for _, n := range m.Pending {
 		work.Go(func() { m.move(ctx, n) })
 	}
 	work.Wait()
 
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), migrationCleanup)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), migrationForget)
 	defer cancel()
 	if err := m.forget(cleanup); err != nil {
 		m.Installer.Logger.Error("old settings not removed, they have no effect any more", "secret", MigrationSecret, "err", err)
 	}
-	if m.RoleBinding == "" {
-		return
+	if err := m.revoke(context.WithoutCancel(ctx)); err != nil {
+		m.Installer.Logger.Error("rights of the migration not removed, they end with its Job", "clusterRoleBinding", m.RoleBinding, "err", err)
 	}
-	err := m.Installer.Client.RbacV1().ClusterRoleBindings().Delete(cleanup, m.RoleBinding, metav1.DeleteOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		m.Installer.Logger.Error("rights of the migration not removed, helm removes them", "clusterRoleBinding", m.RoleBinding, "err", err)
+}
+
+// tieAccount makes the Job the owner of its account.
+func (m *Migration) tieAccount(ctx context.Context) error {
+	if m.ServiceAccount == "" || m.JobName == "" || m.JobUID == "" {
+		return nil
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"ownerReferences": []metav1.OwnerReference{
+		{APIVersion: "batch/v1", Kind: "Job", Name: m.JobName, UID: m.JobUID},
+	}}})
+	if err != nil {
+		return fmt.Errorf("encode patch: %w", err)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, migrationForget)
+	defer cancel()
+	accounts := m.Installer.Client.CoreV1().ServiceAccounts(m.Installer.Namespace)
+	if _, err := accounts.Patch(callCtx, m.ServiceAccount, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("write ServiceAccount %s: %w", m.ServiceAccount, err)
+	}
+	return nil
+}
+
+// revoke removes the binding, with a time limit of its own: nothing that went
+// wrong before may use up the time for it.
+func (m *Migration) revoke(ctx context.Context) error {
+	if m.RoleBinding == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, migrationCleanup)
+	defer cancel()
+	pause := time.Second
+	if m.Retry != 0 {
+		pause = m.Retry
+	}
+	for {
+		err := m.Installer.Client.RbacV1().ClusterRoleBindings().Delete(ctx, m.RoleBinding, metav1.DeleteOptions{})
+		if err == nil || apierrors.IsNotFound(err) {
+			return nil
+		}
+		if !wait(ctx, pause) {
+			return fmt.Errorf("delete ClusterRoleBinding %s: %w", m.RoleBinding, err)
+		}
 	}
 }
 
@@ -190,18 +241,20 @@ func (m *Migration) install(ctx context.Context, n addon.Name, attempt string) e
 	return i.Helm.Apply(ctx, n, addon.ActionInstall, attempt, values)
 }
 
-// settle takes an add-on off the list, and its earlier failure too.
+// settle removes the earlier failure of an add-on and then takes it off the
+// list. In this order an interruption leaves it on the list, and the next
+// upgrade settles it.
 func (m *Migration) settle(ctx context.Context, n addon.Name) error {
 	patch, err := json.Marshal(map[string]any{"data": map[string]any{string(n): nil}})
 	if err != nil {
 		return fmt.Errorf("encode patch: %w", err)
 	}
 	core := m.Installer.Client.CoreV1()
-	if _, err := core.Secrets(m.Installer.Namespace).Patch(ctx, MigrationSecret, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("write Secret %s: %w", MigrationSecret, err)
-	}
 	if _, err := core.ConfigMaps(m.Installer.Namespace).Patch(ctx, addon.MigrationConfigMap, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("write ConfigMap %s: %w", addon.MigrationConfigMap, err)
+	}
+	if _, err := core.Secrets(m.Installer.Namespace).Patch(ctx, MigrationSecret, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("write Secret %s: %w", MigrationSecret, err)
 	}
 	return nil
 }
