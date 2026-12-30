@@ -16,8 +16,8 @@ lookup always returns empty. kube-system exists on every cluster.
 gameplane-lib.install returns, as JSON, what the main install published in its
 install record (ConfigMap gameplane-install): version, gamesNamespaces,
 networkPolicies, apiEnabled, operatorEnabled, standalone, imageRegistry,
-imageTag, imagePullSecrets (comma-separated names), podSecurityVersion, clusterID, and "found". Booleans are real
-booleans. On a live cluster the record is read from the release namespace;
+imageTag, imagePullSecrets (comma-separated names), podSecurityVersion, clusterID, databaseInstances ("0" without a
+bundled database), databaseBackup, and "found". Booleans are real booleans. On a live cluster the record is read from the release namespace;
 offline the main.* values stand in for it.
 */ -}}
 {{- define "gameplane-lib.install" -}}
@@ -39,7 +39,9 @@ offline the main.* values stand in for it.
     "imageTag" (get $data "imageTag" | default "")
     "imagePullSecrets" (get $data "imagePullSecrets" | default "")
     "podSecurityVersion" (get $data "podSecurityVersion" | default "")
-    "clusterID" (get $data "clusterID" | default "") -}}
+    "clusterID" (get $data "clusterID" | default "")
+    "databaseInstances" (get $data "databaseInstances" | default "0")
+    "databaseBackup" (eq (get $data "databaseBackup" | default "") "true") -}}
 {{- end -}}
 {{- else -}}
 {{- $out = dict "found" true "offline" true
@@ -53,7 +55,9 @@ offline the main.* values stand in for it.
     "imageTag" (get $image "tag" | default "")
     "imagePullSecrets" ""
     "podSecurityVersion" (get $main "podSecurityVersion" | default "" | toString)
-    "clusterID" (.Values.clusterID | default "" | toString) -}}
+    "clusterID" (.Values.clusterID | default "" | toString)
+    "databaseInstances" (get $main "databaseInstances" | default 0 | int | toString)
+    "databaseBackup" (eq (get $main "databaseBackup" | toString) "true") -}}
 {{- end -}}
 {{- $out | toJson -}}
 {{- end -}}

@@ -119,15 +119,3 @@ version again.
 {{- end -}}
 {{- $major -}}
 {{- end -}}
-
-{{- /*
-gameplane.databaseScraped is "true" when Prometheus can read the metrics of
-the bundled database: monitors are on and either the namespace of Prometheus
-is named, which opens port 9187 to it, or the administrator brings the scrape
-policies. Without one of them the port stays closed, so the PodMonitor and the
-alerts that read those metrics are left out instead of raising a false alarm.
-*/ -}}
-{{- define "gameplane.databaseScraped" -}}
-{{- $m := .Values.serviceMonitors -}}
-{{- if and $m.enabled (or $m.scrapeNamespaceSelector $m.externallyManagedPolicy) -}}true{{- end -}}
-{{- end -}}

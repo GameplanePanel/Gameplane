@@ -1,0 +1,62 @@
+# Gameplane add-on: monitoring. Prometheus Operator monitors, alert rules and
+# Grafana dashboards for the panel, the operator, the game servers, the relays
+# and the bundled database. Needs the Prometheus Operator CRDs. See
+# docs/monitoring.md.
+#
+# Install it under its own name, in the namespace of the gameplane release:
+#   helm install gameplane-monitoring \
+#     oci://ghcr.io/gameplanepanel/charts/gameplane-monitoring \
+#     --version <Gameplane version> -n <namespace> \
+#     --set-json 'serviceMonitors.scrapeNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}'
+
+# ServiceMonitors for the operator and the API, and PodMonitors for the agent
+# sidecars, the tunnel relays and the bundled database. Agents are scraped on
+# their separate plain metrics port 9090; the control port 8090 stays mTLS-only.
+serviceMonitors:
+  enabled: true
+  # Added to every monitor, for the selector of your Prometheus.
+  labels: {}
+  # The namespace your Prometheus runs in, as a Kubernetes namespaceSelector.
+  # Opens agent port 9090, relay port 8091 and database port 9187 to it.
+  # Required when the main install has the operator and its network policies on
+  # (the default), unless externallyManagedPolicy is true. Example:
+  # `{matchLabels: {kubernetes.io/metadata.name: monitoring}}`.
+  scrapeNamespaceSelector: {}
+  # Explicit escape for scrape ingress policies you manage yourself. It opens
+  # no port; you must install and verify those policies.
+  externallyManagedPolicy: false
+
+# PrometheusRule alerts for the API, operator, backups, game servers, relays,
+# workloads and bundled database. Some need kube-state-metrics or cAdvisor, and
+# the *Down alerts need serviceMonitors. A standalone panel gets the database
+# alerts only.
+rules:
+  enabled: true
+  # Added to every rule, for the ruleSelector of your Prometheus.
+  labels: {}
+
+# Grafana dashboards as ConfigMaps for the Grafana sidecar to import. The
+# default label is the one the kube-prometheus-stack sidecar watches for.
+dashboards:
+  enabled: true
+  labels:
+    grafana_dashboard: "1"
+
+# This chart runs no image. The block is accepted so that one set of values can
+# be passed to every add-on.
+image: {}
+
+# The main install, for renders without a cluster (helm template, Argo CD).
+# On a live cluster these are read from the main install and may stay empty.
+main:
+  version: ""
+  gamesNamespaces: ""
+  networkPolicies: null
+  apiEnabled: null
+  operatorEnabled: null
+  standalone: null
+  podSecurityVersion: ""
+  # Copies of the bundled panel database and whether its daily backup is on
+  # (api.db.driver=postgres of the main chart). 0 = no bundled database.
+  databaseInstances: 0
+  databaseBackup: null

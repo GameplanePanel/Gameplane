@@ -1,5 +1,6 @@
-{{- if (eq (include "gameplane.operatorEnabled" .) "true") }}
-{{- if .Values.prometheusRules.enabled }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- if $install.operatorEnabled }}
+{{- if .Values.rules.enabled }}
 # Alerts on the operator's standard controller-runtime metrics (scraped by the
 # operator ServiceMonitor). Deliberately uses only the operator's own metric
 # series (controller_runtime_*, workqueue_*) with their built-in labels, so the
@@ -12,8 +13,8 @@ metadata:
   name: gameplane-operator
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
-    {{- with .Values.prometheusRules.labels }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
+    {{- with .Values.rules.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:

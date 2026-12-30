@@ -19,7 +19,8 @@
 {{- $managers := include "gameplane.dnsManagers" . | fromJsonArray }}
 {{- $clusterID := include "gameplane.dnsClusterID" . }}
 {{- $networkPolicies := .Values.networkPolicies.enabled }}
-{{- $metrics := .Values.serviceMonitors.enabled }}
+{{- $monitor := .Values.dns.serviceMonitor | default dict }}
+{{- $metrics := $monitor.enabled }}
 {{- $nativeAPI := and (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.standalone) }}
 {{- $tlsChecksum := include (print .Template.BasePath "/dns-tls.yaml") . | sha256sum }}
 {{- $zoneDNSPort := 5353 }}
@@ -190,7 +191,7 @@ metadata:
   namespace: {{ $ns }}
   labels:
     {{- include "gameplane.labels" . | nindent 4 }}
-    {{- with .Values.serviceMonitors.labels }}
+    {{- with $monitor.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
@@ -230,7 +231,7 @@ spec:
       ports:
         - { protocol: TCP, port: 8443 }
     {{- if $metrics }}
-    {{- with .Values.serviceMonitors.scrapeNamespaceSelector }}
+    {{- with $monitor.scrapeNamespaceSelector }}
     - from:
         - namespaceSelector:
             {{- toYaml . | nindent 12 }}

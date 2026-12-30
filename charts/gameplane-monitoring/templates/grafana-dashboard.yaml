@@ -1,15 +1,16 @@
-{{- if .Values.grafanaDashboards.enabled }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- if .Values.dashboards.enabled }}
 # Grafana dashboards, shipped as ConfigMaps that the Grafana sidecar
 # (kube-prometheus-stack / grafana helm chart) auto-imports by label.
 # The JSON lives in dashboards/ and is embedded verbatim via .Files.Get, so its
 # Grafana field templating (e.g. {{`{{controller}}`}}) is NOT processed by Helm.
 # The operator gates the fleet dashboards, the API gates its own.
 {{- $sets := list }}
-{{- if (eq (include "gameplane.operatorEnabled" .) "true") }}
+{{- if $install.operatorEnabled }}
 {{- $sets = append $sets (dict "name" "gameplane-operator-dashboard" "files" (list "gameplane-workloads" "gameplane-operator")) }}
 {{- $sets = append $sets (dict "name" "gameplane-fleet-dashboards" "files" (list "gameplane-overview" "gameplane-servers" "gameplane-backups")) }}
 {{- end }}
-{{- if (eq (include "gameplane.apiEnabled" .) "true") }}
+{{- if $install.apiEnabled }}
 {{- $sets = append $sets (dict "name" "gameplane-api-dashboard" "files" (list "gameplane-api")) }}
 {{- end }}
 {{- range $set := $sets }}
@@ -20,8 +21,8 @@ metadata:
   name: {{ $set.name }}
   namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "gameplane.labels" $ | nindent 4 }}
-    {{- with $.Values.grafanaDashboards.labels }}
+    {{- include "gameplane-lib.labels" $ | nindent 4 }}
+    {{- with $.Values.dashboards.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 data:

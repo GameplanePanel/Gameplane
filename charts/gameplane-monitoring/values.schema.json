@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "gameplane-monitoring values",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object"
+    },
+    "gameplane-lib": {
+      "type": "object"
+    },
+    "serviceMonitors": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "scrapeNamespaceSelector": {
+          "type": "object"
+        },
+        "externallyManagedPolicy": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rules": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "dashboards": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "image": {
+      "type": "object"
+    },
+    "main": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "gamesNamespaces": {
+          "type": "string"
+        },
+        "networkPolicies": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "apiEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "operatorEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "standalone": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "podSecurityVersion": {
+          "type": "string"
+        },
+        "databaseInstances": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "databaseBackup": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -20,8 +20,8 @@ render "$scratch/remote-ca.yaml" --set api.enabled=false --set sftp.enabled=true
   --set sftp.apiURL=https://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token \
   --set-string sftp.apiCASecret=true
 render "$scratch/hostkey.yaml" --set sftp.enabled=true --set sftp.hostKeySecret=panel-host-key
-render "$scratch/metrics.yaml" --set sftp.enabled=true --set serviceMonitors.enabled=true \
-  --set serviceMonitors.scrapeNamespaceSelector.matchLabels.name=monitoring
+render "$scratch/metrics.yaml" --set sftp.enabled=true --set sftp.serviceMonitor.enabled=true \
+  --set sftp.serviceMonitor.scrapeNamespaceSelector.matchLabels.name=monitoring
 # Remote mode must refuse a plain-HTTP central API URL.
 if render /dev/null --set api.enabled=false --set sftp.enabled=true \
   --set sftp.apiURL=http://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token 2>/dev/null; then
@@ -174,7 +174,7 @@ assert env['GAMEPLANE_SFTP_METRICS_ADDR']=='', env
 assert env['GAMEPLANE_SFTP_MAX_PREAUTH_PER_IP']=='8', env
 dep=find(local,'Deployment','gameplane-sftp')
 assert [p['name'] for p in dep['spec']['template']['spec']['containers'][0]['ports']]==['ssh'], dep['spec']['template']['spec']['containers'][0]['ports']
-assert find(local,'Service','gameplane-sftp-metrics') is None, 'metrics Service rendered without serviceMonitors'
+assert find(local,'Service','gameplane-sftp-metrics') is None, 'metrics Service rendered without sftp.serviceMonitor.enabled'
 assert len(np_local:=find(local,'NetworkPolicy','gameplane-sftp')['spec']['ingress'])==1, np_local
 assert 'GAMEPLANE_SFTP_ALLOW_INSECURE_API' not in env_of(remote), 'remote mode must not allow plain HTTP'
 

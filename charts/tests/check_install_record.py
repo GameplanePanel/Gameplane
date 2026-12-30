@@ -9,7 +9,7 @@ from check_gateway import one, render
 
 KEYS = {
     "version", "gamesNamespaces", "networkPolicies", "apiEnabled", "operatorEnabled", "standalone",
-    "imageRegistry", "imageTag", "imagePullSecrets", "podSecurityVersion", "clusterID",
+    "imageRegistry", "imageTag", "imagePullSecrets", "podSecurityVersion", "clusterID", "databaseInstances", "databaseBackup",
 }
 ADDONS = ["dns", "sftp", "mcp-server", "audit-syslog-bridge", "telemetry-receiver", "monitoring", "node-diagnostics"]
 
@@ -51,6 +51,8 @@ def main():
     assert data["imagePullSecrets"] == ""
     assert data["podSecurityVersion"] == "v1.34"
     assert data["clusterID"] == ""
+    # No bundled database: the monitoring add-on renders nothing for one.
+    assert (data["databaseInstances"], data["databaseBackup"]) == ("0", "false")
     assert addon_mounts(default, "Deployment", "gameplane-api", "api") == sorted(ADDONS)
     assert addon_mounts(default, "Deployment", "gameplane-operator", "manager") == ["dns", "node-diagnostics"]
 

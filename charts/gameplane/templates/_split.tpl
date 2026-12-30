@@ -8,6 +8,9 @@ setting, then the add-on chart that replaces it. An add-on's PR adds its line.
 */ -}}
 {{- define "gameplane.oldSettings" -}}
 api.telemetry.receiver.enabled gameplane-telemetry-receiver
+grafanaDashboards.enabled gameplane-monitoring
+prometheusRules.enabled gameplane-monitoring
+serviceMonitors.enabled gameplane-monitoring
 {{- end -}}
 
 {{- /*

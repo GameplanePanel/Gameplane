@@ -1,7 +1,8 @@
 {{- /*
 Only the panel, the other copies and CloudNativePG reach the bundled database
 (spec 055, FR-007). Enforced where the cluster's network plugin enforces
-NetworkPolicy.
+NetworkPolicy. The monitoring add-on opens the metrics port 9187 with a rule
+of its own (charts/gameplane-monitoring).
 */ -}}
 {{- $db := include "gameplane.database" . | fromJson }}
 {{- if $db.bundled }}
@@ -56,14 +57,4 @@ spec:
       ports:
         - { protocol: TCP, port: 5432 }
         - { protocol: TCP, port: 8000 }
-    {{- if .Values.serviceMonitors.enabled }}
-    {{- with .Values.serviceMonitors.scrapeNamespaceSelector }}
-    # Metrics of each copy, only for the Prometheus namespace named for the
-    # agents. Without that name the port stays closed.
-    - from:
-        - namespaceSelector: {{- toYaml . | nindent 12 }}
-      ports:
-        - { protocol: TCP, port: 9187 }
-    {{- end }}
-    {{- end }}
 {{- end }}

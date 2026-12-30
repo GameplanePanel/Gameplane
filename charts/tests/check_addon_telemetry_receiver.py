@@ -114,6 +114,15 @@ def check_network_rules(chart):
     ingress = one(monitored, "NetworkPolicy", NAME)["spec"]["ingress"]
     dashboard = {"ports": [{"protocol": "TCP", "port": 8081}]}
     assert ingress[1:] == [{"from": peers, **dashboard}, {"from": [{"namespaceSelector": selector}], **dashboard}], ingress
+    # The alert reads that target, so it comes only with the monitor.
+    monitor = {"enabled": True, "scrapeNamespaceSelector": selector}
+    alerting = render(chart, **TOKEN, serviceMonitor=monitor, prometheusRule={"enabled": True, "labels": {"release": "prom"}})
+    rule = one(alerting, "PrometheusRule", NAME)
+    assert rule["metadata"]["labels"]["release"] == "prom"
+    assert [r["alert"] for r in rule["spec"]["groups"][0]["rules"]] == ["GameplaneTelemetryReceiverDown"], rule
+    for quiet in (render(chart, **TOKEN, serviceMonitor=monitor), render(chart, **TOKEN, prometheusRule={"enabled": True}),
+                  render(chart, serviceMonitor=monitor, prometheusRule={"enabled": True})):
+        assert "PrometheusRule" not in [obj["kind"] for obj in quiet], kinds(quiet)
     # Without a dashboard token there is no dashboard listener to open.
     closed = render(chart, dashboard={"ingressFrom": peers}, serviceMonitor={"enabled": True, "scrapeNamespaceSelector": selector})
     assert len(one(closed, "NetworkPolicy", NAME)["spec"]["ingress"]) == 1

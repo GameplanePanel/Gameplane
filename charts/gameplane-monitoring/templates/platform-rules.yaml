@@ -1,10 +1,9 @@
-{{- if and .Values.prometheusRules.enabled (not .Values.api.standalone) }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- if and .Values.rules.enabled (not $install.standalone) }}
 {{- $ns := .Release.Namespace }}
-{{- $api := eq (include "gameplane.apiEnabled" .) "true" }}
-{{- $operator := eq (include "gameplane.operatorEnabled" .) "true" }}
-{{- $sftp := and (.Values.sftp | default dict).enabled .Values.serviceMonitors.enabled }}
-{{- $dns := and (eq (include "gameplane.dnsEnabled" .) "true") .Values.serviceMonitors.enabled }}
-{{- if or $api $operator $sftp $dns }}
+{{- $api := $install.apiEnabled }}
+{{- $operator := $install.operatorEnabled }}
+{{- if or $api $operator }}
 # Control-plane, backup and game-server alerts. Runbooks: docs/monitoring.md.
 # "(x unless x offset W) > 0" also catches a counter's first event, which
 # increase() cannot see.
@@ -14,8 +13,8 @@ metadata:
   name: gameplane-platform
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
-    {{- with .Values.prometheusRules.labels }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
+    {{- with .Values.rules.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
@@ -110,7 +109,7 @@ spec:
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneloginfailures
 {{- end }}
 {{- if $operator }}
-{{- $games := join "|" (include "gameplane.operatorGameNamespaces" . | fromJsonArray) }}
+{{- $games := join "|" (splitList "," $install.gamesNamespaces) }}
     - name: gameplane.platform
       rules:
 {{- if .Values.serviceMonitors.enabled }}
@@ -209,32 +208,6 @@ spec:
             summary: Game volume of {{`{{ $labels.namespace }}`}}/{{`{{ $labels.server }}`}} is over 90% full
             description: Delete old files or worlds, or grow the PersistentVolumeClaim.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedisknearlyfull
-{{- end }}
-{{- if $sftp }}
-    - name: gameplane.sftp
-      rules:
-        - alert: GameplaneSFTPDown
-          expr: |
-            absent(up{namespace="{{ $ns }}",gameplane_component="sftp"} == 1)
-          for: 5m
-          labels: { severity: warning, namespace: {{ $ns | quote }} }
-          annotations:
-            summary: Gameplane SFTP endpoint has no healthy metrics target
-            description: Check the gameplane-sftp pods and logs, then Prometheus targets and NetworkPolicy.
-            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanesftpdown
-{{- end }}
-{{- if $dns }}
-    - name: gameplane.dns
-      rules:
-        - alert: GameplaneDNSHubDown
-          expr: |
-            absent(up{namespace="{{ $ns }}",gameplane_component="dns-hub"} == 1)
-          for: 5m
-          labels: { severity: warning, namespace: {{ $ns | quote }} }
-          annotations:
-            summary: Gameplane DNS hub has no healthy metrics target
-            description: Check the gameplane-dns-hub pods and logs, its TLS Secret, and Prometheus targets.
-            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanednshubdown
 {{- end }}
 {{- end }}
 {{- end }}

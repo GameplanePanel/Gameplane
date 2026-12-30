@@ -679,6 +679,8 @@ bucket_addons() { cat <<'EOF'
 TestAddon_TelemetryReceiver_InstallRemove
 TestAddon_UpgradeSplit_TelemetryReceiver
 TestAddon_UpgradeSplit_NothingToMove
+TestAddon_UpgradeSplit_Monitoring
+TestAddon_Monitoring_InstallRemove
 EOF
 }
 
