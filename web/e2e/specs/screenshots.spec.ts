@@ -148,8 +148,8 @@ test.describe("@screenshots dashboard gallery", () => {
     await page.goto("/servers/mc-survival");
     // Click Console tab to navigate to the correct tab
     await clickTab(page, "Console");
-    // Wait for the connect line the terminal writes when the mocked WebSocket opens
-    await expect(page.getByText("— connected —").first()).toBeVisible({
+    // Wait for the last line of the mocked pod log stream
+    await expect(page.getByText("Server empty for 60 seconds, pausing").first()).toBeVisible({
       timeout: 15_000,
     });
     await shoot(page, "server-console");
