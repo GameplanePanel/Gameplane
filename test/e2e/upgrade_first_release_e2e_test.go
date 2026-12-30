@@ -119,7 +119,7 @@ func TestUpgrade_FromFirstRelease(t *testing.T) {
 		if me.Role != "operator" {
 			t.Errorf("role of %s on %s = %q, want operator", member, version, me.Role)
 		}
-		after := readUpgradeIdentity(ctx, t, "gameplane-agent-ca")
+		after := readUpgradeIdentity(t.Context(), t, "gameplane-agent-ca")
 		for name, want := range before {
 			if after[name] != want {
 				t.Errorf("upgrade to %s changed %s: before %s, after %s", version, name, want, after[name])
