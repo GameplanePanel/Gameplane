@@ -411,10 +411,19 @@ session, or the SFTP service token with a user's password.
 | DNS manager, syslog bridge, telemetry receiver | Nothing. It only proves who answers |
 | The CA (`gameplane-ca`) | Everything above: its holder can write any certificate |
 
-A stolen certificate works until its end, at most 90 days, and there is no list
-of revoked ones: [replace the CA](certificates.md#replace-the-ca) instead. Another
-install's certificates open nothing, also in the same cluster, because each
-install has its own CA.
+A stolen certificate works until its end, and there is no list of revoked ones.
+That is at most 90 days away, or what you set in `pki.certificateLifetime`.
+Replace the CA instead: [the generated one](certificates.md#replace-the-ca) or
+[one of your own](certificates.md#replace-a-ca-of-your-own).
+
+Another install's certificates open nothing, also in the same cluster, as long as
+each install has its own CA. Two installs with the same CA in
+`pki.caSecretRef.name` accept each other's certificates: give each its own.
+
+The table does not hold yet for an agent from before the single CA. It accepts
+any certificate of the old agent CA. If you supplied that CA yourself, it is also
+the CA of the install, so every certificate in the table opens such an agent
+until its server has moved.
 
 **Ports without a client certificate.** The dashboard's port, the port the API
 opens for the Ingress controller when `web.enabled=false`, and the telemetry

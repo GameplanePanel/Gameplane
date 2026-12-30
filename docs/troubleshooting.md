@@ -182,7 +182,7 @@ kubectl -n gameplane-system get configmap gameplane-pki-status -o jsonpath='{.da
 | 502 or `tls` errors from the Ingress controller after an upgrade | The dashboard speaks HTTPS. See [HTTPS between the Ingress controller and the dashboard](networking.md#https-between-the-ingress-controller-and-the-dashboard). |
 | `gameplane-pki-legacy` still lists a server | Its agent image is from before the single CA, often because the image is pinned (`operator.agentImage`, or `spec.agent.image` in the GameTemplate). Move the pin to this release; the server keeps working until then. |
 | SFTP, the syslog bridge or DNS stopped after an upgrade of the main chart | Upgrade that add-on to the same version. |
-| Everything fails with `certificate has expired or is not yet valid` | The clock of a node is wrong. A certificate is valid from one hour before it is issued, so a clock that is further behind refuses it. |
+| Everything fails with `certificate has expired or is not yet valid` | Look at the ends in `gameplane-pki-status` and at `problem` there. If the CA itself has ended, [replace it](certificates.md#replace-the-ca). If all are still valid, the clock of a node is wrong: a certificate is valid from one hour before it is issued, so a clock that is further behind refuses it. |
 
 To replace a certificate or the CA, see [certificates.md](certificates.md).
 

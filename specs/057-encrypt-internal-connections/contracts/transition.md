@@ -69,7 +69,7 @@ Preflight Job `gameplane-pki-preflight`, before anything changes:
 |---|---|
 | `gameplane-pki-legacy` missing, or `phase` is `unknown`, and an old authority Secret present | Fail: "upgrade to <transition release> first" |
 | `legacyDependents` not empty | Fail, listing them and the step: restart the server, or remove the pinned agent image |
-| `phase` of `gameplane-pki-status` is `rotating` or `unknown` | Fail: finish the CA replacement first |
+| `phase` of `gameplane-pki-status` is `rotating` or `unknown`, or `ca.crt` of a supplied CA holds more than one certificate | Fail: finish the CA replacement first. A supplied CA has no `phase` of its own, its owner takes the steps |
 | none of the above | Pass |
 
 Then the chart removes the old Secrets, the old Service port entries and the old values. The operator issues from the install CA for every server, including those that were stopped during the whole transition (FR-023), and receivers no longer contain the code path for an old authority.

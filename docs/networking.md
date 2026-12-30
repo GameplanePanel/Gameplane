@@ -676,6 +676,9 @@ spec:
       - { group: "", kind: ConfigMap, name: gameplane-ca-bundle }
 ```
 
+With `web.enabled=false` there is no Service `gameplane-web`. Write
+`gameplane-api` in its place, in `backendRefs`, `targetRefs` and `hostname`.
+
 ### Who may reach the dashboard's port
 
 The dashboard does not ask the controller for a certificate, so any Pod that may
@@ -697,6 +700,8 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+          podSelector:
+            matchLabels: { app.kubernetes.io/component: controller }
       ports:
         - { protocol: TCP, port: 8443 }
         - { protocol: TCP, port: 8081 }

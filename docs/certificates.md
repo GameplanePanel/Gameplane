@@ -43,6 +43,10 @@ The operator does the same for a game server:
 kubectl -n <namespace> delete secret <server>-agent-tls
 ```
 
+Do this only while the server's configuration is valid. The operator refuses a
+server with an invalid one before it writes a missing certificate, and a Pod
+that starts without the Secret waits until you have fixed the configuration.
+
 The old certificate stays valid until its own end, at most 90 days away. If its
 key was stolen, replace the CA: that is what makes every older certificate
 worthless.
@@ -90,10 +94,12 @@ Then look at `installCAFingerprint` in `gameplane-pki-status`: it is a new one.
   keeps its certificate for as long as it runs. A connection that opens to it
   after the second step fails. Start the export or upload again, or replace the
   CA when none is running.
-- **Your own copies.** A Prometheus that runs in another namespace, an Ingress
-  controller or a reverse proxy that has a copy of the CA or of the monitoring
-  certificate needs the new ones. Copy them during `reissue`, while both CAs are
-  valid.
+- **Your own copies of the CA.** An Ingress controller, a reverse proxy or a
+  Prometheus in another namespace that has a copy needs the new one before
+  `reissue` starts. Copy `gameplane-ca-bundle` during `trust-both`: it then holds
+  both CAs. Copy it once more after the end, so that the old CA goes there too.
+- **Your own copies of the monitoring certificate.** Copy the new one during
+  `reissue`. The old one stops working with `finish`.
 - **Remote clusters.** Every cluster has a CA of its own. Repeat the command on
   each one you want to change. The link between the panel and a gateway does not
   use this CA.
@@ -108,10 +114,12 @@ all of them are trusted, and the one that belongs to `ca.key` signs.
 2. Put the key of the new CA into `ca.key`. Leave both certificates in `ca.crt`.
 3. Remove the certificate of the old CA from `ca.crt`.
 
-After each step wait one minute, so that the issuer has seen the change, and then
-until all parts follow:
+After each step wait until the issuer has seen the change, and then until all
+parts follow. If the first command runs into its time limit, the change has not
+arrived in the cluster: do not go on to the next step.
 
 ```sh
+kubectl -n gameplane-system wait --for=jsonpath='{.data.settled}'=false configmap/gameplane-pki-status --timeout=20m
 kubectl -n gameplane-system wait --for=jsonpath='{.data.settled}'=true configmap/gameplane-pki-status --timeout=20m
 ```
 
@@ -125,12 +133,13 @@ put the new certificate and key in at once.
 
 The panel keeps its CA in the volume `panel-pki`. To replace it, remove the
 volume and start the panel again. The panel is away for a few seconds; the game
-servers it manages run in other clusters and do not notice.
+servers it manages run in other clusters and do not notice. Run this where you
+started the panel, in the root of the repository:
 
 ```sh
-docker compose down
+docker compose -f deploy/standalone/compose.yaml down
 docker volume rm "$(docker volume ls -q --filter label=com.docker.compose.volume=panel-pki)"
-docker compose up -d
+docker compose -f deploy/standalone/compose.yaml up -d
 ```
 
 A reverse proxy in front of the panel needs the new CA certificate, see
