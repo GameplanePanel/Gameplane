@@ -352,6 +352,8 @@ If only one add-on is the problem, you do not need to go back: uninstall that ad
      --version 0.7.0 --namespace gameplane-system -f old-values.yaml
    ```
 
-4. Restore the panel's database from the backup: [SQLite](../disaster-recovery.md#3-restore-the-panel-database) or [the bundled PostgreSQL](../panel-recovery.md#restore). Until then the panel does not start.
+4. Restore the panel's database from the backup. Until then the panel does not start.
+   - **SQLite:** the restore needs an empty volume, and the current one holds the 0.7.1 database. Follow [Replace a lost SQLite volume](../disaster-recovery.md#replace-a-lost-sqlite-volume) with the 0.7.0 chart and `old-values.yaml`. It creates the empty volume, and leads you through the restore. Keep the old volume until the panel works.
+   - **Bundled PostgreSQL:** follow [Restore](../panel-recovery.md#restore).
 
 The SFTP and DNS zone Services are created again, so a cloud load balancer can give them another address. The DNS certificates are new too. They are used only between Gameplane's own parts.
