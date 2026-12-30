@@ -10,10 +10,42 @@ import (
 const agentTokenVolumeName = "agent-api-token"
 const workloadSecurityLabel = "gameplane.local/workload-security"
 
+// Values of the workloadSecurityLabel annotation. A pod without it was
+// rendered while --restricted-workloads was off.
+const (
+	workloadProfileRestricted = "restricted"
+	// workloadProfileImageDefault marks a game that names no user, so it runs
+	// as its image's own default user, which may be root.
+	workloadProfileImageDefault = "image-default"
+)
+
 // restrictedIdentityMessage is the failure reported for a restricted server
 // whose effective identity is not usable (OD-5 A: validation uses the effective
 // values, so an override is refused by the same rule as a template default).
-const restrictedIdentityMessage = "restricted workload requires template security.runAsUser and security.fsGroup greater than zero, and a positive security.runAsGroup when specified; use an image compatible with that identity"
+const restrictedIdentityMessage = "restricted workload requires template security.runAsUser and security.fsGroup greater than zero, and a positive security.runAsGroup when specified; use an image compatible with that identity, or, when no user is set, set podSecurity.enforceRestricted=auto in the chart to run as the image's default user"
+
+// workloadProfile returns the security profile one server is rendered with.
+// With AllowImageDefaultUser, a server whose effective run-as user is unset
+// keeps its image's default user; every other server stays Restricted.
+func (r *GameServerReconciler) workloadProfile(sec resolvedGameSecurity) string {
+	switch {
+	case !r.RestrictedWorkloads:
+		return ""
+	case r.AllowImageDefaultUser && sec.RunAsUser.Value == nil:
+		return workloadProfileImageDefault
+	default:
+		return workloadProfileRestricted
+	}
+}
+
+// validateWorkloadIdentity refuses a server whose effective identity does not
+// fit the Restricted profile it would be rendered with.
+func (r *GameServerReconciler) validateWorkloadIdentity(sec resolvedGameSecurity) error {
+	if r.workloadProfile(sec) != workloadProfileRestricted {
+		return nil
+	}
+	return validateRestrictedSecurity(sec)
+}
 
 // Images must declare their compatible numeric identity; guessing from an
 // image name or trusting an unknown image USER only moves failure to kubelet.

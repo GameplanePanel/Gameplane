@@ -410,7 +410,7 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 		if bound := nc.Annotations[capturePodUIDAnnotation]; bound != "" && bound != string(pod.UID) {
 			return r.failWithReason(ctx, &nc, "PodRestarted", "game pod changed before capture start was confirmed")
 		}
-		if r.RestrictedWorkloads || gs.Spec.Capture.NodeDiagnostic || pod.Annotations[workloadSecurityLabel] == "restricted" {
+		if r.RestrictedWorkloads || gs.Spec.Capture.NodeDiagnostic || pod.Annotations[workloadSecurityLabel] != "" {
 			return r.fail(ctx, &nc, "capture backend changed after authorization")
 		}
 
@@ -566,7 +566,7 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		if !owned || pod.Annotations[workloadSecurityLabel] == "restricted" {
+		if !owned || pod.Annotations[workloadSecurityLabel] != "" {
 			return r.completeRequestedStop(ctx, &nc)
 		}
 
@@ -1299,7 +1299,7 @@ func (r *NetworkCaptureReconciler) checkCaptureStart(ctx context.Context, nc *ga
 		if err != nil || pod.Spec.NodeName != nc.Annotations[nodeCaptureNodeAnnotation] || id != nc.Annotations[nodeCaptureContainerAnnotation] {
 			return captureChanged(nc)
 		}
-	} else if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] == "restricted" {
+	} else if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] != "" {
 		return captureChanged(nc)
 	}
 	return r.checkCaptureCurrent(ctx, nc)

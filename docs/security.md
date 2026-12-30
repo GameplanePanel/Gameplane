@@ -598,7 +598,26 @@ the image's own default user, which may be root. The operator sets no
 container runtime's defaults. This keeps arbitrary third-party game images
 working unchanged.
 
-The default `podSecurity.enforceRestricted=true` enables Restricted admission and the nonroot workload profile. Game and config-init containers use a positive
+`podSecurity.enforceRestricted` has three values:
+
+| Value | A game with a user and `fsGroup` | A game that sets no user | Namespace level |
+| --- | --- | --- | --- |
+| `auto` (default) | Restricted profile | runs as its image's default user | `baseline` |
+| `true` (enforced) | Restricted profile | refused | `restricted` |
+| `false` | legacy profile | runs as its image's default user | none |
+
+The image's default user is often root inside the container. With `auto`, the
+`baseline` level still refuses privileged containers, host namespaces, host
+paths and host ports, but a root process in a container has a larger attack
+surface than a Restricted one. Set `true` when you do not trust the people who
+run or configure the games. Kubernetes applies one level per namespace, so
+under `auto` the operator, not admission, keeps the other games Restricted.
+
+With `auto`, a game without a user gets the same container settings as the
+legacy profile above. A template that explicitly asks for user 0 is still
+refused. Hostport exposure is refused under both `auto` and `true`.
+
+`podSecurity.enforceRestricted=true` enables Restricted admission and requires the nonroot workload profile for every game. Game and config-init containers use a positive
 template UID/GID, `runAsNonRoot`, no privilege escalation, `drop: [ALL]`, and
 `RuntimeDefault` seccomp. The operator rejects templates without positive
 `security.runAsUser` and `security.fsGroup` (and a positive `runAsGroup` when
@@ -607,6 +626,7 @@ LoadBalancer with Restricted admission. Administrators must choose a compatible
 image and migrate existing data ownership; numeric identities cannot prove
 image compatibility. Enabling the profile rolls existing game Pods once. PSA
 is pinned to `v1.34`; `podSecurity.version` accepts another tested minor.
+Games that keep the Restricted profile under `auto` get the same settings.
 Config bootstrap uses the declared fsGroup as its primary group even on
 volumes that do not apply fsGroup ownership automatically. Repeated starts
 preserve already-correct group-write permissions on root-owned config files.

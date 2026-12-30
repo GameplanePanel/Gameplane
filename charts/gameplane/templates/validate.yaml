@@ -92,6 +92,9 @@
 {{- fail "capture.nodeDiagnostics.maxCaptures must be positive" }}
 {{- end }}
 {{- end }}
+{{- if not (has (toString .Values.podSecurity.enforceRestricted) (list "auto" "true" "false")) }}
+{{- fail "podSecurity.enforceRestricted must be auto, true or false" }}
+{{- end }}
 {{- if not (regexMatch "^v1\\.[0-9]+$" (.Values.podSecurity.version | default "v1.34")) }}
 {{- fail "podSecurity.version must pin a Kubernetes minor such as v1.34" }}
 {{- end }}

@@ -13,7 +13,8 @@
 # "Hardened hosting profile" before applying this to an existing install.
 
 podSecurity:
-  # Restricted Pod Security for every game pod (already the default).
+  # Restricted Pod Security for every game pod. Refuses games that would run
+  # as their image's default user (often root), which the default allows.
   enforceRestricted: true
 
 operator:
