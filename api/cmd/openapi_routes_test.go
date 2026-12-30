@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"sigs.k8s.io/yaml"
 
+	"github.com/GameplanePanel/gameplane/addon"
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -39,6 +40,7 @@ const openAPIControlNS = "gameplane-system"
 var openAPIMountCalls = []string{
 	"handlers.MountAccessBlocks",
 	"handlers.MountAccessReview",
+	"handlers.MountAddonsWithInstaller",
 	"handlers.MountAudit",
 	"handlers.MountAuditedRoles",
 	"handlers.MountAuthProviderSecrets",
@@ -146,6 +148,7 @@ func mountOpenAPIRoutes(r chi.Router) {
 		handlers.MountClusterActions(p, k8s, true, "")
 		handlers.MountClustersWithSFTP(p, reg, k8s, openAPIControlNS, true, sftp)
 		handlers.MountInstallation(p, store, false, "test")
+		handlers.MountAddonsWithInstaller(p, addon.NewReader("", "", nil), "", openAPIControlNS, &handlers.AddonInstaller{}, nil)
 		handlers.MountEvents(p, reg)
 		handlers.MountDestinations(p, reg)
 		handlers.MountTunnelCredentials(p, reg)

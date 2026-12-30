@@ -50,7 +50,7 @@ trap cleanup EXIT
 
 die() {
   echo "✗ $*" >&2
-  exit 1
+  exit 2
 }
 
 # version_gt A B: true when semver-like tag A is newer than B.
@@ -115,7 +115,12 @@ if [[ -f "$ALLOWED_BREAKS" ]]; then
   breaking_args+=(--err-ignore "$ALLOWED_BREAKS")
 fi
 
-if ! "${oasdiff[@]}" "${breaking_args[@]}"; then
+status=0
+"${oasdiff[@]}" "${breaking_args[@]}" || status=$?
+# `go run` exits 1 whatever the program's own code was, so a file that oasdiff
+# cannot read is told apart by asking it for a report that never fails.
+if ((status != 0)); then
+  "${oasdiff[@]}" breaking "$BASE_FILE" "$NEW_FILE" >/dev/null || die "oasdiff could not compare the two files"
   cat >&2 <<EOF
 
 ✗ The API is broken: this change removes or alters a route or field that clients use.

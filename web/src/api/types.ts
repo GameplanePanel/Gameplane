@@ -4469,6 +4469,183 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/addons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the add-ons and whether they are installed
+         * @description Administrators only.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Every add-on, installed or not */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Version of the panel, without a leading v. */
+                            panelVersion: string;
+                            addons: {
+                                /** @description dns, sftp, mcp-server, audit-syslog-bridge, telemetry-receiver, monitoring or node-diagnostics. */
+                                name: string;
+                                /** @description Name of the Helm chart. */
+                                chart: string;
+                                installed: boolean;
+                                /** @description Empty when the add-on is not installed or its record is unreadable. */
+                                version: string;
+                                /** @description ok, behind, ahead or unreadable, compared with the panel. Empty when the add-on is not installed. */
+                                state: string;
+                                /** @description Only for an add-on that is not installed. */
+                                installCommand?: string;
+                                /** @description Only for an add-on that is behind the panel. */
+                                upgradeCommand?: string;
+                                /** @description argocd, flux or other, when something other than Helm manages the add-on. */
+                                manager?: string;
+                                /** @description What the caller can start now: install or upgrade. */
+                                action?: string;
+                                /** @description A run that is going on, or the last one when it failed. */
+                                run?: {
+                                    /** @description install or upgrade. */
+                                    action: string;
+                                    /** @description running or failed. */
+                                    state: string;
+                                    requestedBy: string;
+                                    /** Format: date-time */
+                                    startedAt: string;
+                                    error?: string;
+                                };
+                            }[];
+                            /** @description Absent while installing add-ons from the panel is turned off. */
+                            install?: {
+                                /** @description False while the installer does not report. */
+                                available: boolean;
+                                /** @description True for the primary administrator only. */
+                                allowed: boolean;
+                                /** @description Version that an install or upgrade brings. */
+                                version?: string;
+                                /** @description Where the add-ons are installed. */
+                                namespace: string;
+                            };
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Not an administrator */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/addons/{name}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install or upgrade an add-on
+         * @description Primary administrator only. The route exists only while installing add-ons from the panel is turned on (addonInstaller.enabled). The result is in the run field of GET /admin/addons.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        action: "install" | "upgrade";
+                        /** @description Answers of the short form. Each add-on accepts only its own of these keys: providers, zoneServiceType, serviceType, publicAddress, collectorAddress, protocol, storageSize, prometheusNamespace, releaseLabel and storageClass. */
+                        settings?: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Run asked for */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid request or setting */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Not the primary administrator */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such add-on, or installing from the panel is turned off */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A run is already going on, or the add-on cannot be changed this way now */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The installer is not running */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/audit": {
         parameters: {
             query?: never;

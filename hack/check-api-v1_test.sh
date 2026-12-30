@@ -86,8 +86,14 @@ BASE="$tmp/baseline.yaml"
 cp "$SRC" "$BASE"
 
 run_gate() {
-  local new="$1"
-  API_V1_BASELINE_FILE="$BASE" API_V1_FILE="$new" "$CHECK"
+  local new="$1" status=0
+  API_V1_BASELINE_FILE="$BASE" API_V1_FILE="$new" "$CHECK" || status=$?
+  # 1 is a breaking change. Anything else means that the check could not run.
+  if ((status > 1)); then
+    echo "✗ gate could not run (exit ${status})" >&2
+    exit 1
+  fi
+  return "$status"
 }
 
 echo "== Case 1: identical files (expect PASS)"
