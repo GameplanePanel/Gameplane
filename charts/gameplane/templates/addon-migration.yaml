@@ -18,10 +18,21 @@ the next upgrade tries it again.
 {{- $telemetry := .Values.api.telemetry | default dict }}
 {{- /* Before 0.7.1 a receiver without this setting, from --reuse-values since
 v0.2.0-beta.8, had no volume. A values file without it got the default, true,
-and has one. */}}
+and has one. After a failed move the Deployment is gone, so the next upgrade
+reads what the Secret of the first one says. */}}
 {{- $receiver := deepCopy ($telemetry.receiver | default dict) }}
 {{- $receiverName := "gameplane-telemetry-receiver" }}
-{{- if and (not (hasKey ($receiver.persistence | default dict) "enabled")) (lookup "apps/v1" "Deployment" .Release.Namespace $receiverName) (not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (print $receiverName "-data"))) }}
+{{- $noVolume := false }}
+{{- if not (hasKey ($receiver.persistence | default dict) "enabled") }}
+{{- if not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (print $receiverName "-data")) }}
+{{- $noVolume = not (empty (lookup "apps/v1" "Deployment" .Release.Namespace $receiverName)) }}
+{{- with lookup "v1" "Secret" .Release.Namespace $name }}
+{{- $kept := (((index (.data | default dict) "values.json" | default "" | b64dec | fromJson).telemetry | default dict).receiver | default dict).persistence | default dict }}
+{{- $noVolume = or $noVolume (and (hasKey $kept "enabled") (not $kept.enabled)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $noVolume }}
 {{- $_ := set $receiver "persistence" (merge (dict "enabled" false) ($receiver.persistence | default dict)) }}
 {{- end }}
 {{- $old := dict
