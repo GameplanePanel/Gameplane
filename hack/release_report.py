@@ -66,16 +66,22 @@ FACTS = {
 
 # --- Reading CI ------------------------------------------------------------------
 
+ESCAPES_FLAG = "--allow-escape-sequences"
+
+
 def gh(path, attempts=5):
     """GET an API path. Large Actions listings answer 502 now and then, so retry."""
+    command = ["gh", "api", path]
     for attempt in range(1, attempts + 1):
-        done = subprocess.run(["gh", "api", path], capture_output=True, check=False)
+        done = subprocess.run(command, capture_output=True, check=False)
         if done.returncode == 0:
             return done.stdout.decode("utf-8", "replace")
         error = done.stderr.decode("utf-8", "replace").strip()
         if "HTTP 404" in error or "HTTP 410" in error:
             break
-        if attempt < attempts:
+        if ESCAPES_FLAG in error and ESCAPES_FLAG not in command:
+            command.append(ESCAPES_FLAG)  # newer gh refuses the colours in a job log
+        elif attempt < attempts:
             time.sleep(attempt * 2)
     raise RuntimeError(f"GET {path}: {error}")
 
