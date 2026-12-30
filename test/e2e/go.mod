@@ -18,7 +18,7 @@ require (
 	github.com/GameplanePanel/gameplane/gameproto v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/telemetryschema v0.0.0
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/gopacket/gopacket v1.8.1
 	github.com/klauspost/compress v1.21.0
 	github.com/minio/minio-go/v7 v7.4.1

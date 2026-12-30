@@ -22,7 +22,7 @@ require (
 	github.com/GameplanePanel/gameplane/gameaction v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/prometheus/client_golang v1.25.0
 	golang.org/x/crypto v0.62.0

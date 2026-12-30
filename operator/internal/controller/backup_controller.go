@@ -1176,7 +1176,12 @@ func volumeSnapshotsAvailable(rm meta.RESTMapper) bool {
 // Both errors stay visible in the container log. A wrong password (exit 12)
 // never means a missing repository, so it ends the container with that code,
 // which the Backup status keeps, instead of the plain 1 of a refused init.
-const resticInitScript = "restic cat config --no-lock >/dev/null || { [ $? -ne 12 ] || exit 12; restic init; }"
+//
+// On S3, restic keeps retrying to read from a bucket that does not exist, for
+// longer than a backup should wait, while `restic init` creates the bucket. So
+// S3 tries init first, quietly, because every later backup is refused there.
+const resticInitScript = `case "$RESTIC_REPOSITORY" in s3:*) restic init >/dev/null 2>&1 && exit 0 ;; esac; ` +
+	"restic cat config --no-lock >/dev/null || { [ $? -ne 12 ] || exit 12; restic init; }"
 
 // buildBackupPodSpec produces the pod for a single restic backup.
 //
@@ -1184,8 +1189,8 @@ const resticInitScript = "restic cat config --no-lock >/dev/null || { [ $? -ne 1
 //   - initContainer "restic-init": idempotently prepares the repo so a
 //     first-ever Backup against an empty bucket succeeds. `restic cat
 //     config` returns 0 if the repo exists; otherwise we run `restic
-//     init` to create it. RepositoryGate keeps two Jobs from doing this at
-//     once.
+//     init` to create it. S3 runs `restic init` first. RepositoryGate
+//     keeps two Jobs from doing this at once.
 //   - container "restic": runs the actual `restic backup --json` with
 //     spec.tags appended to the default "gameplane" tag.
 //
