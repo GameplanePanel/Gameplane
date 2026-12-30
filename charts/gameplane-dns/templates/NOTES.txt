@@ -1,0 +1,9 @@
+The DNS hub and {{ include "gameplane-dns.managers" . | fromJsonArray | join ", " }} manager are installed.
+The operator starts building DNS records for game servers within two minutes.
+
+Connect a zone in Admin Settings, DNS zones. Guide:
+https://github.com/GameplanePanel/Gameplane/blob/master/docs/dns.md
+
+This cluster signs its records as {{ include "gameplane-dns.clusterID" . | quote }}. `helm uninstall`
+keeps that identity, the DNS credential namespaces and every record at your
+provider.

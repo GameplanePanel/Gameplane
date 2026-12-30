@@ -46,13 +46,10 @@ def check_checkout():
 
     # Explicit component overrides keep the configured policy, even on a checkout.
     custom = "registry.example/pinned:123"
-    manifests = render(CHART, "--set-string", f"image.tag=,image.pullPolicy=Never,operator.agentImage={custom}",
-                       "--set", "sftp.enabled=true,mcpServer.enabled=true,api.telemetry.receiver.enabled=true",
-                       "--set-string", f"sftp.image={custom}")
-    policies = check_images(manifests, DEFAULT_REGISTRY, "edge", "Always", custom)
-    assert policies[custom] == "Never"
-    assert policies[f"{DEFAULT_REGISTRY}/mcp-server:edge"] == "Always"
-    assert policies[f"{DEFAULT_REGISTRY}/telemetry-receiver:edge"] == "Always"
+    manifests = render(CHART, "--set-string", f"image.tag=,image.pullPolicy=Never,operator.agentImage={custom}")
+    check_images(manifests, DEFAULT_REGISTRY, "edge", "Always", custom)
+    # Optional components are add-on charts (spec 058): their checkout images and
+    # pull policies are checked in charts/tests/check_addon_*.py.
     assert "--agent-image-pull-policy=Never" in manifests
     assert always_pull_images(manifests) == {f"{DEFAULT_REGISTRY}/{name}:edge" for name in DYNAMIC_COMPONENTS - {"agent"}}
 

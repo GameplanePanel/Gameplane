@@ -25,12 +25,12 @@ flowchart LR
       parts["the feature's parts"]
     end
     ir -->|read at install| addon
-    pr -->|read every 30 s| api
-    pr -->|read every 30 s| op
+    pr -->|mounted, read every 30 s| api
+    pr -->|mounted, read every 30 s| op
     ho -.->|keeps and re-assigns<br/>data, keys, addresses| parts
 ```
 
-The design comes from reading the chart and the code on master `4d4ef80`. Nothing was run on a cluster yet; [research.md](research.md#r12-not-measured-yet) lists what must be measured first.
+The design comes from reading the chart and the code on master `4d4ef80`. Items 1 to 4 were measured on 2026-12-25; [research.md](research.md#r12-measured-and-not-measured-yet) lists the results and what is still to measure.
 
 ## Technical Context
 
@@ -87,6 +87,7 @@ specs/058-split-helm-chart/
 ├── contracts/
 │   ├── charts.md               # the charts, their fixed names and the rules they follow
 │   ├── addon-presence.md       # presence record, install record, the API route
+│   ├── panel-install.md        # installing and upgrading from the panel (User Story 6)
 │   ├── handover.md             # the hand-over step and its list
 │   ├── chart-values.md         # old settings, where each went, what stays
 │   └── size-budget.md          # the numbers CI enforces
@@ -115,7 +116,7 @@ charts/
 addon/                                 # new stdlib-only module in go.work: names, keys, decoding of a presence record
 api/
 ├── cmd/main.go                        # the five switches stop being flags
-├── internal/addons/                   # reader (every 30 s), state for handlers
+├── internal/handlers/addons.go        # GET /admin/addons; the reader itself is addon.Reader in the shared addon/ module
 ├── internal/audit/, telemetry/        # webhook target and endpoint can change at run time
 └── internal/handlers/                 # GET /api/v1/admin/addons; SFTP cards read the record
 operator/
@@ -133,6 +134,19 @@ Makefile, deploy/kind/                 # dev and e2e installs learn add-ons
 test/e2e/                              # buckets install add-ons; upgrade case for the move
 docs/                                  # add-ons page, upgrade guide, every guide that names an old setting
 changelog/unreleased/                  # one "Breaking:" entry
+```
+
+User Story 6 adds:
+
+```text
+addon/form.go, run.go                  # the short form, a request, a run: one contract for the API and the installer
+operator/cmd/addon-installer/          # the installer's entrypoint
+operator/internal/addoninstall/        # reads requests, runs Helm, writes the status
+operator/Dockerfile.addon-installer    # the installer, Helm 4 and the seven packaged charts
+hack/package-addons.sh                 # packages the charts for that image
+charts/gameplane/templates/addon-installer.yaml   # Deployment, rights, the two ConfigMaps; only with addonInstaller.enabled
+api/internal/handlers/addon_runs.go    # POST /admin/addons/{name}/runs, the state of runs, audit rows
+web/src/components/addons/             # buttons, forms, confirmation, run states
 ```
 
 Outside the main repository: `sftp`, `mcp` and `audit-syslog-bridge` (docs and settings that name an old setting), and `website` (15 pages, the add-ons page, the upgrade guide).
@@ -153,11 +167,14 @@ Stacked pull requests (GitHub stack), merged together between two releases so th
 | 6 | `feat/058-6-small-addons` | Bridge, MCP server, node diagnostics; the old flags and the old settings are removed everywhere; the size budget drops to 166,608 | `optional-components` bucket, quickstart 2 in full |
 | 7 | `feat/058-7-dashboard` | Admin Settings, Add-ons section; texts that named an old setting | Web tests, browser smoke test |
 | 8 | `docs/058-8-guides` | Add-ons page, upgrade guide, every guide, changelog; then the component and website pull requests | Quickstart 6 and 7, SC-008 search |
+| 9 | `feat/058-9-panel-install` | Install and upgrade from the panel (User Story 6): the installer and its image, the chart setting, the API with its audit rows, the dashboard after its approved drawings, docs | `TestAddon_PanelInstall` in the `addons` bucket (SC-009, SC-010) |
+| 10 | `feat/058-10-auto-migrate` | The automatic move of old settings (OD-7): the installer's migration mode, the hooks of the main chart, failures in the Add-ons section, docs | `TestUpgrade_SplitCharts` in the `upgrade-split` bucket, `TestAddon_UpgradeSplit_PartFails` in the `addons` bucket |
 
-Before pull request 2 relies on them, the eight items of [research R12](research.md#r12-not-measured-yet) are measured on a kind cluster.
+Before pull request 2 relies on them, the eight items of [research R12](research.md#r12-measured-and-not-measured-yet) are measured on a kind cluster.
 
 ## Complexity Tracking
 
 | Addition | Why needed | Simpler alternative rejected because |
 |---|---|---|
+| One more image, `addon-installer`, with rights close to cluster admin | FR-035: the API may not hold them, and an install needs them | A Job started by the API needs the same rights one step away: whoever may create Pods with that account holds them |
 | A library chart vendored into seven charts | The add-ons share labels, image rules, the preflight and the presence record | Copying them seven times fails the duplicate-code check and lets the charts drift apart |

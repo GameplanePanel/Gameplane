@@ -11,11 +11,17 @@ Runs in the main chart of the split release as a pre-upgrade hook, before Helm c
 
 An object that is absent, or already marked for an add-on, is skipped. The step is safe to run on every upgrade and changes nothing after the first.
 
+## Argo CD
+
+Argo CD renders offline and never as an upgrade, so the step above does not exist there ([R12](../research.md#r12-measured-and-not-measured-yet), item 5). With `argoCD.enabled` the main chart renders a PreSync Job instead, on every sync. For each listed object it sets `argocd.argoproj.io/sync-options: Prune=false` and removes `argocd.argoproj.io/tracking-id`. An absent object is skipped, and so is one whose `app.kubernetes.io/instance` label already names the add-on. The Helm ownership marks do not matter to Argo CD and are left alone.
+
+The Job looks for the diagnostics namespace under its default name, `gameplane-diagnostics`. A panel managed by Argo CD without `argoCD.enabled`, or with another diagnostics namespace, sets the mark by hand; the upgrade guide has the command.
+
 ## The list
 
 | Add-on | Objects |
 |---|---|
-| `gameplane-dns` | ConfigMap `gameplane-dns-identity`; the DNS CA Secret and each certificate Secret of `dns-tls.yaml`; the DNS credential namespaces; Service `gameplane-dns-zone-dns` |
+| `gameplane-dns` | ConfigMap `gameplane-dns-identity`; the DNS CA Secret and each certificate Secret of `dns-tls.yaml`; the DNS credential namespaces (named after the control-plane namespace, which the list writes as `$controlPlaneNamespace`); Service `gameplane-dns-zone-dns` |
 | `gameplane-sftp` | Secrets `gameplane-sftp-host-key`, `gameplane-sftp-service-token`; Service `gameplane-sftp` |
 | `gameplane-audit-syslog-bridge` | Secret `gameplane-audit-syslog-bridge-token` |
 | `gameplane-telemetry-receiver` | PersistentVolumeClaim `gameplane-telemetry-receiver-data` |
@@ -33,4 +39,4 @@ Not on the list, on purpose: Deployments, ServiceAccounts, roles, network rules,
 
 ## The way back
 
-The upgrade guide gives one command per add-on that returns ownership of its listed objects to the main release, to be run after `helm uninstall <add-on>` and before `helm rollback` of the main release to the release before the split.
+The upgrade guide gives one command per add-on that returns ownership of its listed objects to the main release, to be run after `helm uninstall <add-on>` and before `helm upgrade` of the main release to the version before the split. `helm rollback` is not used: Helm 3.13 refuses it over existing objects ([R12](../research.md#r12-measured-and-not-measured-yet), item 8).

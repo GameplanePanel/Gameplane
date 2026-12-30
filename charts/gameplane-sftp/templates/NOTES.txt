@@ -1,0 +1,10 @@
+The SFTP endpoint is installed on port {{ int .Values.port }} (Service gameplane-sftp, {{ .Values.serviceType }}).
+{{- if .Values.apiURL }}
+It logs in to the central panel at {{ .Values.apiURL }}. Enter its address and host key
+fingerprint there, in Admin Settings, Clusters.
+{{- else }}
+The panel accepts its logins within two minutes, when it has read this add-on's record.
+{{- end }}
+
+`helm uninstall` keeps the generated host key and service token, so clients do not see a
+changed host key after a later install.

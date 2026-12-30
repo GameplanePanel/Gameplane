@@ -6,6 +6,7 @@ import tempfile
 
 import yaml
 
+from check_addon_lib import base as addon_values, built as built_addon, render as render_addon
 from check_gateway import CHART, one, render, settings
 
 
@@ -83,19 +84,29 @@ def main():
     gateway = dict(settings(), **component)
     values = {
         "operator": dict(component, replicas=2, tunnelResources={"requests": {}, "limits": {}}, agentResources={"requests": {"cpu": "80m"}}),
-        "api": dict(component, audit={"webhook": {"syslogBridge": dict(component, enabled=True, syslog={"addr": "logs:514"})}}, telemetry={"receiver": dict(component, enabled=True)}),
-        "web": component, "mcpServer": dict(component, enabled=True), "gateway": gateway,
+        "api": component,
+        "web": component, "gateway": gateway,
         "crds": {"autoApply": placement},
     }
     production = render(values, upgrade=True)
-    for name in ["operator", "api", "web", "mcp-server", "gateway", "audit-syslog-bridge", "telemetry-receiver"]:
-        deployment = one(production, "Deployment", "gameplane-" + name)
+
+    def placed(objects, name):
+        deployment = one(objects, "Deployment", "gameplane-" + name)
         spec = deployment["spec"]["template"]["spec"]
         for key, expected in placement.items():
             assert spec[key] == expected, (name, key)
-        pdb = one(production, "PodDisruptionBudget", "gameplane-" + name)["spec"]
+        pdb = one(objects, "PodDisruptionBudget", "gameplane-" + name)["spec"]
         assert pdb["maxUnavailable"] == 1 and "minAvailable" not in pdb
         assert pdb["selector"]["matchLabels"].items() <= deployment["spec"]["template"]["metadata"]["labels"].items()
+
+    for name in ["operator", "api", "web", "gateway"]:
+        placed(production, name)
+    # Optional components are add-on charts (spec 058): same settings, at their top level.
+    for name, extra in (("telemetry-receiver", {}), ("mcp-server", {}),
+                        ("audit-syslog-bridge", {"syslog": {"addr": "logs:514"}, "authSecretRef": {"name": "audit-token"}})):
+        release = "gameplane-" + name
+        with built_addon(release) as chart:
+            placed(render_addon(chart, addon_values(**component, **extra), release=release), name)
     hook = one(production, "Job", "gameplane-crd-apply")["spec"]["template"]["spec"]
     for key, expected in placement.items():
         assert hook[key] == expected

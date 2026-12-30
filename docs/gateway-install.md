@@ -253,7 +253,8 @@ not use Gameplane's DNS. Add this rule to the ClusterRole of that identity:
   verbs: [list]
 ```
 
-`dns.panelSubjects` already grants it when the DNS layer is on.
+`panelSubjects` of the `gameplane-dns` add-on already grants it when the add-on is
+installed on this cluster.
 
 ### Remote security settings
 

@@ -5,7 +5,11 @@ import tempfile
 
 import yaml
 
+from check_addon_lib import beside, built
 from check_gateway import CHART, one, render
+
+# The seven add-ons whose presence records the API mounts (spec 058).
+ADDONS = ("dns", "sftp", "mcp-server", "audit-syslog-bridge", "telemetry-receiver", "monitoring", "node-diagnostics")
 
 
 EXPECTED_CRDS = {
@@ -318,13 +322,15 @@ def main():
     # must remain valid without a game-namespace scrape selector.
     values = {
         "operator": {"enabled": False}, "api": {"standalone": True},
-        "serviceMonitors": {"enabled": True}, "prometheusRules": {"enabled": True},
-        "grafanaDashboards": {"enabled": True}, "clusterOps": {"enabled": True},
-        "mcpServer": {"enabled": True}, "capture": {"enabled": True},
+        "clusterOps": {"enabled": True},
+        "capture": {"enabled": True},
     }
     for upgrade in (False, True):
         objects = render(values, upgrade=upgrade, include_crds=True)
         assert_crds(objects, set())
+        # Every part of the monitoring add-on is on by default.
+        with built("gameplane-monitoring") as monitoring:
+            objects = beside(monitoring, objects, release="gameplane-monitoring")
         for obj in objects:
             assert obj["kind"] not in {"ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding", "Namespace", "ModuleSource", "NetworkPolicy", "PodMonitor", "PrometheusRule", "Job"}, obj
             assert "operator" not in obj["metadata"]["name"], obj
@@ -341,11 +347,20 @@ def main():
         assert "--standalone" in container["args"]
         assert "--panel-key-file=/keys/panel.key" in container["args"]
         assert not any(arg.startswith("--agent-") for arg in container["args"])
-        assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"}]
+        # The add-on presence records (spec 058) are optional ConfigMap mounts:
+        # the panel reads them as files and still holds no Kubernetes token.
+        assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"}] + [
+            {"name": f"addon-{name}", "mountPath": f"/etc/gameplane/addons/{name}", "readOnly": True} for name in ADDONS
+        ] + [{"name": "addon-migration", "mountPath": "/etc/gameplane/addon-migration", "readOnly": True},
+             {"name": "addon-audit-bridge-token", "mountPath": "/etc/gameplane/addon-secrets/audit-syslog-bridge", "readOnly": True}]
         assert pod["volumes"] == [
             {"name": "data", "persistentVolumeClaim": {"claimName": "gameplane-api-data"}},
             {"name": "panel-key", "persistentVolumeClaim": {"claimName": "gameplane-api-key"}},
-        ]
+        ] + [
+            {"name": f"addon-{name}", "configMap": {"name": f"gameplane-addon-{name}", "optional": True}} for name in ADDONS
+        ] + [{"name": "addon-migration", "configMap": {"name": "gameplane-addon-migration", "optional": True}},
+             {"name": "addon-audit-bridge-token", "secret": {
+            "secretName": "gameplane-audit-syslog-bridge-token", "optional": True, "items": [{"key": "token", "path": "token"}]}}]
         one(objects, "PersistentVolumeClaim", "gameplane-api-key")
 
     # PostgreSQL needs persistent key custody, but no local database volume.

@@ -1,6 +1,6 @@
 # kube-prometheus-stack values that discover Gameplane's monitors, rules and
 # dashboards. Install the stack in the `monitoring` namespace, and Gameplane
-# with gameplane-values.yaml from this folder. See docs/monitoring.md.
+# with gameplane-monitoring-values.yaml from this folder. See docs/monitoring.md.
 #
 # helm upgrade --install monitoring \
 #   oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \

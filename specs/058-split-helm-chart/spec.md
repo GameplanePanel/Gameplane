@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: In progress; OD-1 to OD-6 are settled (see `OPEN-DECISIONS.md`). User Story 6 (install and upgrade add-ons from the panel) was added at the maintainer's request on 2026-12-26 and is not planned yet
+**Status**: In progress; OD-1 to OD-7 are settled (see `OPEN-DECISIONS.md`). User Story 6 (install and upgrade add-ons from the panel) was added at the maintainer's request on 2026-12-26 and is built with the split. The automatic move of User Story 1 (OD-7) was added at the maintainer's request on 2026-12-28
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 
@@ -58,16 +58,18 @@ Other facts that shape the scope:
 
 ### User Story 1 - A panel with optional features moves to the split release without losing anything (Priority: P1)
 
-An admin runs a panel with DNS, SFTP and alert rules turned on. They upgrade to the split release. The upgrade does not silently drop those features: it stops and tells them, for each feature they use, the command that installs its add-on. After they follow it, every feature works as before with the same data: the same DNS zones and records, the same SFTP host key and address, the same telemetry history.
+An admin runs a panel with DNS, SFTP and alert rules turned on. They upgrade to the split release. The upgrade does not silently drop those features: it installs their add-ons with the old settings (OD-7). Where it cannot, it stops and tells them, for each feature they use, the command that installs its add-on. Afterwards every feature works as before with the same data: the same DNS zones and records, the same SFTP host key and address, the same telemetry history.
 
 **Why this priority**: the change is breaking. An upgrade that removes DNS or SFTP without a word, or deletes stored data, is the worst outcome this feature can have.
 
-**Independent Test**: install the last release before the split with every optional feature on and data in each. Upgrade by following only the upgrade guide. Compare zones, records, the SFTP host key fingerprint, the telemetry history, the bridge's delivery and the alert rules before and after.
+**Independent Test**: install the last release before the split with every optional feature on and data in each. Upgrade with unchanged settings. Compare zones, records, the SFTP host key fingerprint, the telemetry history, the bridge's delivery and the alert rules before and after.
 
 **Acceptance Scenarios**:
 
-1. **Given** a panel with an old setting turned on, **When** the admin upgrades the main chart to the split release with unchanged settings, **Then** the upgrade stops before changing anything and names each feature in use, its add-on chart and the upgrade guide.
-2. **Given** the same panel, **When** the admin follows the guide for each feature, **Then** each feature works again and no stored data, key, credential, DNS record or published address has changed.
+1. **Given** a panel with an old setting turned on, **When** the admin upgrades the main chart to the split release with unchanged settings, **Then** the upgrade installs the add-on of each feature in use with the settings it had, and needs no other step.
+1a. **Given** the same panel managed by Argo CD, or with the automatic move turned off, **When** the admin upgrades with unchanged settings, **Then** the upgrade stops before changing anything and names each feature in use, its add-on chart and the upgrade guide.
+1b. **Given** an add-on that cannot be installed during the move, **When** the upgrade ends, **Then** the panel and the other features run, the feature's data is kept, the Add-ons section says why it is missing, and the same upgrade run once more installs it.
+2. **Given** a panel moved in either way, **When** the move is done, **Then** each feature works again and no stored data, key, credential, DNS record or published address has changed.
 3. **Given** a panel with the telemetry receiver and its data volume, **When** the move is done, **Then** the history recorded before the move is still shown.
 4. **Given** a panel with the SFTP endpoint, **When** the move is done, **Then** an SFTP client that connected before connects again without a host key warning and at the same address.
 5. **Given** a panel with DNS zones, **When** the move is in progress and the DNS parts are stopped, **Then** the records already published at the provider stay as they are, and none is deleted or duplicated when the DNS add-on starts.
@@ -170,7 +172,10 @@ This is off until the person who runs the cluster turns it on with a setting of 
 - The cluster cannot reach the internet.
 - An attacker controls the panel while the setting is on: what they can ask for is limited by FR-034 and FR-035.
 
-- The admin upgrades with `--reuse-values`: the old settings are still in the stored values and must be caught like any other.
+- The admin upgrades with `--reuse-values`: the old settings are still in the stored values and must be caught like any other. After the move they stay there, and must neither stop a later upgrade nor turn anything on.
+- The image that installs the add-ons cannot be pulled: the upgrade must stop before it changes anything.
+- The helm command is cut off while the add-ons are being installed: the rights must still go away, and the next upgrade must finish the move.
+- An admin already installed one of the add-ons by hand: the move must leave it alone.
 - The admin removes the old settings and upgrades without installing the add-on: the feature is gone but its kept data must still be there when the add-on is installed later.
 - The main upgrade is interrupted between the main chart and an add-on: the panel must work without the feature, and the add-on install must still succeed afterwards.
 - The admin rolls the main chart back to the release before the split after add-ons took over objects.
@@ -222,9 +227,11 @@ This is off until the person who runs the cluster turns it on with a setting of 
 
 **Moving existing installs**
 
-- **FR-014**: An upgrade of the main chart to the split release MUST stop, before changing anything, while an old setting of a moved feature is still on (OD-4). The split ships in one release: there is no release in which a feature can be installed both ways.
-- **FR-014a**: Once the admin has removed the old settings, the upgrade MUST go through, and each feature MUST come back when its add-on is installed. A feature may be off between those two steps; its kept data MUST NOT be touched meanwhile.
-- **FR-015**: The message MUST name each feature in use, its add-on chart and the upgrade guide, and MUST also appear when the settings come from `--reuse-values`.
+- **FR-014**: An upgrade of the main chart to the split release MUST install the add-on of each feature whose old setting is on, with the settings it had (OD-7). Where the chart cannot do that (Argo CD, any render without a cluster, or the automatic move turned off), the upgrade MUST stop before changing anything (OD-4). The split ships in one release: there is no release in which a feature can be installed both ways.
+- **FR-014b**: The rights the automatic move needs, close to cluster admin, MUST exist only while it runs, and MUST be gone afterwards whether it worked or not. A setting MUST turn the move off.
+- **FR-014c**: An add-on that cannot be installed MUST NOT fail the upgrade or stop the others. The panel MUST show the reason, and the same upgrade run again MUST try it again.
+- **FR-014a**: In a move by hand, once the admin has removed the old settings, the upgrade MUST go through, and each feature MUST come back when its add-on is installed. A feature may be off between those two steps; its kept data MUST NOT be touched meanwhile.
+- **FR-015**: The message of an upgrade that stops MUST name each feature in use, its add-on chart and the upgrade guide, and MUST also appear when the settings come from `--reuse-values`.
 - **FR-016**: The move MUST NOT lose or change: DNS zones, record sets, credentials, the cluster identity and published records; the SFTP host key and service address; the bridge's token; the telemetry receiver's stored history; capture storage; any Secret the admin created for these features.
 - **FR-017**: Data that the main chart would delete when a feature's files leave it (the telemetry receiver's volume today) MUST be protected before or during the upgrade, without a manual step that is easy to forget.
 - **FR-018**: An add-on installed on a moved panel MUST take over the feature's existing objects instead of failing because they exist or creating a second set.
@@ -266,7 +273,7 @@ This is off until the person who runs the cluster turns it on with a setting of 
 - **SC-001**: The packaged main chart of the split release is at least 30,000 bytes under the embed limit, with spec 055's database included.
 - **SC-002**: In the upgrade test, 100% of DNS zones, DNS records, SFTP host key fingerprints, telemetry history rows and admin-created Secrets are the same before and after the move.
 - **SC-003**: No DNS record published at a provider is deleted, changed or duplicated during the move.
-- **SC-004**: An admin who follows only the upgrade guide moves a panel with every in-scope feature on in under 30 minutes.
+- **SC-004**: An admin who follows only the upgrade guide moves a panel with every in-scope feature on in under 30 minutes, and with the automatic move by one upgrade command.
 - **SC-005**: A panel with no optional feature on upgrades with zero extra steps.
 - **SC-006**: Each add-on is working within 2 minutes of one install command on a fresh panel, with zero changes to the main install.
 - **SC-007**: Every chart of a release carries the same version, and a pull request that breaks the size budget fails CI every time.

@@ -131,6 +131,30 @@ Never roll back a panel binary across the access boundary. Use the
 
 Roll the operator back only together with its CRDs. From 0.5.0 an older operator cannot update scheduled Backups under the newer Backup CRD, and its retention selects Backups by schedule label alone. Read [Scheduled backup retention and provenance](operator-operations.md#scheduled-backup-retention-and-provenance) before such a rollback.
 
+## Add-ons
+
+Each [add-on](addons.md) is one `OCIRepository` and one `HelmRelease` in the namespace of the `gameplane` release. `releaseName` must be the chart name, and `dependsOn` gives the order:
+
+```yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: gameplane-sftp
+  namespace: gameplane-system
+spec:
+  interval: 1h
+  releaseName: gameplane-sftp
+  dependsOn:
+    - name: gameplane
+  chartRef:
+    kind: OCIRepository
+    name: gameplane-sftp
+  values:
+    publicAddress: sftp.example.com
+```
+
+Moving from a release where the feature was a setting of the main chart: [upgrade guide](upgrades/split-charts.md#flux).
+
 ## Protecting game data from pruning
 
 A GameServer owns its data volumes: deleting the GameServer deletes its world. If a Flux `Kustomization` with `prune: true` manages GameServer manifests, removing or renaming a manifest in Git deletes that server. Annotate the GameServers you want to keep through such a change:

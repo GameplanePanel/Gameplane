@@ -1,0 +1,46 @@
+{{- /*
+The install record (spec 058): what an add-on chart needs to know about this
+install. Add-on charts read it with lookup when they render; nothing reads it
+at run time, and it holds no secret. Keys:
+specs/058-split-helm-chart/contracts/addon-presence.md.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-install
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gameplane
+    {{- include "gameplane.labels" . | nindent 4 }}
+data:
+  version: {{ .Chart.Version | quote }}
+  gamesNamespaces: {{ include "gameplane.operatorGameNamespaces" . | fromJsonArray | join "," | quote }}
+  {{- /* Every namespace the operator may keep something in: no add-on may take one of them for itself. */}}
+  protectedNamespaces: {{ append (include "gameplane.operatorSecretNamespaces" . | fromJsonArray) .Release.Namespace | uniq | join "," | quote }}
+  networkPolicies: {{ .Values.networkPolicies.enabled | default false | quote }}
+  apiEnabled: {{ eq (include "gameplane.apiEnabled" .) "true" | quote }}
+  operatorEnabled: {{ eq (include "gameplane.operatorEnabled" .) "true" | quote }}
+  standalone: {{ .Values.api.standalone | default false | quote }}
+  captureEnabled: {{ (.Values.capture | default dict).enabled | default false | quote }}
+  imageRegistry: {{ .Values.image.registry | quote }}
+  {{- /* Empty unless this install pins a tag: an add-on then runs its own version. */}}
+  imageTag: {{ ternary "edge" (.Values.image.tag | default "") (eq (include "gameplane.sourceEdge" .) "true") | quote }}
+  {{- /* Names only: the Secrets are in this namespace, where the add-ons run too. */}}
+  {{- $pullSecrets := list }}
+  {{- range .Values.image.pullSecrets }}{{ $pullSecrets = append $pullSecrets .name }}{{ end }}
+  imagePullSecrets: {{ $pullSecrets | join "," | quote }}
+  podSecurityVersion: {{ .Values.podSecurity.version | default "v1.34" | quote }}
+  {{- /* The bundled panel database (spec 055), for the monitoring add-on: its copies, 0 without one. */}}
+  {{- $bundled := (include "gameplane.database" . | fromJson).bundled }}
+  {{- $database := dict }}
+  {{- if $bundled }}{{ $database = include "gameplane.databaseBundled" . | fromJson }}{{ end }}
+  databaseInstances: {{ ternary $database.instances 0 $bundled | int | quote }}
+  databaseBackup: {{ and $bundled (dig "backup" "enabled" false $database) | quote }}
+  clusterID: {{ (.Values.gateway | default dict).clusterID | default "" | quote }}
+  {{- /* Where the API and the operator keep shared credentials and the Admin record sets. */}}
+  controlPlaneNamespace: {{ include "gameplane.operatorClusterCredentialsNamespace" . | quote }}
+  {{- /* Address ranges for an add-on's own network rules; empty means the chart's defaults. */}}
+  apiServerCIDRs: {{ .Values.networkPolicies.apiServerCIDRs | default list | join "," | quote }}
+  kubeletCIDRs: {{ .Values.networkPolicies.kubeletCIDRs | default list | join "," | quote }}
+  privateCIDRs: {{ (.Values.networkPolicies.gameEgress | default dict).privateCIDRs | default list | join "," | quote }}
+  ciliumPolicies: {{ kindIs "invalid" .Values.networkPolicies.ciliumPolicies | ternary "auto" (toString .Values.networkPolicies.ciliumPolicies) | quote }}

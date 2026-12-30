@@ -1,6 +1,6 @@
 # Research: Split the Helm chart (spec 058)
 
-Read on master `4d4ef80` (v0.6.4). Nothing was run on a cluster; [R12](#r12-not-measured-yet) lists what must be measured before the build relies on it. Helm was not available in the planning container, so sizes come from `tar` and `gzip` on the same files Helm packages.
+Read on master `4d4ef80` (v0.6.4). Nothing was run on a cluster; [R12](#r12-measured-and-not-measured-yet) lists what was measured since, and what is still open. Helm was not available in the planning container, so sizes come from `tar` and `gzip` on the same files Helm packages.
 
 ## R1: How the panel learns that an add-on is installed (FR-007, FR-008)
 
@@ -18,9 +18,9 @@ Read on master `4d4ef80` (v0.6.4). Nothing was run on a cluster; [R12](#r12-not-
 
 All of it is read once at process start (`api/cmd/main.go:339`, `:514`, `:824`, `:860`; `operator/cmd/main.go:254`).
 
-**Decision.** Each add-on chart creates one ConfigMap in the control-plane namespace, `gameplane-addon-<name>`, the **presence record** ([contract](contracts/addon-presence.md)). The API and the operator read the records by their fixed names every 30 seconds and apply changes without a restart. The flags and environment variables above are removed.
+**Decision.** Each add-on chart creates one ConfigMap in the control-plane namespace, `gameplane-addon-<name>`, the **presence record** ([contract](contracts/addon-presence.md)). The main chart mounts the records into the API and the operator as optional ConfigMap volumes; both look at the mounted files every 30 seconds and apply changes without a restart (changed on 2026-12-25 from reading by name through the Kubernetes API, see R12). The flags and environment variables above are removed.
 
-**Rationale.** It is a Kubernetes primitive, it needs no setting in the main install, it disappears with `helm uninstall`, and it works the same under Argo CD and Flux. Fixed names keep the API's and operator's permission to `get` on named ConfigMaps, with no list or watch on all ConfigMaps of the namespace.
+**Rationale.** It is a Kubernetes primitive, it needs no setting in the main install, it disappears with `helm uninstall`, and it works the same under Argo CD and Flux. Mounted volumes need no permission on ConfigMaps at all, and they work for a standalone panel, whose API has no access to Kubernetes.
 
 **Alternatives considered.**
 
@@ -101,6 +101,21 @@ Alert rules and scraping for an add-on's own parts live in that add-on (`service
 | Embed limit | 196,608 |
 | Margin | about 39,000 (SC-001 asks for 30,000) |
 
+**Measured** on 2026-12-26 with Helm 4.3.1, on the spec 039 branch with spec 055's first three parts merged (177,680 bytes before the split):
+
+| Chart | Bytes, packaged |
+|---|---|
+| gameplane | 138,948 |
+| gameplane-monitoring | 27,709 |
+| gameplane-dns | 17,912 |
+| gameplane-sftp | 12,102 |
+| gameplane-telemetry-receiver | 11,761 |
+| gameplane-audit-syslog-bridge | 9,421 |
+| gameplane-mcp-server | 8,790 |
+| gameplane-node-diagnostics | 8,616 |
+
+The main chart is 57,660 bytes under the embed limit.
+
 **Decision.** A script, `hack/check-chart-size.sh`, packages every chart and fails when the main chart is over **166,608 bytes** (the limit minus 30,000) or any add-on is over 196,608. It prints every size. It runs in CI's chart job and in `make lint`. The largest add-on, monitoring, is about 25,000 bytes.
 
 ## R9: Versions and publishing (FR-024 to FR-026)
@@ -122,13 +137,45 @@ Alert rules and scraping for an add-on's own parts live in that add-on (`service
 - **057**: it rewrites certificate handling in most of the same templates and adds its own transition between two releases. Whichever of 057 and 058 is built second is written against the first. 058 is built first (OD-5, settled by the maintainer on 2026-12-24): it is a move of today's simple state, it frees the room 055 and 057 need, and the hand-over list is shortest now. 057's tasks are then updated to name add-on chart paths for the DNS, SFTP, bridge and telemetry parts.
 - **Releases**: OD-4 allows no release in which a feature exists in both forms or in which only some features moved. The pull requests of this feature are therefore stacked and merged together between two releases.
 
-## R12: Not measured yet
+## R12: Measured, and not measured yet
 
-1. The exact packaged sizes with Helm, for the main chart and each add-on.
-2. That a live `helm.sh/resource-policy: keep` set by a pre-upgrade hook stops the deletion in the same upgrade, on Helm 3.13 and on the current Helm.
-3. That rewritten ownership lets `helm install` adopt each kind on the hand-over list (Secret, ConfigMap, PVC, Service, Namespace).
-4. That a LoadBalancer Service keeps its address through hand-over and adoption.
-5. Argo CD: that the old application does not prune handed-over objects (the step also sets `argocd.argoproj.io/sync-options: Prune=false` and removes the old tracking mark) and that the new application adopts them without a shared-resource warning.
-6. Flux: that a HelmRelease per add-on adopts the objects the same way as `helm install`.
-7. The time between the main upgrade and a working add-on for each feature (SC-004, SC-006).
-8. `helm rollback` of the main release after hand-over: expected to fail on handed-over objects until ownership is given back, which the way-back section of the upgrade guide must do with one command.
+Items 1 to 4 were measured on 2026-12-25 on a kind cluster (Kubernetes 1.34.0) with Helm 3.13.3 and Helm 4.3.1, the pinned version, using throwaway sample charts.
+
+1. **Packaged sizes.** The main chart on the build's base (spec 039 with master merged in) is 178,777 bytes with Helm 4.3.1. Helm 4 packages the same chart about 5,200 bytes larger than Helm 3.13 (180,911 against 175,700 on the spec 039 head), so `hack/check-chart-size.sh` must run with the pinned Helm 4. Add-on sizes follow as each chart is written.
+2. **Live keep mark: works.** A pre-upgrade hook that sets `helm.sh/resource-policy: keep` on the live objects stops their deletion in the same upgrade, on both Helm versions. An object without the mark was deleted, as expected.
+3. **Adoption: works.** After the hook rewrote `meta.helm.sh/release-name`, `helm install` of the add-on adopted the Secret, ConfigMap, PersistentVolumeClaim, Service and Namespace with the same UIDs, without `--take-ownership`. A release with another name is refused, so the fixed release name is needed.
+4. **Service address: kept.** The Service is the same object throughout (same UID, cluster IP and node port). kind has no load balancer, so the external address itself was not observed; it belongs to the object, which never goes away.
+
+What the measurements added:
+
+- **Adoption applies the add-on's manifest.** A Secret value written in the add-on's template replaced the old one. Every add-on chart must read existing values with `lookup` before it writes a generated secret, as the main chart does today.
+- **Uninstall reads keep from the release.** `helm uninstall` of the add-on deleted the adopted objects although the live keep mark was still there, on both Helm versions. An add-on chart must carry the keep annotation in its own template for everything that has to outlive an uninstall (rule 9 of [charts.md](contracts/charts.md)).
+- **A standalone panel's API has no Kubernetes access** (`automountServiceAccountToken: false`, no client). The first plan had the API read presence records by name; the records are mounted as optional volumes instead ([addon-presence.md](contracts/addon-presence.md)).
+- The hook is safe to repeat: a second main upgrade after the add-on install changed nothing.
+
+Measured on 2026-12-26 (T003):
+
+5. Argo CD: **measured, and the first plan was wrong** (2026-12-26, Argo CD 3.6.1 on the same cluster, sample charts, automated sync with pruning and self-heal). Argo CD renders with `helm template`: `lookup` finds nothing and the render is never an upgrade, so the pre-upgrade hook does not exist there. Without a guard, the sync that removed the feature **deleted** the Secret, the volume claim, the Service and the namespace.
+   - With `argocd.argoproj.io/sync-options: Prune=false` on the live objects, they stayed, and the add-on's Application took them over with the same UIDs.
+   - A PreSync hook that sets the mark works within the same sync: the objects were kept in 7 of 7 runs.
+   - With the sync option `FailOnSharedResource=true` the add-on's Application refuses an object that still carries the main Application's `argocd.argoproj.io/tracking-id` ("Shared resource found"). Without that mark the main Application no longer lists the object at all.
+   - A generated value is written anew by the add-on's Application, because `lookup` finds nothing: the Secret changed from the old to the new value. Secrets must be named by the administrator there, as `docs/argocd.md` already asks for SFTP.
+   - So the main chart has a second form of the step, `templates/handover-argocd.yaml`, for `argoCD.enabled`.
+6. Flux (helm-controller 1.7.1): **works as planned**. The hook ran, one HelmRelease per add-on adopted the objects with the same UIDs, and `lookup` kept the Secret's value.
+
+7. The time of a move (SC-004), **measured in CI** on 2026-12-26 by `TestAddon_UpgradeSplit_Everything` (kind, amd64, images already loaded): the main upgrade and the install of all seven add-ons took 1 minute 21 seconds together. The time a person needs to read the guide and gather the settings comes on top; the walk by hand (T109) measures that.
+8. The way back, **measured** on 2026-12-26 with sample charts. After `helm uninstall` of the add-on and giving the kept objects back, `helm rollback` of the main release works with Helm 4.3.1 and **fails with Helm 3.13.3** (`no Secret with the name "..." found`): Helm 3 refuses a rollback over an object the current release does not have. `helm upgrade` to the older chart version works on both and keeps the same objects and values. The guide uses the upgrade. Services and DNS certificates go with the add-on and are created anew.
+
+## R13: Installing from the panel (User Story 6, FR-030 to FR-039)
+
+**Found.** Add-on charts create namespaces, cluster roles and Secrets, and Kubernetes lets nobody hand out a right they do not hold, so whoever installs them is close to cluster admin. The API holds nothing of the kind today. A Job started by the API would need an account with those rights, and the right to create Pods in that namespace is the right to use the account.
+
+**Decision.** A separate part, `gameplane-addon-installer`, runs all the time while the setting is on and polls a ConfigMap for requests ([panel-install.md](contracts/panel-install.md)). The API can write that ConfigMap and nothing else. The charts are in the installer's image, so a request cannot name a chart, a version or an address, and an install needs no internet access beyond the images.
+
+**Helm itself, not its library.** The image runs the Helm 4 command the documentation uses. That keeps the Helm library, with its large dependency tree, out of the operator module, and shows Helm's own words when a run fails.
+
+**Upgrade with `--reset-then-reuse-values`.** `--reuse-values` keeps the old chart's defaults, so a setting that is new in this version would be missing (FR-037).
+
+**Not chosen.** The Helm library in the operator (its account would need the rights on every install, also with the setting off); the API running Helm (FR-035); fetching charts from the registry (a second address to trust and a failure without internet access).
+
+**Measured** on 2026-12-26 on a kind cluster, with the real API, installer and dashboard: installing DNS and upgrading SFTP by one version took about 20 seconds each and kept the values; a chart whose Pod never got ready ended as failed with Helm's reason, and could be started again. Releases made by Helm 4 can be upgraded and removed with Helm 3.13.3, and the other way round.

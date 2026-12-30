@@ -17,6 +17,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | **Netguard** | `netguard/specs.md` | SSRF dial-guard preventing malicious outbound HTTP requests (e.g., stopping metadata server access during mod downloads). |
 | **Gameaction** | `gameaction/specs.md` | Validates and sanitizes RCON inputs/admin commands before they hit the game server to prevent command injection. |
 | **Gameproto** | `gameproto/specs.md` | Wire-protocol parsing (Minecraft/Terraria) to safely handle ping handshakes without corrupting game server connections. |
+| **Addon** | `addon/specs.md` | Add-on presence records (spec 058): the seven add-on names, record keys, decoder, version states and the reader of mounted records, and the contract of runs from the panel (short form, request, result); shared by the API, the operator and the add-on installer (`operator/cmd/addon-installer`, `operator/internal/addoninstall`). |
 | **Gameversion** | `gameversion/specs.md` | Custom game version resolver (spec 050): checks a typed version against a template's `customVersion` rule, picks its image range and names its mod volume; shared by operator, API and gp-module. |
 
 ## Feature Add-ons & Sidecars
@@ -72,9 +73,10 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | Change CI or a workflow | `docs/contributing.md` ("CI and workflows", "How CI picks tests") |
 | Server security overrides (run-as user or group, fsGroup, ownership check, root rule, per-cluster allow-root setting) | `docs/security.md` ("Server security overrides"), `docs/module-authoring.md` ("Security context"), `operator/specs.md`, `api/specs.md`, `operator/internal/controller/security_overrides.go`, `operator/internal/controller/security_settings.go`, `api/internal/handlers/security_overrides.go`, `api/internal/handlers/security_settings.go`, `web/src/components/SecurityAdvanced.tsx`, `web/src/components/clusters/SecuritySettingsPanel.tsx` |
 | Change personal MCP tokens or the MCP read routes (`api/internal/auth/mcptokens.go`, `api/internal/handlers/mcp_tokens.go`, `api/internal/handlers/pods.go`, `web/src/routes/McpTokens.tsx`, the MCP tokens dialog in `web/src/routes/Users.tsx`) | `api/specs.md`, `web/specs.md`, `docs/security.md` ("mcp-server (optional)") |
-| Change MCP server RBAC or namespace scope (`charts/gameplane/templates/mcp-server.yaml`, `charts/gameplane/tests/mcp-server-rbac.sh`) | `docs/security.md` ("mcp-server (optional)"), `mcp-server/specs.md` |
-| Change SFTP access (`sftp/`, `api/internal/auth/sftp*.go`, `api/internal/handlers/sftp*.go`, `charts/gameplane/templates/sftp.yaml`, the SFTP profile page and Clusters drawer) | `docs/sftp.md`, `sftp/specs.md`, `specs/done_040-sftp-access/` |
-| Change DNS publishing (`operator/internal/controller/gameserver_dns.go`, `operator/api/v1alpha1/dns*_types.go`, the DNS hub and managers in `GameplanePanel/dns`) | `docs/dns.md`, `operator/specs.md` ("GameServer DNS record sets"), `specs/046-dns-record-managers/` |
+| Change MCP server RBAC or namespace scope (`charts/gameplane-mcp-server/templates/mcp-server.yaml`, `charts/gameplane-mcp-server/tests/mcp-server-rbac.sh`) | `docs/security.md` ("mcp-server (optional)"), `mcp-server/specs.md` |
+| Add or change an optional feature (`charts/gameplane-<name>/`, `charts/gameplane-lib/`, `addon/`, `charts/gameplane/files/handover.list`, `api/internal/handlers/addons.go`) | `docs/addons.md`, `addon/specs.md`, `specs/058-split-helm-chart/contracts/` |
+| Change SFTP access (`sftp/`, `api/internal/auth/sftp*.go`, `api/internal/handlers/sftp*.go`, `charts/gameplane-sftp/`, the SFTP profile page and Clusters drawer) | `docs/sftp.md`, `sftp/specs.md`, `specs/done_040-sftp-access/` |
+| Change DNS publishing (`operator/internal/controller/gameserver_dns.go`, `operator/api/v1alpha1/dns*_types.go`, the DNS hub and managers in `GameplanePanel/dns`, `charts/gameplane-dns/`) | `docs/dns.md`, `operator/specs.md` ("GameServer DNS record sets"), `specs/046-dns-record-managers/` |
 | Decide where new code goes | `docs/layout.md` |
 
 ## How to use this index

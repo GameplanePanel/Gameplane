@@ -22,6 +22,8 @@ EDGE_IMAGES = [
 ] + [
     {"component": f"dns-{name}", "dockerfile": f"dns/Dockerfile.{name}"}
     for name in ("hub", "manager")
+] + [
+    {"component": "addon-installer", "dockerfile": "operator/Dockerfile.addon-installer"},
 ]
 # Mirrors the paths-filter `ci` filter in .github/workflows/ci.yaml; keep both in sync.
 FORCE_ALL_FILES = {
@@ -32,9 +34,9 @@ FORCE_ALL_FILES = {
 FORCE_ALL_PREFIXES = (".github/actions/",)
 # Mirrors the e2e-go matrix buckets in .github/workflows/ci.yaml.
 E2E_BUCKETS = ["operator", "api-auth", "api-roles", "api-rbac", "api-agent", "api-mods",
-               "telemetry", "optional-components", "restricted-workloads", "wake-hostport", "network-isolation", "management-placement", "backup-preparation", "backup-archives", "monitoring", "recovery", "standalone", "sftp", "themes", "dns", "bundled-db", "bundled-db-single",
+               "telemetry", "optional-components", "restricted-workloads", "wake-hostport", "network-isolation", "management-placement", "backup-preparation", "backup-archives", "monitoring", "recovery", "standalone", "sftp", "themes", "dns", "addons", "bundled-db", "bundled-db-single",
                "features-servers", "features-content", "features-network", "features-alerts", "features-access", "features-clusters", "features-storage"]
-E2E_AMD64_ONLY = {"wake-hostport", "network-isolation", "management-placement", "backup-preparation", "backup-archives", "monitoring", "recovery", "standalone", "sftp", "themes", "dns", "bundled-db",
+E2E_AMD64_ONLY = {"wake-hostport", "network-isolation", "management-placement", "backup-preparation", "backup-archives", "monitoring", "recovery", "standalone", "sftp", "themes", "dns", "addons", "bundled-db",
                   "features-servers", "features-content", "features-network", "features-alerts", "features-access", "features-clusters", "features-storage"}
 SUITES_FILE = "test/e2e/suite-components.json"
 # Paths no Go e2e test reads. Their own jobs keep their paths-filter gates.
@@ -544,7 +546,7 @@ def e2e_outputs(root, paths, reason):
         return text + (f"; {cite(files)}" if files else "")
 
     run, why = {}, {}
-    for bucket in [*E2E_BUCKETS, "ratelimit", "multicluster", "upgrade", "capture-overhead"]:
+    for bucket in [*E2E_BUCKETS, "ratelimit", "multicluster", "upgrade", "upgrade-split", "capture-overhead"]:
         names = chosen(bucket)
         if names:
             why[bucket] = describe(names, len(buckets[bucket]))
@@ -560,7 +562,7 @@ def e2e_outputs(root, paths, reason):
         "e2e-run": run,
         "e2e-why": why,
         "e2e-multicluster": bool(chosen("multicluster")),
-        "e2e-upgrade": bool(chosen("upgrade")),
+        "e2e-upgrade": bool(chosen("upgrade") or chosen("upgrade-split")),
         "e2e-capture-overhead": bool(chosen("capture-overhead")),
         "e2e-web-live": bool(reason) or "*" in touched or bool(touched & WEB_LIVE_COMPONENTS),
         "bot-matrix": {"test": bots},
@@ -983,8 +985,8 @@ def summarize(env, paths, reason):
         e2e_row(f"{name} ({arches})", gate("e2e"), picked, bucket, e2e_feed())
     e2e_row("e2e multicluster (amd64, arm64)", gate("e2e"), flag(e2e, "e2e-multicluster"),
             "multicluster", e2e_feed())
-    e2e_row("e2e upgrade (amd64, arm64)", gate("e2e"), flag(e2e, "e2e-upgrade"), "upgrade",
-            e2e_feed())
+    e2e_row("e2e upgrade (amd64, arm64)", gate("e2e"), flag(e2e, "e2e-upgrade"),
+            "upgrade" if "upgrade" in e2e_why else "upgrade-split", e2e_feed())
     add("e2e postgres (amd64)", gate("e2e"), e2e_feed())
     for test in jlist(bots, "test"):
         e2e_row(f"e2e game bot / {test}", gate("e2e"), test in e2e_bots, test, e2e_feed())

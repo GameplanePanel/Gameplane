@@ -179,32 +179,6 @@ subjects:
   - kind: ServiceAccount
     name: gameplane-api
     namespace: {{ .Release.Namespace }}
----
-# The panel's SFTP host key Secret lives in the release namespace (templates/sftp.yaml). The API reads only
-# that one Secret, for the fingerprint shown on the SFTP endpoint cards (spec 040, api/internal/handlers/sftp_cluster.go).
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ .Release.Name }}-api-sftp-host-key
-  namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
-rules:
-  - apiGroups: [""]
-    resources: [secrets]
-    resourceNames: [{{ ((.Values.sftp | default dict).hostKeySecret | default "gameplane-sftp-host-key") | quote }}]
-    verbs: [get]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ .Release.Name }}-api-sftp-host-key
-  namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-sftp-host-key }
-subjects:
-  - kind: ServiceAccount
-    name: gameplane-api
-    namespace: {{ .Release.Namespace }}
 {{- end }}
 {{- /*
   Safety guard: If switching an existing install to existingClaim, ensure the
@@ -401,12 +375,8 @@ spec:
             {{- if .Values.api.audit.stdout }}
             - --audit-stdout
             {{- end }}
-            {{- $webhookURL := .Values.api.audit.webhook.url }}
-            {{- if and (not $webhookURL) .Values.api.audit.webhook.syslogBridge.enabled }}
-            {{- $webhookURL = printf "http://gameplane-audit-syslog-bridge.%s.svc:8514/" .Release.Namespace }}
-            {{- end }}
-            {{- if $webhookURL }}
-            - --audit-webhook-url={{ $webhookURL }}
+            {{- with .Values.api.audit.webhook.url }}
+            - --audit-webhook-url={{ . }}
             {{- end }}
             {{- if .Values.api.audit.s3.endpoint }}
             - --audit-s3-endpoint={{ .Values.api.audit.s3.endpoint }}
@@ -418,12 +388,10 @@ spec:
             - --audit-s3-region={{ .Values.api.audit.s3.region }}
             {{- end }}
             {{- end }}
-            {{- $telemetryURL := .Values.api.telemetry.endpoint }}
-            {{- if and (not $telemetryURL) .Values.api.telemetry.receiver.enabled }}
-            {{- $telemetryURL = printf "http://gameplane-telemetry-receiver.%s.svc:8080/ingest" .Release.Namespace }}
-            {{- end }}
-            {{- if $telemetryURL }}
-            - --telemetry-endpoint={{ $telemetryURL }}
+            {{- /* Empty: the API sends to the telemetry receiver add-on while it
+                   is installed (its presence record), else to the project default. */}}
+            {{- with .Values.api.telemetry.endpoint }}
+            - --telemetry-endpoint={{ . }}
             {{- end }}
             {{- /*
             Spec 022 (F-214): enabled and interval are absent after `helm
@@ -497,6 +465,10 @@ spec:
             - name: GAMEPLANE_CLUSTER_OPS
               value: "true"
             {{- end }}
+            {{- if (.Values.addonInstaller | default dict).enabled }}
+            - name: GAMEPLANE_ADDON_INSTALLER
+              value: "true"
+            {{- end }}
             {{- /* Theme marketplace (spec 043): the official source is seeded and reconciled on every start unless themes.officialSource.enabled is false. */}}
             {{- $themes := .Values.themes | default dict }}
             {{- $official := $themes.officialSource | default dict }}
@@ -514,23 +486,6 @@ spec:
               value: {{ ternary "true" "false" (eq (toString $officialVerify.enabled) "true") | quote }}
             - name: GAMEPLANE_THEMES_OFFICIAL_COSIGN_KEY
               value: {{ $officialVerify.cosignPublicKey | default "" | quote }}
-            {{- /* Local SFTP endpoint (spec 040): the API seeds this service token so the in-cluster pod can log in. */}}
-            {{- if and (.Values.sftp | default dict).enabled (not (.Values.sftp | default dict).apiURL) }}
-            - name: GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "gameplane.sftpTokenSecret" . }}
-                  key: token
-            {{- /* The dashboard's endpoint card for this cluster: address from values, fingerprint from the host key Secret. */}}
-            - name: GAMEPLANE_SFTP_PUBLIC_ADDRESS
-              value: {{ (.Values.sftp).publicAddress | default "" | quote }}
-            - name: GAMEPLANE_SFTP_HOST_KEY_SECRET
-              value: {{ (.Values.sftp).hostKeySecret | default "gameplane-sftp-host-key" | quote }}
-            - name: GAMEPLANE_SFTP_ENABLED
-              value: "true"
-            - name: GAMEPLANE_SFTP_PORT
-              value: {{ printf "%d" (int (.Values.sftp).port) | quote }}
-            {{- end }}
             {{- /* api.trustedCA: Go adds every certificate file in these directories to the system roots. */}}
             {{- if (.Values.api.trustedCA | default dict).configMapName }}
             - name: SSL_CERT_DIR
@@ -560,13 +515,14 @@ spec:
                   name: {{ .Values.api.oidc.clientSecretRef.name }}
                   key:  {{ .Values.api.oidc.clientSecretRef.key }}
             {{- end }}
-            {{- with include "gameplane.auditWebhookAuthRef" . }}
-            {{- $ref := splitList "/" . }}
+            {{- with .Values.api.audit.webhook.authSecretRef }}
+            {{- if .name }}
             - name: GAMEPLANE_AUDIT_WEBHOOK_AUTH
               valueFrom:
                 secretKeyRef:
-                  name: {{ index $ref 0 }}
-                  key:  {{ index $ref 1 }}
+                  name: {{ .name }}
+                  key:  {{ .key }}
+            {{- end }}
             {{- end }}
             {{- if .Values.api.audit.s3.credentialsSecretRef.name }}
             - name: GAMEPLANE_AUDIT_S3_ACCESS_KEY
@@ -579,14 +535,6 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.api.audit.s3.credentialsSecretRef.name }}
                   key:  {{ .Values.api.audit.s3.credentialsSecretRef.secretKeyKey }}
-            {{- end }}
-            {{- if and (not .Values.api.audit.webhook.url) .Values.api.audit.webhook.syslogBridge.enabled }}
-            - name: GAMEPLANE_AUDIT_WEBHOOK_BUNDLED
-              value: "true"
-            {{- end }}
-            {{- if and (not .Values.api.telemetry.endpoint) .Values.api.telemetry.receiver.enabled }}
-            - name: GAMEPLANE_TELEMETRY_BUNDLED
-              value: "true"
             {{- end }}
             {{- with (.Values.api.telemetry.interval | default "") }}
             - name: GAMEPLANE_TELEMETRY_INTERVAL
@@ -689,6 +637,11 @@ spec:
             {{- if (.Values.api.trustedCA | default dict).configMapName }}
             - { name: trusted-ca, mountPath: /etc/gameplane/trusted-ca, readOnly: true }
             {{- end }}
+            {{- include "gameplane.addonMounts" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 12 }}
+            # What an upgrade could not move to its add-on.
+            - { name: addon-migration, mountPath: /etc/gameplane/addon-migration, readOnly: true }
+            # The token the audit syslog bridge add-on generated.
+            - { name: addon-audit-bridge-token, mountPath: /etc/gameplane/addon-secrets/audit-syslog-bridge, readOnly: true }
       volumes:
         {{- if $db.bundled }}
         # Only ca.crt: the same Secret holds the CA's private key. No subPath,
@@ -732,6 +685,14 @@ spec:
         - name: trusted-ca
           configMap: { name: {{ . | quote }} }
         {{- end }}
+        {{- include "gameplane.addonVolumes" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 8 }}
+        - name: addon-migration
+          configMap: { name: gameplane-addon-migration, optional: true }
+        - name: addon-audit-bridge-token
+          secret:
+            secretName: gameplane-audit-syslog-bridge-token
+            optional: true
+            items: [{ key: token, path: token }]
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
