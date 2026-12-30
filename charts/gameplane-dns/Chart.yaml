@@ -2,8 +2,8 @@ apiVersion: v2
 name: gameplane-dns
 description: Gameplane add-on. DNS hub and record managers that publish DNS records for game servers.
 type: application
-version: 0.6.5
-appVersion: "0.6.5"
+version: 0.7.0
+appVersion: "0.7.0"
 kubeVersion: ">=1.30.0-0"
 annotations:
   gameplane.local/source-checkout: "true"
