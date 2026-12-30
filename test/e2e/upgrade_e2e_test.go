@@ -187,9 +187,11 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	} else {
 		t.Logf("skipping the credentials-namespace migration checks: %s already keeps API credentials in %s", from, credentialsNS)
 	}
-	migrationDryRun(ctx, t, upgradeArgs, "unfenced legacy access upgrade", "api.accessMaintenance=true")
-	checkpoint := rehearseUpgradeAccessReset(t, upgradeArgs, "gameplane-test/api:"+tag, adminUser, adminPass, gs)
-	upgrade := exec.CommandContext(ctx, "helm", append(upgradeArgs, "--set-string", "api.accessResetCheckpoint="+checkpoint)...)
+	checkpoint := prepareUpgradeAccess(t, upgradeArgs, "gameplane-test/api:"+tag, adminUser, adminPass, gs)
+	if checkpoint != "" {
+		upgradeArgs = append(upgradeArgs, "--set-string", "api.accessResetCheckpoint="+checkpoint)
+	}
+	upgrade := exec.CommandContext(ctx, "helm", upgradeArgs...)
 	upgrade.Env = append(os.Environ(), "KUBECONFIG="+os.Getenv("KUBECONFIG"))
 	if out, err := upgrade.CombinedOutput(); err != nil {
 		t.Fatalf("helm upgrade to the working-tree chart failed: %v\n%s", err, out)
@@ -780,7 +782,7 @@ func verifyDeferredStartupUpgrade(t *testing.T, ns, gs, tmpl string) {
 // defaultUpgradeFromVersion mirrors FROM_VERSION in deploy/kind/upgrade.sh:
 // the published chart the upgrade cluster was installed from. CI sets
 // GAMEPLANE_UPGRADE_FROM for both.
-const defaultUpgradeFromVersion = "0.6.5"
+const defaultUpgradeFromVersion = "0.7.0"
 
 // upgradeFromChartRefFor mirrors CHART_REF in deploy/kind/upgrade.sh.
 // Releases from v0.4.0 on are published under the GameplanePanel GHCR org;
@@ -918,4 +920,11 @@ func verifyLegacyTelemetryUpgrade(t *testing.T, client *APIClient) {
 // whose workload chart installs its CRDs from a hook instead of crds/.
 func isPre050Release(version string) bool {
 	return isPre040Release(version) || strings.HasPrefix(version, "0.4.")
+}
+
+// isPre070Release reports whether version predates v0.7.0, the first release
+// with per-server access. Only an upgrade from an older one needs the fenced
+// access reset.
+func isPre070Release(version string) bool {
+	return isPre050Release(version) || strings.HasPrefix(version, "0.5.") || strings.HasPrefix(version, "0.6.")
 }

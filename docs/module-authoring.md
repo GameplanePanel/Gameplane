@@ -740,6 +740,9 @@ Semantics:
 - **Each (version + loader) combination gets its own mod volume** —
   switching entries mounts that combo's PVC and leaves the others intact,
   so a Paper plugin set survives a detour through Fabric. See §Mods.
+- Set `gameVersion` on every entry you can. Before a server saves a version
+  change, the dashboard compares `gameVersion` and `loader`, and warns when the
+  new version is older, the loader changes or the order is unknown.
 - At most 64 entries; `loader` must match a key of
   `capabilities.mods.loaders` (or be absent/`vanilla`-style for entries
   with no mod manager). Use the registry's loader token verbatim (e.g.

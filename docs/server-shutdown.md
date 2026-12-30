@@ -42,8 +42,7 @@ These official modules ask for more than 30 seconds:
 | `enshrouded` | 90 |
 | `core-keeper`, `unturned`, `vintage-story` | 60 |
 
-All others use 30 seconds. Conan Exiles, Core Keeper, Unturned and Vintage Story
-are new modules that arrive with the release after v0.6.4. To see what a template
+All others use 30 seconds. To see what a template
 sets:
 
 ```sh

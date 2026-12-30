@@ -50,6 +50,7 @@ These have a written spec and no code yet. None of them blocks v1.
 - **Import Pterodactyl eggs** ([spec 056](../specs/056-egg-import/spec.md)): a panel admin gives Gameplane a Pterodactyl or Pelican egg and gets a normal game template, with the install step, config-line changes and stop methods eggs rely on.
 - **Changelog when updating a module** ([spec 059](../specs/059-module-update-changelog/spec.md)): the Modules page shows what changes before you update a module, for every version in between that has notes, says which versions have none, and warns about steps such as copying a world first.
 - **Shared code repositories** ([spec 051](../specs/051-shared-code-repos/spec.md)): one copy of the CRD types and small helpers that the split components repeat today.
+- **Interactive guides on the website** ([spec 060](../specs/060-interactive-guides/spec.md)): click through common tasks on a practice dashboard inside the docs.
 
 ### Production-readiness hardening (planned)
 
@@ -179,6 +180,8 @@ Total: 35 modules.
 - A separate permission to publish server names in a DNS zone.
 - A warning and a backup before a risky game version change.
 - Counter-Strike 2 Workshop collections can be installed from the dashboard.
+- Installs with one SSO provider and no local accounts skip the login page.
+- A **Reset to default** button for the built-in roles.
 
 Full list: [changelog](../CHANGELOG.md).
 
@@ -311,7 +314,7 @@ Full list: [changelog](../CHANGELOG.md).
 #### Upgrade testing (`e2e upgrade` bucket) (shipped v0.2.0-beta.8) <!-- doc-versions: historical -->
 
 `helm upgrade` was the most dangerous operation a user performs and the only
-one CI never exercised. It now runs on every PR, on both amd64 and arm64:
+one CI never exercised. It now runs on each PR whose changes select it, on both amd64 and arm64:
 `deploy/kind/upgrade.sh` installs the **previous release's published chart and
 published GHCR images**, `TestUpgrade_FromPreviousRelease` seeds a running
 GameServer with data plus an admin user, upgrades to the working-tree chart,
@@ -330,7 +333,7 @@ one. Note the caveat's own docs were stale and are corrected: the chart's
 while, but [`install.md`](install.md#helm-crd-caveat) still told users to run
 `kubectl apply` by hand.
 
-The amd64 job starts from v0.3.0, the arm64 job from the previous release. Not <!-- doc-versions: historical -->
+The amd64 job starts from v0.3.0, the arm64 jobs from v0.6.2 and v0.6.5. Not <!-- doc-versions: historical -->
 yet covered: any other jump over several releases. PostgreSQL [experimental] has
 its own upgrade test, the `postgres-upgrade` bucket.
 
@@ -353,7 +356,7 @@ dominant cost; this releases it without touching the data volume.
   had turned off. Wake uses a request/ack token pair like the restart primitive.
 - Phase reuses `Suspended`; the `IdleAsleep` condition reason, `status.idle`,
   and an `-o wide` print column distinguish it from a manual stop.
-- A stale heartbeat or an absent player count both freeze the idle clock rather
+- A stale heartbeat or an absent player count both reset the idle clock rather
   than reading as empty — unknown is not zero. Each refusal records a reason on
   `status.idle`, so a server that can never sleep explains itself.
 - `gameplane_gameservers_idle{state=asleep|awake}` reports the saving.

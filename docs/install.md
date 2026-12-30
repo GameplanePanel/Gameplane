@@ -208,7 +208,7 @@ On a Kubernetes version that no supported CloudNativePG release covers, such
 as 1.30, use SQLite or your own PostgreSQL server.
 
 For a **new** installation, set `VERSION` to a chart version that includes
-`api.db.bundled`. The v0.6.2 and v0.6.4 charts require an external PostgreSQL connection. <!-- doc-versions: historical -->
+`api.db.bundled` (0.6.5 or newer). The v0.6.2 and v0.6.4 charts require an external PostgreSQL connection. <!-- doc-versions: historical -->
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -576,6 +576,9 @@ Top-level knobs (see `values.yaml` for the full list):
   in the dashboard, whatever `groupsClaim` says. Otherwise, and with a
   dashboard override whose rule list is empty, mapping is off: new OIDC users
   are refused unless `defaultRole` names a role, and existing users keep signing in with the role they have
+- `api.invitations.publicURL` / `api.invitations.smtpSecretName`: setup links and
+  email for invitations (default empty). See
+  [enabling setup links](standalone-panel.md#enabling-setup-links).
 - `ingress.host` — dashboard hostname
 - `ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size` —
   defaults to `512m`, matching the dashboard nginx and API mod-upload
@@ -1386,7 +1389,7 @@ default manager (`kubectl`). The hook takes those fields over with
 ### RBAC and permissions
 
 The built-in primary panel administrator can reach newly registered clusters.
-To grant someone else workload access, open the cluster's **Access** tab.
+To grant someone else workload access, open the cluster's **Roles & Permissions** tab.
 Choose the whole cluster for inventory, module and template permissions or a
 game namespace for narrower access. Select a role, preview the assignment and
 confirm it. The user's current session picks up the change on its next request.

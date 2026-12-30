@@ -27,7 +27,7 @@ change, the one compile check to run, and how long CI takes.
 | API route | `api/` (handlers in `api/internal/handlers/`) | `go build ./...` in `api/` | same as any Go change |
 | Game module | `modules/<game>/`: PR in `GameplanePanel/module`, then a pointer bump here | `make module-validate MODULE=<game>` | 2.7 min in `GameplanePanel/module` (run 79, 2026-10-20); the bump PR here runs the docs gates |
 | Website | `website/`: PR in `GameplanePanel/website`, then a pointer bump here | `npm run build` in `website/` | 0.6 min in `GameplanePanel/website` (PR 25, 2026-10-22); the bump PR here runs the docs gates |
-| Split component | `mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/`, `sftp/`, `dns/`: PR in its own repo (`GameplanePanel/mcp`, `GameplanePanel/audit-syslog-bridge`, `GameplanePanel/tunnel`, `GameplanePanel/capture-sidecar`, `GameplanePanel/sftp`, `GameplanePanel/dns`), then a pointer bump here | follow that repo's docs | the bump PR here runs the build and optional-components e2e |
+| Split component | `mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/`, `sftp/`, `dns/`: PR in its own repo (`GameplanePanel/mcp`, `GameplanePanel/audit-syslog-bridge`, `GameplanePanel/tunnel`, `GameplanePanel/capture-sidecar`, `GameplanePanel/sftp`, `GameplanePanel/dns`), then a pointer bump here | follow that repo's docs | the bump PR here runs the build and the e2e tests that cover that component |
 
 Times are GitHub Actions wall clock for one PR run, measured 2026-10-20: runs
 2507, 2525 and 2524, and 11 Go PR runs for the median. Change-based test
@@ -104,7 +104,7 @@ Reopen the container with one of the named profiles (or `full`) and run the targ
 relevant screen, regenerate the export with `hack/design/fig-export.ts` (see
 `assets/design-export/MANIFEST.md`; it renders only the screens that changed, and the
 `design export` workflow commits it on pull requests from branches of this repository), review with the maintainers, *then*
-translate to React. This keeps the 419 designed screens (`assets/design-export/screens.json`) the source of truth and
+translate to React. This keeps the 426 designed screens (`assets/design-export/screens.json`) the source of truth and
 prevents the dashboard from drifting into code-led redesigns.
 
 Backend/operator/API changes do not need a design pass.
@@ -230,7 +230,7 @@ justification comments:
 
 - **ci.yaml**: the `e2e-go` jobs use a `job_timeout` matrix value of 60 or 75 minutes, 130 for `bundled-db`.
   The multicluster, web live, game bot and arm64 upgrade jobs run at 60, `e2e-upgrade` at 85,
-  `e2e-postgres` at 120 and `e2e-capture-overhead` at 45. E2E suites on kind clusters are inherently slow; the
+  `e2e-postgres` at 150 and `e2e-capture-overhead` at 45; `api (postgres)` runs at 40. E2E suites on kind clusters are inherently slow; the
   budgets are measured from prior runs.
 - **release.yaml**: the `images` job runs at 45 minutes.
 - **release-report.yaml**: the `report` job runs at 80 minutes, up to 60 of them waiting for the commit's CI.
@@ -417,7 +417,7 @@ boots a Kind cluster on the same node config `make dev-up` uses and applies
 the dev ingress-nginx manifest pinned in `deploy/kind/up.sh`
 (`INGRESS_NGINX_VERSION`), waiting for the controller Deployment's rollout
 to finish (its replica available).
-It only runs when `deploy/kind/**` or the CI workflow file itself changes.
+On a pull request it runs only when `deploy/kind/**` or its job in `ci.yaml` changes, or on a full run.
 
 The `optional-components` bucket (`TestOptionalComponents_Lifecycle`) owns its
 cluster because it runs `helm upgrade`. It checks that the MCP server, the
@@ -441,7 +441,10 @@ The `e2e postgres / amd64 (kind)` job boots the cluster with
 `deploy/kind/postgres.yaml` and installs the chart with `api.db.driver=postgres`.
 It runs the `api-auth`, `api-roles` and `api-rbac` buckets. Between buckets
 it restarts the API and waits for the shared login budget to refill.
-PostgreSQL keeps this budget across restarts.
+PostgreSQL keeps this budget across restarts. It then runs
+`postgres-availability` and `postgres-pitr` on the same cluster, and
+`postgres-upgrade` (once from each of two published releases) and `postgres-ha`
+on fresh clusters.
 
 ### Testing every feature
 

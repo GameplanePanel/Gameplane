@@ -731,7 +731,9 @@ cluster allows them. The setting is `allowRootOverrides`, and it is separate for
 each cluster and off by default. An administrator sets it under Clusters, the
 cluster, Configuration, with `PUT /security-settings?cluster=<id>` and body
 `{"allowRootOverrides": true}`. `GET /security-settings?cluster=<id>` reads it and
-needs `config:read`; the PUT needs `config:manage`.
+needs `security:rootOverrides:read`; the PUT also needs
+`security:rootOverrides:enable` or `security:rootOverrides:disable`. For the local
+cluster, `config:read` and `config:manage` still cover these.
 
 The value is stored in one ConfigMap per cluster, `gameplane-security-settings`,
 in that cluster's operator control-plane namespace. Its key `allowRootOverrides`
@@ -947,8 +949,9 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   session with the API for 2 minutes (for example, the API is down), it closes
   the connection, and a file request the API answers with 401 closes it at once.
   Running SFTP uploads and downloads and dashboard streams recheck the
-  original credential and required grants every 2.5 seconds. A failed check
-  closes the stream within five seconds on SQLite and PostgreSQL. Revocation,
+  original credential and required grants every 2.5 seconds. A check that fails
+  is tried once more within the same deadline. A revocation, a second failure or
+  a timeout closes the stream within five seconds on SQLite and PostgreSQL. Revocation,
   expiry, a Block on a required action, loss of primary admin status or a
   changed server, owner, registration, namespace or effective template
   identity ends the affected stream. An unrelated role edit or unavailable
@@ -1057,6 +1060,9 @@ decides does not.
   profile.
 - **Admins only, audited.** Zone and record routes need the administrator role
   on the target cluster. Zone and record changes are written to the audit log.
+- **Publishing a name.** A user who sets a server hostname in a connected zone
+  needs `dns:publish` for that zone, or full access to the namespace. See
+  [dns.md](dns.md).
 - **Never overwrite what is not ours.** Gameplane changes or deletes only
   records whose ownership marker names this cluster and server. See
   [ownership](dns.md#ownership-and-what-gameplane-will-not-overwrite).
@@ -1095,8 +1101,8 @@ Use a dedicated `Opaque` Secret named `gameplane-modreg-curseforge` in the crede
 Notification sinks ([docs](notifications.md)) are a third outbound-dial
 surface, between the two above in trust: the URLs are configured at runtime
 through the dashboard (unlike the deploy-time audit webhook flag), but only
-by users holding `config:manage` — admin-tier, the same trust class as the
-operator's `ModuleSource`s. They get the same guard: every sink dial
+by users holding `config:notifications:manage` or the broader `config:manage` —
+admin-tier, the same trust class as the operator's `ModuleSource`s. They get the same guard: every sink dial
 (HTTP and SMTP) goes through `netguard.IsAllowed`, so LAN/in-cluster
 receivers (ntfy, a syslog bridge, an SMTP smarthost) keep working while
 link-local (cloud metadata), unspecified, multicast, and NAT64/6to4
@@ -1733,7 +1739,8 @@ Access to cluster credentials is protected by several layers:
   left in place. A kubeconfig Secret you create with kubectl or GitOps under
   another name is never deleted over HTTP.
 - **In-place rotation.** `PUT /clusters/{name}/kubeconfig` requires central
-  `cluster:manage`, publishes an immutable replacement, and switches the
+  `cluster:replaceKubeconfig` and the view of that registration, or
+  `cluster:manage`. It publishes an immutable replacement and switches the
   registration reference only if its UID and previous reference still match.
   It preserves gateway configuration and user grants and reloads the client.
   Revoke the old credential on the target after verifying the replacement;
@@ -1741,8 +1748,9 @@ Access to cluster credentials is protected by several layers:
 - **Never logged or returned.** The kubeconfig is never logged by the
   API, never echoed in responses, never visible in audit trails. It
   exists only to bootstrap the Kubernetes client for that cluster.
-- **Permission gating.** Registering or deleting a cluster requires
-  `cluster:manage`. Discovery returns only registrations the caller may see;
+- **Permission gating.** Registering a cluster requires `cluster:register` and
+  `cluster:registrations:read` for all registrations. Removing one requires
+  `cluster:remove` with the view of that registration. `cluster:manage` covers both. Discovery returns only registrations the caller may see;
   workload grants and central cluster-management permission determine visibility.
 - **No implicit RBAC.** Registering a cluster does not grant any user
   access to resources on that cluster. The central API stores dashboard user

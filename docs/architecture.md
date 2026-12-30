@@ -202,7 +202,7 @@ the object alone, whether idle time is accruing:
 ```mermaid
 flowchart TD
   hb["Agent heartbeat"] --> fresh{"Heartbeat fresh and<br/>phase Running?"}
-  fresh -- no --> freeze["Idle clock frozen<br/>(reason on status.idle)"]
+  fresh -- no --> freeze["Idle clock cleared<br/>(reason on status.idle)"]
   fresh -- yes --> zero{"playersOnline == 0?"}
   zero -- "unknown" --> freeze
   zero -- "more than 0" --> reset["Clear status.idle.emptySince"]
@@ -224,7 +224,7 @@ flowchart TD
 > the idle policy.
 >
 > **Unknown is not zero.** A stale heartbeat or an absent `playersOnline` both
-> freeze the idle clock rather than counting as empty — a dead agent must never
+> clear the idle clock rather than counting as empty — a dead agent must never
 > look like an empty server, and a game with no player-count protocol must never
 > sleep. Both cases record the reason on `status.idle` so the dashboard can say
 > why a server will never sleep.
@@ -613,7 +613,7 @@ flowchart LR
 The built-in primary panel administrator covers current and future registrations,
 including in standalone mode. Registering a cluster creates no additional user
 assignments. The central API stores panel roles, cluster and namespace grants
-and direct server memberships in its database. Use the cluster's **Access** tab
+and direct server memberships in its database. Use the cluster's **Roles & Permissions** tab
 to grant workload access. The registered kubeconfig separately needs Kubernetes
 RBAC on the target. See [registration and permissions](install.md#rbac-and-permissions).
 
