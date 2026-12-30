@@ -1,0 +1,293 @@
+{
+  "file": "757114568-2602",
+  "name": "Screen/Mobile — Admin Settings — Add-ons",
+  "type": "FRAME",
+  "x": 4920,
+  "y": 112942,
+  "width": 390,
+  "height": 1613,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Mobile TopBar",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 64,
+      "component": "Gameplane/Mobile TopBar",
+      "componentId": "1:1782",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [0, 16, 0, 16],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["Settings", "AD"]
+    },
+    {
+      "name": "Body",
+      "type": "FRAME",
+      "x": 0,
+      "y": 64,
+      "width": 390,
+      "height": 1549,
+      "fills": [{"type": "SOLID", "color": "#121114"}],
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 16,
+        "padding": [16, 16, 16, 16],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "background/background"},
+      "children": [
+        {
+          "name": "Page Header",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 16,
+          "width": 358,
+          "height": 53,
+          "component": "Gameplane/Page Header",
+          "componentId": "1:3282",
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "SPACE_BETWEEN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "HUG"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background"},
+          "texts": ["Add-ons", "Optional parts, each with its own Helm chart."]
+        },
+        {
+          "name": "Add-on dns",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 85,
+          "width": 358,
+          "height": 112,
+          "component": "Gameplane/Add-on Card/Mobile",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "DNS",
+            "Installed",
+            "Publishes server addresses as DNS records, through a provider or a hosted zone.",
+            "0.8.0"
+          ]
+        },
+        {
+          "name": "Add-on sftp",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 213,
+          "width": 358,
+          "height": 272,
+          "component": "Gameplane/Add-on Card/Mobile",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "SFTP",
+            "Needs upgrade",
+            "Lets people open their server files with an SFTP client.",
+            "0.7.0",
+            "This add-on is older than the panel (0.8.0). Upgrade it with this command. Your settings are kept.",
+            "helm upgrade gameplane-sftp oci://ghcr.io/gameplanepanel/charts/gameplane-sftp --version 0.8.0 -n gameplane-system --reuse-values",
+            "Copy command"
+          ]
+        },
+        {
+          "name": "Add-on mcp-server",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 501,
+          "width": 358,
+          "height": 226,
+          "component": "Gameplane/Add-on Card/Mobile",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "MCP server",
+            "Not installed",
+            "Lets an AI assistant read the cluster state. It cannot change anything.",
+            "helm install gameplane-mcp-server oci://ghcr.io/gameplanepanel/charts/gameplane-mcp-server --version 0.8.0 -n gameplane-system",
+            "Copy command"
+          ]
+        },
+        {
+          "name": "Add-on audit-syslog-bridge",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 743,
+          "width": 358,
+          "height": 210,
+          "component": "Gameplane/Add-on Card/Mobile",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "Syslog bridge",
+            "Not installed",
+            "Forwards audit events to a syslog or SIEM collector.",
+            "helm install gameplane-audit-syslog-bridge oci://ghcr.io/gameplanepanel/charts/gameplane-audit-syslog-bridge --version 0.8.0 -n gameplane-system",
+            "Copy command"
+          ]
+        },
+        {
+          "name": "Add-on telemetry-receiver",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 969,
+          "width": 358,
+          "height": 210,
+          "component": "Gameplane/Add-on Card/Mobile",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "Telemetry receiver",
+            "Not installed",
+            "Collects the usage reports of your own panels.",
+            "helm install gameplane-telemetry-receiver oci://ghcr.io/gameplanepanel/charts/gameplane-telemetry-receiver --version 0.8.0 -n gameplane-system",
+            "Copy command"
+          ]
+        },
+        {
+          "name": "Add-on monitoring",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 1195,
+          "width": 358,
+          "height": 96,
+          "component": "Gameplane/Add-on Card/Mobile",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": ["Monitoring", "Installed", "Prometheus monitors, alert rules and Grafana dashboards.", "0.8.0"]
+        },
+        {
+          "name": "Add-on node-diagnostics",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 1307,
+          "width": 358,
+          "height": 226,
+          "component": "Gameplane/Add-on Card/Mobile",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "Node diagnostics",
+            "Not installed",
+            "Network captures taken on the node, in a separate namespace.",
+            "helm install gameplane-node-diagnostics oci://ghcr.io/gameplanepanel/charts/gameplane-node-diagnostics --version 0.8.0 -n gameplane-system",
+            "Copy command"
+          ]
+        }
+      ]
+    }
+  ]
+}

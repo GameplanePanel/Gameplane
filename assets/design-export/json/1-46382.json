@@ -469,7 +469,7 @@
                           "height": 36,
                           "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                           "layoutAlignSelf": "STRETCH",
-                          "text": "SFTP is not enabled on this cluster. An administrator can turn it on with the sftp.enabled Helm value. Your SSH keys and password are still managed here.",
+                          "text": "SFTP is not enabled on this cluster. An administrator can install the SFTP add-on, listed under Add-ons in the settings. Your SSH keys and password are still managed here.",
                           "font": ["Geist", 400, 14],
                           "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
                         }

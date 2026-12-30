@@ -3,7 +3,7 @@
   "name": "Gameplane/Notifications — Replace and remove SMTP credentials",
   "type": "FRAME",
   "x": 180,
-  "y": 149523,
+  "y": 151536,
   "width": 960,
   "height": 766,
   "fills": [{"type": "SOLID", "color": "#121114"}],
