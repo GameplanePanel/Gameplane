@@ -26,7 +26,7 @@ Update game agents, capture sidecars and remote gateways before reopening the pa
 
 New, cloned and CSI-restored servers start with capture off. Enable it on the target through its dedicated controls. Change a generated `<name>-auto` backup schedule in **Server Settings**. Direct edits and deletion through the schedules API are refused.
 
-The earlier `v0.7.0-beta.1` tag contains CS2 1.1.0. CS2 1.2.0 updates the game image. Once CS2 1.3.0 is published, review its proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
+The earlier `v0.7.0-beta.1` tag contains CS2 1.1.0. CS2 1.2.0 updates the game image. v0.7.0 publishes CS2 1.3.1. Review its proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
 
 ### Check clients and permissions
 
