@@ -190,7 +190,9 @@ func TestFeatureNetwork_IdleSleepAndWake(t *testing.T) {
 	}
 
 	t.Run("the_wake_verb_brings_it_back", func(t *testing.T) {
-		checkedWorkloadRequest(t, admin, http.MethodPost, "/servers/"+name+":wake", nil, http.StatusAccepted)
+		// The operator may write the server between the API's read and patch; the
+		// API then answers 409 "conflict, retry".
+		featureServersEventually(t, admin, http.MethodPost, "/servers/"+name+":wake", nil, http.StatusAccepted)
 		envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
 			obj := featureNetworkGet(t, name)
 			ann := obj.GetAnnotations()
