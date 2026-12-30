@@ -1,0 +1,148 @@
+{{- /*
+The hand-over step (spec 058, contracts/handover.md). Features that used to be
+settings of this chart are add-on charts now. Before an upgrade removes such a
+feature from this release, the objects that hold its data (files/handover.list)
+are given to the add-on's release, so that Helm keeps them and the add-on's
+install adopts them.
+
+The list is resolved when the chart renders: only an object that exists and is
+still owned by this release gets a line in the Job. After the first upgrade
+nothing matches and nothing is rendered. A render without a cluster finds
+nothing either. The Job only annotates; it never deletes.
+*/ -}}
+{{- if .Release.IsUpgrade }}
+{{- $apis := dict
+  "PersistentVolumeClaim" (dict "api" "v1" "resource" "persistentvolumeclaims" "group" "" "namespaced" true)
+  "Secret" (dict "api" "v1" "resource" "secrets" "group" "" "namespaced" true)
+  "ConfigMap" (dict "api" "v1" "resource" "configmaps" "group" "" "namespaced" true)
+  "Service" (dict "api" "v1" "resource" "services" "group" "" "namespaced" true)
+  "Namespace" (dict "api" "v1" "resource" "namespaces" "group" "" "namespaced" false) }}
+{{- $byAddon := dict }}
+{{- $rules := dict }}
+{{- range $line := splitList "\n" (.Files.Get "files/handover.list") }}
+{{- $line = trim $line }}
+{{- if and $line (not (hasPrefix "#" $line)) }}
+{{- $fields := regexSplit "\\s+" $line -1 }}
+{{- if ne (len $fields) 3 }}{{ fail (printf "files/handover.list: %q is not <kind> <name> <add-on release>" $line) }}{{ end }}
+{{- $kind := index $fields 0 }}{{ $name := index $fields 1 }}{{ $addon := index $fields 2 }}
+{{- $api := get $apis $kind }}
+{{- if not $api }}{{ fail (printf "files/handover.list: kind %q cannot be handed over" $kind) }}{{ end }}
+{{- $object := lookup $api.api $kind (ternary $.Release.Namespace "" $api.namespaced) $name }}
+{{- $owner := dig "metadata" "annotations" "meta.helm.sh/release-name" "" ($object | default dict) }}
+{{- $ownerNS := dig "metadata" "annotations" "meta.helm.sh/release-namespace" "" ($object | default dict) }}
+{{- if and $object (eq $owner $.Release.Name) (eq $ownerNS $.Release.Namespace) }}
+{{- $_ := set $byAddon $addon (append (get $byAddon $addon | default list) (printf "%s/%s" $api.resource $name)) }}
+{{- $scope := ternary "namespaced" "cluster" $api.namespaced }}
+{{- $key := printf "%s/%s" $scope $api.resource }}
+{{- $_ := set $rules $key (append (get $rules $key | default list) $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $byAddon }}
+{{- $name := printf "%s-handover" .Release.Name }}
+{{- $clusterName := printf "%s-%s-handover" .Release.Name .Release.Namespace }}
+{{- $hook := dict "helm.sh/hook" "pre-upgrade" "helm.sh/hook-delete-policy" "before-hook-creation,hook-succeeded" }}
+{{- $setup := merge (dict "helm.sh/hook-weight" "-10") $hook }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations: {{- toYaml $setup | nindent 4 }}
+{{- range $scope := list "namespaced" "cluster" }}
+{{- $names := dict }}
+{{- range $key, $objects := $rules }}
+{{- if hasPrefix (printf "%s/" $scope) $key }}{{ $_ := set $names (trimPrefix (printf "%s/" $scope) $key) $objects }}{{ end }}
+{{- end }}
+{{- if $names }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ ternary "Role" "ClusterRole" (eq $scope "namespaced") }}
+metadata:
+  name: {{ ternary $name $clusterName (eq $scope "namespaced") }}
+  {{- if eq $scope "namespaced" }}
+  namespace: {{ $.Release.Namespace }}
+  {{- end }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+  annotations: {{- toYaml $setup | nindent 4 }}
+rules:
+  {{- range $resource, $objects := $names }}
+  - apiGroups: [""]
+    resources: [{{ $resource | quote }}]
+    resourceNames: {{ $objects | uniq | toJson }}
+    verbs: ["get", "patch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ ternary "RoleBinding" "ClusterRoleBinding" (eq $scope "namespaced") }}
+metadata:
+  name: {{ ternary $name $clusterName (eq $scope "namespaced") }}
+  {{- if eq $scope "namespaced" }}
+  namespace: {{ $.Release.Namespace }}
+  {{- end }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+  annotations: {{- toYaml $setup | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ ternary "Role" "ClusterRole" (eq $scope "namespaced") }}
+  name: {{ ternary $name $clusterName (eq $scope "namespaced") }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  {{- /* Before the CRD hook (weight 0) and before Helm compares the releases. */}}
+  annotations: {{- toYaml (merge (dict "helm.sh/hook-weight" "-8") $hook) | nindent 4 }}
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gameplane-handover
+        {{- include "gameplane.labels" . | nindent 8 }}
+    spec:
+      {{- include "gameplane.placement" .Values.crds.autoApply | nindent 6 }}
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      {{- /* One container per add-on, run in order. The kubectl image has no
+             shell, so each is a single annotate over that add-on's objects. */}}
+      {{- $addons := keys $byAddon | sortAlpha }}
+      {{- $containers := list }}
+      {{- range $addon := $addons }}
+      {{- $args := concat (list "annotate" "--overwrite" (printf "--namespace=%s" $.Release.Namespace)) (get $byAddon $addon) (list
+            "helm.sh/resource-policy=keep"
+            (printf "meta.helm.sh/release-name=%s" $addon)
+            "argocd.argoproj.io/sync-options=Prune=false"
+            "argocd.argoproj.io/tracking-id-"
+            (printf "gameplane.local/handed-over-to=%s" $addon)) }}
+      {{- $containers = append $containers (dict
+            "name" (printf "handover-%s" (trimPrefix "gameplane-" $addon))
+            "image" $.Values.crds.autoApply.image
+            "imagePullPolicy" ($.Values.crds.autoApply.pullPolicy | default "IfNotPresent")
+            "command" (list "kubectl")
+            "args" $args
+            "securityContext" (dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")))) }}
+      {{- end }}
+      {{- with initial $containers }}
+      initContainers: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers: {{- toYaml (list (last $containers)) | nindent 8 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

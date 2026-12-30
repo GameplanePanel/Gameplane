@@ -1,0 +1,6 @@
+# Objects the main chart hands over to an add-on chart (spec 058,
+# specs/058-split-helm-chart/contracts/handover.md). One object per line:
+#   <kind> <name> <add-on release>
+# A namespaced object is looked for in the release namespace. Only data that
+# must survive the move is listed; workloads are created again by the add-on.
+PersistentVolumeClaim gameplane-telemetry-receiver-data gameplane-telemetry-receiver

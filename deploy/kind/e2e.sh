@@ -459,8 +459,6 @@ EOF
     # Disable the web front end: the suite drives the API directly via
     # port-forward (never the browser), so building/loading the nginx image
     # would only add minutes, and `--wait` would block on an unloaded image.
-    # Deploy the bundled telemetry receiver and point the API at it: never let
-    # CI or dev installs reach the project provider (spec 022 R17).
     # The legacy fixtures exercise Hostport, in-pod capture and root init.
     # The restricted-workloads bucket upgrades this same installation to PSA.
     # The port pool serves TestGameServer_PortPool* (port_pool_e2e_test.go).
@@ -493,10 +491,16 @@ EOF
         --set "operator.portPools[1].templates[0]=e2e-portpool-c" \
         --set "operator.gameDataStorage.storageClassName=gameplane-e2e-install-default" \
         --set "defaultModuleSource.enabled=false" \
-        --set "api.telemetry.receiver.enabled=true" \
         ${DB_SETS[@]+"${DB_SETS[@]}"} \
         ${NETWORK_SETS[@]+"${NETWORK_SETS[@]}"} \
         --wait --timeout "${HELM_TIMEOUT}"
+
+    # Add-on charts (spec 058), from the working tree. The telemetry receiver
+    # is always installed, so no report of a CI install reaches the project's
+    # provider (spec 022 R17); GAMEPLANE_E2E_ADDONS names any others.
+    read -r -a ADDONS <<< "telemetry-receiver ${GAMEPLANE_E2E_ADDONS:-}"
+    "${HERE}/../../hack/install-addons.sh" "${ADDONS[@]}" -- \
+        --set-string "image.registry=gameplane-test" --set-string "image.tag=${TAG}"
 
     echo
     echo "✓ cluster ${CLUSTER} ready (image tag ${TAG}, profile ${PROFILE})"

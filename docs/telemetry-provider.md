@@ -77,8 +77,8 @@ Notes:
 - Run **one replica** only. The database is a single SQLite file; two
   processes on it will conflict. Use a recreate rollout, not a rolling one.
 - Kubernetes: see [Deploy on Kubernetes](#deploy-on-kubernetes) for complete
-  manifests for a standalone provider. The chart's receiver
-  (`api.telemetry.receiver.enabled=true`) renders the same Deployment shape,
+  manifests for a standalone provider. The `gameplane-telemetry-receiver` add-on chart
+  (its own `helm install`, in the namespace of the main install) renders the same Deployment shape,
   with a PVC at `/data`, a `Recreate` strategy and NetworkPolicies, and is
   the right choice for a receiver bundled next to one Gameplane install.
 
@@ -471,9 +471,9 @@ ingress controller or load balancer, and forward to `:8080`.
 
 The dashboard shows every aggregate and `/metrics`. Reach it over a private
 network, a VPN or `kubectl port-forward`, never a public route. In
-Kubernetes, the chart's NetworkPolicy admits port 8081 only from peers in
-`api.telemetry.receiver.dashboard.ingressFrom` (plus the Prometheus
-namespace when `serviceMonitors.scrapeNamespaceSelector` is set); with no
+Kubernetes, the add-on chart's NetworkPolicy admits port 8081 only from peers in
+`dashboard.ingressFrom` (plus the Prometheus
+namespace when `serviceMonitor.scrapeNamespaceSelector` is set); with no
 peers, `kubectl port-forward` still works. The session cookie is `Secure`,
 so a browser needs `https` (or `localhost`) to keep a login.
 
@@ -489,8 +489,8 @@ kubectl -n gameplane-system create secret generic telemetry-pepper \
   --from-literal=pepper="$(openssl rand -base64 32)"
 ```
 
-With the chart: `api.telemetry.receiver.dashboard.tokenSecretRef.name` and
-`api.telemetry.receiver.pepperSecretRef.name` (key `token` and `pepper` by
+With the `gameplane-telemetry-receiver` add-on chart: `dashboard.tokenSecretRef.name` and
+`pepperSecretRef.name` (key `token` and `pepper` by
 default). They reach the pod as `DASHBOARD_TOKEN` and `ID_PEPPER`.
 
 - `DASHBOARD_TOKEN` is the one credential for the dashboard, its JSON
@@ -523,7 +523,7 @@ install (only relevant for a private provider).
 
 ## Public summary
 
-Set `PUBLIC_SUMMARY=true` (chart: `api.telemetry.receiver.publicSummary.enabled`)
+Set `PUBLIC_SUMMARY=true` (add-on chart: `publicSummary.enabled`)
 to enable `GET /v1/summary` on the public listener. It needs no credentials
 and returns exactly five keys:
 
@@ -557,7 +557,7 @@ on for a public provider; leave it off for a private or bundled receiver.
 - Standalone: set `INGEST_POW=true`. The receiver then serves
   `GET /v1/challenge` and answers `428` to any `/ingest` without a valid
   solved challenge.
-- Chart: `api.telemetry.receiver.ingestPow.enabled=true`, with
+- Add-on chart: `ingestPow.enabled=true`, with
   `targetPerMinute`, `minBits` and `maxBits` for the three tuning
   variables below. The chart refuses to render when `targetPerMinute` is
   below `1`, `maxBits` is above `26` or `maxBits` is below `minBits`.
@@ -672,10 +672,10 @@ scrape_configs:
       - targets: ["telemetry-receiver.internal:8081"]
 ```
 
-With the chart and Prometheus Operator, `serviceMonitors.enabled=true`
-renders a `ServiceMonitor` for the `dashboard` port with the token Secret
+With the `gameplane-telemetry-receiver` add-on chart and Prometheus Operator,
+`serviceMonitor.enabled=true` renders a `ServiceMonitor` for the `dashboard` port with the token Secret
 as `bearerTokenSecret`, but only when
-`api.telemetry.receiver.dashboard.tokenSecretRef.name` is set. Without a
+`dashboard.tokenSecretRef.name` is set. Without a
 token, the chart renders no `ServiceMonitor` and prints a warning in the
 install notes. Check manually with:
 

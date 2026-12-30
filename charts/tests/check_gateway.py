@@ -126,7 +126,7 @@ def main():
     gateway = settings()
     gateway["namespaces"] = ["games-one", "games-two"]
     objects = render({
-        "gateway": gateway, "api": {"enabled": False, "telemetry": {"receiver": {"enabled": True}}},
+        "gateway": gateway, "api": {"enabled": False},
         "serviceMonitors": {"enabled": True, "scrapeNamespaceSelector": {
             "matchLabels": {"kubernetes.io/metadata.name": "monitoring"},
         }},
