@@ -4,16 +4,16 @@ Shared conventions: [conventions.md](../conventions.md).
 
 ### baseline-beta8
 
-> **DO NOT RUN the reinstall branch (step 3) — OD-023.** Finding F-212 (verified, S1): `helm uninstall gameplane` deletes the Helm-owned `gameplane-games` namespace, and with it every GameServer, StatefulSet and data PVC in it, including the pre-existing `mc-fabric`, `soak-*` and `squad`. kubelab is on migration 011, so OD-005 path (b) would take this branch. Wait for the maintainer's OD-023 decision.
+> **DO NOT RUN the reinstall branch (step 3) — OD-023.** Finding F-212 (verified, S1): `helm uninstall gameplane` deletes the Helm-owned `gameplane-games` namespace, and with it every GameServer, StatefulSet and data PVC in it, including the pre-existing `mc-fabric`, `soak-*` and `squad`. The test cluster is on migration 011, so OD-005 path (b) would take this branch. Wait for the maintainer's OD-023 decision.
 
-This establishes the upgrade baseline at `v0.2.0-beta.8` as required by FR-015. If kubelab's API database schema is already ahead of beta.8, it uninstalls and reinstalls at beta.8 with a fresh database; otherwise it upgrades in place. The real database is snapshotted before any changes for later restoration.
+This establishes the upgrade baseline at `v0.2.0-beta.8` as required by FR-015. If the test cluster's API database schema is already ahead of beta.8, it uninstalls and reinstalls at beta.8 with a fresh database; otherwise it upgrades in place. The real database is snapshotted before any changes for later restoration.
 
 **Preconditions**
 
-- `kubelab-baseline.md` has been captured
-- `kubectl get nodes` lists `kubelab-control`, `kubelab-worker-1`, `kubelab-worker-2` in Ready state
+- `cluster-baseline.md` has been captured
+- `kubectl get nodes` lists `cluster-control`, `cluster-worker-1`, `cluster-worker-2` in Ready state
 - Current Helm release is recorded in `helm get values gameplane -n gameplane-system`
-- Check kubelab's API database migration level and take the pre-upgrade snapshot as described in Step 1. The API container is `gcr.io/distroless/static:nonroot` (`api/Dockerfile`) with no shell and no `sqlite3` binary, so both run through a temporary `audit018-db-tool` pod that mounts the `gameplane-api-data` PVC directly, not a `kubectl exec` into the API pod.
+- Check the test cluster's API database migration level and take the pre-upgrade snapshot as described in Step 1. The API container is `gcr.io/distroless/static:nonroot` (`api/Dockerfile`) with no shell and no `sqlite3` binary, so both run through a temporary `audit018-db-tool` pod that mounts the `gameplane-api-data` PVC directly, not a `kubectl exec` into the API pod.
 
 **Resources created**
 
@@ -97,9 +97,9 @@ Otherwise this section only modifies the existing `gameplane` Helm release.
    # Wait for API to be ready
    kubectl rollout status deployment/gameplane-api -n gameplane-system --timeout=300s
    ```
-   Note (F-214): kubelab is on a later build than beta.8, so the captured values file may carry keys (e.g. `capture`, `operator.gameDataStorage`) that the beta.8 chart doesn't recognize. The beta.8 chart ignores unknown keys, so this is harmless, but note it in `rounds.md` if `helm upgrade` prints any warnings about it.
+   Note (F-214): the test cluster is on a later build than beta.8, so the captured values file may carry keys (e.g. `capture`, `operator.gameDataStorage`) that the beta.8 chart doesn't recognize. The beta.8 chart ignores unknown keys, so this is harmless, but note it in `rounds.md` if `helm upgrade` prints any warnings about it.
 
-   The captured values file also carries kubelab's site-specific `image.registry: gameplane-test`, `image.tag: "016"`, `operator.agentImage: gameplane-test/agent:016` and `operator.sentinelImage: gameplane-test/sentinel:016` (`kubelab-baseline.md`). Unlike the unknown keys above, the beta.8 chart *does* recognize these: `gameplane.imageTag`/`gameplane.agentImage`/`gameplane.sentinelImage` (`charts/gameplane/templates/_helpers.tpl`) use `image.tag` when set and `operator.agentImage`/`operator.sentinelImage` override the default whenever non-empty (`values.yaml`). Passed through unmodified, the reinstall would come up labelled chart `0.2.0-beta.8` but still running the private `:016` API/operator/web/agent/sentinel images — the same images kubelab was already running — so the beta.8 baseline required by FR-015 and OD-005(b) would never actually be established (the API would just re-migrate the existing-version DB back to 011). The `--set` flags above clear those four keys so the chart falls back to its default `ghcr.io/valgulnecron/gameplane` images at the `0.2.0-beta.8` app version; `--set` on the command line is applied after `-f`, so it wins over the file.
+   The captured values file also carries the test cluster's site-specific `image.registry: gameplane-test`, `image.tag: "016"`, `operator.agentImage: gameplane-test/agent:016` and `operator.sentinelImage: gameplane-test/sentinel:016` (`cluster-baseline.md`). Unlike the unknown keys above, the beta.8 chart *does* recognize these: `gameplane.imageTag`/`gameplane.agentImage`/`gameplane.sentinelImage` (`charts/gameplane/templates/_helpers.tpl`) use `image.tag` when set and `operator.agentImage`/`operator.sentinelImage` override the default whenever non-empty (`values.yaml`). Passed through unmodified, the reinstall would come up labelled chart `0.2.0-beta.8` but still running the private `:016` API/operator/web/agent/sentinel images — the same images the test cluster was already running — so the beta.8 baseline required by FR-015 and OD-005(b) would never actually be established (the API would just re-migrate the existing-version DB back to 011). The `--set` flags above clear those four keys so the chart falls back to its default `ghcr.io/valgulnecron/gameplane` images at the `0.2.0-beta.8` app version; `--set` on the command line is applied after `-f`, so it wins over the file.
    Record: reinstall path (a) used in `rounds.md`. Verify pre-existing GameServers are still running:
    ```sh
    kubectl get gameserver -A | grep -E "mc-fabric|soak-bogus-pool|soak-no-preference|soak-pool-west|squad"
@@ -122,7 +122,7 @@ Otherwise this section only modifies the existing `gameplane` Helm release.
    echo "$API_IMAGE"
    [ "$API_IMAGE" = "ghcr.io/valgulnecron/gameplane/api:0.2.0-beta.8" ] && echo "OK: public beta.8 image" || echo "MISMATCH: not the public beta.8 image (see F-214 image-override note in step 3)"
    ```
-   Record the image string (and the OK/MISMATCH result) in `rounds.md`, not just the chart label from `helm list` — a chart labelled `0.2.0-beta.8` can still be running kubelab's private `:016` images if step 3's `--set` overrides were skipped or a later `-f`/`--set` reintroduces them.
+   Record the image string (and the OK/MISMATCH result) in `rounds.md`, not just the chart label from `helm list` — a chart labelled `0.2.0-beta.8` can still be running the test cluster's private `:016` images if step 3's `--set` overrides were skipped or a later `-f`/`--set` reintroduces them.
 
 **Expected**
 

@@ -360,14 +360,16 @@ def main():
         assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"},
                                              {"name": "pki", "mountPath": "/etc/gameplane/pki", "readOnly": True}] + [
             {"name": f"addon-{name}", "mountPath": f"/etc/gameplane/addons/{name}", "readOnly": True} for name in ADDONS
-        ] + [{"name": "addon-audit-bridge-token", "mountPath": "/etc/gameplane/addon-secrets/audit-syslog-bridge", "readOnly": True}]
+        ] + [{"name": "addon-migration", "mountPath": "/etc/gameplane/addon-migration", "readOnly": True},
+             {"name": "addon-audit-bridge-token", "mountPath": "/etc/gameplane/addon-secrets/audit-syslog-bridge", "readOnly": True}]
         assert pod["volumes"] == [
             {"name": "data", "persistentVolumeClaim": {"claimName": "gameplane-api-data"}},
             {"name": "panel-key", "persistentVolumeClaim": {"claimName": "gameplane-api-key"}},
             {"name": "pki", "secret": {"secretName": "gameplane-pki-api"}},
         ] + [
             {"name": f"addon-{name}", "configMap": {"name": f"gameplane-addon-{name}", "optional": True}} for name in ADDONS
-        ] + [{"name": "addon-audit-bridge-token", "secret": {
+        ] + [{"name": "addon-migration", "configMap": {"name": "gameplane-addon-migration", "optional": True}},
+             {"name": "addon-audit-bridge-token", "secret": {
             "secretName": "gameplane-audit-syslog-bridge-token", "optional": True, "items": [{"key": "token", "path": "token"}]}}]
         one(objects, "PersistentVolumeClaim", "gameplane-api-key")
 

@@ -79,7 +79,7 @@ func newAddonPanel(t *testing.T, statuses map[addon.Name]addon.Status, observed 
 			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), panel.user)))
 		})
 	})
-	MountAddonsWithInstaller(panel.router, panel.source, addonTestVersion, addonTestNamespace, panel.installer)
+	MountAddonsWithInstaller(panel.router, panel.source, addonTestVersion, addonTestNamespace, panel.installer, nil)
 	return panel
 }
 

@@ -20,7 +20,7 @@ Required criteria (minimum set):
 - There are zero findings in `open`, `fixing` or `fixed-unverified` (SC-003, SC-004).
 - Each FR-008 boundary has at least one active violation attempt recorded (SC-007).
 - Live beta.8 → RC upgrade shows zero data loss and zero lost accounts (SC-005, subject to OD-005).
-- Kubelab baseline snapshot matches the post-cleanup snapshot, and zero `audit018-` resources remain (SC-006).
+- The test cluster baseline snapshot matches the post-cleanup snapshot, and zero `audit018-` resources remain (SC-006).
 - Every `not-a-defect` and `out-of-scope` closure has a justification, and each out-of-scope one cites a roadmap line (SC-009).
 - CI is green on the tagged commit (FR-017).
 
@@ -104,7 +104,7 @@ A record in `audit/rounds.md` (per round), not its own file.
 |---|---|
 | `round` | `rc.0` (baseline/pre-RC reviews), `rc.1`, `rc.2`, … |
 | `tag` | Git tag, and the approval reference for its publication (FR-019) |
-| `helm_overrides` | Exact `--set` keys changed vs `kubelab-baseline.md` |
+| `helm_overrides` | Exact `--set` keys changed vs `cluster-baseline.md` |
 | `db_snapshot` | Location of the pre-upgrade SQLite snapshot (off-git) |
 | `rows_run` | Count of inventory rows executed |
 | `new_findings` | `F-` IDs |

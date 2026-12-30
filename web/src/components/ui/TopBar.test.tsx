@@ -269,7 +269,7 @@ describe("TopBar", () => {
     await user.click(logoutButton);
 
     expect(Auth.logout).toHaveBeenCalled();
-    expect(mockLocationAssign).toHaveBeenCalledWith("/login");
+    expect(mockLocationAssign).toHaveBeenCalledWith("/login?signed-out");
   });
 
   it("renders with all sections in correct layout order (left: breadcrumbs, right: controls)", () => {

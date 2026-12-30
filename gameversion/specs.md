@@ -1,6 +1,6 @@
 # gameversion — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** `github.com/GameplanePanel/gameplane/gameversion`  
 **Dependencies:** stdlib only (Go 1.27+)
 

@@ -1,6 +1,6 @@
 # e2e game-bot harness — Specification
 
-**Status:** pre-v1 (v0.6.5); depth per game is listed in [`docs/game-coverage.md`](../../../docs/game-coverage.md)  
+**Status:** pre-v1 (v0.7.0); depth per game is listed in [`docs/game-coverage.md`](../../../docs/game-coverage.md)  
 **Module / package:** `test/e2e/internal/{probe,protocol,<game>}` — per-game protocol clients and the shared probe harness (plus `internal/fakeoidc`, an unrelated e2e fixture — see `test/e2e/api_auth_e2e_test.go`)  
 **Dependencies:** stdlib only (Go 1.27+), except `minecraft-bedrock`, which joins with the gophertunnel client library, and `vintage-story`, which uses `klauspost/compress` for zstd and `protowire` — per-game binaries build against `test/e2e/go.mod` with `GOWORK=off`, dragging no Kubernetes modules into the probe image
 
@@ -343,10 +343,10 @@ Heavy games are not a testing gap — they are a provisioning constraint:
 **This is a standing decision, not temporary.** Heavy games' protocol packages and unit tests still ship and still run in the `go (test/e2e)` CI job — it is only the real-image boot that is maintainer-initiated. The command:
 
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=all make test-e2e-keep
 ```
 
-runs all 34 games with an implemented e2e bot test (`fastGameSet` plus `heavyGameSet` in `gamebot_helpers_e2e_test.go`) against a pre-existing cluster (e.g., the `kubelab` remote k3s). No CI job ever executes `bot-heavy` or sets `GAMEPLANE_E2E_GAMES` to `all` or `heavy`.
+runs all 34 games with an implemented e2e bot test (`fastGameSet` plus `heavyGameSet` in `gamebot_helpers_e2e_test.go`) against a pre-existing cluster (e.g., a remote k3s test cluster). No CI job ever executes `bot-heavy` or sets `GAMEPLANE_E2E_GAMES` to `all` or `heavy`.
 
 ## Shared protocol families
 

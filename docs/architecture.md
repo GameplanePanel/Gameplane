@@ -710,7 +710,8 @@ flowchart LR
 - **addon-installer [optional]**: a program of the operator module with its own
   image, which holds Helm and the add-on charts. With `addonInstaller.enabled`
   it installs and upgrades add-ons the main admin asks for in the dashboard
-  ([addons.md](addons.md)).
+  ([addons.md](addons.md)). The upgrade from before the add-ons runs the same
+  program once, as a Job, to install those of the features in use.
 - **mcp-server [optional]**: a standalone, strictly read-only MCP server
   (submodule `GameplanePanel/mcp`) over stdio, with no network port. Its tool
   handlers only ever hold a `reader.Reader` (`mcp-server/internal/reader`),

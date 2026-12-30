@@ -166,7 +166,7 @@ After the stack merges: T113 to T116.
 - [x] T080 [P] [US3] Tests: `api/internal/audit/*_test.go` for T075 (target appears with events queued, disappears, explicit URL wins); envtest for T078; render checks in each of the three charts' `tests/`.
 - [x] T081 [US3] After the sign-off: `test/e2e/optional_components_e2e_test.go`, `optional_components_scope_e2e_test.go` and `restricted_workloads_e2e_test.go` install add-ons; every assertion stays. Extend `test/e2e/addons_e2e_test.go` with one install-and-remove test per add-on and one test that installs all seven together and removes them in another order (FR-010).
 - [x] T082 [US3] `TestAddon_NetworkRules`: with rules on, each add-on reaches what its feature reaches today and a probe Pod with the add-on's labels in another namespace does not; with the add-on absent the main chart opens none of those paths (FR-011). Put it in the `network-isolation` bucket.
-- [x] T083 [US1] `TestUpgradeSplit_Everything` (quickstart 2 in full, FR-029): the last published release with all seven features on and data in each; refusal lists all; move; SC-002 and SC-003 comparisons; total time logged against SC-004. _As built: `TestAddon_UpgradeSplit_Everything` in the `addons` bucket. It starts from a copy of the chart that renders all seven features itself, not from the published release: v0.6.4 needs the spec 039 access reset before any upgrade, which the `upgrade` bucket covers._
+- [x] T083 [US1] `TestUpgradeSplit_Everything` (quickstart 2 in full, FR-029): the last published release with all seven features on and data in each; refusal lists all; move; SC-002 and SC-003 comparisons; total time logged against SC-004. _As built: `TestAddon_UpgradeSplit_Everything` in the `addons` bucket. It starts from a copy of the chart that renders all seven features itself, not from the published release: v0.6.4 needs the spec 039 access reset before any upgrade, which the `upgrade` bucket covers. T130 makes the same move from the published release (FR-029)._
 - [x] T084 [US1] `TestUpgradeSplit_Remote`: a central panel and a remote cluster with DNS and remote-mode SFTP, moved in the order the guide gives. _Moved to PR 8, with the guide whose order it follows._
 - [x] T085 [US1] `test/e2e/argocd_upgrade_e2e_test.go`: a case that moves an Argo CD managed panel with one application per chart and pruning on, and checks nothing on the hand-over list was pruned (uses T003's findings). _Moved to PR 8, with the guide; T003 comes first._
 - [x] T086 [US4] Version rules: the main chart's `templates/NOTES.txt` lists add-ons whose record shows another version, with the upgrade command for each (live clusters only); the API route's `behind` and `ahead` states; the library preflight's minor-version refusal. Tests: `charts/tests/check_addon_lib.py` cases and `TestAddon_VersionBehind` in `test/e2e/addons_e2e_test.go` (main chart upgraded alone to a build with a higher version; quickstart 4).
@@ -202,7 +202,7 @@ After the stack merges: T113 to T116.
 - [ ] T106 [P] [US5] Component repositories, one PR each on its own branch: `sftp`, `mcp`, `audit-syslog-bridge` (docs, `specs.md` and any workflow value that names an old setting; `dns` and `capture-sidecar` had none on 2026-12-24, check again). After each merges, bump its pointer in the Gameplane PR with the `submodule-bump` skill.
 - [ ] T107 [US5] Website PR in `GameplanePanel/website`: the 15 pages that name an old setting, an Add-ons page, the upgrade guide, the page "Component communication" and the roadmap, per that repository's rules; then the pointer bump in Gameplane.
 - [x] T108 [US5] SC-008 check as a CI step in `hack/` (`check-old-chart-settings.sh`, part of `make lint`): the old setting names appear only in `docs/upgrades/split-charts.md`, `changelog/`, `specs/`, `docs/archive/`, the refusal helper and its tests.
-- [ ] T109 Run quickstart sections 1 to 7 on kubelab by hand, including Flux (R12 item 6), and write the results and the measured times (R12 item 7, SC-004, SC-006) into `specs/058-split-helm-chart/research.md`.
+- [ ] T109 Run quickstart sections 1 to 7 on the test cluster by hand, including Flux (R12 item 6), and write the results and the measured times (R12 item 7, SC-004, SC-006) into `specs/058-split-helm-chart/research.md`.
 - [x] T110 Update `specs/057-encrypt-internal-connections/tasks.md` and `contracts/chart-values.md` there: the chart paths of the DNS, SFTP, bridge, telemetry and monitoring parts become the add-on charts' paths, and its issuer's part list covers parts installed by add-ons (OD-5). Mark changed tasks with a citation of spec 058; delete none.
 - [x] T111 Mark every finished task in `specs/058-split-helm-chart/tasks.md`, and note in `specs/055-ha-postgres-default/OPEN-DECISIONS.md` OD-8 that the split settled the size question, with the measured numbers.
 - [x] T112 Open PR 8 on the stack, labels `type: docs`, `area: chart`, `breaking`. Tell the maintainer the stack is complete and must merge together before the next release tag.
@@ -211,7 +211,7 @@ After the stack merges: T113 to T116.
 
 - [ ] T113 Confirm on `master` that publish-edge pushed every chart, that `hack/check-chart-size.sh` is green, and that the `upgrade` and `addons` buckets passed on the merge commit.
 - [ ] T114 After the split release is tagged: run `TestUpgradeSplit_Everything` against the published charts through the release qualification workflow and add the result to the release report.
-- [ ] T115 Ask the walk thread to walk `specs/058-split-helm-chart/quickstart.md` on kubelab against the published release.
+- [ ] T115 Ask the walk thread to walk `specs/058-split-helm-chart/quickstart.md` on the test cluster against the published release.
 - [ ] T116 Archive: `git mv specs/058-split-helm-chart specs/done_058-split-helm-chart` with its reference updates in one commit (the `spec-archive` skill), once every task is done or withdrawn.
 
 ## Phase 11: Install and upgrade from the panel (PR 9, User Story 6)
@@ -228,6 +228,16 @@ After the stack merges: T113 to T116.
 - [x] T124 [US6] `TestAddon_PanelInstall` in `test/e2e/upgrade_addons_panel_e2e_test.go` (SC-009, SC-010).
 - [x] T125 [P] [US6] `docs/addons.md`, `docs/security.md`, `docs/architecture.md`, the `specs.md` of `addon/`, `api/`, `operator/`, `web/` and `test/e2e/`, and `changelog/unreleased/`.
 
+
+## Phase 12: The upgrade moves the features by itself (PR 10, User Story 1, OD-7)
+
+- [x] T126 [US1] `contracts/migration.md`, OD-7 and the changed requirements in `spec.md`.
+- [x] T127 [US1] `operator/internal/addoninstall/`: old settings to add-on values (`oldvalues.go`), the move with its retries, cleanup and failure record (`migrate.go`), and the two modes of `operator/cmd/addon-installer/`.
+- [x] T128 [US1] `charts/gameplane/templates/{_split.tpl,addon-migration.yaml}` and `addonMigration.enabled` in `values.yaml`.
+- [x] T129 [US1] `addon/migration.go`, `api/internal/handlers/addons.go` and the optional mount of the API: a failed move in the Add-ons section.
+- [x] T130 [US1] `TestUpgrade_SplitCharts` on a cluster with the published previous release (`upgrade-split` bucket, `deploy/kind/upgrade.sh`, `ci.yaml`) and `TestAddon_UpgradeSplit_PartFails` (`addons` bucket).
+- [x] T131 [P] [US1] `docs/upgrades/split-charts.md`, `docs/addons.md`, `docs/security.md`, the `specs.md` files and `changelog/unreleased/`.
+
 ---
 
 ## Dependencies
@@ -236,7 +246,7 @@ After the stack merges: T113 to T116.
 - PR 2 blocks PRs 3 to 6 (they add lines to the hand-over list and the refusal, and tests to the frame). PRs 3, 4 and 5 do not depend on each other, except that T047 (PR 3) sets aside what T058 and T068 use; in a different order, the PR that comes first takes its own group out of the monitoring templates.
 - PR 6 comes after 3, 4 and 5 (T087 to T090 need every feature moved). PR 7 needs T017 and T023. PR 8 comes last.
 - PR 9 comes on top of PR 8 and needs T017 (the route) and T023 (the section). The rest of the split does not depend on it.
-- US1 is complete after T100; US2 after T090; US3 after T097; US4 after T095; US5 after T108; US6 after T125.
+- US1 is complete after T100; US2 after T090; US3 after T097; US4 after T095; US5 after T108; US6 after T125. The automatic move (OD-7) is T126 to T131, on top of PR 9, because it uses its installer.
 
 ## Parallel examples
 

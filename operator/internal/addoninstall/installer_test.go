@@ -452,7 +452,7 @@ func TestCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "upgrade gameplane-sftp /charts/gameplane-sftp.tgz --namespace gameplane-system --wait --timeout 5m0s --labels gameplane.local/addon-attempt=run-1 --install --reset-values --values -\n{\"serviceType\":\"NodePort\"}"
+	want := "upgrade gameplane-sftp /charts/gameplane-sftp.tgz --namespace gameplane-system --wait --timeout 5m0s --labels gameplane.local/addon-attempt=run-1 --install --reset-values --values - --server-side=true --force-conflicts\n{\"serviceType\":\"NodePort\"}"
 	if string(data) != want {
 		t.Fatalf("helm got %q, want %q", data, want)
 	}
@@ -461,6 +461,20 @@ func TestCLI(t *testing.T) {
 	}
 	if data, err = os.ReadFile(out); err != nil || !strings.Contains(string(data), "--reset-then-reuse-values") || strings.Contains(string(data), "--install") {
 		t.Fatalf("upgrade got %q, %v", data, err)
+	}
+}
+
+func TestCLINoWait(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	t.Setenv("OUT", out)
+	cli := cliWith(t, `echo "$@" > "$OUT"`)
+	cli.NoWait = true
+	if err := cli.Apply(t.Context(), addon.SFTP, addon.ActionInstall, "run-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil || strings.Contains(string(data), "--wait") || !strings.Contains(string(data), "--install --reset-values") {
+		t.Fatalf("helm got %q, %v", data, err)
 	}
 }
 

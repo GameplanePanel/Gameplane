@@ -27,10 +27,10 @@ import (
 // booting concurrently OOM-starves a single kind node.
 //
 // This test is part of the heavy set and does NOT run in GitHub Actions CI. Run it
-// locally against a persistent cluster (e.g., kubelab) with:
+// locally against a persistent cluster (e.g., a test cluster) with:
 //
 //	GAMEPLANE_E2E_REUSE_CLUSTER=1 \
-//	GAMEPLANE_E2E_CONTEXT=kubelab \
+//	GAMEPLANE_E2E_CONTEXT=<context> \
 //	GAMEPLANE_E2E_GAME_BOT=1 \
 //	GAMEPLANE_E2E_GAMES=dont-starve-together \
 //	make test-e2e-keep

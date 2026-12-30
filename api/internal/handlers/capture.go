@@ -203,7 +203,11 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 	}
 
 	// Check the server exists and has capture enabled.
-	gs, err := k.GetGameServer(req.Context(), ns, name)
+	live, err := k.GetServer(req.Context(), ns, name)
+	var gs *kube.GameServer
+	if err == nil {
+		gs, err = kube.GameServerFrom(live)
+	}
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "server_not_found", http.StatusNotFound) {
@@ -226,20 +230,13 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 		h.captureBackendDenied(w, req, name)
 		return
 	}
-	if b.Server.Object.GetResourceVersion() != gs.ResourceVersion {
-		// The typed projection omits most of the server. On a version
-		// change, require the full object at that exact version and prove
-		// that only a newer agent heartbeat intervened. Never replay a start.
-		live, readErr := k.GetServer(req.Context(), ns, name)
-		if readErr != nil || live == nil || live.GetResourceVersion() != gs.ResourceVersion ||
-			!onlyAgentHeartbeatChanged(b.Server.Object, live) {
-			h.captureBackendDenied(w, req, name)
-			return
-		}
-		if currentBackend, ok := captureWorkloadBackend(req.Context(), k, live); !ok || currentBackend != backend {
-			h.captureBackendDenied(w, req, name)
-			return
-		}
+	// The operator and the agent write the server's status at any time, for
+	// example to mark a capture active, and that changes no permission. Any
+	// other change since admission (owner, labels, settings) needs a new
+	// review. Never replay a start.
+	if b.Server.Object.GetResourceVersion() != gs.ResourceVersion && !onlyServerStatusChanged(b.Server.Object, live) {
+		h.captureBackendDenied(w, req, name)
+		return
 	}
 	if !isCaptureEnabled(gs) {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "capture_not_enabled", http.StatusBadRequest) {

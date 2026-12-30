@@ -254,7 +254,7 @@ chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
 | Dependency | Version | Why | Status |
 |---|---|---|---|
 | `github.com/go-chi/chi/v5` | v5.5.0 | `cmd/main.go` router setup and nearly every file under `internal/handlers/` and `internal/ws/` — the HTTP router/middleware stack for the whole REST surface | direct-runtime |
-| `github.com/coder/websocket` | v1.8.16 | `internal/ws/attach.go`, `podlogs.go`, `dialer.go` — upgrades HTTP to WebSocket for exec/attach terminal streaming and pod-log tailing, and dials the outbound WS proxy path | direct-runtime |
+| `github.com/coder/websocket` | v1.8.17 | `internal/ws/attach.go`, `podlogs.go`, `dialer.go` — upgrades HTTP to WebSocket for exec/attach terminal streaming and pod-log tailing, and dials the outbound WS proxy path | direct-runtime |
 | `github.com/coreos/go-oidc/v3` | v3.22.0 | `internal/auth/oidc.go` — `oidc.NewProvider` + `IDTokenVerifier` for OIDC discovery and ID-token verification in the login flow | direct-runtime |
 | `golang.org/x/oauth2` | v0.38.0 | `internal/auth/oidc.go` — `oauth2.Config` drives the OIDC authorization-code exchange | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/crypto` | v0.62.0 | `internal/auth/password.go` — `argon2.IDKey` hashes/verifies local-login passwords (argon2id), plus a constant-time dummy-verify path to avoid a user-enumeration timing leak | direct-runtime | <!-- doc-versions: dependency -->
@@ -264,7 +264,7 @@ chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
 | `github.com/minio/minio-go/v7` | v7.4.1 | `internal/audit/s3.go` — S3-compatible client (`minio.New`, `PutObject`) backing the S3 audit-log sink | direct-runtime |
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/metrics.go` (`promhttp` handler at `/metrics` on the separate metrics listener); `promauto` counters in `internal/notify/notify.go`, `internal/audit/s3.go`, `internal/audit/audit.go` | direct-runtime |
 | `modernc.org/sqlite` | v1.64.0 | `internal/db/db.go` — blank-imported to register the `"sqlite"` `database/sql` driver, the default persistence backend | direct-runtime |
-| `github.com/jackc/pgx/v5` | v5.13.0 | `internal/db/db_postgres.go` (behind `//go:build postgres`) — wraps the `pgx/v5/stdlib` connector (rebinding `?` placeholders to `$n`) when built with `-tags postgres`; the alternative persistence backend | direct-runtime (opt-in build tag) |
+| `github.com/jackc/pgx/v5` | v5.14.1 | `internal/db/db_postgres.go` (behind `//go:build postgres`) — wraps the `pgx/v5/stdlib` connector (rebinding `?` placeholders to `$n`) when built with `-tags postgres`; the alternative persistence backend | direct-runtime (opt-in build tag) |
 | `golang.org/x/mod` | v0.44.0 | `internal/handlers/semver.go` — `semver.Compare` orders module versions for the version-switch/update-detection UI | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/sync` | v0.25.0 | `internal/registry/registry.go` — `singleflight.Group` collapses concurrent DB + live-Secret registry-credential lookups into one in-flight call | direct-runtime | <!-- doc-versions: dependency -->
 | `github.com/go-jose/go-jose/v4` | v4.1.9 | No non-test import found; used only in `internal/auth/oidc_issuer_test.go`/`oidc_more_test.go` to build fake JWKS/signed JWTs for testing the OIDC verifier | **test-only** |
@@ -294,7 +294,7 @@ and quiesce. Direct deps from `agent/go.mod` (excluding the local
 | Dependency | Version | Why | Status |
 |---|---|---|---|
 | `github.com/go-chi/chi/v5` | v5.5.0 | `cmd/main.go` — router for the agent's whole HTTP surface; every feature package (console, logs, files, players, status, actions, quiesce, lifecycle, mods) exposes `Mount(r chi.Router, ...)` onto it | direct-runtime |
-| `github.com/coder/websocket` | v1.8.16 | Dual role: server-side WS upgrade for `internal/console/console.go` (RCON console stream) and `internal/logs/logs.go` (live log tail); client-side outbound dial in `internal/rcon/websocket.go` implementing the Rust dedicated server's WebRcon protocol | direct-runtime |
+| `github.com/coder/websocket` | v1.8.17 | Dual role: server-side WS upgrade for `internal/console/console.go` (RCON console stream) and `internal/logs/logs.go` (live log tail); client-side outbound dial in `internal/rcon/websocket.go` implementing the Rust dedicated server's WebRcon protocol | direct-runtime |
 | `k8s.io/apimachinery` | v0.37.4 | `internal/heartbeat/heartbeat.go` only — `metav1.Now()`/`PatchOptions{}`, `types.MergePatchType` to build the JSON merge-patch that updates `status.agent` | direct-runtime | <!-- doc-versions: dependency -->
 | `k8s.io/client-go` | v0.37.4 | `internal/heartbeat/heartbeat.go` only — `rest.InClusterConfig()` then `dynamic.NewForConfig(...).Resource(gvr).Namespace(...).Patch(...)` to patch the owning GameServer's status every tick; only the `dynamic` + `rest` subpackages are used, no typed clientset | direct-runtime | <!-- doc-versions: dependency -->
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/main.go` — serves `promhttp.Handler()` at `/metrics`; only the `promhttp` subpackage, no custom collectors | direct-runtime |
@@ -449,7 +449,7 @@ Lives in the `GameplanePanel/dns` submodule; Dependabot runs there.
 ### web
 
 React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
-`0.6.5`, matching the repo version):
+`0.7.0`, matching the repo version):
 
 **Framework / core**
 - `react` `^19.3.1`, `react-dom` `^19.3.1` — base UI framework, rendered via `createRoot` in `src/main.tsx`, used throughout every component.
@@ -506,12 +506,12 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 
 kind + Helm + real-component end-to-end suite (build tag `e2e`), run
 against a throwaway kind cluster per CI bucket or a reused
-cluster/kubelab via `GAMEPLANE_E2E_REUSE_CLUSTER`. Direct deps from
+test cluster via `GAMEPLANE_E2E_REUSE_CLUSTER`. Direct deps from
 `test/e2e/go.mod`:
 
 | Dependency | Version | Why |
 |---|---|---|
-| `github.com/coder/websocket` | v1.8.16 | `api_ws_e2e_test.go` — a real WebSocket client dialing the API's WS endpoints (console/logs) end-to-end, exercising the same protocol the dashboard's `web/src/lib/ws.ts` uses |
+| `github.com/coder/websocket` | v1.8.17 | `api_ws_e2e_test.go` — a real WebSocket client dialing the API's WS endpoints (console/logs) end-to-end, exercising the same protocol the dashboard's `web/src/lib/ws.ts` uses |
 | `k8s.io/client-go` | v0.37.4 | Used across most `*_e2e_test.go` files to build a real cluster client, apply/watch objects, and assert on cluster state after driving the API/dashboard | <!-- doc-versions: dependency -->
 | `k8s.io/apimachinery` | v0.37.4 | 121 files reference it — `metav1`, `types`, `runtime` types used throughout the assertions and helper builders (`env.go`, `test_helpers_e2e_test.go`) | <!-- doc-versions: dependency -->
 | `k8s.io/api` | v0.37.4 | Core/apps typed objects used to construct and inspect Pods/Deployments/etc. during the e2e flows | <!-- doc-versions: dependency -->
