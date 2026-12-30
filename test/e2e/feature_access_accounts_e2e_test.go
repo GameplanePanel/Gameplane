@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,15 +79,43 @@ func TestFeatureAccess_PrimaryAdminOnly(t *testing.T) {
 		checkedWorkloadRequest(t, delegate, http.MethodPost, path+"/preview", edit, http.StatusForbidden)
 		checkedWorkloadRequest(t, delegate, http.MethodPut, path, edit, http.StatusForbidden)
 
+		// The API refuses a save when an account, a role or any game server
+		// changed after the preview. Other tests here do that all the time, so
+		// preview again then, as an admin would.
+		save := func(change map[string]any) {
+			envInstance.Eventually(t, time.Minute, func() (bool, string) {
+				request := maps.Clone(change)
+				request["preview"] = workloadPreviewToken(t, admin, path+"/preview", change)
+				resp, raw, err := admin.Do(http.MethodPut, path, request)
+				if err != nil {
+					t.Fatalf("PUT %s: %v", path, err)
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusConflict {
+					t.Fatalf("PUT %s: %d %s", path, resp.StatusCode, raw)
+				}
+				return resp.StatusCode == http.StatusOK, string(raw)
+			})
+		}
 		t.Cleanup(func() {
 			now := viewer(t)
 			if now.Name == before.Name && len(now.Grants) == len(before.Grants) {
 				return
 			}
-			confirmWorkloadChange(t, admin, path+"/preview", path,
-				map[string]any{"operation": "edit", "name": before.Name, "grants": before.Grants}, http.MethodPut, http.StatusOK)
+			save(map[string]any{"operation": "edit", "name": before.Name, "grants": before.Grants})
 		})
-		confirmWorkloadChange(t, admin, path+"/preview", path, edit, http.MethodPut, http.StatusOK)
+
+		stale := maps.Clone(edit)
+		stale["preview"] = workloadPreviewToken(t, admin, path+"/preview", edit)
+		tmpl, server := featureAccessName("fa-role-tmpl"), featureAccessName("fa-role")
+		applyBusyboxTemplate(t, tmpl)
+		applyBusyboxGameServer(t, featureAccessGames, server, tmpl)
+		raw := checkedWorkloadRequest(t, admin, http.MethodPut, path, stale, http.StatusConflict)
+		if !strings.Contains(string(raw), "access changed") {
+			t.Fatalf("save after a new server appeared: %s", raw)
+		}
+
+		save(edit)
 		after := viewer(t)
 		if after.Name != before.Name+" (e2e)" || len(after.Grants) != len(before.Grants)-1 || after.Revision <= before.Revision {
 			t.Fatalf("edited shipped role: before %+v after %+v", before, after)
