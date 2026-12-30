@@ -128,8 +128,11 @@ uses the lifecycle guard to stop without changing user suspend intent. Success
 releases the guard and preserves current suspend/idle/restart intent; failed or
 cancelled writes leave the target suspended for inspection.
 
-Restic backup and restore workers run as UID 65532, with the template's
-`security.fsGroup` (65532 by default). Source files must be readable by that
+Restic backup and restore workers run as the server's applied user and group.
+With no applied user (image default) or root, they run as UID 65532. Their
+filesystem group is the one the server last applied. A server that never
+started uses its override, else the template's `security.fsGroup`. With no
+group they use 65532. Source files must be readable by that
 identity; restore requires writable existing files and writable/searchable
 parent directories on every included claim. A successful backup does not prove
 that an in-place restore can overwrite existing files. Configure ownership,

@@ -64,6 +64,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | Change custom game versions (`gameversion/`, `operator/internal/controller/gameserver_version.go`) | `docs/custom-game-versions.md`, `gameversion/specs.md` |
 | Change idle sleep or shutdown time (`operator/internal/controller/gameserver_idle.go`, `web/src/routes/tabs/settings/Lifecycle.tsx`) | `docs/idle-sleep.md`, `docs/server-shutdown.md`, `docs/architecture.md` |
 | Change network capture (`capture-sidecar/`, `operator/internal/controller/networkcapture_*.go`, `api/internal/handlers/capture*.go`) | `docs/network-capture.md`, `docs/security.md` ("Network Capture Security Exception") |
+| Change per-server access, roles, permissions, Blocks or invitations (`api/internal/access/`, `api/internal/rbac/`) | `docs/security.md` ("Per-server access"), `api/specs.md`, `web/specs.md`, `specs/039-per-server-access/` |
 | Add an API route | `api/specs.md`, `docs/security.md`, `web/specs.md` (client-side code in `web/src/lib/api.ts`) |
 | Add or change a dashboard screen | `web/specs.md`, `docs/layout.md` (web app), `assets/design-export/MANIFEST.md`, `docs/contributing.md` ("Design first for UI changes") |
 | Add or change a game module | `docs/module-authoring.md`, `modules/<game>/specs.md` (module repo) |
