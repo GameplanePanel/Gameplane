@@ -37,8 +37,8 @@ target "e2e-capture-sidecar" {
   tags       = ["gameplane-test/capture-sidecar:e2e"]
 }
 
-# The bundled telemetry receiver every e2e cluster deploys (deploy/kind/e2e.sh
-# sets api.telemetry.receiver.enabled=true, spec 022 R17).
+# The telemetry receiver every e2e cluster deploys (deploy/kind/e2e.sh installs
+# the add-on chart gameplane-telemetry-receiver, spec 022 R17).
 target "e2e-telemetry-receiver" {
   context    = "."
   dockerfile = "telemetry-receiver/Dockerfile"

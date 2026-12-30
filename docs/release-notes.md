@@ -1,3 +1,9 @@
+# Charts of a release
+
+Every release publishes the main chart and one chart per [add-on](addons.md), all at the version of the release. The GitHub release notes end with the install line of each. An add-on must have the same minor version as the main chart, so upgrade them together.
+
+The first release with add-on charts needs a manual step if you used one of those features before: see [upgrading to the split charts](upgrades/split-charts.md).
+
 # v0.4.0 operational changes
 
 ## Auxiliary resource requests and management placement (#724)

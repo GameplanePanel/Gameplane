@@ -25,9 +25,9 @@ From a checkout, run `helm dependency build charts/gameplane-sftp` once and use
 The add-on uses the image registry and tag of the main install. The panel
 notices it within two minutes, without a restart; until then logins fail.
 
-If an older release had `sftp.enabled=true`, the upgrade stops and shows the
-command to run. Upgrade without the `sftp` block, then install the add-on with
-your settings. The host key, the service token and the address stay the same.
+Coming from a release where SFTP was a setting of the main chart? Follow the
+[upgrade guide](upgrades/split-charts.md#sftp). The host key, the service token
+and the address stay the same.
 
 By default the endpoint is a `ClusterIP` Service on port `2222`, which only
 reaches the cluster from inside. To accept connections from your network, pick

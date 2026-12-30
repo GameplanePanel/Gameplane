@@ -60,10 +60,8 @@ helm install gameplane-dns oci://ghcr.io/gameplanepanel/charts/gameplane-dns \
 The release name must be `gameplane-dns`. The operator and the panel notice the
 add-on within two minutes; nothing restarts.
 
-If you had `dns.enabled` in the values of the main chart, its next upgrade stops
-and names this command. Remove the `dns` block, upgrade the main chart, then
-install the add-on with the same settings one level up (`managers` becomes
-`managers`; `dns.image` becomes `managerImage`). The main upgrade keeps your
+Coming from a release where DNS was a setting of the main chart? Follow the
+[upgrade guide](upgrades/split-charts.md#dns). The main upgrade keeps your
 zones, credentials, certificates, cluster identity and the zone manager's
 address, and the add-on takes them over. Until you install it, published records
 stay as they are and changes wait. Keep that time short if your secondaries
