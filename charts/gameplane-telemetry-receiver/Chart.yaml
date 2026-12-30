@@ -2,8 +2,8 @@ apiVersion: v2
 name: gameplane-telemetry-receiver
 description: Gameplane add-on. Collects the anonymous usage reports of Gameplane panels and serves their totals.
 type: application
-version: 0.6.5
-appVersion: "0.6.5"
+version: 0.7.0
+appVersion: "0.7.0"
 kubeVersion: ">=1.30.0-0"
 annotations:
   gameplane.local/source-checkout: "true"

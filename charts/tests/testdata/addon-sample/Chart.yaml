@@ -2,9 +2,9 @@ apiVersion: v2
 name: gameplane-sample
 description: Test chart for gameplane-lib (charts/tests/check_addon_lib.py). Never published.
 type: application
-version: 0.6.5
-appVersion: "0.6.5"
+version: 0.7.0
+appVersion: "0.7.0"
 dependencies:
   - name: gameplane-lib
-    version: 0.6.5
+    version: 0.7.0
     repository: file://../../../gameplane-lib
