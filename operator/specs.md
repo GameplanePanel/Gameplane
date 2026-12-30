@@ -35,7 +35,9 @@ the existing Ready/Failed condition before workload creation. With
 whose effective `runAsUser` is unset is not refused: it runs as the image's default
 user with the legacy container settings, and its Pod carries
 `gameplane.local/workload-security: image-default` instead of `restricted`. A
-running workload keeps its profile until it next starts from zero replicas. Every game Pod
+running workload keeps its profile, and the ids of its Restricted init containers,
+until it next starts from zero replicas. Turning the flag off replaces the Pod of
+such a server once it has a valid identity. Every game Pod
 disables token automount and projects token/CA/namespace only into agent.
 Token lifetime is 600–3600s (default 3600); shared PID remains for metrics.
 Use NodePort or LoadBalancer for Restricted workloads. Config-init creates

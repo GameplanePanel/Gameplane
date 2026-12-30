@@ -2241,7 +2241,7 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		// A change of workload profile (restricted mode on or off) replaces the
 		// pods anyway, so it also takes the desired security values.
 		priorProfile := ss.Spec.Template.Annotations[workloadSecurityLabel]
-		profileChange := ss.ResourceVersion != "" && r.RestrictedWorkloads != (priorProfile != "")
+		profileChange := ss.ResourceVersion != "" && r.workloadModeChanged(priorProfile)
 		securityRefresh := ss.ResourceVersion == "" || profileChange ||
 			(ss.Spec.Replicas != nil && *ss.Spec.Replicas == 0 && actualReplicas > 0)
 		priorTemplate := ss.Spec.Template.Spec.DeepCopy()
@@ -2250,9 +2250,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		// An override can move a server between the Restricted and the
 		// image-default profile. Like the other security parts, a running
 		// workload keeps the profile it was started with.
-		profile := r.workloadProfile(desiredSecurity)
+		profile, profileSecurity := r.workloadProfile(desiredSecurity), desiredSecurity
 		if !securityRefresh {
 			profile = priorProfile
+			profileSecurity = runningGameSecurity(desiredSecurity, priorTemplate)
 		}
 		// Pod-level filesystem group and change policy the pod spec renders with.
 		// A kept template renders from what it already carries, which may predate
@@ -2472,7 +2473,7 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		} else {
 			delete(ss.Spec.Template.Annotations, workloadSecurityLabel)
 		}
-		applyWorkloadSecurityResolved(&ss.Spec.Template.Spec, desiredSecurity, profile == workloadProfileRestricted, r.AgentTokenExpirationSeconds)
+		applyWorkloadSecurityResolved(&ss.Spec.Template.Spec, profileSecurity, profile == workloadProfileRestricted, r.AgentTokenExpirationSeconds)
 		if !securityRefresh {
 			// A running workload keeps the game container and config-init
 			// security it was started with. applyWorkloadSecurity above derives

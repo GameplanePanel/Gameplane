@@ -113,3 +113,44 @@ func TestImageDefaultUser_OverrideLeavesRunningPodAlone(t *testing.T) {
 		return reflect.DeepEqual(cur.Spec.Template, *before), "pod template changed while the server runs"
 	})
 }
+
+// The mods-wipe step stays in the pod template after a modpack was removed. It
+// must keep the running game's user when an override asks for the image's user.
+func TestImageDefaultUser_OverrideKeepsInitContainerUser(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, imageDefaultReconciler(t, ns))
+
+	tmpl := buildModpackTemplate(uniqueName("minecraft"))
+	tmpl.Spec.Security = &gameplanev1alpha1.GameSecuritySpec{RunAsUser: secInt(1000), FSGroup: secInt(1000)}
+	if err := k8sClient.Create(context.Background(), tmpl); err != nil {
+		t.Fatalf("create template: %v", err)
+	}
+	deleteCleanup(t, tmpl)
+	gs := buildGameServer(ns, "pack", tmpl.Name)
+	gs.Spec.Version = "1.21.4-forge"
+	gs.Spec.Modpack = modpackSpecOf("curseforge", "all-the-mods-10", "100")
+	if err := k8sClient.Create(context.Background(), gs); err != nil {
+		t.Fatalf("create gameserver: %v", err)
+	}
+	modpackReadyIs(t, ns, "pack", "True")
+	removePack(t, ns, "pack", `{"requestId":"r1","backupFirst":false}`)
+	annotationGone(t, ns, "pack", gameplanev1alpha1.ModpackRemoveAnnotation)
+	modpackReadyIs(t, ns, "pack", "True")
+	wipe := wipeInitOf(t, ns, "pack")
+	if wipe == nil || wipe.SecurityContext == nil || wipe.SecurityContext.RunAsUser == nil || *wipe.SecurityContext.RunAsUser != 1000 {
+		t.Fatalf("wipe step = %+v, want it to run as 1000", wipe)
+	}
+
+	mutateGameServer(t, ns, "pack", func(g *gameplanev1alpha1.GameServer) {
+		g.Spec.Security = &gameplanev1alpha1.GameServerSecuritySpec{RunAsUser: &gameplanev1alpha1.SecurityIDOverride{UseImageDefault: secBool(true)}}
+	})
+	eventually(t, func() (bool, string) {
+		secEnvNudge(t, ns, "pack")
+		st := getGameServer(t, ns, "pack").Status.Security
+		return st != nil && st.Desired.RunAsUser.Value == nil, "override not seen yet"
+	})
+	consistently(t, 2*time.Second, func() (bool, string) {
+		cur := wipeInitOf(t, ns, "pack")
+		return cur != nil && reflect.DeepEqual(cur.SecurityContext, wipe.SecurityContext), "the wipe step's security context changed while the server runs"
+	})
+}

@@ -38,6 +38,32 @@ func (r *GameServerReconciler) workloadProfile(sec resolvedGameSecurity) string 
 	}
 }
 
+// workloadModeChanged reports whether a workload rendered with the prior
+// profile no longer fits the operator's mode, so its pods must be replaced:
+// restricted mode was turned on or off, or the image's default user is no
+// longer allowed.
+func (r *GameServerReconciler) workloadModeChanged(prior string) bool {
+	if r.RestrictedWorkloads != (prior != "") {
+		return true
+	}
+	return prior == workloadProfileImageDefault && !r.AllowImageDefaultUser
+}
+
+// runningGameSecurity returns sec with the ids the game container of a running
+// workload was started with. The init containers of a Restricted pod take their
+// identity from it, so a saved override changes none of them until the next start.
+func runningGameSecurity(sec resolvedGameSecurity, running *corev1.PodSpec) resolvedGameSecurity {
+	for i := range running.Containers {
+		c := &running.Containers[i]
+		if c.Name != gameContainerName || c.SecurityContext == nil {
+			continue
+		}
+		sec.RunAsUser.Value = c.SecurityContext.RunAsUser
+		sec.RunAsGroup.Value = c.SecurityContext.RunAsGroup
+	}
+	return sec
+}
+
 // validateWorkloadIdentity refuses a server whose effective identity does not
 // fit the Restricted profile it would be rendered with.
 func (r *GameServerReconciler) validateWorkloadIdentity(sec resolvedGameSecurity) error {

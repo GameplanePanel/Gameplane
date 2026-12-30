@@ -613,6 +613,19 @@ surface than a Restricted one. Set `true` when you do not trust the people who
 run or configure the games. Kubernetes applies one level per namespace, so
 under `auto` the operator, not admission, keeps the other games Restricted.
 
+Before you change `auto` to `true`, stop every game that sets no user and wait
+until its Pod is gone. The operator marks such a server Failed but does not
+delete a Pod that is already running, so it keeps running as the image's user,
+and the panel's Stop no longer reaches it. If you already changed the value,
+set it back to `auto`, stop those games, then change it again. List the Pods
+that run as their image's user with:
+
+```sh
+kubectl get pods -A -o json | jq -r '.items[]
+  | select(.metadata.annotations["gameplane.local/workload-security"] == "image-default")
+  | "\(.metadata.namespace)/\(.metadata.name)"'
+```
+
 With `auto`, a game without a user gets the same container settings as the
 legacy profile above. A template that explicitly asks for user 0 is still
 refused. Hostport exposure is refused under both `auto` and `true`.
