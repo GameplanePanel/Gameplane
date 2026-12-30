@@ -345,3 +345,47 @@ func TestReplaceCA_AfterItsEnd(t *testing.T) {
 		})
 	}
 }
+
+// startingStore cannot read the status once and cannot publish at first.
+type startingStore struct {
+	*memory
+	unread  bool
+	refused error
+}
+
+func (s *startingStore) Published(ctx context.Context, name string) (map[string]string, error) {
+	if name == Status && !s.unread {
+		s.unread = true
+		return nil, errors.New("not yet")
+	}
+	return s.memory.Published(ctx, name)
+}
+
+func (s *startingStore) Publish(ctx context.Context, name string, data map[string]string) error {
+	if s.refused != nil {
+		return s.refused
+	}
+	return s.memory.Publish(ctx, name, data)
+}
+
+// An older status must not replace what the issuer has seen since.
+func TestReplaceCA_AnOldStatusComesTooLate(t *testing.T) {
+	store := newMemory(webParts)
+	i, _ := newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store, ReplaceStart)
+
+	starting := &startingStore{memory: store, refused: errors.New("refused")}
+	i, _ = newIssuer(t, starting, nil)
+	if err := i.Pass(t.Context()); !errors.Is(err, starting.refused) {
+		t.Fatalf("got %v", err)
+	}
+	starting.refused = nil
+	store.failGet[CASecret] = errors.New("unreadable")
+	if err := i.Pass(t.Context()); err == nil {
+		t.Fatal("an unreadable CA must be an error")
+	}
+	if got := store.published[Status]; got["phase"] != PhaseRotating || got["replacementStep"] != replaceTrustBoth {
+		t.Fatalf("the replacement is hidden: %v", got)
+	}
+}

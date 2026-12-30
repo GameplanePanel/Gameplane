@@ -216,6 +216,7 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	operator := slices.ContainsFunc(parts, func(p Part) bool { return p.Role == pki.RoleOperator })
 	progress, replaceErr := i.replace(ctx, ca, err == nil, operator)
 	i.progress = progress
+	i.remembered = true // What this pass saw is newer than any status.
 	err = errors.Join(err, replaceErr)
 	return errors.Join(err, i.publish(ctx, ca, progress, err))
 }
