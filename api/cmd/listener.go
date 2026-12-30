@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -98,11 +99,27 @@ func onIngressPort(ctx context.Context) bool {
 	return ctx.Value(ingressPort{}) != nil
 }
 
+// sftpRoutes is where the SFTP endpoint signs users in and lists servers. It
+// calls the main port with its own certificate, a browser never does.
+const sftpRoutes = "/sftp/"
+
+// hideFromIngress answers 404 on the Ingress port for the routes that no
+// browser uses. It must run after canonicalRoutePath, on the routed path.
+func hideFromIngress(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if onIngressPort(req.Context()) && strings.HasPrefix(req.URL.Path, sftpRoutes) {
+			http.NotFound(w, req)
+			return
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
 // newIngressServer builds the listener for an install without the web front
 // end, whose Ingress controller calls the API directly: HTTPS with the API's
-// certificate, without a client certificate (OD-3 of spec 057). It serves what
-// the web front end would pass on, which is every route of the API. The health
-// and metrics listeners are not reachable through it.
+// certificate, without a client certificate (OD-3 of spec 057). It serves the
+// routes a browser uses (hideFromIngress). The health and metrics listeners are
+// not reachable through it.
 func newIngressServer(addr, pkiDir string, handler http.Handler) (*http.Server, error) {
 	config, err := pki.BrowserTLSConfig(pki.DirSource(pkiDir))
 	if err != nil {

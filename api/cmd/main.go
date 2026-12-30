@@ -479,6 +479,7 @@ func main() {
 	r.Use(clientIP(trustedPrefixes))
 	r.Use(secureHeaders)
 	r.Use(canonicalRoutePath)
+	r.Use(hideFromIngress)
 	r.Use(requestTimeout(60 * time.Second))
 	r.Use(bodyLimit(1 << 20)) // 1 MiB default; upload proxy raises its own ceiling
 	r.Use(audit.Middleware(auditor))

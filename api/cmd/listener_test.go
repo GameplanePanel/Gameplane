@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -206,5 +207,27 @@ func TestCheckPorts(t *testing.T) {
 func TestOnIngressPort(t *testing.T) {
 	if onIngressPort(context.Background()) {
 		t.Error("an ordinary request counts as one of the Ingress port")
+	}
+}
+
+func TestIngressPortHidesTheSFTPRoutes(t *testing.T) {
+	handler := hideFromIngress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	ingress := context.WithValue(t.Context(), ingressPort{}, true)
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		path string
+		want int
+	}{
+		"login on the Ingress port":    {ingress, "/sftp/v1/login", http.StatusNotFound},
+		"servers on the Ingress port":  {ingress, "/sftp/v1/servers", http.StatusNotFound},
+		"a user's own SFTP settings":   {ingress, "/users/me/sftp", http.StatusNoContent},
+		"sign-in on the Ingress port":  {ingress, "/auth/login", http.StatusNoContent},
+		"login on the mutual TLS port": {t.Context(), "/sftp/v1/login", http.StatusNoContent},
+	} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequestWithContext(tc.ctx, http.MethodPost, tc.path, http.NoBody))
+		if recorder.Code != tc.want {
+			t.Errorf("%s: %d, want %d", name, recorder.Code, tc.want)
+		}
 	}
 }
