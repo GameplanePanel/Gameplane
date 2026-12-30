@@ -57,6 +57,14 @@ type InstallCertificates struct {
 	Publisher interface {
 		Publish(ctx context.Context, name string, data map[string]string) error
 	}
+	// Namespaces are those of the managed game servers. Empty means all.
+	Namespaces []string
+}
+
+// manages reports whether the operator looks after game servers in namespace.
+// It can read no Secret of any other, so one there must not hold up the rest.
+func manages(namespaces []string, namespace string) bool {
+	return len(namespaces) == 0 || slices.Contains(namespaces, namespace)
 }
 
 func (c *InstallCertificates) authority(ctx context.Context) (*pki.CA, error) {

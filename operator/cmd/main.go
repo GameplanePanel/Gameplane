@@ -623,6 +623,7 @@ func main() {
 			Reader:    pkiSecrets,
 			Namespace: cmp.Or(pkiCASecretNamespace, pkiNamespace), Name: cmp.Or(pkiCASecret, issuer.CASecret),
 			Lifetime: pkiLifetime, RenewBefore: pkiRenewBefore,
+			Namespaces: strings.Split(gameNamespaces, ","),
 		}
 		pkiClient, err := kubernetes.NewForConfigAndClient(mgr.GetConfig(), mgr.GetHTTPClient())
 		if err != nil {
@@ -853,7 +854,7 @@ func main() {
 			os.Exit(1)
 		}
 		metrics.Registry.MustRegister(controller.NewPartCertificateCollector(mgr.GetAPIReader(), pkiNamespace))
-		if err := setupLegacyReport(mgr, pkiNamespace, agentCASecretNamespace, agentCASecretName); err != nil {
+		if err := setupLegacyReport(mgr, pkiNamespace, agentCASecretNamespace, agentCASecretName, strings.Split(gameNamespaces, ",")); err != nil {
 			setupLog.Error(err, "unable to set up the report on old certificates")
 			os.Exit(1)
 		}
