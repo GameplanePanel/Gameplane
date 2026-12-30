@@ -90,3 +90,7 @@ heroUI template.pen
 **/held
 # 018 held audit records are published once every held fix has a pull request.
 !specs/done_018-v0-3-release-readiness/audit/held/disaster-recovery-report.json
+
+# Add-on charts vendor gameplane-lib at build time (helm dependency build).
+charts/gameplane-*/charts/
+charts/gameplane-*/Chart.lock

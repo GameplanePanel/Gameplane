@@ -27,7 +27,7 @@ Gameplane manages game servers on k3s and multi-node Kubernetes. Read the [archi
 3. **Privacy.** Hide cluster names, versions, server counts and account existence on all unauthenticated views including `/login`. Use “invalid credentials” or other generic errors.
 4. **Fix lint failures.** No `//nolint`, `eslint-disable` or relaxed configs. Exempt only `_test.go` from `errcheck`, `gosec` and `unparam` and `operator/internal/controller/` from revive `exported:`.
 5. **TypeScript.** Keep strict mode. Justify unavoidable `any` in a comment. Use `await` or `void` for every promise.
-6. **Go.** Wrap errors with `%w`. Keep `telemetryschema` and `gameversion` stdlib-only and `bundlefetch` free of Kubernetes imports.
+6. **Go.** Wrap errors with `%w`. Keep `telemetryschema`, `gameversion` and `addon` stdlib-only and `bundlefetch` free of Kubernetes imports.
 7. **CRDs.** After editing `operator/api/v1alpha1/*_types.go` run `make generate && make manifests`. Commit `zz_generated.deepcopy.go` and generated YAML in `operator/config/{crd,rbac}/`, `charts/gameplane/charts/gameplane-crds/crds/` and `charts/gameplane/crd-manifests/` together with the source.
 8. **Verification.** [CI](#ci-before-completion) alone verifies work. Limit local checks to compilation (`go build ./...`, `npx tsc --noEmit`). Never run tests, lint or coverage locally, including `go test`, `npm test`, envtest or E2E.
 9. **Kubernetes.** Prefer StatefulSets, Services, PVCs, Jobs, ConfigMaps, Secrets and CRDs before custom abstractions.
@@ -57,6 +57,7 @@ For dial-time SSRF checks in `netguard`, use `IsAllowed` for operator module sou
 | Telemetry | `telemetry-receiver/telemetry-dashboard.fig` | `telemetry-receiver/design-export/` |
 | Website | `website/website.fig` | `website/website-export/` |
 
+- **Optional feature.** Add a chart, never an on/off block in `charts/gameplane`. Build `charts/gameplane-<name>/` on `charts/gameplane-lib` (release name = chart name, presence record, `ci/lint-values.yaml`) and add the name to `addon/`. API and operator follow the mounted record at run time. Add `charts/tests/check_addon_<name>.py`, an e2e test in the `addons` bucket and a row in `docs/addons.md`. See the [chart rules](specs/058-split-helm-chart/contracts/charts.md).
 - **CRD field.** Follow rule 7, then update `<kind>_controller.go`, `web/src/types.ts`, affected `web/src/routes/` and `<kind>_envtest_test.go`.
 - **API route.** Add `api/internal/handlers/` handler and `<name>_envtest_test.go`. Mount in `api/cmd/main.go` with `api/internal/rbac/` middleware. Update `web/src/lib/api.ts`.
 - **Dashboard.** After design and export, add `web/src/routes/<name>.tsx` and `<name>.test.tsx`. Register in `web/src/router/tree.tsx`. Use TanStack Query with `web/src/lib/api.ts`.
@@ -79,4 +80,4 @@ Use the [Makefile](Makefile) except for compile checks. See [contributing](docs/
 - **Dev containers.** Run `make devcontainers` for all profiles and website/module copies after editing `.devcontainer/{versions.toml,profiles.toml,devcontainer-lock.json,setup.sh}` or any `system-deps.toml`. CI checks drift with `make check-devcontainers`.
 - **CI only.** `make lint`, `make test`, `make cover`, `make test-integration`, `make test-e2e` and `make test-e2e-bucket BUCKET=<name>`.
 - **E2E.** Exercise real user or operator paths for each feature and protocol-level joins for games per the [constitution](.specify/memory/constitution.md). Register tests in [buckets.sh](test/e2e/buckets.sh) and [suite-components.json](test/e2e/suite-components.json). Use `t.Parallel()`, unique names, `ociPushMu` for module pushes and `ensureResticRepo(t)` for shared backup repos. Cap each API bucket at ~7 admin logins per cluster (IP burst 10 at 5/min, user burst 6 at 3/min).
-- **Minimum coverage.** 91% netguard, gameaction. 90% gameproto, gameversion, telemetryschema, themepkg, bundlefetch, i18n, agent. 80% gp-module, api. 72% operator. 70% telemetry-receiver, sentinel. Web requires 92% lines, 76% functions, 82% branches and 92% statements.
+- **Minimum coverage.** 91% netguard, gameaction. 90% gameproto, gameversion, addon, telemetryschema, themepkg, bundlefetch, i18n, agent. 80% gp-module, api. 72% operator. 70% telemetry-receiver, sentinel. Web requires 92% lines, 76% functions, 82% branches and 92% statements.

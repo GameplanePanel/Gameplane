@@ -3,7 +3,7 @@
   "name": "Screen/Backups — Destinations — Rotate S3 credentials",
   "type": "FRAME",
   "x": 8200,
-  "y": 75058,
+  "y": 76625,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

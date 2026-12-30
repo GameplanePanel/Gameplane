@@ -1,0 +1,48 @@
+# Gameplane add-on: node diagnostics, network captures taken by a separate host-capable worker
+# (Linux with containerd) instead of a sidecar in the game Pod. This chart creates the privileged
+# namespace the workers run in, its limits and the operator's rights there; the operator starts a
+# worker for one capture at a time. Each server also needs an audited administrator opt-in
+# (spec.capture.nodeDiagnostic). It never enables privileges in game Pods.
+# Needs capture.enabled=true in the main chart, whose limits and image apply.
+#
+# Install it under its own name, in the namespace of the gameplane release:
+#   helm install gameplane-node-diagnostics oci://ghcr.io/gameplanepanel/charts/gameplane-node-diagnostics \
+#     --version <Gameplane version> -n <namespace>
+
+# The namespace of the workers and their files. Never share it with games or the control plane.
+# Uninstalling the chart deletes it with every capture file in it.
+namespace: gameplane-diagnostics
+# StorageClass of the capture volumes. Empty = the cluster's default.
+storageClass: ""
+maxCaptures: 10
+storageQuota: 10Gi
+
+# Unused by this chart, which runs no image of its own; accepted because every add-on has the block.
+image:
+  registry: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+  digests: {}
+  pullSecrets: []
+
+# The main install, for renders without a cluster (helm template). On a live cluster these are
+# read from the main install and may stay empty.
+main:
+  version: ""
+  gamesNamespaces: ""
+  # The other namespaces Gameplane uses, comma-separated: the workers may not run in one.
+  protectedNamespaces: ""
+  networkPolicies: null
+  apiEnabled: null
+  operatorEnabled: null
+  standalone: null
+  podSecurityVersion: ""
+  # Empty = the release namespace.
+  controlPlaneNamespace: ""
+  # Comma-separated lists and mode of the main chart's networkPolicies; empty = its defaults.
+  apiServerCIDRs: ""
+  kubeletCIDRs: ""
+  privateCIDRs: ""
+  ciliumPolicies: ""
+  # capture.enabled of the main install.
+  captureEnabled: null

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,7 +55,7 @@ type SecretReader func(ctx context.Context, name string) (map[string][]byte, err
 // KeyNameAllowed also protects the installation's configured SFTP key
 // when a registry credential is created before the host key exists.
 func KeyNameAllowed(name string) bool {
-	return name != "" && !serveraccess.CredentialReserved(name, "", nil, os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET"))
+	return name != "" && !serveraccess.CredentialReserved(name, "", nil, serveraccess.SFTPHostKeySecret())
 }
 
 // ValidKeySecret checks the same identity and credential purpose for
@@ -66,7 +65,7 @@ func ValidKeySecret(sec *corev1.Secret, ns, name string) bool {
 	return sec != nil && ns != "" && sec.Namespace == ns && sec.Name == name &&
 		sec.UID != "" && sec.ResourceVersion != "" && sec.DeletionTimestamp == nil &&
 		serveraccess.ManagedRegistrySecretAllowed(name, string(sec.Type), sec.Labels, sec.Annotations,
-			len(sec.OwnerReferences), os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET"))
+			len(sec.OwnerReferences), serveraccess.SFTPHostKeySecret())
 }
 
 // NewK8sSecretReader reads a dedicated registry credential from ns.

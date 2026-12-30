@@ -522,8 +522,8 @@ func TestTelemetryLifecycle(t *testing.T) {
 			got := receiverMetric(ctx, t, port, telemetryDashToken, metricReports, "")
 			return got >= 1, fmt.Sprintf("custom receiver %s = %v, want at least 1", metricReports, got)
 		})
-		// With an explicit endpoint the chart no longer deploys the bundled
-		// receiver. If a later chart keeps it, its counter must stay put.
+		// The receiver add-on stays installed (spec 058), and the explicit
+		// endpoint wins over it: its counter must stay put.
 		if out, err := envInstance.Kubectl(ctx, "get", "deploy/gameplane-telemetry-receiver",
 			"--namespace", "gameplane-system"); err == nil {
 			if got := rx.get(ctx, t, metricReports, ""); got != bundledBefore {
@@ -662,24 +662,31 @@ func TestTelemetryLifecycle(t *testing.T) {
 	})
 }
 
-// helmUpgradeTelemetry reconfigures the e2e release for this bucket: a 1m
-// report interval, the dashboard token, the public summary, and no per-source
-// ingest limit (every report here comes from one address).
+// helmUpgradeTelemetry reconfigures the e2e install for this bucket: the
+// dashboard token, the public summary and no per-source ingest limit (every
+// report here comes from one address) on the telemetry receiver add-on, then
+// a 1m report interval on the main release. The receiver is upgraded first,
+// so the API pod the second upgrade starts finds it in place.
 func helmUpgradeTelemetry(ctx context.Context, t *testing.T) {
 	t.Helper()
-	cmd := exec.CommandContext(ctx, "helm", "upgrade", "gameplane",
-		filepath.Join("..", "..", "charts", "gameplane"),
-		"--kube-context", envInstance.Context,
-		"--namespace", "gameplane-system",
-		"--reuse-values",
-		"--set", "api.telemetry.interval=1m",
-		"--set", "api.telemetry.receiver.dashboard.tokenSecretRef.name="+telemetryDashSecret,
-		"--set", "api.telemetry.receiver.publicSummary.enabled=true",
-		"--set", "api.telemetry.receiver.ingestSourceDailyLimit=0",
-		"--wait", "--timeout", "6m",
-	)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("helm upgrade for the telemetry bucket failed: %v\n%s", err, out)
+	receiver := filepath.Join("..", "..", "charts", "gameplane-telemetry-receiver")
+	if out, err := exec.CommandContext(ctx, "helm", "dependency", "build", receiver).CombinedOutput(); err != nil {
+		t.Fatalf("helm dependency build for the telemetry receiver add-on failed: %v\n%s", err, out)
+	}
+	for _, upgrade := range [][]string{
+		{"gameplane-telemetry-receiver", receiver,
+			"--set", "dashboard.tokenSecretRef.name=" + telemetryDashSecret,
+			"--set", "publicSummary.enabled=true",
+			"--set", "ingestSourceDailyLimit=0"},
+		{"gameplane", filepath.Join("..", "..", "charts", "gameplane"),
+			"--set", "api.telemetry.interval=1m"},
+	} {
+		args := append([]string{"upgrade"}, upgrade...)
+		args = append(args, "--kube-context", envInstance.Context, "--namespace", "gameplane-system",
+			"--reuse-values", "--wait", "--timeout", "6m")
+		if out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput(); err != nil {
+			t.Fatalf("helm upgrade %s for the telemetry bucket failed: %v\n%s", upgrade[0], err, out)
+		}
 	}
 }
 

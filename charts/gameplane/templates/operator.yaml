@@ -491,9 +491,6 @@ spec:
             - {{ printf "--wake-start-limit=%v" . | quote }}
             {{- end }}
             - --control-plane-namespace={{ include "gameplane.operatorClusterCredentialsNamespace" . }}
-            {{- if eq (include "gameplane.dnsEnabled" .) "true" }}
-            - --dns-enabled
-            {{- end }}
             {{- if not $rbac.remoteClusters }}
             - --remote-clusters=false
             {{- end }}
@@ -507,11 +504,6 @@ spec:
             {{- if and .Values.capture .Values.capture.enabled }}
             - --capture-enabled=true
             - --capture-sidecar-image={{ include "gameplane.captureImage" . }}
-            {{- $diagnostics := include "gameplane.nodeDiagnostics" . | fromJson }}
-            {{- if $diagnostics.enabled }}
-            - --diagnostics-namespace={{ $diagnostics.namespace }}
-            - --diagnostics-storage-class={{ $diagnostics.storageClass | default "" }}
-            {{- end }}
             - --capture-default-retention-seconds={{ .Values.capture.defaultRetentionSeconds | int64 }}
             - --capture-max-retention-seconds={{ .Values.capture.maxRetentionSeconds | int64 }}
             - --capture-default-max-duration-seconds={{ .Values.capture.defaultMaxDurationSeconds | int64 }}
@@ -577,10 +569,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
-            {{- if (.Values.sftp | default dict).enabled }}
-            - name: GAMEPLANE_SFTP_HOST_KEY_SECRET
-              value: {{ ((.Values.sftp | default dict).hostKeySecret | default "gameplane-sftp-host-key") | quote }}
-            {{- end }}
           ports:
             - { name: metrics, containerPort: 8080 }
             - { name: health,  containerPort: 8081 }
@@ -612,6 +600,7 @@ spec:
           volumeMounts:
             # Git module sources over SSH write their known_hosts here.
             - { name: tmp, mountPath: /tmp }
+            {{- include "gameplane.addonMounts" (list "dns" "sftp" "node-diagnostics") | indent 12 }}
             - { name: agent-ca, mountPath: /etc/gameplane/agent-ca, readOnly: true }
             - { name: agent-client, mountPath: /etc/gameplane/agent-client, readOnly: true }
             {{- if .Values.operator.localModules.enabled }}
@@ -619,6 +608,7 @@ spec:
             {{- end }}
       volumes:
         - { name: tmp, emptyDir: { sizeLimit: 16Mi } }
+        {{- include "gameplane.addonVolumes" (list "dns" "sftp" "node-diagnostics") | indent 8 }}
         - name: agent-ca
           secret: { secretName: {{ .Values.api.agentMTLS.caSecretRef.name }} }
         - name: agent-client

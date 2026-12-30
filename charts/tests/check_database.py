@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 
+from check_addon_lib import beside, built
 from check_gateway import CHART, one, render
 
 CNPG = ("postgresql.cnpg.io/v1", "postgresql.cnpg.io/v1/DatabaseRole")
@@ -122,31 +123,44 @@ def check_bundled_database(base):
     assert api_rule["from"] == [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "gameplane-api"}}}], api_rule
     assert [port["port"] for port in api_rule["ports"]] == [5432]
 
+    with built("gameplane-monitoring") as monitoring:
+        check_database_monitoring(base, monitoring)
+
+
+def check_database_monitoring(base, chart):
+    """The monitoring add-on (spec 058) opens and reads the metrics port of the copies."""
+    def render_monitored(monitoring, values=None):
+        main = render(merged(base, BUNDLED, values or {}), api_versions=CNPG)
+        return beside(chart, main, monitoring, release="gameplane-monitoring")
+
     scrape = {"matchLabels": {"kubernetes.io/metadata.name": "monitoring"}}
-    monitored = render(merged(base, BUNDLED, {"serviceMonitors": {"enabled": True, "scrapeNamespaceSelector": scrape}}),
-                       api_versions=CNPG + ("monitoring.coreos.com/v1",))
-    metrics_rule = one(monitored, "NetworkPolicy", "gameplane-db")["spec"]["ingress"][-1]
-    assert metrics_rule == {"from": [{"namespaceSelector": scrape}], "ports": [{"protocol": "TCP", "port": 9187}]}, metrics_rule
-    ports = {port["port"] for rule in one(monitored, "NetworkPolicy", "gameplane-db")["spec"]["ingress"] for port in rule["ports"]}
-    assert ports == {5432, 8000, 9187}, ports
+    monitored = render_monitored({"serviceMonitors": {"enabled": True, "scrapeNamespaceSelector": scrape}})
+    # NetworkPolicies on the same Pods add up: the add-on's rule sits beside the database's own.
+    opened = one(monitored, "NetworkPolicy", "allow-prometheus-to-database")["spec"]
+    assert opened["podSelector"] == one(monitored, "NetworkPolicy", "gameplane-db")["spec"]["podSelector"], opened
+    assert opened["policyTypes"] == ["Ingress"], opened
+    assert opened["ingress"] == [{"from": [{"namespaceSelector": scrape}], "ports": [{"protocol": "TCP", "port": 9187}]}], opened
+    assert database_ports(monitored) == {5432, 8000, 9187}, database_ports(monitored)
     assert one(monitored, "PodMonitor", "gameplane-db")
     # With monitors on and no namespace named, the metrics port stays closed,
     # and nothing that needs those metrics is rendered.
-    unnamed = render(merged(base, BUNDLED, {"serviceMonitors": {"enabled": True}, "networkPolicies": {"enabled": False},
-                                            "prometheusRules": {"enabled": True}}),
-                     api_versions=CNPG + ("monitoring.coreos.com/v1",))
-    ports = {port["port"] for rule in one(unnamed, "NetworkPolicy", "gameplane-db")["spec"]["ingress"] for port in rule["ports"]}
-    assert ports == {5432, 8000}, ports
+    unnamed = render_monitored({"serviceMonitors": {"enabled": True}, "rules": {"enabled": True}},
+                               {"networkPolicies": {"enabled": False}})
+    assert database_ports(unnamed) == {5432, 8000}, database_ports(unnamed)
     assert not [d for d in unnamed if d["kind"] == "PodMonitor" and d["metadata"]["name"] == "gameplane-db"]
     alerts = [rule["alert"] for group in one(unnamed, "PrometheusRule", "gameplane-database")["spec"]["groups"] for rule in group["rules"]]
     assert alerts and "GameplaneDatabaseCopiesMissing" not in alerts, alerts
     # Scrape policies the administrator brings open nothing here, and keep the alerts.
-    external = render(merged(base, BUNDLED, {"serviceMonitors": {"enabled": True, "externallyManagedPolicy": True},
-                                             "prometheusRules": {"enabled": True}}),
-                      api_versions=CNPG + ("monitoring.coreos.com/v1",))
-    ports = {port["port"] for rule in one(external, "NetworkPolicy", "gameplane-db")["spec"]["ingress"] for port in rule["ports"]}
-    assert ports == {5432, 8000}, ports
+    external = render_monitored({"serviceMonitors": {"enabled": True, "externallyManagedPolicy": True}, "rules": {"enabled": True}})
+    assert database_ports(external) == {5432, 8000}, database_ports(external)
     assert one(external, "PodMonitor", "gameplane-db")
+
+
+def database_ports(objects):
+    """Return the ports every policy on the database Pods opens together."""
+    policies = [p["spec"] for p in kinds(objects, "NetworkPolicy")
+                if p["spec"]["podSelector"] == {"matchLabels": {"cnpg.io/cluster": "gameplane-db"}}]
+    return {port["port"] for policy in policies for rule in policy["ingress"] for port in rule["ports"]}
 
 
 def check_copies():

@@ -1,5 +1,5 @@
 # Requires the Prometheus Operator and its CRDs. The monitoring namespace must
-# match serviceMonitors.scrapeNamespaceSelector in gameplane-values.yaml.
+# match serviceMonitors.scrapeNamespaceSelector in gameplane-monitoring-values.yaml.
 apiVersion: v1
 kind: Namespace
 metadata:

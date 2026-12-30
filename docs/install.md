@@ -57,9 +57,9 @@ The chart's `appVersion` pins matching component images under
 `ghcr.io/gameplanepanel/gameplane/<name>:<version>`, so no image overrides are
 needed for a released version. A default install pulls four of them:
 `operator`, `api`, `web`, and `agent` (the last is pulled per-GameServer, on
-demand). The remaining eleven — `audit-syslog-bridge`, `telemetry-receiver`,
+demand). The remaining twelve — `audit-syslog-bridge`, `telemetry-receiver`,
 `sentinel`, `tunnel-frp`, `tunnel-tailscale`, `tunnel-playit`, `mcp-server`,
-`capture-sidecar`, `sftp`, `dns-hub`, and `dns-manager` — are only pulled when the optional component they
+`capture-sidecar`, `sftp`, `dns-hub`, `dns-manager`, and `addon-installer` — are only pulled when the optional component they
 belong to is enabled (and, for `sentinel` and `capture-sidecar`, only for
 GameServers that opt in). See each component's values block for its enable
 flag.
@@ -71,16 +71,13 @@ branch depends on the values shown:
 flowchart TD
   release["helm install or upgrade gameplane"] --> opq{"operator.enabled"}
   release --> apiq{"api.enabled"}
-  release --> monq{"serviceMonitors, prometheusRules or grafanaDashboards"}
   opq -- "true (default)" --> op["Operator Deployment, RBAC and NetworkPolicies"]
   opq -- "true (default)" --> vap["Admission policies"]
   apiq -- "true (default)" --> api["API Deployment, Service and data PVC"]
   apiq -- "web.enabled (default)" --> web["Web dashboard"]
   apiq -- "ingress.enabled" --> ing["Ingress"]
   release -- "not api.standalone and crds.autoApply.enabled" --> hook["CRD apply hook Job: CRDs, then the default ModuleSource"]
-  apiq -- "api.telemetry.receiver.enabled and empty endpoint" --> tr["Telemetry receiver"]
-  apiq -- "syslogBridge.enabled and empty webhook URL" --> asb["Audit syslog bridge"]
-  monq -- "opt-in" --> mon["ServiceMonitor, PodMonitor, PrometheusRule and dashboard ConfigMap"]
+  addon["helm install of an add-on chart"] --> parts["DNS, SFTP, monitoring and other optional parts"]
 ```
 
 ### Edge channel (latest edge build)
@@ -141,8 +138,7 @@ make dev-push REGISTRY="$registry" TAG="$tag"
 
 helm upgrade --install gameplane ./charts/gameplane \
   --namespace gameplane-system --create-namespace \
-  --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
-  --set api.telemetry.receiver.enabled=true
+  --set-string "image.registry=$registry" --set-string "image.tag=$tag"
 kubectl -n gameplane-system rollout status deployment/gameplane-operator --timeout=5m
 kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=5m
 ```
@@ -272,8 +268,8 @@ procedure are in [panel recovery](panel-recovery.md#bundled-database-backup-and-
 | `storage.storageClassName` | `""` | StorageClass of the backup volume; empty uses the cluster default. |
 | `s3.existingSecret` | `""` | Secret of a restic repository that also receives every backup. |
 
-With `serviceMonitors.enabled` and `prometheusRules.enabled` the chart also
-scrapes the copies and ships three alerts for the database, described in
+The monitoring add-on (`gameplane-monitoring`) also scrapes the copies and has
+three alerts for the database, described in
 [monitoring](monitoring.md#gameplanedatabasecopiesmissing).
 
 ### Upgrading the bundled database
@@ -432,8 +428,8 @@ For an existing native installation:
    `podSecurity.version`) to each externally managed game namespace. Enable
    PodSecurity and ValidatingAdmissionPolicy admission without exemptions for
    these workloads. Set `podSecurity.enforceRestricted=true` explicitly on
-   upgrades that reuse older values. Keep `clusterOps.enabled` and
-   `capture.nodeDiagnostics.enabled` false for untrusted workloads.
+   upgrades that reuse older values. Keep `clusterOps.enabled` false
+   and the add-on chart `gameplane-node-diagnostics` out for untrusted workloads.
 6. Upgrade the chart and its matching API/operator images together. If this
    also crosses the access boundary, perform this step through the
    [fenced cutover](upgrades/per-server-access.md). Confirm the
@@ -630,22 +626,23 @@ Top-level knobs (see `values.yaml` for the full list):
     - `backupEgress.peerSelectors` — repository Pods in the cluster, by namespace and Pod label (default none). Needed on [Cilium](networking.md#cilium)
 - `clusterOps.enabled` — credential-minting cluster operations (Add node, Download kubeconfig) in the dashboard's Cluster page (default off; grants powerful kube-system + CSR-approval RBAC)
   - `clusterOps.externalAddress` — external (node-routable) API server address, e.g. `1.2.3.4:6443` or `https://k8s.example.com:6443`, used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; leave empty only when the in-cluster address is itself reachable from outside the cluster
-- `mcpServer.enabled` — optional strictly read-only MCP (Model Context Protocol) server [optional] for AI assistants to read cluster state and propose fixes (default off); see [mcp-server/README.md](https://github.com/GameplanePanel/mcp/blob/master/README.md)
-  - `mcpServer.replicas` — MCP server replicas (default 1)
-- `sftp.enabled` — optional SFTP endpoint for game server files (default off); see [sftp.md](sftp.md)
-- `dns.enabled` — optional DNS record managers (default off, spec 046): a hub plus one pod per enabled manager, talking over HTTPS with mutual TLS generated by the chart, and the operator flag `--dns-enabled`. The chart creates namespaces for DNS Secrets alone and keeps them on uninstall: one per enabled provider manager, named after the control-plane namespace plus `-dns-<provider>` (by default `<release namespace>-credentials-dns-cloudflare` and so on), and one for the zone manager's TSIG keys, plus `-dns`; each manager can read Secrets in its own namespace only
-  - `dns.clusterID` — stable cluster identity in ownership markers; empty uses `gateway.clusterID`, then the `kube-system` UID read from the live cluster (an offline render must set it)
-  - `dns.managers.<cloudflare|ovh|hetzner|rfc2136|zone>.enabled` — one Deployment per enabled manager; at least one is required, and none may be enabled while `dns.enabled` is off
-  - `dns.managers.zone.serviceType` / `loadBalancerIP` / `nodePort` — the hidden-primary zone manager's public Service on port 53 TCP and UDP (`LoadBalancer` or `NodePort`; `externalTrafficPolicy: Local` keeps the secondaries' source addresses)
-  - `dns.panelSubjects` — remote operator-only installs (`api.enabled=false`): the subjects of the central panel's kubeconfig for this cluster, granted what the API needs to manage zones here (DNSZone objects, the Admin record sets in the control-plane namespace, the credential Secrets in the DNS namespace); empty grants nothing and the panel cannot manage zones on this cluster
-  - `dns.managers.rfc2136.ports` — egress ports of the dynamic-update server when network policies are on (default 53)
-  - `dns.hub.image`, `dns.image` — `{repository, tag}` of the hub and manager images; empty means `{image.registry}/dns-hub` and `dns-manager` at the chart's image tag
+- The strictly read-only MCP (Model Context Protocol) server [optional], with
+  which AI assistants read cluster state and propose fixes, is the add-on chart
+  `gameplane-mcp-server`, not a setting of this chart; see
+  [mcp-server/README.md](https://github.com/GameplanePanel/mcp/blob/master/README.md)
+- The SFTP endpoint for game server files is the add-on chart `gameplane-sftp`,
+  not a setting of this chart; see [sftp.md](sftp.md#turn-it-on)
+- DNS record managers (spec 046) are the add-on chart `gameplane-dns`, not a
+  setting of this chart; see [dns.md](dns.md#turn-it-on). On a remote
+  operator-only install (`api.enabled=false`), set its `panelSubjects` to the
+  subjects of the central panel's kubeconfig for this cluster. They get what the
+  API needs to manage zones here; empty grants nothing.
 - `updates.channel` — informational release-channel label (e.g., `stable`, `edge`) shown read-only in the dashboard's Admin Settings → Updates section; purely informational (Gameplane upgrades via Helm, not auto-update)
 - `image.digests` — optional map of image name to `sha256:` digest. A listed image is pulled by digest instead of by tag. Each GitHub release carries a ready-made `image-digests.yaml`; pass it with `-f`. See [Released images](security.md#released-images-digests-sbom-and-provenance) and the [hardened hosting profile](security.md#hardened-hosting-profile).
 - `podSecurity.enforceRestricted` — defaults to true on new installs. Enables the Restricted game/config-init profile and namespace admission. Templates require positive `security.runAsUser` and `security.fsGroup`; verify image compatibility and migrate existing file ownership before upgrading. Enabling it rolls existing Pods once.
   - `podSecurity.version` — pinned PSA minor, default `v1.34`; administrator override for a tested cluster version.
   - `operator.agentTokenExpirationSeconds` — projected agent-only token lifetime, 600–3600 seconds (default 3600); rotation is handled by client-go.
-  - `capture.nodeDiagnostics.enabled` — off by default. With `capture.enabled`, creates a separate privileged namespace and bounded diagnostic storage. An administrator must additionally opt each server in through `:capture-node-enable`. Linux/containerd only; no capture-related game restart. Read the [host-privilege and cleanup requirements](security.md#network-capture-security-exception) before deployment.
+  - Captures on Restricted games need the add-on chart `gameplane-node-diagnostics` and `capture.enabled=true` here. The add-on creates a separate privileged namespace and bounded diagnostic storage. An administrator must additionally opt each server in through `:capture-node-enable`. Linux/containerd only; no capture-related game restart. Read the [host-privilege and cleanup requirements](security.md#network-capture-security-exception) before deployment.
 - `defaultModuleSource.*` — the official game catalog shipped with the chart (enabled by default)
   - `defaultModuleSource.enabled` — whether to create the default `ModuleSource` (default `true`; disable when managing sources via GitOps)
   - `defaultModuleSource.name` — name of the `ModuleSource` resource (default `default`)
@@ -667,8 +664,8 @@ Top-level knobs (see `values.yaml` for the full list):
   - `uploadModuleSource.refreshInterval` — re-index interval for uploaded modules (default `1h`)
 - `operator.localModules.{enabled,hostPath,existingClaim,mountPath}` — mount a
   directory of module bundles into the operator for `local`-type sources
-- `serviceMonitors.enabled` / `prometheusRules.enabled` / `grafanaDashboards.enabled`
-  — opt-in Prometheus Operator integration (see [Observability](#observability))
+- Prometheus and Grafana integration is the add-on chart `gameplane-monitoring`
+  (see [Observability](#observability))
 - `operator.sentinelImage` — the optional sentinel [optional] component for wake-on-connect (default
   `ghcr.io/gameplanepanel/gameplane/sentinel:<version>`). The sentinel holds
   advertised ports while a GameServer is asleep and wakes it on a genuine
@@ -721,8 +718,8 @@ Top-level knobs (see `values.yaml` for the full list):
     the capture volume); captures stop automatically when the size limit is reached.
   - `capture.image` — sidecar container image (defaults to `{image.registry}/capture-sidecar:{image.tag}`).
 
-  With Restricted game pods (the default), captures also need
-  `capture.nodeDiagnostics.enabled` and a per-server opt-in. See
+  With Restricted game pods (the default), captures also need the
+  [add-on](addons.md) `gameplane-node-diagnostics` and a per-server opt-in. See
   [Network capture](network-capture.md).
 
 ## Observability
@@ -735,32 +732,30 @@ port (`:8090`) requires an mTLS client cert for every route it serves, so its
 `/metrics` lives on a separate, unauthenticated listener instead
 (`:9090`, `agent/cmd/main.go`'s `--metrics-addr`) — a Prometheus scraper
 never needs, and never gets, the client cert that unlocks console/files/RCON
-on `:8090`. Three **off-by-default** chart toggles wire these into a
-Prometheus-Operator stack (e.g. kube-prometheus-stack):
+on `:8090`. The add-on chart `gameplane-monitoring` wires these into a
+Prometheus-Operator stack (e.g. kube-prometheus-stack); [monitoring.md](monitoring.md#complete-setup)
+has the install command. Its three parts are on by default:
 
 - `serviceMonitors.enabled` — `ServiceMonitor`s so Prometheus scrapes the
-  operator, API, and telemetry-receiver (when deployed with a dashboard
-  token; its `/metrics` needs that token), plus a `PodMonitor`
+  operator and API, plus a `PodMonitor`
   that scrapes per-GameServer agent metrics from game pods in
   `gamesNamespace` on their plain, named `metrics` containerPort (`9090`,
   declared by the operator's `buildAgentContainer`; no TLS, no client cert —
   the mTLS control port `8090` is never scraped).
 - `serviceMonitors.scrapeNamespaceSelector` — set this to your Prometheus's
   namespace (e.g. `{matchLabels: {kubernetes.io/metadata.name: monitoring}}`)
-  whenever `networkPolicies.enabled` is also `true`. Without it, both the
-  games-namespace default-deny policy (agent metrics port `9090` is not
-  admitted from any namespace by default) and the telemetry-receiver's
-  `NetworkPolicy` (its metrics port `8081` admits only
-  `api.telemetry.receiver.dashboard.ingressFrom` peers) leave the
-  `PodMonitor` and `ServiceMonitor` targets unreachable even though they
-  render.
-- `prometheusRules.enabled` — `PrometheusRule` objects with the alerts below.
-- `grafanaDashboards.enabled` — the Grafana dashboards as `ConfigMap`s the Grafana
-  sidecar auto-imports (relabel via `grafanaDashboards.labels` if your sidecar
+  whenever `networkPolicies.enabled` of the main chart is `true`; the add-on
+  refuses to install without it, because the games-namespace default-deny
+  policy admits agent metrics port `9090` from no namespace by default.
+- `rules.enabled` — `PrometheusRule` objects with the alerts below.
+- `dashboards.enabled` — the Grafana dashboards as `ConfigMap`s the Grafana
+  sidecar auto-imports (relabel via `dashboards.labels` if your sidecar
   watches a different label).
 
-All three add `labels:` you can set so a Prometheus/Grafana selector picks the
-objects up.
+All three have `labels:` you can set so a Prometheus/Grafana selector picks the
+objects up. The telemetry receiver add-on has its own `serviceMonitor` settings and
+needs a dashboard token for them. The DNS and SFTP add-ons have
+`serviceMonitor` too.
 
 ### Metrics
 
@@ -778,7 +773,7 @@ Per-server, restore, schedule, cluster and API request metrics are listed in
 [Platform metrics](monitoring.md#platform-metrics).
 
 **Agent per-server metrics** (scraped over plain HTTP from the named `metrics` port, 9090, in each game pod when
-`serviceMonitors.enabled: true`):
+the monitoring add-on is installed):
 
 | Metric | Labels | Meaning |
 |---|---|---|
@@ -806,7 +801,7 @@ quantile_over_time(0.95, gameplane_agent_disk_used_bytes[7d])
 
 ### Alerts
 
-With the operator enabled, `prometheusRules.enabled` ships the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`). The platform alerts (API down, API errors, stale backup schedules, failed restores, full disks and more) and what to do about each are in [monitoring.md](monitoring.md#alerts):
+With the operator enabled, the monitoring add-on has the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`). The platform alerts (API down, API errors, stale backup schedules, failed restores, full disks and more) and what to do about each are in [monitoring.md](monitoring.md#alerts):
 
 - `GameplaneOperatorReconcileErrors` — a controller failing reconciles for 10m.
 - `GameplaneOperatorWorkqueueBacklog` — a workqueue over 50 items for 15m.
@@ -882,21 +877,25 @@ available scope to resume the review.
   `api.audit.retentionKeepUndelivered` is on.
 - `api.audit.webhook.authSecretRef` — optional `Authorization` header for the
   webhook, sourced from a Secret (never a flag — see [security](security.md)).
-- `api.audit.webhook.syslogBridge.enabled` — deploy the bundled
-  [audit-syslog-bridge [optional]](https://github.com/GameplanePanel/audit-syslog-bridge/blob/master/README.md) and point the webhook
-  at it automatically, so events are forwarded to a **syslog** collector. Set
-  `syslogBridge.syslog.addr` to your collector `host:port` (required when
-  enabled), and optionally `network` (`tcp`/`udp`), `tls` (`true` or
-  `false`; any other value stops the bridge at startup), `facility`, and
-  `severity`. Setting `webhook.url` explicitly overrides the auto-wiring.
-  The API and the bridge always share a token: the one in `authSecretRef`,
-  or, when that is unset, one the chart generates in the Secret
-  `gameplane-audit-syslog-bridge-token` (kept across upgrades).
+- To forward audit events to a **syslog** collector, install the add-on chart
+  `gameplane-audit-syslog-bridge`
+  ([audit-syslog-bridge [optional]](https://github.com/GameplanePanel/audit-syslog-bridge/blob/master/README.md)).
+  The API sends events to it, without a restart, for as long as it is installed
+  and `api.audit.webhook.url` is empty. Set `syslog.addr` to your collector
+  `host:port` (required), and optionally `syslog.network` (`tcp`/`udp`),
+  `syslog.tls` (`true` or `false`), `facility`, and `severity`. Events recorded
+  while the bridge is uninstalled wait in the database, within the audit
+  retention, and are sent once it is back.
+  The API and the bridge always share a token: the chart generates one in the
+  Secret `gameplane-audit-syslog-bridge-token` (kept on uninstall). To use your
+  own Secret, name it both in the add-on's `authSecretRef` and in
+  `api.audit.webhook.authSecretRef` here.
 
   ```sh
-  helm upgrade ... \
-    --set api.audit.webhook.syslogBridge.enabled=true \
-    --set api.audit.webhook.syslogBridge.syslog.addr=syslog.example:514
+  helm install gameplane-audit-syslog-bridge \
+    oci://ghcr.io/gameplanepanel/charts/gameplane-audit-syslog-bridge \
+    --version <Gameplane version> --namespace gameplane-system \
+    --set syslog.addr=syslog.example:514
   ```
 
 - `api.audit.s3.*` — native S3-compatible sink for batching audit events as
@@ -1064,43 +1063,43 @@ expire after 90 days without a report) is at
   `https://telemetry.example.com/ingest`); it replaces the default and never
   also sends to it. The URL must be `https://`: an `http://` endpoint fails
   the chart render (the bundled receiver below needs no endpoint).
-- `api.telemetry.receiver.enabled` — deploy the bundled
-  [telemetry-receiver](../telemetry-receiver/README.md) [optional] next to
-  the API and point the API at it automatically (when `endpoint` is
-  empty). The bundled receiver stores daily aggregates in a PVC
-  (`api.telemetry.receiver.persistence.enabled`, default `true`, 1Gi; the
-  chart runs a single replica while persistence is on). It serves
-  aggregate figures on a private dashboard and, optionally, a public
-  summary; see the next two options. To run a receiver for other
-  installs, see the [provider runbook](telemetry-provider.md).
-- `api.telemetry.receiver.dashboard.tokenSecretRef` — name a Secret (key
-  `token` by default) holding the dashboard token. With a token set, the
-  receiver starts a dashboard listener on port `8081` that you reach by
-  `kubectl port-forward` (or from peers listed in
-  `api.telemetry.receiver.dashboard.ingressFrom`). Without a token there
-  is no dashboard. The same token (as a Bearer token) protects the
-  receiver's `/metrics`, which moved to this port.
-- `api.telemetry.receiver.publicSummary.enabled` — set `true` to enable
-  `GET /v1/summary`, a public, unauthenticated endpoint that returns only
-  five headline counts. Off by default.
-- `api.telemetry.receiver.retentionDays` (default `730`, minimum `365`)
-  and `api.telemetry.receiver.activityExpiryDays` (default `90`, minimum
-  `31`) — how long the receiver keeps daily aggregates and per-install
-  activity records. Lower values fail rendering.
+- The [telemetry receiver](../telemetry-receiver/README.md) is the add-on chart
+  `gameplane-telemetry-receiver`. While it is installed and `endpoint` is
+  empty, the API sends its reports there. It stores daily aggregates in a PVC
+  (`persistence.enabled`, default `true`, 1Gi; the chart runs a single replica
+  while persistence is on). It serves aggregate figures on a private dashboard
+  and, optionally, a public summary; see the next options. To run a receiver
+  for other installs, see the [provider runbook](telemetry-provider.md). These
+  are settings of the add-on:
+  - `dashboard.tokenSecretRef` — name a Secret (key `token` by default)
+    holding the dashboard token. With a token set, the receiver starts a
+    dashboard listener on port `8081` that you reach by `kubectl port-forward`
+    (or from peers listed in `dashboard.ingressFrom`). Without a token there is
+    no dashboard. The same token (as a Bearer token) protects the receiver's
+    `/metrics`, which is on this port.
+  - `publicSummary.enabled` — set `true` to enable `GET /v1/summary`, a public,
+    unauthenticated endpoint that returns only five headline counts. Off by
+    default.
+  - `retentionDays` (default `730`, minimum `365`) and `activityExpiryDays`
+    (default `90`, minimum `31`) — how long the receiver keeps daily aggregates
+    and per-install activity records. Lower values fail rendering.
 - `api.telemetry.authSecretRef` — optional shared ingest token, sourced
   from a Secret. The API sends it verbatim as the `Authorization` header
-  and the bundled receiver requires it — recommended when the receiver is
-  enabled, since its Service is reachable by other in-cluster pods.
+  and the receiver add-on requires it when its own `authSecretRef` names the
+  same Secret. Recommended with the add-on, since its Service is reachable by
+  other in-cluster pods.
 
   ```sh
   kubectl -n gameplane-system create secret generic telemetry-ingest \
     --from-literal=token='Bearer some-long-random-string'
   kubectl -n gameplane-system create secret generic telemetry-dashboard \
     --from-literal=token="$(openssl rand -base64 32)"
-  helm upgrade ... \
-    --set api.telemetry.receiver.enabled=true \
-    --set api.telemetry.authSecretRef.name=telemetry-ingest \
-    --set api.telemetry.receiver.dashboard.tokenSecretRef.name=telemetry-dashboard
+  helm upgrade ... --set api.telemetry.authSecretRef.name=telemetry-ingest
+  helm install gameplane-telemetry-receiver \
+    oci://ghcr.io/gameplanepanel/charts/gameplane-telemetry-receiver \
+    --version <version> --namespace gameplane-system \
+    --set authSecretRef.name=telemetry-ingest \
+    --set dashboard.tokenSecretRef.name=telemetry-dashboard
   kubectl -n gameplane-system port-forward svc/gameplane-telemetry-receiver 8081:8081
   ```
 
@@ -1430,6 +1429,10 @@ helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
   -f "${RELEASE_VALUES:?set the path to your release values}"
 ```
 
+Then upgrade each [add-on](addons.md#upgrade) to the same version. An upgrade
+from before the add-ons moves the optional features you use by itself, or stops and
+says what to do. See the [upgrade guide of the split](upgrades/split-charts.md).
+
 CRDs are brought up to date automatically by the chart's pre-install/pre-upgrade hook —
 see [Helm CRD caveat](#helm-crd-caveat).
 
@@ -1463,7 +1466,7 @@ upgrades to the chart under review. The starting points differ by database.
 | --- | --- | --- |
 | SQLite | v0.3.0 <!-- doc-versions: historical --> | amd64 |
 | SQLite | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | arm64 |
-| SQLite | v0.2.0-beta.3, the first public release, with a stop at v0.6.5 <!-- doc-versions: historical --> | arm64 |
+| SQLite | v0.2.0-beta.3, the first public release, with stops at v0.6.5 and v0.7.0 <!-- doc-versions: historical --> | amd64 |
 | External PostgreSQL | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | amd64 |
 
 Both [SQLite](../test/e2e/upgrade_e2e_test.go) and [PostgreSQL](../test/e2e/postgres_upgrade_e2e_test.go)

@@ -10,7 +10,7 @@ No value is needed for a default install or upgrade (SC-004).
 | `pki.certificateLifetime` | `2160h` | Lifetime of part and per-server certificates. Minimum `1h`, used by the renewal tests |
 | `pki.renewBefore` | `720h` | Time left at which a certificate is renewed. Must be at most half the lifetime |
 | `pki.resources` | small | Resources of `gameplane-pki`, which exists only in a chart without an operator |
-| `serviceMonitors.tlsSecret` | `gameplane-monitoring-tls` | The Secret the chart's `ServiceMonitor` objects present. Read-only name, documented for people who write their own |
+| `serviceMonitors.tlsSecret`, in `gameplane-monitoring` (spec 058) | `gameplane-monitoring-tls` | The Secret the chart's `ServiceMonitor` objects present. Read-only name, documented for people who write their own |
 
 There is no value that turns mTLS off, keeps a plain port, or skips a caller check (FR-003).
 
@@ -22,8 +22,8 @@ There is no value that turns mTLS off, keeps a plain port, or skips a caller che
 | `api.agentMTLS.clientCertRef.name` | Read only in the transition release, as the old client certificate. Removed in the closing release |
 | `gateway.agentClientSecret`, `gateway.agentCASecret` | Read only in the transition release. The gateway's own certificate replaces them |
 | `ingress.annotations` | The chart adds `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"` to its three Ingress objects. A user value for the same key wins |
-| `argoCD.enabled` | No longer requires external CA and client Secrets, and no longer refuses `dns.enabled` |
-| `sftp.apiURL` | Unchanged for a remote panel. Empty still means the API of the same cluster, now over mTLS |
+| `argoCD.enabled` | No longer requires external CA and client Secrets. The add-on `gameplane-dns` (spec 058) no longer needs certificates of your own there |
+| `apiURL`, in `gameplane-sftp` (spec 058) | Unchanged for a remote panel. Empty still means the API of the same cluster, now over mTLS |
 
 ## Removed in the closing release
 

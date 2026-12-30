@@ -17,6 +17,9 @@
 #
 # GAMEPLANE_UPGRADE_DB=postgres installs the old release on the PostgreSQL
 # fixture (deploy/kind/postgres.yaml) instead of its default SQLite database.
+#
+# GAMEPLANE_UPGRADE_ADDONS=1 also loads the working-tree images of the add-on
+# charts and of the installer that moves the optional features to them.
 
 set -euo pipefail
 
@@ -74,11 +77,22 @@ up|install)
     # later needs no network. The OLD release's images are pulled from GHCR by
     # the install below — that is the point of the test.
     if [[ -z "${GAMEPLANE_PUBLISHED_CHART:-}" ]]; then
-        echo "loading working-tree gameplane-test/{operator,api,agent,sentinel}:${TAG} into kind"
-        for img in operator api agent sentinel; do
+        images=(operator api agent sentinel)
+        if [[ ${GAMEPLANE_UPGRADE_ADDONS:-} == 1 ]]; then
+            images+=(telemetry-receiver mcp-server sftp audit-syslog-bridge capture-sidecar dns-hub dns-manager addon-installer)
+        fi
+        echo "loading working-tree gameplane-test images into kind: ${images[*]} (tag ${TAG})"
+        for img in "${images[@]}"; do
             if ! docker image inspect "gameplane-test/${img}:${TAG}" >/dev/null 2>&1; then
+                case "$img" in
+                dns-hub|dns-manager) dockerfile="${REPO}/dns/Dockerfile.${img#dns-}" ;;
+                addon-installer) dockerfile="${REPO}/operator/Dockerfile.addon-installer" ;;
+                *) dockerfile="${REPO}/${img}/Dockerfile" ;;
+                esac
                 echo "  missing local image gameplane-test/${img}:${TAG} — building"
-                docker build -t "gameplane-test/${img}:${TAG}" -f "${REPO}/${img}/Dockerfile" "${REPO}"
+                # Component images build from a submodule (hack/submodules.sh).
+                "${REPO}/hack/submodules.sh" ensure "$(basename "$(dirname "$dockerfile")")"
+                docker build -t "gameplane-test/${img}:${TAG}" -f "$dockerfile" "${REPO}"
             fi
             kind load docker-image "gameplane-test/${img}:${TAG}" --name "${CLUSTER}"
         done

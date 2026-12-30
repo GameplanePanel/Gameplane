@@ -1,0 +1,13 @@
+# Coverage threshold gate for the shared addon module.
+# Enforced by `make cover-go-check` via go-test-coverage/v2.
+#
+# addon is the stdlib-only contract of the add-on presence records (spec 058),
+# shared by api and operator: names, keys, decoding and version comparison.
+# All of it is unit-testable, so the gate is 90%.
+profile: coverage/unit.out
+github-action-output: false
+
+threshold:
+  file: 0
+  package: 0
+  total: 90

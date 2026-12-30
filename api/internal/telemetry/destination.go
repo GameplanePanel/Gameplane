@@ -17,7 +17,7 @@ const DefaultEndpoint = "https://telemetry.gameplane.net/ingest"
 const (
 	// KindDisabled is a hard off set by the operator; nothing is ever sent.
 	KindDisabled = "disabled"
-	// KindBundled is the chart's in-cluster receiver.
+	// KindBundled is the in-cluster receiver of the telemetry receiver add-on.
 	KindBundled = "bundled"
 	// KindCustom is an operator-supplied endpoint.
 	KindCustom = "custom"
@@ -75,6 +75,40 @@ func resolveDestination(disabled bool, endpoint string, bundled bool, defaultEnd
 	default:
 		return Destination{Kind: KindNone}, nil
 	}
+}
+
+// Follow returns the destination in effect now. Reports go to the telemetry
+// receiver add-on of this install (spec 058) while one is installed and the
+// operator named no endpoint: base is what ResolveDestination chose at
+// startup, and only its default kind gives way. ingestURL returns the address
+// in the add-on's presence record, or "" when there is none; it is called on
+// every use, so the add-on takes effect without a restart.
+//
+// The record is a ConfigMap, not a setting of this process, so its address is
+// trusted only when it is the receiver's own Service in namespace: nothing
+// else may get reports, or the ingest token, over plain http.
+func Follow(base Destination, namespace string, ingestURL func() string) func() Destination {
+	return func() Destination {
+		if base.Kind != KindDefault && base.Kind != KindNone {
+			return base
+		}
+		endpoint := strings.TrimSpace(ingestURL())
+		if !receiverServiceURL(endpoint, namespace) {
+			return base
+		}
+		return Destination{Kind: KindBundled, URL: endpoint, Host: hostOf(endpoint)}
+	}
+}
+
+// ReceiverService is the Service name of the telemetry receiver add-on.
+const ReceiverService = "gameplane-telemetry-receiver"
+
+// receiverServiceURL reports whether raw is a plain-http URL to the receiver
+// add-on's Service in namespace.
+func receiverServiceURL(raw, namespace string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "http" && u.User == nil && namespace != "" &&
+		u.Hostname() == ReceiverService+"."+namespace+".svc"
 }
 
 // hostOf returns the host of rawURL, or "" when it doesn't parse. The bundled

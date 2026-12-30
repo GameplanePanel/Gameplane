@@ -26,6 +26,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -217,7 +218,6 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 		"ingress":             map[string]any{"enabled": false},
 		"defaultModuleSource": map[string]any{"enabled": false},
 		"uploadModuleSource":  map[string]any{"enabled": false},
-		"grafanaDashboards":   map[string]any{"enabled": true},
 		"api":                 apiValues,
 	}
 	helm := map[string]any{"releaseName": "gameplane", "skipCrds": true, "valueFiles": []any{"examples/argocd-values.yaml"}, "valuesObject": values}
@@ -225,7 +225,29 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	syncArgo(t, workload, revision, "adopt", false, nil)
 	checkWorld(issuer, clientCert, firstCA.Data["ca.crt"])
 	checkArgoWaker(t, ns, game)
+	// The monitoring add-on is a second Application (spec 058). Argo CD renders
+	// without the cluster, so main.* repeats what the install record holds. The
+	// cluster has no Prometheus Operator: only the dashboards are on.
 	dashboards := envInstance.K8s.CoreV1().ConfigMaps(system)
+	install, err := dashboards.Get(ctx, "gameplane-install", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read the install record: %v", err)
+	}
+	monitoring := map[string]any{
+		"main": map[string]any{
+			"version":         install.Data["version"],
+			"gamesNamespaces": install.Data["gamesNamespaces"],
+			"networkPolicies": install.Data["networkPolicies"] == "true",
+			"apiEnabled":      install.Data["apiEnabled"] == "true",
+			"operatorEnabled": install.Data["operatorEnabled"] == "true",
+			"standalone":      install.Data["standalone"] == "true",
+		},
+		"serviceMonitors": map[string]any{"enabled": false},
+		"rules":           map[string]any{"enabled": false},
+		"dashboards":      map[string]any{"enabled": true},
+	}
+	app(monitoringRelease, "charts/"+monitoringRelease, map[string]any{"releaseName": monitoringRelease, "valuesObject": monitoring})
+	syncArgo(t, monitoringRelease, revision, "install-monitoring", false, nil)
 	dashboard, err := dashboards.Get(ctx, "gameplane-operator-dashboard", metav1.GetOptions{})
 	if err != nil || dashboard.Annotations["argocd.argoproj.io/tracking-id"] == "" {
 		t.Fatalf("expected Argo-owned disposable dashboard before prune: %v", err)
@@ -236,10 +258,17 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	}
 	newClient := "gameplane-external-client-v2"
 	immutable(newClient, corev1.SecretTypeTLS, renewArgoClient(t, firstCA))
-	values["grafanaDashboards"] = map[string]any{"enabled": false}
 	apiValues["storage"] = map[string]any{"existingClaim": "gameplane-api-data"}
 	trust["clientCertRef"] = map[string]any{"name": newClient}
+	unlisted, receiverUID := seedArgoSplit(t, workload)
 	syncArgo(t, workload, revision, "prune-and-renew-client", true, values)
+	checkArgoSplit(t, unlisted, receiverUID)
+	app(receiverRelease, "charts/"+receiverRelease, map[string]any{"releaseName": receiverRelease, "valuesObject": map[string]any{
+		"image": map[string]any{"registry": "gameplane-test", "tag": envInstance.Tag}, "main": monitoring["main"]}})
+	syncArgo(t, receiverRelease, revision, "install-receiver", false, nil)
+	checkArgoReceiver(t, receiverUID)
+	monitoring["dashboards"] = map[string]any{"enabled": false}
+	syncArgo(t, monitoringRelease, revision, "prune-dashboards", true, monitoring)
 	if _, err := dashboards.Get(ctx, dashboard.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("expected Argo to prune the dashboard: %v", err)
 	}
@@ -253,6 +282,80 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	syncArgo(t, workload, revision, "rotate-issuer", true, values)
 	checkWorld(issuer, newClient, []byte(replacement.crt))
 	checkArgoWaker(t, ns, game)
+}
+
+// argoOwned puts the mark on an object that the Application's sync leaves.
+func argoOwned(application, group, kind, name string) map[string]string {
+	return map[string]string{"argocd.argoproj.io/tracking-id": application + ":" + group + "/" + kind + ":" + addonsNamespace + "/" + name}
+}
+
+// seedArgoSplit gives the main Application what it owned before the split into
+// add-on charts (spec 058) and renders no more: the telemetry receiver's
+// volume, which is on the hand-over list, and an object that is not.
+func seedArgoSplit(t *testing.T, application string) (unlisted string, volume types.UID) {
+	t.Helper()
+	ctx, core := t.Context(), envInstance.K8s.CoreV1()
+	unlisted = "e2e-argo-split-unlisted"
+	if _, err := core.ConfigMaps(addonsNamespace).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: unlisted, Annotations: argoOwned(application, "", "ConfigMap", unlisted)}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create the unlisted object: %v", err)
+	}
+	claims := core.PersistentVolumeClaims(addonsNamespace)
+	claim, err := claims.Create(ctx, &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: receiverVolume, Annotations: argoOwned(application, "", "PersistentVolumeClaim", receiverVolume)},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
+		}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("create the receiver's volume: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		for _, args := range [][]string{
+			{"delete", "all,configmaps,secrets,serviceaccounts,networkpolicies,roles,rolebindings", "--selector", "app.kubernetes.io/instance=" + receiverRelease},
+			{"delete", "pvc/" + receiverVolume, "configmap/" + unlisted},
+		} {
+			if out, err := envInstance.Kubectl(cleanup, append(args, "--namespace", addonsNamespace, "--ignore-not-found")...); err != nil {
+				t.Errorf("remove the receiver of the Argo CD phase: %v\n%s", err, out)
+			}
+		}
+	})
+	return unlisted, claim.UID
+}
+
+// checkArgoSplit runs after a sync with pruning on: Argo CD removed what the
+// chart no longer renders, except what the PreSync step marked for the add-on.
+func checkArgoSplit(t *testing.T, unlisted string, volume types.UID) {
+	t.Helper()
+	ctx, core := t.Context(), envInstance.K8s.CoreV1()
+	if _, err := core.ConfigMaps(addonsNamespace).Get(ctx, unlisted, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("read %s after the sync: %v, want Argo CD to have pruned it", unlisted, err)
+	}
+	claim, err := core.PersistentVolumeClaims(addonsNamespace).Get(ctx, receiverVolume, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("Argo CD must keep the receiver's volume: %v", err)
+	}
+	if claim.UID != volume || claim.DeletionTimestamp != nil {
+		t.Fatalf("volume = uid %s, deleted at %v, want uid %s kept", claim.UID, claim.DeletionTimestamp, volume)
+	}
+	if owner := claim.Annotations["argocd.argoproj.io/tracking-id"]; owner != "" || claim.Annotations["argocd.argoproj.io/sync-options"] != "Prune=false" {
+		t.Fatalf("volume annotations = %v, want it kept and given up by the main Application", claim.Annotations)
+	}
+}
+
+// checkArgoReceiver checks that the add-on's Application took the volume over.
+// FailOnSharedResource would have failed its sync if two Applications had it.
+func checkArgoReceiver(t *testing.T, volume types.UID) {
+	t.Helper()
+	claim, err := envInstance.K8s.CoreV1().PersistentVolumeClaims(addonsNamespace).Get(t.Context(), receiverVolume, metav1.GetOptions{})
+	if err != nil || claim.UID != volume {
+		t.Fatalf("receiver's volume with its add-on: %v, uid %s, want %s", err, claim.UID, volume)
+	}
+	if owner := claim.Annotations["argocd.argoproj.io/tracking-id"]; !strings.HasPrefix(owner, receiverRelease+":") {
+		t.Fatalf("volume is tracked as %q, want by the Application of the add-on", owner)
+	}
 }
 
 // A unique operation marker distinguishes successive syncs of the same pinned

@@ -6,7 +6,7 @@
 
 ## Purpose
 
-Optional collector for the usage telemetry that Gameplane installs report daily. It runs as the chart's bundled in-cluster receiver, as a self-hosted provider for other installs, or as the project's default receiver. It accepts small JSON reports (a basic tier and a signed extended tier), validates them strictly, folds them into daily aggregates and expiring activity records, and shows the result on a private dashboard.
+Optional collector for the usage telemetry that Gameplane installs report daily. It runs as an in-cluster receiver next to one install (the `gameplane-telemetry-receiver` add-on chart), as a self-hosted provider for other installs, or as the project's default receiver. It accepts small JSON reports (a basic tier and a signed extended tier), validates them strictly, folds them into daily aggregates and expiring activity records, and shows the result on a private dashboard.
 
 ## Responsibilities
 
@@ -186,6 +186,6 @@ Untested (main process wiring): `main()` signal handling and server startup erro
 - **`docs/security.md`** — Telemetry threat model
 - **`telemetryschema/specs.md`** — shared report contract, signing and proof-of-work helpers
 - **`api/internal/telemetry`** — the API's reporter that POSTs to this endpoint
-- **`charts/gameplane/`** — Helm chart integration (`api.telemetry.receiver.*`)
+- **`charts/gameplane-telemetry-receiver/`** — the add-on Helm chart that installs the receiver next to a Gameplane install (spec 058)
 - **`specs/done_022-default-telemetry-dashboard/`** — feature spec and contracts
 - **`../CLAUDE.md`** — project architecture summary

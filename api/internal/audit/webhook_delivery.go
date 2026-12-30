@@ -137,7 +137,7 @@ func (s *WebhookSink) runDurable(ctx context.Context) {
 // first. The first one that fails is kept for the next pass: this process
 // holds the only copy, so it is retried for as long as the process lives.
 func (s *WebhookSink) sendUnstored(ctx context.Context) {
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && s.active() {
 		if s.unstored == nil {
 			select {
 			case e := <-s.ch:
@@ -174,6 +174,10 @@ type deliveryPass struct {
 // which proves that the refusal is about that row. When nothing is accepted,
 // s.refusing is set and the position stays before the refused rows.
 func (s *WebhookSink) deliverPending(ctx context.Context) (bool, error) {
+	if !s.active() {
+		s.refusing = false
+		return false, nil
+	}
 	held, ok, err := s.lease().begin(ctx)
 	if err != nil {
 		return false, err
@@ -197,7 +201,7 @@ func (s *WebhookSink) deliverPending(ctx context.Context) (bool, error) {
 		err = p.run(ctx, events)
 	}
 	s.refusing = len(p.refused) > 0
-	if errors.Is(err, errLeaseLost) {
+	if errors.Is(err, errLeaseLost) || errors.Is(err, errNoWebhookTarget) {
 		err = nil
 	}
 	return p.moved, err
@@ -262,6 +266,9 @@ func (p *deliveryPass) send(ctx context.Context, e storedRow) (deliveryResult, e
 	}
 	backoff := s.tuning.backoffMin
 	for {
+		if !s.active() {
+			return deliveryRetry, errNoWebhookTarget
+		}
 		result := s.deliver(ctx, e.Event, e.hash)
 		if result != deliveryRetry {
 			if result == deliverySent {

@@ -435,6 +435,7 @@ TestAPI_SSORoleRules
 TestMultiCluster_ClusterDispatchAndScopedRBAC
 TestMultiCluster_GatewayParity
 TestMultiCluster_TokenRemoteGrant
+TestMultiCluster_UpgradeSplit
 EOF
 }
 
@@ -448,9 +449,15 @@ TestUpgrade_FromPreviousRelease
 EOF
 }
 
-# The same start from the first public release (v0.2.0-beta.3), with a stop at
-# v0.6.5 on the way to the working tree. Owns its cluster in the arm64 upgrade
-# job. Two logins of each account per stop.
+# Same start, on a cluster of its own: the test turns every optional feature on
+# in the published release and upgrades across the split into add-on charts
+# (spec 058). The e2e-upgrade job sets it up with GAMEPLANE_UPGRADE_ADDONS=1.
+# One admin login.
+bucket_upgrade_split() { printf '%s\n' TestUpgrade_SplitCharts; }
+
+# The same start from the first public release (v0.2.0-beta.3), with the two
+# stops the upgrade guides ask for on the way to the working tree: v0.6.5 and
+# v0.7.0. Set up like upgrade-split. Two logins per stop.
 bucket_upgrade_first_release() { printf '%s\n' TestUpgrade_FromFirstRelease; }
 
 # Runs alone after the normal PostgreSQL API buckets: upgrades the populated
@@ -475,13 +482,13 @@ EOF
 }
 
 # optional-components owns its cluster: TestOptionalComponents_Lifecycle runs
-# `helm upgrade --reuse-values` to enable the MCP server and the audit-syslog
-# bridge, so it owns the bucket's cluster. Login budget: 2 (one admin, one
+# `helm upgrade --reuse-values` and installs the MCP server and audit syslog
+# bridge add-ons, so it owns the bucket's cluster. Login budget: 2 (one admin, one
 # restricted user). The bucket's other tests are non-parallel, so Go runs them
 # before the parallel lifecycle test resumes, and each puts the release back to
 # its default state on cleanup:
-# TestOptionalComponents_MCPScope re-enables the MCP server itself, scales the
-# API to 0 and back, disables the MCP server again, and makes no logins.
+# TestOptionalComponents_MCPScope installs the MCP server add-on itself, scales the
+# API to 0 and back, uninstalls the add-on again, and makes no logins.
 # TestOptionalComponents_S3AuditDelivery points the API's S3 audit sink at an
 # in-cluster MinIO (fixtures/s3-store.yaml), checks the uploaded objects, then
 # takes the store down, restarts the API and brings the store back without its
@@ -570,7 +577,7 @@ EOF
 
 bucket_network_isolation() {
 	printf '%s\n' TestNetworkIsolation_EnforcedAndUpgrade TestNetworkIsolation_ProbeOutput TestNetworkIsolation_BundledDatabase \
-		TestNetworkIsolation_InClusterGatewayAndRepository
+		TestNetworkIsolation_InClusterGatewayAndRepository TestAddon_NetworkRules
 }
 
 # standalone owns its cluster (spec 025 OD-7): TestStandalone_HelmPanelLifecycle
@@ -588,11 +595,15 @@ TestBundledDB_MissingCloudNativePG
 EOF
 }
 
-# sftp owns its cluster: TestSFTP_Lifecycle runs `helm upgrade --reuse-values`
-# to enable the SFTP endpoint, so it cannot share a cluster with other tests.
+# sftp owns its cluster: TestSFTP_Lifecycle installs the SFTP add-on beside the
+# bucket's panel, so it cannot share a cluster with other tests.
+# TestSFTP_UpgradeSplit (spec 058) is not parallel, so it runs first: it moves
+# SFTP from the main release to the add-on, makes no login, and uninstalls the
+# add-on again.
 # Admin logins: one. SFTP logins share the auth limiter; see the test's doc
 # comment for the per-user budget. amd64 only, like standalone.
 bucket_sftp() { cat <<'EOF'
+TestSFTP_UpgradeSplit
 TestSFTP_Lifecycle
 EOF
 }
@@ -607,15 +618,18 @@ EOF
 }
 
 # dns (spec 046): DNS record managers. Owns its cluster like sftp: the first
-# TestDNS_* test runs `helm upgrade --reuse-values` to enable the DNS layer
-# (hub, rfc2136 and zone managers) and brings up the BIND fixture from
-# testdata/dns/. The cloud provider tests skip unless their DNS_E2E_* secrets
+# TestDNS_* test installs the DNS add-on chart gameplane-dns (hub, rfc2136 and
+# zone managers) and brings up the BIND fixture from testdata/dns/.
+# TestDNS_UpgradeSplit (spec 058) is not parallel, so it runs before the rest:
+# it starts from a release that rendered DNS itself, moves it to the add-on,
+# and leaves that add-on for the others. The cloud provider tests skip unless their DNS_E2E_* secrets
 # are set. TestDNS_MinecraftJavaSRVJoin_Joined needs GAMEPLANE_E2E_GAME_BOT=1
 # (the CI leg sets it). Login tally: one e2e-admin login for the shared
 # fixture, one for the publish permission test and one per provider test that
 # runs, at most 5 of the ~7 ceiling.
 # amd64 only, like sftp.
 bucket_dns() { cat <<'EOF'
+TestDNS_UpgradeSplit
 TestDNS_RecordManagers
 TestDNS_PublishPermission
 TestDNS_MinecraftJavaSRVJoin_Joined
@@ -676,8 +690,26 @@ TestBundledDB_SingleMachine
 EOF
 }
 
+# addons owns its cluster: one test uninstalls and reinstalls an add-on
+# release (spec 058) that other buckets rely on, the others install
+# panel-only releases in their own namespaces and upgrade them across the split.
+# Two admin logins and one of a user without rights.
+bucket_addons() { cat <<'EOF'
+TestAddon_TelemetryReceiver_InstallRemove
+TestAddon_UpgradeSplit_TelemetryReceiver
+TestAddon_UpgradeSplit_NothingToMove
+TestAddon_UpgradeSplit_PartFails
+TestAddon_UpgradeSplit_Monitoring
+TestAddon_Monitoring_InstallRemove
+TestAddon_UpgradeSplit_Everything
+TestAddon_VersionBehind
+TestAddon_PanelInstall
+TestEmbeddedChart_Applies
+EOF
+}
+
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-first-release postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns bundled-db bundled-db-single
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split upgrade-first-release postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single
 }
 
 list_bucket() {
@@ -693,6 +725,7 @@ list_bucket() {
 	bot-heavy) bucket_bot_heavy ;;
 	multicluster) bucket_multicluster ;;
 	upgrade) bucket_upgrade ;;
+	upgrade-split) bucket_upgrade_split ;;
 	upgrade-first-release) bucket_upgrade_first_release ;;
 	postgres-availability) bucket_postgres_availability ;;
 	postgres-pitr) bucket_postgres_pitr ;;
@@ -712,6 +745,7 @@ list_bucket() {
 	sftp) bucket_sftp ;;
 	themes) bucket_themes ;;
 	dns) bucket_dns ;;
+	addons) bucket_addons ;;
 	bundled-db) bucket_bundled_db ;;
 	bundled-db-single) bucket_bundled_db_single ;;
 	monitoring) bucket_monitoring ;;

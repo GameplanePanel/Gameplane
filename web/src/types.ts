@@ -1957,3 +1957,68 @@ export interface ShareLinkPublic {
   address?: ShareAddr; // undefined if no public endpoint is exposed
   playersOnline?: number; // undefined if not exposed by the game
 }
+
+// Add-ons (spec 058): GET /admin/addons.
+export type AddonName =
+  | "dns" | "sftp" | "mcp-server" | "audit-syslog-bridge" | "telemetry-receiver" | "monitoring" | "node-diagnostics";
+
+/** Empty when the add-on is not installed. */
+export type AddonState = "" | "ok" | "behind" | "ahead" | "unreadable";
+
+export interface AddonEntry {
+  name: AddonName;
+  chart: string;
+  installed: boolean;
+  /** Empty when not installed or unreadable. */
+  version: string;
+  state: AddonState;
+  /** Only for an add-on that is not installed. */
+  installCommand?: string;
+  /** Only for an add-on that is behind the panel. */
+  upgradeCommand?: string;
+  /** Set when something other than Helm manages the add-on. */
+  manager?: AddonManager;
+  /** What this user can start from the panel now. */
+  action?: AddonAction;
+  /** A run that is going on, or the last one when it failed. */
+  run?: AddonRun;
+}
+
+export type AddonManager = "argocd" | "flux" | "other";
+export type AddonAction = "install" | "upgrade";
+
+export interface AddonRun {
+  action: AddonAction;
+  state: "running" | "failed";
+  requestedBy: string;
+  startedAt: string;
+  error?: string;
+}
+
+/** Installing add-ons from the panel (addonInstaller.enabled in the main chart). */
+export interface AddonInstall {
+  /** False while the installer in the cluster does not report. */
+  available: boolean;
+  /** True for the main admin only. */
+  allowed: boolean;
+  /** The version an install or upgrade brings. */
+  version?: string;
+  namespace: string;
+}
+
+export interface AddonList {
+  panelVersion: string;
+  addons: AddonEntry[];
+  /** Absent while installing from the panel is off. */
+  install?: AddonInstall;
+}
+
+/** The keys of the install forms (addon/form.go); each add-on accepts only its own. */
+export type AddonSettingKey =
+  | "providers" | "zoneServiceType" | "serviceType" | "publicAddress" | "collectorAddress" | "protocol"
+  | "storageSize" | "prometheusNamespace" | "releaseLabel" | "storageClass";
+
+export interface AddonRunRequest {
+  action: AddonAction;
+  settings?: Partial<Record<AddonSettingKey, string>>;
+}

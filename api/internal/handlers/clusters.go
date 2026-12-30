@@ -43,9 +43,9 @@ func MountClustersWithSFTP(r chi.Router, reg *kube.Registry, k *kube.Client, ns 
 			mountSFTPClusterRoutes(r, sftpClusterDeps{
 				sessions:         sftp.Sessions,
 				defaultCluster:   reg.DefaultID(),
-				localAddress:     sftp.PublicAddress,
+				currentAddress:   func() string { return sftp.current().PublicAddress },
 				exists:           clusterExists(reg.DefaultID(), k),
-				localFingerprint: localSFTPFingerprint(sftp.Kube, sftp.Namespace, sftp.HostKeySecret),
+				localFingerprint: currentSFTPFingerprint(sftp),
 			})
 		}
 		if k == nil {

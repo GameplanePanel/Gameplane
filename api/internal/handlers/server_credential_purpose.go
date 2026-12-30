@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"os"
 	"reflect"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -70,7 +69,7 @@ func credentialUsesForTemplate(owner, desired, tmpl *unstructured.Unstructured) 
 }
 
 func serviceCredential(name, typ string, labels map[string]string) bool {
-	return sa.CredentialReserved(name, typ, labels, os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET"))
+	return sa.CredentialReserved(name, typ, labels, sa.SFTPHostKeySecret())
 }
 
 func (u serverCredentialUse) available(owner, name string, forTunnel bool) bool {

@@ -1,0 +1,5 @@
+The read-only MCP server is installed. It has no network port; an MCP client starts a session with:
+  kubectl exec -i deploy/gameplane-mcp-server -n {{ .Release.Namespace }} -- /mcp-server serve
+
+It reads the namespaces Gameplane manages now. After a change of operator.gameNamespaces in the
+main chart, run `helm upgrade` on this release too.

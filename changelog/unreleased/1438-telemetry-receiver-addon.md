@@ -1,0 +1,3 @@
+# Breaking: the telemetry receiver moves to its own chart
+
+The bundled telemetry receiver is no longer part of the main chart: `api.telemetry.receiver.*` is gone, and an upgrade with `api.telemetry.receiver.enabled=true` stops with the command to run. Remove the setting, upgrade, then install the add-on in the same namespace with `helm install gameplane-telemetry-receiver oci://ghcr.io/gameplanepanel/charts/gameplane-telemetry-receiver --version <version> -n <namespace>`; its settings are the old ones without the `api.telemetry.receiver.` prefix. The stored history is kept: the upgrade leaves the volume in place and the add-on takes it over. The API reports to the add-on within two minutes of its install. [PR #1438](https://github.com/GameplanePanel/Gameplane/pull/1438)
