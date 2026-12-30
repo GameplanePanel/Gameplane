@@ -563,8 +563,9 @@ transparency log. The jobs run in this order:
 
 ```mermaid
 flowchart TD
-    T["Tag v* pushed"] --> IM["images: one leg per component (15)"]
-    T --> MO["modules: push and sign official bundles"]
+    T["Tag v* pushed"] --> SZ["chart sizes: refuse a chart too big to install"]
+    SZ --> IM["images: one leg per component (15)"]
+    SZ --> MO["modules: push and sign official bundles"]
     IM --> P["Push image by digest"]
     P --> S["Trivy scan, then cosign sign (keyed)"]
     S --> V["Verify signature; check signing/cosign.pub matches the key"]
@@ -574,6 +575,13 @@ flowchart TD
     Q --> R["report: qualification report from the CI results"]
     R --> GR["github-release: CHANGELOG section as notes, report attached"]
 ```
+
+The first job, `chart sizes`, runs `hack/check-chart-size.sh`. When a chart is
+over a size limit it cannot be installed, so the job fails and nothing is
+published. On a pull request the same script only reports: `chart render` posts
+every chart's size as a comment and warns from 85% of a limit, but a size never
+fails the pull request. The limits are in
+[the size contract](../specs/058-split-helm-chart/contracts/size-budget.md).
 
 After a release, set the version that the upgrade tests start from to that
 release: `FROM_VERSION` in `deploy/kind/upgrade.sh`,
