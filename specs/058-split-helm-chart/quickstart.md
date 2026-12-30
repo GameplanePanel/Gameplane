@@ -14,7 +14,8 @@ Run on a disposable cluster (kind or a test cluster), never on a real install. `
 ## 2. Moving a panel (User Story 1)
 
 1. Install `$P` with DNS (one zone, one server record), SFTP on a LoadBalancer, the telemetry receiver with at least one stored report, the bridge, monitoring and the MCP server. Note: zone and record list, the records at the test provider, the SFTP host key fingerprint and Service address, the telemetry history, the bridge's token.
-2. `helm upgrade gameplane ... --version $V --reuse-values`. Expect a refusal that names all six features and their add-on commands. Check that no object changed.
+2. `helm upgrade gameplane ... --version $V --reuse-values`. Expect every feature moved: `helm list` shows the add-ons, the Add-ons section lists them, no ClusterRoleBinding ends in `addon-migration`, and step 5 holds. Run it again: nothing changes. Then repeat from step 1 with `--set addonMigration.enabled=false` and go on:
+   expect a refusal that names all six features and their add-on commands. Check that no object changed.
 3. Remove the old settings, upgrade again. Expect success. Check: the panel works; the features are off; every object of the [hand-over list](contracts/handover.md#the-list) exists with the marks; the records at the provider are untouched.
 4. Install each add-on with the commands from the upgrade guide.
 5. Compare with the notes of step 1: everything is equal (SC-002, SC-003), an SFTP client connects without a host key warning, the telemetry history is there.
@@ -34,7 +35,9 @@ With the main chart and one add-on at `$V`, upgrade only the main chart to the n
 
 ## 6. Argo CD and Flux
 
-Repeat section 2 with the panel managed by Argo CD (one application per chart, pruning on), then by Flux (one HelmRelease per chart). Expect the same result and no pruned data.
+Flux: repeat section 2 with the panel as a HelmRelease. Expect the same automatic move, then add one HelmRelease per add-on and expect Flux to take the releases over.
+
+Argo CD renders without a cluster, so nothing moves by itself there: a sync with the old settings on is refused. Follow the Argo CD steps of [the upgrade guide](../../docs/upgrades/split-charts.md#argo-cd) with one application per chart and pruning on. Expect step 5 of section 2 to hold and no pruned data.
 
 ## 7. The way back
 

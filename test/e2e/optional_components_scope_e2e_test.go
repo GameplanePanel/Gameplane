@@ -61,7 +61,9 @@ func TestOptionalComponents_MCPScope(t *testing.T) {
 	// back off once this test is done.
 	t.Cleanup(func() {
 		cctx := context.Background()
-		helmUpgradeReuse(cctx, t, "mcpServer.enabled=false")
+		if out, err := addonHelm(cctx, "uninstall", "gameplane-mcp-server", "--namespace", ocNS, "--wait"); err != nil {
+			t.Errorf("helm uninstall gameplane-mcp-server: %v\n%s", err, out)
+		}
 		envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
 			_, err := envInstance.K8s.AppsV1().Deployments(ocNS).Get(cctx, "gameplane-mcp-server", metav1.GetOptions{})
 			if apierrors.IsNotFound(err) {
@@ -71,7 +73,7 @@ func TestOptionalComponents_MCPScope(t *testing.T) {
 		})
 	})
 
-	helmUpgradeReuse(ctx, t, "mcpServer.enabled=true")
+	upgradeAddon(t, "gameplane-mcp-server", ocNS, "")
 	envInstance.Eventually(t, 3*time.Minute, ocDeployReady(ctx, ocNS, "gameplane-mcp-server", 1))
 
 	// Namespaced reads only: pods and logs outside the managed namespaces are denied.

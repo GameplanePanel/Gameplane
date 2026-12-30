@@ -385,7 +385,8 @@ in the release namespace. Only the API Pods and the chart's database backup and
 restore Jobs reach PostgreSQL (port 5432). The
 copies reach each other for replication, and CloudNativePG's own Pods reach
 the copies' PostgreSQL and status ports (5432, 8000), in whatever namespace
-CloudNativePG runs. With `serviceMonitors.enabled`, the namespaces selected by
+CloudNativePG runs. The monitoring add-on adds the policy
+`allow-prometheus-to-database`, which lets the namespaces selected by its
 `serviceMonitors.scrapeNamespaceSelector` reach the metrics port (9187). The
 API verifies the database's certificate (`sslmode=verify-full`) against the CA
 in the Secret `gameplane-db-ca` and connects with the password CloudNativePG
@@ -509,8 +510,8 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   liveness/readiness probes. By default targets RFC1918 + link-local ranges,
   or customizable via `networkPolicies.kubeletCIDRs`; probe ports via
   `networkPolicies.probePorts`.
-- `allow-prometheus-to-agent` — opt-in (rendered only when
-  `serviceMonitors.scrapeNamespaceSelector` is set) policy allowing Prometheus
+- `allow-prometheus-to-agent` — opt-in (rendered only by the monitoring add-on
+  when its `serviceMonitors.scrapeNamespaceSelector` is set) policy allowing Prometheus
   pods in the selected namespace to reach the agent's plain-HTTP metrics port
   (TCP 9090). The per-server probe policy opens it only for a game that uses
   that probe port. A shared `probePorts` entry for 9090 or the legacy all-port
@@ -696,15 +697,15 @@ therefore depends on that runtime default and on the user the image runs as,
 not on the capture feature.
 
 **Capture with Restricted games** uses a separate node diagnostic worker.
-Enable both `capture.enabled` and `capture.nodeDiagnostics.enabled`, then an
-administrator calls `POST /servers/{name}:capture-node-enable` for each allowed
+Set `capture.enabled` and install the add-on chart `gameplane-node-diagnostics`,
+then an administrator calls `POST /servers/{name}:capture-node-enable` for each allowed
 server. The API synchronously audits the host-privilege opt-in before changing
 `spec.capture.nodeDiagnostic`; ordinary edits cannot grant it and clones do not
 inherit it. `:capture-node-disable` revokes it and drains active workers. Direct
 Kubernetes administrators can manage the field through their own audited
 GitOps process. The game Pod receives no capture container or restart.
 
-The chart creates a separate `gameplane-diagnostics` namespace (configurable),
+The add-on creates a separate `gameplane-diagnostics` namespace (configurable),
 explicitly labeled `privileged`. It cannot overlap any managed game namespace,
 the control-plane, agent CA or module namespace, or the operator's deployment
 namespace. Namespace scopes must list explicit names; empty entries and wildcards
@@ -730,8 +731,11 @@ over mTLS. A capture finalizer deletes its same-namespace anchor and waits for
 garbage collection of Pods, PVC, Secret and Service on expiry, capture deletion
 or GameServer deletion. Do not force-remove the finalizer without cleaning its
 labeled diagnostic resources. Keep the operator and diagnostic namespace
-installed until cleanup finishes. Disabling the deployment option deletes the
-diagnostics namespace and retained files. No games-namespace or RuntimeClass
+installed until cleanup finishes. Setting `capture.enabled=false` stops new node
+captures but keeps the namespace and its files. To remove them, delete the
+captures, wait until they are gone, then run
+`helm uninstall gameplane-node-diagnostics`: it deletes the namespace and every
+file still in it. No games-namespace or RuntimeClass
 exemption is used.
 
 Captures contain player IP addresses and may contain chat or credentials. Exporting
@@ -947,7 +951,7 @@ and does not use this descriptor walk.
 
 ## SFTP endpoint (spec 040, optional)
 
-The SFTP endpoint (`sftp.enabled`, off by default; see [sftp.md](sftp.md)) is a
+The SFTP endpoint (the add-on chart `gameplane-sftp`; see [sftp.md](sftp.md)) is a
 second internet-facing listener, so it gets the same treatment as the dashboard:
 
 - **Authentication is decided by the API.** The SFTP pod holds no password
@@ -964,7 +968,7 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
 - **Host key.** The SSH host key lives in the `gameplane-sftp-host-key` Secret,
   created once by the chart and kept on uninstall. Users see its fingerprint on
   their profile page and every client pins it. A bring-your-own key replaces the
-  Secret's `host_key` entry (`sftp.hostKeySecret`).
+  Secret's `host_key` entry (`hostKeySecret`).
 - **File-only pod.** The SFTP pod keeps no game data and mounts no game
   volume. Every file operation is a request to the API, which runs it through the
   agent as the signed-in user, with the same RBAC, ownership, link and reserved-name rules as
@@ -989,20 +993,20 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   `--allow-insecure-api`. The chart sets that only in local mode, where the pod
   talks to the API Service over the cluster's pod network and its
   NetworkPolicy limits egress to the API pods. Remote mode needs an `https`
-  `sftp.apiURL` (the chart refuses anything else), with the certificate checked
-  against the system roots or `sftp.apiCASecret`. The pod never follows a
+  `apiURL` (the chart refuses anything else), with the certificate checked
+  against the system roots or `apiCASecret`. The pod never follows a
   redirect from the API, so it never re-sends a password, key or token to
   another address.
 - **Exposed listener.** Each connection may hold at most 2 session channels,
   and a channel that does not start SFTP within 10 seconds is closed.
   Connections still logging in are capped at 64 in total and at
-  `sftp.maxPreAuthPerIP` (default 8) per source IP, so one address cannot
+  `maxPreAuthPerIP` (default 8) per source IP, so one address cannot
   starve everyone else.
 - **Metrics.** `/metrics` has no authentication. The SFTP pod binds it to
   loopback by default. The chart serves it on the pod address only when
-  `serviceMonitors.enabled` is true, through the separate in-cluster
+  `serviceMonitor.enabled` is true, through the separate in-cluster
   `gameplane-sftp-metrics` Service and a NetworkPolicy rule for
-  `serviceMonitors.scrapeNamespaceSelector`. The public `gameplane-sftp`
+  `serviceMonitor.scrapeNamespaceSelector`. The public `gameplane-sftp`
   Service carries only SSH.
 - **Transfers.** Uploads are capped by `files.maxUploadSize` and the volume's
   free space. Every upload must leave a 64 MiB headroom floor
@@ -1014,11 +1018,11 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   above the floor. Files therefore cannot be written to a volume with less than
   that floor free. The floor is a best-effort safeguard, not reserved capacity:
   the game and other writers on the volume are not counted, and storage quotas
-  are not visible to the agent. Idle sessions close after `sftp.idleTimeout`.
+  are not visible to the agent. Idle sessions close after `idleTimeout`.
 
 ## DNS layer (spec 046, optional)
 
-The DNS layer (`dns.enabled`, off by default; see [dns.md](dns.md)) holds
+The DNS layer (the add-on chart `gameplane-dns`; see [dns.md](dns.md)) holds
 credentials for your DNS providers and can serve your zones, so it is built so
 that the part that talks to the network holds the secrets and the part that
 decides does not.
@@ -1082,7 +1086,7 @@ decides does not.
   from the hub and the kubelet. Besides cluster DNS and the Kubernetes API, the
   Cloudflare, OVH and Hetzner managers can dial only public addresses on port
   443, and the RFC 2136 manager can dial the ports in
-  `dns.managers.rfc2136.ports`. Only the zone manager accepts traffic from
+  `managers.rfc2136.ports`. Only the zone manager accepts traffic from
   anywhere, and only on its DNS port.
 - **Pods.** The hub and every manager run as a non-root user with a read-only
   root filesystem, no added capabilities and the runtime default seccomp
@@ -1169,14 +1173,13 @@ covered yet (see the end of this section). The rule covers:
   `--telemetry-endpoint`), which receives the ingest token. The project
   default endpoint was already https.
 
-The chart's bundled audit syslog bridge and bundled telemetry receiver are
-exempt: the chart wires them itself (and sets `GAMEPLANE_AUDIT_WEBHOOK_BUNDLED`
-or `GAMEPLANE_TELEMETRY_BUNDLED`), and they stay in-cluster plain HTTP until
-the links between Gameplane's own components get TLS. A marker only exempts
-the bundled Service's own URL in the API's namespace
+The audit syslog bridge and telemetry receiver add-ons are exempt: while one is
+installed, the API takes its address from the add-on's record, and they stay
+in-cluster plain HTTP until the links between Gameplane's own components get
+TLS. Only the add-on's own Service in the API's namespace counts
 (`gameplane-audit-syslog-bridge.<namespace>.svc`,
-`gameplane-telemetry-receiver.<namespace>.svc`), so it is not an opt-in for
-any other receiver.
+`gameplane-telemetry-receiver.<namespace>.svc`), so a changed record is not an
+opt-in for any other receiver.
 
 The rule is checked twice: by the validator that accepts the setting (the
 dashboard API, the chart render) and by the client that uses it
@@ -1534,7 +1537,7 @@ Secret read. Without the grant, the API omits "used" and the dashboard shows
 
 ## mcp-server (optional)
 
-The optional MCP server (`mcpServer.enabled`, see [`mcp-server/README.md`](https://github.com/GameplanePanel/mcp/blob/master/README.md))
+The optional MCP server (the add-on chart `gameplane-mcp-server`, see [`mcp-server/README.md`](https://github.com/GameplanePanel/mcp/blob/master/README.md))
 is strictly read-only: no tool it exposes can create, update, patch, delete,
 or apply anything. It runs in one of two modes.
 
@@ -1563,10 +1566,60 @@ namespaces, not every namespace in the cluster. Pod logs can still surface
 secrets an application logs at startup or during errors (API keys, connection
 strings, stack traces), and Kubernetes has no mechanism to redact those. Within
 the scoped namespaces this is an accepted tradeoff for an opt-in, admin-only
-install (`mcpServer.enabled` plus whatever gates `kubectl exec` access to the
+install (the add-on chart plus whatever gates `kubectl exec` access to the
 `gameplane-mcp-server` pod). Anyone who can reach a break-glass `serve` session
 can read pods, events and logs in those namespaces. If that is wider than
-acceptable for a cluster, don't enable `mcpServer` there.
+acceptable for a cluster, don't install the add-on there.
+
+## Installing add-ons from the panel (optional)
+
+With `addonInstaller.enabled` (off by default) the main admin can install and
+upgrade the official add-ons in the dashboard ([addons.md](addons.md)).
+
+- **The rights sit in a separate Pod.** `gameplane-addon-installer` can create
+  every object the add-on charts hold, cluster roles and Secrets in any
+  namespace included. Treat it as cluster admin. It listens on nothing, and
+  its NetworkPolicy, which stays when `networkPolicies.enabled` is false,
+  lets it reach only the Kubernetes API. With the setting off, neither the Pod
+  nor its account and roles exist.
+- **The API cannot use those rights.** It may write one ConfigMap with
+  requests and read one with results. A request names an add-on, an action
+  and answers to a fixed form. The installer checks it again, and takes the
+  chart from its own image, so a request cannot name another chart, version,
+  namespace or Helm value.
+- **What a stolen main admin session gains:** installing or upgrading an
+  official add-on at the panel's version, with a setting such as the
+  address audit events are sent to. Each request is written to the audit log
+  before it is handed over.
+- **Whoever can write ConfigMaps in the control-plane namespace** can ask the
+  installer too, within the same limits and without an audit row for the
+  request.
+
+Leave the setting off when nobody needs it, or when Argo CD or Flux manages the
+install.
+
+### The upgrade that moves features to add-ons
+
+An upgrade from before the add-ons installs those of the features you use
+([upgrade guide](upgrades/split-charts.md)). This is on by default. The Job
+that does it, `gameplane-addon-migration`, has the same rights as the installer
+above, for about five minutes and only in that upgrade.
+
+- Its account, role and binding are created after the main upgrade. The Job
+  deletes the binding when it ends, and Helm deletes the rest, also after a
+  failure. If the `helm` command is cut off, a role without a binding can
+  stay; it gives nobody any right, and the next such upgrade replaces it.
+- If the Job is killed as well, for example with its node, the binding can stay
+  too. Kubernetes then deletes the account together with the Job, one hour
+  after the Job ended, and a binding without its account gives no right.
+  Remove both with
+  `kubectl delete clusterrolebinding,clusterrole gameplane-gameplane-system-addon-migration`.
+- It installs only the seven official add-ons, from the charts in its image.
+- The old settings are in the Secret `gameplane-addon-migration` until every
+  add-on is installed. They name your credential Secrets, not their content.
+
+Set `addonMigration.enabled=false` to be stopped with a list of commands
+instead.
 
 ## Secrets
 
@@ -1654,8 +1707,9 @@ Secrets Gameplane reads or creates, by convention:
   credentials when an admin
   adds a zone; you create TSIG keys. Only the DNS managers read them. See
   [DNS layer](#dns-layer-spec-046-optional).
-- telemetry receiver credentials — `api.telemetry.receiver.dashboard.tokenSecretRef`
-  (dashboard and `/metrics` token, at least 32 characters) and `api.telemetry.receiver.pepperSecretRef`
+- telemetry receiver credentials, in the `gameplane-telemetry-receiver` add-on —
+  `dashboard.tokenSecretRef` (dashboard and `/metrics` token, at least 32
+  characters) and `pepperSecretRef`
   (install-ID pepper), both user-supplied and injected as env vars
   (`DASHBOARD_TOKEN`, `ID_PEPPER`), never flags. See
   [telemetry-provider.md](telemetry-provider.md#rotating-secrets).

@@ -1,0 +1,140 @@
+{{- /*
+Node diagnostics, as the main chart rendered them before spec 058, so the
+namespace the main release hands over is adopted with the captures in it.
+*/ -}}
+{{- include "gameplane-lib.preflight" (dict "root" . "requires" (list "operatorEnabled")) }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- $d := .Values }}
+{{- if not $install.captureEnabled }}
+{{- fail "node diagnostics requires capture.enabled=true in the main chart (main.captureEnabled=true for a render without a cluster)" }}
+{{- end }}
+{{- /* The operator checks this again against every namespace it knows before it uses the record. */}}
+{{- $protected := concat (splitList "," $install.gamesNamespaces) (splitList "," $install.protectedNamespaces) (list .Release.Namespace $install.controlPlaneNamespace "default" "kube-system" "kube-public" "kube-node-lease") }}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $d.namespace)) (gt (len $d.namespace) 63) (has $d.namespace $protected) }}
+{{- fail "namespace must be a separate explicit DNS-label namespace" }}
+{{- end }}
+{{- if lt (int $d.maxCaptures) 1 }}
+{{- fail "maxCaptures must be positive" }}
+{{- end }}
+# This namespace is an explicit host-privilege exception. Never share it with
+# games or the control plane; the worker has no Kubernetes token or host mount.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $d.namespace }}
+  labels:
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce-version: {{ $install.podSecurityVersion | default "v1.34" | quote }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: gameplane-diagnostics
+  namespace: {{ $d.namespace }}
+spec:
+  hard:
+    persistentvolumeclaims: {{ $d.maxCaptures | quote }}
+    requests.storage: {{ $d.storageQuota | quote }}
+    pods: {{ mul (int $d.maxCaptures) 2 | quote }}
+    count/jobs.batch: {{ $d.maxCaptures | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gameplane-diagnostics-namespace
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [{{ $d.namespace | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gameplane-diagnostics-namespace
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gameplane-diagnostics-namespace
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-operator
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gameplane-diagnostics
+  namespace: {{ $d.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, persistentvolumeclaims, configmaps, secrets]
+    verbs: [get, list, create, update, patch, delete]
+  - apiGroups: ["batch"]
+    resources: [jobs]
+    verbs: [get, list, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gameplane-diagnostics
+  namespace: {{ $d.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gameplane-diagnostics
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-operator
+    namespace: {{ .Release.Namespace }}
+---
+# Files remain behind mTLS and UID-bound routes. Workers need no network
+# egress: their AF_PACKET socket receives traffic in the selected game netns.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gameplane-diagnostics
+  namespace: {{ $d.namespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [gameplane-operator, gameplane-api, gameplane-gateway]
+      ports:
+        - { protocol: TCP, port: 9091 }
+---
+# The gateway's way to the workers. It selects nothing on an install without a
+# gateway, whose own egress rules it adds to.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gameplane-gateway-diagnostics
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gameplane-gateway
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $d.namespace }}
+          podSelector:
+            matchLabels:
+              gameplane.local/capture-component: artifacts
+      ports:
+        - { protocol: TCP, port: 9091 }
+---
+{{ include "gameplane-lib.presence" (dict "root" . "name" "node-diagnostics" "data" (dict
+     "namespace" $d.namespace "storageClass" $d.storageClass)) }}

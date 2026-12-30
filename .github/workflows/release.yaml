@@ -21,6 +21,9 @@ jobs:
     # The signing key is held by this environment, whose deployment policy
     # admits only master and v* tags (repository settings).
     environment: release-signing
+    outputs:
+      # How many images there are; github-release checks that none is missing.
+      count: ${{ strategy.job-total }}
     strategy:
       # A failing leg must not cancel the other legs part-way through a publish.
       fail-fast: false
@@ -46,6 +49,8 @@ jobs:
             dockerfile: dns/Dockerfile.hub
           - component: dns-manager
             dockerfile: dns/Dockerfile.manager
+          - component: addon-installer
+            dockerfile: operator/Dockerfile.addon-installer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: init component submodules
@@ -261,10 +266,22 @@ jobs:
           sed -i "s/^appVersion: .*/appVersion: ${GITHUB_REF_NAME#v}/" charts/gameplane/Chart.yaml
           sed -i '/^  gameplane\.local\/source-checkout:/d' charts/gameplane/Chart.yaml
           sed -i "s/^version: .*/version: ${GITHUB_REF_NAME#v}/" charts/gameplane/charts/gameplane-crds/Chart.yaml
+          # Add-on charts and the library they vendor carry the same version (spec 058).
+          mapfile -t charts < <(hack/list-charts.sh; hack/list-charts.sh --libraries)
+          for chart in "${charts[@]}"; do
+            sed -i "s/^version: .*/version: ${GITHUB_REF_NAME#v}/" "$chart/Chart.yaml"
+            sed -i "s/^appVersion: .*/appVersion: ${GITHUB_REF_NAME#v}/" "$chart/Chart.yaml"
+            sed -i '/^  gameplane\.local\/source-checkout:/d' "$chart/Chart.yaml"
+          done
       # gameplane-crds is also published on its own, for GitOps setups where a
       # separate Application owns the CRDs (docs/argocd.md).
+      # Each add-on chart of charts/ is published next to the main chart; with
+      # none present this packages the same two charts as before.
       - name: helm package
-        run: helm package charts/gameplane charts/gameplane/charts/gameplane-crds -d dist
+        run: |
+          mapfile -t addons < <(hack/list-charts.sh)
+          for chart in "${addons[@]}"; do helm dependency build "$chart"; done
+          helm package charts/gameplane charts/gameplane/charts/gameplane-crds "${addons[@]}" -d dist
       - name: check packaged chart image defaults
         run: python3 charts/tests/check_source_chart.py --release-chart "dist/gameplane-${GITHUB_REF_NAME#v}.tgz" --release-version "${GITHUB_REF_NAME#v}"
       # The chart is a published artifact like the images, so it must be signed
@@ -294,7 +311,8 @@ jobs:
           owner_lc="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
           helm registry login ghcr.io -u ${{ github.actor }} -p ${{ secrets.GITHUB_TOKEN }}
           refs=()
-          for chart in gameplane gameplane-crds; do
+          mapfile -t addons < <(hack/list-charts.sh --names)
+          for chart in gameplane gameplane-crds "${addons[@]}"; do
             # `helm push` prints "Digest: sha256:…" for the pushed chart manifest;
             # capture it so the signature covers the immutable digest, not a tag.
             # GHCR sometimes refuses a push for a few minutes: retry, and always
@@ -386,7 +404,7 @@ jobs:
     timeout-minutes: 15 # applied by extension per D-A, pending maintainer confirmation
     permissions:
       contents: write
-    needs: report
+    needs: [report, images]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: extract changelog section
@@ -399,6 +417,16 @@ jobs:
           if ! grep -q '[^[:space:]]' notes.md; then
             echo "::warning::no CHANGELOG section for ${GITHUB_REF_NAME#v} — falling back to generated notes"
             rm notes.md
+          else
+            # The add-on charts (spec 058) are released at the version of the
+            # main chart, so the notes give one install line for each.
+            {
+              printf '\n### Charts\n\n```sh\n'
+              while read -r chart; do
+                echo "helm install ${chart} oci://ghcr.io/gameplanepanel/charts/${chart} --version ${GITHUB_REF_NAME#v} -n gameplane-system"
+              done < <(echo gameplane; hack/list-charts.sh --names)
+              printf '```\n\nThe first line is Gameplane itself. The others are optional: https://github.com/GameplanePanel/Gameplane/blob/%s/docs/addons.md\n' "$GITHUB_REF_NAME"
+            } >> notes.md
           fi
       # image-digests.yaml is a Helm values file that pins every released
       # image by digest (image.digests in the chart). Pass it with -f to make
@@ -409,6 +437,8 @@ jobs:
           path: digests
           merge-multiple: true
       - name: assemble image-digests.yaml
+        env:
+          EXPECTED_IMAGES: ${{ needs.images.outputs.count }}
         run: |
           {
             echo "# Gameplane ${GITHUB_REF_NAME}: every released image pinned by its signed digest."
@@ -427,8 +457,8 @@ jobs:
           fi
           # One entry per leg of the images matrix above.
           count="$(grep -c '^    [a-z0-9-]*: sha256:' image-digests.yaml)"
-          if [ "$count" -ne 15 ]; then
-            echo "::error::image-digests.yaml lists ${count} images, expected 15"
+          if [ "$count" != "$EXPECTED_IMAGES" ]; then
+            echo "::error::image-digests.yaml lists ${count} images, expected ${EXPECTED_IMAGES:-an unknown number}"
             exit 1
           fi
           cat image-digests.yaml

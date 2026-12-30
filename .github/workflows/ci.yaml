@@ -164,6 +164,7 @@ jobs:
               - 'gameaction/**'
               - 'gameproto/**'
               - 'gameversion/**'
+              - 'addon/**'
               - 'operator/**'
               - 'api/**'
               - 'agent/**'
@@ -199,6 +200,8 @@ jobs:
               - 'operator/config/crd/**'
               - 'hack/sync-chart-crds.sh'
               - 'hack/chart_crd_descriptions.py'
+              - 'hack/check-chart-size.sh'
+              - 'hack/list-charts.sh'
             # Compose builds only API, its local module dependencies, and web.
             # Deployment prose and unrelated Go/chart changes need no smoke VM.
             standalone:
@@ -207,6 +210,7 @@ jobs:
               - 'gameaction/**'
               - 'gp-module/**'
               - 'gameversion/**'
+              - 'addon/**'
               - 'telemetryschema/**'
               - 'themepkg/**'
               - 'bundlefetch/**'
@@ -352,6 +356,7 @@ jobs:
               - 'docs/comparison-sources.md'
               - 'FEATURES.md'
               - 'hack/check-links.sh'
+              - 'hack/check-old-chart-settings.sh'
               - 'hack/check-doc-versions.sh'
               - 'hack/test-check-doc-versions.sh'
               - 'hack/testdata/check-doc-versions/**'
@@ -685,6 +690,8 @@ jobs:
         run: ./test/e2e/lint-gate-verify.sh verify
       - name: check documentation links
         run: make check-links
+      - name: check old chart settings
+        run: make check-old-chart-settings
       - name: check documentation versions
         run: make check-doc-versions
       - name: test documentation version checker
@@ -831,7 +838,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [netguard, gameaction, gameproto, gameversion, telemetryschema, themepkg, bundlefetch, i18n, operator, agent, api, sentinel, telemetry-receiver, gp-module, test/e2e]
+        module: [netguard, gameaction, gameproto, gameversion, addon, telemetryschema, themepkg, bundlefetch, i18n, operator, agent, api, sentinel, telemetry-receiver, gp-module, test/e2e]
         exclude: ${{ fromJSON(needs.changes.outputs.lint-exclude) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -917,7 +924,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [netguard, gameaction, gameproto, gameversion, telemetryschema, themepkg, bundlefetch, i18n, operator, api, agent, telemetry-receiver, sentinel, gp-module]
+        module: [netguard, gameaction, gameproto, gameversion, addon, telemetryschema, themepkg, bundlefetch, i18n, operator, api, agent, telemetry-receiver, sentinel, gp-module]
         exclude: ${{ fromJSON(needs.changes.outputs.go-exclude) }}
         arch: [amd64, arm64]
     steps:
@@ -1259,6 +1266,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - run: helm lint charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh
+      # Add-on charts (spec 058): each brings charts/<name>/ci/lint-values.yaml,
+      # the main.* values that stand in for the install record without a cluster.
+      - name: helm lint add-on charts
+        run: |
+          mapfile -t addons < <(hack/list-charts.sh)
+          for chart in "${addons[@]}"; do
+            helm dependency build "$chart"
+            helm lint "$chart" --values "$chart/ci/lint-values.yaml"
+          done
       # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
       # rejects that login every docker.io pull fails. Pull anonymously, and fetch the
       # promtool image from Google's Docker Hub mirror first (falls back to Docker Hub).
@@ -1273,15 +1289,15 @@ jobs:
             docker pull "$image"
           fi
       - name: evaluate monitoring rules
-        run: bash charts/gameplane/tests/monitoring-rules.sh
+        run: bash charts/gameplane-monitoring/tests/monitoring-rules.sh
       - name: check Grafana dashboards
-        run: bash charts/gameplane/tests/dashboards.sh
+        run: bash charts/gameplane-monitoring/tests/dashboards.sh
       - name: check MCP server RBAC scope
-        run: bash charts/gameplane/tests/mcp-server-rbac.sh
+        run: bash charts/gameplane-mcp-server/tests/mcp-server-rbac.sh
       - name: check SFTP endpoint renders
-        run: bash charts/gameplane/tests/sftp.sh
+        run: bash charts/gameplane-sftp/tests/sftp.sh
       - name: check SFTP offline renders with external Secrets
-        run: bash charts/gameplane/tests/sftp-external-secrets.sh
+        run: bash charts/gameplane-sftp/tests/sftp-external-secrets.sh
 
   standalone-compose:
     name: standalone Compose smoke
@@ -1354,6 +1370,38 @@ jobs:
       - run: helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh > /tmp/rendered.yaml
       - name: check source chart image selection
         run: python3 charts/tests/check_source_chart.py
+      # Add-on charts (spec 058) vendor gameplane-lib; the render steps below
+      # read them from the checkout.
+      - name: build add-on chart dependencies
+        run: |
+          mapfile -t addons < <(hack/list-charts.sh)
+          for chart in "${addons[@]}"; do
+            helm dependency build "$chart"
+          done
+      - name: packaged chart sizes stay under the embed limit
+        run: hack/check-chart-size.sh
+      - name: add-on library chart renders
+        run: python3 charts/tests/check_addon_lib.py
+      - name: install record chart renders
+        run: python3 charts/tests/check_install_record.py
+      - name: hand-over step and old setting refusal renders
+        run: python3 charts/tests/check_handover.py
+      - name: telemetry receiver add-on chart renders
+        run: python3 charts/tests/check_addon_telemetry_receiver.py
+      - name: monitoring add-on chart renders
+        run: python3 charts/tests/check_addon_monitoring.py
+      - name: DNS add-on chart renders
+        run: python3 charts/tests/check_addon_dns.py
+      - name: SFTP add-on chart renders
+        run: python3 charts/tests/check_addon_sftp.py
+      - name: audit syslog bridge add-on chart renders
+        run: python3 charts/tests/check_addon_audit_syslog_bridge.py
+      - name: MCP server add-on chart renders
+        run: python3 charts/tests/check_addon_mcp_server.py
+      - name: node diagnostics add-on chart renders
+        run: python3 charts/tests/check_addon_node_diagnostics.py
+      - name: add-on installer renders with exactly the rights the add-ons need
+        run: python3 charts/tests/check_addon_installer.py
       - name: deterministic offline native chart and upgrade renders
         run: python3 charts/tests/check_argocd.py
       - name: gateway isolation and API-disabled chart renders
@@ -1392,13 +1440,16 @@ jobs:
         # serviceMonitors.scrapeNamespaceSelector. Spec 022: the receiver
         # serves /metrics only on its dashboard port 8081 behind a Bearer
         # token, so its ServiceMonitor and NetworkPolicy rule need
-        # api.telemetry.receiver.dashboard.tokenSecretRef.name.
+        # dashboard.tokenSecretRef.name. Spec 058: the receiver is the add-on
+        # chart gameplane-telemetry-receiver, rendered here beside the main one.
         run: |
           scrape_ns='serviceMonitors.scrapeNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}'
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-            --set serviceMonitors.enabled=true \
-            --set api.telemetry.receiver.enabled=true \
-            --set api.telemetry.receiver.dashboard.tokenSecretRef.name=receiver-dashboard \
+          receiver=(helm template gameplane-telemetry-receiver charts/gameplane-telemetry-receiver --namespace gameplane-system --values charts/gameplane-telemetry-receiver/ci/lint-values.yaml --set-string image.tag=dev)
+          # The monitors are the add-on chart gameplane-monitoring; the empty
+          # selector undoes the one of its lint values.
+          monitoring=(helm template gameplane-monitoring charts/gameplane-monitoring --namespace gameplane-system --values charts/gameplane-monitoring/ci/lint-values.yaml --set-json 'serviceMonitors.scrapeNamespaceSelector=null')
+          receiver_scrape_ns='serviceMonitor.scrapeNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}'
+          "${monitoring[@]}" \
             --set-json "$scrape_ns" \
             --show-only templates/servicemonitors.yaml > /tmp/servicemonitors.yaml
           awk '/kind: PodMonitor/,0' /tmp/servicemonitors.yaml | grep -q 'port: metrics'
@@ -1410,37 +1461,32 @@ jobs:
             echo "::error::agent PodMonitor must not carry a client-cert tlsConfig"
             exit 1
           fi
-          grep -q 'name: gameplane-telemetry-receiver' /tmp/servicemonitors.yaml
+          "${receiver[@]}" \
+            --set serviceMonitor.enabled=true \
+            --set dashboard.tokenSecretRef.name=receiver-dashboard \
+            --set-json "$receiver_scrape_ns" > /tmp/telemetry-receiver-scrape.yaml
+          awk '/kind: ServiceMonitor/,/^---$/' /tmp/telemetry-receiver-scrape.yaml > /tmp/receiver-servicemonitor.yaml
+          grep -q 'name: gameplane-telemetry-receiver' /tmp/receiver-servicemonitor.yaml
           # The receiver serves /metrics only on its dashboard listener (8081)
           # behind the dashboard token, so the ServiceMonitor scrapes that
           # port with the token Secret as bearerTokenSecret.
-          awk '/name: gameplane-telemetry-receiver/,/^---$/' /tmp/servicemonitors.yaml > /tmp/receiver-servicemonitor.yaml
           grep -q 'port: dashboard' /tmp/receiver-servicemonitor.yaml
           grep -q 'bearerTokenSecret:' /tmp/receiver-servicemonitor.yaml
           grep -q 'name: receiver-dashboard' /tmp/receiver-servicemonitor.yaml
           # No dashboard token: no receiver ServiceMonitor (it could only scrape
           # a permanently-down target); NOTES.txt carries the warning.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-            --set serviceMonitors.enabled=true \
-            --set api.telemetry.receiver.enabled=true \
-            --set-json "$scrape_ns" \
-            --show-only templates/servicemonitors.yaml > /tmp/servicemonitors-notoken.yaml
-          if grep -q 'name: gameplane-telemetry-receiver' /tmp/servicemonitors-notoken.yaml; then
-            echo "::error::receiver ServiceMonitor rendered without api.telemetry.receiver.dashboard.tokenSecretRef.name"
+          "${receiver[@]}" \
+            --set serviceMonitor.enabled=true \
+            --set-json "$receiver_scrape_ns" > /tmp/servicemonitors-notoken.yaml
+          if grep -q 'kind: ServiceMonitor' /tmp/servicemonitors-notoken.yaml; then
+            echo "::error::receiver ServiceMonitor rendered without dashboard.tokenSecretRef.name"
             exit 1
           fi
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-            --set serviceMonitors.enabled=true \
+          "${monitoring[@]}" \
             --set-json "$scrape_ns" \
             --show-only templates/networkpolicies.yaml > /tmp/netpol-scrape.yaml
           awk '/name: allow-prometheus-to-agent/,/^---$/' /tmp/netpol-scrape.yaml \
             | grep -q 'port: 9090'
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-            --set serviceMonitors.enabled=true \
-            --set api.telemetry.receiver.enabled=true \
-            --set api.telemetry.receiver.dashboard.tokenSecretRef.name=receiver-dashboard \
-            --set-json "$scrape_ns" \
-            --show-only templates/telemetry-receiver.yaml > /tmp/telemetry-receiver-scrape.yaml
           awk '/kind: NetworkPolicy/,/^---$/' /tmp/telemetry-receiver-scrape.yaml > /tmp/telemetry-receiver-netpol.yaml
           # The Prometheus namespace is admitted on the dashboard port 8081,
           # not on the public ingest port 8080 (which admits only the API).
@@ -1457,16 +1503,15 @@ jobs:
           awk '/kind: Service/,/^---$/' /tmp/telemetry-receiver-scrape.yaml \
             | grep -q 'name: dashboard'
           # Missing scrape ingress must fail with actionable guidance.
-          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --set serviceMonitors.enabled=true > /tmp/monitoring-invalid.txt 2>&1; then
+          if "${monitoring[@]}" > /tmp/monitoring-invalid.txt 2>&1; then
             echo "::error::monitoring without a scrape selector unexpectedly rendered"
             exit 1
           fi
           grep -q 'serviceMonitors.scrapeNamespaceSelector' /tmp/monitoring-invalid.txt
           # Explicit external policy ownership renders no chart exception.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-            --set serviceMonitors.enabled=true \
+          "${monitoring[@]}" \
             --set serviceMonitors.externallyManagedPolicy=true \
-            --show-only templates/networkpolicies.yaml > /tmp/netpol-default.yaml
+            > /tmp/netpol-default.yaml
           if grep -q 'allow-prometheus-to-agent' /tmp/netpol-default.yaml; then
             echo "::error::allow-prometheus-to-agent rendered without serviceMonitors.scrapeNamespaceSelector set"
             exit 1
@@ -1515,49 +1560,59 @@ jobs:
           fi
           grep -q 'api.oidc.roleRules and api.oidc.roleMappings' /tmp/api-oidc-both.txt
       - name: telemetry install values render (spec 022 FR-005, FR-006)
-        # api.telemetry.enabled=false renders --telemetry-disabled; the bundled
-        # receiver auto-wires the API and marks it bundled; a custom endpoint
-        # is used as-is without the bundled marker; defaults render no endpoint.
+        # api.telemetry.enabled=false renders --telemetry-disabled; a custom
+        # endpoint is used as-is; defaults render no endpoint. Spec 058: the
+        # receiver is an add-on chart, and the API finds it at run time through
+        # the add-on's presence record, so the main chart renders nothing for
+        # it and refuses the setting that used to turn it on.
         run: |
           # api.telemetry.enabled=false is the hard off switch.
           helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.enabled=false \
             --show-only templates/api.yaml > /tmp/api-telemetry-off.yaml
           grep -q -- '--telemetry-disabled' /tmp/api-telemetry-off.yaml
-          # The bundled receiver auto-wires the API and marks it bundled.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-            --set api.telemetry.receiver.enabled=true \
-            --show-only templates/api.yaml > /tmp/api-telemetry-bundled.yaml
-          grep -q -- '--telemetry-endpoint=http://gameplane-telemetry-receiver' /tmp/api-telemetry-bundled.yaml
-          grep -q 'GAMEPLANE_TELEMETRY_BUNDLED' /tmp/api-telemetry-bundled.yaml
-          if grep -q -- '--telemetry-disabled' /tmp/api-telemetry-bundled.yaml; then
-            echo "::error::--telemetry-disabled rendered with api.telemetry.enabled left at its default"
+          # The old receiver setting stops the render and names the add-on.
+          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+               --set api.telemetry.receiver.enabled=true > /dev/null 2> /tmp/api-telemetry-bundled.err; then
+            echo "::error::api.telemetry.receiver.enabled=true rendered; the receiver is an add-on chart"
             exit 1
           fi
+          grep -q 'helm install gameplane-telemetry-receiver oci://ghcr.io/gameplanepanel/charts/gameplane-telemetry-receiver' /tmp/api-telemetry-bundled.err
+          # The add-on tells the API where to send: its record carries the
+          # address of its own Service, which the API uses while no endpoint is set.
+          helm template gameplane-telemetry-receiver charts/gameplane-telemetry-receiver --namespace gameplane-system --values charts/gameplane-telemetry-receiver/ci/lint-values.yaml --set-string image.tag=dev > /tmp/telemetry-receiver-addon.yaml
+          awk '/name: gameplane-addon-telemetry-receiver/,/^---$/' /tmp/telemetry-receiver-addon.yaml \
+            | grep -q 'ingestURL: "http://gameplane-telemetry-receiver.gameplane-system.svc:8080/ingest"'
           # A custom endpoint is used as-is and is never marked bundled.
           helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --set api.telemetry.endpoint=https://telemetry.example.com/ingest \
-            --set api.telemetry.receiver.enabled=true \
             --show-only templates/api.yaml > /tmp/api-telemetry-custom.yaml
           grep -q -- '--telemetry-endpoint=https://telemetry.example.com/ingest' /tmp/api-telemetry-custom.yaml
           if grep -q 'GAMEPLANE_TELEMETRY_BUNDLED' /tmp/api-telemetry-custom.yaml; then
             echo "::error::GAMEPLANE_TELEMETRY_BUNDLED rendered for a custom telemetry endpoint"
             exit 1
           fi
-          # Defaults render no endpoint (the API falls back to its compiled-in default).
+          # Defaults render no endpoint (the API falls back to the receiver
+          # add-on when one is installed, else to its compiled-in default).
           helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
             --show-only templates/api.yaml > /tmp/api-telemetry-default.yaml
           if grep -q -- '--telemetry-endpoint' /tmp/api-telemetry-default.yaml; then
             echo "::error::default values rendered a --telemetry-endpoint"
             exit 1
           fi
+          if grep -q -- '--telemetry-disabled\|GAMEPLANE_TELEMETRY_BUNDLED' /tmp/api-telemetry-default.yaml; then
+            echo "::error::--telemetry-disabled or the bundled marker rendered with api.telemetry left at its defaults"
+            exit 1
+          fi
           grep -q -- '--official-module-source=default' /tmp/api-telemetry-default.yaml
       - name: telemetry receiver proof-of-work render (spec 022 FR-039, OD-5)
-        # api.telemetry.receiver.ingestPow renders INGEST_POW*: off with the
+        # ingestPow of the gameplane-telemetry-receiver add-on chart (spec 058;
+        # api.telemetry.receiver.ingestPow before) renders INGEST_POW*: off with the
         # OD-5 defaults, the configured values when enabled, and a failed
         # render for a value the receiver would refuse to start with (the
         # difficulty cap is the hardest challenge an install solves).
         run: |
+          receiver=(helm template gameplane-telemetry-receiver charts/gameplane-telemetry-receiver --namespace gameplane-system --values charts/gameplane-telemetry-receiver/ci/lint-values.yaml --set-string image.tag=dev)
           pow_env() {
             # pow_env FILE WANT...: INGEST_POW, _TARGET_PER_MIN, _MIN_BITS and
             # _MAX_BITS of the rendered receiver Deployment must equal WANT.
@@ -1574,8 +1629,7 @@ jobs:
           pow_fails() {
             # pow_fails MESSAGE --set ...: the render must fail with MESSAGE.
             message="$1"; shift
-            if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --set api.telemetry.receiver.enabled=true "$@" \
-                 --show-only templates/telemetry-receiver.yaml > /dev/null 2> /tmp/pow-fail.err; then
+            if "${receiver[@]}" "$@" > /dev/null 2> /tmp/pow-fail.err; then
               echo "::error::receiver rendered for $*"
               exit 1
             fi
@@ -1585,18 +1639,14 @@ jobs:
               exit 1
             fi
           }
-          pow=api.telemetry.receiver.ingestPow
+          pow=ingestPow
           # Defaults: proof-of-work off, with the OD-5 values.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-            --set api.telemetry.receiver.enabled=true \
-            --show-only templates/telemetry-receiver.yaml > /tmp/pow-default.yaml
+          "${receiver[@]}" > /tmp/pow-default.yaml
           pow_env /tmp/pow-default.yaml false 60 0 22
           # Enabled with its own values.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-            --set api.telemetry.receiver.enabled=true \
+          "${receiver[@]}" \
             --set $pow.enabled=true --set $pow.targetPerMinute=30 \
-            --set $pow.minBits=8 --set $pow.maxBits=26 \
-            --show-only templates/telemetry-receiver.yaml > /tmp/pow-enabled.yaml
+            --set $pow.minBits=8 --set $pow.maxBits=26 > /tmp/pow-enabled.yaml
           pow_env /tmp/pow-enabled.yaml true 30 8 26
           # Values the receiver would refuse to start with fail the render.
           pow_fails 'ingestPow.targetPerMinute must be at least 1' --set $pow.targetPerMinute=0
@@ -1683,25 +1733,33 @@ jobs:
           assert ('NetworkPolicy', 'allow-api-to-agent') in resources
           assert ('NetworkPolicy', 'allow-api-to-capture') not in resources, "legacy values without capture enabled its ingress"
           PY
-          # Spec 022: with the bundled receiver and ServiceMonitors switched on
-          # over beta.8's values (no persistence, dashboard, interval or enabled
-          # keys), the chart still renders: no receiver PVC is added, no
-          # receiver ServiceMonitor renders without a token, and the API
-          # keeps working without api.telemetry.enabled.
-          helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-            --set api.telemetry.receiver.enabled=true \
-            --set serviceMonitors.enabled=true \
-            --set serviceMonitors.externallyManagedPolicy=true > /tmp/rendered-reuse-values-receiver.yaml
+          # Spec 058: the receiver is an add-on chart. Over beta.8's values the
+          # old setting, once true, stops the upgrade and names the add-on.
+          if helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+               --values charts/gameplane/testdata/upgrade-from-v0.2.0-beta.8-values.yaml \
+               --set api.telemetry.receiver.enabled=true > /dev/null 2> /tmp/reuse-values-receiver.err; then
+            echo "::error::beta.8 values with api.telemetry.receiver.enabled=true rendered"
+            exit 1
+          fi
+          grep -q 'api.telemetry.receiver.enabled=true' /tmp/reuse-values-receiver.err
+          grep -q 'helm install gameplane-telemetry-receiver' /tmp/reuse-values-receiver.err
+          # Spec 022: beta.8's receiver values had no persistence, dashboard or
+          # ingestPow block. The add-on given such values (the blocks absent)
+          # still renders: no receiver PVC is added and no receiver
+          # ServiceMonitor renders without a token.
+          helm template gameplane-telemetry-receiver charts/gameplane-telemetry-receiver --namespace gameplane-system --values charts/gameplane-telemetry-receiver/ci/lint-values.yaml --set-string image.tag=dev \
+            --set persistence=null --set dashboard=null --set ingestPow=null \
+            --set serviceMonitor.enabled=true > /tmp/rendered-reuse-values-receiver.yaml
           python3 - <<'PY'
           import yaml
           docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-reuse-values-receiver.yaml')) if d]
           resources = {(d['kind'], d['metadata']['name']) for d in docs}
           assert ('Deployment', 'gameplane-telemetry-receiver') in resources
-          assert ('PersistentVolumeClaim', 'gameplane-telemetry-receiver-data') not in resources, "--reuse-values added receiver storage"
+          assert ('PersistentVolumeClaim', 'gameplane-telemetry-receiver-data') not in resources, "values without a persistence block added receiver storage"
           assert ('ServiceMonitor', 'gameplane-telemetry-receiver') not in resources, "receiver ServiceMonitor rendered without a dashboard token"
           PY
-          # Spec 022 FR-039: beta.8's values have no ingestPow block, so the
-          # receiver renders the OD-5 defaults, with proof-of-work off.
+          # Spec 022 FR-039: without an ingestPow block the receiver renders
+          # the OD-5 defaults, with proof-of-work off.
           python3 - <<'PY'
           import yaml
           docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-reuse-values-receiver.yaml')) if d]
@@ -1709,7 +1767,7 @@ jobs:
                  if d['kind'] == 'Deployment' and d['metadata']['name'] == 'gameplane-telemetry-receiver'
                  for e in d['spec']['template']['spec']['containers'][0]['env'] if 'value' in e}
           got = [env[k] for k in ('INGEST_POW', 'INGEST_POW_TARGET_PER_MIN', 'INGEST_POW_MIN_BITS', 'INGEST_POW_MAX_BITS')]
-          assert got == ['false', '60', '0', '22'], f"--reuse-values changed the INGEST_POW defaults: {got}"
+          assert got == ['false', '60', '0', '22'], f"absent ingestPow values changed the INGEST_POW defaults: {got}"
           PY
       - name: crd-manifests in sync with crds
         # The CRD-apply hook serves CRDs from crd-manifests/ (crds/ isn't
@@ -2031,8 +2089,8 @@ jobs:
         # wide; the api buckets stay within the login limiter's budget).
         # The arm64 job below uses the same steps/settings except for the
         # wake-hostport, network-isolation, management-placement,
-        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns and bundled-db buckets, which run once on amd64.
-        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, bundled-db, bundled-db-single]
+        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns, addons and bundled-db buckets, which run once on amd64.
+        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, addons, bundled-db, bundled-db-single]
         arch: [amd64]
         include:
           - bucket: monitoring
@@ -2106,7 +2164,7 @@ jobs:
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: sftp
             parallel: 1
-            test_timeout: 20m # chart enable, SFTP login, 32 MiB round trip, stopped-server and revocation checks
+            test_timeout: 35m # move from the main chart to the add-on (spec 058), SFTP login, 32 MiB round trip, stopped-server and revocation checks
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: themes
             parallel: 1
@@ -2114,8 +2172,12 @@ jobs:
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: dns
             parallel: 4 # the record-manager drill, the Minecraft SRV join and up to three provider tests share one fixture
-            test_timeout: 30m # helm enable, BIND fixture, a 2-minute manager outage, a zone manager restart and a Minecraft boot (spec 046)
-            job_timeout: 75 # Boots a kind cluster, installs the chart, runs the bucket's suite.
+            test_timeout: 45m # DNS moved from the main chart to its add-on (spec 058), BIND fixture, a 2-minute manager outage, a zone manager restart and a Minecraft boot (spec 046)
+            job_timeout: 90 # Boots a kind cluster, installs the chart, runs the bucket's suite.
+          - bucket: addons
+            parallel: 3
+            test_timeout: 75m # one add-on removed and installed again, the panel noticing within 2 minutes; a panel-only release upgraded across the split; all seven moved, removed, installed one by one and moved back; all seven installed or upgraded from the panel (spec 058)
+            job_timeout: 105 # Boots a kind cluster, installs the chart and the add-on, runs the bucket's suite.
           - bucket: bundled-db
             parallel: 1 # the drills stop database copies and whole workers, one after another
             test_timeout: 100m # failover drills, a replaced certificate authority, backup and restore, two recoveries, a PostgreSQL major version move, a CloudNativePG upgrade and a standalone panel (spec 055)
@@ -2162,7 +2224,13 @@ jobs:
           helm upgrade --install gameplane ./charts/gameplane --kube-context "kind-$cluster" \
             --namespace gameplane-system --create-namespace \
             --set-string image.registry=gameplane-test --set-string image.tag=e2e \
-            --set api.telemetry.receiver.enabled=true --set web.replicas=0
+            --set web.replicas=0
+          # The telemetry receiver is an add-on chart (spec 058), installed
+          # from the same checkout after the main chart.
+          helm dependency build ./charts/gameplane-telemetry-receiver
+          helm upgrade --install gameplane-telemetry-receiver ./charts/gameplane-telemetry-receiver \
+            --kube-context "kind-$cluster" --namespace gameplane-system \
+            --set-string image.registry=gameplane-test --set-string image.tag=e2e
           k=(kubectl --context "kind-$cluster" -n gameplane-system)
           for component in operator api; do
             name="gameplane-$component"
@@ -2249,7 +2317,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || matrix.bucket == 'addons' && 'gameplane-system,gameplane-games,e2e-addons-split,e2e-addons-plain,e2e-addons-monitoring,e2e-addons-version,gameplane-diagnostics' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:
@@ -2331,7 +2399,7 @@ jobs:
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-multicluster == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-multicluster')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    timeout-minutes: 60 # Same, across two clusters.
+    timeout-minutes: 70 # Same, across two clusters.
     permissions:
       contents: read
     strategy:
@@ -2378,7 +2446,7 @@ jobs:
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_CLUSTER_B="$CLUSTER_B" \
             GAMEPLANE_E2E_REQUIRE_GATEWAY=1 \
-            go test -tags=e2e -count=1 -timeout 45m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 55m -v -run "$RUN_REGEX" ./...
       - name: dump cluster state on failure (multicluster A)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -2396,7 +2464,7 @@ jobs:
     needs: [changes, build-images-arm64]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-multicluster == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-multicluster-arm64')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    timeout-minutes: 60 # Same, across two clusters.
+    timeout-minutes: 70 # Same, across two clusters.
     permissions:
       contents: read
     strategy:
@@ -2419,7 +2487,7 @@ jobs:
   # ghcr.io that the other kind jobs do not.
 
   e2e-upgrade:
-    name: e2e upgrade / ${{ matrix.arch }} (kind)
+    name: e2e upgrade / ${{ matrix.arch }} (kind)${{ matrix.bucket == 'upgrade-split' && ' / add-ons' || '' }}
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-upgrade == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-upgrade')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -2430,20 +2498,23 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64]
+        # upgrade-split starts from the last release whose main chart still
+        # has the optional features, with all of them on (spec 058).
+        bucket: [upgrade, upgrade-split]
     env:
-      CLUSTER: gameplane-upgrade
-      CTX: kind-gameplane-upgrade
-      # The release to upgrade FROM. This job stays on v0.3.0, the last
+      CLUSTER: gameplane-${{ matrix.bucket }}
+      CTX: kind-gameplane-${{ matrix.bucket }}
+      # The release to upgrade FROM. The upgrade bucket stays on v0.3.0, the last
       # release that keeps API credentials in the release namespace, so the
       # credentials-namespace migration checks keep running. The arm64 jobs
       # exercise both the access cutover baseline and the previous release.
-      GAMEPLANE_UPGRADE_FROM: 0.3.0
+      GAMEPLANE_UPGRADE_FROM: ${{ matrix.bucket == 'upgrade-split' && '0.7.0' || '0.3.0' }}
     steps: &e2e-upgrade-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Argo fetches the exact tested commit from a read-only Git server.
           # A shallow server can advertise a ref that a fresh fetch rejects.
-          fetch-depth: ${{ matrix.arch == 'amd64' && '0' || '1' }}
+          fetch-depth: ${{ matrix.arch == 'amd64' && matrix.bucket == 'upgrade' && '0' || '1' }}
       - uses: ./.github/actions/go-cache
         with:
           key-suffix: e2e
@@ -2457,19 +2528,22 @@ jobs:
         with:
           arch: ${{ matrix.arch }}
       - name: verify release consumer provenance and cluster ownership guards
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.bucket == 'upgrade'
         run: bash test/e2e/release-consumer-checks.sh
       - name: bring up cluster on the PREVIOUS release
+        env:
+          GAMEPLANE_UPGRADE_ADDONS: ${{ matrix.bucket == 'upgrade-split' && '1' || '' }}
         run: ./deploy/kind/upgrade.sh up "$CLUSTER" e2e
       - name: install Argo CD for the populated GitOps upgrade
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.bucket == 'upgrade'
         run: bash deploy/kind/argocd.sh
       - name: run go e2e (upgrade)
         env:
-          GAMEPLANE_E2E_ARGOCD: ${{ matrix.arch == 'amd64' && '1' || '' }}
+          GAMEPLANE_E2E_ARGOCD: ${{ matrix.arch == 'amd64' && matrix.bucket == 'upgrade' && '1' || '' }}
+          BUCKET: ${{ matrix.bucket }}
           UPGRADE_TEST_TIMEOUT: ${{ matrix.arch == 'amd64' && '55m' || '35m' }}
         run: |
-          RUN_REGEX="$(./test/e2e/buckets.sh regex upgrade)"
+          RUN_REGEX="$(./test/e2e/buckets.sh regex "$BUCKET")"
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
@@ -2495,6 +2569,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64]
+        bucket: [upgrade]
         # Keep 0.6.2 for the access cutover. Advance the second entry with
         # deploy/kind/upgrade.sh when the previous published release changes.
         upgrade_from: ["0.6.2", "0.7.0"]
@@ -3277,7 +3352,7 @@ jobs:
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
               'api-postgres': (n) => n.startsWith('api (postgres) / '),
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
-              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|bundled-db|bundled-db-single) \//.test(n) && n.includes('/ amd64 '),
+              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single) \//.test(n) && n.includes('/ amd64 '),
               'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|bundled-db-single) \//.test(n) && n.includes('/ arm64 '),
               'e2e-multicluster': (n) => n.startsWith('e2e multicluster /') && n.includes('/ amd64 '),
               'e2e-multicluster-arm64': (n) => n.startsWith('e2e multicluster /') && n.includes('/ arm64 '),
@@ -3430,7 +3505,7 @@ jobs:
             const bucketSet = new Set();
             for (const j of apiJobs) {
               const n = j.name || '';
-              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|bundled-db|bundled-db-single) \//);
+              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single) \//);
               const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes', 'bundled-db', 'bundled-db-single'].includes(m[1]);
               if (m && !executionGated) bucketSet.add(m[1]);
               // Partial selection can complete these legs without running
@@ -3440,7 +3515,7 @@ jobs:
                 if (drill && ['success', 'failure'].includes(drill.conclusion)) bucketSet.add(m[1]);
               }
               if (/^e2e multicluster \//.test(n)) bucketSet.add('multicluster');
-              if (/^e2e upgrade \//.test(n)) bucketSet.add('upgrade');
+              if (/^e2e upgrade \//.test(n)) bucketSet.add(n.endsWith(' / add-ons') ? 'upgrade-split' : 'upgrade');
               if (/^e2e postgres \//.test(n) && Array.isArray(j.steps)) {
                 const availability = j.steps.find((s) => s.name === 'run go e2e (PostgreSQL singleton upgrade and outage recovery)');
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');

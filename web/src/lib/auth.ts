@@ -205,6 +205,7 @@ export function adminSettingsNav(me: User | undefined) {
   return {
     showAdminSections: can(me, "config:read") && can(me, "config:manage"),
     showDnsZones: can(me, "*"),
+    showAddons: can(me, "*"),
     showModuleSources: hasWorkloadView(me, ["modules:read", "moduleSources:read"]),
   };
 }

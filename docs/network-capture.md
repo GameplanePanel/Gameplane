@@ -24,19 +24,19 @@ game pods never get a recorder. A separate worker with host-level rights records
 instead. The security section above explains the risks and which clusters are
 supported.
 
-1. Set both Helm values:
+1. Set the Helm value `capture.enabled: true` in the main chart.
+2. Install the [add-on](addons.md) for the separate worker:
 
-   ```yaml
-   capture:
-     enabled: true
-     nodeDiagnostics:
-       enabled: true
+   ```sh
+   helm install gameplane-node-diagnostics \
+     oci://ghcr.io/gameplanepanel/charts/gameplane-node-diagnostics \
+     --version <Gameplane version> --namespace gameplane-system
    ```
 
-2. An administrator allows each server through the API with
+3. An administrator allows each server through the API with
    `POST /servers/{name}:capture-node-enable`. The dashboard has no switch for
    this.
-3. On the server, open the **Capture** tab and select **Enable Capture**.
+4. On the server, open the **Capture** tab and select **Enable Capture**.
 
 ### Without Restricted game pods
 
@@ -85,7 +85,7 @@ there until they expire, and are lost when the pod is replaced. After one very
 large capture, delete it or make the next one smaller. Otherwise the next one is
 refused. Captures by the separate worker each have a 1 GiB volume of their own,
 and by default at most 10 can exist at a time
-(`capture.nodeDiagnostics.maxCaptures`).
+(`maxCaptures` of the add-on).
 
 The Helm values are listed in the
 [installation guide](install.md#values-reference).

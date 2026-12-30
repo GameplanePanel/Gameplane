@@ -55,3 +55,12 @@ done
 [[ -n "$redis_ready" ]]
 kubectl rollout status -n argocd deployment/argocd-repo-server --timeout=4m
 kubectl rollout status -n argocd statefulset/argocd-application-controller --timeout=4m
+# Without Redis no sync ever finishes, and the upgrade test then times out
+# without a reason. Its image comes from public.ecr.aws, which sometimes
+# refuses a CI runner, so fall back to the mirror copy of the same tag.
+if ! kubectl rollout status -n argocd deployment/argocd-redis --timeout=90s; then
+    kubectl describe pods -n argocd --selector=app.kubernetes.io/name=argocd-redis >&2 || true
+    kubectl set image -n argocd deployment/argocd-redis \
+        redis=mirror.gcr.io/library/redis:8.10.1-alpine@sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79
+    kubectl rollout status -n argocd deployment/argocd-redis --timeout=4m
+fi

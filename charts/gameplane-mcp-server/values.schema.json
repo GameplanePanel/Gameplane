@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "gameplane-mcp-server values",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object"
+    },
+    "gameplane-lib": {
+      "type": "object"
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "registry": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        },
+        "digests": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "pullSecrets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "replicas": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pdb": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "minAvailable": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "maxUnavailable": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "nodeSelector": {
+      "type": "object"
+    },
+    "tolerations": {
+      "type": "array"
+    },
+    "affinity": {
+      "type": "object"
+    },
+    "topologySpreadConstraints": {
+      "type": "array"
+    },
+    "priorityClassName": {
+      "type": "string"
+    },
+    "resources": {
+      "type": "object"
+    },
+    "main": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "gamesNamespaces": {
+          "type": "string"
+        },
+        "protectedNamespaces": {
+          "type": "string"
+        },
+        "networkPolicies": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "apiEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "operatorEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "standalone": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "podSecurityVersion": {
+          "type": "string"
+        },
+        "databaseInstances": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "databaseBackup": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "controlPlaneNamespace": {
+          "type": "string"
+        },
+        "apiServerCIDRs": {
+          "type": "string"
+        },
+        "kubeletCIDRs": {
+          "type": "string"
+        },
+        "privateCIDRs": {
+          "type": "string"
+        },
+        "ciliumPolicies": {
+          "enum": [
+            "",
+            "auto",
+            "always",
+            "never"
+          ]
+        },
+        "captureEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

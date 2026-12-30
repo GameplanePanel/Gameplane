@@ -1,0 +1,136 @@
+{{- include "gameplane-lib.preflight" (dict "root" . "requires" (list "notStandalone")) }}
+{{- $gameNamespaces := splitList "," (include "gameplane-lib.install" . | fromJson).gamesNamespaces }}
+{{- $scopeNamespaces := uniq (concat (list .Release.Namespace) $gameNamespaces) }}
+# Optional, strictly read-only MCP server. It speaks MCP (JSON-RPC 2.0) over
+# stdio only, never a network port, so there is no Service here — reach a
+# running instance with:
+#   kubectl exec -i deploy/gameplane-mcp-server -n {{ .Release.Namespace }} -- /mcp-server serve
+# The container's own long-running process runs the `idle` subcommand (no
+# args); it does nothing besides keep a container alive for `kubectl exec`
+# to attach to.
+#
+# This is break-glass access only: `kubectl exec` requires cluster exec rights,
+# so no Gameplane user check happens on this path. Per-user MCP access runs on
+# the user's own machine and reads through the API with a personal token, so
+# it needs no RBAC here.
+#
+# Scope is namespaced and read-only (get/list/watch, no write verb anywhere in
+# this file). The server reads only the release namespace and the managed game
+# namespaces, through namespaced Roles. The single cluster-scoped grant is a
+# read-only ClusterRole for GameTemplate, Module and ModuleSource, which are
+# cluster-scoped kinds. See mcp-server/README.md for the read-only guarantee
+# this mirrors in code.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gameplane-mcp-server
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gameplane-mcp-server-catalog-read
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["gameplane.local"]
+    resources: [gametemplates, modules, modulesources]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gameplane-mcp-server-catalog-read
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gameplane-mcp-server-catalog-read
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-mcp-server
+    namespace: {{ .Release.Namespace }}
+{{- range $namespace := $scopeNamespaces }}
+---
+# Namespaced read-only Role for one in-scope namespace. A game namespace also
+# gets the GameServer, backup and restore reads; the release namespace gets
+# them only when it is also a game namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gameplane-mcp-server-read
+  namespace: {{ $namespace }}
+  labels: {{- include "gameplane-lib.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, events]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+{{- if has $namespace $gameNamespaces }}
+  - apiGroups: ["gameplane.local"]
+    resources: [gameservers, backups, backupschedules, restores]
+    verbs: [get, list, watch]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gameplane-mcp-server-read
+  namespace: {{ $namespace }}
+  labels: {{- include "gameplane-lib.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gameplane-mcp-server-read
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-mcp-server
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gameplane-mcp-server
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/name: gameplane-mcp-server }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gameplane-mcp-server
+        {{- include "gameplane-lib.labels" . | nindent 8 }}
+    spec:
+      {{- include "gameplane-lib.placement" .Values | nindent 6 }}
+      serviceAccountName: gameplane-mcp-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mcp-server
+          image: {{ include "gameplane-lib.image" (list . "mcp-server") }}
+          imagePullPolicy: {{ include "gameplane-lib.imagePullPolicy" . }}
+          # No args: defaults to the `idle` subcommand (see mcp-server/main.go).
+          # No ports, no probes: this container exposes no HTTP/TCP surface to
+          # probe — its only interface is `kubectl exec -i ... -- /mcp-server
+          # serve`, which Kubernetes doesn't have a probe verb for.
+          env:
+            - name: GAMEPLANE_MCP_NAMESPACES
+              value: {{ join "," $scopeNamespaces | quote }}
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      {{- with include "gameplane-lib.imagePullSecrets" . | fromJsonArray }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- include "gameplane-lib.podDisruptionBudget" . }}
+---
+{{ include "gameplane-lib.presence" (dict "root" . "name" "mcp-server") }}

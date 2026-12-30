@@ -10,6 +10,10 @@ TAG            ?= dev
 KIND_CLUSTER   ?= gameplane-dev
 CHART_DIR      ?= charts/gameplane
 CHART_RELEASE  ?= gameplane
+# Add-on charts (spec 058) `make dev-install` installs from the working tree
+# after the main chart, without the gameplane- prefix. The telemetry receiver
+# is always wanted: it keeps dev reports away from the project's provider.
+ADDONS         ?= telemetry-receiver
 NAMESPACE      ?= gameplane-system
 
 # -------- target cluster selection --------
@@ -44,7 +48,7 @@ KUBECONFIG_ENV :=
 KUBE_CONTEXT   := kind-$(KIND_CLUSTER)
 endif
 
-GO_MODULES     := netguard gameaction gameproto gameversion telemetryschema themepkg bundlefetch i18n gp-module operator api agent telemetry-receiver sentinel
+GO_MODULES     := netguard gameaction gameproto gameversion addon telemetryschema themepkg bundlefetch i18n gp-module operator api agent telemetry-receiver sentinel
 GO_INTEGRATION_MODULES := operator api
 
 # test/e2e is a separate module (its own go.mod, excluded from the coverage
@@ -293,6 +297,14 @@ check-i18n: ## Verify language packs, server.*, notify.*, operator condition.* d
 check-dev-load-images: ## Verify `dev-load` loads every image `images` builds
 	hack/check-dev-load-images.sh
 
+.PHONY: check-old-chart-settings
+check-old-chart-settings: ## Verify no doc names a setting that moved to an add-on chart (spec 058)
+	hack/check-old-chart-settings.sh
+
+.PHONY: check-chart-size
+check-chart-size: ## Verify every packaged chart fits its size budget (spec 058; needs helm)
+	hack/check-chart-size.sh
+
 .PHONY: check-coverage-gaps
 check-coverage-gaps: ## Validate spec 013's coverage gap record and prove the validator can fail
 	hack/check-coverage-gaps.sh
@@ -315,7 +327,7 @@ test-up-registry: ## Run the fixture tests for deploy/kind/up.sh's registry/cont
 	hack/test-up-registry.sh
 
 .PHONY: lint
-lint: check-doc-versions check-links check-features-sync check-specs check-telemetry-catalog check-i18n check-dev-load-images check-coverage-gaps check-devcontainers test-up-registry lint-go lint-web ## Run all linters
+lint: check-doc-versions check-links check-features-sync check-specs check-telemetry-catalog check-i18n check-dev-load-images check-coverage-gaps check-devcontainers check-chart-size check-old-chart-settings test-up-registry lint-go lint-web ## Run all linters
 
 .PHONY: lint-go
 lint-go: ## Run golangci-lint across all modules
@@ -334,17 +346,17 @@ IMAGES := operator api web agent telemetry-receiver sentinel mcp-server capture-
 
 # The full set of image names `make images` builds, by their docker tag
 # names (not their Makefile target names — audit-syslog-bridge, the three
-# tunnel-* images and the two dns-* images use non-standard target names but
+# tunnel-* images, the two dns-* images and addon-installer use non-standard target names but
 # standard tags). Kept in
 # sync with `images`'s prerequisite list below; `dev-load` (F-255) loads
 # every name here so opt-in components (mcp-server, capture, quiesce/
 # sentinel, a tunnel relay, telemetry-receiver, the audit-syslog bridge)
 # work out of the box on a Kind dev cluster instead of silently failing to
 # pull their image.
-ALL_IMAGE_NAMES := $(IMAGES) audit-syslog-bridge tunnel-frp tunnel-tailscale tunnel-playit dns-hub dns-manager
+ALL_IMAGE_NAMES := $(IMAGES) audit-syslog-bridge tunnel-frp tunnel-tailscale tunnel-playit dns-hub dns-manager addon-installer
 
 .PHONY: images
-images: $(addprefix image-,$(IMAGES)) image-audit-syslog image-tunnel-frp image-tunnel-tailscale image-tunnel-playit image-dns-hub image-dns-manager ## Build all container images
+images: $(addprefix image-,$(IMAGES)) image-audit-syslog image-tunnel-frp image-tunnel-tailscale image-tunnel-playit image-dns-hub image-dns-manager image-addon-installer ## Build all container images
 
 # Pattern rule for standard-shaped images
 image-%: ## Build container image
@@ -382,6 +394,10 @@ image-dns-manager: ## Build dns-manager image
 	@hack/need.sh docker
 	@hack/submodules.sh ensure dns
 	docker build -t $(REGISTRY)/dns-manager:$(TAG) -f dns/Dockerfile.manager .
+
+image-addon-installer: ## Build addon-installer image (helm plus the seven add-on charts)
+	@hack/need.sh docker
+	docker build -t $(REGISTRY)/addon-installer:$(TAG) --build-arg VERSION=$(TAG) -f operator/Dockerfile.addon-installer .
 
 # -------- codegen --------
 .PHONY: generate manifests module-schema module-pin
@@ -493,19 +509,21 @@ dev-install: ## Install Gameplane Helm chart into the selected cluster
 	# not just this target. On a first install the hook also fires on
 	# pre-install, but only over leftover CRDs whose bundle stamp is stale or
 	# missing (an earlier, uninstalled release's); fresh CRDs come from crds/.
-	# Deploy the bundled telemetry receiver and point the API at it: never let
-	# CI or dev installs reach the project provider (spec 022 R17).
+	# The telemetry receiver add-on (ADDONS, installed below) takes the API's
+	# reports: never let CI or dev installs reach the project provider
+	# (spec 022 R17).
 	$(KUBECONFIG_ENV) helm upgrade --install $(CHART_RELEASE) $(CHART_DIR) \
 		--kube-context $(KUBE_CONTEXT) \
 		--namespace $(NAMESPACE) --create-namespace \
 		--set-string "image.tag=$(TAG)" \
 		--set-string "image.registry=$(REGISTRY)" \
 		--set operator.addressManager=$(ADDRESS_MANAGER) \
-		--set api.telemetry.receiver.enabled=true \
 		--set defaultModuleSource.type=oci \
 		--set defaultModuleSource.oci.url=$(MODULE_SOURCE_URL) \
 		--set defaultModuleSource.oci.insecure=$(MODULE_SOURCE_INSECURE) \
 		--set defaultModuleSource.oci.verify.enabled=$(MODULE_SOURCE_VERIFY)
+	$(KUBECONFIG_ENV) hack/install-addons.sh --kube-context $(KUBE_CONTEXT) --namespace $(NAMESPACE) $(ADDONS) -- \
+		--set-string "image.tag=$(TAG)" --set-string "image.registry=$(REGISTRY)"
 
 .PHONY: dr-drill
 dr-drill: ## Rehearse a whole-cluster loss on throwaway kind clusters (docs/disaster-recovery.md)
@@ -513,6 +531,7 @@ dr-drill: ## Rehearse a whole-cluster loss on throwaway kind clusters (docs/disa
 
 dev-down: ## Tear down: delete the kind cluster, or uninstall on a remote cluster
 ifeq ($(CLUSTER),remote)
+	$(KUBECONFIG_ENV) hack/install-addons.sh --uninstall --kube-context $(KUBE_CONTEXT) --namespace $(NAMESPACE) $(ADDONS)
 	$(KUBECONFIG_ENV) helm uninstall $(CHART_RELEASE) --kube-context $(KUBE_CONTEXT) --namespace $(NAMESPACE)
 else
 	kind delete cluster --name $(KIND_CLUSTER)

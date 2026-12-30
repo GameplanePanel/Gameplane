@@ -1,9 +1,3 @@
-{{- /*
-  Spec 022 install notes. Both warnings read the receiver keys through
-  guards (F-214): after `helm upgrade --reuse-values` from beta.8 the
-  persistence and dashboard blocks are absent.
-*/ -}}
-{{- $r := .Values.api.telemetry.receiver }}
 {{- /* validate.yaml rejects a pre-cutover Deployment outside maintenance. */}}
 {{- if and .Values.api.accessMaintenance (eq (include "gameplane.apiEnabled" .) "true") }}
 
@@ -36,21 +30,6 @@ every game server on it. Tenants that do not trust each other need the
 hardened hosting profile: see "Hardened hosting profile" in docs/security.md
 and charts/gameplane/examples/hardened-hosting-values.yaml.
 {{- end }}
-{{- if .Values.serviceMonitors.enabled }}
-
-Monitoring: configure Prometheus monitor label selectors AND discovery of the
-release and games namespaces. Verify agent and tunnel targets have up=1.
-See docs/monitoring.md and docs/examples/monitoring for a complete configuration.
-{{- if .Values.serviceMonitors.externallyManagedPolicy }}
-External scrape policies are selected: this setting opens no network access.
-Ensure your policies allow the scraper to agent TCP 9090 and tunnel TCP 8091.
-{{- end }}
-{{- if and (include "gameplane.database" . | fromJson).bundled (ne (include "gameplane.databaseScraped" .) "true") }}
-The metrics of the panel database are not collected, and its "copies missing"
-alerts are off: name the namespace of Prometheus in
-serviceMonitors.scrapeNamespaceSelector to open them to it.
-{{- end }}
-{{- end }}
 {{- if .Values.api.standalone }}
 
 Standalone central panel: no local game cluster or Kubernetes API credentials.
@@ -61,26 +40,6 @@ If using api.panelKey.existingSecret, protect and back up that Secret instead.
 Restrict access to key backups; do not include them in database backup jobs.
 operator.enabled=false excludes bundled native CRDs. Standalone mode also
 skips the CRD apply hook and its RBAC; no --skip-crds argument is required.
-{{- end }}
-{{- $receiverDeployed := and (eq (include "gameplane.apiEnabled" .) "true") $r.enabled (not .Values.api.telemetry.endpoint) }}
-{{- $persistence := $r.persistence | default dict }}
-{{- $persistenceEnabled := ternary $persistence.enabled false (hasKey $persistence "enabled") }}
-{{- $dashboard := $r.dashboard | default dict }}
-{{- $dashboardToken := $dashboard.tokenSecretRef | default dict }}
-{{- if and $receiverDeployed .Values.serviceMonitors.enabled (not $dashboardToken.name) }}
-
-WARNING: serviceMonitors.enabled and the bundled telemetry receiver are on,
-but api.telemetry.receiver.dashboard.tokenSecretRef.name is empty. The
-receiver serves /metrics only on its dashboard listener, behind a Bearer
-token, so no receiver ServiceMonitor was rendered. Create a Secret holding
-the token and set api.telemetry.receiver.dashboard.tokenSecretRef.name to
-scrape the receiver.
-{{- end }}
-{{- if and $receiverDeployed (not $persistenceEnabled) }}
-
-WARNING: api.telemetry.receiver.persistence.enabled is false. The bundled
-telemetry receiver stores its aggregates in an emptyDir, so all of them are
-lost whenever its pod restarts.
 {{- end }}
 {{- $db := include "gameplane.database" . | fromJson }}
 {{- if $db.bundled }}
@@ -126,4 +85,31 @@ WARNING: this cluster has {{ $nodes }} machine(s) that can run the database and
 {{ $b.instances }} copies were asked for, so copies share a machine and do not survive
 its loss. On a single machine set api.db.bundled.instances=1 to save memory.
 {{- end }}
+{{- end }}
+{{- with (include "gameplane.oldFeatures" . | fromJson).move }}
+
+This upgrade moves these optional features to add-on charts of their own, with
+the settings and data they had:
+{{- range . }}
+  gameplane-{{ . }}
+{{- end }}
+Look at them with "helm list -n {{ $.Release.Namespace }}" or in Admin settings, Add-ons. One that is
+missing there says why, and the same upgrade run once more tries it again. When
+all are there, take their old settings out of your values: they have no effect
+any more. docs/upgrades/split-charts.md names them and the new ones.
+{{- end }}
+{{- /* Add-on charts (spec 058) are upgraded on their own; say which ones are left behind. */}}
+{{- $addons := list }}
+{{- range (dig "items" (list) (lookup "v1" "ConfigMap" .Release.Namespace "" | default dict)) }}
+{{- $name := dig "metadata" "labels" "gameplane.local/addon" "" . }}
+{{- $version := dig "data" "version" "" . }}
+{{- if and $name (ne $version $.Chart.Version) }}
+{{- $addons = append $addons (printf "  helm upgrade gameplane-%s oci://ghcr.io/gameplanepanel/charts/gameplane-%s --version %s -n %s --reuse-values   # now at %s" $name $name $.Chart.Version $.Release.Namespace $version) }}
+{{- end }}
+{{- end }}
+{{- if $addons }}
+
+These add-ons are at another version than this chart. They keep running; bring
+them to the same version with:
+{{ join "\n" ($addons | sortAlpha) }}
 {{- end }}

@@ -60,14 +60,6 @@ that content, whatever a tag points at. Without it, <registry>/<component>:<tag>
 {{- end -}}
 {{- end -}}
 
-{{- define "gameplane.auditSyslogBridgeImage" -}}
-{{- include "gameplane.componentImage" (list . "audit-syslog-bridge") -}}
-{{- end -}}
-
-{{- define "gameplane.telemetryReceiverImage" -}}
-{{- include "gameplane.componentImage" (list . "telemetry-receiver") -}}
-{{- end -}}
-
 {{- define "gameplane.sentinelImage" -}}
 {{- if .Values.operator.sentinelImage -}}
 {{- .Values.operator.sentinelImage -}}
@@ -100,28 +92,12 @@ that content, whatever a tag points at. Without it, <registry>/<component>:<tag>
 {{- end -}}
 {{- end -}}
 
-{{- define "gameplane.mcpServerImage" -}}
-{{- include "gameplane.componentImage" (list . "mcp-server") -}}
-{{- end -}}
-
 {{- define "gameplane.captureImage" -}}
 {{- if .Values.capture.image -}}
 {{- .Values.capture.image -}}
 {{- else -}}
 {{- include "gameplane.componentImage" (list . "capture-sidecar") -}}
 {{- end -}}
-{{- end -}}
-
-{{- define "gameplane.sftpImage" -}}
-{{- if .Values.sftp.image -}}{{- .Values.sftp.image -}}
-{{- else -}}{{- include "gameplane.componentImage" (list . "sftp") -}}{{- end -}}
-{{- end -}}
-
-{{- /* gameplane.sftpTokenSecret names the Secret with the SFTP service token, for the SFTP pod and for the API that
-seeds it. useExistingLocalServiceToken keeps the reserved name, whatever serviceTokenSecret says. */ -}}
-{{- define "gameplane.sftpTokenSecret" -}}
-{{- if .Values.sftp.useExistingLocalServiceToken -}}gameplane-sftp-service-token
-{{- else -}}{{- .Values.sftp.serviceTokenSecret | default "gameplane-sftp-service-token" -}}{{- end -}}
 {{- end -}}
 
 {{- /* gameplane.quantityBytes converts a Kubernetes quantity (Ki Mi Gi Ti Pi, k K M G T P, or digits) to an
@@ -239,13 +215,6 @@ true
 - {{ printf "--%s-resources=%s" $name (toJson $value) | quote }}
 {{- end -}}
 {{- end -}}
-{{- end -}}
-
-{{- /* Resolve new diagnostics defaults for upgrades using older reuse-values.
-mergeOverwrite preserves explicit zero/empty values so validation can reject them. */ -}}
-{{- define "gameplane.nodeDiagnostics" -}}
-{{- $configured := (.Values.capture | default dict).nodeDiagnostics | default dict -}}
-{{- mergeOverwrite (dict "enabled" false "namespace" "gameplane-diagnostics" "maxCaptures" 10 "storageQuota" "10Gi" "storageClass" "") $configured | toJson -}}
 {{- end -}}
 
 {{- /* Validate every namespace before it can reach RBAC or cache flags. */}}
@@ -425,19 +394,23 @@ true
 {{- end -}}
 {{- end -}}
 
-{{/*
-gameplane.auditWebhookAuthRef returns "name/key" of the Secret holding the
-audit webhook Authorization value, or "" when none applies. An explicit
-api.audit.webhook.authSecretRef wins; otherwise, when the bundled syslog bridge
-is the auto-wired sink, the chart-generated gameplane-audit-syslog-bridge-token
-Secret is used so the bridge never runs without inbound authentication.
-*/}}
-{{- define "gameplane.auditWebhookAuthRef" -}}
-{{- $w := .Values.api.audit.webhook -}}
-{{- if $w.authSecretRef.name -}}
-{{- printf "%s/%s" $w.authSecretRef.name $w.authSecretRef.key -}}
-{{- else if and $w.syslogBridge.enabled (not $w.url) -}}
-gameplane-audit-syslog-bridge-token/token
+{{- /*
+Presence records of the add-on charts (spec 058). Each add-on renders the
+ConfigMap gameplane-addon-<name>; mounting it as an optional volume lets a
+part see an add-on appear, change or go without access to Kubernetes, which a
+standalone panel does not have. Both take a list of add-on names.
+No subPath: the kubelet only updates whole volumes.
+*/ -}}
+{{- define "gameplane.addonMounts" -}}
+{{- range . }}
+- { name: addon-{{ . }}, mountPath: /etc/gameplane/addons/{{ . }}, readOnly: true }
+{{- end -}}
+{{- end -}}
+
+{{- define "gameplane.addonVolumes" -}}
+{{- range . }}
+- name: addon-{{ . }}
+  configMap: { name: gameplane-addon-{{ . }}, optional: true }
 {{- end -}}
 {{- end -}}
 

@@ -1,0 +1,5 @@
+Node captures run in namespace {{ .Values.namespace }}. The operator notices it within two minutes.
+An administrator must still allow them on each server.
+
+`helm uninstall` deletes that namespace with every capture file in it. Delete finished node
+captures in the panel first.

@@ -2,7 +2,6 @@ package kube
 
 import (
 	"maps"
-	"os"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -12,7 +11,7 @@ import (
 // CredentialNameAllowed also protects an installation-specific SFTP host
 // key before either credential exists.
 func CredentialNameAllowed(name string) bool {
-	return name != "" && !serveraccess.CredentialReserved(name, "", nil, os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET"))
+	return name != "" && !serveraccess.CredentialReserved(name, "", nil, serveraccess.SFTPHostKeySecret())
 }
 
 // DedicatedCredential verifies the credential returned by either management
@@ -32,5 +31,5 @@ func DedicatedCredential(s *corev1.Secret, ns, name, feature string) bool {
 	labels := maps.Clone(s.Labels)
 	delete(labels, feature)
 	delete(labels, "gameplane.local/managed-by")
-	return !serveraccess.CredentialReserved(name, string(s.Type), labels, os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET"))
+	return !serveraccess.CredentialReserved(name, string(s.Type), labels, serveraccess.SFTPHostKeySecret())
 }

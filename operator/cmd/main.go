@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	"github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	"github.com/GameplanePanel/gameplane/operator/internal/agent"
 	"github.com/GameplanePanel/gameplane/operator/internal/controller"
@@ -168,10 +169,7 @@ func main() {
 		captureEnabled                   bool
 		allowImageDefaultUser            bool
 		restrictedWorkloads              bool
-		dnsEnabled                       bool
 		agentTokenExpirationSeconds      int64
-		diagnosticsNamespace             string
-		diagnosticsStorageClass          string
 		captureDefaultRetention          int64
 		captureMaxRetention              int64
 		captureSidecarImage              string
@@ -255,10 +253,7 @@ func main() {
 	flag.BoolVar(&allowImageDefaultUser, "allow-image-default-user", false,
 		"With --restricted-workloads, run a game whose template and server set no run-as user as its image's default user, which may be root, instead of refusing it")
 	flag.BoolVar(&restrictedWorkloads, "restricted-workloads", false, "Require compatible nonroot templates and render Restricted game workloads")
-	flag.BoolVar(&dnsEnabled, "dns-enabled", false, "Build DNSRecordSet resources for game servers (spec 046); needs the DNS hub.")
 	flag.Int64Var(&agentTokenExpirationSeconds, "agent-token-expiration-seconds", 3600, "Projected agent token lifetime (600-3600 seconds)")
-	flag.StringVar(&diagnosticsNamespace, "diagnostics-namespace", "", "Opt in to node diagnostics in this dedicated privileged namespace")
-	flag.StringVar(&diagnosticsStorageClass, "diagnostics-storage-class", "", "StorageClass for bounded node capture artifact PVCs")
 	flag.BoolVar(&captureEnabled, "capture-enabled", false,
 		"Enable the network capture feature cluster-wide. When false (the default), "+
 			"the capture capability is disabled and cannot be enabled per-GameServer.")
@@ -403,10 +398,6 @@ func main() {
 	// deployment namespace. Neither may host privileged diagnostic workers.
 	if podNamespace := os.Getenv("POD_NAMESPACE"); podNamespace != "" {
 		protectedNamespaces = append(protectedNamespaces, podNamespace)
-	}
-	if err := controller.ValidateNodeDiagnosticsNamespace(diagnosticsNamespace, protectedNamespaces); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
 	}
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
@@ -603,11 +594,18 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Read once before anything reconciles: a server must not look as if the DNS
+	// add-on were gone for the first seconds after an operator restart.
+	addons := controller.NewAddonReader("", Version, ctrl.Log.WithName("addons"))
+	addons.Refresh()
+	serveraccess.FollowSFTPHostKeySecret(addons.SFTPHostKeySecret)
+	nodeDiagnostics := addons.NodeDiagnostics(protectedNamespaces, ctrl.Log.WithName("addons"))
+
 	if err := (&controller.GameServerReconciler{
 		Client:                  mgr.GetClient(),
 		APIReader:               mgr.GetAPIReader(),
 		Scheme:                  mgr.GetScheme(),
-		DNSEnabled:              dnsEnabled,
+		Addons:                  addons,
 		AgentImage:              agentImage,
 		AgentResources:          agentResources,
 		SentinelResources:       sentinelResources,
@@ -655,7 +653,7 @@ func main() {
 		GameWorkloadPolicy:          gameWorkloadPolicy,
 		AuxiliaryWorkerPool:         auxiliaryPool,
 		AgentTokenExpirationSeconds: agentTokenExpirationSeconds,
-		DiagnosticsNamespace:        diagnosticsNamespace,
+		NodeDiagnostics:             nodeDiagnostics,
 		CaptureSidecarImage:         captureSidecarImage,
 		DefaultStorageClassName:     gameDataStorageClass,
 	}).SetupWithManager(mgr); err != nil {
@@ -759,9 +757,8 @@ func main() {
 		SidecarClient:                    captureClient,
 		APIReader:                        mgr.GetAPIReader(),
 		RestrictedWorkloads:              restrictedWorkloads,
-		DiagnosticsNamespace:             diagnosticsNamespace,
+		NodeDiagnostics:                  nodeDiagnostics,
 		ProtectedNamespaces:              protectedNamespaces,
-		DiagnosticsStorageClass:          diagnosticsStorageClass,
 		AgentCASecretName:                agentCASecretName,
 		AgentCASecretNamespace:           agentCASecretNamespace,
 		CaptureEnabled:                   captureEnabled,
@@ -834,6 +831,11 @@ func main() {
 	}
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
+		os.Exit(1)
+	}
+
+	if err := mgr.Add(addons); err != nil {
+		setupLog.Error(err, "unable to start the add-on reader")
 		os.Exit(1)
 	}
 

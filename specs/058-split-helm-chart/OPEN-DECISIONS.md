@@ -46,6 +46,8 @@ Helm deletes what a chart no longer contains. If nothing is done, upgrading the 
 - B. Two releases. In the first, the old settings still work with a warning and the add-on charts exist, so each feature is moved with no time off. The next release removes the old settings. No interruption; the main chart only gets smaller one release later, and for one release every feature has two forms to test.
 - C. One release, and the upgrade moves things by itself. The main chart hands the feature's objects over and installs nothing: the features are off until the admin installs the add-ons, with only a note at the end of the upgrade. Fewest steps; a feature can disappear for someone who does not read the note.
 
+**Changed by OD-7 (2026-12-28):** the upgrade now moves the features by itself where it can. What is settled here still holds where it cannot, and for the single release.
+
 **Settled (maintainer picked "One release, upgrade refuses" on the decision card, 2026-12-24):** the split ships in one release. The main chart's upgrade stops while an old setting is on and names each add-on command. The admin removes the old settings, upgrades, then installs the add-ons, which take over the kept data. A feature is off between those two steps.
 
 Affects FR-014, FR-015, FR-017, FR-018, FR-020, SC-004.
@@ -76,3 +78,15 @@ Three of the seven add-ons do not install without a setting: DNS needs at least 
 **Settled (maintainer picked "Short form" on the decision card, 2026-12-26):** the panel asks only for what an add-on needs plus a few common settings. Everything else is changed by command.
 
 Affects User Story 6, FR-034, FR-034a, SC-009.
+
+## OD-7: Does the upgrade move the optional features by itself? (SETTLED: A, maintainer 2026-12-28)
+
+With OD-4 everyone who uses an optional feature must read the guide, rewrite settings and run one command per feature. The installer of User Story 6 can do that work during the upgrade.
+
+- A. Yes, on by default. A Job of the upgrade installs the add-ons with the old settings. Its account is close to cluster admin, exists only while it runs and is deleted also after a failure. It works with Helm and Flux; with Flux the add-ons are not in Git until someone adds them. Argo CD never runs an upgrade, so it keeps the stop and the guide. A setting turns the move off. (Recommended: people upgrade as always and keep their features.)
+- B. Yes, off by default. The upgrade stops as in OD-4 and its message names the setting that turns the move on.
+- C. No. OD-4 stays as it is.
+
+**Settled (maintainer picked "Yes, on by default" on the decision card, 2026-12-28).** Contract: [contracts/migration.md](contracts/migration.md).
+
+Affects User Story 1, FR-014 to FR-015, SC-004.

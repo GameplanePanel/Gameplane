@@ -59,8 +59,11 @@ func TestRestrictedWorkloads_NodeCaptureAndTokenRotation(t *testing.T) {
 	}
 	extraNS := "e2e-games-" + suffix
 	prepareAdmissionFixture(t, extraNS)
-	helmUpgradeReuse(ctx, t, "podSecurity.enforceRestricted=true", "operator.gameNamespaces[0]="+extraNS,
-		"operator.agentTokenExpirationSeconds=600", "capture.enabled=true", "capture.nodeDiagnostics.enabled=true")
+	// Node diagnostics is an add-on chart (spec 058) that needs capture on. The
+	// last upgrade restarts the operator, which then knows the add-on from its start.
+	helmUpgradeReuse(ctx, t, "operator.gameNamespaces[0]="+extraNS, "capture.enabled=true")
+	upgradeAddon(t, "gameplane-node-diagnostics", "gameplane-system", "")
+	helmUpgradeReuse(ctx, t, "podSecurity.enforceRestricted=true", "operator.agentTokenExpirationSeconds=600")
 	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
 		p, err := envInstance.K8s.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{})
 		if err != nil {

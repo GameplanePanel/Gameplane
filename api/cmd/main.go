@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/GameplanePanel/gameplane/addon"
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -37,6 +38,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
 	"github.com/GameplanePanel/gameplane/api/internal/themes"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
+	"github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 var Version = "dev"
@@ -192,14 +194,10 @@ func main() {
 		logger.Error("invalid --telemetry-interval (minimum 1m)", "value", cfg.telemetryInterval.String())
 		os.Exit(1)
 	}
-	// The chart's BUNDLED markers only exempt the URL of the bundled service
-	// in this namespace, so setting a marker by hand is never a plain-http
-	// opt-in for any other receiver.
-	cfg.telemetryBundled = cfg.telemetryBundled &&
-		bundledServiceURL(cfg.telemetryEndpoint, "gameplane-telemetry-receiver", cfg.namespace)
-	cfg.auditWebhookBundled = cfg.auditWebhookBundled &&
-		bundledServiceURL(cfg.auditWebhookURL, "gameplane-audit-syslog-bridge", cfg.namespace)
-	telemetryDest, err := telemetry.ResolveDestination(cfg.telemetryDisabled, cfg.telemetryEndpoint, cfg.telemetryBundled)
+	// The receiver add-on is not known yet: it is followed once the add-on
+	// reader runs (telemetryCurrent below). An endpoint named here is the
+	// operator's own and must be https.
+	telemetryDest, err := telemetry.ResolveDestination(cfg.telemetryDisabled, cfg.telemetryEndpoint, false)
 	if err != nil {
 		logger.Error("resolve telemetry destination", "err", err)
 		os.Exit(1)
@@ -285,29 +283,47 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Add-on charts (spec 058) announce themselves with a presence record that
+	// the chart mounts into this pod, so no Kubernetes access is needed and a
+	// standalone panel sees them too. Installing or removing an add-on takes
+	// effect without a restart.
+	addons := addon.NewReader(os.Getenv("GAMEPLANE_ADDONS_DIR"), Version, logger)
+	// Read once before anything asks: a report due at startup must not go to
+	// the project default while the receiver add-on is installed, and no audit
+	// event may pass before the bridge add-on is known.
+	addons.Refresh()
+	go addons.Run(ctx)
+
 	var auditOpts []audit.Option
 	var webhookDone <-chan struct{}
 	var s3Done <-chan struct{}
 	if cfg.auditStdout {
 		auditOpts = append(auditOpts, audit.WithStdoutSink(logger))
 	}
+	startWebhook := func(webhook *audit.WebhookSink) {
+		done := make(chan struct{})
+		go func() { webhook.Start(ctx); close(done) }()
+		webhookDone = done
+		auditOpts = append(auditOpts, audit.WithWebhookSink(webhook))
+	}
+	// The URL named here wins; without one the audit syslog bridge add-on
+	// receives the events for as long as it is installed.
+	bridge := &bridgeTarget{
+		namespace: cfg.namespace, auth: cfg.auditWebhookAuth, tokenFile: bridgeAuthFile, logger: logger,
+		status: func() addon.Status { return addons.Get(addon.AuditSyslogBridge) },
+	}
 	if cfg.auditWebhookURL != "" {
 		webhook := audit.NewDurableWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth, store)
-		var err error
-		if !cfg.auditWebhookBundled {
-			err = webhook.RequireHTTPS()
-		}
-		if err != nil {
+		if err := webhook.RequireHTTPS(); err != nil {
 			// A plain-http URL: like the S3 sink, the webhook stays off and
 			// audit events still land in the database.
 			logger.Error("audit webhook sink disabled", "err", err)
 		} else {
-			done := make(chan struct{})
-			go func() { webhook.Start(ctx); close(done) }()
-			webhookDone = done
-			auditOpts = append(auditOpts, audit.WithWebhookSink(webhook))
+			startWebhook(webhook)
 			logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
 		}
+	} else {
+		startWebhook(audit.NewFollowingWebhookSink(bridge.current, store))
 	}
 	if cfg.auditS3Endpoint != "" && cfg.auditS3Bucket != "" {
 		s3Sink, err := audit.NewDurableS3Sink(audit.S3Config{
@@ -348,12 +364,43 @@ func main() {
 	authRegistry.AttachRoleDecisionCommitter(auditor.CommitRoleDecision)
 	sessions.AttachMCPAudit(auditor.WriteSync)
 	sessions.AttachSFTPAudit(auditor.WriteSync)
-	// Local SFTP endpoint (spec 040): the chart passes the service token its SFTP pod uses in
-	// this cluster. A seeding failure is logged, not fatal: the panel still starts.
-	if tok := os.Getenv("GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN"); tok != "" {
-		if err := sessions.SeedSFTPServiceToken(ctx, scope.DefaultCluster, tok); err != nil {
-			logger.Error("seed sftp service token", "err", err)
+	// Reports go to the telemetry receiver add-on while it is installed and
+	// no endpoint is set (spec 058): its record names the address.
+	telemetryCurrent := telemetry.Follow(telemetryDest, cfg.namespace, func() string {
+		if status := addons.Get(addon.TelemetryReceiver); status.Usable() && status.Record.Telemetry != nil {
+			return status.Record.Telemetry.IngestURL
 		}
+		return ""
+	})
+	// SFTP add-on (spec 040, spec 058): its record names the endpoint's address
+	// and Secrets. The name of the host key Secret stays reserved also when it
+	// is a name the installer chose, and for an endpoint of another panel.
+	sftpRecord := func() (addon.SFTPRecord, bool) {
+		if status := addons.Get(addon.SFTP); status.Usable() && status.Record.SFTP != nil {
+			return *status.Record.SFTP, true
+		}
+		return addon.SFTPRecord{}, false
+	}
+	serveraccess.FollowSFTPHostKeySecret(func() string {
+		rec, _ := sftpRecord()
+		return rec.HostKeySecret
+	})
+	// The add-on's Secrets are in the release namespace, which is this pod's own
+	// namespace (not the credentials namespace, which may differ).
+	releaseNamespace := cmp.Or(os.Getenv("GAMEPLANE_NAMESPACE"), cfg.namespace)
+	sftpTokens := &handlers.SFTPTokenFollower{
+		Record: sftpRecord, Changed: addons.Subscribe(), Kube: k8s, Namespace: releaseNamespace, Logger: logger,
+		Seed: func(ctx context.Context, raw string) error {
+			return sessions.SeedSFTPServiceToken(ctx, scope.DefaultCluster, raw)
+		},
+	}
+	go sftpTokens.Run(ctx)
+
+	// Installing add-ons from the panel (spec 058, User Story 6) is on only when
+	// the chart runs the installer next to this pod.
+	var addonInstaller *handlers.AddonInstaller
+	if os.Getenv("GAMEPLANE_ADDON_INSTALLER") == "true" && !cfg.standalone {
+		addonInstaller = &handlers.AddonInstaller{Kube: k8s.Typed, Namespace: releaseNamespace, Auditor: auditor, Store: store, Logger: logger}
 	}
 
 	// Notification delivery: watch CRD status transitions (server health,
@@ -463,10 +510,11 @@ func main() {
 
 	// What the telemetry reporter and the admin preview both collect from.
 	telemetryDeps := telemetry.Deps{
-		Kube:     k8s,
-		Registry: reg,
-		Store:    store,
-		Version:  Version,
+		AuditFollowed: func() bool { return cfg.auditWebhookURL == "" && bridge.current().URL != "" },
+		Kube:          k8s,
+		Registry:      reg,
+		Store:         store,
+		Version:       Version,
 		Flags: telemetry.Flags{
 			CaptureEnabled:       cfg.captureFeatureEnabled,
 			OIDCConfigured:       cfg.oidcIssuer != "",
@@ -532,7 +580,7 @@ func main() {
 		handlers.MountAccessReview(p, store, auditor, reg, credentialsNS)
 		handlers.MountTemplateReview(p, store, auditor)
 		handlers.MountAudit(p, auditor)
-		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
+		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Current: telemetryCurrent, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
 		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings, credentialsNS)
 		handlers.MountTelemetry(p, store, telemetrySettings)
 		handlers.MountSecuritySettings(p, reg, auditor)
@@ -541,20 +589,10 @@ func main() {
 		handlers.MountAuthProviderSecrets(p, k8s, credentialsNS)
 		handlers.MountCluster(p, reg, store, Version, cfg.clusterOps, cfg.updateChannel)
 		handlers.MountClusterActions(p, k8s, cfg.clusterOps, cfg.clusterExternalAddress)
-		// SFTP endpoint per cluster (spec 040, US4): the panel's own address comes from chart values and its
+		// SFTP endpoint per cluster (spec 040, US4): the panel's own address comes from the add-on's record and its
 		// host key fingerprint from the host key Secret; remote addresses are stored by PUT /clusters/{name}/sftp.
-		// The host key Secret is rendered in the release namespace, which is this pod's own namespace (not
-		// the credentials namespace, which may differ).
-		sftpMount := handlers.SFTPClusterMount{
-			Sessions:      sessions,
-			Kube:          k8s,
-			PublicAddress: os.Getenv("GAMEPLANE_SFTP_PUBLIC_ADDRESS"),
-			HostKeySecret: envOr("GAMEPLANE_SFTP_HOST_KEY_SECRET", "gameplane-sftp-host-key"),
-			Namespace:     cmp.Or(os.Getenv("GAMEPLANE_NAMESPACE"), cfg.namespace),
-			Enabled:       os.Getenv("GAMEPLANE_SFTP_ENABLED") == "true",
-			Port:          envOrInt("GAMEPLANE_SFTP_PORT", 2222),
-		}
-		// GET /users/me/sftp reports the panel's own endpoint (spec 040) only while SFTP is enabled.
+		sftpMount := handlers.SFTPClusterMount{Sessions: sessions, Kube: k8s, Namespace: releaseNamespace, Record: sftpRecord}
+		// GET /users/me/sftp reports the panel's own endpoint (spec 040) only while the SFTP add-on is installed.
 		handlers.SetSFTPEndpointSource(handlers.LocalSFTPEndpointSource(sftpMount, reg.DefaultID()))
 		if cfg.remoteClusters {
 			handlers.MountClustersWithSFTP(p, reg, k8s, credentialsNS, cfg.clusterOps, sftpMount)
@@ -562,6 +600,9 @@ func main() {
 			handlers.MountClustersWithSFTP(p, reg, nil, credentialsNS, cfg.clusterOps, sftpMount)
 		}
 		handlers.MountInstallation(p, store, cfg.standalone, Version)
+		handlers.MountAddonsWithInstaller(p, addons, Version, releaseNamespace, addonInstaller, func() (map[addon.Name]addon.Run, error) {
+			return addon.ReadMigration(addon.DefaultMigrationDir)
+		})
 		handlers.MountEvents(p, reg)
 		handlers.MountDestinations(p, reg)
 		handlers.MountTunnelCredentials(p, reg)
@@ -614,6 +655,7 @@ func main() {
 	// notice (spec 022 FR-004); each report slot is claimed in the database.
 	reporter := telemetry.New(telemetry.Config{
 		Dest:     telemetryDest,
+		Current:  telemetryCurrent,
 		Interval: cfg.telemetryInterval,
 		Auth:     cfg.telemetryAuth,
 		Deps:     telemetryDeps,
@@ -633,6 +675,9 @@ func main() {
 			jobs.Go(func() { handlers.RunModpackAdoptSweep(leaderCtx, reg, agentLister, logger) })
 			// Theme sources refresh on their schedule, on the leader only (spec 043).
 			jobs.Go(func() { themeSvc.Run(leaderCtx) })
+			if addonInstaller != nil {
+				jobs.Go(func() { addonInstaller.RunResults(leaderCtx) })
+			}
 			jobs.Go(func() {
 				auditor.RunRetention(leaderCtx, time.Duration(cfg.auditRetentionDays)*24*time.Hour, 24*time.Hour, logger)
 			})
@@ -749,7 +794,6 @@ type config struct {
 	telemetryEndpoint      string
 	telemetryAuth          string
 	telemetryDisabled      bool
-	telemetryBundled       bool
 	telemetryInterval      time.Duration
 	officialModuleSource   string
 	themesOfficial         themes.OfficialConfig
@@ -763,7 +807,6 @@ type config struct {
 	auditKeepUndelivered   bool
 	auditWebhookURL        string
 	auditWebhookAuth       string
-	auditWebhookBundled    bool
 	steamAPIKey            string
 	steamCacheMaxEntries   int
 	steamCacheTTL          time.Duration
@@ -858,14 +901,11 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 		"spacing between telemetry reports (minimum 1m; shorter values are for testing only)")
 	fs.StringVar(&c.officialModuleSource, "official-module-source", envOr("GAMEPLANE_OFFICIAL_MODULE_SOURCE", ""),
 		"name of the official ModuleSource, so telemetry can tell official game modules from custom ones (empty = every module counts as custom)")
-	// Set only by the chart when it auto-wires the bundled in-cluster
-	// receiver, so it is read from the environment and has no flag.
-	c.telemetryBundled = envOr("GAMEPLANE_TELEMETRY_BUNDLED", "") == "true"
 	// Like the audit webhook auth, the telemetry ingest token is a
 	// credential and only comes from the environment (a mounted Secret),
 	// never a flag.
 	c.telemetryAuth = envOr("GAMEPLANE_TELEMETRY_AUTH", "")
-	// Env-only, like GAMEPLANE_TELEMETRY_BUNDLED: the chart sets these from
+	// Env-only: the chart sets these from
 	// themes.officialSource. Anything but "false" enables the source. The list
 	// is comma separated; the key is the PEM public key, set when verify is on.
 	c.themesOfficial = themes.OfficialConfig{
@@ -887,15 +927,11 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.auditRetentionDays, "audit-retention-days", envOrInt("GAMEPLANE_AUDIT_RETENTION_DAYS", 0), "delete audit events older than this many days (0 = keep forever)")
 	fs.BoolVar(&c.auditKeepUndelivered, "audit-retention-keep-undelivered", envOr("GAMEPLANE_AUDIT_RETENTION_KEEP_UNDELIVERED", "") == "true", "never let audit retention delete events the audit webhook or S3 sink has not delivered yet")
 	fs.BoolVar(&c.auditStdout, "audit-stdout", envOr("GAMEPLANE_AUDIT_STDOUT", "") == "true", "also emit each audit event as a structured stdout log line (for external log aggregation)")
-	secretStringVar(fs, &c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = disabled)")
+	secretStringVar(fs, &c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = the audit syslog bridge add-on, when it is installed)")
 	// The auth header is a credential, so it comes from the environment (a
 	// mounted Secret) only — never a flag, since flag values are visible in the
 	// pod spec and `ps`.
 	c.auditWebhookAuth = envOr("GAMEPLANE_AUDIT_WEBHOOK_AUTH", "")
-	// Set only by the chart when it auto-wires the bundled syslog bridge (an
-	// in-cluster http link), so it is read from the environment and has no
-	// flag. Any other webhook URL must be https.
-	c.auditWebhookBundled = envOr("GAMEPLANE_AUDIT_WEBHOOK_BUNDLED", "") == "true"
 	// The Steam Web API key is a credential (a mounted Secret), so like the
 	// tokens above it comes from the environment only, never a flag.
 	c.steamAPIKey = envOr("GAMEPLANE_STEAM_API_KEY", "")
@@ -954,9 +990,9 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 // resolveTrustedProxies derives trustedProxies from the parsed --trusted-proxies value. serve calls it right after fs.Parse.
 func (c *config) resolveTrustedProxies() { c.trustedProxies = strings.Split(c.trustedProxiesRaw, ",") }
 
-// bundledServiceURL reports whether raw is a plain-http URL to the chart's
-// bundled in-cluster Service svc in namespace ns (svc.ns.svc), the only URL a
-// GAMEPLANE_*_BUNDLED marker may exempt from the https rule.
+// bundledServiceURL reports whether raw is a plain-http URL to an add-on's
+// in-cluster Service svc in namespace ns (svc.ns.svc), the only kind of URL
+// that is exempt from the https rule.
 func bundledServiceURL(raw, svc, ns string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	return err == nil && u.Scheme == "http" && u.User == nil && ns != "" &&

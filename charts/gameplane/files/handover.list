@@ -1,0 +1,27 @@
+# Objects the main chart hands over to an add-on chart (spec 058,
+# specs/058-split-helm-chart/contracts/handover.md). One object per line:
+#   <kind> <name> <add-on release>
+# A namespaced object is looked for in the release namespace. Only data that
+# must survive the move is listed; workloads are created again by the add-on.
+# $controlPlaneNamespace stands for the namespace of the shared credentials,
+# $diagnosticsNamespace for the one the old release runs node captures in.
+PersistentVolumeClaim gameplane-telemetry-receiver-data gameplane-telemetry-receiver
+ConfigMap gameplane-dns-identity gameplane-dns
+Secret gameplane-dns-ca gameplane-dns
+Secret gameplane-dns-hub-tls gameplane-dns
+Secret gameplane-dns-cloudflare-tls gameplane-dns
+Secret gameplane-dns-ovh-tls gameplane-dns
+Secret gameplane-dns-hetzner-tls gameplane-dns
+Secret gameplane-dns-rfc2136-tls gameplane-dns
+Secret gameplane-dns-zone-tls gameplane-dns
+Service gameplane-dns-zone-dns gameplane-dns
+Namespace $controlPlaneNamespace-dns gameplane-dns
+Namespace $controlPlaneNamespace-dns-cloudflare gameplane-dns
+Namespace $controlPlaneNamespace-dns-ovh gameplane-dns
+Namespace $controlPlaneNamespace-dns-hetzner gameplane-dns
+Namespace $controlPlaneNamespace-dns-rfc2136 gameplane-dns
+Secret gameplane-sftp-host-key gameplane-sftp
+Secret gameplane-sftp-service-token gameplane-sftp
+Service gameplane-sftp gameplane-sftp
+Secret gameplane-audit-syslog-bridge-token gameplane-audit-syslog-bridge
+Namespace $diagnosticsNamespace gameplane-node-diagnostics

@@ -41,12 +41,24 @@ var (
 type TelemetrySettings struct {
 	// Dest is the destination the API resolved at startup.
 	Dest telemetry.Destination
+	// Current, when set, returns the destination in effect now and replaces
+	// Dest (telemetry.Follow): the receiver add-on can come and go while the
+	// API runs.
+	Current func() telemetry.Destination
 	// Interval is the spacing between reports; zero means 24h.
 	Interval time.Duration
 	// Deps is what GET /admin/telemetry collects the preview from; it is the
 	// same value the reporter uses. A nil Deps.Store is filled with the
 	// handler's store.
 	Deps telemetry.Deps
+}
+
+// dest returns the destination in effect now.
+func (s TelemetrySettings) dest() telemetry.Destination {
+	if s.Current != nil {
+		return s.Current()
+	}
+	return s.Dest
 }
 
 // errExtendedOff is returned when an install-ID reset is asked for while the
@@ -144,7 +156,7 @@ func (h *telemetryHandler) getTelemetry(w http.ResponseWriter, req *http.Request
 		httperr.Write(w, req, err)
 		return
 	}
-	dest := h.settings.Dest
+	dest := h.settings.dest()
 	resp := telemetryResponse{
 		Destination:      telemetryDestination{Kind: dest.Kind},
 		OperatorDisabled: dest.Kind == telemetry.KindDisabled,
@@ -213,7 +225,7 @@ func (h *telemetryHandler) postInstallID(w http.ResponseWriter, req *http.Reques
 		if !rbac.CanRotateInstallID(currentSettingsActor(ctx, tx)) {
 			return errSectionCredential
 		}
-		if h.settings.Dest.Kind == telemetry.KindDisabled {
+		if h.settings.dest().Kind == telemetry.KindDisabled {
 			return telemetry.ErrOperatorDisabled
 		}
 		c, err := telemetry.ReadConsentTx(ctx, tx)
@@ -266,7 +278,7 @@ func (h *telemetryHandler) pending(ctx context.Context, tx *sql.Tx, u *auth.User
 	if !rbac.SectionAllowed(u, "telemetry", "manage") {
 		return false, nil
 	}
-	if h.settings.Dest.Kind == telemetry.KindDisabled || h.settings.Dest.Kind == telemetry.KindNone {
+	if h.settings.dest().Kind == telemetry.KindDisabled || h.settings.dest().Kind == telemetry.KindNone {
 		return false, nil
 	}
 	st, err := db.GetTelemetryStateTx(ctx, tx)
@@ -311,7 +323,7 @@ func (h *telemetryHandler) getNotice(w http.ResponseWriter, req *http.Request) {
 	}
 	writeJSON(w, noticeResponse{
 		Pending:     true,
-		Destination: &noticeDestination{Kind: h.settings.Dest.Kind, Host: h.settings.Dest.Host},
+		Destination: &noticeDestination{Kind: h.settings.dest().Kind, Host: h.settings.dest().Host},
 		Fields:      &noticeFields{Basic: noticeBasicFields, Extended: noticeExtendedFields},
 	})
 }
@@ -374,17 +386,17 @@ func (h *telemetryHandler) apply(ctx context.Context, tx *sql.Tx, userID int64, 
 	s := h.settings
 	switch action {
 	case noticeSeen:
-		return telemetry.MarkNoticeSeen(ctx, tx, s.Dest, s.Interval)
+		return telemetry.MarkNoticeSeen(ctx, tx, s.dest(), s.Interval)
 	case noticeExtendedOff:
 		c, err := telemetry.ReadConsentTx(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if err := telemetry.ApplyConsent(ctx, tx, s.Dest, s.Interval, c.Basic, false, db.TelemetryConsentAdmin); err != nil {
+		if err := telemetry.ApplyConsent(ctx, tx, s.dest(), s.Interval, c.Basic, false, db.TelemetryConsentAdmin); err != nil {
 			return err
 		}
 	case noticeAllOff:
-		if err := telemetry.ApplyConsent(ctx, tx, s.Dest, s.Interval, false, false, db.TelemetryConsentAdmin); err != nil {
+		if err := telemetry.ApplyConsent(ctx, tx, s.dest(), s.Interval, false, false, db.TelemetryConsentAdmin); err != nil {
 			return err
 		}
 	}

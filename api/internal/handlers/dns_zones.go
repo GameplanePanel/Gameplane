@@ -242,10 +242,9 @@ func dnsTargetFor(req *http.Request, reg *kube.Registry, cl string) (dnsTarget, 
 	return dnsTarget{id: cl, client: c, ns: ns, secretNS: dnsSecretNamespace(ns)}, nil
 }
 
-// dnsZonesDenied reports a Kubernetes 403 on DNSZone objects. The chart grants
-// the API its DNSZone rules only with dns.enabled=true, while the DNS CRDs ship
-// with every install, so on a cluster with the DNS layer off the API's own
-// service account is refused: that is "no DNS layer", not the caller's fault.
+// dnsZonesDenied reports a Kubernetes 403 on DNSZone objects. Only the DNS
+// add-on chart grants the API its DNSZone rules, while the DNS CRDs ship with
+// every install, so on a cluster without that add-on the API's own service account is refused: that is "no DNS layer", not the caller's fault.
 func dnsZonesDenied(err error) bool {
 	var status apierrors.APIStatus
 	if !apierrors.IsForbidden(err) || !errors.As(err, &status) {

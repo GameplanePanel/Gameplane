@@ -67,6 +67,7 @@ AREA_BY_DIR = {
     "themepkg": "area: shared",
     "bundlefetch": "area: shared",
     "gameversion": "area: shared",
+    "addon": "area: shared",
     "i18n": "area: shared",
 }
 

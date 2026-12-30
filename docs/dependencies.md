@@ -1,8 +1,8 @@
 # Dependency report
 
 This is a component-by-component inventory of Gameplane's third-party
-dependencies and why each one is there. It covers all 15 Go modules that
-share `go.work` (`netguard`, `gameaction`, `gameproto`, `gameversion`, `telemetryschema`, `themepkg`,
+dependencies and why each one is there. It covers all 16 Go modules that
+share `go.work` (`netguard`, `gameaction`, `gameproto`, `gameversion`, `addon`, `telemetryschema`, `themepkg`,
 `bundlefetch`, `i18n`, `operator`, `api`, `agent`, `telemetry-receiver` [optional], `sentinel` [optional],
 `gp-module`, `test/e2e`), the split component submodules `mcp-server` [optional],
 `audit-syslog-bridge` [optional], `tunnel` [optional], `capture-sidecar` [optional], `dns` [optional] and `sftp` [optional]
@@ -36,6 +36,7 @@ Versions below are the ones in each module's `go.mod` and in `web/package.json`.
 | `gameaction/` | Go | 0 (stdlib only) | Shared console-injection guard + command-template renderer used by the agent and API |
 | `gameproto/` | Go | 0 (stdlib only) | Shared Minecraft/Terraria handshake classifier used by sentinel |
 | `gameversion/` | Go | 0 (stdlib only) | Shared custom game version resolver (spec 050) used by the operator, API and `gp-module` |
+| `addon/` | Go | 0 (stdlib only) | Shared add-on presence records (spec 058): names, keys, decoder, version states and the reader of mounted records, used by the API and the operator |
 | `telemetryschema/` | Go | 0 (stdlib only) | Shared telemetry report contract (types, strict decoder, official module catalog, report signing) used by the API reporter and the telemetry receiver |
 | `themepkg/` | Go | 1 (`gopkg.in/yaml.v3`) | Shared theme package validator (theme.yaml, tokens and contrast, custom CSS sanitizer, previews, size limits) used by the API and `gp-module` (spec 043) |
 | `i18n/` | Go | 2 (`golang.org/x/text`, `gopkg.in/yaml.v3`) | Shared language packs, ICU message formatter, pack validator and `i18n-check` |
@@ -320,7 +321,7 @@ a small, schema-agnostic HTTP-JSON → syslog (RFC 5424) relay: it accepts
 one JSON POST body, frames it as an RFC 5424/6587 message, and forwards it
 over a lazily-dialed TCP/TCP+TLS/UDP connection (`main.go`'s `forwarder`
 type). Sits behind the API's audit webhook sink
-(`api.audit.webhook.syslogBridge.enabled`). No third-party library needed
+(add-on chart `gameplane-audit-syslog-bridge`). No third-party library needed
 because the entire job is HTTP-in, hand-formatted-string-out.
 
 ### telemetry-receiver
