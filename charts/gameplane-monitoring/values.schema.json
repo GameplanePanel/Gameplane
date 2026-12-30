@@ -109,6 +109,26 @@
             "boolean",
             "null"
           ]
+        },
+        "controlPlaneNamespace": {
+          "type": "string"
+        },
+        "apiServerCIDRs": {
+          "type": "string"
+        },
+        "kubeletCIDRs": {
+          "type": "string"
+        },
+        "privateCIDRs": {
+          "type": "string"
+        },
+        "ciliumPolicies": {
+          "enum": [
+            "",
+            "auto",
+            "always",
+            "never"
+          ]
         }
       },
       "additionalProperties": false

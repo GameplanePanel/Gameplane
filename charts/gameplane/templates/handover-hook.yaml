@@ -19,7 +19,8 @@ nothing either. The Job only annotates; it never deletes.
   "Namespace" (dict "api" "v1" "resource" "namespaces" "group" "" "namespaced" false) }}
 {{- $byAddon := dict }}
 {{- $rules := dict }}
-{{- range $line := splitList "\n" (.Files.Get "files/handover.list") }}
+{{- $list := .Files.Get "files/handover.list" | replace "$controlPlaneNamespace" (include "gameplane.operatorClusterCredentialsNamespace" .) }}
+{{- range $line := splitList "\n" $list }}
 {{- $line = trim $line }}
 {{- if and $line (not (hasPrefix "#" $line)) }}
 {{- $fields := regexSplit "\\s+" $line -1 }}

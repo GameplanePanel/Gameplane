@@ -63,8 +63,8 @@ The operator runs one reconciler per CRD:
 | `NetworkCapture` | a capture-sidecar ephemeral container and its PCAPNG output |
 | `BackupExport` | export worker Pod and ClusterIP Service that stream a restic `Backup` out as a `.tar.gz` or `.zip` archive (spec 041) |
 
-The optional DNS layer (`dns.enabled`; see [dns.md](dns.md)) adds two more CRDs
-and three kinds of component. The operator builds a `DNSRecordSet` for each
+The main chart also ships two DNS CRDs, and the optional add-on chart
+`gameplane-dns` (see [dns.md](dns.md)) adds three kinds of component. The operator builds a `DNSRecordSet` for each
 GameServer that has a hostname, but it does not reconcile `DNSZone` or
 `DNSRecordSet`. The DNS hub does.
 

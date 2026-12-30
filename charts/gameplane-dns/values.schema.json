@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "gameplane-dns values",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "manager": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "resources": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "global": {
+      "type": "object"
+    },
+    "gameplane-lib": {
+      "type": "object"
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "registry": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        },
+        "digests": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "pullSecrets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "managerImage": {
+      "$ref": "#/definitions/image"
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "object"
+        },
+        "scrapeNamespaceSelector": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "prometheusRule": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "clusterID": {
+      "type": "string",
+      "description": "Stable identity of this cluster in ownership markers. Empty derives it from gateway.clusterID or the kube-system UID.",
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
+      "maxLength": 63
+    },
+    "hub": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "$ref": "#/definitions/image"
+        },
+        "resources": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "managers": {
+      "type": "object",
+      "properties": {
+        "cloudflare": {
+          "$ref": "#/definitions/manager"
+        },
+        "ovh": {
+          "$ref": "#/definitions/manager"
+        },
+        "hetzner": {
+          "$ref": "#/definitions/manager"
+        },
+        "rfc2136": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "resources": {
+              "type": "object"
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "zone": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "resources": {
+              "type": "object"
+            },
+            "serviceType": {
+              "type": "string",
+              "enum": [
+                "LoadBalancer",
+                "NodePort"
+              ]
+            },
+            "loadBalancerIP": {
+              "type": "string"
+            },
+            "nodePort": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 30000,
+              "maximum": 32767
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "nodeSelector": {
+      "type": "object"
+    },
+    "tolerations": {
+      "type": "array"
+    },
+    "affinity": {
+      "type": "object"
+    },
+    "topologySpreadConstraints": {
+      "type": "array"
+    },
+    "priorityClassName": {
+      "type": "string"
+    },
+    "panelSubjects": {
+      "type": "array",
+      "description": "Remote operator-only installs: subjects of the central panel's kubeconfig that may manage DNS zones on this cluster.",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ServiceAccount",
+              "User",
+              "Group"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "apiGroup": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "offlineCertificates": {
+      "type": "boolean"
+    },
+    "main": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "gamesNamespaces": {
+          "type": "string"
+        },
+        "networkPolicies": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "apiEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "operatorEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "standalone": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "podSecurityVersion": {
+          "type": "string"
+        },
+        "databaseInstances": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "databaseBackup": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "controlPlaneNamespace": {
+          "type": "string"
+        },
+        "apiServerCIDRs": {
+          "type": "string"
+        },
+        "kubeletCIDRs": {
+          "type": "string"
+        },
+        "privateCIDRs": {
+          "type": "string"
+        },
+        "ciliumPolicies": {
+          "enum": [
+            "",
+            "auto",
+            "always",
+            "never"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

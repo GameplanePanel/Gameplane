@@ -127,14 +127,20 @@ configured Secret scope and RBAC apply. Runtime results come from CI.
 
 ### DNS record managers (spec 046)
 
-The amd64 `dns` bucket owns its cluster. The first `TestDNS_*` test enables the
-DNS layer with `helm upgrade --reuse-values` (`dns.enabled`, a per-run
-`dns.clusterID`, the `rfc2136` and `zone` managers, the zone-dns Service as
-NodePort) and applies the BIND fixture in `testdata/dns/` to the namespace
+The amd64 `dns` bucket owns its cluster. The first `TestDNS_*` test installs the
+DNS add-on chart `gameplane-dns` (a per-run `clusterID`, the `rfc2136` and `zone`
+managers, the zone-dns Service as NodePort) and applies the BIND fixture in
+`testdata/dns/` to the namespace
 `e2e-dns`: BIND is the RFC 2136 primary of `test.lan` (TSIG `gp-update`) and the
 secondary of the hosted zone `hosted.lan` (TSIG `gp-xfr`), next to two dig
 pods, one on the hosted zone's allowed list and one not. Both zones are
 connected through `POST /dns/zones` with one admin login.
+`TestDNS_UpgradeSplit` (spec 058) is not parallel and runs first: the bucket's
+release renders the DNS objects itself, as before the split, publishes a
+server's records, and is upgraded to the chart without them. The hub goes;
+identity, certificates, credentials, Secret namespaces, zones, record sets, the
+zone Service address and the records at BIND stay equal through that upgrade and
+through the add-on's install, which then publishes a changed port.
 `TestDNS_RecordManagers` checks publish, update and withdraw of a server's A and
 SRV records with their ownership markers, refusal over the hand-made
 `taken.test.lan`, the ExternalDNS hint on the Service, a manager outage that

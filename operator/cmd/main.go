@@ -167,7 +167,6 @@ func main() {
 		gameDataStorageClass             string
 		captureEnabled                   bool
 		restrictedWorkloads              bool
-		dnsEnabled                       bool
 		agentTokenExpirationSeconds      int64
 		diagnosticsNamespace             string
 		diagnosticsStorageClass          string
@@ -252,7 +251,6 @@ func main() {
 		"Image for the Playit tunnel relay pod that routes players through a Playit tunnel. "+
 			"Point at a private registry mirror for air-gapped installs.")
 	flag.BoolVar(&restrictedWorkloads, "restricted-workloads", false, "Require compatible nonroot templates and render Restricted game workloads")
-	flag.BoolVar(&dnsEnabled, "dns-enabled", false, "Build DNSRecordSet resources for game servers (spec 046); needs the DNS hub.")
 	flag.Int64Var(&agentTokenExpirationSeconds, "agent-token-expiration-seconds", 3600, "Projected agent token lifetime (600-3600 seconds)")
 	flag.StringVar(&diagnosticsNamespace, "diagnostics-namespace", "", "Opt in to node diagnostics in this dedicated privileged namespace")
 	flag.StringVar(&diagnosticsStorageClass, "diagnostics-storage-class", "", "StorageClass for bounded node capture artifact PVCs")
@@ -600,11 +598,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Read once before anything reconciles: a server must not look as if the DNS
+	// add-on were gone for the first seconds after an operator restart.
+	addons := controller.NewAddonReader("", Version, ctrl.Log.WithName("addons"))
+	addons.Refresh()
+
 	if err := (&controller.GameServerReconciler{
 		Client:                  mgr.GetClient(),
 		APIReader:               mgr.GetAPIReader(),
 		Scheme:                  mgr.GetScheme(),
-		DNSEnabled:              dnsEnabled,
+		Addons:                  addons,
 		AgentImage:              agentImage,
 		AgentResources:          agentResources,
 		SentinelResources:       sentinelResources,
@@ -833,9 +836,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Nothing consumes the add-on state yet: the flags still decide (spec 058,
-	// PR 1). The reader already runs so that later changes only swap the source.
-	if err := mgr.Add(controller.NewAddonReader("", Version, ctrl.Log.WithName("addons"))); err != nil {
+	if err := mgr.Add(addons); err != nil {
 		setupLog.Error(err, "unable to start the add-on reader")
 		os.Exit(1)
 	}

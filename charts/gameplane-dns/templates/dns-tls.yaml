@@ -1,4 +1,3 @@
-{{- if eq (include "gameplane.dnsEnabled" .) "true" }}
 {{- /*
   DNS hub <-> manager mTLS material (spec 046, TLS 1.3 on both sides).
 
@@ -13,6 +12,9 @@
 
   Pods mount only <name>/tls.crt, tls.key and ca.crt; the CA key stays in the
   gameplane-dns-ca Secret, which no DNS pod mounts.
+
+  Secrets that a release from before spec 058 made are handed over by the main
+  chart's upgrade and reused here the same way.
 */}}
 {{- $ns := .Release.Namespace }}
 {{- $caName := "gameplane-dns-ca" }}
@@ -35,14 +37,14 @@ kind: Secret
 metadata:
   name: {{ $caName }}
   namespace: {{ $ns }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
   annotations:
     gameplane.local/managed-by: helm
 type: Opaque
 data:
   ca.crt: {{ $caCrt | b64enc }}
   ca.key: {{ $caKey | b64enc }}
-{{- range $component := prepend (include "gameplane.dnsManagers" . | fromJsonArray) "hub" }}
+{{- range $component := prepend (include "gameplane-dns.managers" . | fromJsonArray) "hub" }}
 {{- $name := printf "gameplane-dns-%s" $component }}
 {{- $secretName := printf "%s-tls" $name }}
 {{- $existing := lookup "v1" "Secret" $ns $secretName }}
@@ -65,7 +67,7 @@ kind: Secret
 metadata:
   name: {{ $secretName }}
   namespace: {{ $ns }}
-  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" $ | nindent 4 }}
   annotations:
     gameplane.local/managed-by: helm
     gameplane.local/ca-fingerprint: {{ $fingerprint }}
@@ -74,5 +76,4 @@ data:
   tls.crt: {{ $crt | b64enc }}
   tls.key: {{ $key | b64enc }}
   ca.crt: {{ $caCrt | b64enc }}
-{{- end }}
 {{- end }}

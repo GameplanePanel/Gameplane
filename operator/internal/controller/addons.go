@@ -6,8 +6,11 @@ import (
 	"os"
 
 	"github.com/go-logr/logr"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"github.com/GameplanePanel/gameplane/addon"
+	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
 // AddonReader follows the add-on charts the operator depends on (spec 058):
@@ -26,6 +29,32 @@ func NewAddonReader(dir, version string, log logr.Logger) AddonReader {
 	}
 	logger := slog.New(logr.ToSlogHandler(log))
 	return AddonReader{Reader: addon.NewReader(dir, version, logger, addon.DNS, addon.NodeDiagnostics)}
+}
+
+// dnsInstalled reports whether the DNS add-on is installed.
+func (a AddonReader) dnsInstalled() bool {
+	return a.Reader != nil && a.Get(addon.DNS).Usable()
+}
+
+// notifier sends one event on changes each time an add-on appears, changes or
+// goes. It subscribes at once, so a change before the manager starts it, or
+// before this replica leads, is not lost.
+func (a AddonReader) notifier(changes chan<- event.GenericEvent) manager.Runnable {
+	changed := a.Subscribe()
+	return manager.RunnableFunc(func(ctx context.Context) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-changed:
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case changes <- event.GenericEvent{Object: &gameplanev1alpha1.GameServer{}}:
+			}
+		}
+	})
 }
 
 // Start reads the records until ctx ends. It is a manager Runnable.

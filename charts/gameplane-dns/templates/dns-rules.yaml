@@ -1,8 +1,6 @@
 {{- /* The alert of the DNS hub. It reads the target of the ServiceMonitor in dns.yaml. */ -}}
-{{- $dns := .Values.dns | default dict }}
-{{- if eq (include "gameplane.dnsEnabled" .) "true" }}
-{{- $rule := $dns.prometheusRule | default dict }}
-{{- if and $rule.enabled ($dns.serviceMonitor | default dict).enabled }}
+{{- $rule := .Values.prometheusRule | default dict }}
+{{- if and $rule.enabled (.Values.serviceMonitor | default dict).enabled }}
 {{- $ns := .Release.Namespace }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -10,7 +8,7 @@ metadata:
   name: gameplane-dns
   namespace: {{ $ns }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with $rule.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -27,5 +25,4 @@ spec:
             summary: Gameplane DNS hub has no healthy metrics target
             description: Check the gameplane-dns-hub pods and logs, its TLS Secret, and Prometheus targets.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanednshubdown
-{{- end }}
 {{- end }}
