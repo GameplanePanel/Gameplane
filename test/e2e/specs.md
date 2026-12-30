@@ -1,6 +1,6 @@
 # test/e2e — Specification
 
-**Status:** pre-v1 (v0.6.5)
+**Status:** pre-v1 (v0.7.0)
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e`
 **Go version:** 1.27.0
 
@@ -596,7 +596,7 @@ The suite reads these environment variables.
 
 | Module | Version | Purpose |
 |---|---|---|
-| `github.com/coder/websocket` | v1.8.16 | WebSocket client (console, log-tail, PTY tests) |
+| `github.com/coder/websocket` | v1.8.17 | WebSocket client (console, log-tail, PTY tests) |
 | `github.com/gopacket/gopacket` | v1.8.1 | PCAP/PCAPNG decoding (capture tests) |
 | `github.com/klauspost/compress` | v1.21.0 | zstd and snappy codecs |
 | `github.com/minio/minio-go/v7` | v7.4.1 | S3 client (object storage tests) |
