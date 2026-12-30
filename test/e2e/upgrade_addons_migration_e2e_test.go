@@ -140,7 +140,7 @@ func TestUpgrade_SplitCharts(t *testing.T) {
 	requireData := func(when, pod string) {
 		t.Helper()
 		onReceiverVolume(t, pod, `test "$(cat /data/e2e-marker)" = "$1"`)
-		if marker, err := diagnostics.Get(ctx, "e2e-split-marker", metav1.GetOptions{}); err != nil || marker.Data["marker"] != movedMarker {
+		if marker, err := diagnostics.Get(t.Context(), "e2e-split-marker", metav1.GetOptions{}); err != nil || marker.Data["marker"] != movedMarker {
 			t.Fatalf("data in the diagnostics namespace %s: %v, %v", when, marker, err)
 		}
 	}
