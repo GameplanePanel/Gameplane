@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Steam browses the Steam Workshop through the Steam Web API, faceted to
@@ -32,7 +33,11 @@ import (
 // Files-less Version would instead render a populated version dropdown
 // next to a permanently-disabled Install button with no explanation.
 //
-// Two Steam Web API endpoints are used:
+// The one exception is a Workshop Collection asked for as a modpack: it is
+// installed by its id through modpacks.refEnv and needs no file, so it gets
+// one version, steamCollectionVersion (see collectionVersions).
+//
+// Three Steam Web API endpoints are used:
 //   - IPublishedFileService/QueryFiles (search/browse) requires a Steam
 //     Web API key — Search facets it to the template's app id and, for
 //     the Modpacks tab (SearchQuery.ProjectType == "modpack"), asks for
@@ -45,6 +50,8 @@ import (
 //     spending a keyed search call. Versions() also uses it: given a
 //     project id, resolving its current title/preview needs no search at
 //     all.
+//   - ISteamRemoteStorage/GetCollectionDetails is keyless too, and tells a
+//     collection apart from a single item.
 type Steam struct {
 	client    *http.Client
 	userAgent string
@@ -68,7 +75,10 @@ func (a *steamApp) Search(ctx context.Context, q SearchQuery) ([]Project, error)
 	return a.steam.search(ctx, q, a.appID)
 }
 
-func (a *steamApp) Versions(ctx context.Context, projectID string, _ Filter) ([]Version, error) {
+func (a *steamApp) Versions(ctx context.Context, projectID string, f Filter) ([]Version, error) {
+	if f.modpack() {
+		return a.steam.collectionVersions(ctx, projectID, a.appID)
+	}
 	return a.steam.versions(ctx, projectID, a.appID)
 }
 
@@ -188,6 +198,60 @@ func (s *Steam) versions(ctx context.Context, projectID string, _ int32) ([]Vers
 	return []Version{}, nil
 }
 
+// steamCollectionVersion is the only version of a Workshop collection. Steam
+// keeps no version history: the game server loads whatever the collection
+// holds when it starts.
+const steamCollectionVersion = "latest"
+
+// collectionVersions lists the single installable version of a Workshop
+// collection. An unknown id, an item of another app and an id that is not a
+// collection have none, so an install of one is refused.
+func (s *Steam) collectionVersions(ctx context.Context, projectID string, appID int32) ([]Version, error) {
+	item, found, err := s.getDetails(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if !found || item.ConsumerAppID != appID {
+		return []Version{}, nil
+	}
+	collection, err := s.isCollection(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if !collection {
+		return []Version{}, nil
+	}
+	v := Version{ID: steamCollectionVersion, Name: "Latest", Files: []File{}}
+	if item.TimeUpdated > 0 {
+		v.PublishedAt = time.Unix(item.TimeUpdated, 0).UTC().Format(time.RFC3339)
+	}
+	return []Version{v}, nil
+}
+
+// isCollection reports whether a Workshop id is a collection. Steam answers
+// with a non-OK result code for single items and unknown ids.
+func (s *Steam) isCollection(ctx context.Context, id string) (bool, error) {
+	form := url.Values{}
+	form.Set("collectioncount", "1")
+	form.Set("publishedfileids[0]", id)
+	var out struct {
+		Response struct {
+			CollectionDetails []struct {
+				Result int `json:"result"`
+			} `json:"collectiondetails"`
+		} `json:"response"`
+	}
+	if err := s.postForm(ctx, "/ISteamRemoteStorage/GetCollectionDetails/v1/", form, &out); err != nil {
+		return false, err
+	}
+	details := out.Response.CollectionDetails
+	return len(details) > 0 && details[0].Result == steamResultOK, nil
+}
+
+// steamResultOK is k_EResultOK; anything else (e.g. 9 = file not found) is no
+// match.
+const steamResultOK = 1
+
 // getDetails calls the keyless ISteamRemoteStorage/GetPublishedFileDetails
 // endpoint for one id. found is false for an unknown id (API result code 9
 // = k_EResultFileNotFound) as well as any other non-OK result code.
@@ -196,10 +260,25 @@ func (s *Steam) getDetails(ctx context.Context, id string) (steamWorkshopItem, b
 	form.Set("itemcount", "1")
 	form.Set("publishedfileids[0]", id)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		s.baseURL+"/ISteamRemoteStorage/GetPublishedFileDetails/v1/", strings.NewReader(form.Encode()))
+	var out steamQueryResponse
+	if err := s.postForm(ctx, "/ISteamRemoteStorage/GetPublishedFileDetails/v1/", form, &out); err != nil {
+		return steamWorkshopItem{}, false, err
+	}
+	if len(out.Response.PublishedFileDetails) == 0 {
+		return steamWorkshopItem{}, false, nil
+	}
+	item := out.Response.PublishedFileDetails[0]
+	if item.Result != steamResultOK {
+		return steamWorkshopItem{}, false, nil
+	}
+	return item, true, nil
+}
+
+// postForm sends one keyless form POST and decodes the JSON answer into out.
+func (s *Steam) postForm(ctx context.Context, path string, form url.Values, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.baseURL+path, strings.NewReader(form.Encode()))
 	if err != nil {
-		return steamWorkshopItem{}, false, fmt.Errorf("steam request: %w", err)
+		return fmt.Errorf("steam request: %w", err)
 	}
 	req.Header.Set("User-Agent", s.userAgent)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -207,32 +286,21 @@ func (s *Steam) getDetails(ctx context.Context, id string) (steamWorkshopItem, b
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		// This endpoint is keyless (no query string at all today), but go
+		// These endpoints are keyless (no query string at all today), but go
 		// through the same redaction as httpGetJSON anyway: a *url.Error's
 		// Error() embeds the full request URL, and this is exactly the kind
 		// of call site that would silently start leaking a secret if a key
 		// were ever added to it later without this guard in place.
-		return steamWorkshopItem{}, false, sanitizeUpstreamErr("steam GET", err)
+		return sanitizeUpstreamErr("steam GET", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return steamWorkshopItem{}, false, fmt.Errorf("steam GET: upstream status %d", resp.StatusCode)
+		return fmt.Errorf("steam GET: upstream status %d", resp.StatusCode)
 	}
-
-	var out steamQueryResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, defaultMaxRespBytes)).Decode(&out); err != nil {
-		return steamWorkshopItem{}, false, fmt.Errorf("steam decode: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, defaultMaxRespBytes)).Decode(out); err != nil {
+		return fmt.Errorf("steam decode: %w", err)
 	}
-	if len(out.Response.PublishedFileDetails) == 0 {
-		return steamWorkshopItem{}, false, nil
-	}
-	item := out.Response.PublishedFileDetails[0]
-	// result 1 = OK; anything else (e.g. 9 = file not found) is no match.
-	const steamResultOK = 1
-	if item.Result != steamResultOK {
-		return steamWorkshopItem{}, false, nil
-	}
-	return item, true, nil
+	return nil
 }
 
 // steamQueryResponse is IPublishedFileService/QueryFiles's response
@@ -259,6 +327,7 @@ type steamWorkshopItem struct {
 	PreviewURL    string `json:"preview_url"`
 	Subscriptions int64  `json:"subscriptions"`
 	ConsumerAppID int32  `json:"consumer_app_id"`
+	TimeUpdated   int64  `json:"time_updated"` // Unix seconds
 	// ShortDesc is QueryFiles' blurb field (return_short_description=true).
 	// GetPublishedFileDetails — the resolve-by-id path used by every
 	// Versions() call and by a digit-term Search — never populates it;

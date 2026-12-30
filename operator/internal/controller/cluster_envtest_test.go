@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -171,4 +172,51 @@ func TestCluster_MissingSecret(t *testing.T) {
 		}
 		return true, ""
 	})
+}
+
+// TestCluster_LateSecretIsCheckedAtOnce tests that a Cluster seen before its
+// kubeconfig Secret is checked again when the Secret appears, not only when
+// the two-minute timer fires.
+func TestCluster_LateSecretIsCheckedAtOnce(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withClusterReconciler(ns))
+
+	const name = "late-secret-cluster"
+	cluster := &gameplanev1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: gameplanev1alpha1.ClusterSpec{
+			DisplayName:      "Late Secret Cluster",
+			KubeconfigSecret: gameplanev1alpha1.KubeconfigSecretRef{Name: "late-kubeconfig", Key: "kubeconfig"},
+		},
+	}
+	if err := k8sClient.Create(context.Background(), cluster); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), cluster) })
+
+	waitForMessage := func(want string) {
+		t.Helper()
+		eventually(t, func() (bool, string) {
+			var c gameplanev1alpha1.Cluster
+			if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: name}, &c); err != nil {
+				return false, "get cluster: " + err.Error()
+			}
+			return strings.Contains(c.Status.Message, want), "message = " + c.Status.Message
+		})
+	}
+	waitForMessage("not found")
+
+	// An unreadable kubeconfig needs no reachable cluster to show the re-check.
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "late-kubeconfig",
+			Namespace: ns,
+			Labels:    map[string]string{gameplanev1alpha1.LabelClusterKubeconfig: "true"},
+		},
+		Data: map[string][]byte{"kubeconfig": []byte("not a kubeconfig")},
+	}
+	if err := k8sClient.Create(context.Background(), secret); err != nil {
+		t.Fatalf("create kubeconfig secret: %v", err)
+	}
+	waitForMessage("failed to parse kubeconfig")
 }

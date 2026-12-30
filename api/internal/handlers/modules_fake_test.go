@@ -37,6 +37,7 @@ func fakeKubeClient(objs ...runtime.Object) *kube.Client {
 		kube.GVRs["backups"]:   "BackupList",
 		kube.GVRs["schedules"]: "BackupScheduleList",
 		kube.GVRs["restores"]:  "RestoreList",
+		kube.GVRDNSZone:        "DNSZoneList",
 	}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, gvkr, objs...)
 	return &kube.Client{Dynamic: dyn, Typed: kubefake.NewClientset()}

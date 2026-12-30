@@ -159,6 +159,15 @@ For a malformed row, first inspect the error and take a database backup. Only if
 
 To create a recovery administrator, add `--username recovery-admin --password-stdin`, use `kubectl exec -i` and supply the password from a private file. Prefer a new username. The command rejects a pending invitation even with `--force`. For an existing account, `--force` replaces its password, lifts suspension, sets a manual primary `admin` role, invalidates earlier sessions and tokens, and deletes the account's SFTP keys and SFTP password, as a dashboard password reset does. Pass `--display-name` and `--email` to retain those values. They otherwise default to the username and an empty address. The provider change, optional archive and administrator update commit together. A failure leaves all three unchanged.
 
+While one SSO provider is the only sign-in method and
+`api.oidc.autoRedirect` is `true` (the default), the login page goes straight
+to it (see [Skipping the login page](oidc.md#skipping-the-login-page)). An
+invitation link opens the invitation first.
+The break-glass adds a second method, which stops that. A failed sign-in ends
+on an error response and never returns to the login page, so there is no
+redirect loop. `/login?signed-out` shows the login page in every case. Signing
+out ends the Gameplane session only, not the one at the identity provider.
+
 ### Client IP extraction from forwarded headers
 
 The API records a client IP for every request. Login rate limiting
@@ -270,7 +279,7 @@ new requests always get a fresh lookup. Leaving a stream cancels only that
 subscriber's wait. The API cancels the shared lookup when the last
 subscriber leaves or the service shuts down.
 
-The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
+The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. **Reset to default** in the role editor loads the name and permissions the role shipped with, and the same button is in the editor of the built-in panel roles operator and viewer. Nothing changes until you review and save. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
 
 A member manager can save a role for just one server. Creating it requires member view and invite. Deleting it requires member view and remove. Both operations check the manager’s authority over every permission in the role. Remove assignments and Blocks that refer to the role before deleting it. Only the owner of the live server UID or a primary panel administrator may pass on `members.*` duties. A transfer takes effect before the next membership change, even if the former owner keeps a server Administrator role.
 
@@ -278,7 +287,9 @@ In **Users → Server Role Library → Game Template Roles**, a primary panel ad
 
 The operator records changes to each server’s effective template permission definitions, including while the panel is offline. If a delegated command changes or disappears, rolling back the template leaves that grant suspended on the affected server. A primary panel administrator can review its current meaning and affected users under **Game Template Roles**. Other servers still using the approved version keep it.
 
-Only primary panel admins can use [installed Module actions](module-authoring.md#actions) without a separate permission approval. The panel checks the controlling Module, template UID and effective definition. Delegates need a reviewed mapping. Check each new game command against the server's plugins before approving it. Blocks and required player, power and console permissions apply to both paths.
+Anyone with full console access to a server (`server.view`, `console.send` and `logs.live`) can run the [quick actions of its verified installed Module](module-authoring.md#actions) without a separate permission approval. Such a user can already type the same commands in the console. Where a game has no interactive console, only primary panel admins can run these actions without an approval. The panel checks the controlling Module, template UID and effective definition each time.
+
+Everyone else needs a grant for the exact action, which a primary panel admin reviews and publishes first. The one exception is the verified Team Fortress 2 `broadcast` action. Gameplane ships its review, so it needs only the grant. Check each new game command against the server's plugins before approving it. A delegated action also needs the player, power or other permissions it depends on. A Block on the action, on one of its known effects or on a view that effect requires stops both console users and delegates.
 
 The beta upgrade retires collaborator annotations and previous supplemental bindings installation-wide. The old collaborator endpoint returns 410. Operators can inspect what survived, review verified replacements and leave an item unassigned. [Upgrade and reassignment procedure](upgrades/per-server-access.md)
 
@@ -752,8 +763,11 @@ over mTLS. A capture finalizer deletes its same-namespace anchor and waits for
 garbage collection of Pods, PVC, Secret and Service on expiry, capture deletion
 or GameServer deletion. Do not force-remove the finalizer without cleaning its
 labeled diagnostic resources. Keep the operator and diagnostic namespace
-installed until cleanup finishes. Disabling the deployment option deletes the
-diagnostics namespace and retained files. No games-namespace or RuntimeClass
+installed until cleanup finishes. Setting `capture.enabled=false` stops new node
+captures but keeps the namespace and its files. To remove them, delete the
+captures, wait until they are gone, then run
+`helm uninstall gameplane-node-diagnostics`: it deletes the namespace and every
+file still in it. No games-namespace or RuntimeClass
 exemption is used.
 
 Captures contain player IP addresses and may contain chat or credentials. Exporting
@@ -1609,6 +1623,29 @@ upgrade the official add-ons in the dashboard ([addons.md](addons.md)).
 Leave the setting off when nobody needs it, or when Argo CD or Flux manages the
 install.
 
+### The upgrade that moves features to add-ons
+
+An upgrade from before the add-ons installs those of the features you use
+([upgrade guide](upgrades/split-charts.md)). This is on by default. The Job
+that does it, `gameplane-addon-migration`, has the same rights as the installer
+above, for about five minutes and only in that upgrade.
+
+- Its account, role and binding are created after the main upgrade. The Job
+  deletes the binding when it ends, and Helm deletes the rest, also after a
+  failure. If the `helm` command is cut off, a role without a binding can
+  stay; it gives nobody any right, and the next such upgrade replaces it.
+- If the Job is killed as well, for example with its node, the binding can stay
+  too. Kubernetes then deletes the account together with the Job, one hour
+  after the Job ended, and a binding without its account gives no right.
+  Remove both with
+  `kubectl delete clusterrolebinding,clusterrole gameplane-gameplane-system-addon-migration`.
+- It installs only the seven official add-ons, from the charts in its image.
+- The old settings are in the Secret `gameplane-addon-migration` until every
+  add-on is installed. They name your credential Secrets, not their content.
+
+Set `addonMigration.enabled=false` to be stopped with a list of commands
+instead.
+
 ## Secrets
 
 The operator's Secret authority is namespace-local. Its manager cache, including
@@ -1976,6 +2013,11 @@ servers for people who do not trust each other are collected in
 No internal infrastructure metrics are displayed on the login page or
 any other unauthenticated surface. This is a hard requirement — see
 `web/src/routes/Login.tsx` for the enforcement.
+
+`GET /auth/providers`, which the login page reads before anyone signs in,
+returns the name, kind and label of each enabled sign-in method and one
+boolean, `autoRedirect`: the `api.oidc.autoRedirect` setting. It carries no
+version, cluster name, host, issuer URL, client ID or count.
 
 The API's Prometheus metrics follow the same rule. They are served on a
 dedicated listener (`--metrics-addr`, chart value `api.metricsPort`,

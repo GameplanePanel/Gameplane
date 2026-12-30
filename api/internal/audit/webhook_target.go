@@ -12,6 +12,9 @@ import (
 type WebhookTarget struct {
 	URL  string
 	Auth string
+	// Waiting means that a receiver is installed but cannot get events yet, for
+	// example because its token is missing. The URL is empty then.
+	Waiting bool
 }
 
 // errNoWebhookTarget ends a delivery pass quietly: the receiver went away.
@@ -43,6 +46,17 @@ func (s *WebhookSink) target() WebhookTarget {
 // can be without one.
 func (s *WebhookSink) active() bool {
 	return s != nil && (s.current == nil || s.target().URL != "")
+}
+
+// expected reports whether the sink has a receiver that takes events now or
+// will take them later. Retention holds undelivered rows for such a receiver,
+// but not for one that was uninstalled.
+func (s *WebhookSink) expected() bool {
+	if s == nil || s.current == nil {
+		return s != nil
+	}
+	target := s.target()
+	return target.URL != "" || target.Waiting
 }
 
 // UseTransport sets how the sink connects. Call it before Start.

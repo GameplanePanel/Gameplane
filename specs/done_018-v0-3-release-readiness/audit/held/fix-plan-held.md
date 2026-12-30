@@ -31,7 +31,7 @@ These rules apply to every group below, on top of T055 and CLAUDE.md rules 11–
 7. **Login budget** (buckets.sh header; counted as F-042 does, one `e2e-admin` login per `APIClient` call): `api-auth` 7, `api-roles` 7, `api-rbac` 8, `api-agent` 7, `api-mods` 5, `operator` 5 (its capture tests log in, although the header says the bucket does none), `multicluster` 1 (its own two-cluster job). The ceiling is about 7, so `api-rbac` has no room for overflow. A group that adds E2E either extends an existing test and reuses its session, or adds a new test to `api-mods` or `operator`, which have about two logins of room each. Keep a running tally as the waves land. Any test that writes `helmOverride.roleMappings` must stay out of `api-auth`. Every new E2E function is listed in its bucket, or `buckets.sh verify` fails.
 8. **E2E environment facts** (`deploy/kind/e2e.sh:302-319`): the installs run with `web.enabled=false`, `capture.enabled=true` and the fake OIDC IdP. `networkPolicies.enabled` defaults to `true`. So nginx behaviour isn't visible to the Go E2E suite, and capture and NetworkPolicy objects are.
 9. **CRD changes** (H02, H11, H15, H21, possibly H10) regenerate `zz_generated.deepcopy.go`, `operator/config/crd/`, `charts/gameplane/crds/` and `crd-manifests/` (CLAUDE.md 7). These generated files conflict between branches, so merge CRD-touching branches one at a time and regenerate after each rebase.
-10. **Chart values.** Any new `values.yaml` key must render when the stored values lack it, because kubelab and users upgrade with `--reuse-values` (public F-214). The reverse also holds: `--reuse-values` keeps the previous chart's defaults, so a changed default (for example a narrowed `apiServerCIDRs`, D12) never reaches those installs and needs a release note. CI's `upgrade` bucket runs `helm upgrade` without `--reuse-values` (see H04), so it covers neither case. Only the live upgrade round (T061, OD-023) does.
+10. **Chart values.** Any new `values.yaml` key must render when the stored values lack it, because the test cluster and users upgrade with `--reuse-values` (public F-214). The reverse also holds: `--reuse-values` keeps the previous chart's defaults, so a changed default (for example a narrowed `apiServerCIDRs`, D12) never reaches those installs and needs a release note. CI's `upgrade` bucket runs `helm upgrade` without `--reuse-values` (see H04), so it covers neither case. Only the live upgrade round (T061, OD-023) does.
 
 ## Order at a glance
 
@@ -497,7 +497,7 @@ H27 to H30 were split out of H01, H04, H10 and H13 at the tier-up review. H31 wa
 - **design.pen:** no.
 - **Depends on:**
   - D15: re-own or copy the references, drop them, or fail the Restore?
-  - Live re-verification of F-070 is blocked by OD-021 item 20 (no CSI snapshots on kubelab), and backups need OD-021 items 9 and 16.
+  - Live re-verification of F-070 is blocked by OD-021 item 20 (no CSI snapshots on the test cluster), and backups need OD-021 items 9 and 16.
 - **Overlap:**
   - The restore path with F-049 and F-062.
   - `gameserver_controller.go` with F-045, F-047, F-056, F-058, F-105, F-124, F-179, F-187, F-188 and F-212.

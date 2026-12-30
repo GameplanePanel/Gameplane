@@ -71,6 +71,9 @@ func (m fleetDefinitions) workloadOperations() {
 		namespace(writeEffect("destinations:"+item.key, "destination", item.effect, item.checks, view("destination", "destinations:read")))
 	}
 
+	namespace(writeEffect("dns:publish", "dnsZone", "Publish a new server hostname in a selected DNS zone", "Also requires the hostname edit or server creation. Names already published stay.", view("server", "server.view")))
+	m.selection("dns:publish", FleetSelection{Kind: "dnsZone", Required: true})
+
 	for _, backend := range []string{"node", "server"} {
 		scope := FleetCluster
 		if backend == "server" {

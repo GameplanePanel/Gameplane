@@ -2,7 +2,7 @@
 
 ## Current release
 
-- **Version:** `v0.6.5` (pre-v1), released 2026-12-27. See the [changelog](../CHANGELOG.md).
+- **Version:** `v0.7.0` (pre-v1), released 2026-12-30. See the [changelog](../CHANGELOG.md).
 - **What works today:** see [`README.md`](../README.md) and [`architecture.md`](architecture.md).
 - **Status:** The CRDs, operator, API, agent and dashboard work end to end and are being stabilized for v1. The project is not yet recommended for unattended production.
 
@@ -14,9 +14,8 @@ contains it.
 
 ## In progress
 
-- **Per-server access and finer permissions** ([#1063](https://github.com/GameplanePanel/Gameplane/issues/1063), [PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)): server roles that give each person exactly the actions they need on one server, invitations, and blocks. It replaces today's access model, so upgrading will need an access reset. It is in testing as the v0.7.0 beta pre-releases. <!-- doc-versions: historical -->
 - **Tested capacity figures:** a 100-game tier under worker loss, cold starts and backup load ([#975](https://github.com/GameplanePanel/Gameplane/issues/975)), and packet loss and latency on relay routes ([#976](https://github.com/GameplanePanel/Gameplane/issues/976)). Until they are done, [the sizing guide](sizing.md) gives defaults and a method, not a tested number of servers. How the panel itself copes with many servers is measured on the [scalability page](scalability.md).
-- **PostgreSQL by default for new installs** ([spec 055](../specs/055-ha-postgres-default/spec.md)): the chart can already create the panel database with CloudNativePG ([PR #1393](https://github.com/GameplanePanel/Gameplane/pull/1393)), back it up every day ([PR #1395](https://github.com/GameplanePanel/Gameplane/pull/1395)) and keep its PostgreSQL version until you ask ([PR #1396](https://github.com/GameplanePanel/Gameplane/pull/1396)). This is opt-in and experimental since v0.6.5. Making it the default for new installs, while existing SQLite installs stay as they are, is still to do.
+- **PostgreSQL by default for new installs** ([spec 055](../specs/055-ha-postgres-default/spec.md)): the chart can already create the panel database with CloudNativePG ([PR #1393](https://github.com/GameplanePanel/Gameplane/pull/1393)), back it up every day ([PR #1395](https://github.com/GameplanePanel/Gameplane/pull/1395)) and keep its PostgreSQL version until you ask ([PR #1396](https://github.com/GameplanePanel/Gameplane/pull/1396)). This is opt-in and experimental since v0.6.5. Making it the default for new installs, while existing SQLite installs stay as they are, is still to do. <!-- doc-versions: historical -->
 - **Split the Helm chart** ([spec 058](../specs/058-split-helm-chart/spec.md)): optional features such as monitoring, DNS, SFTP and the telemetry receiver move into add-on charts of their own, so the main chart stays under the size limit of a k3s `HelmChart` object. The pull requests are in review, starting with [PR #1437](https://github.com/GameplanePanel/Gameplane/pull/1437).
 - **Encrypt every internal connection** ([spec 057](../specs/057-encrypt-internal-connections/spec.md)): every connection between two Gameplane parts uses mutual TLS, each part has its own certificate from one certificate authority, and each receiver lets in only the callers it expects ([certificates](certificates.md)). The release after it stops trusting the certificates from before. The pull requests are in review, starting with [PR #1455](https://github.com/GameplanePanel/Gameplane/pull/1455).
 - **Code cleanup for v1** ([spec 028](../specs/028-split-big-packages/spec.md)): splitting the largest packages and files, with no change in behaviour. The tooling is merged; the moves have not started.
@@ -27,17 +26,14 @@ contains it.
 
 v1 waits for these:
 
-- **Per-server access.** The new access model has to land before v1, because
-  existing installs must reset access when they upgrade to it
-  ([PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)).
 - **Reliable backup recovery.** [PR #1363](https://github.com/GameplanePanel/Gameplane/pull/1363), released in
-  v0.6.5, fixed the bugs the recovery drills found. Two gaps stay open: restores can fail on
+  v0.6.5, fixed the bugs the recovery drills found. Two gaps stay open: restores can fail on <!-- doc-versions: historical -->
   storage that ignores `fsGroup`, such as the k3s default `local-path`, for
   the official modules that do not name the user their game runs as; and
   nothing checks a backup repository for damage.
 - **HTTPS only for the remaining outside addresses.** Backup repositories and
-  module and theme sources can still be set to plain HTTP. This follows
-  per-server access.
+  module and theme sources can still be set to plain HTTP. This has
+  not started.
 
 ---
 
@@ -52,8 +48,8 @@ These have a written spec and no code yet. None of them blocks v1.
 - **Module addons** ([spec 054](../specs/054-module-addons/spec.md)): a game module can bring its own screens to each server. Rust comes first, with a rich player list, chat log, timed bans, scheduled commands and a live map; a smaller one for Minecraft Java follows.
 - **Safer restore of servers with several volumes** ([spec 048](../specs/048-safe-multivolume-restore/spec.md)): when restoring an uploaded archive fails partway, the server's old data is put back.
 - **Import Pterodactyl eggs** ([spec 056](../specs/056-egg-import/spec.md)): a panel admin gives Gameplane a Pterodactyl or Pelican egg and gets a normal game template, with the install step, config-line changes and stop methods eggs rely on.
-- **Changelog when updating a module** ([spec 059](../specs/059-module-update-changelog/spec.md)): the Modules page shows what changes before you update a module, for every version in between that has notes, says which versions have none, and warns about steps such as copying a world first. It starts after per-server access is merged.
-- **Shared code repositories** ([spec 051](../specs/051-shared-code-repos/spec.md)): one copy of the CRD types and small helpers that the split components repeat today. It starts after per-server access is merged.
+- **Changelog when updating a module** ([spec 059](../specs/059-module-update-changelog/spec.md)): the Modules page shows what changes before you update a module, for every version in between that has notes, says which versions have none, and warns about steps such as copying a world first.
+- **Shared code repositories** ([spec 051](../specs/051-shared-code-repos/spec.md)): one copy of the CRD types and small helpers that the split components repeat today.
 
 ### Production-readiness hardening (planned)
 
@@ -63,7 +59,7 @@ Wanted for v1, but not blocking it:
   [disaster recovery runbook](disaster-recovery.md) and the
   [panel recovery guide](panel-recovery.md) exist, and an e2e test
   backs up, wipes and restores a server on every run that covers backups. The
-  whole-cluster drill ships since v0.6.5.
+  whole-cluster drill ships since v0.6.5. <!-- doc-versions: historical -->
 - **Sizing guidance from real workloads**, which waits on the capacity tests
   above.
 
@@ -176,6 +172,15 @@ Total: 35 modules.
 ---
 
 ## Shipped releases
+
+### Shipped in v0.7.0 (2026-12-30) <!-- doc-versions: historical -->
+
+- [Per-server access](security.md#per-server-access): server roles, Blocks, invitations and approved quick actions give each person exactly the rights they need on one server. Upgrading from 0.6.x needs an [access reset](upgrades/per-server-access.md).
+- A separate permission to publish server names in a DNS zone.
+- A warning and a backup before a risky game version change.
+- Counter-Strike 2 Workshop collections can be installed from the dashboard.
+
+Full list: [changelog](../CHANGELOG.md).
 
 ### Shipped in v0.6.5 (2026-12-27) <!-- doc-versions: historical -->
 

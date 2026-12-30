@@ -182,6 +182,7 @@ export interface BackupCreate {
   serverRef: { name: string };
   repoRef?: { name: string; key: string };
   strategy?: "restic-snapshot" | "volume-snapshot";
+  powerPolicy?: "preserve" | "stop-copy-restart";
   quiesce?: boolean;
   tags?: string[];
   /** Either name (explicit) or generateName (server-assigned) must be set. */
@@ -328,7 +329,8 @@ export const Auth = {
     name && name !== "helm"
       ? `/auth/oidc/${encodeURIComponent(name)}/start`
       : "/auth/oidc/start",
-  // Public, pre-auth: which login methods are enabled + their labels.
+  // Public, pre-auth: which login methods are enabled + their labels, and
+  // whether a lone SSO provider skips the login page.
   providers: () => api<LoginProvidersResp>("/auth/providers"),
   // Public, pre-auth: the instance default language tag only (spec 019).
   locale: () => api<{ defaultLanguage: string }>("/auth/locale"),

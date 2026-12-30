@@ -1,8 +1,8 @@
 # Contract: settings that move (spec 058)
 
-## Old settings that stop the upgrade
+## Old settings
 
-The main chart of the split release fails the render when any of these is true, with one message that lists every one found, the add-on to install and the upgrade guide.
+An upgrade on a live cluster moves the feature of each of these that is true to its add-on ([migration.md](migration.md)). Where that is not possible the main chart of the split release fails the render, with one message that lists every one found, the add-on to install and the upgrade guide.
 
 | Old setting in `gameplane` | Add-on | Same settings in the add-on |
 |---|---|---|

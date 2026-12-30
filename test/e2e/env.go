@@ -5,6 +5,7 @@
 package e2e
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -395,9 +396,10 @@ func (e *Env) portForwardContext(ctx context.Context, t *testing.T, ns, target s
 	return 0, nil
 }
 
-// tryPortForward starts one `kubectl port-forward` on a free local port and
-// waits until the tunnel is usable. It returns the port and a stop func, or
-// an error if the forward never became ready (the caller retries).
+// tryPortForward starts one `kubectl port-forward` on a local port that
+// kubectl picks and waits until the tunnel is usable. It returns the port and
+// a stop func, or an error if the forward never became ready (the caller
+// retries).
 //
 // A part of Gameplane that has moved its port to TLS is reached there, through
 // a relay in this process (tls_forward.go): the test keeps a plain local
@@ -406,10 +408,6 @@ func (e *Env) portForwardContext(ctx context.Context, t *testing.T, ns, target s
 // The caller owns the forward until stop runs. Its context must cover
 // every dependent cleanup as well as the requests in the test body.
 func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort int) (int, func(), error) {
-	local, err := freePort(ctx)
-	if err != nil {
-		return 0, nil, fmt.Errorf("free port: %w", err)
-	}
 	for _, arg := range []string{ns, target} {
 		if strings.ContainsAny(arg, "|;&$`<>()\\") {
 			return 0, nil, fmt.Errorf("kubectl arg rejected (shell metachar): %q", arg)
@@ -427,10 +425,13 @@ func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort 
 		"port-forward",
 		"-n", ns,
 		target,
-		fmt.Sprintf("%d:%d", local, remotePort),
+		fmt.Sprintf(":%d", remotePort),
 	}
 	cmd := exec.CommandContext(ctx, "kubectl", args...)
-	cmd.Stdout = io.Discard
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return 0, nil, fmt.Errorf("port-forward output: %w", err)
+	}
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
 		return 0, nil, fmt.Errorf("start port-forward: %w", err)
@@ -450,6 +451,11 @@ func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort 
 	// steadier readiness signal, and allow a generous window for a busy
 	// runner to establish the forward.
 	deadline := time.Now().Add(45 * time.Second)
+	local, err := forwardedPort(stdout, time.Until(deadline))
+	if err != nil {
+		stop()
+		return 0, nil, err
+	}
 	streak := 0
 	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
 	for time.Now().Before(deadline) {
@@ -480,21 +486,35 @@ func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort 
 	return 0, nil, fmt.Errorf("not ready within deadline on 127.0.0.1:%d", local)
 }
 
-// freePort returns an OS-allocated free TCP port on 127.0.0.1. There's a
-// small race between releasing the port and kubectl binding it, but in
-// practice the window is too short to matter for e2e tests.
-func freePort(ctx context.Context) (int, error) {
-	lc := net.ListenConfig{}
-	l, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, fmt.Errorf("listen for free port: %w", err)
+// forwardedPort returns the local port that kubectl reports in its output.
+// kubectl picks the port and keeps it, so parallel tests never share one. A
+// port picked here and released for kubectl can be handed to two tests at
+// once: the second kubectl fails to listen, its test silently uses the first
+// tunnel, and loses it when the first test stops.
+func forwardedPort(stdout io.Reader, timeout time.Duration) (int, error) {
+	ports := make(chan int, 1)
+	go func() {
+		defer close(ports)
+		// Read until kubectl exits: it logs a line for every connection.
+		lines := bufio.NewScanner(stdout)
+		found := false
+		for lines.Scan() {
+			var port, remote int
+			if _, err := fmt.Sscanf(lines.Text(), "Forwarding from 127.0.0.1:%d -> %d", &port, &remote); err == nil && !found {
+				found = true
+				ports <- port
+			}
+		}
+	}()
+	select {
+	case port, ok := <-ports:
+		if !ok {
+			return 0, errors.New("kubectl port-forward exited before it opened a port")
+		}
+		return port, nil
+	case <-time.After(timeout):
+		return 0, errors.New("kubectl port-forward did not report its port in time")
 	}
-	defer func() { _ = l.Close() }()
-	addr, ok := l.Addr().(*net.TCPAddr)
-	if !ok {
-		return 0, fmt.Errorf("unexpected listener addr type %T", l.Addr())
-	}
-	return addr.Port, nil
 }
 
 // insecureCookieJar is a minimal http.CookieJar that ignores the Secure

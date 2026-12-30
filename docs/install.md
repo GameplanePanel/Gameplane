@@ -46,7 +46,7 @@ versions are listed in [version compatibility](compatibility.md).
 
 The chart and its images are published to the GitHub Container Registry (GHCR)
 as OCI artifacts — no `helm repo add` needed. Install a tagged release straight
-from the registry (replace `<version>` with a release, e.g. `0.6.5`).
+from the registry (replace `<version>` with a release, e.g. `0.7.0`).
 CloudNativePG comes first, once per cluster, because it runs the panel's
 [database](#database):
 
@@ -572,6 +572,10 @@ Top-level knobs (see `values.yaml` for the full list):
     (Keycloak, Authentik, Google) live in [oidc.md](oidc.md). `issuer` must be
     an `https://` URL: an `http://` issuer fails the chart render (see
     [URLs that carry credentials](security.md#urls-that-carry-credentials))
+  - `autoRedirect` (default `true`): when one SSO provider is the only way to
+    sign in, skip the login page and go straight to it. It also applies to a
+    provider added in the dashboard, with `api.oidc.enabled` left `false`. See
+    [Skipping the login page](oidc.md#skipping-the-login-page).
   - `roleRules`: ordered list of `{group, role}` rules (default `[]`). The first
     rule whose group the user is in decides the role; `role` is any built-in or
     custom role. Prefer it to the per-role `roleMappings` below; setting both
@@ -1456,9 +1460,9 @@ helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
   -f "${RELEASE_VALUES:?set the path to your release values}"
 ```
 
-Then upgrade each [add-on](addons.md#upgrade) to the same version. If the upgrade stops
-because an optional feature moved to an add-on, follow the
-[upgrade guide of the split](upgrades/split-charts.md).
+Then upgrade each [add-on](addons.md#upgrade) to the same version. An upgrade
+from before the add-ons moves the optional features you use by itself, or stops and
+says what to do. See the [upgrade guide of the split](upgrades/split-charts.md).
 
 CRDs are brought up to date automatically by the chart's pre-install/pre-upgrade hook —
 see [Helm CRD caveat](#helm-crd-caveat).

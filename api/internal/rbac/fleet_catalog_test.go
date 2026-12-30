@@ -33,7 +33,7 @@ security:rootOverrides:read security:rootOverrides:enable security:rootOverrides
 		{FleetNamespace, false, `servers:inventory servers:create templates:use audit:scope:read bindings:read bindings:assign bindings:revoke
 scopeRoles:read scopeRoles:create scopeRoles:edit scopeRoles:delete destinations:use destinations:create destinations:edit destinations:delete
 destinations:replaceCredential captures:server:read captures:server:enable captures:server:disable captures:server:start
-captures:server:stop captures:server:download captures:server:delete`},
+captures:server:stop captures:server:download captures:server:delete dns:publish`},
 	}
 	seen := map[string]bool{}
 	for _, list := range lists {
@@ -55,7 +55,7 @@ captures:server:stop captures:server:download captures:server:delete`},
 		}
 	}
 	catalog := FleetCatalog()
-	if len(seen) != 125 || len(catalog) != len(seen) {
+	if len(seen) != 126 || len(catalog) != len(seen) {
 		t.Fatalf("contract has %d keys, registry has %d", len(seen), len(catalog))
 	}
 	if _, ok := LookupFleetPermission("*"); ok || !ValidPermission("themes:manage") {

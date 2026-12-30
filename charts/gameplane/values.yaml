@@ -221,7 +221,7 @@ operator:
   # Images the operator injects into game/backup pods. Retag these to a
   # private registry mirror for air-gapped installs (Docker Hub blocked).
   configInitImage: busybox:1.38.0
-  resticImage: restic/restic:0.19.1
+  resticImage: restic/restic:0.20.0
   # Bounds for the restic backup and restore Jobs the operator creates.
   # backupJobBackoffLimit: retries before a Job is marked Failed (>= 0).
   # backupJobActiveDeadlineSeconds: wall-clock cap per Job (> 0), so a stuck
@@ -530,6 +530,11 @@ api:
     # Label for the OIDC login button (no hostname — shown pre-auth). Default
     # is "Single sign-on" when unset, matching the API's own flag default.
     displayName: ""
+    # When one SSO provider is the only way to sign in (local accounts are
+    # turned off), the login page sends people straight to it. Set false to
+    # always show the login page. Applies to every install, also when enabled
+    # is false above and the provider was added in the dashboard.
+    autoRedirect: true
     # OIDC claim name containing group/role memberships. Default: "groups"
     # if empty or omitted. Examples: "groups", "roles", "membership",
     # "department".
@@ -869,6 +874,14 @@ clusterOps:
   # ClusterIP), which a joining node or an off-cluster kubectl cannot reach.
   externalAddress: ""
 
+# Seven optional features are add-on charts (docs/addons.md). An upgrade from
+# before that split moves the ones you use: a Job installs their add-ons with
+# your old settings and keeps their data. The Job's service account is close to
+# cluster admin and exists only while it runs. Set false to be stopped with the
+# list of commands instead, and move by hand (docs/upgrades/split-charts.md).
+addonMigration:
+  enabled: true
+
 # Lets the main admin install and upgrade the official add-ons in the
 # dashboard (Admin Settings, Add-ons). It adds a Pod that runs Helm on the
 # add-on charts of its own image. Off by default: that Pod's service account
@@ -968,7 +981,7 @@ defaultModuleSource:
     # own cluster). Bump this ref only in lockstep with a chart release that
     # was actually tested against the matching module-repo tag. Set to
     # "master" explicitly if you want the bleeding edge instead.
-    ref: v0.6.5
+    ref: v0.7.0
     subPath: ""           # module directories live at the repo root
   oci:
     url: ghcr.io/gameplanepanel/gameplane-modules

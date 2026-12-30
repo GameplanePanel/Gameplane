@@ -691,8 +691,9 @@ version without this protocol, return to one writer before changing images. A
 session created on either API works on both, and logout and credential changes
 affect the next request on either replica. Consoles, event streams and
 file transfers recheck their credentials and permissions every 2.5 seconds.
-Each check has a 2.5-second deadline. The API closes the affected stream
-within five seconds of revocation or a failed check. Checks for the same
+Each check has a 2.5-second deadline and repeats a failed read once within it.
+The API closes the affected stream within five seconds of revocation or of a
+check that still fails, and logs `stream closed by access recheck`. Checks for the same
 scope can share a live lookup. Each server stream still checks the
 workload identity and the caller's current grants. See
 [per-server access](security.md#per-server-access). Provider edits,

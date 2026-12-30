@@ -25,7 +25,7 @@ import { Roles } from "@/lib/endpoints";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
-const selectedTargetKeys = new Set(["servers:security","templates:use","destinations:use","cluster:registrations:read","cluster:remove","cluster:configureGateway","cluster:joinNode","cluster:issueKubeconfig","cluster:replaceKubeconfig"]);
+const selectedTargetKeys = new Set(["servers:security","templates:use","destinations:use","dns:publish","cluster:registrations:read","cluster:remove","cluster:configureGateway","cluster:joinNode","cluster:issueKubeconfig","cluster:replaceKubeconfig"]);
 type TargetOptions = Record<string,{id:string;name:string;namespace?:string}[]>;
 
 export interface RoleEditorModalProps {
@@ -56,6 +56,7 @@ export function RoleEditorModal({
   );
 
   const [choices,setChoices]=useState<Record<string,string[]>>(role?.selections??{});
+  const [resetDone, setResetDone] = useState(false);
   const duties = groups.flatMap(group=>group.permissions);
   const permissions = Array.from(selectedPerms);
   const withdrawn = permissions.filter(key => !duties.some(duty=>duty.key===key));
@@ -110,6 +111,16 @@ export function RoleEditorModal({
   });
 
   const locked = !!unavailable || save.isPending || preview.isPending;
+  const defaults = role?.defaults;
+  const atDefaults = !!defaults && description === defaults.description && !Object.keys(selected).length &&
+    selectedPerms.size === defaults.permissions.length && defaults.permissions.every(key => selectedPerms.has(key));
+  function loadDefaults() {
+    if (!defaults) return;
+    setDescription(defaults.description);
+    setSelectedPerms(new Set(defaults.permissions));
+    setChoices({});
+    setResetDone(true);
+  }
 
   return (
     <ModalBackdrop
@@ -181,7 +192,17 @@ export function RoleEditorModal({
           </>}
         </ModalBody>
 
-        <ModalFooter className="flex items-center justify-end gap-2">
+        <ModalFooter className="flex flex-wrap items-center justify-end gap-2">
+          {defaults && !reviewed && <div className="me-auto flex flex-wrap items-center gap-2">
+            <Button variant="ghost" size="sm" className="h-9 px-4" isDisabled={locked || atDefaults} onPress={loadDefaults}>
+              {intl.formatMessage(accessMessages.resetToDefault)}
+            </Button>
+            <span role="status" className="text-xs text-muted">{resetDone && atDefaults && intl.formatMessage({
+              id: "web.components.ui.role_editor_modal.defaults_loaded", defaultMessage: "Defaults loaded. Save to apply.",
+              description: "Role editor modal: note after Reset to default filled the form; nothing is saved yet",
+            })}</span>
+          </div>}
+          <div className="flex items-center gap-2">
           <Button
             variant="ghost"
             size="sm"
@@ -203,7 +224,8 @@ export function RoleEditorModal({
                 ? intl.formatMessage({ id: "web.components.ui.role_editor_modal.create_role", defaultMessage: "Create role", description: "Role editor modal: save button label when creating a role" })
                 : intl.formatMessage({ id: "web.components.ui.role_editor_modal.save_role", defaultMessage: "Save role", description: "Role editor modal: save button label when editing a role" })}
           </Button>
-          </ModalFooter>
+          </div>
+        </ModalFooter>
         </ModalDialog>
       </ModalContainer>
     </ModalBackdrop>

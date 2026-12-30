@@ -44,7 +44,7 @@ function pickerOptions({versions, customVersion}: GameTemplate["spec"]) {
   const ranges = (values: NonNullable<typeof customVersion>["images"]) =>
     values.map(({below, image, runtimeTag}) => ({below, runtimeTag: runtimeTag ?? imageTag(image ?? "")}));
   return {
-    versions: versions?.map(({id,displayName,loader,default: primary})=>({id,displayName,loader,default:primary})),
+    versions: versions?.map(({id,displayName,loader,gameVersion,default: primary})=>({id,displayName,loader,gameVersion,default:primary})),
     customVersion: customVersion && {
       displayName:customVersion.displayName, placeholder:customVersion.placeholder, pattern:customVersion.pattern,
       selectionOnly:true,

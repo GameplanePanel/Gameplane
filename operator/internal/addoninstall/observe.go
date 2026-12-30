@@ -90,7 +90,8 @@ func (i *Installer) latestRelease(ctx context.Context, n addon.Name) (release, e
 	newest := revisions[newestFirst[0]]
 	latest := release{status: newest.Labels["status"], secret: newest}
 	attempt := newest.Labels[attemptLabel]
-	latest.ownAttempt = attempt != "" && !slices.ContainsFunc(newestFirst[1:], func(revision int) bool {
+	ours := attempt != "" && strings.HasPrefix(attempt, migrationAttempt) == i.migrating
+	latest.ownAttempt = ours && !slices.ContainsFunc(newestFirst[1:], func(revision int) bool {
 		return revisions[revision].Labels[attemptLabel] == attempt
 	})
 	for _, revision := range newestFirst {

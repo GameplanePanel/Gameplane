@@ -41,11 +41,31 @@ when the dashboard is open to the internet. Then use Traefik with its
 ingress-nginx provider instead, as in the
 [production install](production.md#ingress-controller).
 
+Traefik with its normal settings must know the dashboard's certificate first,
+or it answers every request with an error: do the step in
+[Traefik](networking.md#traefik) before you install or upgrade.
+
 Keeping Traefik with its normal settings also works for the dashboard
-(`--set ingress.className=traefik`) once Traefik knows the dashboard's
-certificate; see [Traefik](networking.md#traefik). The chart's nginx annotations
-for upload size, long-lived connections and rate limits then do nothing, and
-that setup is not tested.
+(`--set ingress.className=traefik`),
+but the chart's nginx annotations for upload size, long-lived connections and
+rate limits then do nothing, and CI does not test that setup. Traefik also cuts
+off uploads that take longer than 60 seconds. To lift that limit for everything
+behind its HTTPS port, apply this with `kubectl`:
+
+```yaml
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      websecure:
+        transport:
+          respondingTimeouts:
+            readTimeout: 0
+```
 
 ## 2. Install CloudNativePG
 
