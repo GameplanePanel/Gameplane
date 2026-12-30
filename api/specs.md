@@ -1,6 +1,6 @@
 # api — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** github.com/GameplanePanel/gameplane/api
 
 ## Purpose
@@ -153,7 +153,7 @@ HTTP metrics (`internal/httpmetrics`, mounted before every other middleware): `g
 - Dashboard and fleet server lists pin the registration and namespace before enumeration. For multiple servers, `/fleet/servers` verifies the original names and UIDs against an independent list with its own continuation tokens, bounded to ten 200-row pages per scope on each pass. A single candidate gets one live read. Only verified rows are projected. A failed verification page reports partial coverage to authorized readers and cannot expose a hidden scope. The single-namespace `/servers` endpoint can use individual reads when its input is only part of a collection. Only unpinned catalog templates can be shared across rows. Both paths recheck the credential, policy and scope before returning results.
 - Inventory policy reads group up to 200 consecutive UIDs in one registration and namespace at a time within the same database transaction. Each group shares the underlying role and publication rows. The evaluator checks each server's direct assignments, proof, approved permission epochs, departure history and Blocks independently. A later page failure invalidates the database read. The final read observes revocations made during projection.
 - The API reads each pinned template by its exact ConfigMap name and verifies its owner and content. It needs no ConfigMap list permission. With default Kubernetes settings the typed and dynamic workload clients each allow 30 requests per second and a burst of 60. Exact snapshot, origin and departure reads share a separate limit of 200 per second, a burst of 100 and at most 16 in flight per cluster client. Explicit client limits stay in force without a second rate budget.
-- For a caller limited to individual servers, the dashboard and fleet lists can rule out unassigned UIDs using current ownership and batched membership reads before loading templates. Every remaining candidate still needs a live access decision. Fleet template lookups leave up to one second of the remaining scope deadline for final policy and identity checks. A missing snapshot, origin or history record marks the result partial only if the affected server passes the final visibility check. A hidden sibling cannot add a warning to the response. An independent grant can still expose a verified UID. An inaccessible schema masks all configuration values, unavailable declarations grant nothing, and unresolved template role Blocks continue to apply.
+- For a caller limited to individual servers, the dashboard and fleet lists can rule out unassigned UIDs using current ownership and batched membership reads before loading templates. Every remaining candidate still needs a live access decision. Fleet template lookups leave up to one second of the remaining scope deadline for final policy and identity checks. A missing snapshot, origin or history record marks the result partial only if the affected server passes the final visibility check. If the server was deleted or replaced after it was listed, its row is dropped without a warning. A hidden sibling cannot add a warning to the response. An independent grant can still expose a verified UID. An inaccessible schema masks all configuration values, unavailable declarations grant nothing, and unresolved template role Blocks continue to apply.
 - `GET /servers/{name}/access` returns action availability for the selected live target. `POST /servers/{name}/access/preview` evaluates specific actions, selectors and operations, including prerequisite views. Ordinary callers receive the decision without privileged grant or Block details. A concurrent controller update to labels or annotations can trigger a new projection on the same authorized server. A change of identity, server specification, session or policy invalidates the result.
 - `/servers/{name}/capabilities` — GET: the same selected-server read authorization and live-UID check. Returns `{target,capture:{enabled,files,state,defaultRetentionSeconds,maxRetentionSeconds,defaultMaxDurationSeconds,defaultMaxSizeBytes}}`. State is `ready`, `unsupported` or `unavailable`; these are transport capabilities, not permissions. Local settings come from CaptureConfig; remote settings come from the authenticated selected gateway and never from central capture defaults.
 - `/servers` — GET, POST: list and create GameServer CRDs. POST and `:clone` reject a name that cannot name the server's Services (`<name>` and `<name>-agent` must be DNS-1035 labels, so a lowercase letter first and at most 57 characters) with 422 `server.lifecycle.name_invalid` before any other check; the apiserver alone would accept names such as `7d2d`.
@@ -819,10 +819,10 @@ The API resolves the actual server or node capture backend before authorizing th
 
 **External (go.mod):**
 - `github.com/go-chi/chi/v5` v5.5.0 — HTTP router, middleware
-- `github.com/coder/websocket` v1.8.16 — WebSocket upgrade + streaming
+- `github.com/coder/websocket` v1.8.17 — WebSocket upgrade + streaming
 - `github.com/coreos/go-oidc/v3` v3.22.0 — OIDC provider discovery + token validation
 - `github.com/go-jose/go-jose/v4` v4.1.9 — OIDC JWT parsing (transitive via go-oidc)
-- `github.com/jackc/pgx/v5` v5.13.0 — PostgreSQL driver (build tag: postgres, experimental)
+- `github.com/jackc/pgx/v5` v5.14.1 — PostgreSQL driver (build tag: postgres, experimental)
 - `github.com/minio/minio-go/v7` v7.4.1 — S3-compatible client (audit sink)
 - `github.com/prometheus/client_golang` v1.25.0 — Prometheus metrics
 - `modernc.org/sqlite` v1.64.0 — SQLite driver (production, tested)
