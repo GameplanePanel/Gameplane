@@ -134,8 +134,13 @@ func TestImageDefaultUser_OverrideKeepsInitContainerUser(t *testing.T) {
 	}
 	modpackReadyIs(t, ns, "pack", "True")
 	removePack(t, ns, "pack", `{"requestId":"r1","backupFirst":false}`)
-	annotationGone(t, ns, "pack", gameplanev1alpha1.ModpackRemoveAnnotation)
+	eventually(t, func() (bool, string) {
+		return wipeInitOf(t, ns, "pack") != nil, "no wipe step yet"
+	})
+	// Reports the rollout as finished, which the operator waits for before it
+	// clears the annotation.
 	modpackReadyIs(t, ns, "pack", "True")
+	annotationGone(t, ns, "pack", gameplanev1alpha1.ModpackRemoveAnnotation)
 	wipe := wipeInitOf(t, ns, "pack")
 	if wipe == nil || wipe.SecurityContext == nil || wipe.SecurityContext.RunAsUser == nil || *wipe.SecurityContext.RunAsUser != 1000 {
 		t.Fatalf("wipe step = %+v, want it to run as 1000", wipe)
