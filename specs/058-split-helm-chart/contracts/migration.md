@@ -43,7 +43,9 @@ A feature is off from the main upgrade until its add-on runs.
 - It takes a finished add-on off the Secret and deletes the Secret with the last one.
 - It writes a failure to the ConfigMap `gameplane-addon-migration`, one key per add-on, in the shape of `Run` in [panel-install.md](panel-install.md). Its text is Helm's own reason.
 - It ends well in every case, so a failed add-on never fails the main upgrade.
-- It deletes its ClusterRoleBinding itself. Helm deletes the rest, after success and after failure.
+- It deletes its ClusterRoleBinding itself, with a time limit of its own, also when Kubernetes stops the Pod. Helm deletes the rest, after success and after failure.
+- It makes itself the owner of its ServiceAccount. If both `helm` and the Job are cut off, Kubernetes deletes the account with the Job, one hour after the Job ended, and the binding that stays gives no right.
+- A telemetry receiver that ran without a volume, because its values had no `persistence` block, keeps running without one. The template finds that out from the live objects: a values file without the block meant a volume.
 
 ## A failed add-on
 

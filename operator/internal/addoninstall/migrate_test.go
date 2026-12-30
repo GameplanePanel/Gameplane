@@ -17,6 +17,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/addon"
 )
@@ -196,5 +198,72 @@ func TestMigrationFailure(t *testing.T) {
 	again.Run(t.Context())
 	if failures, err = core.ConfigMaps(testNamespace).Get(t.Context(), addon.MigrationConfigMap, metav1.GetOptions{}); err != nil || len(failures.Data) != 0 {
 		t.Fatalf("failures after the retry = %v, %v", failures, err)
+	}
+}
+
+// failOnce makes the first call of this kind fail and returns how many came.
+func failOnce(t *testing.T, m *Migration, verb, resource string) *int {
+	t.Helper()
+	client, ok := m.Installer.Client.(*fake.Clientset)
+	if !ok {
+		t.Fatalf("client is a %T", m.Installer.Client)
+	}
+	calls := 0
+	client.PrependReactor(verb, resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+		calls++
+		return calls == 1, nil, errors.New("the API server is busy")
+	})
+	return &calls
+}
+
+func TestMigrationRights(t *testing.T) {
+	account := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "mover", Namespace: testNamespace}}
+	helm := newFakeHelm()
+	m := migrationOf(t, helm, []addon.Name{addon.SFTP}, account)
+	m.ServiceAccount, m.JobName, m.JobUID = "mover", "move", "job-uid"
+	deletes := failOnce(t, m, "delete", "clusterrolebindings")
+	// Kubernetes stops the Pod in the middle of the work: the rights go all the same.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	helm.run = func(context.Context) error {
+		cancel()
+		return errors.New("stopped")
+	}
+	m.Run(ctx)
+
+	if *deletes != 2 {
+		t.Fatalf("the binding was deleted %d times, want a second try", *deletes)
+	}
+	requireNoRights(t, m)
+	got, err := m.Installer.Client.CoreV1().ServiceAccounts(testNamespace).Get(t.Context(), "mover", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: "move", UID: "job-uid"}}
+	if !reflect.DeepEqual(got.OwnerReferences, want) {
+		t.Fatalf("owners of the account = %+v, want %+v", got.OwnerReferences, want)
+	}
+}
+
+// A failure that cannot be cleared keeps the add-on on the list.
+func TestMigrationSettleOrder(t *testing.T) {
+	m := migrationOf(t, newFakeHelm(), []addon.Name{addon.SFTP})
+	failOnce(t, m, "patch", "configmaps")
+	if err := m.settle(t.Context(), addon.SFTP); err == nil {
+		t.Fatal("the failure was not cleared, and settle reports success")
+	}
+	left := func() bool {
+		secret, err := m.Installer.Client.CoreV1().Secrets(testNamespace).Get(t.Context(), MigrationSecret, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok := secret.Data[string(addon.SFTP)]
+		return ok
+	}
+	if !left() {
+		t.Fatal("the add-on is off the list although its failure is still written down")
+	}
+	if err := m.settle(t.Context(), addon.SFTP); err != nil || left() {
+		t.Fatalf("second try: %v, still on the list: %v", err, left())
 	}
 }

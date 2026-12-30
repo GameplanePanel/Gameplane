@@ -1628,12 +1628,17 @@ install.
 An upgrade from before the add-ons installs those of the features you use
 ([upgrade guide](upgrades/split-charts.md)). This is on by default. The Job
 that does it, `gameplane-addon-migration`, has the same rights as the installer
-above, for less than five minutes and only in that upgrade.
+above, for about five minutes and only in that upgrade.
 
 - Its account, role and binding are created after the main upgrade. The Job
   deletes the binding when it ends, and Helm deletes the rest, also after a
   failure. If the `helm` command is cut off, a role without a binding can
   stay; it gives nobody any right, and the next such upgrade replaces it.
+- If the Job is killed as well, for example with its node, the binding can stay
+  too. Kubernetes then deletes the account together with the Job, one hour
+  after the Job ended, and a binding without its account gives no right.
+  Remove both with
+  `kubectl delete clusterrolebinding,clusterrole gameplane-gameplane-system-addon-migration`.
 - It installs only the seven official add-ons, from the charts in its image.
 - The old settings are in the Secret `gameplane-addon-migration` until every
   add-on is installed. They name your credential Secrets, not their content.
