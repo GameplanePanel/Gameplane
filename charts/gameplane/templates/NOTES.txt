@@ -86,6 +86,18 @@ WARNING: this cluster has {{ $nodes }} machine(s) that can run the database and
 its loss. On a single machine set api.db.bundled.instances=1 to save memory.
 {{- end }}
 {{- end }}
+{{- with (include "gameplane.oldFeatures" . | fromJson).move }}
+
+This upgrade moves these optional features to add-on charts of their own, with
+the settings and data they had:
+{{- range . }}
+  gameplane-{{ . }}
+{{- end }}
+Look at them with "helm list -n {{ $.Release.Namespace }}" or in Admin settings, Add-ons. One that is
+missing there says why, and the same upgrade run once more tries it again. When
+all are there, take their old settings out of your values: they have no effect
+any more. docs/upgrades/split-charts.md names them and the new ones.
+{{- end }}
 {{- /* Add-on charts (spec 058) are upgraded on their own; say which ones are left behind. */}}
 {{- $addons := list }}
 {{- range (dig "items" (list) (lookup "v1" "ConfigMap" .Release.Namespace "" | default dict)) }}

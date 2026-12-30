@@ -1,7 +1,7 @@
 # Phase 1 Validation Results: Lint Backlog Wave 2
 
 **Test Date**: 2026-08-19  
-**Cluster**: kubelab (k3s 1.36.2+k3s1, 3 nodes, healthy)  
+**Cluster**: the test cluster (k3s 1.36.2+k3s1, 3 nodes, healthy)  
 **Git SHA (master)**: cc1d317  
 **Test Evidence Run**: 32191677838 (2026-08-18 Wave 2 merge, PR #237)
 
@@ -270,13 +270,13 @@ Silent failure suppression: (none found)
 
 ## Cluster Verification
 
-kubelab cluster health at test time:
+The test cluster health at test time:
 
 ```
 NAME               STATUS   ROLES           AGE   VERSION
-kubelab-control    Ready    control-plane   32d   v1.36.2+k3s1
-kubelab-worker-1   Ready    <none>          32d   v1.36.2+k3s1
-kubelab-worker-2   Ready    <none>          32d   v1.36.2+k3s1
+cluster-control    Ready    control-plane   32d   v1.36.2+k3s1
+cluster-worker-1   Ready    <none>          32d   v1.36.2+k3s1
+cluster-worker-2   Ready    <none>          32d   v1.36.2+k3s1
 ```
 
 **Cluster Status**: Healthy. No resources created or modified during testing (all scenarios were read-only inspections or CI log reads).

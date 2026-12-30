@@ -8,7 +8,7 @@ Records the current scheduling state of audit018- GameServers: which pod is assi
 
 **Preconditions**
 
-- `audit018-` GameServers are running on kubelab
+- `audit018-` GameServers are running on the test cluster
 - All nodes are in Ready state: `kubectl get nodes`
 - Multiple audit018- servers exist (from prior test rounds)
 
@@ -214,7 +214,7 @@ None (audit018- pods already exist).
      echo "Recording FAIL for INV-NODE-002; proceeding to Step 8 to uncordon $TARGET_NODE regardless."
    fi
    ```
-   Note: `audit018-` GameServers use a StatefulSet with a `<gs>-data` PVC. On kubelab, that PVC binds through the k3s local-path provisioner, whose PVs carry node affinity to the node they were first provisioned on. While `$TARGET_NODE` is cordoned, a pod whose PVC is bound to `$TARGET_NODE` can stay `Pending` (unschedulable elsewhere) and never reach `Running` before the 10-minute bound. That outcome is a **finding** (storage is node-bound, not portable across nodes) and not a procedure error — record it as such rather than treating the `RESULT=1` it produces as a broken assertion.
+   Note: `audit018-` GameServers use a StatefulSet with a `<gs>-data` PVC. On the test cluster, that PVC binds through the k3s local-path provisioner, whose PVs carry node affinity to the node they were first provisioned on. While `$TARGET_NODE` is cordoned, a pod whose PVC is bound to `$TARGET_NODE` can stay `Pending` (unschedulable elsewhere) and never reach `Running` before the 10-minute bound. That outcome is a **finding** (storage is node-bound, not portable across nodes) and not a procedure error — record it as such rather than treating the `RESULT=1` it produces as a broken assertion.
 
 7. **Verify pre-existing pods on target node are untouched**:
    ```sh
@@ -243,7 +243,7 @@ None (audit018- pods already exist).
 - Pre-existing pods (non-audit018-) on the target node remain Running (not evicted)
 - Cordon/uncordon operations complete without errors
 - No full kubectl drain is executed
-- If a pod's PVC is bound (via node affinity) to `$TARGET_NODE`, it may stay `Pending` on kubelab's local-path storage and never reach `Running` while the node is cordoned — record this as a finding (storage is node-bound), not as a failed procedure
+- If a pod's PVC is bound (via node affinity) to `$TARGET_NODE`, it may stay `Pending` on the test cluster's local-path storage and never reach `Running` while the node is cordoned — record this as a finding (storage is node-bound), not as a failed procedure
 
 **Cleanup**
 
@@ -268,7 +268,7 @@ Tests real node failure by stopping the k3s-agent on a worker node for a few min
 **Preconditions**
 
 - Multiple nodes are in Ready state and running audit018- pods
-- Target worker is `kubelab-worker-2`, per OD-017 (RESOLVED 2026-09-24): it holds the pre-existing `soak-pool-west-0`, which is accepted to go down with the node and must come back `Running` with the same UID and PVC once the node returns
+- Target worker is `cluster-worker-2`, per OD-017 (RESOLVED 2026-09-24): it holds the pre-existing `soak-pool-west-0`, which is accepted to go down with the node and must come back `Running` with the same UID and PVC once the node returns
 - k3s control plane access or SSH is available to stop/restart k3s-agent on the target worker
 
 **Resources created**
@@ -279,7 +279,7 @@ None.
 
 1. **Identify target worker** (per OD-017, RESOLVED 2026-09-24):
    ```sh
-   TARGET_WORKER=kubelab-worker-2
+   TARGET_WORKER=cluster-worker-2
    echo "Target worker: $TARGET_WORKER (OD-017)"
    ```
 
@@ -317,7 +317,7 @@ None.
    ```
 
 5. **Restart k3s-agent on the worker**:
-   SSH into the affected kubelab worker and restart the agent:
+   SSH into the affected test cluster worker and restart the agent:
    ```sh
    ssh "$TARGET_WORKER" sudo systemctl start k3s-agent
 
@@ -358,7 +358,7 @@ None.
 
 **Expected**
 
-- k3s-agent stop/start cycle completes successfully on `kubelab-worker-2`
+- k3s-agent stop/start cycle completes successfully on `cluster-worker-2`
 - Node transitions to NotReady and back to Ready
 - audit018- pods on the lost node are rescheduled on surviving nodes
 - `soak-pool-west` returns `Running` with the same pod UID and the same PVC (OD-017)

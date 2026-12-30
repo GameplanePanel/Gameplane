@@ -265,7 +265,7 @@ Shared conventions: [conventions.md](conventions.md).
 
 ### servers-filter-by-namespace
 
-**Preconditions:** Servers exist in more than one namespace (OD-021 item 14: kubelab has one games namespace, `gameplane-games`, so this round creates a second one). BLOCKED as specified — see the note below the steps.
+**Preconditions:** Servers exist in more than one namespace (OD-021 item 14: the test cluster has one games namespace, `gameplane-games`, so this round creates a second one). BLOCKED as specified — see the note below the steps.
 
 **Resources created:** `audit018-games2` namespace (kubectl, labeled `gameplane.io/audit: "018"`), one small GameServer in it (e.g. `audit018-ns2-mc`, copied from `minecraft-java` with reduced resource requests)
 

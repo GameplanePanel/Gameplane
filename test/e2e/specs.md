@@ -1,6 +1,6 @@
 # test/e2e — Specification
 
-**Status:** pre-v1 (v0.6.5)
+**Status:** pre-v1 (v0.7.0)
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e`
 **Go version:** 1.27.0
 
@@ -139,7 +139,12 @@ and moves a second time. `TestAddon_PanelInstall` comes after it, also not
 parallel: it turns `addonInstaller.enabled` on in the bucket's release, installs
 six add-ons and upgrades the receiver through the API, carries on with the Helm
 command, and checks the refusals, the audit log and that nothing of the installer
-is left with the setting off. The other tests use panel-only releases in namespaces of
+is left with the setting off. `TestAddon_UpgradeSplit_PartFails` upgrades a
+panel whose receiver add-on cannot be installed: the upgrade succeeds, the panel
+shows the reason, and the same upgrade installs it once the cause is gone.
+`TestUpgrade_SplitCharts` has a cluster of its own (`upgrade-split` bucket): it
+starts from the published previous release with all seven features on and moves
+them with one `helm upgrade` (`contracts/migration.md` of spec 058). The other tests use panel-only releases in namespaces of
 their own. `TestMultiCluster_UpgradeSplit`, in the `multicluster` bucket, moves
 the central panel and then a remote cluster with DNS and SFTP and checks that
 one move leaves the other cluster alone. The Argo CD phase of the upgrade test
@@ -524,7 +529,7 @@ This is a name-matching contract, not a structural one:
 `Env` (built once per test process by `newEnv`/`newEnvForContext`, from `TestMain`) wraps the typed and dynamic Kubernetes clients plus shell-out helpers for operations the typed client makes awkward. As of this feature, the process-spawning helpers take an explicit `context.Context` and use `exec.CommandContext` rather than the unbounded `exec.Command`, binding each child process's lifetime to the work that started it instead of letting it outlive a cancelled or completed caller:
 
 - **`Kubectl(ctx, args...)`** and **`KubectlWithStdin(ctx, stdin, args...)`** both run `exec.CommandContext(ctx, "kubectl", all...)`. Both still validate every argument up to a literal `--` separator against shell metacharacters (`|;&$\`<>()\\`) before building `all` — this is the caller-supplied-args gosec finding scoped by the `.golangci.yml` G204 exclusion on `env.go`: gosec can't see that the args come from the suite's own test code and are pre-validated, not from untrusted external input.
-- **`tryPortForward(ctx, ns, target, remotePort)`** (the single-attempt implementation behind the public, retrying `PortForward`) also runs its `kubectl port-forward` child via `exec.CommandContext(ctx, ...)`. **The context passed here must outlive the call that starts the forward** — it only bounds the *maximum* process lifetime, not the normal teardown path. The returned `stop` func is the real owner of the forward's lifecycle: every caller `defer`/`t.Cleanup`s it well before the test (and therefore its context) ends. Binding the forward to anything shorter-lived than the test itself — e.g. a context scoped to just the readiness-poll loop — would risk the process being killed by context expiry out from under an in-flight caller still using the tunnel. A part of Gameplane that moved its port to TLS (spec 057) is reached through a relay in this process (`tls_forward.go`): tests keep naming the port from before (`svc/gameplane-api` 80) and get a plain local address, while everything from the relay to the part is TLS, verified with the install's authority and, on mTLS ports, with the certificate of the part that calls it in production. A release from before the move is still reached as it was. `APIHealthClient` asks the API's plain health port. `PortForward` retries `tryPortForward` up to 4 times on a fresh local port before giving up, tolerating a loaded self-hosted runner where a single attempt's readiness window is too short.
+- **`tryPortForward(ctx, ns, target, remotePort)`** (the single-attempt implementation behind the public, retrying `PortForward`) also runs its `kubectl port-forward` child via `exec.CommandContext(ctx, ...)`. **The context passed here must outlive the call that starts the forward** — it only bounds the *maximum* process lifetime, not the normal teardown path. The returned `stop` func is the real owner of the forward's lifecycle: every caller `defer`/`t.Cleanup`s it well before the test (and therefore its context) ends. Binding the forward to anything shorter-lived than the test itself — e.g. a context scoped to just the readiness-poll loop — would risk the process being killed by context expiry out from under an in-flight caller still using the tunnel. A part of Gameplane that moved its port to TLS (spec 057) is reached through a relay in this process (`tls_forward.go`): tests keep naming the port from before (`svc/gameplane-api` 80) and get a plain local address, while everything from the relay to the part is TLS, verified with the install's authority and, on mTLS ports, with the certificate of the part that calls it in production. A release from before the move is still reached as it was. `APIHealthClient` asks the API's plain health port. `PortForward` retries `tryPortForward` up to 4 times on a fresh local port before giving up, tolerating a loaded self-hosted runner where a single attempt's readiness window is too short. `kubectl` picks the local port itself (`:<remotePort>`) and the helper reads it from its output, so two parallel tests can never end up on one tunnel.
 - **`APIClient` initial login** may reopen its forward at most once when a typed dial error reports `ECONNREFUSED`, proving the local listener did not receive the request. The reconnect consumes an attempt from the existing seven-attempt login budget and remains bound to the test context. Read/write errors, resets, timeouts, ambiguous failures and HTTP errors retain their existing failure behavior (apart from the existing bounded HTTP 429 backoff). Established clients never reconnect or replay requests. `TestAPI_LoginTransportRefusalClassification` covers accepted and rejected transport errors in `api-auth` without consuming a cluster login.
 
 ## Conventions (already normative via `CLAUDE.md`, restated here for the module's own record)
@@ -613,7 +618,7 @@ The suite reads these environment variables.
 
 | Module | Version | Purpose |
 |---|---|---|
-| `github.com/coder/websocket` | v1.8.16 | WebSocket client (console, log-tail, PTY tests) |
+| `github.com/coder/websocket` | v1.8.17 | WebSocket client (console, log-tail, PTY tests) |
 | `github.com/gopacket/gopacket` | v1.8.1 | PCAP/PCAPNG decoding (capture tests) |
 | `github.com/klauspost/compress` | v1.21.0 | zstd and snappy codecs |
 | `github.com/minio/minio-go/v7` | v7.4.1 | S3 client (object storage tests) |

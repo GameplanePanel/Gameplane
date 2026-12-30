@@ -20,7 +20,7 @@ import {
 } from "./scopeTypes";
 import { serverRoleLabels } from "./ServerRoleChoices";
 
-const targetedDuties = new Set(["templates:use", "destinations:use", "servers:security"]);
+const targetedDuties = new Set(["templates:use", "destinations:use", "servers:security", "dns:publish"]);
 
 export function ScopeRoleForm({
   cluster,

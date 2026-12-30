@@ -1,6 +1,6 @@
 # Quickstart: checking spec 057 on a cluster
 
-Use a disposable cluster (kind, or kubelab), never a real install. Commands assume the release `gameplane` in namespace `gameplane-system` and game servers in `games`. Details behind each check are in the [contracts](contracts/).
+Use a disposable cluster (kind or a test cluster), never a real install. Commands assume the release `gameplane` in namespace `gameplane-system` and game servers in `games`. Details behind each check are in the [contracts](contracts/).
 
 ## Prerequisites
 

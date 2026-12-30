@@ -46,4 +46,4 @@ Unsure about:
 - Module bad signature (INV-CRD-026): requires production signed OCI bundle; marked as blocked candidate with fallback to test local unsigned bundle rejection.
 - ModuleSource git sync error (INV-CRD-028): requires intentional git repo failure for testing; marked as blocked candidate with fallback to timeout simulation.
 - NetworkCapture procedures (INV-CRD-031..035): require capture.enabled=true on cluster, capture sidecar injection, and ephemeral container readiness. Automatable if test cluster has these prerequisites; otherwise require manual prerequisites.
-- Multicluster (INV-CRD-029..030): Cluster CRD is cluster-scoped and requires a second kubeconfig; kubelab may not have this setup. Check OD-015/OD-016 for permission/network status.
+- Multicluster (INV-CRD-029..030): Cluster CRD is cluster-scoped and requires a second kubeconfig; the test cluster may not have this setup. Check OD-015/OD-016 for permission/network status.

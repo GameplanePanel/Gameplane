@@ -1297,7 +1297,7 @@ type retentionSink struct {
 func (a *Auditor) durableSinks() []retentionSink {
 	var sinks []retentionSink
 	// A receiver that is gone, maybe for good, must not hold rows forever.
-	if a.webhook.durable() && a.webhook.active() {
+	if a.webhook.durable() && a.webhook.expected() {
 		sinks = append(sinks, retentionSink{position: webhookPosition, events: webhookEvents})
 	}
 	if a.s3.durable() {

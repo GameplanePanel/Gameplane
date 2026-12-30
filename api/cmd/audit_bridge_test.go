@@ -33,12 +33,13 @@ func TestBridgeTarget_Current(t *testing.T) {
 		"unreadable":       {status: unreadable, token: generated},
 		"generated token":  {status: bridgeStatus(testBridgeURL), token: generated + "\n", want: audit.WebhookTarget{URL: testBridgeURL, Auth: generated}},
 		"configured token": {status: bridgeStatus(testBridgeURL), auth: "Bearer own", token: generated, want: audit.WebhookTarget{URL: testBridgeURL, Auth: "Bearer own"}},
-		"no token yet":     {status: bridgeStatus(testBridgeURL)},
+		"no token yet":     {status: bridgeStatus(testBridgeURL), want: audit.WebhookTarget{Waiting: true}},
 		// The record may name nothing but the bridge's own Service here.
 		"another host":      {status: bridgeStatus("https://collector.example/"), token: generated},
 		"another namespace": {status: bridgeStatus("https://gameplane-audit-syslog-bridge.other.svc:8515/"), token: generated},
 		// An add-on from before the move to mTLS.
-		"plain address": {status: bridgeStatus("http://gameplane-audit-syslog-bridge.panel.svc:8514/"), token: generated},
+		"plain address":      {status: bridgeStatus("http://gameplane-audit-syslog-bridge.panel.svc:8514/"), token: generated, want: audit.WebhookTarget{Waiting: true}},
+		"another plain host": {status: bridgeStatus("http://collector.example/"), token: generated},
 	} {
 		t.Run(name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "token")

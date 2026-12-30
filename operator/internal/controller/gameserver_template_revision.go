@@ -219,6 +219,11 @@ func (r *GameServerReconciler) reconcileTemplateRevision(ctx context.Context, gs
 		}
 	}
 	pin := gs.Annotations[effectiveTemplateAnnotation]
+	if pin != "" && pin == desired {
+		if err := r.adoptSnapshotOrigin(ctx, gs, &installed, pin); err != nil {
+			return nil, false, err
+		}
+	}
 	var effective *gameplanev1alpha1.GameTemplate
 	if pin != "" {
 		effective, err = loadTemplateSnapshot(ctx, r.wipeReader(), gs, pin)

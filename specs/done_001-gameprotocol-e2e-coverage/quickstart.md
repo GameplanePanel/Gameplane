@@ -113,7 +113,7 @@ This command is **not intended for local execution**. It assumes a CI-provisione
 
 **Running against an operator-provided cluster** (hands-on validation):
 
-If you have access to an operator-provided cluster (e.g., `~/kubelab.yaml`), you can validate the same tests locally:
+If you have access to an operator-provided cluster (e.g., `~/test-cluster.yaml`), you can validate the same tests locally:
 
 ```bash
 cd test/e2e && \
@@ -196,7 +196,7 @@ cd test/e2e && \
 Game modules whose servers consume multi-GB images or sustained CPU/RAM (e.g., `ark-survival-ascended`, `satisfactory`) are excluded from the default CI bucket but remain runnable on demand via a real cluster.
 
 **Prerequisites**:
-- An existing Kubernetes cluster reachable via `KUBECONFIG` and `GAMEPLANE_E2E_CONTEXT` (e.g., the operator-provided kubelab k3s instance at `~/kubelab.yaml`)
+- An existing Kubernetes cluster reachable via `KUBECONFIG` and `GAMEPLANE_E2E_CONTEXT` (e.g., the operator-provided test cluster instance at `~/test-cluster.yaml`)
 - The cluster has `gameplane` namespace deployed (run `make dev-install` or equivalent)
 - Enough disk/memory for the heavy server to boot (~5–15 minutes per game)
 
@@ -206,7 +206,7 @@ Game modules whose servers consume multi-GB images or sustained CPU/RAM (e.g., `
 cd test/e2e && \
   GAMEPLANE_E2E_REUSE_CLUSTER=1 \
   GAMEPLANE_E2E_CONTEXT=default \
-  KUBECONFIG=~/kubelab.yaml \
+  KUBECONFIG=~/test-cluster.yaml \
   GAMEPLANE_E2E_GAMES=satisfactory \
   GAMEPLANE_E2E_GAME_BOT=1 \
   go test -tags=e2e -timeout 60m -v -run "^TestGameServer_SatisfactoryBot" ./...

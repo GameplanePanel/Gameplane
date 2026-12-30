@@ -888,7 +888,7 @@
                           },
                           "layoutAlignSelf": "STRETCH",
                           "variables": {"strokes/0/color": "separator/separator"},
-                          "texts": ["kubelab-control"]
+                          "texts": ["cluster-control"]
                         },
                         {
                           "id": "1:6453",
@@ -1345,7 +1345,7 @@
                           },
                           "layoutAlignSelf": "STRETCH",
                           "variables": {"strokes/0/color": "separator/separator"},
-                          "texts": ["kubelab-worker-2"]
+                          "texts": ["cluster-worker-2"]
                         },
                         {
                           "id": "1:6476",
