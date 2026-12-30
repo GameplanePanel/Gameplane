@@ -20,7 +20,7 @@ GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E
 
 A successful run is the only event that licenses updating `Last Verified` to the current date.
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/palworld`  
 **Dependencies:** stdlib only (Go 1.27+); the test pins thijsvanloef/palworld-server-docker:v2.4.1
 
@@ -122,7 +122,7 @@ This is a standard, citable protocol with no fabrication. Implementation lives i
 Palworld is in the **heavy set** and **never runs in CI**. Run it manually:
 
 ```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<kubelab|prod> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=palworld make test-e2e-keep
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=palworld make test-e2e-keep
 ```
 
 First boot downloads several GB via steamcmd; see module template's startup probe budget (120 failures × 15 seconds = 30 minutes).

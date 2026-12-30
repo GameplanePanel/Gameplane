@@ -168,6 +168,7 @@ Stacked pull requests (GitHub stack), merged together between two releases so th
 | 7 | `feat/058-7-dashboard` | Admin Settings, Add-ons section; texts that named an old setting | Web tests, browser smoke test |
 | 8 | `docs/058-8-guides` | Add-ons page, upgrade guide, every guide, changelog; then the component and website pull requests | Quickstart 6 and 7, SC-008 search |
 | 9 | `feat/058-9-panel-install` | Install and upgrade from the panel (User Story 6): the installer and its image, the chart setting, the API with its audit rows, the dashboard after its approved drawings, docs | `TestAddon_PanelInstall` in the `addons` bucket (SC-009, SC-010) |
+| 10 | `feat/058-10-auto-migrate` | The automatic move of old settings (OD-7): the installer's migration mode, the hooks of the main chart, failures in the Add-ons section, docs | `TestUpgrade_SplitCharts` in the `upgrade-split` bucket, `TestAddon_UpgradeSplit_PartFails` in the `addons` bucket |
 
 Before pull request 2 relies on them, the eight items of [research R12](research.md#r12-measured-and-not-measured-yet) are measured on a kind cluster.
 

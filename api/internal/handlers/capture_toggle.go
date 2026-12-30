@@ -28,6 +28,12 @@ func sameCaptureInputs(reviewed, current *unstructured.Unstructured) bool {
 	if err != nil || active != "" && active != strAt(reviewed, "status", "capture", "activeCapture") {
 		return false
 	}
+	return onlyServerStatusChanged(reviewed, current)
+}
+
+// onlyServerStatusChanged compares everything except status and the
+// bookkeeping that Kubernetes updates on each write.
+func onlyServerStatusChanged(reviewed, current *unstructured.Unstructured) bool {
 	inputs := func(obj *unstructured.Unstructured) map[string]any {
 		stable := obj.DeepCopy()
 		delete(stable.Object, "status")

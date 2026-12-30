@@ -8,13 +8,13 @@ The bridge opens only advertised protocol/port pairs, never a subnet route. Tail
 
 These values are unsettled. They are not contracts; resolve them during `/speckit-clarify` or `/speckit-plan`.
 
-## OD-001: How the release candidate is deployed onto kubelab — RESOLVED 2026-09-23
+## OD-001: How the release candidate is deployed onto the test cluster — RESOLVED 2026-09-23
 
-Decision: public pre-release tag (option b). Recorded in `spec.md` Clarifications, FR-018, FR-019. Each publication needs explicit maintainer approval; kubelab's original image settings are noted for restoration.
+Decision: public pre-release tag (option b). Recorded in `spec.md` Clarifications, FR-018, FR-019. Each publication needs explicit maintainer approval; the test cluster's original image settings are noted for restoration.
 
 Original question:
 
-kubelab's live Helm release uses side-loaded images and a git module source that differ from the repository's local-development defaults. Deploying without care could repoint the registry, tag, or module source. Options: (a) side-load release-candidate images and `helm upgrade --reuse-values` with only intended overrides; (b) publish candidate images to the public registry under a pre-release tag. Needs the maintainer's choice.
+The test cluster's live Helm release uses side-loaded images and a git module source that differ from the repository's local-development defaults. Deploying without care could repoint the registry, tag, or module source. Options: (a) side-load release-candidate images and `helm upgrade --reuse-values` with only intended overrides; (b) publish candidate images to the public registry under a pre-release tag. Needs the maintainer's choice.
 
 ## OD-002: Release-blocking severity threshold — RESOLVED 2026-09-23
 
@@ -28,52 +28,52 @@ Decision: drop the beta suffix (v0.3.0), status wording becomes pre-v1 release, 
 
 Decision: files inside this spec folder. Recorded in `spec.md` Clarifications and FR-020.
 
-## OD-005: Upgrade baseline if kubelab runs a build newer than beta.8 — RESOLVED 2026-09-23
+## OD-005: Upgrade baseline if the test cluster runs a build newer than beta.8 — RESOLVED 2026-09-23
 
-Decision: option (b). Snapshot the real database, reinstall kubelab's Gameplane release at public `v0.2.0-beta.8` with a fresh database, seed `audit018-` state, upgrade to the RC, verify, then restore the real database. Applies only if round 0 finds kubelab's schema is ahead of beta.8. Otherwise kubelab is simply moved to public beta.8 first. Recorded in research R6 and contracts/rc-deploy.md §2a.
+Decision: option (b). Snapshot the real database, reinstall the test cluster's Gameplane release at public `v0.2.0-beta.8` with a fresh database, seed `audit018-` state, upgrade to the RC, verify, then restore the real database. Applies only if round 0 finds the test cluster's schema is ahead of beta.8. Otherwise the test cluster is simply moved to public beta.8 first. Recorded in research R6 and contracts/rc-deploy.md §2a.
 
 Original question:
 
-FR-015 requires the upgrade from the last beta (`v0.2.0-beta.8`) to be verified live. kubelab currently runs side-loaded images from a private tag. If that build already carries API database migrations newer than beta.8, installing public beta.8 first would be a **downgrade** over a newer schema. The migrations are forward-only (`api/internal/db/migrations/`), so this could break the API or lose data.
+FR-015 requires the upgrade from the last beta (`v0.2.0-beta.8`) to be verified live. The test cluster currently runs side-loaded images from a private tag. If that build already carries API database migrations newer than beta.8, installing public beta.8 first would be a **downgrade** over a newer schema. The migrations are forward-only (`api/internal/db/migrations/`), so this could break the API or lose data.
 
-Round 0 checks this: compare the migration level in kubelab's API database with the highest migration shipped in `v0.2.0-beta.8`.
+Round 0 checks this: compare the migration level in the test cluster's API database with the highest migration shipped in `v0.2.0-beta.8`.
 
-Options if kubelab is ahead:
-- (a) Run the live upgrade from kubelab's current build to the RC, and rely on CI `e2e-upgrade` (baseline bumped to beta.8) for beta.8 → RC. This technically falls short of FR-015's "verified live".
-- (b) Snapshot the database, reinstall kubelab's Gameplane release at beta.8 with a fresh database, seed it, then upgrade. Restore the real database afterwards. This is invasive to a long-lived cluster.
+Options if the test cluster is ahead:
+- (a) Run the live upgrade from the test cluster's current build to the RC, and rely on CI `e2e-upgrade` (baseline bumped to beta.8) for beta.8 → RC. This technically falls short of FR-015's "verified live".
+- (b) Snapshot the database, reinstall the test cluster's Gameplane release at beta.8 with a fresh database, seed it, then upgrade. Restore the real database afterwards. This is invasive to a long-lived cluster.
 - (c) Temporarily provision a separate single-node cluster for the beta.8 → RC step only.
 
 Needs the maintainer's choice. No option is assumed.
 
-## OD-006: Real node-loss test on kubelab — RESOLVED 2026-09-23
+## OD-006: Real node-loss test on the test cluster — RESOLVED 2026-09-23
 
 Decision: yes, go ahead without asking again. Stop `k3s-agent` for a few minutes on a worker that holds no pre-existing stateful game server, then restart it. Eviction on a cordoned node is still tested as the drain case. Recorded in research R8 and contracts/test-resources.md.
 
 Original question:
 
-FR-011 asks for node-loss behaviour. Actually taking a kubelab node down affects every pre-existing workload on it, which conflicts with FR-009. The plan's default (research R8) is to test drain behaviour by cordoning a node and evicting only the `audit018-` pod. A real node loss would run only with explicit run-time approval, on a worker that holds no pre-existing stateful game server. Otherwise the row is recorded as `blocked`, with the eviction test as its alternative.
+FR-011 asks for node-loss behaviour. Actually taking a test cluster node down affects every pre-existing workload on it, which conflicts with FR-009. The plan's default (research R8) is to test drain behaviour by cordoning a node and evicting only the `audit018-` pod. A real node loss would run only with explicit run-time approval, on a worker that holds no pre-existing stateful game server. Otherwise the row is recorded as `blocked`, with the eviction test as its alternative.
 
 Question: may a real node loss be simulated (e.g. stopping `k3s-agent` on one worker for a few minutes)? If so, on which node and in what time window?
 
-## OD-007: kubelab not reachable from the audit machine — RESOLVED 2026-09-23
+## OD-007: The test cluster not reachable from the audit machine — RESOLVED 2026-09-23
 
 Decision: the maintainer will fix networking on the devbox. Until `kubectl get nodes` works, work that needs no cluster goes ahead: reviews, inventory, known-bug import. Live rows wait.
 
-Update 2026-09-23: networking fixed. `kubelab-api` now resolves to `10.43.153.36` (`kubelab-control.kubelab.svc.cluster.local`), and `kubectl get nodes` lists `kubelab-control`, `kubelab-worker-1` and `kubelab-worker-2`, all Ready, on k3s `v1.36.2+k3s1`. Live work is unblocked.
+Update 2026-09-23: networking fixed. `cluster-api` now resolves to `10.43.153.36` (`cluster-control.test-cluster.svc.cluster.local`), and `kubectl get nodes` lists `cluster-control`, `cluster-worker-1` and `cluster-worker-2`, all Ready, on k3s `v1.36.2+k3s1`. Live work is unblocked.
 
 Original question:
 
-`~/kubelab.yaml` points at `https://kubelab-api:6443`, but `kubelab-api` doesn't resolve from the devbox ("no such host"). Every live step is blocked until this is fixed. The component reviews, the inventory and the known-bug import can go ahead in the meantime.
+`~/test-cluster.yaml` points at `https://cluster-api:6443`, but `cluster-api` doesn't resolve from the devbox ("no such host"). Every live step is blocked until this is fixed. The component reviews, the inventory and the known-bug import can go ahead in the meantime.
 
 Question: is a VPN, `/etc/hosts` entry, or different kubeconfig needed?
 
 ## OD-008: Scope of the live tamper test for audit-chain integrity — RESOLVED 2026-09-23
 
-Decision: live tamper on `audit018-` rows in kubelab's real `audit_events` table. How to recover the chain afterwards is still open: see OD-009.
+Decision: live tamper on `audit018-` rows in the test cluster's real `audit_events` table. How to recover the chain afterwards is still open: see OD-009.
 
 Original question:
 
-FR-008 needs an active attempt to tamper with the audit log. The plan's default (`contracts/test-resources.md`) runs the tamper test against a **copy** of the API database snapshot, never the live database. Doing it live would mean editing rows in kubelab's real `audit_events` table, even `audit018-` ones, and that permanently breaks the real chain from that point on.
+FR-008 needs an active attempt to tamper with the audit log. The plan's default (`contracts/test-resources.md`) runs the tamper test against a **copy** of the API database snapshot, never the live database. Doing it live would mean editing rows in the test cluster's real `audit_events` table, even `audit018-` ones, and that permanently breaks the real chain from that point on.
 
 Question: is the copy-based test acceptable as the "active violation attempt"? Or do you want a live tamper, in which case how should the broken chain be recovered afterwards?
 
@@ -83,7 +83,7 @@ Decision: option (a). Take a database snapshot right before each tamper and rest
 
 Original question:
 
-OD-008 chose a live tamper. Once an `audit018-` row in kubelab's real `audit_events` table is edited, `Verify` reports a break from that row onwards. The chain design keeps a checkpoint and a head anchor (`api/internal/audit/audit.go:263-296`), but no documented re-anchoring procedure exists.
+OD-008 chose a live tamper. Once an `audit018-` row in the test cluster's real `audit_events` table is edited, `Verify` reports a break from that row onwards. The chain design keeps a checkpoint and a head anchor (`api/internal/audit/audit.go:263-296`), but no documented re-anchoring procedure exists.
 
 Options, for the maintainer to choose:
 - (a) Take a database snapshot right before the tamper and restore it right after. Audit events written in between are lost.
@@ -176,36 +176,36 @@ Decision: option (b). The audit runs `bootstrap-admin --username audit018-admin`
 
 Original question:
 
-T012 needs "a single admin login". Later rows need admin, operator and viewer sessions. The devbox has no admin credentials, and kubelab stores none in a Secret. Only the Helm release, the agent CA and the agent client cert Secrets are in `gameplane-system`.
+T012 needs "a single admin login". Later rows need admin, operator and viewer sessions. The devbox has no admin credentials, and the test cluster stores none in a Secret. Only the Helm release, the agent CA and the agent client cert Secrets are in `gameplane-system`.
 - Options: (a) you create an `audit018-admin` account in the dashboard, then put its password in `~/gameplane-audit-018/admin.env` (mode 600, off-git); (b) the audit runs `gameplane-api bootstrap-admin --username audit018-admin` inside the API pod, which writes a user row straight into the live DB without an API audit event; (c) you share an existing admin login (not recommended).
 - Recommendation: (a).
 
-### OD-016: reaching the API and dashboard on kubelab — RESOLVED 2026-09-24
+### OD-016: reaching the API and dashboard on the test cluster — RESOLVED 2026-09-24
 
 Decision: option (a), `kubectl port-forward -n gameplane-system svc/gameplane-web 18080:80` from the devbox, with `GP=http://127.0.0.1:18080`. This matches `procedures/conventions.md`. The Secure session cookies are captured from the response headers and sent back by hand. The ingress path itself isn't exercised; that is recorded as a known gap for the report.
 
 Original question:
 
-The kubelab ingress host is `gameplane.local` (Ingress `gameplane-system/gameplane`), and it doesn't resolve from the devbox. The API and web Services are ClusterIP only.
+The test cluster ingress host is `gameplane.local` (Ingress `gameplane-system/gameplane`), and it doesn't resolve from the devbox. The API and web Services are ClusterIP only.
 - Options for API rows: (a) `kubectl port-forward -n gameplane-system svc/gameplane-api` from the devbox, which skips the ingress path; (b) an `/etc/hosts` entry for `gameplane.local` pointing at the Traefik address, which keeps the real user path.
 - Also: Chrome MCP runs in your browser. Which URL should dashboard rows (T030) use?
 
 ### OD-017: no worker node is free of pre-existing game servers (node-loss test) — RESOLVED 2026-09-24
 
-Decision: use `kubelab-worker-2`. Stop `k3s-agent` there for a few minutes (OD-006). The pre-existing `soak-pool-west-0` goes down with the node. Record the window, and check that `soak-pool-west` comes back `Running` with the same UID and PVC once the node returns. `INV-NODE-003` is no longer a blocked candidate.
+Decision: use `cluster-worker-2`. Stop `k3s-agent` there for a few minutes (OD-006). The pre-existing `soak-pool-west-0` goes down with the node. Record the window, and check that `soak-pool-west` comes back `Running` with the same UID and PVC once the node returns. `INV-NODE-003` is no longer a blocked candidate.
 
 Original question:
 
 OD-006 approved stopping `k3s-agent` on "a worker that holds no pre-existing stateful game server". On 2026-09-23 both workers hold one:
-- `kubelab-worker-1`: `soak-no-preference-0` and `squad-0` (`squad` is `Failed`, `ImagePullBackOff`)
-- `kubelab-worker-2`: `soak-pool-west-0`
-- `kubelab-control` hosts `mc-fabric-0` and `soak-bogus-pool-0`
+- `cluster-worker-1`: `soak-no-preference-0` and `squad-0` (`squad` is `Failed`, `ImagePullBackOff`)
+- `cluster-worker-2`: `soak-pool-west-0`
+- `cluster-control` hosts `mc-fabric-0` and `soak-bogus-pool-0`
 
 Question: which node and time window may be used? Or should the `soak-*` servers count as non-stateful for this test? Until you answer, `INV-NODE-003` can only be `blocked`, with the cordon + eviction test as the alternative.
 
 ### OD-018: live steps blocked by this session's auto-mode safety check
 
-On 2026-09-23, the harness's auto-mode safety check blocked a read-only `kubectl exec` into the kubelab API pod. The block holds for the rest of that session. Steps that need `kubectl exec` or `kubectl cp` into the API pod wait for a session run outside auto mode, or for you to run them:
+On 2026-09-23, the harness's auto-mode safety check blocked a read-only `kubectl exec` into the test cluster API pod. The block holds for the rest of that session. Steps that need `kubectl exec` or `kubectl cp` into the API pod wait for a session run outside auto mode, or for you to run them:
 - the DB migration level (T012)
 - the `sqlite3 .backup` snapshots (T015, T048, T061)
 - the tamper test (T048)
@@ -220,9 +220,9 @@ Update, same session: the known-bug import (T009–T011, `audit/findings.md` F-0
 `findings.md` therefore still has only its header. T009–T011 need a session outside auto mode. Suggested scoping for that run: import the six `SECURITY_AUDIT.md` findings as title + section-reference rows only, and read PR #350 by title and file list only.
 
 Facts gathered for T012 in the meantime:
-- kubelab runs side-loaded images `gameplane-test/api:016`, `gameplane-test/operator:016` and `gameplane-test/web:016`, under a Helm release labelled chart `gameplane-0.2.0-beta.8`, revision 6.
+- The test cluster runs side-loaded images `gameplane-test/api:016`, `gameplane-test/operator:016` and `gameplane-test/web:016`, under a Helm release labelled chart `gameplane-0.2.0-beta.8`, revision 6.
 - `v0.2.0-beta.8` ships API migrations up to `006_share_links.sql`, and `master` has up to `011_user_theme_preferences.sql`.
-- So kubelab's DB is very likely ahead of beta.8 (OD-005 path (b)). The DB itself must still confirm this.
+- So the test cluster's DB is very likely ahead of beta.8 (OD-005 path (b)). The DB itself must still confirm this.
 
 ### OD-019: security findings stay unpushed until fixed — RESOLVED 2026-09-24
 
@@ -252,20 +252,20 @@ The sonnet correctness pass (2026-09-24) fixed names, paths, headings, evidence 
 3. `agent.md` console-nuclearoption and console-pty (example `terraria`): the baseline shows the `nuclear-option` and `terraria` Modules `Failed`. Re-check Module health right before the round, or use another module for those transports?
 4. `api.md` users-get: there is no `GET /users/{id}` route. Withdraw the row (`n/a`), or retarget to `GET /users`?
 5. `helm.md` default-module-source and upload-module-source: toggling `defaultModuleSource.enabled` / `uploadModuleSource.enabled` deletes or recreates the pre-existing ModuleSources `default` / `uploads`, which the audit must never write to. Mark both `blocked` (alternative: a `helm template` check), or allow the toggle with an immediate restore?
-6. `helm.md` module-signature-verification: kubelab's default source is `git`, and cosign verification applies only to OCI sources. Mark it `blocked`, or test with a separate `audit018-` OCI ModuleSource created with `kubectl` (no Helm change)?
+6. `helm.md` module-signature-verification: the test cluster's default source is `git`, and cosign verification applies only to OCI sources. Mark it `blocked`, or test with a separate `audit018-` OCI ModuleSource created with `kubectl` (no Helm change)?
 7. `helm.md` web-dashboard-ui: `web.enabled=false` removes `svc/gameplane-web`, the port-forward target every procedure uses. Run it last, with a temporary port-forward to `svc/gameplane-api`?
 8. `helm.md` existing-storage-claim: switching `api.storage.existingClaim` swaps the live API database for an empty PVC while the toggle is on. Run it in isolation with a DB snapshot, or mark it `blocked`?
-9. `modules.md`: backups reference the e2e fixture Secret `e2e-restic-creds`, which kubelab doesn't have. Create one `audit018-restic` Secret and repository per round (following the naming rule), or reuse the e2e fixture name as an exception?
+9. `modules.md`: backups reference the e2e fixture Secret `e2e-restic-creds`, which the test cluster doesn't have. Create one `audit018-restic` Secret and repository per round (following the naming rule), or reuse the e2e fixture name as an exception?
 10. `modules.md` nuclear-option: `Automatable?` says "Partial"; the contract allows only `yes` or `no`. Which one?
 11. `nodes.md` drain: the check that recovered pods land on a different node can fail on a correct recovery (no anti-affinity; the node is uncordoned). Drop that assertion, or keep it with a "same node is acceptable after uncordon" note?
 12. `web.md`: about 75 procedures propose the bucket `api`, which doesn't exist in `test/e2e/buckets.sh`. Map each to an existing bucket, or add a new bucket?
 13. `web.md` users-manage-service-accounts and users-manage-oidc-providers: both tabs are placeholders ("tracked for v1.1"). Withdraw as `n/a` with a `docs/roadmap.md` citation?
-14. `web.md` servers-filter-by-namespace: kubelab has one games namespace. Create an `audit018-` namespace with one server, or mark it `blocked`?
+14. `web.md` servers-filter-by-namespace: the test cluster has one games namespace. Create an `audit018-` namespace with one server, or mark it `blocked`?
 15. Round setup: which role does `audit018-collab` get? The API's user create always adds a cluster-wide binding for the primary role, so "collaborator only" access may need a role with no permissions (created as `audit018-norole`). Round teardown, not `api.md`, now deletes `audit018-collab` and `~/gameplane-audit-018/collab.env`.
-16. `crd.md` backups (INV-CRD-015..023) need a restic repository, which kubelab doesn't have. Use an `audit018-restic` restic-server Deployment (based on `test/e2e/fixtures/restic-server.yaml`), or an external bucket? This is the same choice as item 9.
+16. `crd.md` backups (INV-CRD-015..023) need a restic repository, which the test cluster doesn't have. Use an `audit018-restic` restic-server Deployment (based on `test/e2e/fixtures/restic-server.yaml`), or an external bucket? This is the same choice as item 9.
 17. `crd.md` NetworkCapture rows INV-CRD-031..035 need `capture.enabled=true`, a per-round Helm override that is restored afterwards. Approve it, or mark those rows `blocked`?
 18. INV-CRD-034 (sidecar crash): the capture image is distroless, so `kill 1` can't run. Count deleting the game pod (the controller reports PodRestarted) as the test, or mark the row `blocked` with that as the closest alternative?
-19. INV-CRD-029/030 (Cluster CR): which remote cluster should `audit018-cluster-1` register? Options: kubelab's own kubeconfig (its API address must be reachable from the operator pod), a second test cluster, or `blocked`.
+19. INV-CRD-029/030 (Cluster CR): which remote cluster should `audit018-cluster-1` register? Options: the test cluster's own kubeconfig (its API address must be reachable from the operator pod), a second test cluster, or `blocked`.
 20. INV-CRD-036/037 (VolumeSnapshot restore): k3s local-path has no CSI snapshots. Mark `blocked` unless a snapshot-capable driver is installed?
 21. INV-CRD-026 (unsigned module): which registry location should hold the unsigned test bundle?
 22. Inventory titles vs code: INV-CRD-012 says "Delete game server with finalizer", but GameServers have no finalizer. INV-CRD-020 names a `Resuming` phase that is never set, and the GameServer `Stopped` phase is never set either. Retitle the rows, or record the unused enum values as a finding?
@@ -292,18 +292,18 @@ The sonnet correctness pass (2026-09-24) fixed names, paths, headings, evidence 
 17. `capture.enabled=true` is approved as a per-round override. Record it in rounds.md, restore it, and snapshot-diff.
 18. INV-CRD-034: deleting the game pod mid-capture (the controller reports PodRestarted) counts as the crash test.
 19. INV-CRD-029/030 (Cluster CR): blocked. Home-cluster-only routes answer 501 for a remote cluster (#430).
-20. INV-CRD-036/037: install a snapshot-capable CSI driver (csi-driver-host-path plus the snapshot controller) on kubelab for the round, then remove it.
+20. INV-CRD-036/037: install a snapshot-capable CSI driver (csi-driver-host-path plus the snapshot controller) on the test cluster for the round, then remove it.
 22. Retitle INV-CRD-012/020 to match the code, and file an S4 finding for the `Resuming`/`Stopped` phases that are never set.
 23. Fixtures:
     - (a) Fix the `minecraft-java` Module stuck in Pulling (check it against F-258/#445), then copy it.
     - (b) The crash-loop fixture uses `busybox:1.37.0`, the operator's config-init image.
-    - (c) kubelab reaches ghcr.io, so modulesource-oci-sync runs live.
+    - (c) the test cluster reaches ghcr.io, so modulesource-oci-sync runs live.
     - (d) The devbox has no Minecraft ping tool. Use the repo's full Minecraft client (the e2e game bot) for wake-on-connect.
 24. A cold first boot must reach Running within 10 minutes. Record the actual boot time.
 
 **Follow-up decisions (maintainer, 2026-09-27):** item 12's new bucket is named `web-api`, and it gets built when the first test for those procedures is written. Item 13 cites a new `docs/roadmap.md` entry (#497). A code finding from item 14 was filed as F-263 (S3).
 
-Fixes that follow from the code and need no decision are queued as work, not questions: the `api.md` reset-password body (the handler requires a new password in the request), the order of `api.md` servers-delete relative to the procedures that still need that server, shares on an `audit018-` server instead of `mc-fabric`, the `helm.md` network-policies step that checks a label the chart never sets, `nodes.md` cleanup of the `kubectl debug` node pod, the `upgrade.md` reinstall command after `helm uninstall --keep-history` (checked against kubelab's Helm version before running), and `agent.md` evidence steps that print to the terminal instead of saving a file. The `crd.md` pass is re-running on opus (the sonnet pass was stopped by its safeguard).
+Fixes that follow from the code and need no decision are queued as work, not questions: the `api.md` reset-password body (the handler requires a new password in the request), the order of `api.md` servers-delete relative to the procedures that still need that server, shares on an `audit018-` server instead of `mc-fabric`, the `helm.md` network-policies step that checks a label the chart never sets, `nodes.md` cleanup of the `kubectl debug` node pod, the `upgrade.md` reinstall command after `helm uninstall --keep-history` (checked against the test cluster's Helm version before running), and `agent.md` evidence steps that print to the terminal instead of saving a file. The `crd.md` pass is re-running on opus (the sonnet pass was stopped by its safeguard).
 
 ### OD-022: coverage rows for `.github/actions/` and `images/` — RESOLVED 2026-09-24
 
@@ -315,16 +315,16 @@ The tier-up check of the findings import (2026-09-24) found findings whose compo
 
 Options: (a) add `.github/actions/` and `images/` rows to `coverage.md` and the contract, which also means reviewing both (T042 scope); (b) remap: `.github/actions/` counts under the `.github/workflows/` row and `images/` under `modules/`, with each finding's Note saying so. Until this is decided, the findings keep their real paths as the component.
 
-### OD-023: OD-005 path (b) would delete kubelab's game servers — RESOLVED 2026-09-24
+### OD-023: OD-005 path (b) would delete the test cluster's game servers — RESOLVED 2026-09-24
 
-Decision: option (e). Fix F-212 first (a keep policy on the games namespace in the chart), ship it in an RC, then run the beta.8 reinstall on kubelab with that RC's chart. The DO NOT RUN banner in `procedures/upgrade.md` stays until that RC is deployed and the namespace carries the keep policy. The F-212 fix is the first fix wave.
+Decision: option (e). Fix F-212 first (a keep policy on the games namespace in the chart), ship it in an RC, then run the beta.8 reinstall on the test cluster with that RC's chart. The DO NOT RUN banner in `procedures/upgrade.md` stays until that RC is deployed and the namespace carries the keep policy. The F-212 fix is the first fix wave.
 
-T012 found kubelab's API database at migration 011, ahead of beta.8's 006, so OD-005 picks path (b): reinstall at public beta.8 with a fresh database. The T045 verification then kept F-212 (S1): the chart's games Namespace is an ordinary release resource with no `helm.sh/resource-policy: keep`, and GameServers carry no finalizer. So `helm uninstall gameplane` deletes `gameplane-games` and every GameServer, StatefulSet and `<gs>-data` PVC in it, including the pre-existing `mc-fabric`, `soak-bogus-pool`, `soak-no-preference`, `soak-pool-west` and `squad`. `procedures/upgrade.md` baseline-beta8 step 3 does exactly that, and now carries a DO NOT RUN banner.
+T012 found the test cluster's API database at migration 011, ahead of beta.8's 006, so OD-005 picks path (b): reinstall at public beta.8 with a fresh database. The T045 verification then kept F-212 (S1): the chart's games Namespace is an ordinary release resource with no `helm.sh/resource-policy: keep`, and GameServers carry no finalizer. So `helm uninstall gameplane` deletes `gameplane-games` and every GameServer, StatefulSet and `<gs>-data` PVC in it, including the pre-existing `mc-fabric`, `soak-bogus-pool`, `soak-no-preference`, `soak-pool-west` and `squad`. `procedures/upgrade.md` baseline-beta8 step 3 does exactly that, and now carries a DO NOT RUN banner.
 
 Options:
-- (a) OD-005 option (a): upgrade kubelab from its current build to the RC live, and rely on CI `e2e-upgrade` (baseline beta.8, PR #422) for beta.8 → RC.
+- (a) OD-005 option (a): upgrade the test cluster from its current build to the RC live, and rely on CI `e2e-upgrade` (baseline beta.8, PR #422) for beta.8 → RC.
 - (c) OD-005 option (c): a separate throwaway single-node cluster for the beta.8 → RC step.
-- (d) Annotate kubelab's `gameplane-games` Namespace with `helm.sh/resource-policy: keep` before the uninstall. This writes to a pre-existing object, which the audit rules forbid without your OK. Test on a copy first.
+- (d) Annotate the test cluster's `gameplane-games` Namespace with `helm.sh/resource-policy: keep` before the uninstall. This writes to a pre-existing object, which the audit rules forbid without your OK. Test on a copy first.
 - (e) Wait for the F-212 fix (a keep policy in the chart), ship it in an RC, and use that.
 
 Related (verified, same chunk): F-214 (C-charts-gameplane-03) shows `helm upgrade --reuse-values` from 0.2.0-beta.8 fails to render unless the stored values already contain the `capture` and `operator.gameDataStorage` keys. T015's rc deploy (contracts/rc-deploy.md §2) needs those keys passed explicitly.
@@ -379,11 +379,11 @@ Decision (maintainer, 2026-10-05, as recorded in #549): accept the RBAC widening
 
 ### OD-029: the live round runs on the latest `master` commit, not on rc.2 — RESOLVED 2026-10-05
 
-Decision (maintainer, 2026-10-05): the live round was run on the latest `master` commit on kubelab (the 2026-10-04 live sweep, fixes in #548 and #549) instead of on a published rc.2. That sweep stands in for the formal per-row round: T025–T033 are withdrawn, and its bugs are recorded as F-273..F-293 (`audit/rounds.md` § live-sweep 2026-10-04). Per-row `INV-*` outcomes were not recorded, so `audit/inventory.md` rows keep their pre-round Outcome. T034 (cleanup after the round), the upgrade and node rounds (T061, T062, T065), and RC-TAG-2 are not changed by this decision.
+Decision (maintainer, 2026-10-05): the live round was run on the latest `master` commit on the test cluster (the 2026-10-04 live sweep, fixes in #548 and #549) instead of on a published rc.2. That sweep stands in for the formal per-row round: T025–T033 are withdrawn, and its bugs are recorded as F-273..F-293 (`audit/rounds.md` § live-sweep 2026-10-04). Per-row `INV-*` outcomes were not recorded, so `audit/inventory.md` rows keep their pre-round Outcome. T034 (cleanup after the round), the upgrade and node rounds (T061, T062, T065), and RC-TAG-2 are not changed by this decision.
 
 ### OD-030: screen and feature rows recorded as pass from the live sweep — RESOLVED 2026-10-05
 
-Decision (maintainer valgulnecron, 2026-10-05), attestation: "all screen and feature where tested live in a cluster". It refers to the 2026-10-04 live sweep on kubelab (OD-029; `audit/rounds.md` § live-sweep 2026-10-04; fixes in #548 and #549; findings F-273..F-293). On that basis every `audit/inventory.md` row in the `WEB`, `API`, `CRD`, `AGT`, `AUX`, `HELM` and `MOD` areas whose Outcome was `untested` (459 rows) is recorded as `pass`, Round `live-sweep 2026-10-04`, with Evidence pointing at this entry. The Reason and Findings cells are unchanged.
+Decision (maintainer valgulnecron, 2026-10-05), attestation: "all screen and feature where tested live in a cluster". It refers to the 2026-10-04 live sweep on the test cluster (OD-029; `audit/rounds.md` § live-sweep 2026-10-04; fixes in #548 and #549; findings F-273..F-293). On that basis every `audit/inventory.md` row in the `WEB`, `API`, `CRD`, `AGT`, `AUX`, `HELM` and `MOD` areas whose Outcome was `untested` (459 rows) is recorded as `pass`, Round `live-sweep 2026-10-04`, with Evidence pointing at this entry. The Reason and Findings cells are unchanged.
 
 Not covered: the `UPG` (5) and `NODE` (3) rows stay `untested`, the 16 `INV-SEC-*` rows in `audit/held/inventory-SEC.md` stay `untested`, and the 19 rows that were already `blocked` stay `blocked` (CRD 2, AUX 5, MOD 12). Finding statuses are not changed by this decision: the findings from the sweep keep their current status.
 

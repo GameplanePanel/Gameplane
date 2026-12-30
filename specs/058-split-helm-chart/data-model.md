@@ -33,7 +33,10 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> OldSetting: release before the split
-    OldSetting --> Refused: upgrade with the old setting on
+    OldSetting --> AddOn: upgrade that moves the feature (OD-7)
+    OldSetting --> Pending: the move could not install the add-on
+    Pending --> AddOn: the same upgrade again, or helm install
+    OldSetting --> Refused: old setting on where it cannot move
     Refused --> OldSetting: nothing changed
     OldSetting --> HandedOver: old setting removed, main chart upgraded
     HandedOver --> AddOn: helm install of the add-on
@@ -41,7 +44,7 @@ stateDiagram-v2
     AddOn --> HandedOver: helm uninstall of the add-on
 ```
 
-In `HandedOver` the feature is off and its kept objects exist unchanged. There is no state in which the feature runs from both charts.
+`Pending` is `HandedOver` with the old settings still stored for another try. In both the feature is off and its kept objects exist unchanged. There is no state in which the feature runs from both charts.
 
 ## Rules
 

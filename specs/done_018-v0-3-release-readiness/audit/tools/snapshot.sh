@@ -4,7 +4,7 @@
 # Exit codes: 0 = success, 2 = missing jq or usage error
 set -euo pipefail
 
-: "${KUBECONFIG:=$HOME/kubelab.yaml}"; export KUBECONFIG
+: "${KUBECONFIG:=$HOME/test-cluster.yaml}"; export KUBECONFIG
 
 # Check for jq
 if ! command -v jq &>/dev/null; then

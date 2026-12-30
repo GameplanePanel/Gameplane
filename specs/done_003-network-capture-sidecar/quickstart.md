@@ -8,7 +8,7 @@
 
 ## Where This Runs
 
-Per Constitution Principle VI and CLAUDE.md rule 8, **all validation runs on GitHub Actions CI or against the operator-provided live cluster (`~/kubelab.yaml`, context `default`)**. Local machine execution is not permitted. Commands below are documented for CI to execute and for maintainers to understand; they are reference only for developers.
+Per Constitution Principle VI and CLAUDE.md rule 8, **all validation runs on GitHub Actions CI or against the operator-provided live cluster (`~/test-cluster.yaml`, context `default`)**. Local machine execution is not permitted. Commands below are documented for CI to execute and for maintainers to understand; they are reference only for developers.
 
 ---
 
@@ -18,7 +18,7 @@ Per Constitution Principle VI and CLAUDE.md rule 8, **all validation runs on Git
 
 1. **Kubernetes Cluster**: Either:
    - GitHub Actions CI environment (kind cluster, provided by CI)
-   - Remote kubelab cluster (kubeconfig at `~/kubelab.yaml`, context `default`)
+   - Remote test cluster (kubeconfig at `~/test-cluster.yaml`, context `default`)
 2. **Gameplane installed**: Operator, API, and agent running in the cluster
 3. **NetworkCapture CRD**: Present in the cluster (via `make manifests` during implementation)
 4. **kubectl** access: Able to create/read/list GameServer, NetworkCapture, Pod, Service resources
@@ -442,7 +442,7 @@ curl -X POST http://localhost:8000/servers/perf-test-capture-on:capture-stop \
 ### Notes on CI vs. Live Cluster Validation
 
 - **CI**: This scenario does not run in CI. The kind cluster's synthetic network is too tightly controlled for meaningful performance assertions; a CI version would only verify that no crashes occur (a structural test, not a performance test).
-- **Live Cluster Only**: The SC-002 benchmark is **manual and live-cluster-only** — run against the kubelab cluster or equivalent with real network conditions. The detailed procedure in `sc-002-benchmark.md` provides exact steps, tools, confounder controls, and pass/fail thresholds for a maintainer to execute.
+- **Live Cluster Only**: The SC-002 benchmark is **manual and live-cluster-only** — run against the test cluster or equivalent with real network conditions. The detailed procedure in `sc-002-benchmark.md` provides exact steps, tools, confounder controls, and pass/fail thresholds for a maintainer to execute.
 - **Current Status**: As of this document's creation, this benchmark has **NOT been executed**. No measurement has been taken, and no pass/fail result has been recorded. See `sc-002-benchmark.md` for the ready-to-execute procedure.
 
 **PASS Criteria (SC-002)**:
@@ -1220,12 +1220,12 @@ these scenarios to run in an e2e job on a kind cluster (per Constitution Princip
 rule 8), with capture syscalls (AF_PACKET) and game-probe traffic fixtures available there — but
 that automation does not exist today, and no duration estimate can be claimed until it does.
 
-### On Live kubelab Cluster
+### On Live test cluster
 
 For maintainer validation:
 ```bash
 # Port-forward API
-kubectl --kubeconfig ~/kubelab.yaml port-forward -n gameplane-system svc/gameplane-api 8000:8000 &
+kubectl --kubeconfig ~/test-cluster.yaml port-forward -n gameplane-system svc/gameplane-api 8000:8000 &
 
 # Export auth token (if OIDC is available)
 export AUTH_TOKEN="<bearer-token>"

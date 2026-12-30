@@ -18,6 +18,11 @@ const (
 	RequestConfigMap = "gameplane-addon-requests"
 	StatusConfigMap  = "gameplane-addon-installer"
 
+	// MigrationConfigMap holds the features that an upgrade across the split
+	// could not move to their add-on: one failed Run per add-on name. The main
+	// chart mounts it into the API; see ReadMigration.
+	MigrationConfigMap = "gameplane-addon-migration"
+
 	// KeyInstaller holds the InstallerStatus in StatusConfigMap. The other
 	// keys of both ConfigMaps are add-on names.
 	KeyInstaller = "installer"

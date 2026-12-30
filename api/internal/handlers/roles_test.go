@@ -118,7 +118,7 @@ func TestRoles_Catalog(t *testing.T) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(out.Groups) == 0 || len(out.GrantableKeys) != 126 || slices.Contains(out.GrantableKeys, "*") {
+	if len(out.Groups) == 0 || len(out.GrantableKeys) != 127 || slices.Contains(out.GrantableKeys, "*") {
 		t.Fatalf("unexpected panel role options: %+v", out)
 	}
 	for _, group := range out.Groups {

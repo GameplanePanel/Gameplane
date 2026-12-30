@@ -871,21 +871,21 @@ jobs:
           go mod download
       - name: lint (operator/api - envtest build tags)
         if: matrix.module == 'operator' || matrix.module == 'api'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           working-directory: ${{ matrix.module }}
           args: --build-tags=envtest
       - name: lint (test/e2e - e2e build tags)
         if: matrix.module == 'test/e2e'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           working-directory: ${{ matrix.module }}
           args: --build-tags=e2e
       - name: lint (other modules - no build tags)
         if: matrix.module != 'operator' && matrix.module != 'api' && matrix.module != 'test/e2e'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           working-directory: ${{ matrix.module }}
@@ -2483,7 +2483,7 @@ jobs:
   # ghcr.io that the other kind jobs do not.
 
   e2e-upgrade:
-    name: e2e upgrade / ${{ matrix.arch }} (kind)
+    name: e2e upgrade / ${{ matrix.arch }} (kind)${{ matrix.bucket == 'upgrade-split' && ' / add-ons' || '' }}
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-upgrade == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-upgrade')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -2494,20 +2494,23 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64]
+        # upgrade-split starts from the last release whose main chart still
+        # has the optional features, with all of them on (spec 058).
+        bucket: [upgrade, upgrade-split]
     env:
-      CLUSTER: gameplane-upgrade
-      CTX: kind-gameplane-upgrade
-      # The release to upgrade FROM. This job stays on v0.3.0, the last
+      CLUSTER: gameplane-${{ matrix.bucket }}
+      CTX: kind-gameplane-${{ matrix.bucket }}
+      # The release to upgrade FROM. The upgrade bucket stays on v0.3.0, the last
       # release that keeps API credentials in the release namespace, so the
       # credentials-namespace migration checks keep running. The arm64 jobs
       # exercise both the access cutover baseline and the previous release.
-      GAMEPLANE_UPGRADE_FROM: 0.3.0
+      GAMEPLANE_UPGRADE_FROM: ${{ matrix.bucket == 'upgrade-split' && '0.7.0' || '0.3.0' }}
     steps: &e2e-upgrade-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Argo fetches the exact tested commit from a read-only Git server.
           # A shallow server can advertise a ref that a fresh fetch rejects.
-          fetch-depth: ${{ matrix.arch == 'amd64' && '0' || '1' }}
+          fetch-depth: ${{ matrix.arch == 'amd64' && matrix.bucket == 'upgrade' && '0' || '1' }}
       - uses: ./.github/actions/go-cache
         with:
           key-suffix: e2e
@@ -2521,19 +2524,22 @@ jobs:
         with:
           arch: ${{ matrix.arch }}
       - name: verify release consumer provenance and cluster ownership guards
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.bucket == 'upgrade'
         run: bash test/e2e/release-consumer-checks.sh
       - name: bring up cluster on the PREVIOUS release
+        env:
+          GAMEPLANE_UPGRADE_ADDONS: ${{ matrix.bucket == 'upgrade-split' && '1' || '' }}
         run: ./deploy/kind/upgrade.sh up "$CLUSTER" e2e
       - name: install Argo CD for the populated GitOps upgrade
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.bucket == 'upgrade'
         run: bash deploy/kind/argocd.sh
       - name: run go e2e (upgrade)
         env:
-          GAMEPLANE_E2E_ARGOCD: ${{ matrix.arch == 'amd64' && '1' || '' }}
+          GAMEPLANE_E2E_ARGOCD: ${{ matrix.arch == 'amd64' && matrix.bucket == 'upgrade' && '1' || '' }}
+          BUCKET: ${{ matrix.bucket }}
           UPGRADE_TEST_TIMEOUT: ${{ matrix.arch == 'amd64' && '55m' || '35m' }}
         run: |
-          RUN_REGEX="$(./test/e2e/buckets.sh regex upgrade)"
+          RUN_REGEX="$(./test/e2e/buckets.sh regex "$BUCKET")"
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
@@ -2559,6 +2565,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64]
+        bucket: [upgrade]
         # Keep 0.6.2 for the access cutover. Advance the second entry with
         # deploy/kind/upgrade.sh when the previous published release changes.
         upgrade_from: ["0.6.2", "0.6.5"]
@@ -3504,7 +3511,7 @@ jobs:
                 if (drill && ['success', 'failure'].includes(drill.conclusion)) bucketSet.add(m[1]);
               }
               if (/^e2e multicluster \//.test(n)) bucketSet.add('multicluster');
-              if (/^e2e upgrade \//.test(n)) bucketSet.add('upgrade');
+              if (/^e2e upgrade \//.test(n)) bucketSet.add(n.endsWith(' / add-ons') ? 'upgrade-split' : 'upgrade');
               if (/^e2e postgres \//.test(n) && Array.isArray(j.steps)) {
                 const availability = j.steps.find((s) => s.name === 'run go e2e (PostgreSQL singleton upgrade and outage recovery)');
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');
