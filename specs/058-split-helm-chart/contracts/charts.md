@@ -25,7 +25,7 @@ Every chart lives in `charts/` of the Gameplane repository, carries the Gameplan
 6. **Network rules.** When the install record says network rules are on, the chart renders the rules for its own Pods and the rules that let its traffic into or out of main parts (for example SFTP endpoint to API). When they are off it renders none.
 7. **Images.** Default image is `<registry>/<component>:<chart appVersion>`; `image.registry`, a full `image` override and `image.digests` work as in the main chart and default to what the install record says.
 8. **Own monitoring.** `serviceMonitor.enabled` and `prometheusRule.enabled` (default off) cover the add-on's own parts.
-9. **Kept on uninstall.** What survives turning the feature off today survives `helm uninstall`: SFTP host key and service token, bridge token, DNS namespaces, identity and credentials, and from now on the telemetry receiver's volume.
+9. **Kept on uninstall.** The chart's own templates carry `helm.sh/resource-policy: keep` on these objects: on uninstall Helm reads that annotation from the release, not from the cluster, so the mark the hand-over step sets on the live object is not enough (measured, research R12). What survives turning the feature off today survives `helm uninstall`: SFTP host key and service token, bridge token, DNS namespaces, identity and credentials, and from now on the telemetry receiver's volume.
 10. **Size.** Under 196,608 bytes packaged.
 
 ## What the main chart gains
@@ -33,5 +33,6 @@ Every chart lives in `charts/` of the Gameplane repository, carries the Gameplan
 - `templates/install-record.yaml`: the install record.
 - A hand-over step in the pre-upgrade hook ([handover.md](handover.md)).
 - One refusal check in `templates/validate.yaml` ([chart-values.md](chart-values.md)).
-- The API Role for the SFTP Secrets by fixed name, and `get` on the seven presence records by fixed name for the API and the operator.
+- The API Role for the SFTP Secrets by fixed name.
+- Optional volumes that mount the presence records: all seven in the API, `dns` and `node-diagnostics` in the operator.
 - Install notes that list add-ons at another version.

@@ -833,6 +833,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Nothing consumes the add-on state yet: the flags still decide (spec 058,
+	// PR 1). The reader already runs so that later changes only swap the source.
+	if err := mgr.Add(controller.NewAddonReader("", Version, ctrl.Log.WithName("addons"))); err != nil {
+		setupLog.Error(err, "unable to start the add-on reader")
+		os.Exit(1)
+	}
+
 	setupLog.Info("starting manager")
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "problem running manager")

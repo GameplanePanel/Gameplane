@@ -29,6 +29,7 @@ on:
       - "gameaction/**"
       - "gameproto/**"
       - "gameversion/**"
+      - "addon/**"
       - "telemetryschema/**"
       - "themepkg/**"
       - "bundlefetch/**"

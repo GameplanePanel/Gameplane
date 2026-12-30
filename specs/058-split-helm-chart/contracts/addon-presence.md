@@ -21,15 +21,18 @@ One ConfigMap per installed add-on, in the control-plane namespace, rendered by 
 
 ## Readers
 
-- The API reads all seven; the operator reads `dns` and `node-diagnostics`. Each has `get` on those ConfigMap names only.
-- A reader checks every 30 seconds and applies a change without a restart. A record that appears, changes or disappears takes effect within 2 minutes (FR-008).
+- The API reads all seven; the operator reads `dns` and `node-diagnostics`.
+- The main chart mounts each record into those Pods as an optional ConfigMap volume, at `/etc/gameplane/addons/<name>/` with one file per key. A reader therefore needs no access to Kubernetes and no permission on ConfigMaps. This is what lets a standalone panel see add-ons: its API has no Kubernetes access on purpose (settled by the maintainer on 2026-12-25; the first plan read the records by name through the Kubernetes API and missed that case).
+- A reader looks at the mounted files every 30 seconds and applies a change without a restart. The kubelet syncs the volume about once a minute, so a record that appears, changes or disappears takes effect within 2 minutes (FR-008). Measured on Kubernetes 1.34: 92 s to appear, 67 s to change, 77 s to go.
+- An empty or missing folder means the add-on is not installed.
 - A failed read keeps the last known state and is logged; it never turns a feature off.
+- The reader is one piece of code for both parts: `addon.Reader` in the shared Go module `addon/`.
 - An admin setting that already overrides a bundled part keeps winning: `api.audit.webhook.url` over the bridge's `webhookURL`, `api.telemetry.endpoint` over the receiver's `ingestURL`, as the main chart does today.
 - A remote cluster with the operator and no API: the operator reads the records of that cluster.
 
 ## API route
 
-`GET /api/v1/admin/addons`, admin only. Returns, for each of the seven names: `installed`, `version`, `state` (`ok`, `behind`, `ahead`, `unreadable`) and the install command for the ones not installed. Nothing about add-ons is shown before sign-in (rule 3).
+`GET /api/v1/admin/addons`, admin only. Returns, for each of the seven names: `installed`, `version`, `state` (`ok`, `behind`, `ahead`, `unreadable`) and the install command for the ones not installed. A setting the chart cannot install without stands in the command as a placeholder in angle brackets, unquoted, so a shell refuses the command until it is filled in. A panel built without a release version (`dev`, `edge`) cannot compare versions and reports a readable record as `ok`. Nothing about add-ons is shown before sign-in (rule 3).
 
 ## The install record
 
@@ -42,6 +45,7 @@ One ConfigMap, `gameplane-install`, in the control-plane namespace, rendered by 
 | `networkPolicies` | `true` or `false` | `main.networkPolicies` |
 | `apiEnabled`, `operatorEnabled`, `standalone` | The shape of the install | `main.apiEnabled`, `main.operatorEnabled`, `main.standalone` |
 | `imageRegistry`, `imageTag` | Defaults for add-on images | `image.registry`, `image.tag` |
+| `imagePullSecrets` | Comma-separated names of the pull secrets an add-on without its own uses | `image.pullSecrets` |
 | `podSecurityVersion` | Pinned admission version | `main.podSecurityVersion` |
 | `clusterID` | Cluster identity when the main install knows one | `clusterID` in `gameplane-dns` |
 

@@ -440,3 +440,23 @@ Secret is used so the bridge never runs without inbound authentication.
 gameplane-audit-syslog-bridge-token/token
 {{- end -}}
 {{- end -}}
+
+{{- /*
+Presence records of the add-on charts (spec 058). Each add-on renders the
+ConfigMap gameplane-addon-<name>; mounting it as an optional volume lets a
+part see an add-on appear, change or go without access to Kubernetes, which a
+standalone panel does not have. Both take a list of add-on names.
+No subPath: the kubelet only updates whole volumes.
+*/ -}}
+{{- define "gameplane.addonMounts" -}}
+{{- range . }}
+- { name: addon-{{ . }}, mountPath: /etc/gameplane/addons/{{ . }}, readOnly: true }
+{{- end -}}
+{{- end -}}
+
+{{- define "gameplane.addonVolumes" -}}
+{{- range . }}
+- name: addon-{{ . }}
+  configMap: { name: gameplane-addon-{{ . }}, optional: true }
+{{- end -}}
+{{- end -}}

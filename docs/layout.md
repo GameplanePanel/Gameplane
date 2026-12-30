@@ -104,6 +104,7 @@ makes.
 | `dns` | Service (two binaries) | `cmd/<binary>/main.go` + `internal/<concern>/` | matches: `cmd/hub/` and `cmd/manager/`. Lives in the `GameplanePanel/dns` submodule. |
 | `gp-module` | CLI tool | `cmd/gp-module/` + `internal/<concern>/` | matches; `pkg/` holds the 6 packages `api` and `test/e2e` import; the operator and agent use some of them |
 | `i18n` | Library + CLI | flat root package + `cmd/i18n-check/` | matches (see §3) |
+| `addon` | Library | flat root package | matches |
 | `gameaction` | Library | flat root package | matches |
 | `gameproto` | Library | flat root package | matches |
 | `gameversion` | Library | flat root package | matches |

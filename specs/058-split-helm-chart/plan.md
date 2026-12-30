@@ -25,12 +25,12 @@ flowchart LR
       parts["the feature's parts"]
     end
     ir -->|read at install| addon
-    pr -->|read every 30 s| api
-    pr -->|read every 30 s| op
+    pr -->|mounted, read every 30 s| api
+    pr -->|mounted, read every 30 s| op
     ho -.->|keeps and re-assigns<br/>data, keys, addresses| parts
 ```
 
-The design comes from reading the chart and the code on master `4d4ef80`. Nothing was run on a cluster yet; [research.md](research.md#r12-not-measured-yet) lists what must be measured first.
+The design comes from reading the chart and the code on master `4d4ef80`. Items 1 to 4 were measured on 2026-12-25; [research.md](research.md#r12-measured-and-not-measured-yet) lists the results and what is still to measure.
 
 ## Technical Context
 
@@ -115,7 +115,7 @@ charts/
 addon/                                 # new stdlib-only module in go.work: names, keys, decoding of a presence record
 api/
 ├── cmd/main.go                        # the five switches stop being flags
-├── internal/addons/                   # reader (every 30 s), state for handlers
+├── internal/handlers/addons.go        # GET /admin/addons; the reader itself is addon.Reader in the shared addon/ module
 ├── internal/audit/, telemetry/        # webhook target and endpoint can change at run time
 └── internal/handlers/                 # GET /api/v1/admin/addons; SFTP cards read the record
 operator/
@@ -154,7 +154,7 @@ Stacked pull requests (GitHub stack), merged together between two releases so th
 | 7 | `feat/058-7-dashboard` | Admin Settings, Add-ons section; texts that named an old setting | Web tests, browser smoke test |
 | 8 | `docs/058-8-guides` | Add-ons page, upgrade guide, every guide, changelog; then the component and website pull requests | Quickstart 6 and 7, SC-008 search |
 
-Before pull request 2 relies on them, the eight items of [research R12](research.md#r12-not-measured-yet) are measured on a kind cluster.
+Before pull request 2 relies on them, the eight items of [research R12](research.md#r12-measured-and-not-measured-yet) are measured on a kind cluster.
 
 ## Complexity Tracking
 
