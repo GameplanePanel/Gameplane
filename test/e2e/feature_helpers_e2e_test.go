@@ -118,6 +118,34 @@ func featureHelm(t *testing.T, args ...string) {
 	}
 }
 
+// featureAddon installs an add-on chart for one test, or changes values of the
+// installed one, and puts back what was there when the test ends. The panel
+// notices the change by itself within addonSeen.
+func featureAddon(t *testing.T, release, values string) {
+	t.Helper()
+	const ns = "gameplane-system"
+	history, err := addonHelm(t.Context(), "history", release, "--max", "1", "--output", "json", "--namespace", ns)
+	if err != nil {
+		if !strings.Contains(history, "release: not found") {
+			t.Fatalf("helm history %s: %v\n%s", release, err, history)
+		}
+		uninstallAddonAfter(t, release, ns)
+	} else {
+		revision := extractIntField(strings.ReplaceAll(history, " ", ""), "revision")
+		if revision == "" {
+			t.Fatalf("no revision in helm history: %s", history)
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 6*time.Minute)
+			defer cancel()
+			if out, err := addonHelm(ctx, "rollback", release, revision, "--namespace", ns, "--wait", "--timeout", "5m"); err != nil {
+				t.Errorf("helm rollback %s to %s: %v\n%s", release, revision, err, out)
+			}
+		})
+	}
+	upgradeAddon(t, release, ns, values)
+}
+
 // featureModuleTemplate installs a GameTemplate the way a user does, from a
 // module in a ModuleSource, and returns when it exists. spec is laid over the
 // busybox template. A template applied by hand cannot run quick actions.

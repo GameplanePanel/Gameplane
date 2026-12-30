@@ -53,7 +53,7 @@ func featureAccessRecord(t *testing.T, transport, marker string) map[string]any 
 	return message
 }
 
-// Not parallel: it turns the release's syslog bridge on.
+// Not parallel: it installs the syslog bridge add-on.
 func TestFeatureAccess_Syslog(t *testing.T) {
 	featureAccessApply(t, "syslog-sink.yaml", nil)
 	featureAccessRollout(t, featureAccessSystemNS, featureAccessSyslog)
@@ -80,10 +80,14 @@ func TestFeatureAccess_Syslog(t *testing.T) {
 	})
 
 	t.Run("udp_from_the_chart", func(t *testing.T) {
-		featureHelm(t,
-			"--set", "api.audit.webhook.syslogBridge.enabled=true",
-			"--set", "api.audit.webhook.syslogBridge.syslog.addr="+featureAccessSyslog+"."+featureAccessSystemNS+".svc:5514",
-			"--set", "api.audit.webhook.syslogBridge.syslog.network=udp")
+		featureAddon(t, "gameplane-audit-syslog-bridge",
+			"syslog.addr="+featureAccessSyslog+"."+featureAccessSystemNS+".svc:5514,syslog.network=udp")
+		// A new API pod knows the bridge and its token from the start, instead
+		// of up to two minutes later.
+		if out, err := envInstance.Kubectl(t.Context(), "rollout", "restart", "-n", featureAccessSystemNS, "deploy/gameplane-api"); err != nil {
+			t.Fatalf("restart the API: %v\n%s", err, out)
+		}
+		featureAccessRollout(t, featureAccessSystemNS, "gameplane-api")
 		anon := featureAnonymous(t)
 		marker := featureAccessName("fa-udp")
 		featureAccessLogout(t, anon, marker, nil)

@@ -664,7 +664,7 @@
     ],
     "open": [
       "Cloudflare, OVH and Hetzner zones: needs outside accounts (existing tests run with repository secrets)",
-      "adding a zone in Admin Settings: needs dns.enabled=true plus an RFC 2136 server fixture"
+      "adding a zone in Admin Settings: needs the DNS add-on plus an RFC 2136 server fixture"
     ]
   },
   "Host a zone as a hidden primary for secondary DNS servers": {
@@ -680,7 +680,7 @@
       "TestFeatureNetwork_DNS/a_zone_file_is_imported_once"
     ],
     "open": [
-      "dashboard screens on a live cluster: needs dns.enabled=true and a hosted zone"
+      "dashboard screens on a live cluster: needs the DNS add-on and a hosted zone"
     ]
   },
   "Leave records Gameplane did not create alone, next to ExternalDNS": {
@@ -1119,7 +1119,7 @@
       "TestFeatureAccess_AuditSinksAndScopes/s3_batches_are_bounded"
     ],
     "open": [
-      "Chart-deployed bridge sending TLS to a collector with a private CA: Gameplane does not do this: charts/gameplane/templates/audit-syslog-bridge.yaml mounts no CA; TLS is tested with the bridge image in a test Deployment"
+      "Chart-deployed bridge sending TLS to a collector with a private CA: Gameplane does not do this: charts/gameplane-audit-syslog-bridge mounts no CA; TLS is tested with the bridge image in a test Deployment"
     ]
   },
   "Prune audit events past a retention age": {

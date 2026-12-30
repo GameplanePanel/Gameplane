@@ -44,8 +44,8 @@ func TestFeatureContent_HelmOptions(t *testing.T) {
 		"--set", "operator.localModules.enabled=true",
 		"--set", "operator.localModules.existingClaim=e2e-content-local",
 		"--set", "defaultModuleSource.enabled=true",
-		"--set", "mcpServer.enabled=true",
 	)
+	featureAddon(t, "gameplane-mcp-server", "")
 	// The chart keeps its ModuleSources on rollback.
 	t.Cleanup(func() { featureContentDelete(t, envInstance.Dyn.Resource(moduleSourceGVR), "default") })
 

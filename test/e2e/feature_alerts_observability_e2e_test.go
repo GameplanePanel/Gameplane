@@ -215,7 +215,7 @@ func featureAlertsPrometheus(t *testing.T, port int, path string, out any) {
 }
 
 // TestFeatureAlerts_MonitoringObjects needs deploy/kind/monitoring.sh. Not
-// parallel: it upgrades the release.
+// parallel: it upgrades the receiver add-on.
 func TestFeatureAlerts_MonitoringObjects(t *testing.T) {
 	ctx := context.WithoutCancel(t.Context())
 	if out, err := envInstance.Kubectl(ctx, "get", "statefulset/prometheus-gameplane", "-n", "monitoring"); err != nil {
@@ -227,7 +227,9 @@ func TestFeatureAlerts_MonitoringObjects(t *testing.T) {
 		_, _ = envInstance.Kubectl(ctx, "delete", "secret", secret, "-n", "gameplane-system", "--ignore-not-found")
 	})
 	// The receiver's ServiceMonitor exists only with a dashboard token.
-	featureHelm(t, "--set", "api.telemetry.receiver.dashboard.tokenSecretRef.name="+secret)
+	featureAddon(t, receiverRelease, "dashboard.tokenSecretRef.name="+secret+
+		",serviceMonitor.enabled=true,serviceMonitor.labels.monitoring=gameplane"+
+		`,serviceMonitor.scrapeNamespaceSelector.matchLabels.kubernetes\.io/metadata\.name=monitoring`)
 	port, stop := detachedPortForward(ctx, t, "monitoring", "svc/prometheus-operated", 9090)
 	t.Cleanup(stop)
 

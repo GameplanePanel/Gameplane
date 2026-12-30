@@ -8,7 +8,7 @@ test.describe("live: DNS zones with the DNS layer off", () => {
     await signIn(page);
     await page.goto("/admin?section=dnsZones");
     await expect(page.getByText("DNS publishing is not enabled")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/dns\.enabled=true/)).toBeVisible();
+    await expect(page.getByText(/DNS add-on is not installed/)).toBeVisible();
     await expect(page.getByRole("button", { name: /add zone/i })).toHaveCount(0);
   });
 });

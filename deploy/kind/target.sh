@@ -115,6 +115,11 @@ target_uninstall() {
         echo "some Gameplane objects could not be deleted; fix that and run this again" >&2
         return 1
     fi
+    # The add-on charts first: they read the main release's install record.
+    local addon
+    for addon in $(helm list --all --short --namespace "${TARGET_SYSTEM_NS}" --filter '^gameplane-'); do
+        helm uninstall "${addon}" --namespace "${TARGET_SYSTEM_NS}" --wait --timeout 5m || return 1
+    done
     if helm status gameplane --namespace "${TARGET_SYSTEM_NS}" >/dev/null 2>&1; then
         helm uninstall gameplane --namespace "${TARGET_SYSTEM_NS}" --wait --timeout 5m || return 1
     fi

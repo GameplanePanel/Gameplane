@@ -51,7 +51,7 @@ PY
 
 suites() {
     matrix | cut -d' ' -f1
-    printf '%s\n' multicluster games upgrade postgres capture-overhead web-live \
+    printf '%s\n' multicluster games upgrade upgrade-split postgres capture-overhead web-live \
         dr-drill compose helm-lint telemetry-default dev-loop
 }
 
@@ -117,6 +117,12 @@ upgrade() {
     GAMEPLANE_E2E_CLUSTER="${UPGRADE}" gotest upgrade 1 55m "$(regex upgrade)"
 }
 
+# From the last release whose main chart still has the optional features.
+upgrade_split() {
+    GAMEPLANE_UPGRADE_FROM=0.7.0 GAMEPLANE_UPGRADE_ADDONS=1 deploy/kind/upgrade.sh up "${UPGRADE}-split" "${TAG}"
+    GAMEPLANE_E2E_CLUSTER="${UPGRADE}-split" gotest upgrade-split 1 55m "$(regex upgrade-split)"
+}
+
 games() {
     export GAMEPLANE_E2E_CLUSTER="${CLUSTER}" GAMEPLANE_E2E_GAME_BOT=1
     if [ -n "${GAMES:-}" ]; then
@@ -160,6 +166,8 @@ prepare() {
     docker build -t "gameplane-test/tunnel-frp:${TAG}" -f tunnel/Dockerfile.frp .
     docker build -t "gameplane-test/dns-hub:${TAG}" -f dns/Dockerfile.hub .
     docker build -t "gameplane-test/dns-manager:${TAG}" -f dns/Dockerfile.manager .
+    docker build -t "gameplane-test/addon-installer:${TAG}" -f operator/Dockerfile.addon-installer .
+    for image in $(hack/list-charts.sh); do helm dependency build "${image}"; done
 }
 
 web_live() {
@@ -194,10 +202,12 @@ compose() {
 
 helm_lint() {
     helm lint charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh
-    local script
-    for script in monitoring-rules dashboards mcp-server-rbac sftp sftp-external-secrets; do
-        bash "charts/gameplane/tests/${script}.sh"
+    local chart script
+    for chart in $(hack/list-charts.sh); do
+        helm dependency build "${chart}"
+        helm lint "${chart}" --values "${chart}/ci/lint-values.yaml"
     done
+    for script in charts/gameplane-*/tests/*.sh; do bash "${script}"; done
 }
 
 # job <name in ci.yaml> <command>... keeps the output and result as that job's log.
@@ -225,6 +235,7 @@ run() {
         ;;
     games) games ;;
     upgrade) job "e2e upgrade" upgrade ;;
+    upgrade-split) upgrade_split ;;
     postgres) job "e2e postgres" postgres ;;
     capture-overhead)
         up
@@ -247,6 +258,7 @@ clusters_of() {
     case "$1" in
     postgres) echo "${POSTGRES} ${UPGRADE} ${POSTGRES_HA}" ;;
     upgrade) echo "${UPGRADE}" ;;
+    upgrade-split) echo "${UPGRADE}-split" ;;
     dr-drill) echo "gameplane-dr-old gameplane-dr-new" ;;
     dev-loop) echo gameplane-dev ;;
     compose | helm-lint | telemetry-default) ;;
@@ -303,7 +315,16 @@ OUT="$(cd "${OUT}" && pwd)"
 # A kubeconfig of its own, so no other cluster can be reached by accident.
 export KUBECONFIG="${OUT}/kubeconfig"
 trap clean EXIT
-[ "${ALL_PREPARED:-}" = 1 ] || prepare
+if [ "${ALL_PREPARED:-}" = 1 ]; then
+    # Other runs may share this working tree, and `helm dependency build`
+    # rewrites files they are reading. prepare has built them all, so skip it.
+    mkdir "${OUT}/bin"
+    printf '#!/bin/sh\n[ "$1 $2" != "dependency build" ] || exit 0\nexec "%s" "$@"\n' "$(command -v helm)" >"${OUT}/bin/helm"
+    chmod +x "${OUT}/bin/helm"
+    export PATH="${OUT}/bin:${PATH}"
+else
+    prepare
+fi
 
 failed=""
 for name in "${picked[@]}"; do

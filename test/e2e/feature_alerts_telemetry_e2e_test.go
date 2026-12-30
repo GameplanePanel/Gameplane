@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -437,6 +438,42 @@ func featureAlertsPreview(t *testing.T, admin *APIClient) (telemetryschema.Repor
 	return report, nil
 }
 
+// featureAlertsWithoutReceiver removes the receiver add-on and returns once
+// the panel reports to the project default. When the test ends it installs the
+// add-on again and waits for the panel to use it, so that consent given later
+// cannot send a report out of the cluster.
+func featureAlertsWithoutReceiver(t *testing.T, admin *APIClient) {
+	t.Helper()
+	const ns = "gameplane-system"
+	wait := func(kind string) {
+		envInstance.Eventually(t, addonSeen, func() (bool, string) {
+			got := getTelemetryView(context.WithoutCancel(t.Context()), t, admin).Destination
+			return got.Kind == kind, fmt.Sprintf("destination = %+v, want kind %s", got, kind)
+		})
+	}
+	values, err := addonHelm(t.Context(), "get", "values", receiverRelease, "--namespace", ns, "--output", "json")
+	if err != nil {
+		t.Fatalf("helm get values %s: %v\n%s", receiverRelease, err, values)
+	}
+	file := filepath.Join(t.TempDir(), "receiver.json")
+	if err := os.WriteFile(file, []byte(values), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 6*time.Minute)
+		defer cancel()
+		if out, err := addonHelm(ctx, "upgrade", "--install", receiverRelease, addonChartDir(receiverRelease),
+			"--namespace", ns, "--values", file, "--wait", "--timeout", "5m"); err != nil {
+			t.Fatalf("install %s again: %v\n%s", receiverRelease, err, out)
+		}
+		wait("bundled")
+	})
+	if out, err := addonHelm(t.Context(), "uninstall", receiverRelease, "--namespace", ns, "--wait"); err != nil {
+		t.Fatalf("helm uninstall %s: %v\n%s", receiverRelease, err, out)
+	}
+	wait("default")
+}
+
 // TestFeatureAlerts_TelemetryReport checks the content of the extended report
 // and the default destination. Not parallel: it changes consent and the API.
 func TestFeatureAlerts_TelemetryReport(t *testing.T) {
@@ -541,9 +578,10 @@ spec:
 		ctx := context.WithoutCancel(t.Context())
 		// Consent off first, so nothing leaves the cluster.
 		putTelemetryConsent(ctx, t, featureAdmin(t), false, false)
-		featureHelm(t, "--set", "api.telemetry.receiver.enabled=false")
-		view := getTelemetryView(ctx, t, featureAdmin(t))
-		if view.Destination.Kind != "default" || view.Destination.Host == nil || *view.Destination.Host != "telemetry.gameplane.net" {
+		admin := featureAdmin(t)
+		featureAlertsWithoutReceiver(t, admin)
+		view := getTelemetryView(ctx, t, admin)
+		if view.Destination.Host == nil || *view.Destination.Host != "telemetry.gameplane.net" {
 			t.Errorf("destination = %+v, want the project default", view.Destination)
 		}
 		if view.Consent.Basic || view.Consent.Extended {
