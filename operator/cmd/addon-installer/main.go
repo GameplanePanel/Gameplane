@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -59,7 +60,11 @@ func run(logger *slog.Logger) error {
 			logger.Info("old settings checked", "addons", pending)
 			return nil
 		}
-		migration = &addoninstall.Migration{Old: old, Pending: pending, RoleBinding: *roleBinding}
+		migration = &addoninstall.Migration{
+			Old: old, Pending: pending, RoleBinding: *roleBinding,
+			ServiceAccount: os.Getenv("MIGRATION_SERVICE_ACCOUNT"),
+			JobName:        os.Getenv("MIGRATION_JOB_NAME"), JobUID: types.UID(os.Getenv("MIGRATION_JOB_UID")),
+		}
 	}
 	config, err := rest.InClusterConfig()
 	if err != nil {

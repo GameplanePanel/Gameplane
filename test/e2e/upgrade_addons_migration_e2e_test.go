@@ -97,7 +97,8 @@ func (p *splitPanel) migrationLog(t *testing.T) string {
 // optional feature on, to the working tree (spec 058 User Story 1): one
 // `helm upgrade` with unchanged values moves all seven to their add-on charts.
 //
-//   - every object of the hand-over list is still the same object;
+//   - every object of the hand-over list is still the same object, with what
+//     was stored in the receiver's volume and the diagnostics namespace;
 //   - each add-on is a deployed Helm release that runs and owns its objects;
 //   - the near-admin rights of the move are gone;
 //   - the panel lists all seven;
@@ -129,6 +130,20 @@ func TestUpgrade_SplitCharts(t *testing.T) {
 	if image := api.Spec.Template.Spec.Containers[0].Image; !strings.HasPrefix(image, "ghcr.io/") {
 		t.Fatalf("the install runs %s, not a published release", image)
 	}
+	// Data of the two features that store some in the cluster.
+	onReceiverVolume(t, "e2e-split-data-write", `printf %s "$1" > /data/e2e-marker`)
+	diagnostics := envInstance.K8s.CoreV1().ConfigMaps("gameplane-diagnostics")
+	if _, err := diagnostics.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "e2e-split-marker"},
+		Data: map[string]string{"marker": movedMarker}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("store data in the diagnostics namespace: %v", err)
+	}
+	requireData := func(when, pod string) {
+		t.Helper()
+		onReceiverVolume(t, pod, `test "$(cat /data/e2e-marker)" = "$1"`)
+		if marker, err := diagnostics.Get(ctx, "e2e-split-marker", metav1.GetOptions{}); err != nil || marker.Data["marker"] != movedMarker {
+			t.Fatalf("data in the diagnostics namespace %s: %v, %v", when, marker, err)
+		}
+	}
 	kept := p.handedOver(t)
 	for _, name := range []string{"telemetry-receiver", "dns", "sftp", "audit-syslog-bridge", "node-diagnostics"} {
 		if len(kept["gameplane-"+name]) == 0 {
@@ -156,6 +171,7 @@ func TestUpgrade_SplitCharts(t *testing.T) {
 	addons := allAddons("")
 	p.requireAddons(t, "after the upgrade", addons)
 	p.requireHandedOver(t, "after the upgrade", kept)
+	requireData("after the upgrade", "e2e-split-data-moved")
 	history := func(release string) string {
 		t.Helper()
 		out, err := p.helm("history", release, "-o", "json")
@@ -194,6 +210,7 @@ func TestUpgrade_SplitCharts(t *testing.T) {
 	p.requireMoveDone(t)
 	p.requireAddons(t, "after a second upgrade", addons)
 	p.requireHandedOver(t, "after a second upgrade", kept)
+	requireData("after a second upgrade", "e2e-split-data-again")
 	for release, want := range releases {
 		if got := history(release); got != want {
 			t.Fatalf("history of %s = %s after a second upgrade, want %s", release, got, want)
