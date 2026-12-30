@@ -16,7 +16,7 @@ import (
 type panelChoiceSet map[string][]string
 
 func panelWorkloadChoice(key string) bool {
-	return key == "servers:security" || key == "templates:use" || key == "destinations:use"
+	return key == "servers:security" || key == "templates:use" || key == "destinations:use" || key == dnsPublishKey
 }
 
 type panelOptions struct {
@@ -85,7 +85,7 @@ func (h *roleHandler) selectionOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	keys := r.URL.Query()["key"]
 	if len(keys) == 0 {
-		keys = []string{"servers:security", "templates:use", "destinations:use", "cluster:registrations:read", "cluster:remove", "cluster:configureGateway", "cluster:joinNode", "cluster:issueKubeconfig", "cluster:replaceKubeconfig"}
+		keys = []string{"servers:security", "templates:use", "destinations:use", dnsPublishKey, "cluster:registrations:read", "cluster:remove", "cluster:configureGateway", "cluster:joinNode", "cluster:issueKubeconfig", "cluster:replaceKubeconfig"}
 	}
 	for _, key := range keys {
 		if !panelWorkloadChoice(key) && !registrationSelectionKey(key) {

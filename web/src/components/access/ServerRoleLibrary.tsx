@@ -14,6 +14,7 @@ import {
   expandGrantSelectors,
   grantOptionKey,
   permanentRoles,
+  type DefaultServerRole,
   type Grant,
   type RoleChange,
   type RoleCoverageCount,
@@ -100,6 +101,7 @@ function AdminRoles({adminId,onBrowseGames}:{adminId:number;onBrowseGames?:()=>v
         readError={query.error}
         actions={query.data.actions}
         templateGrants={query.data.templateGrants ?? []}
+        defaults={selected.operation === "edit" ? query.data.defaultRoles?.find(item => item.id === selected.role?.id) : undefined}
         onDone={() => setSelected(undefined)}
       />
     );
@@ -257,6 +259,11 @@ function RoleSnapshot({role}: {role: ServerRole | null}) {
   </div>;
 }
 
+function sameGrants(a: Grant[], b: Grant[]) {
+  const keys = new Set(a.map(grantOptionKey));
+  return a.length === b.length && b.every(grant => keys.has(grantOptionKey(grant)));
+}
+
 function RoleForm({
   role,
   roles,
@@ -264,6 +271,7 @@ function RoleForm({
   operation,
   actions,
   templateGrants,
+  defaults,
   onDone,
 }: {
   role?: ServerRole;
@@ -272,6 +280,7 @@ function RoleForm({
   operation: RoleOperation;
   actions: ServerAction[];
   templateGrants: Grant[];
+  defaults?: DefaultServerRole;
   onDone: () => void;
 }) {
   const intl = useOptionalIntl(),
@@ -279,6 +288,8 @@ function RoleForm({
   const [id, setID] = useState(role?.id ?? ""),
     [name, setName] = useState(role?.name ?? "");
   const [grants, setGrants] = useState<Grant[]>(role?.grants ?? []);
+  const [resetDone, setResetDone] = useState(false);
+  const atDefaults = !!defaults && name === defaults.name && sameGrants(grants, defaults.grants);
   const changesGrants = operation === "create" || operation === "edit";
   const proposal: RoleChange = changesGrants
     ? { operation, name, grants }
@@ -398,7 +409,18 @@ function RoleForm({
           {(readError ?? save.error ?? preview.error)?.message}
         </p>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {defaults && !current && <div className="me-auto flex flex-wrap items-center gap-2">
+          <Button variant="ghost" isDisabled={locked || atDefaults} onPress={() => {
+            setName(defaults.name);
+            setGrants(defaults.grants);
+            setResetDone(true);
+          }}>{intl.formatMessage(m.resetToDefault)}</Button>
+          <span role="status" className="text-xs text-muted">{resetDone && atDefaults && intl.formatMessage({
+            id: "web.access.server_role_defaults_loaded", defaultMessage: "Defaults loaded. Preview and confirm to apply.",
+            description: "Server role editor: note after Reset to default filled the form; nothing is saved yet",
+          })}</span>
+        </div>}
         <Button variant="ghost" isDisabled={save.isPending} onPress={onDone}>
           {intl.formatMessage(m.cancel)}
         </Button>

@@ -480,8 +480,9 @@ func main() {
 	r.Route("/auth", func(r chi.Router) {
 		// Pre-auth: which login methods are enabled, resolved through the
 		// registry per request so config saves apply without a restart.
-		// No version/host/count — login-privacy.
-		r.Get("/providers", handlers.AuthProvidersHandler(authRegistry))
+		// Beyond that only the --oidc-auto-redirect setting: no
+		// version/host/count — login-privacy.
+		r.Get("/providers", handlers.AuthProvidersHandler(authRegistry, cfg.oidcAutoRedirect))
 		// Pre-auth: the instance default language for the login page. Only the
 		// tag is returned, never more (login privacy); not rate-limited, like
 		// /providers.
@@ -608,7 +609,9 @@ func main() {
 			handlers.MountClustersWithSFTP(p, reg, nil, credentialsNS, cfg.clusterOps, sftpMount)
 		}
 		handlers.MountInstallation(p, store, cfg.standalone, Version)
-		handlers.MountAddonsWithInstaller(p, addons, Version, releaseNamespace, addonInstaller)
+		handlers.MountAddonsWithInstaller(p, addons, Version, releaseNamespace, addonInstaller, func() (map[addon.Name]addon.Run, error) {
+			return addon.ReadMigration(addon.DefaultMigrationDir)
+		})
 		handlers.MountEvents(p, reg)
 		handlers.MountDestinations(p, reg)
 		handlers.MountTunnelCredentials(p, reg)
@@ -785,6 +788,7 @@ type config struct {
 	oidcClientSecret              string
 	oidcRedirectURL               string
 	oidcDisplayName               string
+	oidcAutoRedirect              bool
 	oidcGroupsClaim               string
 	oidcDefaultRole               string
 	oidcRoleMappingAdmin          string
@@ -885,6 +889,8 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	secretStringVar(fs, &c.oidcClientSecret, "oidc-client-secret", envOr("GAMEPLANE_OIDC_CLIENT_SECRET", ""), "OIDC client secret")
 	fs.StringVar(&c.oidcRedirectURL, "oidc-redirect-url", envOr("GAMEPLANE_OIDC_REDIRECT_URL", ""), "OIDC redirect URL")
 	fs.StringVar(&c.oidcDisplayName, "oidc-display-name", envOr("GAMEPLANE_OIDC_DISPLAY_NAME", "Single sign-on"), "label for the OIDC login button (no hostname — shown pre-auth)")
+	fs.BoolVar(&c.oidcAutoRedirect, "oidc-auto-redirect", envOr("GAMEPLANE_OIDC_AUTO_REDIRECT", "true") != "false",
+		"skip the login page when one SSO provider, from Helm or the dashboard, is the only enabled login method; false always shows the page")
 	fs.StringVar(&c.oidcGroupsClaim, "oidc-groups-claim", envOr("GAMEPLANE_OIDC_GROUPS_CLAIM", ""),
 		"OIDC claim name containing group memberships; empty defaults to \"groups\"")
 	fs.StringVar(&c.oidcDefaultRole, "oidc-default-role", envOr("GAMEPLANE_OIDC_DEFAULT_ROLE", ""),
@@ -930,7 +936,7 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.auditRetentionDays, "audit-retention-days", envOrInt("GAMEPLANE_AUDIT_RETENTION_DAYS", 0), "delete audit events older than this many days (0 = keep forever)")
 	fs.BoolVar(&c.auditKeepUndelivered, "audit-retention-keep-undelivered", envOr("GAMEPLANE_AUDIT_RETENTION_KEEP_UNDELIVERED", "") == "true", "never let audit retention delete events the audit webhook or S3 sink has not delivered yet")
 	fs.BoolVar(&c.auditStdout, "audit-stdout", envOr("GAMEPLANE_AUDIT_STDOUT", "") == "true", "also emit each audit event as a structured stdout log line (for external log aggregation)")
-	secretStringVar(fs, &c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = disabled)")
+	secretStringVar(fs, &c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = the audit syslog bridge add-on, when it is installed)")
 	// The auth header is a credential, so it comes from the environment (a
 	// mounted Secret) only — never a flag, since flag values are visible in the
 	// pod spec and `ps`.

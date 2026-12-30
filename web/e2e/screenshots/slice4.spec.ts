@@ -509,7 +509,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
   test("BdmAW: Nodes — All clusters", async ({ page }) => {
     await page.goto("/nodes");
     await expect(page.getByRole("heading", { name: "Nodes", exact: true })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText("kubelab-worker-2", { exact: true })).toBeVisible();
+    await expect(page.getByText("cluster-worker-2", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Sort by Node", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Add node", exact: true })).toBeEnabled();
     await page.waitForTimeout(200);
@@ -541,7 +541,7 @@ test.describe("Slice 4: Nodes (Mobile — 390px) @screenshots", () => {
     await expect(page.getByRole("heading", { name: "Nodes", exact: true })).toBeVisible({ timeout: 10_000 });
     const inventory = page.getByRole("list", { name: "Node inventory", exact: true });
     await expect(inventory.getByRole("listitem")).toHaveCount(3);
-    await expect(inventory.getByText("kubelab-worker-2", { exact: true })).toBeVisible();
+    await expect(inventory.getByText("cluster-worker-2", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Add node", exact: true })).toBeEnabled();
     await page.waitForTimeout(200);
     await capture(page, "N2nTf");

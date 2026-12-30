@@ -6,7 +6,10 @@ import type { GameServer, GameTemplate } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { identityText, moduleIds } from "@/lib/i18n/moduleText";
 import { CustomVersionFields, newCustomSelection } from "@/components/server/CustomVersionFields";
+import { resolveCustomVersion } from "@/lib/customVersion";
 import { cn } from "@/lib/utils";
+import { versionChangeRisks } from "@/lib/versionChange";
+import { VersionRiskWarning } from "./VersionChangeDialog";
 
 // Radio value of the Custom version choice; never a catalog id (ids cannot
 // start with an underscore).
@@ -17,19 +20,21 @@ const CUSTOM = "__custom__";
 // wizard offers, post-create. Saving rides the tab's read-merge-PUT; the
 // operator re-renders the StatefulSet (image/env/per-loader mod volume)
 // and the pod restarts on the new version.
-export function VersionSection({ draft, onChange, template, moduleText, disabled, canOverrideImage }: SectionProps & {
+export function VersionSection({ draft, onChange, template, moduleText, storedServer, disabled, canOverrideImage }: SectionProps & {
   disabled?: boolean;
   canOverrideImage?: boolean;
 }) {
-  return <VersionPicker value={draft.spec} options={template?.spec}
+  return <VersionPicker value={draft.spec} stored={storedServer?.spec} options={template?.spec}
     moduleText={moduleText} disabled={disabled} canOverrideImage={canOverrideImage}
     onChange={(change) => onChange({ ...draft, spec: { ...draft.spec, ...change } })} />;
 }
 
 type Selection = Pick<GameServer["spec"], "version" | "customVersion" | "image">;
 
-export function VersionPicker({ value, options, moduleText, onChange, disabled, canOverrideImage }: {
+export function VersionPicker({ value, stored, options, moduleText, onChange, disabled, canOverrideImage }: {
   value: Selection;
+  /** The saved selection. Lets the picker warn about a risky change. */
+  stored?: Selection;
   options?: Pick<GameTemplate["spec"], "versions" | "customVersion" | "capabilities">;
   moduleText?: SectionProps["moduleText"];
   onChange: (change: Selection) => void;
@@ -45,6 +50,11 @@ export function VersionPicker({ value, options, moduleText, onChange, disabled, 
   const hasLoaderVolumes = Object.keys(
     options?.capabilities?.mods?.loaders ?? {},
   ).length > 0;
+
+  // A custom version that is still being typed cannot be saved, and its field
+  // already shows what is wrong.
+  const customReady = !custom || resolveCustomVersion(rule, custom).ok;
+  const risks = stored && customReady ? versionChangeRisks(options, stored, value) : [];
 
   if (versions.length === 0 && !rule) {
     return (
@@ -122,10 +132,19 @@ export function VersionPicker({ value, options, moduleText, onChange, disabled, 
         )}
       </RadioGroup>
 
+      {risks.length > 0 && (
+        <div role="status">
+          <VersionRiskWarning
+            risks={risks}
+            note={intl.formatMessage({ id: "web.routes.tabs.settings.version.risky_change_backup", defaultMessage: "Back up the world first. You are asked to confirm when you save.", description: "Version: last line of the risky version warning; saving opens a confirmation dialog that offers a backup when one is possible" })}
+          />
+        </div>
+      )}
+
       {hasLoaderVolumes && (
         <div className="flex items-start gap-2 rounded-lg border border-border bg-surface/40 px-3 py-2.5">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-          <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.version.each_loader_keeps_its_own_mod_volume_a", defaultMessage: "Each loader keeps its own mod volume — a loader's mods are preserved and restored if you switch back to it later.", description: "Version: info note under the version choices saying each loader keeps its own mod volume, so its mods come back if you switch to it again" })}</p>
+          <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.version.each_loader_keeps_its_own_mod_volume_a", defaultMessage: "Each loader keeps its own mod volume, so its mods are still there when you switch back to it. This is only about mods: every version and loader uses the same world.", description: "Version: info note under the version choices saying each loader keeps its own mod volume, so its mods come back if you switch to it again, but that the world is shared by all versions and loaders" })}</p>
         </div>
       )}
 
@@ -143,8 +162,6 @@ export function VersionPicker({ value, options, moduleText, onChange, disabled, 
           >{intl.formatMessage({ id: "web.routes.tabs.settings.version.clear_override", defaultMessage: "Clear override", description: "Button that removes the custom image override so the version image is used" })}</Button>}
         </div>
       )}
-
-      <p className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.version.downgrading_across_game_versions_may_be", defaultMessage: "Downgrading across game versions may be unsupported by the game's world data — take a backup first.", description: "Version: warning under the version section saying a downgrade may not work with the game's world data, so a backup should be taken first" })}</p>
     </div>
   );
 }

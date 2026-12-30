@@ -91,7 +91,7 @@ def check_volume(chart):
 def check_refusals(chart):
     render(chart, release="telemetry", failure=f'must be installed under the release name "{NAME}", not "telemetry"')
     render(chart, main=main_values(apiEnabled=False), failure="needs the Gameplane API")
-    render(chart, main=main_values(version="0.7.0"), failure="an add-on must have the same minor version as the main chart")
+    render(chart, main=main_values(version="999.0.0"), failure="an add-on must have the same minor version as the main chart")
     # A standalone panel has an API, so the receiver may sit beside it.
     render(chart, main=main_values(standalone=True, operatorEnabled=False))
     render(chart, replicas=2, failure="replicas must be 1 while persistence.enabled is true")

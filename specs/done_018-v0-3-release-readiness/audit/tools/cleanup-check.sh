@@ -6,7 +6,7 @@
 #       (see contracts/test-resources.md § Cleanup)
 set -euo pipefail
 
-: "${KUBECONFIG:=$HOME/kubelab.yaml}"; export KUBECONFIG
+: "${KUBECONFIG:=$HOME/test-cluster.yaml}"; export KUBECONFIG
 
 # Check for jq
 if ! command -v jq &>/dev/null; then

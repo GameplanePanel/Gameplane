@@ -35,6 +35,9 @@ type Helm interface {
 type CLI struct {
 	ChartsDir string
 	Namespace string
+	// NoWait returns once the objects exist, as the documented command does.
+	// An upgrade of the main chart must not hang on one add-on's Pod.
+	NoWait bool
 }
 
 // ChartFile is the packaged chart of an add-on below dir.
@@ -42,20 +45,28 @@ func ChartFile(dir string, n addon.Name) string {
 	return filepath.Join(dir, addon.ChartName(n)+".tgz")
 }
 
-// Apply installs or upgrades the add-on and waits until its parts are ready.
+// Apply installs or upgrades the add-on and, unless NoWait is set, waits until
+// its parts are ready.
 func (c CLI) Apply(ctx context.Context, n addon.Name, action addon.Action, attempt string, values map[string]any) error {
 	args := []string{
 		"upgrade", addon.ChartName(n), ChartFile(c.ChartsDir, n),
-		"--namespace", c.Namespace, "--wait", "--timeout", helmTimeout.String(),
-		"--labels", attemptLabel + "=" + attempt,
+		"--namespace", c.Namespace,
 	}
+	if !c.NoWait {
+		args = append(args, "--wait", "--timeout", helmTimeout.String())
+	}
+	args = append(args, "--labels", attemptLabel+"="+attempt)
 	if action == addon.ActionUpgrade {
 		// The settings stay, and settings that are new in this version get
 		// their default (FR-037).
 		args = append(args, "--reset-then-reuse-values")
 	} else {
 		// "upgrade --install" also repeats a first install that failed.
-		args = append(args, "--install", "--reset-values", "--values", "-")
+		// The data an add-on takes over from the main release still carries the
+		// labels of the program that wrote it. After Flux that is another one
+		// than helm, and the API server then refuses the change unless it is
+		// forced. Helm has checked before that the object is the add-on's.
+		args = append(args, "--install", "--reset-values", "--values", "-", "--server-side=true", "--force-conflicts")
 	}
 	encoded, err := json.Marshal(values)
 	if err != nil {

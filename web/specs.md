@@ -1,6 +1,6 @@
 # web — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** @gameplane/web  
 **Build:** Vite 8.4 + React 19.3 + TypeScript 7.1 (strict)
 
@@ -122,7 +122,7 @@ Screens import HeroUI components from `@heroui/react` and atoms from `@/componen
 **Page-level components:**
 - **`PageHeader.tsx`** — route-level page header: thin wrapper around `ui/PageHeader`, passing through `title/subtitle/actions/breadcrumbs` unchanged. Used by route pages.
 - **`ClusterSelector.tsx`** — HeroUI dropdown used by `ModuleTarget` (Modules and Module sources), with authorized registrations, phase colors and a **View all clusters** action. It changes the infrastructure selection without setting a default target for server operations.
-- **`Login.tsx`** — login form on HeroUI `Label`/`Input`, `Alert` for errors and `Button` for actions, plus the SSO buttons, the language picker and a static marketing panel. SSO buttons show the provider's display name from the pre-auth `Auth.providers()` response, never an issuer URL. Follows the pre-auth privacy rule (see Security considerations).
+- **`Login.tsx`** — login form on HeroUI `Label`/`Input`, `Alert` for errors and `Button` for actions, plus the SSO buttons, the language picker and a static marketing panel. SSO buttons show the provider's display name from the pre-auth `Auth.providers()` response, never an issuer URL. When that response has `autoRedirect: true` and exactly one provider, not local, `lib/ssoRedirect.ts` calls `location.replace` with its start URL, once per page load and never in the demo build. `/login?signed-out`, where both sign-out actions go, suppresses it; the 401 redirects use plain `/login`. The page is blank until the response arrives and while the redirect leaves, for 2 seconds at most, then it shows. Follows the pre-auth privacy rule (see Security considerations).
 - **`Dashboard.tsx`** — landing page: renders fleet server/player summaries and inventory statistics, with optional cluster filtering and partial-coverage indicators. Missing measurements remain unknown. Recent-activity rows for audit entries whose path ends in `/auth/login` read "<actor> signed in" for a 2xx status and "<actor> failed to sign in" otherwise.
 
 ### Theme Integration & Boot Script
@@ -580,7 +580,7 @@ vitest.config.ts            # Coverage gates (lines 92 / functions 76 / branches
 playwright.config.ts        # Mock + live test modes, serial execution (login state is shared)
 eslint.config.js            # JavaScript, React Hooks and FormatJS rules
 .oxlintrc.json              # React and TypeScript rules, including type-aware promise checks
-package.json                # @gameplane/web v0.6.5; dev: vite, npm scripts for build/test/lint
+package.json                # @gameplane/web v0.7.0; dev: vite, npm scripts for build/test/lint
 ```
 
 ## Access management (spec 039)
@@ -596,6 +596,7 @@ Server Detail → Access separates direct membership from inherited fleet or wor
 ### Invite and activate an account
 
 - In Users, choose a transferable panel role or **Assigned servers only** (`@assigned-servers-only`). That builtin grants zero panel permissions and is excluded from the Panel Roles count. An invitation can also assign access to selected servers. Review each target and its UID. A target, selection or grant change invalidates the review. Type the start of a translated role label to select it from the keyboard. The saved value is the role identifier.
+- A role with `dns:publish` needs at least one connected DNS zone. The panel role editor and the scoped role form list the zones by name and save their DNSZone UIDs. A panel role offers the zones of the home cluster, a scoped role those of its own cluster.
 - An invitation from one server addresses an existing account by default. It preserves the person’s panel role. Selecting **Create account with Assigned servers only** explicitly requests `newAccount.role = "@assigned-servers-only"`. The checkbox starts clear. A username collision must be resolved before proceeding. Other panel roles belong in the general invitation flow.
 - An authorized creator may set an initial password in the general flow. Without a password, offer email delivery only with configured setup links and SMTP. Show a manual one-time link only to an authorized issuer. A passwordless invitation without email can remain pending when local login or the public URL is unavailable. Distinguish pending, sending, delivery failure and successful delivery.
 - Links expire in one hour. The recipient sets a password through `POST /auth/accept-invitation` and then signs in. Setup accepts 12 to 1024 UTF-8 bytes. Password reset is for accounts with an existing local password. Renewal requires reviewing the current account access and invalidates the old link. If the original issuer is deleted, preserve the pending account and its assignments. Only a primary administrator may issue a replacement.
@@ -667,6 +668,7 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
 1. **Login** (`/login`) → `LoginPage`
    - Public, pre-auth, unauthenticated
    - Local username/password form + OIDC provider buttons
+   - Goes straight to the provider when it is the only method and the API reports `autoRedirect: true`. It stays on the page with `?signed-out`, while an `#invite=` link is open, and in the demo build
    - No internal metrics/hostnames (privacy rule)
 
 2. **Dashboard** (`/`) → `DashboardPage`
@@ -864,6 +866,9 @@ The list below describes the full editor. The effective template, available fiel
 
 1. **General** — Server name, description, game-icon image field with placeholder from template's image or "(template image)" when no template
 2. **Version** — Choose a catalog version or, where the template permits one, enter a custom version and loader. The full editor clears the other selection and validates the custom version before saving. A version change restarts the game.
+    - `versionChangeRisks` (`web/src/lib/versionChange.ts`) compares the draft with the saved selection: `older` game version, other `loader`, or `unknown` order. Any risk shows an inline warning, and Save opens `VersionChangeDialog` in both editors, after the run-as warning when both apply. `spec.image` is not compared.
+    - "Back up first" is the default when the user may view and create backups, stop and start the server, and a destination is available. It creates a `stop-copy-restart` Backup of the primary volume at the `approved` destination and saves only once that Backup is ready to restore (`web/src/lib/backupBeforeChange.ts`). Cancel, unmount, `pagehide` or a failure never saves. Without a backup the user must tick an acknowledgement.
+    - The form is locked while the dialog is open. The backup changes the server's revision, so the save after it reads the latest server and retries a 409 or 412 up to three attempts. The full editor merges again each time. The limited editor saves only if the edited fields still have their reviewed values.
 2a. **Game configuration** — `GameConfigSection` and `ConfigFields` use the effective schema and the current field controls. With a limited schema, use the typed game editor. Only a successful full schema read can identify obsolete keys for removal. Unset fields inherit a validated default or calculated value. Explicit empty values are distinct from clearing a setting. Validate required, enum, integer bounds, boolean spellings and UTF-8 byte lengths. The API repeats validation.
     - Stored passwords, RCON password aliases and sibling fields targeting the same environment variable are write-only. Keep `__gameplane_redacted__` unchanged until the user explicitly replaces or removes the value. Clearing the text input alone preserves the stored value. Optional removal supports Undo. Never render the marker as a value.
     - Content-controlled variables use Mods or Modpacks. Eligible legacy values may be cleared when `removalOnly` permits it. A protected registry credential also needs the registry removal duty. Supported append fields allow plain launch arguments without mod selection. Startup-only edits take effect at the next start. Other configuration edits can restart the server. Minecraft Java previews the resolved launcher heap sizes.
@@ -1100,8 +1105,8 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `react@19.3.1` — React library
 - `react-dom@19.3.1` — DOM renderer
 - `@tanstack/react-router@1.171.0` — code-based routing (`router/tree.tsx`)
-- `@tanstack/react-query@5.108.8` — data fetching, caching, invalidation
-- `@tanstack/react-virtual@3.15.3` — virtualized lists for large tables
+- `@tanstack/react-query@5.109.0` — data fetching, caching, invalidation
+- `@tanstack/react-virtual@3.15.5` — virtualized lists for large tables
 - `@heroui/react@3.2.9` — component library (Button, Card, Modal, Table, Tabs, etc.); underlies every atom in `web/src/components/ui/`
 - `@heroui/styles` — HeroUI's semantic token / theme layer, mapped to Gameplane brand tokens (see `specs/done_014-heroui-web-rebuild/contracts/theme-tokens.md`)
 - `clsx@2.1.1` — conditional classNames
@@ -1111,7 +1116,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `@monaco-editor/react@^4.7.0` — code editor (lazy-loaded, file/config edit tabs)
 - `@xterm/xterm@^6.0.0` — terminal emulator (Console tab)
 - `@xterm/addon-fit@^0.11.0` — xterm fit-to-container addon
-- `react-intl@^12.2.3` — message formatting (spec 019)
+- `react-intl@^13.0.0` — message formatting (spec 019)
 
 **Dev:**
 - `typescript@^7.1.2` — strict type checking

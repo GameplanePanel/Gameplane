@@ -35,6 +35,7 @@ type Server struct {
 	settingResources *unstructured.Unstructured
 	template         *unstructured.Unstructured
 	templateErr      error
+	snapshotMissing  bool
 	templateSpec     map[string]any
 	metrics          func() map[string]metricBinding
 	templateUID      string
