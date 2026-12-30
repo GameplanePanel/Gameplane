@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/GameplanePanel/gameplane/api/internal/handlers"
 )
 
 func TestVersionedPathStripsPrefixBeforeRouting(t *testing.T) {
@@ -40,7 +42,7 @@ func TestVersionedPathStripsPrefixBeforeRouting(t *testing.T) {
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			router := chi.NewRouter()
-			router.Use(versionedPath, canonicalRoutePath)
+			router.Use(versionedPath(latestAPIVersion), canonicalRoutePath)
 			var seen string
 			router.Handle("/*", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				seen = req.URL.Path
@@ -62,7 +64,7 @@ func TestVersionedPathStripsPrefixBeforeRouting(t *testing.T) {
 
 func TestVersionedPathIsSeenByTransferChecks(t *testing.T) {
 	router := chi.NewRouter()
-	router.Use(versionedPath, canonicalRoutePath)
+	router.Use(versionedPath(latestAPIVersion), canonicalRoutePath)
 	var large, upload bool
 	router.Handle("/*", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		large = isLargeTransferPath(req.Method, req.URL.Path)
@@ -73,5 +75,44 @@ func TestVersionedPathIsSeenByTransferChecks(t *testing.T) {
 	router.ServeHTTP(httptest.NewRecorder(), req)
 	if !large || !upload {
 		t.Fatalf("versioned stream upload: large transfer %t, upload %t; want both true", large, upload)
+	}
+}
+
+// With a v2 released, a route that did not change runs the v1 code under
+// /api/v2, and a route that did change can tell the versions apart.
+func TestVersionedPathServesUnchangedRoutesInLaterVersions(t *testing.T) {
+	router := chi.NewRouter()
+	router.Use(versionedPath(2), canonicalRoutePath)
+	router.Get("/unchanged", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("v1 code"))
+	})
+	router.Get("/changed", func(w http.ResponseWriter, req *http.Request) {
+		if handlers.APIVersion(req.Context()) >= 2 {
+			_, _ = w.Write([]byte("v2 code"))
+			return
+		}
+		_, _ = w.Write([]byte("v1 code"))
+	})
+	for _, tc := range []struct {
+		target, wantBody string
+		wantStatus       int
+	}{
+		{"/unchanged", "v1 code", http.StatusOK},
+		{"/api/v1/unchanged", "v1 code", http.StatusOK},
+		{"/api/v2/unchanged", "v1 code", http.StatusOK},
+		{"/changed", "v1 code", http.StatusOK},
+		{"/api/v1/changed", "v1 code", http.StatusOK},
+		{"/api/v2/changed", "v2 code", http.StatusOK},
+		{"/api/v2/missing", "404 page not found\n", http.StatusNotFound},
+		{"/api/v2/readyz", "404 page not found\n", http.StatusNotFound},
+		{"/api/v3/unchanged", "404 page not found\n", http.StatusNotFound},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.target, nil))
+			if w.Code != tc.wantStatus || w.Body.String() != tc.wantBody {
+				t.Fatalf("got %d %q, want %d %q", w.Code, w.Body.String(), tc.wantStatus, tc.wantBody)
+			}
+		})
 	}
 }

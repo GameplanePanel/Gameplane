@@ -50,9 +50,9 @@ These are CRD/API contracts; no new rollout controls or visual flow are defined.
 
 **API-only:** The dashboard never speaks directly to the operator or agent. All reads/writes flow through the Kubernetes API server and the REST/WebSocket API gateway (`api/`).
 
-**Internal readiness:** Dashboard nginx returns 404 for `/readyz` and everything under it (`/readyz/postgres-ha`), also under `/api/v1`, including query strings and normalized paths, before SPA routing or API proxying. Kubelet probes reach the API directly; public traffic cannot consume its database readiness slot. The nginx proxy smoke test checks rejection against a live upstream and confirms ordinary proxying still works.
+**Internal readiness:** Dashboard nginx returns 404 for `/readyz` and everything under it (`/readyz/postgres-ha`), also under a version such as `/api/v1`, including query strings and normalized paths, before SPA routing or API proxying. Kubelet probes reach the API directly; public traffic cannot consume its database readiness slot. The nginx proxy smoke test checks rejection against a live upstream and confirms ordinary proxying still works.
 
-**Versioned addresses:** everything under `/api/` goes to the API, whatever the `Accept` header. `/api/v1/servers/{name}/files/stream` and `/api/v1/restores:upload` get the same upload limits as the addresses without a version. The dashboard itself uses the addresses without a version.
+**Versioned addresses:** everything under `/api/` goes to the API, whatever the `Accept` header. `/servers/{name}/files/stream` and `/restores:upload` under any version get the same upload limits as the addresses without a version. The dashboard itself uses the addresses without a version.
 
 **Download links:** nginx picks the SPA shell or the API by the `Accept` header, and browsers may ask for `text/html` when a link starts a download. `/servers/{name}/files/download`, `/servers/{name}/logs/download` and `/backups/{name}:download` therefore always go to the API (`$force_proxy` in `nginx.conf.template`).
 

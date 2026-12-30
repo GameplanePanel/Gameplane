@@ -78,8 +78,8 @@ map "$is_html:$force_proxy" $serve_shell {
 # for any request whose Referer is a share page. The versioned /api/v1/shares
 # addresses are share paths too.
 map $request_uri $gameplane_share_uri {
-    default                  0;
-    "~^(/api/v1)?/shares?/"  1;
+    default                       0;
+    "~^(/api/v[0-9]+)?/shares?/"  1;
 }
 
 map "$gameplane_share_uri:$http_referer" $gameplane_loggable {
@@ -188,9 +188,9 @@ server {
     # it. The chart renders conf.d/files-upload-limit.inc from the
     # FILES_MAX_UPLOAD_BYTES environment variable; where that file is absent
     # (the proxy smoke test) the location keeps the server-wide limit.
-    # Both the unprefixed route and its /api/v1 address match.
+    # Both the unprefixed route and its versioned addresses match.
     # Keep the proxy settings in step with @backend.
-    location ~ ^(/api/v1)?/servers/[^/]+/files/stream$ {
+    location ~ ^(/api/v[0-9]+)?/servers/[^/]+/files/stream$ {
         add_header Vary Accept always;
         add_header X-Content-Type-Options "nosniff" always;
         include /etc/nginx/conf.d/files-upload-limit*.inc;
@@ -221,9 +221,9 @@ server {
     # chart renders conf.d/backups-upload-limit.inc from the
     # BACKUPS_MAX_UPLOAD_BYTES environment variable; where that file is
     # absent (the proxy smoke test) the location keeps the server-wide limit.
-    # Both the unprefixed route and its /api/v1 address match.
+    # Both the unprefixed route and its versioned addresses match.
     # Keep the proxy settings in step with @backend.
-    location ~ ^(/api/v1)?/restores:upload$ {
+    location ~ ^(/api/v[0-9]+)?/restores:upload$ {
         add_header Vary Accept always;
         add_header X-Content-Type-Options "nosniff" always;
         include /etc/nginx/conf.d/backups-upload-limit*.inc;

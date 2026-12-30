@@ -5,7 +5,7 @@
 #   The API is versioned and non-breaking (docs/api-versioning.md). A route that
 #   is part of v1 keeps its request and response contract. New behaviour extends
 #   v1 (a new path or a new optional field); a change v1 cannot carry is added
-#   as /api/v2 of that route and v1 stays as it was.
+#   in the next version of the API and v1 stays as it was.
 #
 # Check:
 #   api/docs/openapi.yaml is compared with the baseline using oasdiff's breaking
@@ -114,7 +114,7 @@ if ! "${oasdiff[@]}" "${breaking_args[@]}"; then
   cat >&2 <<EOF
 
 ✗ API v1 is broken: this change removes or alters a route or field that v1 clients use.
-  Keep v1 as it was. Add the new behaviour as /api/v2 of that route instead.
+  Keep v1 as it was. Put the new behaviour in the next version of the API instead.
   See ${DOCS_LINK}
 EOF
   exit 1
