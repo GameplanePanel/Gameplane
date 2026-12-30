@@ -101,6 +101,21 @@ Alert rules and scraping for an add-on's own parts live in that add-on (`service
 | Embed limit | 196,608 |
 | Margin | about 39,000 (SC-001 asks for 30,000) |
 
+**Measured** on 2026-12-26 with Helm 4.3.1, on the spec 039 branch with spec 055's first three parts merged (177,680 bytes before the split):
+
+| Chart | Bytes, packaged |
+|---|---|
+| gameplane | 138,948 |
+| gameplane-monitoring | 27,709 |
+| gameplane-dns | 17,912 |
+| gameplane-sftp | 12,102 |
+| gameplane-telemetry-receiver | 11,761 |
+| gameplane-audit-syslog-bridge | 9,421 |
+| gameplane-mcp-server | 8,790 |
+| gameplane-node-diagnostics | 8,616 |
+
+The main chart is 57,660 bytes under the embed limit.
+
 **Decision.** A script, `hack/check-chart-size.sh`, packages every chart and fails when the main chart is over **166,608 bytes** (the limit minus 30,000) or any add-on is over 196,608. It prints every size. It runs in CI's chart job and in `make lint`. The largest add-on, monitoring, is about 25,000 bytes.
 
 ## R9: Versions and publishing (FR-024 to FR-026)

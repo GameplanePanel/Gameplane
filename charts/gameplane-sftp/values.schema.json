@@ -166,6 +166,9 @@
         "gamesNamespaces": {
           "type": "string"
         },
+        "protectedNamespaces": {
+          "type": "string"
+        },
         "networkPolicies": {
           "type": [
             "boolean",
@@ -221,6 +224,12 @@
             "auto",
             "always",
             "never"
+          ]
+        },
+        "captureEnabled": {
+          "type": [
+            "boolean",
+            "null"
           ]
         }
       },

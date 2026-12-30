@@ -7,9 +7,12 @@ gameplane.oldSettings lists them, one per line: the dotted path of the old
 setting, then the add-on chart that replaces it. An add-on's PR adds its line.
 */ -}}
 {{- define "gameplane.oldSettings" -}}
+api.audit.webhook.syslogBridge.enabled gameplane-audit-syslog-bridge
 api.telemetry.receiver.enabled gameplane-telemetry-receiver
+capture.nodeDiagnostics.enabled gameplane-node-diagnostics
 dns.enabled gameplane-dns
 grafanaDashboards.enabled gameplane-monitoring
+mcpServer.enabled gameplane-mcp-server
 prometheusRules.enabled gameplane-monitoring
 serviceMonitors.enabled gameplane-monitoring
 sftp.enabled gameplane-sftp

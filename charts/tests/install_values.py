@@ -12,10 +12,10 @@ import sys
 import yaml
 
 TEXTS = (
-    "version", "gamesNamespaces", "podSecurityVersion", "controlPlaneNamespace",
+    "version", "gamesNamespaces", "protectedNamespaces", "podSecurityVersion", "controlPlaneNamespace",
     "apiServerCIDRs", "kubeletCIDRs", "privateCIDRs", "ciliumPolicies",
 )
-BOOLEANS = ("networkPolicies", "apiEnabled", "operatorEnabled", "standalone", "databaseBackup")
+BOOLEANS = ("networkPolicies", "apiEnabled", "operatorEnabled", "standalone", "captureEnabled", "databaseBackup")
 
 
 def install_values(objects):

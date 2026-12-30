@@ -4,10 +4,19 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
+# The MCP server is an add-on chart (spec 058): the main chart describes the
+# install, and the add-on renders beside it.
 helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --namespace gameplane-system \
-  --set mcpServer.enabled=true --set 'operator.gameNamespaces={tenant-b}' > "$scratch/enabled.yaml"
+  --set 'operator.gameNamespaces={tenant-b}' > "$scratch/main.yaml"
+python3 charts/tests/install_values.py < "$scratch/main.yaml" > "$scratch/values.yaml"
+cp -R charts "$scratch/charts"
+helm dependency build "$scratch/charts/gameplane-mcp-server" > /dev/null
+helm template gameplane-mcp-server "$scratch/charts/gameplane-mcp-server" --namespace gameplane-system \
+  --values "$scratch/values.yaml" > "$scratch/addon.yaml"
+{ cat "$scratch/main.yaml"; echo '---'; cat "$scratch/addon.yaml"; } > "$scratch/enabled.yaml"
+# Not installed: only the main chart.
 helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --namespace gameplane-system \
-  --set mcpServer.enabled=false > "$scratch/disabled.yaml"
+  > "$scratch/disabled.yaml"
 python3 - "$scratch" <<'PY'
 import pathlib,sys,yaml
 root=pathlib.Path(sys.argv[1])

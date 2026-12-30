@@ -169,8 +169,6 @@ func main() {
 		captureEnabled                   bool
 		restrictedWorkloads              bool
 		agentTokenExpirationSeconds      int64
-		diagnosticsNamespace             string
-		diagnosticsStorageClass          string
 		captureDefaultRetention          int64
 		captureMaxRetention              int64
 		captureSidecarImage              string
@@ -253,8 +251,6 @@ func main() {
 			"Point at a private registry mirror for air-gapped installs.")
 	flag.BoolVar(&restrictedWorkloads, "restricted-workloads", false, "Require compatible nonroot templates and render Restricted game workloads")
 	flag.Int64Var(&agentTokenExpirationSeconds, "agent-token-expiration-seconds", 3600, "Projected agent token lifetime (600-3600 seconds)")
-	flag.StringVar(&diagnosticsNamespace, "diagnostics-namespace", "", "Opt in to node diagnostics in this dedicated privileged namespace")
-	flag.StringVar(&diagnosticsStorageClass, "diagnostics-storage-class", "", "StorageClass for bounded node capture artifact PVCs")
 	flag.BoolVar(&captureEnabled, "capture-enabled", false,
 		"Enable the network capture feature cluster-wide. When false (the default), "+
 			"the capture capability is disabled and cannot be enabled per-GameServer.")
@@ -399,10 +395,6 @@ func main() {
 	// deployment namespace. Neither may host privileged diagnostic workers.
 	if podNamespace := os.Getenv("POD_NAMESPACE"); podNamespace != "" {
 		protectedNamespaces = append(protectedNamespaces, podNamespace)
-	}
-	if err := controller.ValidateNodeDiagnosticsNamespace(diagnosticsNamespace, protectedNamespaces); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
 	}
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
@@ -604,6 +596,7 @@ func main() {
 	addons := controller.NewAddonReader("", Version, ctrl.Log.WithName("addons"))
 	addons.Refresh()
 	serveraccess.FollowSFTPHostKeySecret(addons.SFTPHostKeySecret)
+	nodeDiagnostics := addons.NodeDiagnostics(protectedNamespaces, ctrl.Log.WithName("addons"))
 
 	if err := (&controller.GameServerReconciler{
 		Client:                  mgr.GetClient(),
@@ -656,7 +649,7 @@ func main() {
 		GameWorkloadPolicy:          gameWorkloadPolicy,
 		AuxiliaryWorkerPool:         auxiliaryPool,
 		AgentTokenExpirationSeconds: agentTokenExpirationSeconds,
-		DiagnosticsNamespace:        diagnosticsNamespace,
+		NodeDiagnostics:             nodeDiagnostics,
 		CaptureSidecarImage:         captureSidecarImage,
 		DefaultStorageClassName:     gameDataStorageClass,
 	}).SetupWithManager(mgr); err != nil {
@@ -760,9 +753,8 @@ func main() {
 		SidecarClient:                    captureClient,
 		APIReader:                        mgr.GetAPIReader(),
 		RestrictedWorkloads:              restrictedWorkloads,
-		DiagnosticsNamespace:             diagnosticsNamespace,
+		NodeDiagnostics:                  nodeDiagnostics,
 		ProtectedNamespaces:              protectedNamespaces,
-		DiagnosticsStorageClass:          diagnosticsStorageClass,
 		AgentCASecretName:                agentCASecretName,
 		AgentCASecretNamespace:           agentCASecretNamespace,
 		CaptureEnabled:                   captureEnabled,

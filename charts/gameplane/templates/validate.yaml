@@ -61,7 +61,6 @@
 {{- end }}
 {{- end }}
 {{- end }}
-{{- $diagnostics := include "gameplane.nodeDiagnostics" . | fromJson }}
 {{- $nativeAPI := and (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.standalone) }}
 {{- if or $nativeAPI (eq (include "gameplane.operatorEnabled" .) "true") }}
 {{- $protected := list .Release.Namespace (.Values.operator.agentCASecretNamespace | default .Release.Namespace) (.Values.operator.moduleNamespace | default .Release.Namespace) "default" "kube-system" "kube-public" "kube-node-lease" }}
@@ -79,18 +78,6 @@
 {{- if has $ns $protected }}
 {{- fail (printf "Game workloads require a dedicated namespace. %s overlaps a protected namespace" $ns) }}
 {{- end }}
-{{- end }}
-{{- end }}
-{{- if $diagnostics.enabled }}
-{{- if or (not .Values.capture.enabled) (ne (include "gameplane.operatorEnabled" .) "true") }}
-{{- fail "capture.nodeDiagnostics requires capture.enabled and the operator" }}
-{{- end }}
-{{- $protectedNamespaces := append (include "gameplane.operatorSecretNamespaces" . | fromJsonArray) .Release.Namespace }}
-{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $diagnostics.namespace)) (gt (len $diagnostics.namespace) 63) (has $diagnostics.namespace $protectedNamespaces) }}
-{{- fail "capture.nodeDiagnostics.namespace must be a separate explicit DNS-label namespace" }}
-{{- end }}
-{{- if lt (int $diagnostics.maxCaptures) 1 }}
-{{- fail "capture.nodeDiagnostics.maxCaptures must be positive" }}
 {{- end }}
 {{- end }}
 {{- if not (regexMatch "^v1\\.[0-9]+$" (.Values.podSecurity.version | default "v1.34")) }}
@@ -212,7 +199,7 @@
 {{- end }}
 {{- $auditWebhookURL := (((.Values.api.audit | default dict).webhook | default dict).url) | default "" | toString | trim }}
 {{- if and $auditWebhookURL (not (regexMatch "^https://[^/?#@]+" (lower $auditWebhookURL))) }}
-{{- fail "api.audit.webhook.url must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName; the bundled syslogBridge needs no url)" }}
+{{- fail "api.audit.webhook.url must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName; the audit syslog bridge add-on needs no url)" }}
 {{- end }}
 {{- $telemetryEndpoint := (((.Values.api.telemetry | default dict).endpoint)) | default "" | toString | trim }}
 {{- if and $telemetryEndpoint (not (regexMatch "^https://[^/?#@]+" (lower $telemetryEndpoint))) }}

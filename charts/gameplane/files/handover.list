@@ -3,7 +3,8 @@
 #   <kind> <name> <add-on release>
 # A namespaced object is looked for in the release namespace. Only data that
 # must survive the move is listed; workloads are created again by the add-on.
-# $controlPlaneNamespace stands for the namespace of the shared credentials.
+# $controlPlaneNamespace stands for the namespace of the shared credentials,
+# $diagnosticsNamespace for the one the old release runs node captures in.
 PersistentVolumeClaim gameplane-telemetry-receiver-data gameplane-telemetry-receiver
 ConfigMap gameplane-dns-identity gameplane-dns
 Secret gameplane-dns-ca gameplane-dns
@@ -22,3 +23,5 @@ Namespace $controlPlaneNamespace-dns-rfc2136 gameplane-dns
 Secret gameplane-sftp-host-key gameplane-sftp
 Secret gameplane-sftp-service-token gameplane-sftp
 Service gameplane-sftp gameplane-sftp
+Secret gameplane-audit-syslog-bridge-token gameplane-audit-syslog-bridge
+Namespace $diagnosticsNamespace gameplane-node-diagnostics

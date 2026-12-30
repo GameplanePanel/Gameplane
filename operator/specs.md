@@ -41,10 +41,11 @@ Existing volumes still need compatible ownership before enabling Restricted.
 
 Restricted Pods never receive the legacy capture ephemeral container.
 `spec.capture.nodeDiagnostic` additionally requires cluster capture enablement
-and `--diagnostics-namespace`. The dedicated namespace must explicitly enforce
+and the node diagnostics add-on, whose mounted record names the namespace and
+storage class. The dedicated namespace must explicitly enforce
 privileged and be separate from every configured game namespace, the control-plane,
 agent CA and module namespaces, and the operator's actual `POD_NAMESPACE` when set.
-Chart rendering and operator startup reject overlaps; empty or wildcard protected
+Chart rendering and the operator, each time the record changes, reject overlaps; empty or wildcard protected
 namespace entries fail closed rather than meaning all namespaces. Every reconcile checks
 the recorded namespace against the configured namespace and rechecks live PSA
 labels and namespace separation. Revocation drains workers before failure;
@@ -1062,9 +1063,6 @@ The root hold is decided in `security_settings.go`. The operator reads the Confi
 | `--capture-sidecar-image` | string | `ghcr.io/gameplanepanel/gameplane/capture-sidecar:dev` | Container image for the network capture sidecar injected when capture is enabled. |
 | `--restricted-workloads` | bool | `false` | Require compatible nonroot templates and render Restricted game workloads. |
 | `--agent-token-expiration-seconds` | int64 | `3600` (600 to 3600) | Lifetime of the projected agent token. |
-| `--diagnostics-namespace` | string | `` | Opt in to node diagnostics in this dedicated privileged namespace. |
-| `--diagnostics-storage-class` | string | `` | StorageClass for node capture artifact PVCs. |
-| `--dns-enabled` | bool | `false` | Build DNSRecordSets for game servers (spec 046); needs the DNS hub. |
 | `--remote-clusters` | bool | `true` | Watch registered clusters and their kubeconfig credentials. |
 | `--wake-start-limit` | int | `0` (0 to 128) | Concurrent idle cold starts across the fleet; 0 disables admission. |
 | `--files-idle-timeout` | duration | `10m` | Remove a stopped server's file-only pod after this long without a file operation. |

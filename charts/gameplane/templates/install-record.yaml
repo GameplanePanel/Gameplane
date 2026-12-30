@@ -15,10 +15,13 @@ metadata:
 data:
   version: {{ .Chart.Version | quote }}
   gamesNamespaces: {{ include "gameplane.operatorGameNamespaces" . | fromJsonArray | join "," | quote }}
+  {{- /* Every namespace the operator may keep something in: no add-on may take one of them for itself. */}}
+  protectedNamespaces: {{ append (include "gameplane.operatorSecretNamespaces" . | fromJsonArray) .Release.Namespace | uniq | join "," | quote }}
   networkPolicies: {{ .Values.networkPolicies.enabled | default false | quote }}
   apiEnabled: {{ eq (include "gameplane.apiEnabled" .) "true" | quote }}
   operatorEnabled: {{ eq (include "gameplane.operatorEnabled" .) "true" | quote }}
   standalone: {{ .Values.api.standalone | default false | quote }}
+  captureEnabled: {{ (.Values.capture | default dict).enabled | default false | quote }}
   imageRegistry: {{ .Values.image.registry | quote }}
   {{- /* Empty unless this install pins a tag: an add-on then runs its own version. */}}
   imageTag: {{ ternary "edge" (.Values.image.tag | default "") (eq (include "gameplane.sourceEdge" .) "true") | quote }}

@@ -72,22 +72,44 @@ func upgradeAddon(t *testing.T, name, namespace, values string) {
 	}
 }
 
-// legacyAddonTemplate renders the objects of an add-on as the main chart did
-// before the split: the add-on's own render on this cluster, to be put into a
-// copy of the main chart. The objects have the same names in both.
-func legacyAddonTemplate(t *testing.T, name, namespace, values string) string {
+// uninstallAddonAfter removes an add-on release when t ends, if it is there.
+func uninstallAddonAfter(t *testing.T, name, namespace string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		if out, err := addonHelm(ctx, "uninstall", name, "--namespace", namespace, "--ignore-not-found", "--wait"); err != nil {
+			t.Logf("helm uninstall %s: %v\n%s", name, err, out)
+		}
+	})
+}
+
+// renderAddon renders the objects an add-on install would create on this cluster.
+func renderAddon(t *testing.T, name, namespace string, args ...string) string {
 	t.Helper()
 	chart := addonChartDir(name)
 	if out, err := addonHelm(t.Context(), "dependency", "build", chart); err != nil {
 		t.Fatalf("helm dependency build %s: %v\n%s", chart, err, out)
 	}
-	out, err := addonHelm(t.Context(), "template", name, chart, "--namespace", namespace, "--dry-run=server", "--set", values)
+	out, err := addonHelm(t.Context(), append([]string{"template", name, chart, "--namespace", namespace, "--dry-run=server"}, args...)...)
 	if err != nil {
 		t.Fatalf("render the objects of %s: %v\n%s", name, err, out)
 	}
 	_, manifest, ok := strings.Cut(out, "---\n")
-	if !ok || strings.Contains(manifest, "{{") {
-		t.Fatalf("the render of %s cannot be used as a template:\n%s", name, out)
+	if !ok {
+		t.Fatalf("the render of %s holds no object:\n%s", name, out)
+	}
+	return manifest
+}
+
+// legacyAddonTemplate renders the objects of an add-on as the main chart did
+// before the split: the add-on's own render on this cluster, to be put into a
+// copy of the main chart. The objects have the same names in both.
+func legacyAddonTemplate(t *testing.T, name, namespace, values string) string {
+	t.Helper()
+	manifest := renderAddon(t, name, namespace, "--set", values)
+	if strings.Contains(manifest, "{{") {
+		t.Fatalf("the render of %s cannot be used as a template:\n%s", name, manifest)
 	}
 	return manifest
 }
