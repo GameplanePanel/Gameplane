@@ -10,3 +10,4 @@ stay under the Restricted profile. `podSecurity.enforceRestricted` now accepts
 upgrading if your install must keep refusing such games. If you upgrade with
 `--reuse-values`, add `--set podSecurity.enforceRestricted=auto` to get the new
 behaviour. See [pod security](https://github.com/GameplanePanel/Gameplane/blob/master/docs/security.md#pod-security).
+[PR #1516](https://github.com/GameplanePanel/Gameplane/pull/1516)

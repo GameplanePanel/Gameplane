@@ -101,7 +101,7 @@ def main():
     defaults = render()
     assert not any(o["metadata"]["name"] == "gameplane-diagnostics" for o in defaults)
     games = one(defaults, "Namespace", "gameplane-games")
-    assert games["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "restricted"
+    assert games["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "baseline"
     assert games["metadata"]["labels"]["pod-security.kubernetes.io/enforce-version"] == "v1.34"
     args = one(defaults, "Deployment", "gameplane-operator")["spec"]["template"]["spec"]["containers"][0]["args"]
     assert "--restricted-workloads=true" in args  # even when capture is disabled
@@ -111,6 +111,10 @@ def main():
               "gateway": settings()}
     objects = render(values)
     assert one(objects, "Namespace", "gameplane-games")["metadata"]["labels"]["pod-security.kubernetes.io/enforce-version"] == "v1.35"
+    # Enforced mode keeps "restricted" and refuses games that set no user.
+    assert one(objects, "Namespace", "gameplane-games")["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "restricted"
+    enforced = one(objects, "Deployment", "gameplane-operator")["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert "--allow-image-default-user" not in enforced
     assert one(objects, "Namespace", "gameplane-diagnostics")["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "privileged"
     quota = one(objects, "ResourceQuota", "gameplane-diagnostics")["spec"]["hard"]
     assert quota["persistentvolumeclaims"] == "10" and quota["requests.storage"] == "10Gi"
