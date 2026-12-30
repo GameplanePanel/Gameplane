@@ -526,7 +526,7 @@ remains independent in `X-Gameplane-Server-UID`.
 
 ### Add-ons and runs from the panel (spec 058)
 
-- `GET /admin/addons` lists the seven add-ons from their mounted presence records. With `addonInstaller.enabled` in the main chart it adds `install` (is the installer there, may the caller use it, version, namespace) and per add-on `manager`, `action` and `run`.
+- `GET /admin/addons` lists the seven add-ons from their mounted presence records. With `addonInstaller.enabled` in the main chart it adds `install` (is the installer there, may the caller use it, version, namespace) and per add-on `manager`, `action` and `run`. An add-on that the upgrade across the split could not install has a failed `run` with the reason, with or without that setting (`addon.ReadMigration`, mounted at `/etc/gameplane/addon-migration`; `contracts/migration.md` of spec 058).
 - `POST /admin/addons/{name}/runs` (`action`, `settings`) exists only with that setting and only for the primary admin. It checks the short form (`addon/form.go`), writes the audit row, then the request into the ConfigMap `gameplane-addon-requests`. The API runs nothing itself and may touch only that ConfigMap and the installer's status. Codes: `specs/058-split-helm-chart/contracts/panel-install.md`.
 - The leading replica audits the result of each finished run once; `addon_run_results` (migration 043) holds the runs already recorded.
 

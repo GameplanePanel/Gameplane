@@ -139,7 +139,12 @@ and moves a second time. `TestAddon_PanelInstall` comes after it, also not
 parallel: it turns `addonInstaller.enabled` on in the bucket's release, installs
 six add-ons and upgrades the receiver through the API, carries on with the Helm
 command, and checks the refusals, the audit log and that nothing of the installer
-is left with the setting off. The other tests use panel-only releases in namespaces of
+is left with the setting off. `TestAddon_UpgradeSplit_PartFails` upgrades a
+panel whose receiver add-on cannot be installed: the upgrade succeeds, the panel
+shows the reason, and the same upgrade installs it once the cause is gone.
+`TestUpgrade_SplitCharts` has a cluster of its own (`upgrade-split` bucket): it
+starts from the published previous release with all seven features on and moves
+them with one `helm upgrade` (`contracts/migration.md` of spec 058). The other tests use panel-only releases in namespaces of
 their own. `TestMultiCluster_UpgradeSplit`, in the `multicluster` bucket, moves
 the central panel and then a remote cluster with DNS and SFTP and checks that
 one move leaves the other cluster alone. The Argo CD phase of the upgrade test

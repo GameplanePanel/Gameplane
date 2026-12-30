@@ -638,6 +638,8 @@ spec:
             - { name: trusted-ca, mountPath: /etc/gameplane/trusted-ca, readOnly: true }
             {{- end }}
             {{- include "gameplane.addonMounts" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 12 }}
+            # What an upgrade could not move to its add-on.
+            - { name: addon-migration, mountPath: /etc/gameplane/addon-migration, readOnly: true }
             # The token the audit syslog bridge add-on generated.
             - { name: addon-audit-bridge-token, mountPath: /etc/gameplane/addon-secrets/audit-syslog-bridge, readOnly: true }
       volumes:
@@ -684,6 +686,8 @@ spec:
           configMap: { name: {{ . | quote }} }
         {{- end }}
         {{- include "gameplane.addonVolumes" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 8 }}
+        - name: addon-migration
+          configMap: { name: gameplane-addon-migration, optional: true }
         - name: addon-audit-bridge-token
           secret:
             secretName: gameplane-audit-syslog-bridge-token

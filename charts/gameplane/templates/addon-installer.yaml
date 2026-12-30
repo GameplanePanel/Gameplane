@@ -65,56 +65,14 @@ roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: gameplane-api-
 subjects:
   - { kind: ServiceAccount, name: gameplane-api, namespace: {{ .Release.Namespace }} }
 ---
-# Every kind the add-on charts create, and every right they give to their own
-# parts: Kubernetes lets nobody hand out a right they do not hold. Close to
-# cluster admin, because add-ons create namespaces and cluster roles.
-# charts/tests/check_addon_installer.py compares this list with the charts.
+# Close to cluster admin: see gameplane.addonInstallerRules.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: {{ .Release.Name }}-addon-installer
   labels: {{- include "gameplane.labels" . | nindent 4 }}
 rules:
-  - apiGroups: [""]
-    resources: [namespaces, configmaps, secrets, services, serviceaccounts, persistentvolumeclaims, resourcequotas, pods]
-    verbs: &manage [get, list, watch, create, update, patch, delete]
-  - apiGroups: [apps]
-    resources: [deployments]
-    verbs: *manage
-  - apiGroups: [batch]
-    resources: [jobs]
-    verbs: *manage
-  - apiGroups: [policy]
-    resources: [poddisruptionbudgets]
-    verbs: *manage
-  - apiGroups: [networking.k8s.io]
-    resources: [networkpolicies]
-    verbs: *manage
-  - apiGroups: [cilium.io]
-    resources: [ciliumnetworkpolicies]
-    verbs: *manage
-  - apiGroups: [monitoring.coreos.com]
-    resources: [servicemonitors, podmonitors, prometheusrules]
-    verbs: *manage
-  - apiGroups: [rbac.authorization.k8s.io]
-    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
-    verbs: *manage
-  - apiGroups: [gameplane.local]
-    resources: [dnszones, dnszones/status, dnszones/finalizers, dnsrecordsets, dnsrecordsets/status, dnsrecordsets/finalizers]
-    verbs: *manage
-  - apiGroups: [gameplane.local]
-    resources: [gametemplates, modules, modulesources, gameservers, backups, backupschedules, restores]
-    verbs: &read [get, list, watch]
-  - apiGroups: [""]
-    resources: [events, pods/log]
-    verbs: *read
-  # Read by Helm: whether a workload is ready, and the API server's addresses.
-  - apiGroups: [apps]
-    resources: [replicasets]
-    verbs: *read
-  - apiGroups: [discovery.k8s.io]
-    resources: [endpointslices]
-    verbs: *read
+  {{- include "gameplane.addonInstallerRules" . | nindent 2 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
