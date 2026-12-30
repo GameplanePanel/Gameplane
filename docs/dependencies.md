@@ -41,8 +41,8 @@ Versions below are the ones in each module's `go.mod` and in `web/package.json`.
 | `i18n/` | Go | 2 (`golang.org/x/text`, `gopkg.in/yaml.v3`) | Shared language packs, ICU message formatter, pack validator and `i18n-check` |
 | `bundlefetch/` | Go | 12 (oras-go, image-spec, go-digest, x/mod, x/net, go-containerregistry, cosign, sigstore-go, go-git, go-billy, x/crypto, go-logr) | Shared OCI client, cosign verifier core and git/HTTP/local/OCI fetch code (no Kubernetes imports) used by the operator's module sources and the API's theme sources (spec 043) |
 | `operator/` | Go | 16 | controller-runtime reconciler for 10 of the 12 CRDs (`operator/api/v1alpha1/*_types.go`; the DNS hub reconciles `DNSZone` and `DNSRecordSet`); module OCI pull/verify, git/OCI fetch, restic-backup scheduling |
-| `api/` | Go | 24 | chi REST + WebSocket gateway: auth (local + OIDC), RBAC, K8s client, SQLite/Postgres persistence, notifications |
-| `agent/` | Go | 7 | In-pod sidecar: RCON/WebRcon console, chi HTTP surface, heartbeat status patch, disk usage stats; SSH helper for sftp: backup repositories |
+| `api/` | Go | 27 | chi REST + WebSocket gateway: auth (local + OIDC), RBAC, K8s client, SQLite/Postgres persistence, notifications |
+| `agent/` | Go | 8 | In-pod sidecar: RCON/WebRcon console, chi HTTP surface, heartbeat status patch, disk usage stats; SSH helper for sftp: backup repositories |
 | `audit-syslog-bridge/` (submodule) | Go | 0 (stdlib only) | Standalone HTTP-JSON → syslog relay for the audit webhook sink |
 | `telemetry-receiver/` | Go | 3 | Standalone collector for the API's usage telemetry (daily counts; extended reports add a random install ID and its public key; on by default for new installs; `api.telemetry.enabled=false` turns it off) |
 | `sentinel/` | Go | 2 | Wake-on-connect listener holding ports for sleeping pods |
@@ -274,6 +274,9 @@ chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
 | `golang.org/x/sys` | v0.51.0 | `internal/controlplane/key_file_unix.go` and related — safe handling of the standalone panel's key file | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/text` | v0.45.0 | `internal/notify/language.go`, `internal/messages/`, `internal/handlers/modules_locales.go` — language tags | direct-runtime | <!-- doc-versions: dependency -->
 | `k8s.io/streaming` | v0.37.4 | `internal/kube/remote_spdy.go` — SPDY streaming to remote clusters | direct-runtime | <!-- doc-versions: dependency -->
+| `github.com/robfig/cron/v3` | v3.0.1 | `internal/handlers/inline_policy.go`: validates a backup policy's cron expression | direct-runtime |
+| `golang.org/x/net` | v0.65.0 | `internal/handlers/sftp_endpoint.go`: `idna` checks of the SFTP endpoint host name | direct-runtime | <!-- doc-versions: dependency -->
+| `sigs.k8s.io/json` | v0.0.0-20250730193827-2d320260d730 | `internal/handlers/{resources,server_settings,setting_validation}.go`: strict JSON decoding that refuses duplicate fields | direct-runtime | <!-- doc-versions: dependency -->
 
 **Confirmed policy**: `k8s.io/metrics` is not imported anywhere in `api/`
 (`grep -rn "k8s.io/metrics" api/` returns nothing but the explanatory
@@ -299,6 +302,7 @@ and quiesce. Direct deps from `agent/go.mod` (excluding the local
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/main.go` — serves `promhttp.Handler()` at `/metrics`; only the `promhttp` subpackage, no custom collectors | direct-runtime |
 | `golang.org/x/crypto` | v0.62.0 | `internal/sshshim/sshshim.go` — the `ssh` helper restic runs for `sftp:` backup repositories: `ssh.NewClientConn` with the destination's private key, `knownhosts.New` pins the host key, then the `sftp` subsystem is piped to restic | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/sys` | v0.51.0 | `internal/usage/disk.go` — `unix.Statfs`/`unix.Statfs_t` to report the game data volume's disk usage over heartbeat. **Not** used for a PTY: `internal/console/console.go`'s doc comment states the agent's console is RCON-only by design ("no real PTY"); a `GameTemplate.spec.consoleMode: "pty"` game is bridged instead through `api/internal/ws/attach.go` against the Kubernetes pod-attach API, with no agent involvement at all | direct-runtime | <!-- doc-versions: dependency -->
+| `sigs.k8s.io/json` | v0.0.0-20250730193827-2d320260d730 | `internal/mods/manifest.go`: strict decoding of the mod manifest | direct-runtime | <!-- doc-versions: dependency -->
 
 Note `k8s.io/apimachinery`/`k8s.io/client-go` are at v0.37.4 here, as in every other <!-- doc-versions: dependency -->
 client-go consumer in `go.work` today (`mcp-server` pins v0.38.0 in its own `go.mod`). <!-- doc-versions: dependency -->
@@ -454,9 +458,9 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 - `react` `^19.3.1`, `react-dom` `^19.3.1` — base UI framework, rendered via `createRoot` in `src/main.tsx`, used throughout every component.
 
 **Routing / data fetching**
-- `@tanstack/react-router` `^1.171.0` — file-based route tree; `createRouter`/`RouterProvider` in `src/main.tsx`, tree built in `src/router/tree.tsx`, `Link`/`useNavigate` used across `src/routes/*.tsx`.
-- `@tanstack/react-query` `^5.108.8` — server-state cache; `QueryClient`/`QueryClientProvider` in `src/main.tsx`, `useQuery`/`useMutation` used pervasively across routes and `src/lib/` — the dominant data-fetching layer.
-- `@tanstack/react-virtual` `^3.15.3` — `useVirtualizer` in `src/routes/tabs/Logs.tsx`, virtualizes the log-line list.
+- `@tanstack/react-router` `^1.172.1` — file-based route tree; `createRouter`/`RouterProvider` in `src/main.tsx`, tree built in `src/router/tree.tsx`, `Link`/`useNavigate` used across `src/routes/*.tsx`.
+- `@tanstack/react-query` `^5.109.0` — server-state cache; `QueryClient`/`QueryClientProvider` in `src/main.tsx`, `useQuery`/`useMutation` used pervasively across routes and `src/lib/` — the dominant data-fetching layer.
+- `@tanstack/react-virtual` `^3.15.5` — `useVirtualizer` in `src/routes/tabs/Logs.tsx`, virtualizes the log-line list.
 - `react-intl`: dashboard translations; `@formatjs/cli`, `@formatjs/icu-messageformat-parser` and `eslint-plugin-formatjs` (dev) extract, check and lint the messages.
 - `@tanstack/router-devtools` (dev) — **no import found anywhere in `src/`**. Installed but apparently unused; flag as a candidate for removal or an intentionally-deferred addition.
 
@@ -464,7 +468,7 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 - `@heroui/react` `3.2.9` — foundational component library (Button, Input, Select, Modal, Table, etc.); composed and themed in `src/components/ui/` (Gameplane's composition layer over HeroUI).
 - `@heroui/styles` `3.2.9` — companion style package with semantic token infrastructure for light/dark modes and brand customization; `@heroui/styles` is imported in `src/styles/globals.css` for global theme setup.
 - `clsx` `^2.1.1` + `tailwind-merge` `^3.7.3` — combined into the `cn()` helper in `src/lib/utils.ts`, used app-wide for conditional/merged Tailwind classes and with HeroUI's theme tokens.
-- `lucide-react` `^1.94.0` — icon set, imported in roughly 114 non-test files (`AppLayout`, `Dashboard`, `Login`, dialogs, etc.).
+- `lucide-react` `^1.96.0` — icon set, imported in roughly 137 non-test files (`AppLayout`, `Dashboard`, `Login`, dialogs, etc.).
 - `react-aria` — peer dependency of HeroUI, providing accessibility primitives (via `react-aria-components`) used by HeroUI atoms. `react-aria-components`, `@react-aria/i18n`, `@react-aria/ssr` and `@react-aria/utils` are listed directly too.
 - `@fontsource/geist`, `@fontsource/jetbrains-mono`: self-hosted fonts, imported in `src/main.tsx`.
 
@@ -474,7 +478,7 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 
 **Styling / build**
 - `tailwindcss` `^4.3.3`, `autoprefixer` `^10.7.1`, `postcss` `^8.5.35` (dev) — `postcss.config.js` wires Tailwind + autoprefixer; there is no `tailwind.config.ts`; design tokens live in `src/styles/globals.css`, which imports `@heroui/styles`.
-- `vite` `^8.4.4`, `@vitejs/plugin-react` `^6.3.1` (dev) — `vite.config.ts` drives the dev server (with the API/WS proxy to the in-cluster API used by `make web-dev`), production build, and is the engine behind `vitest.config.ts`.
+- `vite` `^8.4.6`, `@vitejs/plugin-react` `^6.4.0` (dev) — `vite.config.ts` drives the dev server (with the API/WS proxy to the in-cluster API used by `make web-dev`), production build, and is the engine behind `vitest.config.ts`.
 - `@tailwindcss/postcss` (dev): the Tailwind PostCSS plugin.
 - `@babel/core`, `@babel/parser`, `@babel/types`, `@babel/eslint-parser` (dev): lint parsing and the i18n migration script.
 - `pixelmatch`, `sharp` (dev): screenshot comparison; `globals` (dev): ESLint global lists.
@@ -490,7 +494,7 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 - `vitest` `^5.0.0`, `@vitest/coverage-v8` `^5.1.2` (dev) — `vitest.config.ts` (jsdom environment, coverage thresholds), run via `npm test`/`test:cover`.
 - `jsdom` `^31.3.0` (dev) — the test environment itself.
 - `@testing-library/react` `^16.3.3`, `@testing-library/user-event` `^14.6.15`, `@testing-library/jest-dom` `^8.0.0`, `@testing-library/dom` `^10.4.2` (dev) — `render`/`screen`, interaction simulation, and DOM matchers used across the co-located `*.test.tsx` files.
-- `msw` `^3.0.11` — dual role: unit-test request mocking (`src/test/server.ts`/`handlers.ts`, used via `setupServer` in most `*.test.tsx` files) **and** browser-mode mocking for Playwright's mock tier (`src/test/browser-msw.ts` uses `msw/browser`'s `setupWorker`, loaded by `main.tsx` when `VITE_E2E_MOCK` is set).
+- `msw` `^3.0.13` — dual role: unit-test request mocking (`src/test/server.ts`/`handlers.ts`, used via `setupServer` in most `*.test.tsx` files) **and** browser-mode mocking for Playwright's mock tier (`src/test/browser-msw.ts` uses `msw/browser`'s `setupWorker`, loaded by `main.tsx` when `VITE_E2E_MOCK` is set).
 - `vitest-websocket-mock` `^0.8.0` (dev) — `src/test/ws.ts`, mocks the WebSocket used by `src/lib/ws.ts`/console streaming in unit tests. <!-- doc-versions: dependency -->
 
 **Testing — e2e tier (Playwright)**
@@ -512,7 +516,7 @@ test cluster via `GAMEPLANE_E2E_REUSE_CLUSTER`. Direct deps from
 |---|---|---|
 | `github.com/coder/websocket` | v1.8.17 | `api_ws_e2e_test.go` — a real WebSocket client dialing the API's WS endpoints (console/logs) end-to-end, exercising the same protocol the dashboard's `web/src/lib/ws.ts` uses |
 | `k8s.io/client-go` | v0.37.4 | Used across most `*_e2e_test.go` files to build a real cluster client, apply/watch objects, and assert on cluster state after driving the API/dashboard | <!-- doc-versions: dependency -->
-| `k8s.io/apimachinery` | v0.37.4 | 121 files reference it — `metav1`, `types`, `runtime` types used throughout the assertions and helper builders (`env.go`, `test_helpers_e2e_test.go`) | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.4 | 128 files reference it — `metav1`, `types`, `runtime` types used throughout the assertions and helper builders (`env.go`, `test_helpers_e2e_test.go`) | <!-- doc-versions: dependency -->
 | `k8s.io/api` | v0.37.4 | Core/apps typed objects used to construct and inspect Pods/Deployments/etc. during the e2e flows | <!-- doc-versions: dependency -->
 | `github.com/sandertv/gophertunnel` | v1.64.1 | `internal/minecraft-bedrock/app.go` — a real Minecraft Bedrock client that joins the server in the Bedrock join test |
 | `github.com/klauspost/compress` | v1.21.0 | `internal/protocol/sourceproto/bits.go` (snappy, Source engine join clients) and `internal/vintage-story/vintageproto/vintage.go` (zstd, Vintage Story join client) |

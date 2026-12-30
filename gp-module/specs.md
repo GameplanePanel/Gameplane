@@ -2,7 +2,7 @@
 
 **Status:** Active Development  
 **Module / command:** `github.com/GameplanePanel/gameplane/gp-module`  
-**Dependencies:** `gopkg.in/yaml.v3`, `k8s.io/apimachinery` (Go 1.27+)
+**Dependencies:** `gopkg.in/yaml.v3`, `k8s.io/apimachinery`, in-repo `i18n`, `themepkg` and `gameversion` (Go 1.27+)
 
 ## Purpose
 
@@ -23,7 +23,7 @@
 - Replicate Gameplane operator runtime logic for memory percentage calculations:
   $$\text{mib} = \lfloor \text{bytes} \times \text{percent} / 100 / (1024 \times 1024) \rfloor \implies \text{"<mib>M"}$$
 - Export valid OCI artifact bundles matching Gameplane's canonical media types and annotations.
-- Provide Go library functions under `pkg/` (backed by `internal/`) reusable by `api/` for web dashboard integration.
+- Provide Go library functions under `pkg/` (backed by `internal/`) reusable by `api/` for web dashboard integration. The operator also uses `pkg/serveraccess` and `pkg/validator`, and the agent `pkg/serveraccess`.
 - Check the template's `spec.security` offline. `validateSecurityRisky` and `validateSecurityOwnershipCheck` in `internal/validator/rules.go` run from `validator.go` next to `validateConfigSchemaRules`. A `risky` member must be one of `runAsUser`, `runAsGroup`, `fsGroup` or `volumeOwnershipCheck` (error otherwise), a `risky` reason may be at most 200 characters (`maxSecurityRiskReasonLength`, error), and `volumeOwnershipCheck` without `fsGroup` is a warning. All three report under `RuleTemplateSchemaViolation`.
 - Show the resolved security defaults, the ownership policy and the risky settings with their reasons in `preview` output. `internal/preview/security.go` (`buildSecurityPreview`) builds the block; `Result.Security` in `internal/preview/preview.go` carries it and `FormatHuman` prints it. With `fsGroup` set and no policy, the resolved ownership policy is `OnlyWhenWrong` (built-in default); a policy without `fsGroup` is flagged as having no effect.
 
@@ -54,6 +54,7 @@ gp-module/
 │   ├── packager/                 # Archive creation and size limits
 │   ├── preview/                  # Runtime simulation and auto memory
 │   ├── scaffold/                 # File generation from archetypes
+│   ├── serveraccess/             # Server permission catalog, classification and selectors (spec 039)
 │   └── validator/                # Validation and finding reports
 ├── internal/
 │   ├── archetypes/
@@ -71,6 +72,7 @@ gp-module/
 │   │   ├── schema.go             # Schema conformance verification
 │   │   ├── custom_version.go     # spec.customVersion checks (spec 050)
 │   │   ├── srv.go                # spec.srv checks (spec 046)
+│   │   ├── server_access.go      # server access declarations (spec 039)
 │   │   ├── report.go             # Diagnostic formatter and JSON reporter
 │   │   ├── locales.go            # locales/<tag>.json validation (rule locale-invalid)
 │   │   └── validator_test.go     # Validator unit tests

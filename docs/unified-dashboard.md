@@ -71,5 +71,5 @@ Existing per-target mutation and stream APIs remain in use. Every client operati
 6. Desktop and narrow mobile layouts retain usable filters, distinct identity labels and reachable actions without horizontal clipping.
 
 See [contributing](contributing.md#testing) for the test workflow and
-[remote server feature parity](remote-parity.md#acceptance) for two-cluster
+[remote agent access](multicluster-agent-gateway.md#tests) for two-cluster
 integration coverage.

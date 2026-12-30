@@ -37,7 +37,7 @@ reserves about 0.2 CPU cores and 150 MiB. The games decide the rest. Work out th
 node count with [a first estimate](sizing.md#a-first-estimate) and keep room for
 the largest server to start on another node. In a benchmark with chart defaults
 the panel keeps up with 500 running servers, and with 1000 if you raise the
-limits of the operator and the API. Read [scalability](scalability.md) if you plan for more than 500.
+limits of the operator and the API. It was measured before [per-server access](scalability.md#per-server-access). Read [scalability](scalability.md) if you plan for more than 500.
 
 ## 1. Prepare the cluster
 

@@ -39,7 +39,7 @@ Prove that a Gameplane-managed DayZ server answers Steam A2S query protocol, con
 ## Non-goals / boundaries
 
 - Does not join the game or measure PARTIAL/JOINED depth; the Enfusion protocol is not publicly documented.
-- Does not test BattlEye RCON (Path A does that via `agent/internal/rcon/battleye`); RCON is unreachable from the probe pod by design (see below).
+- Does not test BattlEye RCON, and the e2e test has no Path A; RCON is unreachable from the probe pod by design (see below).
 - Does not install mods or authenticate with Steam; runs vanilla with no auth.
 
 ## Directory & package layout
@@ -90,7 +90,7 @@ game-port-diagnostic: server responded with N bytes, hex=...
 
 **Unreachability:** ServerZ template sets `BE_IP=127.0.0.1`, binding RCon to loopback. The probe pod runs in the `default` namespace (not `gameplane-games`), so it cannot reach 127.0.0.1 — that loopback address is the pod's own loopback, not the game server's. This is a real product gap: a remote probe cannot control the game server at all. Only Path A (the agent sidecar, sharing the game pod's network namespace) can reach BattlEye RCON.
 
-**Path A coverage:** `agent/internal/rcon/battleye` handles RCON over the mTLS connection to the agent sidecar, proving control plane connectivity. This e2e probe does not measure it.
+**Path A coverage:** none yet. The e2e test does not exercise the RCON channel; `agent/internal/rcon/battleye.go` has unit tests only.
 
 ## Key invariants
 
@@ -98,7 +98,7 @@ game-port-diagnostic: server responded with N bytes, hex=...
 
 2. **The diagnostic game-port probe is purely observational.** Sending a 0x00 byte and logging the response is a non-invasive observation; it does not affect the depth measurement and does not depend on success (timeout is expected).
 
-3. **BattlEye RCON is unreachable by design, not a bug.** The template binds it to 127.0.0.1 for security (cannot be brute-forced from the internet). The implication is that a remote probe cannot measure control depth. This gap is documented but not a blocker — Path A (agent sidecar RCON) provides the actual control channel, measured separately.
+3. **BattlEye RCON is unreachable by design, not a bug.** The template binds it to 127.0.0.1 for security (cannot be brute-forced from the internet). The implication is that a remote probe cannot measure control depth. This gap is documented but not a blocker: the agent sidecar provides the actual control channel, but no e2e test measures it yet.
 
 4. **Storage is heavy: 40Gi.** This e2e test never runs in CI and is only executed on maintainer hand-run via:
    ```
@@ -198,14 +198,14 @@ Probe pod network namespace: default namespace (pod IP, e.g., 10.0.0.5)
 → Connection refused (nothing listening on the probe pod's loopback)
 ```
 
-**Path A coverage:** `agent/internal/rcon/battleye` test confirms RCON connectivity when the agent runs in the same pod as the game. This e2e probe does not measure it, but Path A does.
+**Path A coverage:** none yet. The unit tests in `agent/internal/rcon/` run against a fake server, and no e2e test uses the RCON channel of a real DayZ server.
 
 ## References
 
 - **Module template:** `modules/dayz/template.yaml`
 - **A2S query reference:** https://developer.valvesoftware.com/wiki/Server_queries
 - **ServerZ (backing image):** https://github.com/GodBleak/ServerZ
-- **Agent RCON implementation:** `agent/internal/rcon/battleye/`
+- **Agent RCON implementation:** `agent/internal/rcon/battleye.go`
 - **e2e probe harness:** `test/e2e/internal/probe/probe.go`
 - **e2e test helpers:** `test/e2e/gamebot_helpers_e2e_test.go`
 - **e2e specs index:** `test/e2e/internal/specs.md`

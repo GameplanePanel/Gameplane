@@ -100,6 +100,9 @@ no records, and the ExternalDNS hint behaves as before.
 Zones are managed from **Admin Settings → DNS zones** and need the administrator
 role on the cluster. The chart gives the native in-cluster API the access it
 needs to create zones and credential Secrets.
+On a cluster installed with `api.enabled=false`, set `dns.panelSubjects` so the
+central panel can manage zones there, see
+[remote DNS zones](gateway-install.md#remote-dns-zones).
 
 ## Connect a zone at a provider
 
