@@ -40,10 +40,12 @@ class CheckInternalTLS(unittest.TestCase):
         for path, text in {
             "charts/gameplane-sftp/templates/sftp.yaml": "value: http://gameplane-api:80\n",
             "charts/gameplane/values.yaml": "url: http://localhost.example.com\n",
-            "deploy/standalone/compose.yaml": "API: http://gameplane-api:8000\n",
-            "web/nginx.conf.template": "  listen 8080;\n",
+            "deploy/standalone/compose.yaml": "API: http://gameplane-api:8000 # not http://localhost:8000\n",
+            "web/nginx.conf.template": "server { listen 8081; listen 8080; }\n",
             "sentinel/main.go": "\tgo srv.ListenAndServe()\n",
             "agent/cmd/main.go": "\t_ = http.Serve(ln, mux)\n",
+            "api/cmd/serve.go": "\tserve := http.Serve\n",
+            "api/cmd/defaults.go": '\tconst bridge = "http://gameplane-audit-syslog-bridge:8514"\n',
             # The same call as an allowed one, in another file.
             "operator/cmd/main.go": GOOD["api/cmd/pki.go"],
         }.items():
@@ -51,6 +53,13 @@ class CheckInternalTLS(unittest.TestCase):
                 result = self.check(files={path: text})
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(path, result.stderr)
+
+    def test_a_failed_search_is_not_a_clean_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (pathlib.Path(directory) / "hack").mkdir()
+            script = shutil.copy(SCRIPT, pathlib.Path(directory) / "hack")
+            result = subprocess.run([script], capture_output=True, text=True, check=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
 
 
 if __name__ == "__main__":

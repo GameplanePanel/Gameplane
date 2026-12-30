@@ -27,8 +27,10 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
 "${kubectl[@]}" apply -f test/e2e/fixtures/ingress-backend.yaml
 "${kubectl[@]}" rollout status deployment/gameplane-web --timeout=120s
 
-# render prints the chart's Ingresses, with the given extra values.
+# render prints the chart's Ingresses for a host, with the given extra values.
 render() {
+  local host="$1"
+  shift
   helm template gameplane charts/gameplane --namespace gameplane-system \
     --set-string image.tag=test,api.accessResetCheckpoint=fresh \
     --set ingress.host="${host}" --set ingress.tls=false \
@@ -63,7 +65,7 @@ expect() {
 }
 
 # The controller's admission webhook may need a moment after its rollout.
-render >"${work}/ingress.yaml"
+render "${host}" >"${work}/ingress.yaml"
 for attempt in $(seq 30); do
   if "${kubectl[@]}" apply -f "${work}/ingress.yaml"; then break; fi
   if [ "${attempt}" -eq 30 ]; then exit 1; fi
@@ -82,14 +84,13 @@ verify=(
 key="ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-ssl-name"
 
 echo "--- verification refuses a certificate of another name"
-render "${verify[@]}" --set-string "${key}=somebody-else.example" | "${kubectl[@]}" apply -f -
+render "${host}" "${verify[@]}" --set-string "${key}=somebody-else.example" | "${kubectl[@]}" apply -f -
 expect / "502 "
 
 echo "--- verification accepts the dashboard's certificate"
-# ingress-nginx does not notice a change of proxy-ssl-name alone, so the
-# settings are taken away first.
-"${kubectl[@]}" apply -f "${work}/ingress.yaml"
-expect / "200 over TLS: /"
-render "${verify[@]}" --set-string "${key}=${name}" | "${kubectl[@]}" apply -f -
+# On a new host name: ingress-nginx does not notice a change of proxy-ssl-name
+# alone, and an answer on the old name could come from the old settings.
+host=verified.gameplane.test
+render "${host}" "${verify[@]}" --set-string "${key}=${name}" | "${kubectl[@]}" apply -f -
 expect / "200 over TLS: /"
 echo "PASS"

@@ -63,6 +63,9 @@ def search(path):
     pods = question["pods"]
     needles = {label: text.encode() for label, text in question["needles"].items()}
     links, readable = set(), set()
+    # The end of what each side sent, for a text cut in two by a packet's end.
+    ends = {}
+    keep = 2 * max(map(len, needles.values()), default=1)
     with open(path, "rb") as recorded:
         while True:
             try:
@@ -78,8 +81,10 @@ def search(path):
             # Encrypted data on a connection from before the recording.
             if payload[:3] == b"\x17\x03\x03" and sport < EPHEMERAL <= tport:
                 links.add(f"{pods.get(target, 'other')} -> {pods.get(source, 'other')}:{sport}")
+            sent = ends.get((source, sport, target, tport), b"") + payload
+            ends[source, sport, target, tport] = sent[-keep:]
             for label, text in needles.items():
-                if text in payload:
+                if text in sent:
                     readable.add(f"{label}: {link}")
             if HTTP.match(payload):
                 port = sport if payload.startswith(b"HTTP/") else tport

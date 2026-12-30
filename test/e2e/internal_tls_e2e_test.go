@@ -563,11 +563,12 @@ func useDuring(t *testing.T, admin *APIClient) *inUse {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	u := &inUse{cancel: cancel}
+	// A listing knows no context: closing the session ends one that hangs.
+	context.AfterFunc(ctx, func() { _ = conn.Close() })
 	t.Cleanup(func() {
 		cancel()
 		u.done.Wait()
 		closeStream()
-		_ = conn.Close()
 		stopSFTP()
 		stopAPI()
 	})
