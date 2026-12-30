@@ -91,8 +91,8 @@ database, and PostgreSQL stays opt-in and experimental.
   mount-and-blade-2-bannerlord 1.1.4, nuclear-option 1.1.4, squad 1.1.4 and
   the-isle 1.1.4. A Module pinned to an older version shows `Failed` with
   `VersionUnavailable` until you repin it. If you set
-  `defaultModuleSource.git.ref` yourself, change it to `v0.7.0` in the same
-  upgrade.
+  `defaultModuleSource.git.ref` yourself, or upgrade with `--reuse-values`,
+  which keeps the old default, change it to `v0.7.0` in the same upgrade.
 - **Counter-Strike 2 on older installs:** module 1.3.1 needs Gameplane 0.7. On
   0.6.x with the default `oci` source, a cs2 Module without `spec.version` shows
   `Failed` with `IncompatibleOperator` as soon as 1.3.1 is the latest version in
@@ -141,11 +141,12 @@ database, and PostgreSQL stays opt-in and experimental.
   for the panel roles operator and viewer and the four included server roles. It
   loads what the role shipped with, and nothing changes until you save
   (PR #1483).
-- **A warning before a risky game version change:** saving an older game
-  version, another loader or a version that cannot be compared now asks first,
+- **A warning before a risky game version change:** in **Settings →
+  Version**, saving an older game version, another loader or a version that cannot be compared now asks first,
   because it can damage the world. By default Gameplane stops the server, takes
   a backup and changes the version only after the backup has succeeded. Changes
-  made with `kubectl`, GitOps or the API are not checked. See
+  made with `kubectl`, GitOps or the API are not checked, and a modpack that
+  changes the version does so before its own backup has finished. See
   [Version changes that can damage the world](https://github.com/GameplanePanel/Gameplane/blob/v0.7.0/docs/custom-game-versions.md#version-changes-that-can-damage-the-world)
   (PR #1480).
 
@@ -157,7 +158,8 @@ database, and PostgreSQL stays opt-in and experimental.
   (module PR #114).
 - **Backups and restores use restic 0.20.0** instead of 0.19.1, which brings two
   security fixes and several restore fixes. Existing repositories keep working
-  and need no change. If you set `operator.resticImage` yourself, update it to
+  and need no change. If you set `operator.resticImage` yourself, or upgrade
+  with `--reuse-values`, which keeps the old default, change it to
   `restic/restic:0.20.0` (PR #1491).
 - **Other dependencies updated:** Tailscale tunnels use Tailscale 1.106.8, and
   the libraries behind the console, the logs and the dashboard are newer. You do
