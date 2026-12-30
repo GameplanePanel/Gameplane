@@ -36,8 +36,10 @@ cd "$(dirname "$0")"
 # Login tally (operator bucket): TestGameServer_SecurityOverrideAppliesOnRestart
 # does zero logins. TestAPI_SecurityOverride_PermissionAndRootRule adds one
 # e2e-admin login and one login as its own custom-role user (two logins).
+# TestAPI_VersionedAddresses adds one e2e-admin login (five in this bucket).
 bucket_operator() { cat <<'EOF'
 TestHelmInstall_AllPodsReady
+TestAPI_VersionedAddresses
 TestHelmInstall_OperatorSecretNamespaceBoundary
 TestHelmInstall_AllCRDsPresent
 TestHelmInstall_CRDApplyHookRunsOnFreshInstall

@@ -53,8 +53,11 @@ map $http_accept $is_html {
 #                         straight at the API (Files.tsx / Logs.tsx).
 #   /backups/…:download   the backup archive link (BackupDownloadDialog.tsx).
 #                         Browsers may ask for text/html on a download link.
+#   /api/…                the versioned addresses (/api/v1/…). Nothing in the
+#                         SPA lives under /api, so a navigation there proxies.
 map $uri $force_proxy {
     default                                        0;
+    "~^/api/"                                      1;
     "~^/auth/"                                     1;
     "~^/servers/[^/]+/(files|logs)/download"       1;
     "~^/backups/[^/]+:download$"                   1;
@@ -72,10 +75,11 @@ map "$is_html:$force_proxy" $serve_shell {
 # share link opens send that URL as Referer. Keep both out of the access log
 # so the log never holds a working share token. $gameplane_share_uri is 1 for
 # a request to a share path; $gameplane_loggable is 0 for that request and
-# for any request whose Referer is a share page.
+# for any request whose Referer is a share page. The versioned /api/v1/shares
+# addresses are share paths too.
 map $request_uri $gameplane_share_uri {
-    default         0;
-    "~^/shares?/"   1;
+    default                  0;
+    "~^(/api/v1)?/shares?/"  1;
 }
 
 map "$gameplane_share_uri:$http_referer" $gameplane_loggable {
@@ -172,7 +176,9 @@ server {
     # The database readiness slot belongs to kubelet probes on the API's
     # internal port. Public requests must never compete for that slot. The
     # whole prefix is blocked, so /readyz/postgres-ha is not proxied either.
-    location ~ ^/readyz(/|$) {
+    # The versioned /api/v1/readyz addresses are blocked too: the API never
+    # serves readiness under a version, so a second address would open it.
+    location ~ ^(/api/v[0-9]+)?/readyz(/|$) {
         return 404;
     }
 
@@ -182,8 +188,9 @@ server {
     # it. The chart renders conf.d/files-upload-limit.inc from the
     # FILES_MAX_UPLOAD_BYTES environment variable; where that file is absent
     # (the proxy smoke test) the location keeps the server-wide limit.
+    # Both the unprefixed route and its /api/v1 address match.
     # Keep the proxy settings in step with @backend.
-    location ~ ^/servers/[^/]+/files/stream$ {
+    location ~ ^(/api/v1)?/servers/[^/]+/files/stream$ {
         add_header Vary Accept always;
         add_header X-Content-Type-Options "nosniff" always;
         include /etc/nginx/conf.d/files-upload-limit*.inc;
@@ -214,8 +221,9 @@ server {
     # chart renders conf.d/backups-upload-limit.inc from the
     # BACKUPS_MAX_UPLOAD_BYTES environment variable; where that file is
     # absent (the proxy smoke test) the location keeps the server-wide limit.
+    # Both the unprefixed route and its /api/v1 address match.
     # Keep the proxy settings in step with @backend.
-    location = /restores:upload {
+    location ~ ^(/api/v1)?/restores:upload$ {
         add_header Vary Accept always;
         add_header X-Content-Type-Options "nosniff" always;
         include /etc/nginx/conf.d/backups-upload-limit*.inc;

@@ -57,9 +57,13 @@ schema carry the same version, and the chart's `appVersion` pins the images.
 | Database schema newer than the API (a downgrade) | Unsupported. The API checks `schema_migrations` for unknown migrations. The emergency `--allow-newer-schema` flag (`GAMEPLANE_ALLOW_NEWER_SCHEMA=true`) only relaxes that check. It cannot give an older binary the new access rules. See [API database migrations](../api/internal/db/migrations/README.md#newer-schemas-downgrades). |
 | Official modules and the chart | The default OCI module source serves the module versions published for this release line. A module can set `gameplaneMinVersion`, and an older operator refuses to install it. |
 
-CRDs are served as `gameplane.local/v1alpha1`. A field can still change
-between releases while the project is before v1. Breaking changes are marked
-`Breaking:` in the [changelog](../CHANGELOG.md).
+The HTTP API is versioned: a client written for v1 keeps working after an
+upgrade. See [API versioning](api-versioning.md).
+
+CRDs are served as `gameplane.local/v1alpha1`. Their fields can still change
+between releases, but the API returns these objects, so a change must not break
+[v1 of the API](api-versioning.md#kubernetes-objects-in-answers). Breaking changes
+are marked `Breaking:` in the [changelog](../CHANGELOG.md).
 
 ## Upgrades
 

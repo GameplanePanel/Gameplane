@@ -860,6 +860,14 @@ jobs:
             sleep $((attempt * 30))
           done
           go mod download
+      - name: prove the API v1 check can fail
+        if: matrix.module == 'api'
+        run: ./hack/check-api-v1_test.sh
+      - name: API v1 is not broken
+        if: matrix.module == 'api'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./hack/check-api-v1.sh
       - name: lint (operator/api - envtest build tags)
         if: matrix.module == 'operator' || matrix.module == 'api'
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0

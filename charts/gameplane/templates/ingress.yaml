@@ -35,7 +35,8 @@ spec:
 # other (including unauthenticated) route. ingress-nginx merges it into the
 # same server as the Ingress above; the regex path needs use-regex, which
 # ingress-nginx applies to every path of this host (plain prefixes keep
-# matching).
+# matching). The versioned /api/v1 address of the same route gets the same
+# limit and backend, so both spellings behave alike.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -50,12 +51,14 @@ spec:
     - host: {{ .Values.ingress.host }}
       http:
         paths:
-          - path: /servers/[^/]+/files/stream
+          {{- range list "/servers/[^/]+/files/stream" "/api/v1/servers/[^/]+/files/stream" }}
+          - path: {{ . }}
             pathType: ImplementationSpecific
             backend:
               service:
-                name: {{ if .Values.web.enabled }}gameplane-web{{ else }}gameplane-api{{ end }}
+                name: {{ if $.Values.web.enabled }}gameplane-web{{ else }}gameplane-api{{ end }}
                 port: { name: http }
+          {{- end }}
   {{- if .Values.ingress.tls }}
   tls:
     - hosts: [{{ .Values.ingress.host }}]
@@ -69,6 +72,8 @@ spec:
 # ImplementationSpecific because ingress-nginx's path validation refuses the
 # ":" in an Exact or Prefix path; with use-regex (set by the
 # gameplane-files-stream Ingress for this host) it is anchored at the start.
+# The versioned /api/v1/restores:upload address is listed beside it with the
+# same body-size limit and backend.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -83,12 +88,14 @@ spec:
     - host: {{ .Values.ingress.host }}
       http:
         paths:
-          - path: /restores:upload
+          {{- range list "/restores:upload" "/api/v1/restores:upload" }}
+          - path: {{ . }}
             pathType: ImplementationSpecific
             backend:
               service:
-                name: {{ if .Values.web.enabled }}gameplane-web{{ else }}gameplane-api{{ end }}
+                name: {{ if $.Values.web.enabled }}gameplane-web{{ else }}gameplane-api{{ end }}
                 port: { name: http }
+          {{- end }}
   {{- if .Values.ingress.tls }}
   tls:
     - hosts: [{{ .Values.ingress.host }}]

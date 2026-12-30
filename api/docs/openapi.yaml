@@ -3,6 +3,10 @@ openapi: 3.1.0
 info:
   title: Gameplane API
   version: 1.0.0
+# Both addresses are v1 (docs/api-versioning.md). Paths with their own servers entry have no version.
+servers:
+  - url: /api/v1
+  - url: /
 # Signed-in routes take the browser session. A route that changes something also needs the CSRF
 # header. Routes that also take a personal token or an SFTP session list it themselves.
 security:
@@ -5255,6 +5259,7 @@ paths:
         '204': { description: Session cleared }
         '503': { description: Session could not be revoked }
   '/auth/oidc/start':
+    servers: [{ url: / }]
     get:
       tags: [Sign-in]
       summary: Start single sign-on with the default provider
@@ -5264,6 +5269,7 @@ paths:
         '404': { description: Identity provider unavailable }
         '502': { description: Identity provider initialization failed }
   '/auth/oidc/{provider}/start':
+    servers: [{ url: / }]
     parameters:
       - { name: provider, in: path, required: true, schema: { type: string } }
     get:
@@ -5886,6 +5892,7 @@ paths:
         '400': { description: "Scope unavailable, hidden or unknown" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/healthz':
+    servers: [{ url: / }]
     get:
       tags: [Health]
       summary: Liveness probe
@@ -9384,6 +9391,7 @@ paths:
         '404': { description: Target is unavailable or hidden }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/shares/{token}':
+    servers: [{ url: / }]
     parameters:
       - { name: token, in: path, required: true, schema: { type: string } }
     get:
@@ -9431,6 +9439,7 @@ paths:
         '404':
           description: Link unavailable
   '/shares/{token}/start':
+    servers: [{ url: / }]
     parameters:
       - { name: token, in: path, required: true, schema: { type: string } }
     post:
@@ -9980,6 +9989,7 @@ paths:
                   defaultLanguage:
                     type: string
   /auth/oidc/callback:
+    servers: [{ url: / }]
     get:
       tags:
         - Sign-in
@@ -10011,6 +10021,7 @@ paths:
         "503":
           description: Sign-in unavailable
   /auth/oidc/{provider}/callback:
+    servers: [{ url: / }]
     parameters:
       - name: provider
         in: path
@@ -10048,6 +10059,7 @@ paths:
         "503":
           description: Sign-in unavailable
   /readyz:
+    servers: [{ url: / }]
     get:
       tags:
         - Health
@@ -10063,6 +10075,7 @@ paths:
         "503":
           description: Not ready
   /readyz/postgres-ha:
+    servers: [{ url: / }]
     get:
       tags:
         - Health
@@ -11330,6 +11343,7 @@ paths:
         "401":
           $ref: '#/components/responses/SignInRequired'
   /sftp/v1/login:
+    servers: [{ url: / }]
     post:
       tags:
         - SFTP service
@@ -11394,6 +11408,7 @@ paths:
         "503":
           description: Sign-in unavailable
   /sftp/v1/sessions/check:
+    servers: [{ url: / }]
     post:
       tags:
         - SFTP service
@@ -11432,6 +11447,7 @@ paths:
         "401":
           description: Wrong service token
   /sftp/v1/sessions/end:
+    servers: [{ url: / }]
     post:
       tags:
         - SFTP service
@@ -11459,6 +11475,7 @@ paths:
         "401":
           description: Wrong service token
   /sftp/v1/servers:
+    servers: [{ url: / }]
     get:
       tags:
         - SFTP service

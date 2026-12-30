@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# check-api-v1_test.sh: Proof that the "API v1 is not broken" gate
+# (hack/check-api-v1.sh) goes red on a v1 break and stays green otherwise.
+#
+# The gate compares api/docs/openapi.yaml with a baseline. This script never
+# touches the repository: it makes paper copies in a temp dir and points the
+# gate at them through API_V1_BASELINE_FILE and API_V1_FILE, so no git lookup
+# happens.
+#
+#   Case 1 (must PASS): identical files.
+#   Case 2 (must PASS): an added path (an additive change extends v1).
+#   Case 3 (must FAIL): a removed path (/healthz).
+#   Case 4 (must FAIL): a removed required response property
+#                       (items/value of GET /servers/{name}/status, 200).
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/.."
+REPO_ROOT="$(pwd)"
+
+CHECK="$REPO_ROOT/hack/check-api-v1.sh"
+SRC="$REPO_ROOT/api/docs/openapi.yaml"
+
+tmp="$(mktemp -d)"
+cleanup() {
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+# Edit the copy of the spec with a small python3 script. The mode argument
+# picks the edit; the input and output are paths in the temp dir.
+edit_spec() {
+  local mode="$1" in="$2" out="$3"
+  python3 -I - "$mode" "$in" "$out" <<'PY'
+import sys
+import yaml
+
+mode, src, dst = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(src, encoding="utf-8") as f:
+    doc = yaml.safe_load(f)
+
+if mode == "add-path":
+    doc["paths"]["/api-v1-gate-probe"] = {
+        "get": {"responses": {"200": {"description": "probe"}}}
+    }
+elif mode == "remove-path":
+    del doc["paths"]["/healthz"]
+elif mode == "remove-response-field":
+    schema = doc["paths"]["/servers/{name}/status"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+    item = schema["items"]
+    del item["properties"]["value"]
+    item["required"].remove("value")
+else:
+    sys.exit(f"unknown mode {mode}")
+
+with open(dst, "w", encoding="utf-8") as f:
+    yaml.safe_dump(doc, f, sort_keys=False, allow_unicode=True)
+PY
+}
+
+BASE="$tmp/baseline.yaml"
+cp "$SRC" "$BASE"
+
+run_gate() {
+  local new="$1"
+  API_V1_BASELINE_FILE="$BASE" API_V1_FILE="$new" "$CHECK"
+}
+
+echo "== Case 1: identical files (expect PASS)"
+cp "$SRC" "$tmp/identical.yaml"
+if ! run_gate "$tmp/identical.yaml"; then
+  echo "✗ gate failed on identical files" >&2
+  exit 1
+fi
+echo "✓ gate passed on identical files"
+
+echo
+echo "== Case 2: added path (expect PASS)"
+edit_spec add-path "$SRC" "$tmp/added.yaml"
+if ! run_gate "$tmp/added.yaml"; then
+  echo "✗ gate failed on an added path" >&2
+  exit 1
+fi
+echo "✓ gate passed on an added path"
+
+echo
+echo "== Case 3: removed path (expect FAIL)"
+edit_spec remove-path "$SRC" "$tmp/removed-path.yaml"
+if run_gate "$tmp/removed-path.yaml"; then
+  echo "✗ gate passed on a removed path" >&2
+  exit 1
+fi
+echo "✓ gate failed on a removed path"
+
+echo
+echo "== Case 4: removed required response field (expect FAIL)"
+edit_spec remove-response-field "$SRC" "$tmp/removed-field.yaml"
+if run_gate "$tmp/removed-field.yaml"; then
+  echo "✗ gate passed on a removed required response field" >&2
+  exit 1
+fi
+echo "✓ gate failed on a removed required response field"
+
+echo
+echo "✓ API v1 gate behaves as expected in all cases"
