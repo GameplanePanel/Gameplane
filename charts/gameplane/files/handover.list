@@ -19,3 +19,6 @@ Namespace $controlPlaneNamespace-dns-cloudflare gameplane-dns
 Namespace $controlPlaneNamespace-dns-ovh gameplane-dns
 Namespace $controlPlaneNamespace-dns-hetzner gameplane-dns
 Namespace $controlPlaneNamespace-dns-rfc2136 gameplane-dns
+Secret gameplane-sftp-host-key gameplane-sftp
+Secret gameplane-sftp-service-token gameplane-sftp
+Service gameplane-sftp gameplane-sftp

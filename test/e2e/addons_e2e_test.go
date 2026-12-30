@@ -55,6 +55,43 @@ func addonHelm(ctx context.Context, args ...string) (string, error) {
 	return string(out), err
 }
 
+// upgradeAddon installs an add-on chart of the working tree beside the bucket's
+// panel, or changes values of the installed one.
+func upgradeAddon(t *testing.T, name, namespace, values string) {
+	t.Helper()
+	chart := addonChartDir(name)
+	if out, err := addonHelm(t.Context(), "dependency", "build", chart); err != nil {
+		t.Fatalf("helm dependency build %s: %v\n%s", chart, err, out)
+	}
+	args := []string{"upgrade", "--install", name, chart, "--namespace", namespace, "--reuse-values", "--wait", "--timeout", "6m"}
+	if values != "" {
+		args = append(args, "--set", values)
+	}
+	if out, err := addonHelm(t.Context(), args...); err != nil {
+		t.Fatalf("helm upgrade --install %s (%s): %v\n%s", name, values, err, out)
+	}
+}
+
+// legacyAddonTemplate renders the objects of an add-on as the main chart did
+// before the split: the add-on's own render on this cluster, to be put into a
+// copy of the main chart. The objects have the same names in both.
+func legacyAddonTemplate(t *testing.T, name, namespace, values string) string {
+	t.Helper()
+	chart := addonChartDir(name)
+	if out, err := addonHelm(t.Context(), "dependency", "build", chart); err != nil {
+		t.Fatalf("helm dependency build %s: %v\n%s", chart, err, out)
+	}
+	out, err := addonHelm(t.Context(), "template", name, chart, "--namespace", namespace, "--dry-run=server", "--set", values)
+	if err != nil {
+		t.Fatalf("render the objects of %s: %v\n%s", name, err, out)
+	}
+	_, manifest, ok := strings.Cut(out, "---\n")
+	if !ok || strings.Contains(manifest, "{{") {
+		t.Fatalf("the render of %s cannot be used as a template:\n%s", name, out)
+	}
+	return manifest
+}
+
 // getAddon reads one add-on from GET /admin/addons.
 func getAddon(ctx context.Context, t *testing.T, cli *APIClient, name string) addonState {
 	t.Helper()

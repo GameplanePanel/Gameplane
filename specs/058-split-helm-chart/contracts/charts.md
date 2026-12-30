@@ -33,6 +33,5 @@ Every chart lives in `charts/` of the Gameplane repository, carries the Gameplan
 - `templates/install-record.yaml`: the install record.
 - A hand-over step in the pre-upgrade hook ([handover.md](handover.md)).
 - One refusal check in `templates/validate.yaml` ([chart-values.md](chart-values.md)).
-- The API Role for the SFTP Secrets by fixed name.
-- Optional volumes that mount the presence records: all seven in the API, `dns` and `node-diagnostics` in the operator.
+- Optional volumes that mount the presence records: all seven in the API, `dns`, `sftp` and `node-diagnostics` in the operator.
 - Install notes that list add-ons at another version.

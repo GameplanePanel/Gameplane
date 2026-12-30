@@ -36,6 +36,7 @@ addon/
 ## External interface / contracts
 
 - Record layout and keys: `specs/058-split-helm-chart/contracts/addon-presence.md`.
+- `SFTPRecord` names the host key Secret and the local service token Secret (`hostKeySecret`, `serviceTokenSecret`); no record holds a secret value.
 - `Decode(n Name, data map[string]string) (Record, error)`: wraps `ErrUnknownName`, `ErrUnknownSchema` or `ErrNoVersion` with `%w`; an SFTP `port` outside 1 to 65535 is an error.
 - `NewReader(dir, ownVersion, logger, names...)`: `dir` defaults to `DefaultDir` (`/etc/gameplane/addons`), `names` to all seven. A missing or empty folder means "not installed"; a file that cannot be read, or a value over 4096 bytes, is a failed read and changes nothing.
 - A kubelet syncs a ConfigMap volume about once a minute, so a record that appears, changes or disappears is seen within about 90 seconds (measured 67 to 92 seconds), inside the 2 minutes of FR-008.

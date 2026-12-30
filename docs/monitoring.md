@@ -155,7 +155,7 @@ Fix the crashing pod, or the monitor selector or NetworkPolicy.
 
 No healthy SFTP metrics target for 5 minutes.
 Check the gameplane-sftp pods and logs, then Prometheus targets.
-Fix the pod, or allow the scraper in `sftp.serviceMonitor.scrapeNamespaceSelector`.
+Fix the pod, or allow the scraper in `serviceMonitor.scrapeNamespaceSelector` of the `gameplane-sftp` chart.
 
 ### GameplaneDNSHubDown
 

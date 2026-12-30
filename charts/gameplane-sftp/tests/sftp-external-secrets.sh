@@ -5,14 +5,18 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
+helm dependency build charts/gameplane-sftp > /dev/null
 for run in 1 2; do
   helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev \
     --kube-version 1.34.0 \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding \
-    --values charts/gameplane/examples/argocd-values.yaml \
-    --set sftp.enabled=true --set sftp.hostKeySecret=own-host-key \
-    --set sftp.serviceTokenSecret=own-token > "$scratch/$run.yaml"
+    --values charts/gameplane/examples/argocd-values.yaml > "$scratch/main.yaml"
+  python3 charts/tests/install_values.py < "$scratch/main.yaml" > "$scratch/install.yaml"
+  helm template gameplane-sftp charts/gameplane-sftp --namespace gameplane-system \
+    --kube-version 1.34.0 --values "$scratch/install.yaml" --set hostKeySecret=own-host-key \
+    --set serviceTokenSecret=own-token > "$scratch/addon.yaml"
+  cat "$scratch/main.yaml" "$scratch/addon.yaml" > "$scratch/$run.yaml"
 done
 cmp "$scratch/1.yaml" "$scratch/2.yaml"
 python3 - "$scratch/1.yaml" <<'PY'
@@ -29,9 +33,11 @@ def pod(name):
 volumes={v['name']:v for v in pod('gameplane-sftp')['volumes']}
 assert volumes['service-token']['secret']['secretName']=='own-token', volumes['service-token']
 assert volumes['host-key']['secret']['secretName']=='own-host-key', volumes['host-key']
-env={e['name']:e for c in pod('gameplane-api')['containers'] for e in c.get('env') or []}
-seed=env['GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN']['valueFrom']['secretKeyRef']
-assert seed=={'name':'own-token','key':'token'}, seed
-assert env['GAMEPLANE_SFTP_HOST_KEY_SECRET']['value']=='own-host-key', env['GAMEPLANE_SFTP_HOST_KEY_SECRET']
+record=next(d['data'] for d in docs if d['kind']=='ConfigMap' and d['metadata']['name']=='gameplane-addon-sftp')
+assert record['serviceTokenSecret']=='own-token', record
+assert record['hostKeySecret']=='own-host-key', record
+roles={d['metadata']['name']:d['rules'] for d in docs if d['kind']=='Role'}
+for role, secret in (('gameplane-api-sftp-service-token','own-token'), ('gameplane-api-sftp-host-key','own-host-key')):
+    assert roles[role]==[{'apiGroups':[''],'resources':['secrets'],'resourceNames':[secret],'verbs':['get']}], roles[role]
 print('sftp external Secret checks ok')
 PY

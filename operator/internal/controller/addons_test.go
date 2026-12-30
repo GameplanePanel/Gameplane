@@ -43,19 +43,20 @@ func removeAddonRecord(t *testing.T, dir string, n addon.Name) {
 	}
 }
 
-func TestAddonReader_FollowsDNSAndNodeDiagnostics(t *testing.T) {
+func TestAddonReader_FollowsItsAddons(t *testing.T) {
 	dir := t.TempDir()
 	writeAddonRecord(t, dir, addon.DNS, map[string]string{"version": "0.7.0", "schema": "1"})
 	writeAddonRecord(t, dir, addon.NodeDiagnostics, map[string]string{
 		"version": "0.7.0", "schema": "1", "namespace": "gameplane-diagnostics", "storageClass": "fast",
 	})
-	// The operator does not depend on SFTP, so its record is not followed.
-	writeAddonRecord(t, dir, addon.SFTP, map[string]string{"version": "0.7.0", "schema": "1"})
+	writeAddonRecord(t, dir, addon.SFTP, map[string]string{"version": "0.7.0", "schema": "1", "hostKeySecret": "own-host-key"})
+	// The operator does not depend on the MCP server, so its record is not followed.
+	writeAddonRecord(t, dir, addon.MCPServer, map[string]string{"version": "0.7.0", "schema": "1"})
 
 	reader := NewAddonReader(dir, "0.7.0", logr.Discard())
 	reader.Refresh()
 	snapshot := reader.Snapshot()
-	if len(snapshot) != 2 || snapshot[0].Name != addon.DNS || snapshot[1].Name != addon.NodeDiagnostics {
+	if len(snapshot) != 3 || snapshot[0].Name != addon.DNS || snapshot[1].Name != addon.SFTP || snapshot[2].Name != addon.NodeDiagnostics {
 		t.Fatalf("Snapshot = %+v", snapshot)
 	}
 	if !reader.Get(addon.DNS).Usable() {
@@ -65,8 +66,22 @@ func TestAddonReader_FollowsDNSAndNodeDiagnostics(t *testing.T) {
 	if diagnostics == nil || diagnostics.Namespace != "gameplane-diagnostics" || diagnostics.StorageClass != "fast" {
 		t.Errorf("node diagnostics record = %+v", diagnostics)
 	}
-	if reader.Get(addon.SFTP).Installed {
-		t.Error("sftp add-on followed by the operator")
+	if got := reader.SFTPHostKeySecret(); got != "own-host-key" {
+		t.Errorf("host key Secret = %q, want own-host-key", got)
+	}
+	if reader.Get(addon.MCPServer).Installed {
+		t.Error("mcp-server add-on followed by the operator")
+	}
+}
+
+func TestAddonReader_NoSFTPHostKeySecretWithoutTheAddon(t *testing.T) {
+	reader := NewAddonReader(t.TempDir(), "0.7.0", logr.Discard())
+	reader.Refresh()
+	if got := reader.SFTPHostKeySecret(); got != "" {
+		t.Errorf("host key Secret = %q, want none", got)
+	}
+	if got := (AddonReader{}).SFTPHostKeySecret(); got != "" {
+		t.Errorf("host key Secret without a reader = %q, want none", got)
 	}
 }
 

@@ -6,6 +6,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 helm dependency build charts/gameplane-monitoring > /dev/null
 helm dependency build charts/gameplane-dns > /dev/null
+helm dependency build charts/gameplane-sftp > /dev/null
 # The add-on takes the shape of the install from a render of the main chart.
 helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
   --set 'operator.gameNamespaces={tenant-b,gameplane-games}' > "$scratch/main.yaml"
@@ -37,8 +38,7 @@ docker run --rm --volume "$scratch:/work:ro" --workdir /work --entrypoint /bin/p
 # Control-plane alerts, rendered with every optional component enabled. SFTP
 # and DNS bring the rules of their own targets.
 helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
-  --set 'operator.gameNamespaces={tenant-b,gameplane-games}' \
-  --set sftp.enabled=true --set sftp.serviceMonitor.enabled=true --set sftp.prometheusRule.enabled=true > "$scratch/platform.yaml"
+  --set 'operator.gameNamespaces={tenant-b,gameplane-games}' > "$scratch/platform.yaml"
 python3 charts/tests/install_values.py < "$scratch/platform.yaml" > "$scratch/platform-install.yaml"
 printf -- '---\n' >> "$scratch/platform.yaml"
 helm template gameplane-monitoring charts/gameplane-monitoring --namespace gameplane-system -f "$scratch/platform-install.yaml" \
@@ -46,6 +46,9 @@ helm template gameplane-monitoring charts/gameplane-monitoring --namespace gamep
 printf -- '---\n' >> "$scratch/platform.yaml"
 helm template gameplane-dns charts/gameplane-dns --namespace gameplane-system -f "$scratch/platform-install.yaml" \
   --set offlineCertificates=true --set clusterID=test --set managers.cloudflare.enabled=true \
+  --set serviceMonitor.enabled=true --set prometheusRule.enabled=true >> "$scratch/platform.yaml"
+printf -- '---\n' >> "$scratch/platform.yaml"
+helm template gameplane-sftp charts/gameplane-sftp --namespace gameplane-system -f "$scratch/platform-install.yaml" \
   --set serviceMonitor.enabled=true --set prometheusRule.enabled=true >> "$scratch/platform.yaml"
 python3 - "$scratch" <<'PY'
 import pathlib,sys,yaml

@@ -12,6 +12,7 @@ dns.enabled gameplane-dns
 grafanaDashboards.enabled gameplane-monitoring
 prometheusRules.enabled gameplane-monitoring
 serviceMonitors.enabled gameplane-monitoring
+sftp.enabled gameplane-sftp
 {{- end -}}
 
 {{- /*

@@ -12,7 +12,8 @@ One ConfigMap per installed add-on, in the control-plane namespace, rendered by 
 |---|---|---|
 | `version` | all | The add-on chart's version |
 | `schema` | all | `1`. A reader ignores a record whose schema it does not know and reports the add-on as "unreadable" |
-| `publicAddress`, `port`, `hostKeySecret`, `local` | `sftp` | What the API shows on the SFTP cards; `local` is `true` when the endpoint logs in to this cluster's API with the local service token |
+| `publicAddress`, `port`, `hostKeySecret`, `serviceTokenSecret`, `local` | `sftp` | What the API shows on the SFTP cards, and the Secrets it reads for that: the host key and the local service token. `local` is `true` when the endpoint logs in to this cluster's API with the local service token; `serviceTokenSecret` is empty otherwise. The operator reads `hostKeySecret` to keep that Secret away from game servers |
+| `nodePortService` | `sftp` | Only with `serviceType: NodePort` and no fixed `nodePort`: the Service whose node port, picked by Kubernetes, the API shows instead of `port` |
 | `webhookURL` | `audit-syslog-bridge` | Where the API posts audit events |
 | `ingestURL` | `telemetry-receiver` | Where the API sends reports when no other endpoint is set |
 | `namespace`, `storageClass` | `node-diagnostics` | What the operator needs for node captures |

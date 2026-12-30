@@ -697,7 +697,8 @@ flowchart LR
   [capture permissions](network-capture.md#permissions) for metadata,
   changes and file access. See the [capture sidecar](https://github.com/GameplanePanel/capture-sidecar).
 - **sftp [optional]**: an SFTP endpoint for game server files (submodule
-  `GameplanePanel/sftp`, the `sftp/` folder; spec 040), enabled by `sftp.enabled`.
+  `GameplanePanel/sftp`, the `sftp/` folder; spec 040), installed with the add-on chart
+  `gameplane-sftp`.
   It holds no game volumes and no credential store: each login and file
   operation is decided by the API as the signed-in user, and each cluster
   endpoint authenticates to the API with its own service token. See
