@@ -140,6 +140,72 @@ func TestStoreChangelogs_FailedWriteIsRetried(t *testing.T) {
 	}
 }
 
+// Old notes that could not be removed are removed by the next index.
+func TestStoreChangelogs_FailedRemovalIsRetried(t *testing.T) {
+	broken := false
+	r := notesReconciler(t, interceptor.Funcs{Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+		if broken {
+			return errors.New("server is down")
+		}
+		return c.Delete(ctx, obj, opts...)
+	}})
+	first := offeredEntry("sha256:a")
+	r.storeChangelogs(t.Context(), notesSource(), nil, nil, first, map[string][]byte{"mc": []byte(offeredNotes)}, false)
+
+	broken = true
+	second := offeredEntry("sha256:b")
+	if !r.storeChangelogs(t.Context(), notesSource(), nil, first, second, map[string][]byte{"mc": nil}, true) {
+		t.Error("no retry asked")
+	}
+	broken = false
+	third := offeredEntry("sha256:b")
+	r.storeChangelogs(t.Context(), notesSource(), nil, second, third, map[string][]byte{"mc": nil}, true)
+	if third[0].ChangelogState != "None" || storedNotes(t, r) != nil {
+		t.Errorf("state = %q, stored = %v", third[0].ChangelogState, storedNotes(t, r))
+	}
+}
+
+// A ConfigMap that was in the way can be gone, with the same bundle.
+func TestStoreChangelogs_UnusableNotesAreReadAgain(t *testing.T) {
+	r := notesReconciler(t, interceptor.Funcs{})
+	foreign := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "gp", Name: modulenotes.OfferedName("official", "mc")}}
+	if err := r.Create(t.Context(), foreign); err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string][]byte{"mc": []byte(offeredNotes)}
+	first := offeredEntry("sha256:a")
+	r.storeChangelogs(t.Context(), notesSource(), nil, nil, first, texts, false)
+	if first[0].ChangelogState != "Invalid" {
+		t.Fatalf("state = %q with a foreign ConfigMap", first[0].ChangelogState)
+	}
+	if err := r.Delete(t.Context(), foreign); err != nil {
+		t.Fatal(err)
+	}
+	again := offeredEntry("sha256:a")
+	r.storeChangelogs(t.Context(), notesSource(), nil, first, again, texts, true)
+	if again[0].ChangelogState != "Available" {
+		t.Errorf("state = %q after the ConfigMap was removed", again[0].ChangelogState)
+	}
+}
+
+func TestCatalogIsCurrent(t *testing.T) {
+	src := notesSource()
+	src.Generation, src.Status.ObservedGeneration = 2, 2
+	if catalogIsCurrent(src) {
+		t.Error("a source that was never indexed counts as current")
+	}
+	for _, tc := range []struct {
+		status     metav1.ConditionStatus
+		generation int64
+		want       bool
+	}{{metav1.ConditionTrue, 2, true}, {metav1.ConditionTrue, 1, false}, {metav1.ConditionFalse, 2, false}} {
+		src.Status.Conditions = []metav1.Condition{{Type: gameplanev1alpha1.ModuleSourceConditionSynced, Status: tc.status, ObservedGeneration: tc.generation}}
+		if got := catalogIsCurrent(src); got != tc.want {
+			t.Errorf("synced %s at generation %d: current = %v", tc.status, tc.generation, got)
+		}
+	}
+}
+
 func TestStoreChangelogs_FallsBackToPull(t *testing.T) {
 	r := notesReconciler(t, interceptor.Funcs{})
 	bundle := &modsrc.Bundle{Digest: "sha256:a", Changelog: []byte(offeredNotes)}

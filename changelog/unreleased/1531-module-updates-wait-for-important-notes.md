@@ -8,3 +8,5 @@ from the command line, run
 the module keeps following afterwards. Modules with a fixed `spec.version` and
 modules without release notes behave as before. The metric
 `gameplane_modules_held` counts the modules that wait.
+See [Important release notes](../../docs/template-rollouts.md#important-release-notes).
+[PR #1531](https://github.com/GameplanePanel/Gameplane/pull/1531)

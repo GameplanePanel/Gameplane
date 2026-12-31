@@ -26,6 +26,7 @@ const (
 	templateRevisionAnnotation      = "gameplane.local/template-revision"
 	templateSnapshotLabel           = "gameplane.local/template-snapshot"
 	templateSnapshotKey             = "template.json"
+	snapshotModuleVersionKey        = "module-version"
 	baselineTemplateAnnotation      = "gameplane.local/template-baseline"
 	baselineWorkloadAnnotation      = "gameplane.local/template-baseline-workload"
 	baselineInputsAnnotation        = "gameplane.local/template-baseline-inputs"
@@ -152,6 +153,9 @@ func writeSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]s
 		data["access-module-uid"] = string(owner.UID)
 		data["access-module-name"] = owner.Name
 	}
+	if version := tmpl.Labels[gameplanev1alpha1.LabelModuleVersion]; version != "" {
+		data[snapshotModuleVersionKey] = version
+	}
 	if declared {
 		if proof == "" || proof == provenance.PendingProof || tmpl.UID == "" || data["access-module-uid"] == "" {
 			return fmt.Errorf("waiting for verified module origin for template %q", tmpl.Name)
@@ -165,6 +169,10 @@ func readSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]st
 	tmpl.UID = types.UID(data["access-template-uid"])
 	tmpl.OwnerReferences = nil
 	tmpl.Annotations = nil
+	tmpl.Labels = nil
+	if version := data[snapshotModuleVersionKey]; version != "" {
+		tmpl.Labels = map[string]string{gameplanev1alpha1.LabelModuleVersion: version}
+	}
 	if uid := data["access-module-uid"]; uid != "" {
 		name := data["access-module-name"]
 		if name == "" {
