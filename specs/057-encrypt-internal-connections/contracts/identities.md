@@ -80,8 +80,9 @@ Every Secret a part mounts has the keys `tls.crt`, `tls.key` and `ca.crt`, type 
 | Metric | Exported by | Labels |
 |---|---|---|
 | `gameplane_pki_certificate_not_after_seconds` | operator | `role`, `secret` |
-| `gameplane_pki_ca_not_after_seconds` | operator | `authority` |
+| `gameplane_pki_server_certificate_not_after_seconds` | operator | `server_namespace`, `server`, `role` |
+| `gameplane_pki_ca_not_after_seconds` | operator | none |
 | `gameplane_pki_legacy_dependents` | operator | `role` |
-| `gameplane_tls_refused_callers_total` | every Go receiver | `reason` (`no_certificate`, `unknown_authority`, `expired`, `role_not_allowed`) |
+| `gameplane_tls_refused_callers_total` | every Go receiver with a metrics port | `reason` (`no_certificate`, `unknown_authority`, `expired`, `role_not_allowed`) |
 
 A refused caller is logged with the URI or common name of its certificate and nothing else from it (FR-020).

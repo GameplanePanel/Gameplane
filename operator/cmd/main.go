@@ -857,7 +857,10 @@ func main() {
 			setupLog.Error(err, "invalid certificate lifetimes")
 			os.Exit(1)
 		}
-		metrics.Registry.MustRegister(controller.NewPartCertificateCollector(mgr.GetAPIReader(), pkiNamespace))
+		metrics.Registry.MustRegister(
+			controller.NewPartCertificateCollector(mgr.GetAPIReader(), pkiNamespace),
+			controller.NewServerCertificateCollector(mgr.GetClient()),
+		)
 		if err := setupLegacyReport(mgr, pkiNamespace, agentCASecretNamespace, agentCASecretName, strings.Split(gameNamespaces, ",")); err != nil {
 			setupLog.Error(err, "unable to set up the report on old certificates")
 			os.Exit(1)

@@ -158,13 +158,16 @@ certificate of its target:
 
 | Target | Port | `server_name` |
 |---|---|---|
-| Operator | 8080 | `gameplane-operator.gameplane-system.svc` |
-| API | 9090 | `gameplane-api.gameplane-system.svc` |
+| Operator | 8080 | `gameplane-operator.<release-namespace>.svc` |
+| API | 9090 | `gameplane-api.<release-namespace>.svc` |
 | Agent of a server | 9090 | `agent.metrics.gameplane.internal` |
 | Relay of a server | 9092 | `tunnel.metrics.gameplane.internal` |
-| SFTP endpoint, with `serviceMonitor.enabled` | 9102 | `gameplane-sftp-metrics.gameplane-system.svc` |
+| SFTP endpoint, with `serviceMonitor.enabled` | 9102 | `gameplane-sftp-metrics.<release-namespace>.svc` |
 | DNS hub | 8443 | `gameplane-dns-hub` |
-| Telemetry receiver | 9090 | `gameplane-telemetry-receiver.gameplane-system.svc` |
+| Telemetry receiver | 9090 | `gameplane-telemetry-receiver.<release-namespace>.svc` |
+
+`<release-namespace>` is the namespace of the `gameplane` release; these examples use
+`gameplane-system`.
 
 ```yaml
 scrape_configs:
@@ -359,11 +362,20 @@ Check the logs of the `gameplane-pki` Pod and
 Fix that cause; the issuer tries again by itself. With `pki.renewBefore` set below
 14 days this alert fires on healthy certificates: silence it.
 
+### GameplaneServerCertificateExpiring
+
+A certificate of one game server has less than 14 days left (critical). `role` names
+the part: `agent`, `capture` or `tunnel`. When it ends, the panel cannot reach that
+part; the game itself keeps running.
+The operator renews these long before that. Check its logs for the server's name, and
+the server's conditions and events. With `pki.renewBefore` set below 14 days this alert
+fires on healthy certificates: silence it.
+
 ### GameplaneCAExpiring
 
 The certificate authority of the install has less than 180 days left. When it ends,
 no part of Gameplane trusts another one.
-Replace it in good time, see [security.md](security.md#api--agent) for what hangs on it.
+Replace it in good time: [Replace the CA](certificates.md#replace-the-ca) has the steps.
 
 ### GameplaneCallersRefused
 
@@ -472,6 +484,7 @@ notice a backup file that is damaged or removed after a good run.
 | `gameplane_backup_schedule_last_run_succeeded` | 1 when the newest backup of the schedule succeeded |
 | `gameplane_backup_schedule_suspended` | 1 when the schedule is suspended |
 | `gameplane_pki_certificate_not_after_seconds{role,secret}`, `gameplane_pki_ca_not_after_seconds` | When a certificate, or the authority, ends |
+| `gameplane_pki_server_certificate_not_after_seconds{server_namespace,server,role}` | When a certificate of a game server ends |
 | `gameplane_pki_legacy_dependents{role}` | Parts still on a certificate from before the upgrade |
 | `gameplane_tls_refused_callers_total{reason}` | Connections refused because of the caller's certificate |
 
