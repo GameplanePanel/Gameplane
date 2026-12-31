@@ -124,7 +124,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
 
   test("WZdnw: Admin Settings — General", async ({ page }) => {
     await page.goto("/admin");
-    await expect(page.getByRole("heading", { name: /admin settings/i })).toBeVisible({
+    await expect(page.getByRole("heading", { name: /panel settings/i })).toBeVisible({
       timeout: 10_000,
     });
     await expect(page.getByText(/instance name/i)).toBeVisible();
@@ -239,7 +239,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
     // Design PNG is light theme — see the header comment.
     await setTheme(page, "light");
     await page.goto("/admin");
-    await expect(page.getByRole("heading", { name: /admin settings/i })).toBeVisible({
+    await expect(page.getByRole("heading", { name: /panel settings/i })).toBeVisible({
       timeout: 10_000,
     });
     await clickSection(page, "Authentication");
@@ -283,7 +283,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
 
   test("n6Xlo: Admin Settings — Notifications", async ({ page }) => {
     await page.goto("/admin");
-    await expect(page.getByRole("heading", { name: /admin settings/i })).toBeVisible({
+    await expect(page.getByRole("heading", { name: /panel settings/i })).toBeVisible({
       timeout: 10_000,
     });
     await clickSection(page, "Notifications");
@@ -351,7 +351,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
   test("Dpb9f: Users & RBAC — Identity providers", async ({ page }) => {
     await page.goto("/users");
     await page.getByRole("tab", { name: /^identity providers$/i }).click();
-    await expect(page.getByText("Identity providers are configured in Admin Settings → Authentication.")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Identity providers are configured in Panel settings → Authentication.")).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(200);
     await capture(page, "Dpb9f");
   });

@@ -3,7 +3,7 @@
 Gameplane can push cluster events — a server going unhealthy, a backup or
 restore finishing — to external sinks: **Discord**, **Slack**, **ntfy**,
 **SMTP** (email), or a **generic webhook**. Configure sinks under
-**Admin Settings → Notifications** or with `PUT /admin/config/notifications`.
+**Panel settings → Notifications** or with `PUT /admin/config/notifications`.
 The settings row holds references. Credential values live in Kubernetes
 Secrets or the standalone installation's encrypted credential store.
 
@@ -135,7 +135,7 @@ connection, so `tls: none` only works for unauthenticated relays.
 
 - **smtp** — a plain-text mail with the same fields.
 
-`instance` is **Admin Settings → General → Instance name**, so alerts from
+`instance` is **Panel settings → General → Instance name**, so alerts from
 different Gameplane installs are tellable apart.
 
 ## Language
@@ -143,7 +143,7 @@ different Gameplane installs are tellable apart.
 Each destination can have its own language. Set `"language": "<tag>"` on the
 sink in `PUT /admin/config/notifications`, or pick it in the destination form.
 Leave it out to use the instance default language
-(**Admin Settings → General → Language**, the `i18n` config section), which falls back to
+(**Panel settings → General → Language**, the `i18n` config section), which falls back to
 English. A tag that this release does not offer is rejected with `400` and the
 message id `server.i18n.unknown_language`. The headline (`title`) and the fixed
 sentences (for example the test-send body) are translated; the Kubernetes

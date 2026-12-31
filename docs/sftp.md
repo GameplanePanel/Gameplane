@@ -140,8 +140,8 @@ a fresh one. Keep the SSH host key unchanged.
 
 ## Set up your credentials
 
-Each user manages their own SFTP access in the dashboard, under **Settings,
-SFTP**. SSO users do too: there is no separate SFTP account to create. The page
+Each user manages their own SFTP access in the dashboard, under **User
+settings, SFTP** (in the avatar menu, top right). SSO users do too: there is no separate SFTP account to create. The page
 shows:
 
 - the address and port,
@@ -231,7 +231,7 @@ Email tags work too. Use `alice+games@example.com` for the server tree or
 `alice+games@example.com+survival` for direct access to `survival`.
 The target separator follows the complete email address.
 
-Your SFTP username, shown under **Settings, SFTP**, is your display name by
+Your SFTP username, shown under **User settings, SFTP**, is your display name by
 default, so SSO users do not have to type their email address: `alice` and
 `alice+survival` work. If another account already has that name, or it has a
 space, `/` or `+`, your SFTP username is your panel username instead. You can

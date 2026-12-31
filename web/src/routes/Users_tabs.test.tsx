@@ -104,7 +104,7 @@ describe("UsersPage tabs", () => {
     await screen.findByText("root");
     await userEvent.click(screen.getByRole("tab", { name: /Identity providers/i }));
     expect(
-      await screen.findByText("Identity providers are configured in Admin Settings → Authentication."),
+      await screen.findByText("Identity providers are configured in Panel settings → Authentication."),
     ).toBeInTheDocument();
   });
 });

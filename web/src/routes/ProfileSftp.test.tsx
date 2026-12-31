@@ -67,12 +67,15 @@ afterEach(() => {
 });
 
 describe("ProfileSftpPage", () => {
-  it("opens an authorized server section from the settings navigation", async () => {
+  it("shows only a person's own settings in the navigation, also to an administrator", async () => {
     server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ username:"alice" }))));
     mockSftpSelf(selfBody());
-    renderWithQuery(<ProfileSftpPage />);
-    await userEvent.click(await screen.findByRole("button",{name:"Authentication"}));
-    expect(navigate).toHaveBeenCalledWith({to:"/admin",search:{section:"auth"}});
+    const {client} = renderWithQuery(<ProfileSftpPage />);
+    await waitFor(() => expect(client.getQueryData(["me"])).toBeDefined());
+    const settings = within(screen.getByRole("navigation",{name:"Settings sections"}));
+    expect(settings.getAllByRole("link").map(link => link.textContent)).toEqual(["Theme","MCP tokens","SFTP"]);
+    expect(settings.getByRole("link",{name:"SFTP"})).toHaveAttribute("aria-current","page");
+    expect(settings.queryByRole("button")).toBeNull();
   });
 
   it.each(["account","denied"])("drops a one-time password and prior keys on %s change", async (reason) => {

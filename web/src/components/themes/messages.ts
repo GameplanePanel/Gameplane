@@ -109,7 +109,7 @@ export const themeSourcesMessages = defineMessages({
   phLocalPath: { id: "web.routes.theme_sources.ph_local_path", defaultMessage: "/srv/gameplane/themes", description: "Theme sources dialog: example folder path in the empty local path field; not translated" },
   phAllow: { id: "web.routes.theme_sources.ph_allow", defaultMessage: "aurora-*", description: "Theme sources dialog: example glob in the empty allow list field; not translated" },
   phInterval: { id: "web.routes.theme_sources.ph_interval", defaultMessage: "1h", description: "Theme sources dialog: example refresh interval in the empty field; h means hours" },
-  adminTitle: { id: "web.routes.theme_sources.admin_title", defaultMessage: "Admin settings", description: "Theme sources page: page heading" },
+  adminTitle: { id: "web.routes.theme_sources.admin_title", defaultMessage: "Panel settings", description: "Theme sources page: page heading" },
   adminDescription: { id: "web.routes.theme_sources.admin_description", defaultMessage: "Platform-wide configuration for this Gameplane instance.", description: "Theme sources page: intro text under the heading" },
   cardTitle: { id: "web.routes.theme_sources.card_title", defaultMessage: "Theme sources", description: "Theme sources page: heading of the sources card" },
   cardDescription: { id: "web.routes.theme_sources.card_description", defaultMessage: "OCI registries, git repositories, HTTP indexes, and local folders the API pulls theme packages from. Installed copies stay with each user when a source is removed.", description: "Theme sources page: explanation under the sources card heading" },

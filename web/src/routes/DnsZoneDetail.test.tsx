@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe("DnsZoneDetailPage", () => {
-  it("frames the zone with the Admin settings title and nav, DNS zones active", async () => {
+  it("frames the zone with the Panel settings title and nav, DNS zones active", async () => {
     const clusters: (string | null)[] = [];
     server.use(
       http.get("/dns/zones/example-com", ({ request }) => {
@@ -43,7 +43,7 @@ describe("DnsZoneDetailPage", () => {
       http.get("/dns/zones/example-com/records", () => HttpResponse.json({ items: [] })),
     );
     renderWithQuery(<DnsZoneDetailPage />);
-    expect(screen.getByRole("heading", { name: "Admin settings" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Panel settings" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "example.com" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "DNS zones" })).toHaveAttribute("aria-current", "page");
     // No ?cluster= means the local cluster, which the client sends without the parameter.

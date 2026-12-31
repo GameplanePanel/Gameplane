@@ -61,17 +61,14 @@ export function Sidebar({
     : intl.formatMessage({ id: "web.components.ui.sidebar.primary", defaultMessage: "Primary", description: "Sidebar: accessible name of the main navigation landmark" });
   const displayName = instanceName?.trim() || intl.formatMessage({ id: "web.components.ui.sidebar.gameplane", defaultMessage: "gameplane", description: "Sidebar: product name shown at the top of the side navigation, with the cluster name beneath it; keep the name as written" });
 
-  // Compute which nav item is active (exact vs prefix matching per contract).
-  const isActive = (to: string): boolean => {
-    // /settings/theme sits outside /admin but belongs to the Settings
-    // surface, so it lights up the Settings item.
-    if (to === "/admin" && pathname.startsWith("/settings/")) return true;
-    const exact = to === "/" || navItems.some((group) =>
-      group.items.some((o) => o.to !== to && o.to.startsWith(to + "/"))
+  // The active item is the one with the longest path that holds the current
+  // page, so Settings (/admin) stays lit on its own subpages but not on the
+  // audit log. /settings/... is a person's own settings and lights nothing.
+  const holds = (to: string) => pathname === to || (to !== "/" && pathname.startsWith(to + "/"));
+  const isActive = (to: string): boolean =>
+    holds(to) && !navItems.some((group) =>
+      group.items.some((o) => o.to.length > to.length && holds(o.to))
     );
-    if (exact) return to === pathname;
-    return pathname === to || pathname.startsWith(to + "/");
-  };
 
   const sidebarContent = (
     <aside

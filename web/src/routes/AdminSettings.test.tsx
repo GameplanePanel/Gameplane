@@ -188,7 +188,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    expect(await screen.findByRole("heading", { name: /Admin settings/i })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Panel settings/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /General/i })).toBeInTheDocument();
   });
 
@@ -205,7 +205,7 @@ describe("AdminSettingsPage", () => {
 
   it("renders all section nav buttons", async () => {
     renderWithQuery(<AdminSettingsPage />);
-    await screen.findByRole("heading", { name: /Admin settings/i });
+    await screen.findByRole("heading", { name: /Panel settings/i });
     for (const label of [
       "General",
       "Authentication",
@@ -262,7 +262,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await screen.findByRole("heading", { name: /Admin settings/i });
+    await screen.findByRole("heading", { name: /Panel settings/i });
     await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
     // Exact string, not a case-insensitive regex: the section subtitle
     // ("Built-in local accounts plus federated identity providers…") also

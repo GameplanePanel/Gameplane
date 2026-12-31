@@ -346,7 +346,7 @@ function deleteCredential(path: string, cleanupVersion?: string) {
 }
 
 // Managed clientSecret Secrets behind dashboard-added identity providers
-// (Admin Settings → Authentication). Mirrors the notification-sink
+// (Panel settings → Authentication). Mirrors the notification-sink
 // secret flow: PUT the value, reference the returned name as configRef.
 export const AuthProviders = {
   putSecret: (name: string, body: { clientSecret: string; kind?: string; issuer?: string; clientID?: string }, createOnly = false) =>
@@ -438,7 +438,7 @@ export const Notifications = {
 };
 
 // Managed apiKey Secrets behind keyed mod-registry providers (curseforge,
-// steam, nexus — Admin Settings → Mod registries). Mirrors the
+// steam, nexus — Panel settings → Mod registries). Mirrors the
 // notification-sink / auth-provider secret flow: PUT the value, reference
 // the returned name as the modRegistries row's configRef. The key is
 // write-only — the server never echoes it back, so there is no `get`.

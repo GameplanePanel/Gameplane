@@ -6752,12 +6752,16 @@
     "description": "Breadcrumb: label for the servers list crumb"
   },
   "web.components.ui.breadcrumbs.settings": {
-    "defaultMessage": "Paramètres",
-    "description": "Breadcrumb: label for the settings crumb (also used for the theme settings page)"
+    "defaultMessage": "Paramètres du panneau",
+    "description": "Breadcrumb: label for the panel settings crumb, the settings of the whole installation"
   },
   "web.components.ui.breadcrumbs.system_logs": {
     "defaultMessage": "Journaux système",
     "description": "Breadcrumb: label for the system logs crumb"
+  },
+  "web.components.ui.breadcrumbs.theme_catalog": {
+    "defaultMessage": "Catalogue",
+    "description": "Breadcrumb: label for the theme catalog crumb"
   },
   "web.components.ui.breadcrumbs.users_rbac": {
     "defaultMessage": "Utilisateurs et RBAC",
@@ -7067,10 +7071,6 @@
     "defaultMessage": "À propos",
     "description": "Settings nav: label of the About settings section"
   },
-  "web.components.ui.settings_nav.account": {
-    "defaultMessage": "Compte",
-    "description": "Settings nav: heading of the group of per-user settings (Theme, MCP tokens, SFTP); shown in uppercase"
-  },
   "web.components.ui.settings_nav.authentication": {
     "defaultMessage": "Authentification",
     "description": "Settings nav: label of the Authentication settings section"
@@ -7094,10 +7094,6 @@
   "web.components.ui.settings_nav.notifications": {
     "defaultMessage": "Notifications",
     "description": "Settings nav: label of the Notifications settings section"
-  },
-  "web.components.ui.settings_nav.server": {
-    "defaultMessage": "Serveur",
-    "description": "Settings nav: heading of the group of admin server settings; shown in uppercase"
   },
   "web.components.ui.settings_nav.settings_sections": {
     "defaultMessage": "Sections des paramètres",
@@ -7231,10 +7227,6 @@
     "defaultMessage": "invité",
     "description": "Top bar: name shown for a user with no display name or username"
   },
-  "web.components.ui.top_bar.mcp_tokens": {
-    "defaultMessage": "Jetons MCP",
-    "description": "Top bar: user menu item that opens the personal MCP tokens settings; keep it short"
-  },
   "web.components.ui.top_bar.open_navigation": {
     "defaultMessage": "Ouvrir la navigation",
     "description": "Top bar: icon-only button that opens the navigation on small screens; screen-reader name, not visible on screen"
@@ -7243,13 +7235,13 @@
     "defaultMessage": "Se déconnecter",
     "description": "Top bar: user menu item that signs the user out; keep it short"
   },
-  "web.components.ui.top_bar.theme_appearance": {
-    "defaultMessage": "Thème et apparence",
-    "description": "Top bar: user menu item that opens the Theme and Appearance settings; keep it short"
-  },
   "web.components.ui.top_bar.user_menu": {
     "defaultMessage": "Menu utilisateur",
     "description": "Top bar: screen-reader name of the user avatar dropdown menu; not visible on screen"
+  },
+  "web.components.ui.top_bar.user_settings": {
+    "defaultMessage": "Paramètres utilisateur",
+    "description": "Top bar: user menu item that opens the person's own settings (theme, MCP tokens, SFTP); keep it short"
   },
   "web.lib.errors.request_failed": {
     "defaultMessage": "échec de la requête",
@@ -7580,7 +7572,7 @@
     "description": "Admin settings: heading of the add-sink form, and the button in its footer that adds the sink; keep it short"
   },
   "web.routes.admin_settings.admin_settings": {
-    "defaultMessage": "Paramètres d'administration",
+    "defaultMessage": "Paramètres du panneau",
     "description": "Admin settings: page title at the top of the admin settings screen; keep it short"
   },
   "web.routes.admin_settings.agpl_3_0": {
@@ -14036,7 +14028,7 @@
     "description": "Theme sources page: intro text under the heading"
   },
   "web.routes.theme_sources.admin_title": {
-    "defaultMessage": "Paramètres d’administration",
+    "defaultMessage": "Paramètres du panneau",
     "description": "Theme sources page: page heading"
   },
   "web.routes.theme_sources.builtin": {
@@ -14496,7 +14488,7 @@
     "description": "Users: empty-state text shown when the table has no rows"
   },
   "web.routes.users.oidc_identity_providers_configured_in": {
-    "defaultMessage": "Les fournisseurs d’identité se configurent dans Paramètres d’administration → Authentification.",
+    "defaultMessage": "Les fournisseurs d’identité se configurent dans Paramètres du panneau → Authentification.",
     "description": "Users: direct operators to the authentication settings for identity providers"
   },
   "web.routes.users.permission_count": {
@@ -17107,6 +17099,10 @@
   "web.components.ui.breadcrumbs.dns_zones": {
     "defaultMessage": "Zones DNS",
     "description": "Breadcrumb: label for the DNS zones crumb above a zone's detail page"
+  },
+  "web.components.ui.breadcrumbs.user_settings": {
+    "defaultMessage": "Paramètres utilisateur",
+    "description": "Breadcrumb: label for the crumb of a person's own settings (theme, MCP tokens, SFTP)"
   },
   "web.components.ui.settings_nav.dns_zones": {
     "defaultMessage": "Zones DNS",

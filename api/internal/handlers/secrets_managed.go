@@ -1,4 +1,4 @@
-// API-managed credential Secrets. Admin Settings lets an admin type a
+// API-managed credential Secrets. Panel settings lets an admin type a
 // sink's (and later a provider's) secret material directly into the
 // dashboard; the API persists it as a labelled Secret in the
 // credentials namespace so the consuming subsystem (notify, auth) can

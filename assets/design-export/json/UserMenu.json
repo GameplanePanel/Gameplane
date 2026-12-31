@@ -6,7 +6,7 @@
   "x": 1676,
   "y": 250,
   "width": 232,
-  "height": 181,
+  "height": 145,
   "fills": [{"type": "SOLID", "color": "#1C1A20"}],
   "strokes": [{"type": "SOLID", "color": "#2C2932"}],
   "strokeWeight": 1,
@@ -136,7 +136,7 @@
     },
     {
       "id": "1:10027",
-      "name": "umThemeItem",
+      "name": "umSettingsItem",
       "type": "INSTANCE",
       "x": 4,
       "y": 69,
@@ -155,36 +155,14 @@
       },
       "layoutAlignSelf": "STRETCH",
       "variables": {"cornerRadius": "radius/2xl"},
-      "texts": ["Theme & Appearance"]
-    },
-    {
-      "name": "umMcpItem",
-      "type": "INSTANCE",
-      "x": 4,
-      "y": 105,
-      "width": 224,
-      "height": 36,
-      "component": "Menu Item/Default",
-      "componentId": "1:2393",
-      "cornerRadius": 16,
-      "layout": {
-        "mode": "HORIZONTAL",
-        "gap": 12,
-        "padding": [6, 8, 6, 8],
-        "primary": "MIN",
-        "counter": "CENTER",
-        "sizing": ["FIXED", "FIXED"]
-      },
-      "layoutAlignSelf": "STRETCH",
-      "variables": {"cornerRadius": "radius/2xl"},
-      "texts": ["MCP tokens"]
+      "texts": ["User settings"]
     },
     {
       "id": "1:10028",
       "name": "umSignOutItem",
       "type": "INSTANCE",
       "x": 4,
-      "y": 141,
+      "y": 105,
       "width": 224,
       "height": 36,
       "component": "Menu Item/Default",

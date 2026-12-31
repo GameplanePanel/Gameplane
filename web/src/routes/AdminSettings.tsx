@@ -115,9 +115,9 @@ const SECTIONS: readonly Section[] = [
   "telemetry", "addons", "updates", "about",
 ];
 
-// initialSection honours /admin?section=<key> (the theme page's settings nav
-// deep-links here). Read from window.location rather than the router so the
-// page still renders standalone in tests.
+// initialSection honours /admin?section=<key> (the telemetry notice and the
+// theme sources page deep-link here). Read from window.location rather than
+// the router so the page still renders standalone in tests.
 function initialSection(): Section {
   if (typeof window === "undefined") return "general";
   const key = new URLSearchParams(window.location.search).get("section");
@@ -188,7 +188,9 @@ function AuthorizedSettings({ me }: { me: User }) {
   if (!navigation.showAdminSections) {
     const view = (key: Parameters<typeof canUseConfigSection>[1]) => canUseConfigSection(me, key);
     const writable = (key: Parameters<typeof canUseConfigSection>[1]) => canUseConfigSection(me, key, "manage");
-    return <div className="space-y-4 p-6"><PageHeader title={intl.formatMessage({id:"web.routes.admin_settings.admin_settings",defaultMessage:"Admin settings",description:"Admin settings: page title at the top of the admin settings screen; keep it short"})}/>
+    const manageThemes = can(me, THEMES_MANAGE_PERM);
+    return <div className="space-y-4 p-6"><PageHeader title={intl.formatMessage({id:"web.routes.admin_settings.admin_settings",defaultMessage:"Panel settings",description:"Admin settings: page title at the top of the admin settings screen; keep it short"})}/>
+      {manageThemes && <SettingsNav {...navigation} showThemeSources onSelect={selectSection} />}
       {status}
       {data && <>
         {view("general") && <GeneralSection initial={data.general} writable={writable("general")} />}
@@ -207,7 +209,7 @@ function AuthorizedSettings({ me }: { me: User }) {
   return (
     <div className="space-y-4 p-6">
       <PageHeader
-        title={intl.formatMessage({ id: "web.routes.admin_settings.admin_settings", defaultMessage: "Admin settings", description: "Admin settings: page title at the top of the admin settings screen; keep it short" })}
+        title={intl.formatMessage({ id: "web.routes.admin_settings.admin_settings", defaultMessage: "Panel settings", description: "Admin settings: page title at the top of the admin settings screen; keep it short" })}
         description={intl.formatMessage({ id: "web.routes.admin_settings.platform_wide_configuration_for_this", defaultMessage: "Platform-wide configuration for this Gameplane instance.", description: "Admin settings: description under the page title saying these settings apply to the whole Gameplane instance" })}
       />
 

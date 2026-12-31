@@ -39,7 +39,7 @@
       },
       "layoutAlignSelf": "STRETCH",
       "variables": {"strokes/0/color": "border/border"},
-      "texts": ["Settings", "AD"]
+      "texts": ["Panel settings", "AD"]
     },
     {
       "name": "Body",

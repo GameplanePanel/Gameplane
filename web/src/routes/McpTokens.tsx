@@ -6,7 +6,6 @@
 // when that dialog closes.
 
 import { useEffect, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -29,7 +28,7 @@ import { AlertTriangle, ExternalLink, Plus } from "lucide-react";
 import { defineMessages } from "react-intl";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { SettingsNav } from "@/components/ui/SettingsNav";
+import { UserSettingsNav } from "@/components/ui/UserSettingsNav";
 import { useConfirmedDisclosure } from "@/lib/useConfirmedDisclosure";
 import type { User } from "@/types";
 import {
@@ -41,8 +40,7 @@ import {
   type McpToken,
   type McpTokenLifetimeDays,
 } from "@/lib/api";
-import { adminSettingsNav, can, identityDenied, useMe } from "@/lib/auth";
-import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
+import { identityDenied, useMe } from "@/lib/auth";
 import { errorTextIntl } from "@/lib/errors";
 import { useFormat, useOptionalIntl } from "@/lib/i18n/format";
 import { cn, formatRelative } from "@/lib/utils";
@@ -182,7 +180,6 @@ function PersonalTokens({me, list, error}: {
   const tokens = list?.items ?? [];
   const intl = useOptionalIntl();
   const fmt = useFormat();
-  const navigate = useNavigate();
   const qc = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
@@ -238,12 +235,7 @@ function PersonalTokens({me, list, error}: {
       />
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
-        <SettingsNav
-          active="mcp"
-          {...adminSettingsNav(me)}
-          showThemeSources={can(me, THEMES_MANAGE_PERM)}
-          onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
-        />
+        <UserSettingsNav active="mcp" />
 
         <div className="space-y-4">
           {loaded && <div>

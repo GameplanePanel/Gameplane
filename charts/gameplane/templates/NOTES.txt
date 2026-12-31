@@ -93,7 +93,7 @@ the settings and data they had:
 {{- range . }}
   gameplane-{{ . }}
 {{- end }}
-Look at them with "helm list -n {{ $.Release.Namespace }}" or in Admin settings, Add-ons. One that is
+Look at them with "helm list -n {{ $.Release.Namespace }}" or in Panel settings, Add-ons. One that is
 missing there says why, and the same upgrade run once more tries it again. When
 all are there, take their old settings out of your values: they have no effect
 any more. docs/upgrades/split-charts.md names them and the new ones.

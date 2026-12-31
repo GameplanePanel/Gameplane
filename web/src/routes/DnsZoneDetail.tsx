@@ -20,7 +20,7 @@ export function DnsZoneDetailPage() {
   return (
     <div className="space-y-4 p-6">
       <PageHeader
-        title={intl.formatMessage({ id: "web.routes.admin_settings.admin_settings", defaultMessage: "Admin settings", description: "Admin settings: page title at the top of the admin settings screen; keep it short" })}
+        title={intl.formatMessage({ id: "web.routes.admin_settings.admin_settings", defaultMessage: "Panel settings", description: "Admin settings: page title at the top of the admin settings screen; keep it short" })}
         description={intl.formatMessage({ id: "web.routes.admin_settings.platform_wide_configuration_for_this", defaultMessage: "Platform-wide configuration for this Gameplane instance.", description: "Admin settings: description under the page title saying these settings apply to the whole Gameplane instance" })}
       />
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">

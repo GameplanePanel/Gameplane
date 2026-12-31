@@ -106,7 +106,7 @@ Without the add-on the operator builds no records, and the ExternalDNS hint
 behaves as before. `helm uninstall gameplane-dns` removes the hub and the
 managers and leaves your zones, credentials and published records in place.
 
-Zones are managed from **Admin Settings → DNS zones** and need the administrator
+Zones are managed from **Panel settings → DNS zones** and need the administrator
 role on the cluster. The add-on gives the native in-cluster API the access it
 needs to create zones and credential Secrets.
 On a cluster installed with `api.enabled=false`, set `dns.panelSubjects` so the
@@ -115,7 +115,7 @@ central panel can manage zones there, see
 
 ## Connect a zone at a provider
 
-In **Admin Settings → DNS zones**, choose **Add zone**, enter the domain
+In **Panel settings → DNS zones**, choose **Add zone**, enter the domain
 without a trailing dot, pick the provider, and enter its credentials. You can
 add the same zone to several clusters in one step. Gameplane stores the
 credentials as a Secret named `dns-<zone with dots as hyphens>` (for example
@@ -271,7 +271,7 @@ kubectl -n <tsig-namespace> get secret tsig-example \
 
 ### 2. Add the zone
 
-In **Admin Settings → DNS zones**, choose **Add zone**, set the kind to
+In **Panel settings → DNS zones**, choose **Add zone**, set the kind to
 **Hosted by Gameplane**, and fill in:
 
 | Field | Meaning |
@@ -600,7 +600,7 @@ steps when it finds an ExternalDNS record.
 
 ## States and reasons
 
-The dashboard shows these zone states in **Admin Settings → DNS zones**:
+The dashboard shows these zone states in **Panel settings → DNS zones**:
 
 | State | Meaning |
 |---|---|
@@ -655,7 +655,7 @@ with reason `Pending` otherwise.
 
 ## Disconnect a zone
 
-In **Admin Settings → DNS zones**, **Disconnect zone** asks what to do with the
+In **Panel settings → DNS zones**, **Disconnect zone** asks what to do with the
 records Gameplane owns there:
 
 - **Remove records** deletes them, then disconnects. Records Gameplane did not

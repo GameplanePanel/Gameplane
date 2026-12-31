@@ -29,7 +29,7 @@ function seedRegistries(modRegistries: ModRegistriesCfg) {
 }
 
 async function gotoModRegistries() {
-  await screen.findByRole("heading", { name: /Admin settings/i });
+  await screen.findByRole("heading", { name: /Panel settings/i });
   await userEvent.click(await screen.findByRole("button", { name: /Mod registries/i }));
 }
 

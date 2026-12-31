@@ -493,7 +493,7 @@
                   "height": 21,
                   "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                   "layoutGrow": 1,
-                  "text": "Identity providers are configured in Admin Settings → Authentication.",
+                  "text": "Identity providers are configured in Panel settings → Authentication.",
                   "font": ["Geist", 400, 14],
                   "lineHeight": {"value": 150, "unit": "PERCENT"},
                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}

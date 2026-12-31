@@ -14,7 +14,7 @@ export async function checkScopedAudit(page: Page, namespace: string, roleName: 
   expect(response.status()).toBe(200);
   const trail = page.getByRole("navigation", {name: "Breadcrumb", exact: true});
   await expect(trail.getByText("Audit log", {exact: true})).toBeVisible();
-  await expect(trail.getByRole("link", {name: "Settings"})).toHaveCount(0);
+  await expect(trail.getByRole("link", {name: "Panel settings"})).toHaveCount(0);
   await expect(page.getByText("Central management.", {exact: true})).toHaveCount(0);
   const query = new URL(response.url()).searchParams;
   expect(query.get("cluster")).toBe("local");

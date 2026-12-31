@@ -539,7 +539,7 @@ Top-level knobs (see `values.yaml` for the full list):
   (`kubectl rollout restart deploy/gameplane-api -n <namespace>`).
 - `api.oidc.enabled` + the following settings — wire OIDC login from Helm (shows
   up as the read-only `helm` provider). Providers can also be added at runtime
-  under **Admin Settings → Authentication** — no Helm values or restart needed;
+  under **Panel settings → Authentication** — no Helm values or restart needed;
   see [security](security.md#dashboard-managed-providers). Settings:
   - Core connection: `issuer` / `clientID` / `clientSecretRef` / `redirectURL` /
     `displayName` — OIDC provider credentials and endpoints. Per-IdP walkthroughs
@@ -565,7 +565,7 @@ Top-level knobs (see `values.yaml` for the full list):
       `roleMappings.admin: ["gameplane-admins", "ops-team"]` means users in either
       group receive the `admin` role. **These Helm values seed the mappings at
       install/upgrade time.** After install, admins can override any role's groups
-      from the dashboard (**Admin Settings → Authentication**) without restarting;
+      from the dashboard (**Panel settings → Authentication**) without restarting;
       a dashboard override survives future `helm upgrade`s that change the Helm
       value. Per-role precedence: dashboard override (if present) > Helm seed. No
       admin account or `bootstrap-admin` run needed for OIDC-only installs.
@@ -641,7 +641,7 @@ Top-level knobs (see `values.yaml` for the full list):
   operator-only install (`api.enabled=false`), set its `panelSubjects` to the
   subjects of the central panel's kubeconfig for this cluster. They get what the
   API needs to manage zones here; empty grants nothing.
-- `updates.channel` — informational release-channel label (e.g., `stable`, `edge`) shown read-only in the dashboard's Admin Settings → Updates section; purely informational (Gameplane upgrades via Helm, not auto-update)
+- `updates.channel` — informational release-channel label (e.g., `stable`, `edge`) shown read-only in the dashboard's Panel settings → Updates section; purely informational (Gameplane upgrades via Helm, not auto-update)
 - `image.digests` — optional map of image name to `sha256:` digest. A listed image is pulled by digest instead of by tag. Each GitHub release carries a ready-made `image-digests.yaml`; pass it with `-f`. See [Released images](security.md#released-images-digests-sbom-and-provenance) and the [hardened hosting profile](security.md#hardened-hosting-profile).
 - `podSecurity.enforceRestricted` — `auto` (default), `true` or `false`. `auto` runs every game that sets a user under the Restricted profile (it then also needs a positive `fsGroup`), runs a game that sets none as its image's default user (often root in the container), and enforces the `baseline` level on the game namespace. `true` refuses the games that set no user and enforces `restricted`: templates then require positive `security.runAsUser` and `security.fsGroup`; verify image compatibility and migrate existing file ownership before upgrading. Changing from `false` to `auto` or `true` rolls existing Pods once. An upgrade with `--reuse-values` keeps the value of the old release, which was `true` by default before `auto` existed. See [pod security](security.md#pod-security).
   - `podSecurity.version` — pinned PSA minor, default `v1.34`; administrator override for a tested cluster version.
@@ -819,7 +819,7 @@ With the operator enabled, the monitoring add-on has the alerts below (group `ga
 
 Prometheus alerts cover operators watching a dashboard; for pushing events to
 where a game-server admin actually lives — Discord, Slack, email, or any
-webhook receiver — configure notification sinks under **Admin Settings →
+webhook receiver — configure notification sinks under **Panel settings →
 Notifications**. No Helm values are involved: sinks are runtime config, with
 credentials in labelled Secrets. Event types, Secret shapes, and the
 test-send endpoint are documented in [notifications.md](notifications.md);
@@ -1027,7 +1027,7 @@ extended off. See [Security](security.md#telemetry) for the threat model.
 
 On a new install, the first admin to sign in sees a notice that lists both
 tiers and names the destination. No report is sent until an admin has seen
-the notice. After that, **Admin Settings → Telemetry** shows the
+the notice. After that, **Panel settings → Telemetry** shows the
 destination, a preview of the exact next report (including the install
 ID), the last attempt, separate basic and extended toggles, and an
 install-ID reset. Turning basic off turns extended off with it. The
@@ -1045,7 +1045,7 @@ expire after 90 days without a report) is at
 > the project's default receiver (`telemetry.gameplane.net`), those installs
 > start sending **basic** reports to it. Extended stays off until an admin turns it on. If you do
 > not want that, set `api.telemetry.enabled=false` before you upgrade, or
-> turn the toggle off in Admin Settings. Installs that already pointed at
+> turn the toggle off in Panel settings. Installs that already pointed at
 > a custom `api.telemetry.endpoint` or the bundled receiver keep sending
 > only there, never to the project's default receiver. Installs that
 > never saved a choice stay off.

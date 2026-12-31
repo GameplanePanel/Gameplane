@@ -14,6 +14,7 @@ import {
 import { APIError } from "@/lib/api";
 import { Clusters, Auth } from "@/lib/endpoints";
 import { canRegisterCluster, registrationUIDFor } from "@/lib/registration";
+import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { useMe, auditScopes, can, canOpenAdminSettings, canOpenAudit, canOpenModules, canOpenUsers, canUseConfigSection } from "@/lib/auth";
 import { useInstallation } from "@/lib/useInstallation";
 import type { User } from "@/types";
@@ -247,8 +248,9 @@ export function AppLayout() {
         ...(can(me, "*")
           ? [{ to: "/admin/logs", label: intl.formatMessage({ id: "web.components.app_layout.system_logs", defaultMessage: "System logs", description: "Sidebar: navigation link to system logs" }), icon: Terminal }]
           : []),
-        ...(canOpenAdminSettings(me)
-          ? [{ to: "/admin", label: intl.formatMessage({ id: "web.components.app_layout.settings", defaultMessage: "Settings", description: "Sidebar: navigation link to admin settings" }), icon: Settings }]
+        // Someone who may only manage theme sources has no other panel setting.
+        ...(canOpenAdminSettings(me) || can(me, THEMES_MANAGE_PERM)
+          ? [{ to: canOpenAdminSettings(me) ? "/admin" : "/admin/theme-sources", label: intl.formatMessage({ id: "web.components.app_layout.settings", defaultMessage: "Settings", description: "Sidebar: navigation link to the panel settings, in the Admin group" }), icon: Settings }]
           : []),
       ],
     },

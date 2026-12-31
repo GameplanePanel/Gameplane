@@ -452,7 +452,7 @@ describe("Sidebar", () => {
       expect(serversLink).toHaveClass("bg-primary/10");
     });
 
-    it("highlights the Settings nav item while on /settings/theme", () => {
+    it("does not highlight the panel Settings item on a page of User settings", () => {
       mockLocation.pathname = "/settings/theme";
       const navItems: SidebarNavGroup[] = [
         {
@@ -463,7 +463,31 @@ describe("Sidebar", () => {
       render(
         <Sidebar variant="fixed" navItems={navItems} user={mockUser} onLogout={vi.fn()} />
       );
+      expect(screen.getByRole("link", { name: /Settings/i })).not.toHaveClass("bg-primary/10");
+    });
+
+    it("keeps Settings highlighted on the theme sources page of Panel settings", () => {
+      mockLocation.pathname = "/admin/theme-sources";
+      render(
+        <Sidebar
+          variant="fixed"
+          navItems={[{ label: "Admin", items: [{ to: "/admin", label: "Settings", icon: Settings }] }]}
+          user={mockUser}
+          onLogout={vi.fn()}
+        />
+      );
       expect(screen.getByRole("link", { name: /Settings/i })).toHaveClass("bg-primary/10");
+    });
+
+    it("highlights only the closest item when one address contains another", () => {
+      mockLocation.pathname = "/admin/audit";
+      const items = [
+        { to: "/admin/audit", label: "Audit log", icon: Archive },
+        { to: "/admin", label: "Settings", icon: Settings },
+      ];
+      render(<Sidebar variant="fixed" navItems={[{ label: "Admin", items }]} user={mockUser} onLogout={vi.fn()} />);
+      expect(screen.getByRole("link", { name: "Audit log" })).toHaveClass("bg-primary/10");
+      expect(screen.getByRole("link", { name: "Settings" })).not.toHaveClass("bg-primary/10");
     });
   });
 });

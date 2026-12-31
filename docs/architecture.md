@@ -86,7 +86,7 @@ The dashboard (`web/`) builds its UI on **HeroUI** (`@heroui/react`, `@heroui/st
 
 - **HeroUI base components** — imported directly from `@heroui/react` (Button, Card, Modal, Table, Tabs, Chip, Alert, Dropdown, Popover, and the rest of the library) wherever a screen needs a stock form control, layout primitive, or overlay.
 - **Gameplane compositions** (`web/src/components/ui/`) — HeroUI components pre-wired with Gameplane's brand tokens, copy, and behavior for patterns that recur across the dashboard, grouped by role:
-  - *Authenticated shell*: `AppShell`, `Sidebar`, `TopBar`, `SettingsNav`, `Breadcrumbs`, `NotificationsPanel`, `GlobalSearch`, `AppearanceToggle`, `AppLoadingSkeleton`
+  - *Authenticated shell*: `AppShell`, `Sidebar`, `TopBar`, `SettingsNav`, `UserSettingsNav`, `Breadcrumbs`, `NotificationsPanel`, `GlobalSearch`, `AppearanceToggle`, `AppLoadingSkeleton`
   - *Status & data display*: `StatCard`, `PhaseChip`, `Meter`, `Sparkline`, `GameIcon`, `SlackIcon`, `ResourceInput`, `StorageInput`, `ProvenanceBadge`
   - *Feedback surfaces*: `LoadingCard`, `ErrorCard`, `ErrorBanner`, `AuditIntegrityBanner`, `CaptureWarningBanner`, `SafeModeBanner`, `TelemetryNotice`
   - *Dialogs, menus & overlays*: `ConfirmDialog`, `ConfirmAdminMappingDialog`, `RoleEditorModal`, `DropdownMenu`, `FilterPopover`, `PageHeader`, `RemovableGroupChip`
