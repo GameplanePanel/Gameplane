@@ -85,7 +85,7 @@ export function ClusterPicker(props: ClusterPickerProps) {
         <PickerAction label={label} onPress={choices.retry}>{intl.formatMessage({ id: "web.components.ui.cluster_picker.retry", defaultMessage: "Retry", description: "Cluster dropdown: button that reads the names from the cluster again" })}</PickerAction>
       )}
       {/* Announces a change of state; the same text is the control's description. */}
-      <span role="status" className="sr-only">{notes.length > 0 && <>{label}: {notes[0]}</>}</span>
+      <span role="status" className="sr-only">{notes.length > 0 && <>{label} {notes[0]}</>}</span>
     </div>
   );
 }

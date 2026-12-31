@@ -47,7 +47,8 @@ describe("useClusterChoices", () => {
     });
     await settle(CLUSTER_CHOICE_WAIT_MS - 1);
     expect(result.current.status).toBe("loading");
-    await settle(1);
+    // The query library passes a result on with a timer of its own, one tick later.
+    await settle(2);
     expect(result.current.status).toBe("unavailable");
     await settle(2_000);
     expect(result.current.status).toBe("unavailable");
