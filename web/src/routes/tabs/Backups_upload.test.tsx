@@ -309,7 +309,7 @@ describe("BackupsTab upload backup", () => {
     expect(dialog).toHaveTextContent("data, mods");
     expect(dialog).toHaveTextContent("older than this server's 1.21.4");
     expect(dialog).toHaveTextContent("This replaces all data on alpha");
-    expect(dialog).toHaveTextContent("If the copy fails partway, data may be partly replaced and the server stays stopped.");
+    expect(dialog).toHaveTextContent("If the copy fails, the old data is put back and the server stays stopped.");
     current = uploadRestoreOf({ phase: "Running", spec: { serverRef: { name: "alpha" } } });
     await waitFor(() => expect(within(dialog).getByRole("button", { name: /^confirm restore$/i })).toBeEnabled());
     await u.click(within(dialog).getByRole("button", { name: /^confirm restore$/i }));
@@ -418,6 +418,47 @@ describe("BackupsTab upload backup", () => {
     expect(await screen.findByText("copy failed")).toBeInTheDocument();
     expect(dialog).toHaveTextContent("Restore failed");
     expect(dialog).toHaveTextContent("The server's data may be partly replaced and the server stays stopped.");
+  });
+
+  it("says the old data was put back when the copy failed and was rolled back", async () => {
+    current = uploadRestoreOf({
+      phase: "Failed",
+      spec: { upload: { fileName: "survival.tar.gz", format: "tar.gz", declaredBytes: 10, confirmed: true } },
+      status: { phase: "Failed", message: "copy failed: volume \"mods\": no space left on device", upload: { safetyCopy: { phase: "RolledBack" } } },
+    });
+    renderTab();
+    const { dialog } = await sendFile();
+    expect(await within(dialog).findByText("Old data put back")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("The restore failed");
+    expect(dialog).toHaveTextContent("The copy failed, so the server's old data was put back as it was. The server stays stopped.");
+    expect(dialog).toHaveTextContent('copy failed: volume "mods": no space left on device');
+    expect(dialog).not.toHaveTextContent("partly replaced");
+  });
+
+  it("shows where the old data is kept when putting it back failed", async () => {
+    current = uploadRestoreOf({
+      phase: "Failed",
+      spec: { upload: { fileName: "survival.tar.gz", format: "tar.gz", declaredBytes: 10, confirmed: true } },
+      status: { phase: "Failed", message: "copy failed", upload: { safetyCopy: { phase: "Kept", keptClaimName: "restore-up-1-staging", keepUntil: "2027-01-07T14:30:00Z" } } },
+    });
+    renderTab();
+    const { dialog } = await sendFile();
+    expect(await within(dialog).findByText("restore-up-1-staging")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("Data may be partly replaced");
+    expect(dialog).toHaveTextContent("Putting the old data back failed.");
+    expect(dialog).toHaveTextContent("Kept until");
+    expect(dialog).toHaveTextContent("2027");
+  });
+
+  it("says a kept copy stays until an administrator deletes it when it has no end date", async () => {
+    current = uploadRestoreOf({
+      phase: "Failed",
+      spec: { upload: { fileName: "survival.tar.gz", format: "tar.gz", declaredBytes: 10, confirmed: true } },
+      status: { phase: "Failed", message: "copy failed", upload: { safetyCopy: { phase: "Kept", keptClaimName: "restore-up-1-staging" } } },
+    });
+    renderTab();
+    const { dialog } = await sendFile();
+    expect(await within(dialog).findByText("Until an administrator deletes it")).toBeInTheDocument();
   });
 
   it("uses a generic heading when a failed copy has no message", async () => {
