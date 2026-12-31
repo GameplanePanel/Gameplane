@@ -129,6 +129,7 @@ func (i *Issuer) replace(ctx context.Context, ca *pki.CA, healthy, servers bool)
 	if err := i.cfg.Store.UpdateSecret(ctx, &changed); err != nil {
 		return replacement{step: step}, fmt.Errorf("replace the CA: %w", err)
 	}
+	i.lastCA = &changed // Restored from here when somebody deletes it now.
 	i.cfg.Log.Info("replacing the CA", "from", step, "to", next)
 	// The certificates follow with the next pass.
 	return replacement{step: next, changed: written}, nil

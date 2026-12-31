@@ -220,12 +220,13 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	err = errors.Join(problems...)
 	operator := slices.ContainsFunc(parts, func(p Part) bool { return p.Role == pki.RoleOperator })
 	progress, replaceErr := i.replace(ctx, ca, err == nil, operator)
-	i.progress = progress
-	i.remembered = true // What this pass saw is newer than any status.
 	if progress.changed != nil {
 		// Whoever copies the bundle in the step that the status names must find
 		// what belongs to that step.
 		ca = progress.changed
+		i.mu.Lock()
+		i.snapshot.CAFingerprint, i.snapshot.CANotAfter = ca.Fingerprint(), ca.NotAfter()
+		i.mu.Unlock()
 	}
 	err = errors.Join(err, replaceErr)
 	return errors.Join(err, i.publish(ctx, ca, progress, err))
@@ -430,6 +431,11 @@ func (i *Issuer) publish(ctx context.Context, ca *pki.CA, progress replacement, 
 		}
 		if err := i.cfg.Store.Publish(ctx, name, written); err != nil {
 			return fmt.Errorf("publish %s: %w", name, err)
+		}
+		if name == CABundle {
+			// Only now may a status name this step, also one that is written
+			// while the CA cannot be read. It is newer than any status so far.
+			i.progress, i.remembered = progress, true
 		}
 	}
 	i.lastPublished, i.publishedAt = objects, now
