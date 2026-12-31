@@ -163,6 +163,29 @@ class Resume(unittest.TestCase):
         old = {"scale": {"group": "scale", "result": "passed"}}
         self.assertEqual(hardware.still_valid(old, [], "one", "lab"), {})
 
+    def test_a_setting_from_the_environment_or_its_file_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            values, seen = Path(folder) / "values.yaml", []
+            for path, text in (("", "a"), (str(values), "a"), (str(values), "b")):
+                values.write_text(text)
+                with patch.dict("os.environ", {"SCALE_BENCH_VALUES": path}):
+                    seen.append(hardware.inherited())
+            self.assertEqual(len(set(seen)), 3)
+
+    def test_a_new_file_in_a_submodule_changes_the_checkout(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(hardware, "REPO", Path(folder)):
+            inner = Path(folder) / "part"
+            inner.mkdir()
+            for where in (inner, Path(folder)):
+                (where / "a").write_text("1")
+                for command in (["init"], ["add", "."], ["commit", "-m", "a"]):
+                    subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                                    "-c", "commit.gpgsign=false", *command], check=True, capture_output=True)
+            before = hardware.checkout()
+            self.assertNotIn("changes", before)
+            (inner / "new").write_text("1")
+            self.assertIn("changes", hardware.checkout())
+
     def test_the_checkout_changes_with_its_files(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(hardware, "REPO", Path(folder)):
             def git(*command):

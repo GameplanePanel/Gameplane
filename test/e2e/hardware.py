@@ -158,7 +158,7 @@ def local_capacity():
     return Capacity(
         cpu=cpus, mem=usable(mem), disk=usable(disk), clusters=clusters, notes=notes,
         amd64=info.get("Architecture") in ("x86_64", "amd64"),
-        target=f"{info.get('Name')}: {info['NCPU']} CPUs, {total:.0f} GiB, {info.get('Architecture')}",
+        target=f"{info.get('Name')} {info.get('ID', '')}: {info['NCPU']} CPUs, {total:.0f} GiB, {info.get('Architecture')}",
         where=f"this machine: {cpus} of {info['NCPU']} CPUs, {mem:.0f} of {total:.0f} GiB memory "
               f"and {disk:.0f} GiB disk are free")
 
@@ -511,24 +511,46 @@ def choose(text):
 
 # ---- what a result is worth ----
 
+def file_hash(path):
+    return hashlib.sha256(path.read_bytes()).digest() if os.path.isfile(path) else b""
+
+
+def inherited():
+    """A hash of the settings the tests read from the environment, and of the files they name.
+
+    Only a hash, because some of them are account tokens."""
+    settings = hashlib.sha256()
+    for name, value in sorted(os.environ.items()):
+        if name.startswith(("GAMEPLANE_", "SCALE_BENCH_", "DB_SOAK_", "DR_", "JOIN_")):
+            settings.update(f"{name}={value}\0".encode("utf-8", "surrogateescape") + file_hash(REPO / value))
+    return settings.hexdigest()
+
+
 def checkout():
     """The commit, and a hash of what differs from it."""
-    def git(*command):
-        return subprocess.run(["git", "-C", str(REPO), *command], capture_output=True, check=True).stdout
+    def git(*command, folder=REPO):
+        return subprocess.run(["git", "-C", str(folder), *command], capture_output=True, check=True).stdout
+
+    def names(*command, folder=REPO):
+        return [os.fsdecode(name) for name in git("ls-files", "-z", *command, folder=folder).split(b"\0") if name]
     commit = git("rev-parse", "HEAD").decode().strip()
     changes = hashlib.sha256(git("diff", "HEAD", "--binary", "--no-ext-diff", "--submodule=diff"))
-    new = [name for name in git("ls-files", "--others", "--exclude-standard", "-z").split(b"\0") if name]
-    for name in new:
-        path = REPO / os.fsdecode(name)
-        changes.update(name + b"\0" + (path.read_bytes() if path.is_file() else b""))
+    # The diff has no new files, neither here nor in a submodule (mode 160000).
+    submodules = [REPO / entry.split("\t", 1)[1] for entry in names("--stage") if entry.startswith("160000 ")]
+    for folder in [REPO, *(path for path in submodules if (path / ".git").exists())]:
+        for name in names("--others", "--exclude-standard", folder=folder):
+            path = folder / name
+            changes.update(os.fsencode(path.relative_to(REPO)) + b"\0" + file_hash(path))
     clean = changes.digest() == hashlib.sha256().digest()
     return commit if clean else f"{commit} with changes {changes.hexdigest()[:12]}"
 
 
 def describe(jobs, code, target):
     """Write on each job what its result will be about."""
+    settings = inherited()
     for job in jobs:
-        job.tested = {"code": code, "target": target, "command": job.command, "env": job.env}
+        job.tested = {"code": code, "target": target, "command": job.command, "env": job.env,
+                      "inherited": settings}
 
 
 def still_valid(results, jobs, code, target):
