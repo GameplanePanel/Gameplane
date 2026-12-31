@@ -289,15 +289,15 @@ func (r *GameServerReconciler) reconcileModPVC(
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: modPVCNameFor(gs, tmpl, ver), Namespace: gs.Namespace},
 	}
-	dataClass, err := dataVolumeStorageClass(ctx, r.Client, gs)
-	if err != nil {
-		return err
-	}
-	err = r.reconcileServerChild(ctx, gs, pvc, func() error {
+	err := r.reconcileServerChild(ctx, gs, pvc, func() error {
 		if pvc.ResourceVersion == "" {
+			sc, err := r.laterVolumeStorageClass(ctx, gs, tmpl)
+			if err != nil {
+				return err
+			}
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 			pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: modVolumeDefaultSize}
-			pvc.Spec.StorageClassName = r.newVolumeStorageClass(gs, tmpl, dataClass)
+			pvc.Spec.StorageClassName = sc
 		}
 		return nil
 	})

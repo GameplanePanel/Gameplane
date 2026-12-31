@@ -99,7 +99,7 @@ func extraVolumeMounts(
 // list is deliberately left in place — GC'd only when the GameServer itself
 // is deleted via the owner reference — so editing spec.storage.extra can
 // never silently destroy a directory's persistent data.
-// StorageClass precedence: newVolumeStorageClass, with the data PVC's class.
+// StorageClass precedence: laterVolumeStorageClass.
 func (r *GameServerReconciler) reconcileExtraPVCs(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate,
 ) error {
@@ -107,17 +107,16 @@ func (r *GameServerReconciler) reconcileExtraPVCs(
 	if len(extras) == 0 {
 		return nil
 	}
-	dataClass, err := dataVolumeStorageClass(ctx, r.Client, gs)
-	if err != nil {
-		return err
-	}
-	sc := r.newVolumeStorageClass(gs, tmpl, dataClass)
 	for _, ev := range extras {
 		pvc := &corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{Name: extraPVCName(gs, ev.Name), Namespace: gs.Namespace},
 		}
 		err := r.reconcileServerChild(ctx, gs, pvc, func() error {
 			if pvc.ResourceVersion == "" {
+				sc, err := r.laterVolumeStorageClass(ctx, gs, tmpl)
+				if err != nil {
+					return err
+				}
 				pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 				pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: ev.Size}
 				pvc.Spec.StorageClassName = sc
