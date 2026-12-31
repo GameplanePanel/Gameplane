@@ -126,11 +126,10 @@ func (n notesReader) offered(ctx context.Context, o *moduleOffer) (moduleNotes, 
 	if err != nil {
 		return moduleNotes{}, err
 	}
-	log, err := modulenotes.Parse([]byte(raw), o.LatestVersion)
-	if raw == "" || err != nil {
-		return notesWithoutText(modulenotes.StateInvalid), nil
+	if log, err := modulenotes.Parse([]byte(raw), o.LatestVersion); raw != "" && err == nil {
+		return moduleNotes{state: modulenotes.StateAvailable, log: log}, nil
 	}
-	return moduleNotes{state: modulenotes.StateAvailable, log: log}, nil
+	return notesWithoutText(modulenotes.StateInvalid), nil
 }
 
 // installed returns the notes of the installed bundle of mod. When that bundle
