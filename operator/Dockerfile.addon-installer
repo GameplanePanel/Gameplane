@@ -45,8 +45,7 @@ RUN mkdir -p /out \
 
 WORKDIR /src
 COPY charts/ ./charts/
-COPY hack/list-charts.sh hack/package-addons.sh ./hack/
-COPY hack/shrink-chart/main.go ./hack/shrink-chart/
+COPY hack/compress-charts.sh hack/list-charts.sh hack/package-addons.sh ./hack/
 ARG VERSION=dev
 RUN hack/package-addons.sh /out/charts "${VERSION}"
 

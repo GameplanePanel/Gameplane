@@ -29,20 +29,18 @@ if [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
 fi
 
 versions=()
-packages=()
 for chart in "${addons[@]}"; do
   name=$(basename "${chart}")
   helm dependency build "${chart}" >/dev/null
   helm package "${chart}" --destination "${work}" >/dev/null
   chart_version=$(sed -n 's/^version: //p' "${chart}/Chart.yaml")
   mv "${work}/${name}-${chart_version}.tgz" "${out}/${name}.tgz"
+  # The same package as the release publishes.
+  "${root}/hack/compress-charts.sh" "${out}/${name}.tgz"
   versions+=("${chart_version}")
-  packages+=("${out}/${name}.tgz")
 done
 if [ "$(printf '%s\n' "${versions[@]}" | sort -u | wc -l)" -ne 1 ]; then
   echo "package-addons: the add-on charts do not share one version: ${versions[*]}" >&2
   exit 1
 fi
-# The same packages as the release publishes.
-GOWORK=off go run "${root}/hack/shrink-chart/main.go" "${packages[@]}"
 printf '%s\n' "${versions[0]}" > "${out}/VERSION"

@@ -582,9 +582,6 @@ published. On a pull request the same script only reports: `chart render` posts
 every chart's size as a comment and warns from 85% of a limit, but a size never
 fails the pull request. The limits are in
 [the size contract](../specs/058-split-helm-chart/contracts/size-budget.md).
-The measured package is the published one: `hack/shrink-chart` has removed its
-template comments (`{{/* ... */}}`) and compressed it harder. The comments stay
-in Git, so write as many of them as a template needs.
 
 After a release, set the version that the upgrade tests start from to that
 release: `FROM_VERSION` in `deploy/kind/upgrade.sh`,

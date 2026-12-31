@@ -23,10 +23,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          cache: false
       - name: refuse a chart that is too big to install
         run: hack/check-chart-size.sh
 
@@ -274,10 +270,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          cache: false
       # cosign sign reads credentials from ~/.docker/config.json, which helm
       # registry login does not populate (it uses HELM_REGISTRY_CONFIG instead).
       # Add docker login to provide cosign with GHCR credentials.
@@ -308,10 +300,8 @@ jobs:
           mapfile -t addons < <(hack/list-charts.sh)
           for chart in "${addons[@]}"; do helm dependency build "$chart"; done
           helm package charts/gameplane charts/gameplane/charts/gameplane-crds "${addons[@]}" -d dist
-      # Before anything reads, pushes or signs the packages. It fails when a
-      # template would no longer render the same.
-      - name: shrink the packages
-        run: GOWORK=off go run ./hack/shrink-chart/main.go dist/*.tgz
+          # Before anything reads, pushes or signs the packages.
+          hack/compress-charts.sh dist/*.tgz
       - name: check packaged chart image defaults
         run: python3 charts/tests/check_source_chart.py --release-chart "dist/gameplane-${GITHUB_REF_NAME#v}.tgz" --release-version "${GITHUB_REF_NAME#v}"
       # The chart is a published artifact like the images, so it must be signed
