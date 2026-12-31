@@ -35,7 +35,7 @@ The Ingress controller belongs to the user (ingress-nginx, Traefik, a Gateway AP
 - B. As A, and web also requires a certificate from the controller. Strictest. Installs whose controller cannot present one lose access to the dashboard until they change controller or settings.
 - C. Leave this hop as it is; only connections between two Gameplane parts change.
 
-**Settled (maintainer picked "HTTPS, no client certificate" on the decision card, 2026-12-23):** web serves HTTPS only and does not ask the Ingress controller for a certificate. A certificate for the controller is documented as optional hardening.
+**Settled (maintainer picked "HTTPS, no client certificate" on the decision card, 2026-12-23):** web serves HTTPS only and does not ask the Ingress controller for a certificate. The documentation gives a NetworkPolicy to limit who reaches web; a certificate for the controller as optional hardening was dropped (maintainer, 2026-12-31).
 
 Affects FR-006, FR-035, the allowed-caller table, User Story 5.
 
