@@ -2,7 +2,7 @@
 
 This is a component-by-component inventory of Gameplane's third-party
 dependencies and why each one is there. It covers all 16 Go modules that
-share `go.work` (`netguard`, `gameaction`, `gameproto`, `gameversion`, `addon`, `telemetryschema`, `themepkg`,
+share `go.work` (`netguard`, `gameaction`, `gameproto`, `gameversion`, `modulenotes`, `addon`, `telemetryschema`, `themepkg`,
 `bundlefetch`, `i18n`, `operator`, `api`, `agent`, `telemetry-receiver` [optional], `sentinel` [optional],
 `gp-module`, `test/e2e`), the split component submodules `mcp-server` [optional],
 `audit-syslog-bridge` [optional], `tunnel` [optional], `capture-sidecar` [optional], `dns` [optional] and `sftp` [optional]
@@ -36,6 +36,7 @@ Versions below are the ones in each module's `go.mod` and in `web/package.json`.
 | `gameaction/` | Go | 0 (stdlib only) | Shared console-injection guard + command-template renderer used by the agent and API |
 | `gameproto/` | Go | 0 (stdlib only) | Shared Minecraft/Terraria handshake classifier used by sentinel |
 | `gameversion/` | Go | 0 (stdlib only) | Shared custom game version resolver (spec 050) used by the operator, API and `gp-module` |
+| `modulenotes/` | Go | 2 (`golang.org/x/mod`, `gopkg.in/yaml.v3`) | Shared reader of module changelogs (spec 059) used by the operator, API and `gp-module` |
 | `addon/` | Go | 0 (stdlib only) | Shared add-on presence records (spec 058): names, keys, decoder, version states and the reader of mounted records, used by the API and the operator |
 | `telemetryschema/` | Go | 0 (stdlib only) | Shared telemetry report contract (types, strict decoder, official module catalog, report signing) used by the API reporter and the telemetry receiver |
 | `themepkg/` | Go | 1 (`gopkg.in/yaml.v3`) | Shared theme package validator (theme.yaml, tokens and contrast, custom CSS sanitizer, previews, size limits) used by the API and `gp-module` (spec 043) |
@@ -72,12 +73,15 @@ flowchart LR
     API --> TP["themepkg"]
     API --> BF
     API --> GV["gameversion"]
+    API --> MN["modulenotes"]
     AG["agent"] --> GA
     AG --> NG
     OP["operator"] --> I18N
     OP --> BF["bundlefetch"]
     OP --> GV
+    OP --> MN
     GPM --> GV
+    GPM --> MN
     GPM --> TP
     OP --> NG
     BF --> NG
@@ -121,6 +125,20 @@ Imported by:
 - `gp-module/internal/validator/custom_version.go` — checking module templates.
 
 Importers use a local `replace` module (`replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion`); the same Dockerfile `COPY` requirement as netguard applies.
+
+### modulenotes
+
+`modulenotes/go.mod` requires two libraries: `gopkg.in/yaml.v3` for the strict
+decode of a module's `changelog.yaml` with line numbers, and
+`golang.org/x/mod/semver` to order versions. It answers which release notes lie
+between two module versions and which of them are important (spec 059).
+
+Imported by:
+- `operator/internal/controller/`: storing notes, holding important updates.
+- `api/internal/handlers/`: the update window and its confirmation.
+- `gp-module/internal/{validator,scaffold}`: checking and creating the file.
+
+Importers use a local `replace` module (`replace github.com/GameplanePanel/gameplane/modulenotes => ../modulenotes`); the same Dockerfile `COPY` requirement as netguard applies.
 
 ### gameaction
 

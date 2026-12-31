@@ -6,6 +6,7 @@ WORKDIR /src
 COPY netguard/ ./netguard/
 COPY gameaction/ ./gameaction/
 COPY gameversion/ ./gameversion/
+COPY modulenotes/ ./modulenotes/
 COPY gp-module/ ./gp-module/
 COPY i18n/ ./i18n/
 COPY themepkg/ ./themepkg/
