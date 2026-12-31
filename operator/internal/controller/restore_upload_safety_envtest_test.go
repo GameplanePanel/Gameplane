@@ -201,3 +201,36 @@ func TestRestoreUpload_DeletedRestoreFinishesTheCopy(t *testing.T) {
 	})
 	requireNoStagingClaim(t, ns, "rs-gone")
 }
+
+// A copy that stops without a report after its Restore was deleted is still
+// put back: the rollback worker starts for the deleted Restore, and the
+// Restore goes once the old data is back.
+func TestRestoreUpload_DeletedRestoreRollsBackAKilledCopy(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	uploadUntilCopyPod(t, ns, "rs-gone2")
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, "rs-gone2")
+		return safetyCopyPhase(r) == gameplanev1alpha1.SafetyCopyTaking, describeRestoreStatus(r)
+	})
+	if err := k8sClient.Delete(context.Background(), getRestore(t, ns, "rs-gone2")); err != nil {
+		t.Fatalf("delete restore: %v", err)
+	}
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, "rs-gone2")
+		return !r.DeletionTimestamp.IsZero(), "waiting for the deletion to be recorded"
+	})
+	finishWorkerPod(t, ns, "rs-gone2-copy", corev1.PodFailed, "")
+	waitForPod(t, ns, "rs-gone2-rollback-1")
+	finishWorkerPod(t, ns, "rs-gone2-rollback-1", corev1.PodSucceeded, `{"copiedVolumes":[],"safetyCopy":"rolled-back","restoredVolumes":["primary"]}`)
+	eventually(t, func() (bool, string) {
+		var r gameplanev1alpha1.Restore
+		err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: "rs-gone2"}, &r)
+		if apierrors.IsNotFound(err) {
+			return true, ""
+		}
+		return false, fmt.Sprintf("restore still there: %v %s", err, describeRestoreStatus(&r))
+	})
+	requireNoStagingClaim(t, ns, "rs-gone2")
+}
