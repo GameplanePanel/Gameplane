@@ -3,6 +3,7 @@ package issuer
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +59,10 @@ func TestReplaceCA_StepByStep(t *testing.T) {
 
 	annotateCA(t, store, ReplaceStart)
 	pass(t, i)
+	bundle, err := pki.ParseCertificates([]byte(store.published[CABundle][pki.CAFile]))
+	if err != nil || len(bundle) != 2 || store.published[Status]["replacementStep"] != replaceTrustBoth {
+		t.Fatalf("%d CAs to copy in step %q (%v), want 2", len(bundle), store.published[Status]["replacementStep"], err)
+	}
 	pass(t, i)
 	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, old)
 
@@ -387,5 +392,26 @@ func TestReplaceCA_AnOldStatusComesTooLate(t *testing.T) {
 	}
 	if got := store.published[Status]; got["phase"] != PhaseRotating || got["replacementStep"] != replaceTrustBoth {
 		t.Fatalf("the replacement is hidden: %v", got)
+	}
+}
+
+// With neither the CA nor the last status there is nothing to say, so what is
+// published stays.
+func TestReplaceCA_NothingReadableKeepsTheStatus(t *testing.T) {
+	store := newMemory(webParts)
+	i, _ := newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	before := maps.Clone(store.published[Status])
+
+	refused := errors.New("refused")
+	store.failGet[CASecret] = refused
+	i, _ = newIssuer(t, &startingStore{memory: store}, nil)
+	if err := i.Pass(t.Context()); !errors.Is(err, refused) {
+		t.Fatalf("got %v", err)
+	}
+	if got := store.published[Status]; !maps.Equal(got, before) {
+		t.Fatalf("status %v, want %v", got, before)
 	}
 }

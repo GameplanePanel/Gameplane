@@ -178,6 +178,11 @@ func (i *Issuer) Pass(ctx context.Context) error {
 
 	i.remember(ctx)
 	ca, err := i.authority(ctx)
+	if err != nil && !i.remembered {
+		// Neither the CA nor the last status can be read. What is published may
+		// be the step of a replacement, so it stays until one of them can.
+		return err
+	}
 	if err != nil {
 		return errors.Join(err, i.publish(ctx, nil, i.progress, err))
 	}
@@ -217,6 +222,11 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	progress, replaceErr := i.replace(ctx, ca, err == nil, operator)
 	i.progress = progress
 	i.remembered = true // What this pass saw is newer than any status.
+	if progress.changed != nil {
+		// Whoever copies the bundle in the step that the status names must find
+		// what belongs to that step.
+		ca = progress.changed
+	}
 	err = errors.Join(err, replaceErr)
 	return errors.Join(err, i.publish(ctx, ca, progress, err))
 }
@@ -408,7 +418,12 @@ func (i *Issuer) publish(ctx context.Context, ca *pki.CA, progress replacement, 
 	if !due && maps.EqualFunc(objects, i.lastPublished, maps.Equal[map[string]string, map[string]string]) {
 		return nil
 	}
-	for name, data := range objects {
+	// The bundle goes first: the status says when it can be copied.
+	for _, name := range []string{CABundle, Status} {
+		data, ok := objects[name]
+		if !ok {
+			continue
+		}
 		written := maps.Clone(data)
 		if name == Status {
 			written["observedAt"] = now.UTC().Format(time.RFC3339)
