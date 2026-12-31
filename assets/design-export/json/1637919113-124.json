@@ -1,0 +1,141 @@
+{
+  "file": "1637919113-124",
+  "name": "Screen/Dialog/Module Release Notes — No notes",
+  "type": "FRAME",
+  "x": 22220,
+  "y": 68643,
+  "width": 560,
+  "height": 187,
+  "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+  "strokeWeight": 1,
+  "cornerRadius": 12,
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 16,
+    "padding": [20, 20, 20, 20],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+  "children": [
+    {
+      "name": "Head",
+      "type": "FRAME",
+      "x": 20,
+      "y": 20,
+      "width": 520,
+      "height": 41,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 4,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "Title",
+          "type": "TEXT",
+          "x": 0,
+          "y": 0,
+          "width": 520,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Release notes of Project Zomboid",
+          "font": ["Geist", 600, 16],
+          "variables": {"fills/0/color": "foreground/foreground"}
+        },
+        {
+          "name": "Subtitle",
+          "type": "TEXT",
+          "x": 0,
+          "y": 25,
+          "width": 520,
+          "height": 16,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Up to the installed version, 2.0.0",
+          "font": ["Geist", 400, 12],
+          "variables": {"fills/0/color": "foreground/muted"}
+        }
+      ]
+    },
+    {
+      "name": "Notice",
+      "type": "INSTANCE",
+      "x": 20,
+      "y": 77,
+      "width": 520,
+      "height": 42,
+      "component": "Gameplane/Inline Notice/Accent",
+      "fills": [{"type": "SOLID", "color": "#2C1926"}],
+      "cornerRadius": 12,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 12,
+        "padding": [12, 16, 12, 16],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "accent/soft"},
+      "texts": ["This module has no release notes"]
+    },
+    {
+      "name": "Footer",
+      "type": "FRAME",
+      "x": 20,
+      "y": 135,
+      "width": 520,
+      "height": 32,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 8,
+        "padding": [0, 0, 0, 0],
+        "primary": "MAX",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "btn Close",
+          "type": "INSTANCE",
+          "x": 461,
+          "y": 0,
+          "width": 59,
+          "height": 32,
+          "component": "Button/Outline/SM",
+          "componentId": "1:633",
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 5,
+            "padding": [8, 12, 8, 12],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {
+            "paddingRight": "spacing/3",
+            "paddingLeft": "spacing/3",
+            "topLeftRadius": "radius/xl",
+            "topRightRadius": "radius/xl",
+            "bottomLeftRadius": "radius/xl",
+            "bottomRightRadius": "radius/xl",
+            "strokes/0/color": "border-2"
+          },
+          "texts": ["Close"]
+        }
+      ]
+    }
+  ]
+}
