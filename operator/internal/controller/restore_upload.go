@@ -739,6 +739,11 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 	name := uploadObjectName(rs, uploadCopySuffix)
 	var pod corev1.Pod
 	err = r.apiReader().Get(ctx, types.NamespacedName{Namespace: rs.Namespace, Name: name}, &pod)
+	if apierrors.IsNotFound(err) && copyWithoutSafety(rs) {
+		// A copy Pod of an older operator took no safety copy: as before 048,
+		// the data may be partly replaced.
+		return r.failUpload(ctx, rs, fmt.Sprintf("the copy of %s was cut off: its data may be partly replaced; the server stays stopped", gs.Name))
+	}
 	if apierrors.IsNotFound(err) && safetyCopyPhase(rs) == gameplanev1alpha1.SafetyCopyTaking {
 		// The copy Pod ran and is gone (deleted, or its node removed): what it
 		// changed is put back from the journal on the staging claim.
@@ -774,10 +779,16 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		if err := stampRecoveryDataRevision(ctx, r.Client, r.apiReader(), gs, restoreGuardAnnotation, restoreIdentityJSON(rs.Name, rs.UID)); err != nil {
 			return ctrl.Result{}, err
 		}
+		// Taking is recorded before the Pod exists: an operator that stops in
+		// between finds no Pod and runs a rollback worker, which reports that
+		// nothing changed, instead of losing track of a running copy.
+		if err := r.recordSafetyCopyTaking(ctx, rs); err != nil {
+			return ctrl.Result{}, err
+		}
 		if err := r.ensureUploadObject(ctx, rs, copyPod); err != nil {
 			return ctrl.Result{}, err
 		}
-		return r.markSafetyCopyTaking(ctx, rs)
+		return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
 	}
 	if err != nil {
 		return ctrl.Result{}, err
@@ -826,7 +837,13 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		return r.uploadCopyFailed(ctx, rs, target, workerTerminationMessage(&pod))
 	default:
 		if rs.Status.Upload != nil && rs.Status.Upload.SafetyCopy == nil {
-			return r.markSafetyCopyTaking(ctx, rs)
+			if !podTakesSafetyCopy(&pod) {
+				// Started by an older operator: it keeps no old data.
+				return r.markCopyWithoutSafety(ctx, rs)
+			}
+			if err := r.recordSafetyCopyTaking(ctx, rs); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 		return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -68,11 +69,70 @@ func archiveAllDataBackup(t *testing.T, ns, gs, name string) {
 	}
 }
 
+// archiveWatchReplacement starts a Pod on the copy Pod's node that reads the
+// staging claim and waits until the copy worker's journal marks a target
+// volume as being replaced, so the test stops the copy only after it changed
+// data. It returns once that is seen; the Pod is removed when the test ends.
+func archiveWatchReplacement(t *testing.T, ns, restore string) {
+	t.Helper()
+	pods := envInstance.K8s.CoreV1().Pods(ns)
+	var node string
+	envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
+		pod, err := pods.Get(t.Context(), restore+"-copy", metav1.GetOptions{})
+		if err != nil {
+			return false, "get copy pod: " + err.Error()
+		}
+		node = pod.Spec.NodeName
+		return node != "", "copy pod not scheduled"
+	})
+	uid, no, yes := int64(65532), false, true
+	watch := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: restore + "-watch", Namespace: ns},
+		Spec: corev1.PodSpec{
+			NodeName:      node,
+			RestartPolicy: corev1.RestartPolicyNever,
+			SecurityContext: &corev1.PodSecurityContext{
+				RunAsUser: &uid, RunAsGroup: &uid, RunAsNonRoot: &yes,
+				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+			},
+			Containers: []corev1.Container{{
+				Name: "watch", Image: "busybox:1.36",
+				Command: []string{"sh", "-c", `until grep -q '"Replac' /staging/safety/journal.json 2>/dev/null; do sleep 0.1; done; echo REPLACING; sleep 600`},
+				SecurityContext: &corev1.SecurityContext{
+					AllowPrivilegeEscalation: &no,
+					Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+				},
+				VolumeMounts: []corev1.VolumeMount{{Name: "staging", MountPath: "/staging", ReadOnly: true}},
+			}},
+			Volumes: []corev1.Volume{{Name: "staging", VolumeSource: corev1.VolumeSource{
+				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: restore + "-staging", ReadOnly: true},
+			}}},
+		},
+	}
+	if _, err := pods.Create(t.Context(), watch, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create watch pod: %v", err)
+	}
+	stop := func() {
+		zero := int64(0)
+		_ = pods.Delete(context.Background(), watch.Name, metav1.DeleteOptions{GracePeriodSeconds: &zero})
+	}
+	t.Cleanup(stop)
+	envInstance.Eventually(t, 10*time.Minute, func() (bool, string) {
+		out, err := pods.GetLogs(watch.Name, &corev1.PodLogOptions{}).DoRaw(t.Context())
+		if err != nil {
+			return false, "watch logs: " + err.Error()
+		}
+		return strings.Contains(string(out), "REPLACING"), "waiting for a volume to be replaced"
+	})
+	// The staging claim must be free again for the operator's clean-up.
+	stop()
+}
+
 // TestBackupArchives_UploadRestoreRollsBack (spec 048) stops the copy of an
 // upload restore onto a two-volume server partway: the copy Pod is deleted
-// once the safety copy is taken. Wherever the worker stood, both volumes must
-// hold their old data afterwards, the server stays stopped and no staging
-// claim is left.
+// once its journal marks a target volume as being replaced. Both volumes must
+// hold their old data afterwards, at least one volume is reported put back,
+// the server stays stopped and no staging claim is left.
 func TestBackupArchives_UploadRestoreRollsBack(t *testing.T) {
 	t.Parallel()
 	const ns = "gameplane-games"
@@ -121,6 +181,7 @@ func TestBackupArchives_UploadRestoreRollsBack(t *testing.T) {
 		sc, _, _ := unstructured.NestedString(obj.Object, "status", "upload", "safetyCopy", "phase")
 		return sc == "Taking", "safety copy phase=" + sc
 	})
+	archiveWatchReplacement(t, ns, name)
 	zero := int64(0)
 	if err := envInstance.K8s.CoreV1().Pods(ns).Delete(context.Background(), name+"-copy", metav1.DeleteOptions{GracePeriodSeconds: &zero}); err != nil {
 		t.Fatalf("delete copy pod: %v", err)
@@ -139,8 +200,22 @@ func TestBackupArchives_UploadRestoreRollsBack(t *testing.T) {
 		}
 		return phase == "Failed", "phase=" + phase + " " + msg
 	})
-	if !strings.Contains(msg, "put back as it was") && !strings.Contains(msg, "before any volume") {
+	if !strings.Contains(msg, "put back as it was") {
 		t.Fatalf("failure message = %q, want the old data put back", msg)
+	}
+	rsObj, err := restores.Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vols, _, _ := unstructured.NestedSlice(rsObj.Object, "status", "upload", "safetyCopy", "volumes")
+	restored := 0
+	for _, v := range vols {
+		if m, ok := v.(map[string]any); ok && m["state"] == "Restored" {
+			restored++
+		}
+	}
+	if restored == 0 {
+		t.Fatalf("no volume reported put back: %v", vols)
 	}
 	gsObj, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).Get(t.Context(), dst, metav1.GetOptions{})
 	if err != nil {

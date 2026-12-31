@@ -654,7 +654,7 @@ spec:
                           - name
                           - state
                           type: object
-                        maxItems: 5
+                        maxItems: 6
                         type: array
                         x-kubernetes-list-map-keys:
                         - name

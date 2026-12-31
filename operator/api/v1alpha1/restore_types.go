@@ -346,7 +346,7 @@ type RestoreSafetyCopyStatus struct {
 	// +optional
 	Phase RestoreSafetyCopyPhase `json:"phase,omitempty"`
 	// Volumes holds one entry per target volume the worker reported.
-	// +kubebuilder:validation:MaxItems=5
+	// +kubebuilder:validation:MaxItems=6
 	// +listType=map
 	// +listMapKey=name
 	// +optional

@@ -102,14 +102,16 @@ func runCopy(opts Options, getenv func(string) string, stderr io.Writer, targets
 	if err != nil {
 		return reportCopy(opts, copyResult{CopiedVolumes: []string{}, Error: err.Error(), SafetyCopy: untouched}, stderr)
 	}
-	if expected := getenv("ARCHIVE_SOURCE_GAME_BUILD"); expected != "" {
+	unpacked := filepath.Join(cfg.StagingDir, "unpacked")
+	expected := getenv("ARCHIVE_SOURCE_GAME_BUILD")
+	if cfg.Safety {
+		// The journal of an earlier run is read before the build check.
+		return reportCopy(opts, safeCopy(cfg, unpacked, targets, expected), stderr)
+	}
+	if expected != "" {
 		if err := checkCopyBuild(targets, expected); err != nil {
 			return reportCopy(opts, copyResult{CopiedVolumes: []string{}, Error: err.Error(), SafetyCopy: untouched}, stderr)
 		}
-	}
-	unpacked := filepath.Join(cfg.StagingDir, "unpacked")
-	if cfg.Safety {
-		return reportCopy(opts, safeCopy(cfg, unpacked, targets), stderr)
 	}
 	var copied []string
 	if cfg.DropTopFolder != "" {
@@ -294,6 +296,18 @@ func (v *preparedVolume) replace() error {
 // skipped. replace uses it to fill a target from the staged tree, and the
 // safety copy (spec 048) to save a target and to put it back.
 func copyTree(srcRoot, dstRoot *os.Root, absLinks bool) error {
+	return copyTreeOf(srcRoot, dstRoot, absLinks, false)
+}
+
+// copyServerTree copies a server's own tree to or from its safety copy (spec
+// 048). Unlike an uploaded tree it may hold named pipes, which are recreated,
+// and Unix sockets, which are left out: they mean nothing without the process
+// that listened on them.
+func copyServerTree(srcRoot, dstRoot *os.Root) error {
+	return copyTreeOf(srcRoot, dstRoot, true, true)
+}
+
+func copyTreeOf(srcRoot, dstRoot *os.Root, absLinks, serverTree bool) error {
 	var dirs []dirTime
 	err := fs.WalkDir(srcRoot.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -331,6 +345,10 @@ func copyTree(srcRoot, dstRoot *os.Root, absLinks bool) error {
 				return fmt.Errorf("create symlink %q: %w", rel, err)
 			}
 			return nil
+		case serverTree && info.Mode()&fs.ModeSocket != 0:
+			return nil
+		case serverTree && info.Mode()&fs.ModeNamedPipe != 0:
+			return makeFifo(dstRoot, rel, info)
 		}
 		return fmt.Errorf("entry %q: unsupported file type", rel)
 	})
@@ -348,6 +366,23 @@ func copyTree(srcRoot, dstRoot *os.Root, absLinks bool) error {
 		if err := dstRoot.Chtimes(dt.path, dt.info.ModTime(), dt.info.ModTime()); err != nil && !mountPointRefused(dt.path, err) {
 			return fmt.Errorf("set directory times: %w", err)
 		}
+	}
+	return nil
+}
+
+// makeFifo recreates named pipe rel of a server tree under dst with its mode
+// and times. Its parent is a directory this run created, so the path cannot
+// leave dst.
+func makeFifo(dst *os.Root, rel string, info fs.FileInfo) error {
+	name := filepath.Join(dst.Name(), rel)
+	if err := unix.Mkfifo(name, uint32(info.Mode().Perm())); err != nil {
+		return fmt.Errorf("create named pipe %q: %w", rel, err)
+	}
+	if err := dst.Chmod(rel, info.Mode().Perm()); err != nil {
+		return fmt.Errorf("set named pipe mode %q: %w", rel, err)
+	}
+	if err := dst.Chtimes(rel, info.ModTime(), info.ModTime()); err != nil {
+		return fmt.Errorf("set named pipe times %q: %w", rel, err)
 	}
 	return nil
 }

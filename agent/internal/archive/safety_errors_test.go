@@ -38,13 +38,15 @@ func requireNoSafetyFolder(t *testing.T, staging string) {
 	}
 }
 
-// A copy that cannot open the staging volume reports that nothing changed.
+// A copy that cannot open the staging volume changes nothing, but cannot tell
+// whether an earlier run did: it reports rollback-failed, so the old data is
+// kept.
 func TestSafeCopyMissingStagingChangesNothing(t *testing.T) {
 	targets := t.TempDir()
 	safetyTarget(t, targets, "primary")
 	staging := filepath.Join(t.TempDir(), "gone")
 	code, res := runSafeCopy(t, safetyEnv(staging, "primary"), targets)
-	if code != 1 || res.SafetyCopy != safetyRemoved || !strings.Contains(res.Error, "staging volume") {
+	if code != 1 || res.SafetyCopy != safetyRollbackFailed || !strings.Contains(res.Error, "staging volume") || !strings.Contains(res.RollbackError, "staging volume") {
 		t.Fatalf("exit code %d, termination = %+v", code, res)
 	}
 	requireOldTarget(t, filepath.Join(targets, "primary"), "primary")
@@ -59,7 +61,7 @@ func TestSafeCopyStagingNotAFolderChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, res := runSafeCopy(t, safetyEnv(staging, "primary"), targets)
-	if code != 1 || res.SafetyCopy != safetyRemoved || !strings.Contains(res.Error, "staging volume") {
+	if code != 1 || res.SafetyCopy != safetyRollbackFailed || !strings.Contains(res.Error, "staging volume") || !strings.Contains(res.RollbackError, "staging volume") {
 		t.Fatalf("exit code %d, termination = %+v", code, res)
 	}
 	requireOldTarget(t, filepath.Join(targets, "primary"), "primary")

@@ -36,6 +36,9 @@ const (
 	// rollbackPendingTimeout bounds how long a rollback Pod may wait to start
 	// (for example on a node that is gone) before it counts as failed.
 	rollbackPendingTimeout = 30 * time.Minute
+	// maxSafetyCopyVolumes is the most target volumes a server has: primary,
+	// four extra volumes and the loader volume.
+	maxSafetyCopyVolumes = 6
 	// maxSafetyCopyErrorBytes matches the worker's error limit.
 	maxSafetyCopyErrorBytes = 1024
 
@@ -44,6 +47,13 @@ const (
 	// safetyCopyKeepUntilAnnotation is when a kept claim is deleted (RFC 3339,
 	// UTC); absent keeps it until an admin deletes it.
 	safetyCopyKeepUntilAnnotation = "restore.gameplane.local/safety-copy-keep-until"
+	// copyWithoutSafetyAnnotation marks a Restore whose copy Pod was started
+	// by an operator before 048 and keeps no old data.
+	copyWithoutSafetyAnnotation = "restore.gameplane.local/copy-without-safety"
+	// rollbackFailedAtAnnotation is "<attempt>@<RFC 3339 time>": when rollback
+	// attempt n was found gone or was removed, so the next one waits
+	// rollbackRetryDelay from then.
+	rollbackFailedAtAnnotation = "restore.gameplane.local/rollback-failed-at"
 )
 
 // Values of the worker's safetyCopy key.
@@ -106,7 +116,7 @@ func setSafetyCopyVolumes(sc *gameplanev1alpha1.RestoreSafetyCopyStatus, names [
 				found = true
 			}
 		}
-		if !found && len(sc.Volumes) < 5 {
+		if !found && len(sc.Volumes) < maxSafetyCopyVolumes {
 			sc.Volumes = append(sc.Volumes, gameplanev1alpha1.SafetyCopyVolume{Name: name, State: state})
 		}
 	}
@@ -126,15 +136,50 @@ func (r *RestoreReconciler) recordEvent(rs *gameplanev1alpha1.Restore, eventType
 	r.EventRecorder.Eventf(rs, nil, eventType, reason, reason, "%s", message)
 }
 
-// markSafetyCopyTaking records that the copy Pod exists, so a Pod that later
-// disappears leads to a roll-back instead of a second copy.
-func (r *RestoreReconciler) markSafetyCopyTaking(ctx context.Context, rs *gameplanev1alpha1.Restore) (ctrl.Result, error) {
-	if safetyCopyPhase(rs) == "" {
-		safetyCopy(rs).Phase = gameplanev1alpha1.SafetyCopyTaking
-		if err := r.Status().Update(ctx, rs); err != nil {
+// recordSafetyCopyTaking records that the copy Pod is started, so a Pod that
+// later disappears leads to a roll-back instead of a second copy.
+func (r *RestoreReconciler) recordSafetyCopyTaking(ctx context.Context, rs *gameplanev1alpha1.Restore) error {
+	if safetyCopyPhase(rs) != "" {
+		return nil
+	}
+	safetyCopy(rs).Phase = gameplanev1alpha1.SafetyCopyTaking
+	if err := r.Status().Update(ctx, rs); err != nil {
+		return err
+	}
+	r.recordEvent(rs, corev1.EventTypeNormal, "SafetyCopyTaken", "the copy worker saves the server's current data on the staging claim before replacing it")
+	return nil
+}
+
+// podTakesSafetyCopy reports whether copy Pod pod was built with the safety
+// copy (spec 048); a Pod of an older operator was not.
+func podTakesSafetyCopy(pod *corev1.Pod) bool {
+	for _, c := range pod.Spec.Containers {
+		for _, env := range c.Env {
+			if env.Name == "ARCHIVE_COPY_SAFETY" && env.Value == "true" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// copyWithoutSafety reports whether the Restore's copy Pod was started by an
+// older operator, without the safety copy.
+func copyWithoutSafety(rs *gameplanev1alpha1.Restore) bool {
+	return rs.Annotations[copyWithoutSafetyAnnotation] == "true"
+}
+
+// markCopyWithoutSafety records on the Restore that its copy Pod takes no
+// safety copy, so the answer outlives the Pod.
+func (r *RestoreReconciler) markCopyWithoutSafety(ctx context.Context, rs *gameplanev1alpha1.Restore) (ctrl.Result, error) {
+	if !copyWithoutSafety(rs) {
+		if rs.Annotations == nil {
+			rs.Annotations = map[string]string{}
+		}
+		rs.Annotations[copyWithoutSafetyAnnotation] = "true"
+		if err := r.Update(ctx, rs); err != nil {
 			return ctrl.Result{}, err
 		}
-		r.recordEvent(rs, corev1.EventTypeNormal, "SafetyCopyTaken", "the copy worker saves the server's current data on the staging claim before replacing it")
 	}
 	return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
 }
@@ -176,6 +221,9 @@ func (r *RestoreReconciler) uploadCopyFailed(ctx context.Context, rs *gameplanev
 		return r.failUpload(ctx, rs, fmt.Sprintf("copy failed before any volume of %s changed: %s; the server stays stopped", gs.Name, out.Error))
 	case ok && out.SafetyCopy == workerSafetyRolledBack:
 		return r.finishRollback(ctx, rs, out.RestoredVolumes, out.Error, gs.Name)
+	}
+	if copyWithoutSafety(rs) {
+		return r.failUpload(ctx, rs, fmt.Sprintf("copy failed partway: data on %s may be partly replaced; the server stays stopped", gs.Name))
 	}
 	// Rolling back failed in the copy Pod, or the Pod was killed without a
 	// report: rollback Pods take over.
@@ -226,10 +274,23 @@ func (r *RestoreReconciler) uploadRollback(ctx context.Context, rs *gameplanev1a
 	err := r.apiReader().Get(ctx, types.NamespacedName{Namespace: rs.Namespace, Name: name}, &pod)
 	if apierrors.IsNotFound(err) {
 		// Gone (deleted, or its node removed): the attempt counts as failed.
-		sc.LastRollbackError = "the rollback worker disappeared"
-		r.recordEvent(rs, corev1.EventTypeWarning, "RollbackFailed", sc.LastRollbackError)
+		failedAt, recorded := rollbackFailedAt(rs, sc.RollbackAttempts)
+		if !recorded {
+			sc.LastRollbackError = "the rollback worker disappeared"
+			r.recordEvent(rs, corev1.EventTypeWarning, "RollbackFailed", sc.LastRollbackError)
+			if err := r.recordRollbackFailed(ctx, rs, sc.RollbackAttempts); err != nil {
+				return ctrl.Result{}, err
+			}
+			failedAt = time.Now()
+		}
 		if sc.RollbackAttempts >= maxRollbackAttempts {
 			return r.keepSafetyCopy(ctx, rs, target.gs.Name)
+		}
+		if wait := rollbackRetryDelay - time.Since(failedAt); wait > 0 {
+			if err := r.Status().Update(ctx, rs); err != nil {
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{RequeueAfter: wait}, nil
 		}
 		return r.startRollbackPod(ctx, rs, target, sc.RollbackAttempts+1)
 	}
@@ -248,7 +309,11 @@ func (r *RestoreReconciler) uploadRollback(ctx context.Context, rs *gameplanev1a
 	switch pod.Status.Phase {
 	case corev1.PodSucceeded:
 		out, ok := parseCopyOutcome(workerTerminationMessage(&pod))
-		if ok && (out.SafetyCopy == workerSafetyRolledBack || out.SafetyCopy == workerSafetyRemoved) {
+		if ok && out.SafetyCopy == workerSafetyRemoved {
+			// No journal: the copy worker never changed a target.
+			return r.failUnchanged(ctx, rs, r.copyFailureDetail(ctx, rs), target.gs.Name)
+		}
+		if ok && out.SafetyCopy == workerSafetyRolledBack {
 			return r.finishRollback(ctx, rs, out.RestoredVolumes, r.copyFailureDetail(ctx, rs), target.gs.Name)
 		}
 		sc.LastRollbackError = "the rollback worker ended without putting the data back"
@@ -271,11 +336,21 @@ func (r *RestoreReconciler) uploadRollback(ctx context.Context, rs *gameplanev1a
 			return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
 		}
 		// It never started (a node that is gone, an image that cannot be
-		// pulled): nothing ran, so it is removed and counts as failed.
+		// pulled): it is removed and counts as failed. It may start just
+		// before the delete, so the next attempt waits until it is gone and
+		// the retry delay has passed.
 		if err := deleteArchiveChild(ctx, r.Client, r.apiReader(), rs, "Restore", &pod); err != nil {
 			return ctrl.Result{}, err
 		}
 		sc.LastRollbackError = "the rollback worker did not start within 30 minutes"
+		r.recordEvent(rs, corev1.EventTypeWarning, "RollbackFailed", sc.LastRollbackError)
+		if err := r.recordRollbackFailed(ctx, rs, sc.RollbackAttempts); err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := r.Status().Update(ctx, rs); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
 	default:
 		return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
 	}
@@ -290,6 +365,44 @@ func (r *RestoreReconciler) uploadRollback(ctx context.Context, rs *gameplanev1a
 		return ctrl.Result{RequeueAfter: wait}, nil
 	}
 	return r.startRollbackPod(ctx, rs, target, sc.RollbackAttempts+1)
+}
+
+// rollbackFailedAt returns when rollback attempt failed, if recorded.
+func rollbackFailedAt(rs *gameplanev1alpha1.Restore, attempt int32) (time.Time, bool) {
+	n, at, ok := strings.Cut(rs.Annotations[rollbackFailedAtAnnotation], "@")
+	if !ok || n != fmt.Sprint(attempt) {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// recordRollbackFailed records on the Restore that rollback attempt failed
+// now. Only the metadata is written; the caller writes the status.
+func (r *RestoreReconciler) recordRollbackFailed(ctx context.Context, rs *gameplanev1alpha1.Restore, attempt int32) error {
+	status := rs.Status.DeepCopy()
+	if rs.Annotations == nil {
+		rs.Annotations = map[string]string{}
+	}
+	rs.Annotations[rollbackFailedAtAnnotation] = fmt.Sprintf("%d@%s", attempt, time.Now().UTC().Format(time.RFC3339))
+	if err := r.Update(ctx, rs); err != nil {
+		return err
+	}
+	rs.Status = *status
+	return nil
+}
+
+// failUnchanged fails a restore whose copy stopped before any target volume
+// changed: the staging claim goes with the other upload objects.
+func (r *RestoreReconciler) failUnchanged(ctx context.Context, rs *gameplanev1alpha1.Restore, cause, server string) (ctrl.Result, error) {
+	safetyCopy(rs).Phase = gameplanev1alpha1.SafetyCopyRemoved
+	if cause == "" {
+		cause = "the copy of " + server + " was cut off"
+	}
+	return r.failUpload(ctx, rs, fmt.Sprintf("copy failed before any volume of %s changed: %s; the server stays stopped", server, cause))
 }
 
 // copyFailureDetail returns the copy Pod's error, or "" when it is gone or

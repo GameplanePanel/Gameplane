@@ -281,11 +281,35 @@ func (s *safetyStore) save(v *preparedVolume, j *journal) error {
 	}
 	defer func() { _ = saved.Close() }()
 	// Absolute symlinks are the server's own data and are kept as they are.
-	if err := copyTree(v.dstRoot, saved, true); err != nil {
+	if err := copyServerTree(v.dstRoot, saved); err != nil {
+		return err
+	}
+	// The copy keeps the old modes, so an entry read through the worker's
+	// group can end up unreadable to its new owner, the worker: a roll-back
+	// would then stop after the target was cleared.
+	if err := checkReadable(saved); err != nil {
 		return err
 	}
 	j.set(v.name, volSaved)
 	return s.writeJournal(j)
+}
+
+// checkReadable opens every file and directory of root, so a tree the worker
+// cannot read back is refused before it is relied on.
+func checkReadable(root *os.Root) error {
+	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fmt.Errorf("safety copy %q is not readable: %w", rel, walkErr)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		f, err := root.Open(rel)
+		if err != nil {
+			return fmt.Errorf("safety copy %q is not readable: %w", rel, err)
+		}
+		return f.Close()
+	})
 }
 
 // restore puts the saved tree of the volume name back on its target.
@@ -309,7 +333,7 @@ func (s *safetyStore) restore(name, targets string, j *journal) error {
 	if err := clearDir(target); err != nil {
 		return err
 	}
-	if err := copyTree(saved, target, true); err != nil {
+	if err := copyServerTree(saved, target); err != nil {
 		return err
 	}
 	if err := syncFilesystem(target); err != nil {
@@ -383,7 +407,7 @@ func copySources(cfg copyConfig, unpacked string) ([]volumeSource, error) {
 // touched target is put back. A journal left by an earlier run of the same
 // restore is resumed: a run cut off after touching a target is rolled back,
 // never copied again over it.
-func safeCopy(cfg copyConfig, unpacked, targets string) copyResult {
+func safeCopy(cfg copyConfig, unpacked, targets, expectedBuild string) copyResult {
 	res := copyResult{CopiedVolumes: []string{}, SafetyCopy: safetyRemoved}
 	fail := func(err error) copyResult {
 		res.Error = truncateError(err.Error())
@@ -391,6 +415,10 @@ func safeCopy(cfg copyConfig, unpacked, targets string) copyResult {
 	}
 	s, err := openSafetyStore(cfg.StagingDir)
 	if err != nil {
+		// A journal of an earlier run may be there: whether a target changed
+		// is unknown, so the old data is kept.
+		res.SafetyCopy = safetyRollbackFailed
+		res.RollbackError = truncateError(err.Error())
 		return fail(err)
 	}
 	defer s.close()
@@ -410,6 +438,13 @@ func safeCopy(cfg copyConfig, unpacked, targets string) copyResult {
 			return s.finishRollback(res, j, targets, errors.New("an earlier copy run of this restore stopped partway"))
 		}
 		// Taken or taking, nothing touched: start again.
+	}
+	// Only a fresh run checks the build, still before any target changes:
+	// a run cut off while it replaced primary can leave a broken marker.
+	if expectedBuild != "" {
+		if err := checkCopyBuild(targets, expectedBuild); err != nil {
+			return fail(err)
+		}
 	}
 
 	srcs, err := copySources(cfg, unpacked)

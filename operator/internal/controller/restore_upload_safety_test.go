@@ -162,3 +162,97 @@ func TestKeepStagingClaim(t *testing.T) {
 		}
 	}
 }
+
+func TestPodTakesSafetyCopy(t *testing.T) {
+	withEnv := func(env ...corev1.EnvVar) *corev1.Pod {
+		return &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "worker", Env: env}}}}
+	}
+	if !podTakesSafetyCopy(withEnv(corev1.EnvVar{Name: "ARCHIVE_COPY_SAFETY", Value: "true"})) {
+		t.Error("a copy Pod with ARCHIVE_COPY_SAFETY=true takes the safety copy")
+	}
+	for _, pod := range []*corev1.Pod{withEnv(), withEnv(corev1.EnvVar{Name: "ARCHIVE_COPY_SAFETY", Value: "false"})} {
+		if podTakesSafetyCopy(pod) {
+			t.Errorf("copy Pod %+v of an older operator takes no safety copy", pod.Spec.Containers[0].Env)
+		}
+	}
+}
+
+func TestRollbackFailedAt(t *testing.T) {
+	at := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	for value, want := range map[string]bool{
+		"2@" + at.Format(time.RFC3339): true,
+		"1@" + at.Format(time.RFC3339): false,
+		"2@yesterday":                  false,
+		"2":                            false,
+		"":                             false,
+	} {
+		rs := &gameplanev1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{rollbackFailedAtAnnotation: value}}}
+		got, ok := rollbackFailedAt(rs, 2)
+		if ok != want || (ok && !got.Equal(at)) {
+			t.Errorf("rollbackFailedAt(%q) = %v, %t; want %t", value, got, ok, want)
+		}
+	}
+}
+
+// Recording a failed rollback writes only the metadata: the status the caller
+// changed in memory is kept for its own status write.
+func TestRecordRollbackFailedKeepsTheStatus(t *testing.T) {
+	stored := &gameplanev1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Name: "rs", Namespace: "ns", UID: "uid-1"}}
+	cl := rpcClient(t, stored)
+	r := &RestoreReconciler{Client: cl}
+	var rs gameplanev1alpha1.Restore
+	if err := cl.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "rs"}, &rs); err != nil {
+		t.Fatal(err)
+	}
+	safetyCopy(&rs).LastRollbackError = "the rollback worker disappeared"
+	if err := r.recordRollbackFailed(context.Background(), &rs, 2); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := rollbackFailedAt(&rs, 2); !ok || time.Since(got) > time.Minute {
+		t.Fatalf("failed-at = %v, %t", got, ok)
+	}
+	if sc := rs.Status.Upload.SafetyCopy; sc == nil || sc.LastRollbackError != "the rollback worker disappeared" {
+		t.Fatalf("in-memory status lost: %+v", rs.Status.Upload)
+	}
+	var got gameplanev1alpha1.Restore
+	if err := cl.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "rs"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rollbackFailedAt(&got, 2); !ok {
+		t.Fatalf("annotation not stored: %v", got.Annotations)
+	}
+}
+
+func TestMarkCopyWithoutSafety(t *testing.T) {
+	stored := &gameplanev1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Name: "rs", Namespace: "ns", UID: "uid-1"}}
+	cl := rpcClient(t, stored)
+	r := &RestoreReconciler{Client: cl}
+	var rs gameplanev1alpha1.Restore
+	if err := cl.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "rs"}, &rs); err != nil {
+		t.Fatal(err)
+	}
+	if copyWithoutSafety(&rs) {
+		t.Fatal("a new Restore is marked")
+	}
+	for range 2 {
+		if res, err := r.markCopyWithoutSafety(context.Background(), &rs); err != nil || res.RequeueAfter != uploadPollInterval {
+			t.Fatalf("markCopyWithoutSafety = %+v, %v", res, err)
+		}
+	}
+	var got gameplanev1alpha1.Restore
+	if err := cl.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "rs"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !copyWithoutSafety(&got) {
+		t.Fatalf("mark not stored: %v", got.Annotations)
+	}
+}
+
+func TestSetSafetyCopyVolumesHoldsSixVolumes(t *testing.T) {
+	sc := &gameplanev1alpha1.RestoreSafetyCopyStatus{}
+	names := []string{"primary", "extra-1", "extra-2", "extra-3", "extra-4", "loader", "seventh"}
+	setSafetyCopyVolumes(sc, names, gameplanev1alpha1.SafetyCopyVolumeReplacing)
+	if len(sc.Volumes) != 6 || sc.Volumes[5].Name != "loader" {
+		t.Fatalf("volumes = %+v", sc.Volumes)
+	}
+}

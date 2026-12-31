@@ -461,15 +461,21 @@ Operator notes:
 - A server whose volumes hold a file or folder the server's own user cannot
   read cannot be restored from an upload: the safety copy would be incomplete,
   so the restore fails before any change and names the entry. Fix its
-  permissions and upload again.
+  permissions and upload again. Named pipes on a volume are kept; Unix sockets
+  are not copied, since they mean nothing without the process that opened them.
 - If putting the old data back fails 3 times, the restore ends Failed, the
   server stays stopped, the message says its volumes may be partly replaced,
   and the staging claim is kept with the old data: it loses its owner, gets the
   label `restore.gameplane.local/safety-copy-kept=true`, and is deleted after
   `backups.preRestoreRecoveryPoint.keepDays` (annotation
   `restore.gameplane.local/safety-copy-keep-until`; `0` keeps it until you
-  delete it). To recover, mount the claim in a Pod and copy
-  `/safety/volumes/<name>` back onto each volume. Deleting the Restore while
+  delete it). To recover by hand, keep the server stopped and mount the claim
+  in a Pod with the server's volumes. In `/safety/journal.json`, the volumes
+  marked `Replacing`, `Replaced` or `Restoring` may be changed; check that each
+  has its folder `/safety/volumes/<name>`, empty the volume (keep
+  `lost+found`), then copy the folder back with modes and times kept (for
+  example `cp -a /safety/volumes/<name>/. /volume/`). Volumes marked `Saved`
+  were not changed and need no copy. Deleting the Restore while
   its copy is running waits until the copy, or putting the old data back,
   ends; the Restore goes after that. The message names the recovery point
   too, if one was taken.

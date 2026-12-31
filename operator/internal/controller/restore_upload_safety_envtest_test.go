@@ -257,3 +257,54 @@ func TestRestoreUpload_DeletedRestoreRollsBackAKilledCopy(t *testing.T) {
 	})
 	requireNoStagingClaim(t, ns, "rs-gone2")
 }
+
+// A rollback worker that disappears counts as failed, and the next one waits
+// the retry delay instead of starting at once (spec 048 FR-006).
+func TestRestoreUpload_VanishedRollbackWorkerWaitsTheRetryDelay(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	uploadUntilCopyPod(t, ns, "rs-vanish")
+	finishWorkerPod(t, ns, "rs-vanish-copy", corev1.PodFailed, "")
+	waitForPod(t, ns, "rs-vanish-rollback-1")
+	pod, err := getPodIfPresent(ns, "rs-vanish-rollback-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Delete(context.Background(), pod); err != nil {
+		t.Fatalf("delete rollback pod: %v", err)
+	}
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, "rs-vanish")
+		_, ok := rollbackFailedAt(r, 1)
+		return ok && r.Status.Upload.SafetyCopy.LastRollbackError == "the rollback worker disappeared", describeRestoreStatus(r)
+	})
+	// Two poll intervals: the reconciler sees the missing worker at least once.
+	time.Sleep(2 * uploadPollInterval)
+	if _, err := getPodIfPresent(ns, "rs-vanish-rollback-2"); !apierrors.IsNotFound(err) {
+		t.Fatalf("the next rollback worker started before the retry delay: %v", err)
+	}
+	if r := getRestore(t, ns, "rs-vanish"); r.Status.Phase == gameplanev1alpha1.RestorePhaseFailed || safetyCopyPhase(r) != gameplanev1alpha1.SafetyCopyRollingBack {
+		t.Fatalf("restore left the roll-back: %s", describeRestoreStatus(r))
+	}
+}
+
+// A rollback worker that finds no journal reports that nothing was touched:
+// the Restore fails saying no volume changed, not that data was put back.
+func TestRestoreUpload_RollbackWithNothingToUndo(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	uploadUntilCopyPod(t, ns, "rs-none")
+	finishWorkerPod(t, ns, "rs-none-copy", corev1.PodFailed, "")
+	waitForPod(t, ns, "rs-none-rollback-1")
+	finishWorkerPod(t, ns, "rs-none-rollback-1", corev1.PodSucceeded, `{"copiedVolumes":[],"safetyCopy":"removed"}`)
+	r := requireUploadFailed(t, ns, "rs-none", "copy failed before any volume of smp changed")
+	if strings.Contains(r.Status.Message, "put back") {
+		t.Fatalf("message claims data was put back: %s", r.Status.Message)
+	}
+	if sc := r.Status.Upload.SafetyCopy; sc == nil || sc.Phase != gameplanev1alpha1.SafetyCopyRemoved {
+		t.Fatalf("safety copy status = %+v", sc)
+	}
+	requireNoStagingClaim(t, ns, "rs-none")
+}
