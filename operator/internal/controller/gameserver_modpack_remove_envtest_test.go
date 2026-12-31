@@ -315,6 +315,7 @@ func TestGameServer_CancelledInstallKeepsMods(t *testing.T) {
 	eventually(t, func() (bool, string) {
 		return wipeInitOf(t, ns, "pack") != nil, "no wipe init step yet"
 	})
+	modpackReadyIs(t, ns, "pack", "True")
 	annotationGone(t, ns, "pack", gameplanev1alpha1.ModpackRemoveAnnotation)
 
 	mutateGameServer(t, ns, "pack", func(g *gameplanev1alpha1.GameServer) {

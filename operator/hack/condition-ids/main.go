@@ -217,6 +217,7 @@ var rows = []row{
 	{types: []string{"ScheduleValid"}, reason: "TargetReplaced", english: "The server authorized for this schedule is no longer present.", description: "A schedule cannot target another server created under the same name."},
 	{types: []string{"ScheduleValid"}, reason: "DestinationUnavailable", english: "The approved backup destination is missing, has changed or is incomplete.", description: "BackupSchedule condition when the approved repository is no longer usable."},
 	{types: []string{"ScheduleValid"}, reason: "CronParseError", english: "The schedule is not a valid cron expression.", description: "ScheduleValid condition for an unparseable schedule."},
+	{types: []string{"ScheduleValid"}, reason: "NeverFires", english: "The schedule never matches a real date, so it creates no backups.", description: "ScheduleValid condition for a valid cron expression that never matches, such as 30 February."},
 	{types: []string{"ScheduleValid"}, reason: "CronValid", english: "The schedule is a valid cron expression.", description: "ScheduleValid condition for a good schedule."},
 	{types: []string{"RetentionTrimmed"}, reason: "TrimFailed", english: "Applying the retention policy failed.", description: "RetentionTrimmed condition when old backups could not be removed."},
 	{types: []string{"RetentionTrimmed"}, reason: "TrimSucceeded", english: "The retention policy was applied.", description: "RetentionTrimmed condition after a successful trim."},
