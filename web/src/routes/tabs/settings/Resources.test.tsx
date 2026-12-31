@@ -150,48 +150,33 @@ describe("ResourcesSection", () => {
     expect(onChange.mock.calls.at(-1)![0].spec.storage.size).toBe("1536Mi");
   });
 
-  it("setting storageClassName", () => {
-    const onChange = vi.fn();
-    render(<ResourcesSection draft={makeServer()} onChange={onChange} />);
-    const scInput = screen.getByPlaceholderText("fast-ssd");
-    fireEvent.change(scInput, { target: { value: "fast-nvme" } });
-    const lastCall = onChange.mock.calls.at(-1)![0];
-    expect(lastCall.spec.storage.storageClassName).toBe("fast-nvme");
+  it("shows the storage the data is on, not the one in the spec", () => {
+    const server = makeServer({ spec: { ...makeServer().spec, storage: { storageClassName: "typed-later" } }, status: { storageClassName: "hdd" } });
+    render(<ResourcesSection draft={server} onChange={() => {}} />);
+    expect(screen.getByTestId("storage-class")).toHaveTextContent(/^hdd$/);
+    expect(screen.queryByText("typed-later")).not.toBeInTheDocument();
   });
 
-  it("clearing storageClassName leaves storage undefined if no size", () => {
-    const onChange = vi.fn();
-    render(
-      <ResourcesSection
-        draft={{
-          ...makeServer(),
-          spec: { ...makeServer().spec, storage: { storageClassName: "fast-ssd" } },
-        }}
-        onChange={onChange}
-      />,
-    );
-    const scInput = screen.getByPlaceholderText("fast-ssd");
-    fireEvent.change(scInput, { target: { value: "" } });
-    const lastCall = onChange.mock.calls.at(-1)![0];
-    expect(lastCall.spec.storage).toBeUndefined();
+  it("says when the storage does not exist yet and offers no field to edit it", () => {
+    render(<ResourcesSection draft={makeServer()} onChange={() => {}} />);
+    expect(screen.getByTestId("storage-class")).toHaveTextContent("Not created yet");
+    expect(screen.queryByRole("textbox", { name: /storage ?class/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "How to move a server" })).toHaveAttribute("href", expect.stringContaining("gameplane.net/docs/"));
   });
 
-  it("preserves storage size when setting storageClassName", () => {
+  it.each([["80", "80Gi"], ["", undefined]])("a size edit to %j keeps every other storage field", (typed, size) => {
     const onChange = vi.fn();
-    render(
-      <ResourcesSection
-        draft={{
-          ...makeServer(),
-          spec: { ...makeServer().spec, storage: { size: "20Gi" } },
-        }}
-        onChange={onChange}
-      />,
-    );
-    const scInput = screen.getByPlaceholderText("fast-ssd");
-    fireEvent.change(scInput, { target: { value: "fast-nvme" } });
-    const lastCall = onChange.mock.calls.at(-1)![0];
-    expect(lastCall.spec.storage.size).toBe("20Gi");
-    expect(lastCall.spec.storage.storageClassName).toBe("fast-nvme");
+    const saved = {
+      storageClassName: "hdd", mountPath: "/data",
+      extra: [{ name: "worlds", mountPath: "/worlds" }],
+      dataSource: { volumeSnapshot: { name: "snap-1" } },
+    };
+    const server = makeServer();
+    render(<ResourcesSection draft={{ ...server, spec: { ...server.spec, storage: { size: "20Gi", ...saved } } }} onChange={onChange} />);
+    const input = screen.getByLabelText("Storage size value");
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.blur(input);
+    expect(onChange.mock.calls.at(-1)![0].spec.storage).toEqual(size ? { size, ...saved } : saved);
   });
 
   it("renders storage section when storage already set", () => {
@@ -203,13 +188,14 @@ describe("ResourcesSection", () => {
             ...makeServer().spec,
             storage: { size: "50Gi", storageClassName: "fast-ssd", mountPath: "/data" },
           },
+          status: { ...makeServer().status, storageClassName: "fast-ssd" },
         }}
         onChange={() => {}}
       />,
     );
     expect(screen.getByLabelText("Storage size value")).toHaveValue(50);
     expect((screen.getByLabelText("Storage size unit") as HTMLSelectElement).value).toBe("Gi");
-    expect(screen.getByDisplayValue("fast-ssd")).toBeInTheDocument();
+    expect(screen.getByText("fast-ssd")).toBeInTheDocument();
   });
 
   it("CPU slider to 0 clamps to the 100m floor", () => {
