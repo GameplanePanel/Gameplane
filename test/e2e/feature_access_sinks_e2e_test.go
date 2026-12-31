@@ -296,7 +296,9 @@ func featureAccessStore(t *testing.T) {
 // event that reaches it.
 func featureAccessS3Limits(t *testing.T, anon *APIClient, marker string) {
 	t.Helper()
-	const events = 211
+	// The sink may already hold a batch of 1 to 99 events when the store stops
+	// answering. 300 events leave two full batches after any such batch.
+	const events = 300
 	// The store keeps its data in an emptyDir: it comes back empty.
 	dnsScale(t, s3aStore, 0)
 	for i := range events {

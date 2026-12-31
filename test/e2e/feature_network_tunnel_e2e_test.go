@@ -160,10 +160,18 @@ func TestFeatureNetwork_TunnelWhileAsleep(t *testing.T) {
 		if ref != secretName {
 			t.Fatalf("credentialsSecretRef = %q, want %q", ref, secretName)
 		}
-		status, body, err := featureStatus(admin, http.MethodGet, "/servers/"+name+":tunnel-credentials", nil)
-		if err != nil || status != http.StatusOK || strings.Contains(string(body), ocFrpsToken) {
-			t.Fatalf("GET tunnel-credentials: %d %v %s", status, err, body)
-		}
+		// Turning the tunnel on makes the operator change the server again, and
+		// the API answers 404 or 403 when that happens during the request.
+		envInstance.Eventually(t, time.Minute, func() (bool, string) {
+			status, body, err := featureStatus(admin, http.MethodGet, "/servers/"+name+":tunnel-credentials", nil)
+			if strings.Contains(string(body), ocFrpsToken) {
+				t.Fatalf("GET tunnel-credentials returns the token: %d", status)
+			}
+			if err == nil && status != http.StatusOK && status != http.StatusNotFound && status != http.StatusForbidden {
+				t.Fatalf("GET tunnel-credentials: %d %s", status, body)
+			}
+			return err == nil && status == http.StatusOK, fmt.Sprintf("GET tunnel-credentials: %d %v %s", status, err, body)
+		})
 	}) {
 		return
 	}
