@@ -285,6 +285,10 @@ func (h modulesHandler) upgrade(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	passed := h.passedNotes(req.Context(), current, in.Version)
+	// The rights can have changed while the notes were read.
+	if h.moduleActor(w, req, nil) == nil {
+		return
+	}
 	h.patchModule(w, req, current, uid, map[string]any{"version": in.Version}, passed)
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -47,6 +48,16 @@ func TestInstalledModuleHistory_FallsBackToOfferedNotes(t *testing.T) {
 	got := decodeBody[moduleHistory](t, doWithUser(t, r, http.MethodGet, "/modules/arena/changelog", nil, testAdminUser()), 200)
 	// Nothing above the installed version is part of its history.
 	if !slices.Equal(releaseVersions(got.Releases), []string{"1.0.0"}) || got.Releases[0].Notes != "First release." {
+		t.Errorf("history: %+v", got)
+	}
+}
+
+func TestInstalledModuleHistory_NothingInstalledYet(t *testing.T) {
+	f := newNotesFixture()
+	unstructured.RemoveNestedField(f.module.Object, "status", "appliedVersion")
+	r, _ := f.router(t, nil)
+	got := decodeBody[moduleHistory](t, doWithUser(t, r, http.MethodGet, "/modules/arena/changelog", nil, testAdminUser()), 200)
+	if got.Version != "" || len(got.Releases) != 0 {
 		t.Errorf("history: %+v", got)
 	}
 }

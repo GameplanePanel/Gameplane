@@ -83,7 +83,7 @@ Computed when a server's page is read:
 
 - **seen** = annotation `gameplane.local/module-notes-seen`
 - **runs** = annotation `gameplane.local/module-version`
-- **done** = important notes above *seen*, up to *runs* (from the installed history)
+- **done** = important notes above *seen*, up to *runs* (from the installed history, or the offered one when the module went back below *runs*)
 - **ahead** = important notes above the higher of *seen* and *runs*, up to the offered version (from the offered history, or the installed one when nothing newer is offered)
 - **dismiss** sets *seen* to *runs*; it never covers *ahead*
 

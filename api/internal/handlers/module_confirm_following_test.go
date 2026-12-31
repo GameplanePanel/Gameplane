@@ -30,6 +30,15 @@ func TestModuleUpdate_ConfirmKeepsFollowing(t *testing.T) {
 		t.Errorf("stale confirmation: %+v", refusal)
 	}
 
+	// The same notes say nothing about a version that nobody offers yet.
+	future := map[string]any{"confirm": map[string]any{"version": "3.0.0", "notesFingerprint": win.NotesFingerprint}}
+	if refusal := decodeBody[moduleUpdateRefusal](t, doWithUser(t, r, http.MethodPost, path, future, testAdminUser()), http.StatusConflict); refusal.Code != codeModuleNotesChanged {
+		t.Errorf("version that is not offered: %+v", refusal)
+	}
+	if accepted := moduleSpec(t, k, "acceptedVersion"); accepted != "" {
+		t.Fatalf("acceptedVersion=%q after refusals", accepted)
+	}
+
 	body := map[string]any{"confirm": map[string]any{"version": "2.1.0", "notesFingerprint": win.NotesFingerprint}}
 	if rr := doWithUser(t, r, http.MethodPost, path, body, testAdminUser()); rr.Code != 200 {
 		t.Fatalf("confirm: %d %s", rr.Code, rr.Body)

@@ -255,7 +255,12 @@ func (h modulesHandler) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	win := updateWindow(mod, offer, notes, target)
-	if code, message := in.refusal(win); code != "" {
+	code, message := in.refusal(win)
+	if code == "" && in.Version == "" && !offer.offers(target) {
+		// The notes that were shown say nothing about a version that may come.
+		code, message = codeModuleNotesChanged, "the module source does not offer this version"
+	}
+	if code != "" {
 		win.Servers, err = h.updateServers(req, mod)
 		if h.moduleActor(w, req, err) != nil {
 			h.refuseUpdate(w, code, message, win)
@@ -437,8 +442,13 @@ func updateEffect(gs *unstructured.Unstructured) string {
 	}
 }
 
+// historyUpTo returns the notes up to version. Without a version nothing is
+// installed or offered yet, so there is no history.
 func historyUpTo(notes moduleNotes, module, version string) moduleHistory {
 	out := moduleHistory{Module: module, Version: version, ChangelogState: notes.state, Releases: []modulenotes.Release{}}
+	if version == "" {
+		return out
+	}
 	for _, r := range notes.log.Releases {
 		if !modulenotes.ValidVersion(version) || modulenotes.Compare(r.Version, version) <= 0 {
 			out.Releases = append(out.Releases, r)
