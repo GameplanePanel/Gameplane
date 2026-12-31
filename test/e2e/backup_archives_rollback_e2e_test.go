@@ -157,7 +157,8 @@ func TestBackupArchives_UploadRestoreRollsBack(t *testing.T) {
 	}
 	archiveWaitGameReady(t, ns, dst)
 	for file, want := range map[string]string{"/data/marker": "old-primary", "/world/marker": "old-world"} {
-		if out, err := archiveReadFile(t, ns, dst, file); err != nil || strings.TrimSpace(out) != want {
+		// kubectl adds a "Defaulted container" line, as in the other archive tests.
+		if out, err := archiveReadFile(t, ns, dst, file); err != nil || !strings.Contains(out, want) || strings.Contains(out, "new-") {
 			t.Errorf("%s = %q (%v), want %q", file, out, err, want)
 		}
 	}
