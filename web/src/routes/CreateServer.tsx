@@ -855,6 +855,7 @@ function Configure({ state, setState, caps, cluster, canPlace, storageClasses, s
           label={persistentStorageLabel}
           value={state.storageSize}
           onChange={(q) => setState({ ...state, storageSize: q })}
+          fullWidth={canPlace}
         />
         <span className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.mounted_at_data_rwo_pvc", defaultMessage: "Mounted at /data (RWO PVC).", description: "Create server: hint under the storage field saying the storage is mounted at /data as a RWO PVC; PVC is a technical term, usually left untranslated" })}</span>
       </div>

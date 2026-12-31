@@ -24,6 +24,8 @@ export interface ClusterPickerProps {
   /** First entry of an optional field. Leave out when a name is required. */
   noChoice?: { label: string; hint?: string };
   hint?: ReactNode;
+  /** Example text in the empty text box. Defaults to the no-choice label. */
+  placeholder?: string;
   /** Replaces the hint with a warning. It does not block saving. */
   warning?: ReactNode;
   /** A validation or save error. */
@@ -116,11 +118,11 @@ function PickerNotes({ hint, warning, error, notes }: FieldProps) {
 }
 
 function PickerText(props: FieldProps) {
-  const { value, onChange, noChoice, error, disabled } = props;
+  const { value, onChange, noChoice, placeholder = noChoice?.label, error, disabled } = props;
   return (
     <TextField className="min-w-0 space-y-1.5" value={value} onChange={onChange} isDisabled={disabled} isInvalid={!!error}>
       <PickerLabel {...props} />
-      <Input className="w-full" placeholder={noChoice?.label} autoComplete="off" spellCheck={false} />
+      <Input className="w-full" placeholder={placeholder} autoComplete="off" spellCheck={false} />
       <PickerNotes {...props} />
     </TextField>
   );
@@ -158,7 +160,8 @@ function PickerList(props: FieldProps & { onType: () => void }) {
         else if (key !== null) onChange(key === NO_CHOICE ? "" : String(key));
       }}>
       <PickerLabel {...props} />
-      <Select.Trigger className="w-full">
+      {/* The open field stands out from the ones next to it. */}
+      <Select.Trigger className="w-full has-[[data-open=true]]:border-primary has-[[data-open=true]]:ring-1 has-[[data-open=true]]:ring-primary">
         <Select.Value>{({ selectedText, defaultChildren, isPlaceholder }) => isPlaceholder ? defaultChildren : selectedText}</Select.Value>
         <Select.Indicator />
       </Select.Trigger>
