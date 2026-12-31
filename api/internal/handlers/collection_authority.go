@@ -54,6 +54,8 @@ type collectionRead struct {
 	seen  map[string]access.Snapshot
 	stale map[string]bool
 	rows  map[string]string
+	// The last check of the scope failed without proof that it is gone.
+	unconfirmed bool
 	// Optional selector or membership check. SQL only, in the final snapshot.
 	allow func(context.Context, scopeActor, db.Reader) bool
 }
@@ -128,7 +130,11 @@ func (c *collectionRead) confirm(ctx context.Context) *collectionRead {
 		return nil
 	}
 	live, err := c.rt.Registry.ResolveWorkloadScope(ctx, c.id.Cluster, c.id.Namespace)
-	if err != nil || live != c.id || !c.id.Verified() {
+	if err != nil {
+		c.unconfirmed = !confirmedGone(err)
+		return nil
+	}
+	if live != c.id || !c.id.Verified() {
 		return nil
 	}
 	return c
