@@ -256,6 +256,11 @@ export const handlers = [
       { name: "ssd", provisioner: "local.csi.openebs.io", clusterDefault: true },
     ],
   })),
+  // Unreadable by default, so a form shows its text boxes; clusterChoiceHandlers.ts has samples.
+  http.get("/address-pools", () => HttpResponse.json({ manager: "unknown", available: false, partial: false, items: [] })),
+  http.get("/servers/:name/address-pools", () => HttpResponse.json({ manager: "unknown", available: false, partial: false, items: [] })),
+  http.get("/servers/:name/secrets", () => HttpResponse.json({ available: false, partial: false, items: [] })),
+  http.get("/admin/config/general/namespaces", () => HttpResponse.json({ available: false, partial: false, items: [] })),
   http.get("/namespaces", () => HttpResponse.json({ namespaces: ["gameplane-games"] })),
 
   // Servers

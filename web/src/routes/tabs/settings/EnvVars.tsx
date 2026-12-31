@@ -1,18 +1,22 @@
 import { Input, Button, Chip, Table, TextField, FieldError } from "@heroui/react";
 import { Lock, Plus, Type, Trash2 } from "lucide-react";
+import { ClusterPicker } from "@/components/ui/ClusterPicker";
+import type { ServerSecretState } from "@/lib/clusterChoices";
 import type { EnvVar } from "@/types";
 import type { SectionProps } from "./types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
-export function EnvVarsSection({ draft, onChange, locked, aliases, restricted, credentials, reserved, stored }: SectionProps & {
+export function EnvVarsSection({ draft, onChange, locked, aliases, restricted, credentials, reserved, stored, secrets }: SectionProps & {
   locked?: boolean;
   aliases?: ReadonlyMap<string, string>;
   restricted?: boolean;
   credentials?: ReadonlySet<string>;
   reserved?: ReadonlySet<string>;
   stored?: EnvVar[];
+  /** The Secrets of this server. Without them the name and the key are text boxes. */
+  secrets?: ServerSecretState;
 }) {
   const intl = useOptionalIntl();
   const env = draft.spec.env ?? [];
@@ -128,49 +132,13 @@ export function EnvVarsSection({ draft, onChange, locked, aliases, restricted, c
                       </Table.Cell>
                       <Table.Cell>
                         {isSecret ? (
-                          <div className="space-y-2">
-                            <div className="flex gap-2">
-                              <Input
-                                aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_name", defaultMessage: "Secret name", description: "Env vars: accessible label of the box that holds the Kubernetes Secret name for a secret-backed variable; not shown as text" })}
-                                value={v.valueFrom?.secretKeyRef?.name ?? ""}
-                                disabled={retained}
-                                aria-invalid={blocked || undefined}
-                                onChange={(e) =>
-                                  update(idx, {
-                                    ...v,
-                                    valueFrom: {
-                                      secretKeyRef: {
-                                        name: e.target.value,
-                                        key: v.valueFrom?.secretKeyRef?.key ?? "",
-                                      },
-                                    },
-                                  })
-                                }
-                                placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_name_2", defaultMessage: "secret-name", description: "Env vars: example placeholder in the Secret name box showing the expected format; an example value, not a default" })}
-                                spellCheck={false}
-                                className="text-xs flex-1"
-                              />
-                              <Input
-                                aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_key", defaultMessage: "Secret key", description: "Env vars: accessible label of the box that holds the key inside the Kubernetes Secret for a secret-backed variable; not shown as text" })}
-                                value={v.valueFrom?.secretKeyRef?.key ?? ""}
-                                disabled={retained}
-                                onChange={(e) =>
-                                  update(idx, {
-                                    ...v,
-                                    valueFrom: {
-                                      secretKeyRef: {
-                                        name: v.valueFrom?.secretKeyRef?.name ?? "",
-                                        key: e.target.value,
-                                      },
-                                    },
-                                  })
-                                }
-                                placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.key", defaultMessage: "key", description: "Env vars: placeholder in an environment variable row's key box, shown before typing; the value box beside it has its own placeholder" })}
-                                spellCheck={false}
-                                className="text-xs flex-1"
-                              />
-                            </div>
-                          </div>
+                          <SecretReference
+                            value={{ name: secret?.name ?? "", key: secret?.key ?? "" }}
+                            onChange={(secretKeyRef) => update(idx, { ...v, valueFrom: { secretKeyRef } })}
+                            blocked={blocked}
+                            retained={retained}
+                            secrets={secrets}
+                          />
                         ) : (
                           <Input
                             aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.variable_value", defaultMessage: "Variable value", description: "Env vars: accessible label of the box that holds the value of a variable row; not shown as text" })}
@@ -219,6 +187,67 @@ export function EnvVarsSection({ draft, onChange, locked, aliases, restricted, c
           <Lock className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.add_from_secret", defaultMessage: "Add from secret", description: "Button that adds an environment variable whose value is read from a Secret" })}</Button>
       </div>
       <p className="text-xs text-default-500">{intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_owner", defaultMessage: "Use a Secret owned only by this server. Tunnel, backup, agent, registry and other service credentials are reserved.", description: "Environment: restrictions for Secret references entered in the raw environment table" })}</p>
+    </div>
+  );
+}
+
+interface SecretKey {
+  name: string;
+  key: string;
+}
+
+/** The Secret and the key a variable reads its value from. */
+function SecretReference({ value, onChange, blocked, retained, secrets }: {
+  value: SecretKey;
+  onChange: (next: SecretKey) => void;
+  /** The Secret is a reserved credential. */
+  blocked: boolean;
+  /** The saved reference may stay but not change. */
+  retained?: boolean;
+  secrets?: ServerSecretState;
+}) {
+  const intl = useOptionalIntl();
+  const nameLabel = intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_name", defaultMessage: "Secret name", description: "Env vars: accessible label of the box that holds the Kubernetes Secret name for a secret-backed variable; not shown as text" });
+  const nameExample = intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_name_2", defaultMessage: "secret-name", description: "Env vars: example placeholder in the Secret name box showing the expected format; an example value, not a default" });
+  const keyLabel = intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_key", defaultMessage: "Secret key", description: "Env vars: accessible label of the box that holds the key inside the Kubernetes Secret for a secret-backed variable; not shown as text" });
+  const keyExample = intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.key", defaultMessage: "key", description: "Env vars: placeholder in an environment variable row's key box, shown before typing; the value box beside it has its own placeholder" });
+
+  const find = (name: string) => secrets?.data?.available ? secrets.data.items.find((item) => item.name === name) : undefined;
+  const keys = find(value.name)?.keys ?? [];
+  const setName = (name: string) => {
+    const known = find(name)?.keys;
+    onChange({ name, key: known && !known.includes(value.key) ? "" : value.key });
+  };
+  const setKey = (key: string) => onChange({ ...value, key });
+
+  // A saved reference stays visible, but the API does not list reserved Secrets.
+  const only = (name: string) => ({ status: "list" as const, partial: false, items: [{ name }], retry: () => undefined });
+  if (retained && secrets?.status === "list") {
+    return (
+      <div className="flex items-start gap-2">
+        <ClusterPicker label={nameLabel} hideLabel className="min-w-40 flex-1" value={value.name} onChange={setName} choices={only(value.name)} disabled />
+        <ClusterPicker label={keyLabel} hideLabel className="min-w-40 flex-1" value={value.key} onChange={setKey} choices={only(value.key)} disabled />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-start gap-2">
+      {secrets && !retained ? (
+        <ClusterPicker label={nameLabel} hideLabel className="min-w-40 flex-1" value={value.name} onChange={setName}
+          choices={secrets} placeholder={nameExample}
+          error={blocked && intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_reserved", defaultMessage: "This Secret is reserved.", description: "Env vars: error under the Secret name when the chosen Secret holds a credential of Gameplane itself and must not be used" })} />
+      ) : (
+        <Input aria-label={nameLabel} value={value.name} disabled={retained} aria-invalid={blocked || undefined}
+          onChange={(e) => setName(e.target.value)} placeholder={nameExample} spellCheck={false} className="min-w-28 flex-1 text-xs" />
+      )}
+      {keys.length > 0 && !retained ? (
+        <ClusterPicker label={keyLabel} hideLabel className="min-w-40 flex-1" value={value.key} onChange={setKey}
+          choices={{ status: "list", partial: false, items: keys.map((name) => ({ name })), retry: () => undefined }} placeholder={keyExample} />
+      ) : (
+        <Input aria-label={keyLabel} value={value.key} disabled={retained}
+          onChange={(e) => setKey(e.target.value)} placeholder={keyExample} spellCheck={false} className="min-w-28 flex-1 text-xs" />
+      )}
     </div>
   );
 }

@@ -12855,10 +12855,6 @@
     "defaultMessage": "Nom et port distant pour chaque port de jeu.",
     "description": "Networking: hint under the port mappings heading saying each entry holds a name and the remote port for each game port"
   },
-  "web.routes.tabs.settings.networking.name_of_a_load_balancer_address_pool": {
-    "defaultMessage": "Nom d'un pool d'adresses de load balancer configuré par l'administrateur du cluster. Laisser vide pour que le gestionnaire d'adresses choisisse.",
-    "description": "Networking: hint under the address pool field saying the pool is configured by the cluster admin and blank lets the address manager choose"
-  },
   "web.routes.tabs.settings.networking.name_of_the_tunnel_on_playit_gg": {
     "defaultMessage": "Nom du tunnel sur playit.gg.",
     "description": "Networking: hint under the playit tunnel name field saying it is the name of the tunnel on playit.gg; playit is a technical term"

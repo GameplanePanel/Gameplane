@@ -8675,6 +8675,10 @@
     "defaultMessage": "Your role doesn't permit access to this page. Ask an administrator if you believe this is a mistake.",
     "description": "Require role: explanation under the access denied heading saying the user's role does not allow this page and to ask an administrator if this is a mistake"
   },
+  "web.components.server.address_pool_field.no_choice": {
+    "defaultMessage": "Let the address manager choose",
+    "description": "Address pool dropdown: first entry, for not asking for a pool. The cluster's address manager (MetalLB or Cilium) then picks one"
+  },
   "web.components.server.clone_server_dialog.cancel": {
     "defaultMessage": "Cancel",
     "description": "Clone server dialog: button that closes the dialog without cloning; keep it short"
@@ -16195,6 +16199,10 @@
     "defaultMessage": "Use a Secret owned only by this server. Tunnel, backup, agent, registry and other service credentials are reserved.",
     "description": "Environment: restrictions for Secret references entered in the raw environment table"
   },
+  "web.routes.tabs.settings.env_vars.secret_reserved": {
+    "defaultMessage": "This Secret is reserved.",
+    "description": "Env vars: error under the Secret name when the chosen Secret holds a credential of Gameplane itself and must not be used"
+  },
   "web.routes.tabs.settings.env_vars.type": {
     "defaultMessage": "Type",
     "description": "Table column header for an environment variable's source type (literal or secret)"
@@ -16629,11 +16637,15 @@
   },
   "web.routes.tabs.settings.networking.address_pool": {
     "defaultMessage": "Address pool",
-    "description": "Networking: field label for the load balancer address pool name; the hint says leaving it blank lets the address manager choose"
+    "description": "Networking: field label for the load balancer address pool name"
   },
   "web.routes.tabs.settings.networking.address_pool_and_requested_address_only": {
     "defaultMessage": "Expose is set to {expose}. Address pool and requested address only take effect when Expose (above) is set to LoadBalancer.",
     "description": "Networking: note under the ignored address preference banner; {expose} is the current Expose type, such as ClusterIP"
+  },
+  "web.routes.tabs.settings.networking.address_pool_hint": {
+    "defaultMessage": "Load-balancer address pool set up by your cluster admin. Without one, the address manager chooses.",
+    "description": "Networking: hint beside the address pool field; when no pool is chosen, the cluster's address manager picks one"
   },
   "web.routes.tabs.settings.networking.address_preference_ignored": {
     "defaultMessage": "Address preference ignored",
@@ -16798,10 +16810,6 @@
   "web.routes.tabs.settings.networking.name_and_remote_port_for_each_game_port": {
     "defaultMessage": "Name and remote port for each game port.",
     "description": "Networking: hint under the port mappings heading saying each entry holds a name and the remote port for each game port"
-  },
-  "web.routes.tabs.settings.networking.name_of_a_load_balancer_address_pool": {
-    "defaultMessage": "Name of a load-balancer address pool configured by your cluster admin. Leave blank to let the address manager choose.",
-    "description": "Networking: hint under the address pool field saying the pool is configured by the cluster admin and blank lets the address manager choose"
   },
   "web.routes.tabs.settings.networking.name_of_the_tunnel_on_playit_gg": {
     "defaultMessage": "Name of the tunnel on playit.gg.",

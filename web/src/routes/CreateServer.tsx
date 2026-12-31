@@ -7,7 +7,9 @@ import { TextOption } from "@/components/ui/TextOption";
 import { GameIcon } from "@/components/ui/GameIcon";
 import { ResourceInput } from "@/components/ui/ResourceInput";
 import { StorageInput } from "@/components/ui/StorageInput";
+import { AddressPoolField } from "@/components/server/AddressPoolField";
 import { StorageClassField } from "@/components/server/StorageClassField";
+import { useAddressPools, type AddressPoolState } from "@/lib/clusterChoices";
 import { defaultStorageClassLabel, useStorageClasses, type StorageClassState } from "@/lib/storageClasses";
 import { PortOverridesEditor } from "@/components/server/PortOverridesEditor";
 import { ConfigFields } from "@/components/server/ConfigFields";
@@ -386,6 +388,7 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
   const steps = stepsFor(state.template);
   const currentKey: StepKey = steps[stepIndex] ?? "template";
   const isLast = stepIndex === steps.length - 1;
+  const addressPools = useAddressPools(client, { cluster: clusterId, namespace }, currentKey === "network");
   // Resource ceilings from the cluster, for the Configure step's cap.
   const inventory = useQuery({
     queryKey: ["cluster-view", clusterId],
@@ -440,7 +443,7 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
             {currentKey === "template" && <PickTemplate templates={templates} state={state} setState={setState} gameCodes={gameCodes} byName={byName} templateText={templateText} />}
             {currentKey === "version" && <PickVersion state={state} setState={setState} cluster={clusterId} />}
             {currentKey === "configure" && <Configure caps={caps} state={state} setState={setState} cluster={clusterId} canPlace={canPlace} storageClasses={storageClasses} securityFields={securityFields} />}
-            {currentKey === "network" && <Network state={state} setState={setState} />}
+            {currentKey === "network" && <Network state={state} setState={setState} addressPools={addressPools} />}
             {currentKey === "review" && (
               <Review
                 location={`${placement.cluster} / ${placement.namespace}`}
@@ -917,7 +920,7 @@ function Configure({ state, setState, caps, cluster, canPlace, storageClasses, s
   );
 }
 
-function Network({ state, setState }: { state: WizardState; setState: (s: WizardState) => void }) {
+function Network({ state, setState, addressPools }: { state: WizardState; setState: (s: WizardState) => void; addressPools: AddressPoolState }) {
   const intl = useOptionalIntl();
   return (
     <div className="space-y-4">
@@ -988,15 +991,15 @@ function Network({ state, setState }: { state: WizardState; setState: (s: Wizard
       <div className="space-y-1.5 border-t border-border pt-4">
         <label className="block text-xs text-muted">{intl.formatMessage({ id: "web.routes.create_server.load_balancer_address_optional", defaultMessage: "Load balancer address (optional)", description: "Create server: label of the optional load balancer address group, which holds the address pool and requested address fields" })}</label>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label className="block text-xs font-medium">{intl.formatMessage({ id: "web.routes.create_server.address_pool", defaultMessage: "Address pool", description: "Create server: field label for the load balancer address pool the server draws its address from" })}</label>
-            <Input
-              value={state.addressPool}
-              onChange={(e) => setState({ ...state, addressPool: e.target.value })}
-              placeholder={intl.formatMessage({ id: "web.routes.create_server.pool_us_west", defaultMessage: "pool-us-west", description: "Create server: example placeholder in the address pool name field; an example name, not a default" })}
-            />
-          </div>
-          <div className="space-y-1">
+          <AddressPoolField
+            label={intl.formatMessage({ id: "web.routes.create_server.address_pool", defaultMessage: "Address pool", description: "Create server: field label for the load balancer address pool the server draws its address from" })}
+            labelClassName="block text-xs font-medium"
+            value={state.addressPool}
+            onChange={(addressPool) => setState({ ...state, addressPool })}
+            choices={addressPools}
+            placeholder={intl.formatMessage({ id: "web.routes.create_server.pool_us_west", defaultMessage: "pool-us-west", description: "Create server: example placeholder in the address pool name field; an example name, not a default" })}
+          />
+          <div className="space-y-1.5">
             <label className="block text-xs font-medium">{intl.formatMessage({ id: "web.routes.create_server.requested_address", defaultMessage: "Requested address", description: "Create server: field label for an optional specific load balancer address the server should request" })}</label>
             <Input
               value={state.requestedAddress}
@@ -1006,6 +1009,16 @@ function Network({ state, setState }: { state: WizardState; setState: (s: Wizard
           </div>
         </div>
         <span className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.name_of_a_load_balancer_address_pool", defaultMessage: "Name of a load-balancer address pool configured by your cluster admin, plus an optional specific address to request. Applies only when Expose is set to LoadBalancer — ignored otherwise.", description: "Create server: hint under the address pool and requested address fields; they apply only when Expose is LoadBalancer and are ignored otherwise" })}</span>
+
+        {addressPools.data?.manager === "none" && state.expose === "LoadBalancer" && (
+          <div className="flex items-start gap-4 rounded-lg border border-warning-soft-foreground bg-warning-soft px-5 py-4">
+            <Megaphone className="mt-0.5 h-4 w-4 shrink-0 text-warning-soft-foreground" />
+            <div className="flex-1">
+              <div className="mb-0.5 font-medium text-warning-soft-foreground">{intl.formatMessage({ id: "web.routes.tabs.settings.networking.no_address_manager_configured", defaultMessage: "No address manager configured", description: "Networking: warning title shown when the cluster has no address manager; the line below says the pool and address preference will be saved but not applied" })}</div>
+              <div className="text-sm text-warning-soft-foreground">{intl.formatMessage({ id: "web.routes.tabs.settings.networking.this_cluster_has_no_metallb_or_cilium", defaultMessage: "This cluster has no MetalLB or Cilium address manager. Your pool and address preference will be saved but never applied.", description: "Networking: note under the no-address-manager warning; without MetalLB or Cilium the pool and address preference are saved but never applied" })}</div>
+            </div>
+          </div>
+        )}
 
         {(state.addressPool.trim() || state.requestedAddress.trim()) && state.expose !== "LoadBalancer" && (
           <div className="flex items-start gap-4 rounded-lg border border-warning-soft-foreground bg-warning-soft px-5 py-4">

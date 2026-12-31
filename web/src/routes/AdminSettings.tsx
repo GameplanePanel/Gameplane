@@ -39,6 +39,8 @@ import {
   TextField,
   Alert,
 } from "@heroui/react";
+import { ClusterPicker } from "@/components/ui/ClusterPicker";
+import { useManagedNamespaces } from "@/lib/clusterChoices";
 import { TextOption } from "@/components/ui/TextOption";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -315,6 +317,9 @@ const defaultGeneral: GeneralCfg = {
 function GeneralSection({ initial, writable }: { initial?: GeneralCfg; writable: boolean }) {
   const intl = useOptionalIntl();
   const f = useSectionForm<GeneralCfg>(initial ?? defaultGeneral, "general");
+  const namespaces = useManagedNamespaces(writable);
+  const namespaceLabel = intl.formatMessage({ id: "web.routes.admin_settings.default_namespace", defaultMessage: "Default namespace", description: "Admin settings: label of the field for the Kubernetes namespace where new game servers are created by default" });
+  const namespaceHint = intl.formatMessage({ id: "web.routes.admin_settings.where_new_gameservers_land_by_default", defaultMessage: "Where new GameServers land by default.", description: "Admin settings: hint under the default namespace field saying new GameServers are created in that namespace by default" });
   return (
     <SectionCard
       title={intl.formatMessage({ id: "web.routes.admin_settings.general", defaultMessage: "General", description: "Admin settings: title of the General section card that holds the instance identity fields; keep it short" })}
@@ -340,13 +345,20 @@ function GeneralSection({ initial, writable }: { initial?: GeneralCfg; writable:
           onChange={(e) => f.update({ externalURL: e.target.value })}
         />
       </Field>
-      <Field label={intl.formatMessage({ id: "web.routes.admin_settings.default_namespace", defaultMessage: "Default namespace", description: "Admin settings: label of the field for the Kubernetes namespace where new game servers are created by default" })} hint={intl.formatMessage({ id: "web.routes.admin_settings.where_new_gameservers_land_by_default", defaultMessage: "Where new GameServers land by default.", description: "Admin settings: hint under the default namespace field saying new GameServers are created in that namespace by default" })}>
-        <HeroInput
-          readOnly={!writable}
+      {writable ? (
+        <ClusterPicker
+          label={namespaceLabel}
+          labelClassName="text-xs"
+          hint={namespaceHint}
           value={f.draft.defaultNamespace}
-          onChange={(e) => f.update({ defaultNamespace: e.target.value })}
+          onChange={(defaultNamespace) => f.update({ defaultNamespace })}
+          choices={namespaces}
         />
-      </Field>
+      ) : (
+        <Field label={namespaceLabel} hint={namespaceHint}>
+          <HeroInput readOnly value={f.draft.defaultNamespace} />
+        </Field>
+      )}
     </SectionCard>
   );
 }

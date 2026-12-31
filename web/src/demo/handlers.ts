@@ -9,6 +9,7 @@
 
 import { http, HttpResponse, passthrough, type RequestHandler, type WebSocketHandler } from "msw";
 import { buildScreenshotHandlers, handlers as defaultHandlers } from "@/test/handlers";
+import { sampleClusterChoices } from "@/test/clusterChoiceHandlers";
 import { getScreenshotData } from "@/test/screenshotData";
 import { makeRestore, makeSchedule, makeServer, makeUser } from "@/test/factories";
 import type { BackupSchedule, GameServer, GameServerPhase, Restore, User } from "@/types";
@@ -241,5 +242,5 @@ export function buildDemoHandlers(base: string): Handler[] {
   });
 
   // The default set answers the few endpoints the screenshot set leaves out.
-  return [navigation, ...stateful, ...buildScreenshotHandlers(data), ...defaultHandlers, fallback];
+  return [navigation, ...stateful, ...sampleClusterChoices, ...buildScreenshotHandlers(data), ...defaultHandlers, fallback];
 }

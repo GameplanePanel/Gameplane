@@ -1,4 +1,5 @@
 import { useResourceTarget, serverLink } from "@/lib/resourceTarget";
+import type { AddressPoolState } from "@/lib/clusterChoices";
 import { settingLabels } from "@/lib/settingFields";
 import {
   Input,
@@ -12,6 +13,7 @@ import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import type { Expose, GameServer, GameServerNetworking, GameServerTunnel } from "@/types";
+import { AddressPoolField } from "@/components/server/AddressPoolField";
 import { PortOverridesEditor } from "@/components/server/PortOverridesEditor";
 import { DnsRecordsCard, showsDnsRecords } from "@/components/dns/DnsRecordsCard";
 import { serverDnsMessages } from "@/components/dns/messages";
@@ -52,7 +54,9 @@ const HOSTNAME_HINTS = defineMessages({
   other: { id: "web.routes.tabs.settings.networking.optional_dns_name_for_ingress_external", defaultMessage: "Optional DNS name for ingress / external-dns annotations.", description: "Networking: hint under the Hostname field of the general network settings, saying it is an optional DNS name for ingress or external-dns annotations" },
 });
 
-export function NetworkingSection({ draft, onChange, onValidityChange, tunnelControls, storedTunnel }: SectionProps & {
+export function NetworkingSection({ draft, onChange, onValidityChange, tunnelControls, storedTunnel, poolChoices }: SectionProps & {
+  /** The cluster's address pools. Without them the pool is a text box. */
+  poolChoices?: AddressPoolState;
   tunnelControls?: TunnelControls;
   storedTunnel?: GameServerTunnel;
 }) {
@@ -226,6 +230,7 @@ export function NetworkingSection({ draft, onChange, onValidityChange, tunnelCon
         draft={draft}
         net={net}
         setNet={setNet}
+        poolChoices={poolChoices}
       />
     </div>
   );
@@ -235,12 +240,14 @@ interface AddressAssignmentSectionProps {
   draft: GameServer;
   net: GameServerNetworking;
   setNet: (next: GameServerNetworking) => void;
+  poolChoices?: AddressPoolState;
 }
 
 function AddressAssignmentSection({
   draft,
   net,
   setNet,
+  poolChoices,
 }: AddressAssignmentSectionProps) {
   const intl = useOptionalIntl();
   const status = draft.status;
@@ -294,6 +301,11 @@ function AddressAssignmentSection({
     setNet({ ...net, addressPool: addressPool || undefined, address: value || undefined });
   };
 
+  const poolLabel = intl.formatMessage({ id: "web.routes.tabs.settings.networking.address_pool", defaultMessage: "Address pool", description: "Networking: field label for the load balancer address pool name" });
+  const poolExample = intl.formatMessage({ id: "web.routes.tabs.settings.networking.pool_name", defaultMessage: "pool-name", description: "Networking: example placeholder in the address pool box; an example name, not a default" });
+  const noManager = condition?.reason === "NoAddressManagerConfigured" ||
+    (poolChoices?.data?.manager === "none" && net.expose === "LoadBalancer");
+
   return (
     <div className="space-y-4 border-t border-border pt-6">
       {currentAddress && (
@@ -313,15 +325,17 @@ function AddressAssignmentSection({
       )}
 
       <Field
-        label={intl.formatMessage({ id: "web.routes.tabs.settings.networking.address_pool", defaultMessage: "Address pool", description: "Networking: field label for the load balancer address pool name; the hint says leaving it blank lets the address manager choose" })}
-        hint={intl.formatMessage({ id: "web.routes.tabs.settings.networking.name_of_a_load_balancer_address_pool", defaultMessage: "Name of a load-balancer address pool configured by your cluster admin. Leave blank to let the address manager choose.", description: "Networking: hint under the address pool field saying the pool is configured by the cluster admin and blank lets the address manager choose" })}
+        label={poolLabel}
+        hint={intl.formatMessage({ id: "web.routes.tabs.settings.networking.address_pool_hint", defaultMessage: "Load-balancer address pool set up by your cluster admin. Without one, the address manager chooses.", description: "Networking: hint beside the address pool field; when no pool is chosen, the cluster's address manager picks one" })}
       >
-        <Input
-          value={addressPool}
-          onChange={(e) => updateAddressPool(e.target.value)}
-          placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.networking.pool_name", defaultMessage: "pool-name", description: "Networking: example placeholder in the address pool box; an example name, not a default" })}
-          spellCheck={false}
-        />
+        {poolChoices
+          ? <AddressPoolField label={poolLabel} hideLabel value={addressPool} onChange={updateAddressPool} choices={poolChoices} placeholder={poolExample} />
+          : <Input
+              value={addressPool}
+              onChange={(e) => updateAddressPool(e.target.value)}
+              placeholder={poolExample}
+              spellCheck={false}
+            />}
       </Field>
 
       <Field
@@ -353,7 +367,7 @@ function AddressAssignmentSection({
         </div>
       )}
 
-      {condition?.reason === "NoAddressManagerConfigured" && (
+      {noManager && (
         <div className="rounded-md border-l-4 border-warning bg-warning/10 p-3 text-sm">
           <div className="flex gap-2">
             <AlertCircle className="h-5 w-5 shrink-0 text-warning-soft-foreground" />

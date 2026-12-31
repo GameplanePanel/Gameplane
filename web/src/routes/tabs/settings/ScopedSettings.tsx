@@ -6,9 +6,11 @@ import { api, APIError, settingsRevisionHeaders } from "@/lib/api";
 import { MAX_SAVE_ATTEMPTS, isWriteConflict } from "@/lib/backupBeforeChange";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { useMediaQuery } from "@/lib/media";
-import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
+import { useServerAddressPools } from "@/lib/clusterChoices";
+import { resourceKey, useResourceClient, type ResourceTarget } from "@/lib/resourceTarget";
 import { useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
 import { booleanChoice, CONFIG_REDACTED_MARKER } from "@/lib/validation";
+import { AddressPoolField } from "@/components/server/AddressPoolField";
 import { ManagedContentField } from "@/components/server/ManagedContentField";
 import { plainLaunchArguments } from "@/lib/contentConfig";
 import { resolveCustomVersion, selectedVersion, versionChoice } from "@/lib/customVersion";
@@ -195,6 +197,8 @@ export function FieldEditor({
   const [pendingVersion, setPendingVersion] = useState<PendingVersion | null>(null);
   const saving = useIsMutating({mutationKey: queryKey}) > 0 || (networking && tunnel.saving);
   const baseline = draft?.base ?? data;
+  const pools = useServerAddressPools(useResourceClient(target), target,
+    networking && editableControl(data?.controls?.addressPool, baseline?.controls?.addressPool));
   const values: Record<string, unknown> = {};
   const requests: Record<string, ActionRequest> = {};
   let valid = !!draft && !!data && !!baseline?.resourceVersion;
@@ -383,6 +387,11 @@ export function FieldEditor({
               {intl.formatMessage(messages.inherit)}
             </Button>}
           </div>;
+        }
+        if (networking && key === "addressPool" && editable && kind === "string") {
+          return <AddressPoolField key={key} label={label} labelClassName="block text-sm font-medium" className="max-w-xl space-y-1"
+            value={text} onChange={(name) => change(key, name)} choices={pools} disabled={disabled}
+            hint={pools.data?.manager === "none" ? intl.formatMessage({ id: "web.routes.tabs.settings.networking.this_cluster_has_no_metallb_or_cilium", defaultMessage: "This cluster has no MetalLB or Cilium address manager. Your pool and address preference will be saved but never applied.", description: "Networking: note under the no-address-manager warning; without MetalLB or Cilium the pool and address preference are saved but never applied" }) : undefined} />;
         }
         const provider = networking && key === "tunnel.provider";
         const options = provider ? ["frp","tailscale","playit"] :
