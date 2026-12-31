@@ -143,7 +143,11 @@ func (r *RestoreReconciler) markSafetyCopyTaking(ctx context.Context, rs *gamepl
 func (r *RestoreReconciler) safetyCopySucceeded(rs *gameplanev1alpha1.Restore, message string) {
 	out, ok := parseCopyOutcome(message)
 	if !ok || out.SafetyCopy == "" {
-		return // an older worker took no safety copy
+		// An older worker took no safety copy.
+		if rs.Status.Upload != nil {
+			rs.Status.Upload.SafetyCopy = nil
+		}
+		return
 	}
 	sc := safetyCopy(rs)
 	sc.Phase = gameplanev1alpha1.SafetyCopyRemoved
