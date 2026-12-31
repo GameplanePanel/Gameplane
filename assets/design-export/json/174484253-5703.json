@@ -106,7 +106,7 @@
               "type": "FRAME",
               "x": 32,
               "y": 23,
-              "width": 241,
+              "width": 279,
               "height": 18,
               "layout": {
                 "mode": "HORIZONTAL",
@@ -155,17 +155,17 @@
                   "type": "TEXT",
                   "x": 102,
                   "y": 0,
-                  "width": 53,
+                  "width": 91,
                   "height": 18,
                   "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                  "text": "Settings",
+                  "text": "Panel settings",
                   "font": ["Geist", 400, 14],
                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                 },
                 {
                   "name": "crumbSep",
                   "type": "FRAME",
-                  "x": 163,
+                  "x": 201,
                   "y": 2,
                   "width": 14,
                   "height": 14,
@@ -186,7 +186,7 @@
                 {
                   "name": "crumbPage",
                   "type": "TEXT",
-                  "x": 185,
+                  "x": 223,
                   "y": 0,
                   "width": 56,
                   "height": 18,
@@ -396,7 +396,7 @@
               },
               "layoutAlignSelf": "STRETCH",
               "variables": {"fills/0/color": "background/background"},
-              "texts": ["Admin settings", "Platform-wide configuration for this Gameplane instance."]
+              "texts": ["Panel settings", "Platform-wide configuration for this Gameplane instance."]
             },
             {
               "name": "Settings Layout",
@@ -422,8 +422,8 @@
                   "x": 0,
                   "y": 0,
                   "width": 220,
-                  "height": 606,
-                  "component": "Gameplane/Admin Settings Nav/Add-ons active",
+                  "height": 432,
+                  "component": "Gameplane/Panel Settings Nav/Add-ons active",
                   "layout": {
                     "mode": "VERTICAL",
                     "gap": 2,
@@ -433,11 +433,6 @@
                     "sizing": ["HUG", "FIXED"]
                   },
                   "texts": [
-                    "ACCOUNT",
-                    "Theme",
-                    "MCP tokens",
-                    "SFTP",
-                    "SERVER",
                     "General",
                     "Authentication",
                     "Module sources",

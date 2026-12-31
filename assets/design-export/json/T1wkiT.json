@@ -111,7 +111,7 @@
               "type": "FRAME",
               "x": 32,
               "y": 23,
-              "width": 157,
+              "width": 189,
               "height": 18,
               "layout": {
                 "mode": "HORIZONTAL",
@@ -163,10 +163,10 @@
                   "type": "TEXT",
                   "x": 102,
                   "y": 0,
-                  "width": 55,
+                  "width": 87,
                   "height": 18,
                   "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
-                  "text": "Settings",
+                  "text": "User settings",
                   "font": ["Geist", 500, 14],
                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
                 }
@@ -395,15 +395,14 @@
               "layoutAlignSelf": "STRETCH",
               "children": [
                 {
-                  "id": "1:7527",
                   "name": "Settings Nav",
                   "type": "INSTANCE",
                   "x": 0,
                   "y": 0,
                   "width": 220,
-                  "height": 492,
-                  "component": "Gameplane/Admin Settings Nav",
-                  "componentId": "1:3419",
+                  "height": 128,
+                  "component": "Gameplane/User Settings Nav/Theme active",
+                  "componentId": "1:59062",
                   "layout": {
                     "mode": "VERTICAL",
                     "gap": 2,
@@ -412,21 +411,7 @@
                     "counter": "MIN",
                     "sizing": ["HUG", "FIXED"]
                   },
-                  "texts": [
-                    "ACCOUNT",
-                    "Theme",
-                    "MCP tokens",
-                    "SFTP",
-                    "SERVER",
-                    "General",
-                    "Authentication",
-                    "Module sources",
-                    "Mod registries",
-                    "Notifications",
-                    "Telemetry",
-                    "Updates",
-                    "About"
-                  ]
+                  "texts": ["Theme", "MCP tokens", "SFTP"]
                 },
                 {
                   "id": "1:7528",

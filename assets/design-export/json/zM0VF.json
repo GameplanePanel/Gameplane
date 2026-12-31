@@ -106,7 +106,7 @@
           },
           "layoutAlignSelf": "STRETCH",
           "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
-          "texts": ["gameplane", "Settings", "Search servers…", "AD"]
+          "texts": ["gameplane", "Panel settings", "Search servers…", "AD"]
         },
         {
           "id": "1:3744",
@@ -148,7 +148,7 @@
               },
               "layoutAlignSelf": "STRETCH",
               "variables": {"fills/0/color": "background/background"},
-              "texts": ["Admin settings", "Platform-wide configuration for this Gameplane instance."]
+              "texts": ["Panel settings", "Platform-wide configuration for this Gameplane instance."]
             },
             {
               "id": "1:3746",
@@ -176,8 +176,8 @@
                   "x": 0,
                   "y": 0,
                   "width": 220,
-                  "height": 492,
-                  "component": "Gameplane/Admin Settings Nav",
+                  "height": 318,
+                  "component": "Gameplane/Panel Settings Nav",
                   "componentId": "1:3419",
                   "layout": {
                     "mode": "VERTICAL",
@@ -188,11 +188,6 @@
                     "sizing": ["HUG", "FIXED"]
                   },
                   "texts": [
-                    "ACCOUNT",
-                    "Theme",
-                    "MCP tokens",
-                    "SFTP",
-                    "SERVER",
                     "General",
                     "Authentication",
                     "Module sources",

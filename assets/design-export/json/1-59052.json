@@ -111,7 +111,7 @@
               "type": "FRAME",
               "x": 32,
               "y": 23,
-              "width": 229,
+              "width": 261,
               "height": 18,
               "layout": {
                 "mode": "HORIZONTAL",
@@ -164,10 +164,10 @@
                   "type": "TEXT",
                   "x": 102,
                   "y": 0,
-                  "width": 53,
+                  "width": 85,
                   "height": 18,
                   "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                  "text": "Settings",
+                  "text": "User settings",
                   "font": ["Geist", 400, 14],
                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                 },
@@ -175,7 +175,7 @@
                   "id": "1:60256",
                   "name": "crumbSep",
                   "type": "FRAME",
-                  "x": 163,
+                  "x": 195,
                   "y": 2,
                   "width": 14,
                   "height": 14,
@@ -198,7 +198,7 @@
                   "id": "1:60257",
                   "name": "crumbPage",
                   "type": "TEXT",
-                  "x": 185,
+                  "x": 217,
                   "y": 0,
                   "width": 44,
                   "height": 18,
@@ -443,14 +443,13 @@
               "layoutAlignSelf": "STRETCH",
               "children": [
                 {
-                  "id": "1:60262",
                   "name": "Settings Nav",
                   "type": "INSTANCE",
                   "x": 0,
                   "y": 0,
                   "width": 220,
-                  "height": 530,
-                  "component": "Gameplane/Admin Settings Nav/Theme active",
+                  "height": 128,
+                  "component": "Gameplane/User Settings Nav/Theme active",
                   "componentId": "1:59062",
                   "layout": {
                     "mode": "VERTICAL",
@@ -460,22 +459,7 @@
                     "counter": "MIN",
                     "sizing": ["HUG", "FIXED"]
                   },
-                  "texts": [
-                    "ACCOUNT",
-                    "Theme",
-                    "MCP tokens",
-                    "SFTP",
-                    "SERVER",
-                    "General",
-                    "Authentication",
-                    "Module sources",
-                    "Theme sources",
-                    "Mod registries",
-                    "Notifications",
-                    "Telemetry",
-                    "Updates",
-                    "About"
-                  ]
+                  "texts": ["Theme", "MCP tokens", "SFTP"]
                 },
                 {
                   "id": "1:60263",

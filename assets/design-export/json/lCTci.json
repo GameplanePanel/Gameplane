@@ -41,7 +41,7 @@
       },
       "layoutAlignSelf": "STRETCH",
       "variables": {"strokes/0/color": "border/border"},
-      "texts": ["Settings", "AD"]
+      "texts": ["User settings", "AD"]
     },
     {
       "id": "1:10510",
@@ -50,7 +50,7 @@
       "x": 0,
       "y": 64,
       "width": 390,
-      "height": 1050,
+      "height": 686,
       "fills": [{"type": "SOLID", "color": "#121114"}],
       "layout": {
         "mode": "VERTICAL",
@@ -87,15 +87,14 @@
           "texts": ["Theme & Appearance", "Personal theme presets, colors, custom CSS, and theme portability."]
         },
         {
-          "id": "1:10512",
           "name": "Settings Nav",
           "type": "INSTANCE",
           "x": 16,
           "y": 98,
           "width": 358,
-          "height": 492,
-          "component": "Gameplane/Admin Settings Nav",
-          "componentId": "1:3419",
+          "height": 128,
+          "component": "Gameplane/User Settings Nav/Theme active",
+          "componentId": "1:59062",
           "layout": {
             "mode": "VERTICAL",
             "gap": 2,
@@ -105,28 +104,14 @@
             "sizing": ["HUG", "FIXED"]
           },
           "layoutAlignSelf": "STRETCH",
-          "texts": [
-            "ACCOUNT",
-            "Theme",
-            "MCP tokens",
-            "SFTP",
-            "SERVER",
-            "General",
-            "Authentication",
-            "Module sources",
-            "Mod registries",
-            "Notifications",
-            "Telemetry",
-            "Updates",
-            "About"
-          ]
+          "texts": ["Theme", "MCP tokens", "SFTP"]
         },
         {
           "id": "1:10513",
           "name": "Language Card",
           "type": "INSTANCE",
           "x": 16,
-          "y": 606,
+          "y": 242,
           "width": 358,
           "height": 428,
           "component": "Gameplane/Language Card",
