@@ -68,7 +68,7 @@ func publicSharePrivacy(next http.Handler) http.Handler {
 
 type createShareReq struct {
 	// ExpiresIn is deprecated as of the expiresAt/neverExpires fields below and
-	// is kept working for one release only (OD-1/OD-5). It carries a Go
+	// stays as long as v1 of this route (docs/api-versioning.md). It carries a Go
 	// duration string (e.g. "24h", "168h"); an omitted or empty value defaults
 	// to 7 days, but only on this deprecated path.
 	ExpiresIn *string `json:"expiresIn"`
@@ -148,7 +148,7 @@ func createShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 		case hasNeverExpires:
 			expiresAt = nil
 		case body.ExpiresIn != nil:
-			// Deprecated path (kept for one release, OD-1/OD-5): an omitted or
+			// Deprecated path (kept as part of API v1): an omitted or
 			// empty value defaults to 7 days, only here.
 			at := time.Now().UTC().AddDate(0, 0, 7)
 			if *body.ExpiresIn != "" {

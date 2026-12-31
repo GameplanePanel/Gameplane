@@ -99,6 +99,8 @@ api/
 
 ## External interface / contracts
 
+**Versions:** every route answers at its plain address and under `/api/v1`; both are v1. `versionedPath` (`api/cmd/api_version.go`) removes the prefix before any other middleware, so permissions, audit, limits and timeouts see one path, and audit rows hold the address without a version. `/auth/oidc`, `/shares`, `/healthz`, `/readyz` and `/sftp/v1` have no versioned address. `latestAPIVersion` is the newest version with an address. A later version runs the same code as v1 unless the handler checks `handlers.APIVersion`. The rules for extending v1 and adding a v2 are in [API versioning](../docs/api-versioning.md).
+
 The [OpenAPI document](docs/openapi.yaml) describes every API route: sign-in, parameters, request bodies, answers and status codes. A PR that adds or changes a route updates it too. From the repository root, regenerate the dashboard types with `npx --yes openapi-typescript@7.13.0 api/docs/openapi.yaml -o web/src/api/types.ts`. Keep the source, generated file and `TestServerAccessOpenAPI` in step.
 
 ### Entry point: api/cmd/main.go
@@ -915,7 +917,7 @@ Verify from `/api/go.mod`.
 - NULL `expires_at` means "never expires"; `LookupShareLink`/`ListShareLinks` treat it as always-valid for expiry purposes (revocation is unaffected and still checked independently)
 - Removes the previous fixed 90-day maximum lifetime (`MaxShareLinkExpiryDays`) from both the store (`CreateShareLink`) and the handler; the only remaining store-side check is that a non-nil `expiresAt` must be strictly in the future
 - `POST /servers/{name}:shares` request body now carries exactly one of `expiresAt` (RFC3339 instant, client-computed) or `neverExpires: true`; a request with neither or both is rejected 400. The response's `expiresAt` is an RFC3339 string, or JSON `null` for a never-expiring link.
-- `expiresIn` (a Go duration string) is **deprecated** and kept working for one release only: it is honored only when neither `expiresAt` nor `neverExpires` is present, and its 7-day default for an omitted/empty value applies only on this legacy path
+- `expiresIn` (a Go duration string) is **deprecated** but part of [API v1](../docs/api-versioning.md), so it keeps working until v1 of this route ends: it is honored only when neither `expiresAt` nor `neverExpires` is present, and its 7-day default for an omitted/empty value applies only on this legacy path
 
 **011_user_theme_preferences.sql:** (per-user theme customization, feature 016)
 - Creates `user_preferences` (1:1 with `users`): base mode (`theme_type`), preset (`preset_id`), appearance mode, nullable custom colors (`custom_accent`/`custom_surface`), custom CSS overlay flag + sanitized text, `updated_at`; index `idx_user_preferences_user`
