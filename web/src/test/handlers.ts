@@ -2,6 +2,7 @@
 // on to render its happy-path UI without each test having to declare
 // every endpoint. Tests override individual routes via `server.use(...)`.
 
+import { makeServerModuleNotes } from "./moduleNotes";
 import { http, HttpResponse, ws, type PathParams } from "msw";
 import { sampleAddons } from "./addonFactories";
 import type { ActionRequest } from "@/lib/useServerActionDecisions";
@@ -668,6 +669,7 @@ export const handlers = [
 
   // Pod/StatefulSet/GameServer Kubernetes events (Overview events feed).
   http.get("/servers/:name/events", () => HttpResponse.json([])),
+  http.get("/servers/:name/module-notes", () => HttpResponse.json(makeServerModuleNotes())),
   http.get("/servers/:name/mods/registry/providers", () => HttpResponse.json([])),
   http.get("/servers/:name/mods", () => HttpResponse.json([])),
   http.get("/servers/:name/mods/updates", () => HttpResponse.json({ updates: [], checkedAt: new Date().toISOString() })),
@@ -1637,6 +1639,7 @@ export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActi
     http.delete("/modules/:name", () => new HttpResponse(null, { status: 204 })),
 
     // Server events: return events for the requested server
+    http.get("/servers/:name/module-notes", () => HttpResponse.json(makeServerModuleNotes())),
     http.get("/servers/:name/events", ({ params, cookies }) => {
       const name = String(params.name);
       if (name === "mc-survival" && cookies.e2e_server_variant === "never-sleeps") {

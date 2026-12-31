@@ -3523,6 +3523,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/servers/{name}/module-notes": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the important release notes that concern a visible server
+         * @description Names no other server and no module source. The lists are empty when the server's template is not from a module.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Important notes of the server's module */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            module: string;
+                            /** @description Module version the server runs. */
+                            runsVersion: string;
+                            installedVersion: string;
+                            offeredVersion: string;
+                            /** @description Notes of versions the server already took over and nobody dismissed. */
+                            done: components["schemas"]["ModuleRelease"][];
+                            /** @description Notes of versions the server does not run yet. */
+                            ahead: components["schemas"]["ModuleRelease"][];
+                            /** @description Notes that matter for this server cannot be read. */
+                            notesUnreadable: boolean;
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/module-notes/dismiss": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss the release notes of the version a server runs
+         * @description Never covers the notes of later versions.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The runsVersion that was shown. */
+                        version: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Dismissed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing or invalid version */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description The caller may not change this server */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server runs another module version now */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/servers/{name}/pods": {
         parameters: {
             query?: never;
@@ -7688,6 +7860,8 @@ export interface paths {
                         name: string;
                         moduleYaml: string;
                         templateYaml: string;
+                        /** @description Content of the module's release notes file, changelog.yaml. */
+                        changelogYaml?: string;
                         readmeMd: string;
                         iconBase64?: string;
                         /** @description Upload source that receives the module. Omit to download an archive. */
@@ -7842,6 +8016,8 @@ export interface paths {
                         "application/json": {
                             moduleYaml: string;
                             templateYaml: string;
+                            /** @description Content of the module's release notes file, changelog.yaml. */
+                            changelogYaml?: string;
                             readmeMd: string;
                             iconBase64?: string;
                         };
@@ -7878,6 +8054,8 @@ export interface paths {
                     "application/json": {
                         moduleYaml: string;
                         templateYaml: string;
+                        /** @description Content of the module's release notes file, changelog.yaml. */
+                        changelogYaml?: string;
                     };
                 };
             };
@@ -7949,6 +8127,69 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["SignInRequired"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/catalog/{module}/changelog": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: never;
+            path: {
+                module: string;
+            };
+            cookie?: never;
+        };
+        /** Read the release notes of a module that a source offers */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description ModuleSource name. Required when several sources offer the module. */
+                    source?: string;
+                };
+                header?: never;
+                path: {
+                    module: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Release notes up to the offered version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModuleHistory"];
+                    };
+                };
+                /** @description Several sources offer the module and none was named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description No source offers this module */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;
@@ -8375,6 +8616,63 @@ export interface paths {
         };
         trace?: never;
     };
+    "/modules/{name}/changelog": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the release notes of an installed module
+         * @description Lists the notes up to the installed version. Works while the module source is unreachable.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Release notes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModuleHistory"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Module not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/modules/{name}/locales/{tag}": {
         parameters: {
             query?: {
@@ -8420,6 +8718,141 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{name}/update": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read what an update of an installed module brings
+         * @description Needs the right to see installed modules and the right to see the module catalog.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Notes and affected servers of the update to the newest offered version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModuleUpdate"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Module not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Nothing newer is offered */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModuleUpdateRefusal"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Update a module, with confirmation of important release notes
+         * @description Refuses to pass an important or unreadable release note that the request does not confirm. Send version to install that version as a fixed one. Send only confirm for a module that follows its source: the version is accepted and the module keeps following. PATCH /modules/{name} changes the version without this check.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        version?: string;
+                        confirm?: {
+                            version: string;
+                            notesFingerprint: string;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Changed module */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Module"];
+                    };
+                };
+                /** @description Incomplete request, or no version for a module with a fixed version */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Module not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The update needs a confirmation, the confirmation is outdated, or the version is already installed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModuleUpdateRefusal"];
+                    };
+                };
+                /** @description The confirmation could not be written to the audit log; nothing changed */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -20326,6 +20759,8 @@ export interface components {
             status?: {
                 [key: string]: unknown;
             };
+            /** @description Only in the answer to PATCH /modules/{name}, when the change passed important release notes. */
+            importantNotes?: components["schemas"]["ModuleRelease"][];
         } & {
             [key: string]: unknown;
         };
@@ -20436,6 +20871,77 @@ export interface components {
             verifyPolicy?: string;
             previousVersion?: string;
             previousDigest?: string;
+            changelogState?: components["schemas"]["ModuleChangelogState"];
+            /** @description Newest version offered by the source this copy was installed from. Omitted when nothing newer is offered. */
+            updateVersion?: string;
+            /** @description The way to updateVersion still needs a confirmation, because of an important release note that nobody confirmed or because the notes cannot be read. False once the version is confirmed, even before it is installed. */
+            updateImportant?: boolean;
+            /** @description Update that waits for a confirmation. Omitted when none waits. */
+            heldUpdate?: {
+                version?: string;
+                /** @enum {string} */
+                reason?: "ImportantNotes" | "NotesInvalid";
+                importantVersions?: string[];
+                /** Format: date-time */
+                since?: string;
+            };
+        };
+        /**
+         * @description Whether the release notes of the offered version can be shown. Omitted or empty when the cluster's operator did not read them yet.
+         * @enum {string}
+         */
+        ModuleChangelogState: "" | "None" | "Available" | "Invalid" | "Unverified";
+        ModuleRelease: {
+            version: string;
+            /** Format: date */
+            date?: string;
+            important: boolean;
+            /** @description Text written by the module's author. Treat it as untrusted. */
+            notes: string;
+        };
+        ModuleHistory: {
+            module: string;
+            /** @description Version up to which the notes are listed. */
+            version: string;
+            changelogState: components["schemas"]["ModuleChangelogState"];
+            /** @description Newest first. */
+            releases: components["schemas"]["ModuleRelease"][];
+        };
+        ModuleUpdate: {
+            module: string;
+            source: string;
+            installedVersion: string;
+            targetVersion: string;
+            /** @description The module installs new versions by itself. */
+            follows: boolean;
+            /** @description An update waits for a confirmation. */
+            held: boolean;
+            changelogState: components["schemas"]["ModuleChangelogState"];
+            requiresConfirmation: boolean;
+            /** @description Identifies the notes in releases. A confirmation repeats it. */
+            notesFingerprint: string;
+            /** @description Notes after the installed version, up to the target. Newest first. */
+            releases: components["schemas"]["ModuleRelease"][];
+            /** @description Offered versions in between that have no note. */
+            missingVersions: string[];
+            /** Format: uri */
+            homepage?: string;
+            servers: {
+                items: {
+                    namespace: string;
+                    name: string;
+                    /** @enum {string} */
+                    effect: "restarts" | "next-start" | "waits";
+                }[];
+                /** @description Number of affected servers that the caller may not see. */
+                hidden: number;
+            };
+        };
+        ModuleUpdateRefusal: {
+            /** @enum {string} */
+            code: "module_update_confirmation_required" | "module_notes_changed" | "module_up_to_date";
+            message: string;
+            update?: components["schemas"]["ModuleUpdate"];
         };
         ModuleArchetype: {
             id: string;

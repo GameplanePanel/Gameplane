@@ -34,6 +34,9 @@ import type {
   LoginProvidersResp,
   LoginResponse,
   Module,
+  ModuleHistory,
+  ModuleUpdate,
+  ModuleUpdateRequest,
   NodeJoinInfo,
   ModuleSource,
   ModuleSourceSpec,
@@ -49,6 +52,7 @@ import type {
   RoleBinding,
   SecuritySettingsResponse,
   ServerEvent,
+  ServerModuleNotes,
   StatusReading,
   ThemeCatalogDetail,
   ThemeCatalogResponse,
@@ -558,6 +562,32 @@ export interface InstallRequest {
   version?: string;
 }
 
+export type ModuleUpdateRefusalCode =
+  | "module_update_confirmation_required"
+  | "module_notes_changed"
+  | "module_up_to_date";
+
+export interface ModuleUpdateRefusal {
+  code: ModuleUpdateRefusalCode;
+  /** The current content of the update window, when there is something to show. */
+  update?: ModuleUpdate;
+}
+
+const refusalCodes: readonly string[] = [
+  "module_update_confirmation_required", "module_notes_changed", "module_up_to_date",
+] satisfies ModuleUpdateRefusalCode[];
+
+/** Reads the refusal of a module update, or undefined for any other error. */
+export function moduleUpdateRefusal(err: unknown): ModuleUpdateRefusal | undefined {
+  if (!(err instanceof APIError) || err.status !== 409) return undefined;
+  try {
+    const body = JSON.parse(err.body) as Partial<ModuleUpdateRefusal> | null;
+    return body?.code && refusalCodes.includes(body.code) ? { code: body.code, update: body.update } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export const Modules = {
   catalog: (cluster = "local") => api<List<CatalogEntry>>("/modules/catalog", { cluster }),
   list: (cluster = "local") => api<List<Module>>("/modules", { cluster }),
@@ -565,6 +595,16 @@ export const Modules = {
     api<Module>("/modules", { cluster, method: "POST", body }),
   upgrade: (name: string, version: string, cluster = "local") =>
     api<Module>(`/modules/${name}`, { cluster, method: "PATCH", body: { version } }),
+  // The dashboard updates a module only through these two: the plain upgrade
+  // above never refuses because of a release note (API v1).
+  updateWindow: (name: string, cluster = "local", signal?: AbortSignal) =>
+    api<ModuleUpdate>(`/modules/${name}/update`, { cluster, signal }),
+  update: (name: string, body: ModuleUpdateRequest, cluster = "local") =>
+    api<Module>(`/modules/${name}/update`, { cluster, method: "POST", body }),
+  changelog: (name: string, cluster = "local", signal?: AbortSignal) =>
+    api<ModuleHistory>(`/modules/${name}/changelog`, { cluster, signal }),
+  catalogChangelog: (module: string, source: string, cluster = "local", signal?: AbortSignal) =>
+    api<ModuleHistory>(`/modules/catalog/${module}/changelog?source=${encodeURIComponent(source)}`, { cluster, signal }),
   uninstall: (name: string, cluster = "local") =>
     api<void>(`/modules/${name}`, { cluster, method: "DELETE" }),
   // locales returns the module's translated messages for a language as a
@@ -706,6 +746,7 @@ export interface BuilderScaffoldResponse {
   templateYaml: string;
   readmeMd: string;
   iconBase64?: string;
+  changelogYaml?: string;
 }
 
 export interface BuilderValidationFinding {
@@ -747,6 +788,7 @@ export interface BuilderArchiveRequest {
   templateYaml: string;
   readmeMd: string;
   iconBase64?: string;
+  changelogYaml?: string;
 }
 
 export interface BuilderInstallRequest extends BuilderArchiveRequest {
@@ -809,7 +851,7 @@ export const ModuleBuilder = {
     api<BuilderArchetypesResponse>("/modules/builder/archetypes", { method: "GET", cluster }),
   scaffold: (body: BuilderScaffoldRequest, cluster = "local") =>
     api<BuilderScaffoldResponse>("/modules/builder/scaffold", { method: "POST", body, cluster }),
-  validate: (body: { moduleYaml: string; templateYaml: string }, cluster = "local") =>
+  validate: (body: { moduleYaml: string; templateYaml: string; changelogYaml?: string }, cluster = "local") =>
     api<BuilderValidateResponse>("/modules/builder/validate", { method: "POST", body, cluster }),
   preview: (body: BuilderPreviewRequest, cluster = "local") =>
     api<BuilderPreviewResponse>("/modules/builder/preview", { method: "POST", body, cluster }),
@@ -862,6 +904,11 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     clone: (name: string, newName: string, ns?: string, sourceGeneration?: number, destinationUid?:string) =>
       api<GameServer | undefined>(withNS(`/servers/${name}:clone`, ns), { method: "POST", body: {newName, sourceGeneration},
         headers: recoveryHeaders(serverUID(name), undefined, destinationUid) }),
+    moduleNotes: (name: string, ns?: string) =>
+      api<ServerModuleNotes>(withNS(`/servers/${encodeURIComponent(name)}/module-notes`, ns)),
+    // version is the runsVersion that was shown; later versions stay open.
+    dismissModuleNotes: (name: string, version: string, ns?: string) =>
+      api<void>(withNS(`/servers/${encodeURIComponent(name)}/module-notes/dismiss`, ns), { method: "POST", body: { version } }),
     // Suspends the server and asks the operator to wipe its data volume.
     // `confirm` must equal the server name.
     wipeData: (name: string, confirm: string, ns?: string) =>
