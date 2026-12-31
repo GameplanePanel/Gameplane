@@ -210,7 +210,9 @@ func currentCaptureBackend(ctx context.Context, k *kube.Client, obj *unstructure
 		if err != nil {
 			return ""
 		}
-		node = pod.Annotations["gameplane.local/workload-security"] == "restricted"
+		// Any profile of the operator's restricted mode ("restricted" or
+		// "image-default") forbids the in-pod recorder.
+		node = pod.Annotations["gameplane.local/workload-security"] != ""
 	}
 	if node {
 		return "node"

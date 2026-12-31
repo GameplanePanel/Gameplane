@@ -44,7 +44,24 @@ ingress-nginx provider instead, as in the
 Keeping Traefik with its normal settings also works for the dashboard
 (`--set ingress.className=traefik`),
 but the chart's nginx annotations for upload size, long-lived connections and
-rate limits then do nothing, and that setup is not tested.
+rate limits then do nothing, and CI does not test that setup. Traefik also cuts
+off uploads that take longer than 60 seconds. To lift that limit for everything
+behind its HTTPS port, apply this with `kubectl`:
+
+```yaml
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      websecure:
+        transport:
+          respondingTimeouts:
+            readTimeout: 0
+```
 
 ## 2. Install Gameplane
 

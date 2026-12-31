@@ -75,7 +75,7 @@ namespace ([Database](install.md#database)). Start with
 | "Invalid credentials" for an account you know | The message is the same for a wrong password and an unknown user, on purpose. Reset the password with `bootstrap-admin --force` ([first-time setup](install.md#first-time-setup)). |
 | Requests are refused after several attempts | Login is rate limited per address and per account. Wait a few minutes. Behind a proxy, check `api.trustedProxies`, or every user shares one address ([client IP extraction](security.md#client-ip-extraction-from-forwarded-headers)). |
 | OIDC sign-in fails or local login was turned off | See [lockout guard and break-glass](security.md#lockout-guard-and-break-glass) and [OIDC provider setup](oidc.md). |
-| Signed in, but a server or action is missing | The role is bound in another namespace or lacks the permission. See [authorization](security.md#authorization). |
+| Signed in, but a server or action is missing | The role is bound in another namespace or lacks the permission, the person has no access to that server, or a Block applies. See [authorization](security.md#authorization) and [per-server access](security.md#per-server-access). |
 
 ## Server stays Pending
 
@@ -88,7 +88,7 @@ at the bottom. The same events are on the server's **Events** tab.
 | `FailedScheduling`, node selector or taint | A game worker policy is set and no labeled, tainted worker matches. See [management workers](production-placement.md#management-workers). |
 | `PVCProvisioningFailed`, or the PVC stays Pending | The StorageClass does not exist or cannot provision. `kubectl -n gameplane-games get pvc` and check `operator.gameDataStorage.storageClassName`. |
 | `exceeded quota` on the StatefulSet | The namespace quota is used up. See [tenant namespace quotas](production-placement.md#tenant-namespace-quotas). |
-| No Pod at all, and the server's `SecurityAllowed` condition is False | The template is refused under Restricted pod security (no numeric user, Hostport exposure, or a root override that is not allowed). See [pod security](security.md#pod-security) and [server security overrides](security.md#server-security-overrides). |
+| No Pod at all, and the server's `SecurityAllowed` condition is False | The template is refused under Restricted pod security (Hostport exposure, a root override that is not allowed, or, with `podSecurity.enforceRestricted=true`, no numeric user). See [pod security](security.md#pod-security) and [server security overrides](security.md#server-security-overrides). |
 | No Pod at all, `PortAllocation` condition is False | The port pool has no free port. See [port pools](networking.md#port-pools). |
 
 ## Server stays Starting
@@ -201,6 +201,7 @@ Who may run which operation at the same time is described in
 
 | What you see | Cause and fix |
 | --- | --- |
+| A message about the per-server access reset, a fenced API, or `api.accessMaintenance` | The first upgrade from 0.6.x, and offline renders, need extra steps. Follow [Upgrade to per-server access](upgrades/per-server-access.md). |
 | A nil or missing value error | `--reuse-values` skips defaults of new keys. Run again with `--reset-then-reuse-values`, or pass your values file with `-f`. See [upgrading](install.md#upgrading). |
 | A message that starts with "First upgrade at api.replicas=1" or "Wait for the HA-capable PostgreSQL singleton rollout" | PostgreSQL high availability is enabled in two steps. See [API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability). |
 | "api requires api.replicas=1 unless native PostgreSQL HA is enabled" | More than one API replica needs `api.postgresHA.enabled`. |

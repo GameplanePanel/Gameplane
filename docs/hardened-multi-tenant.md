@@ -54,7 +54,7 @@ address, and pass it with `-f`.
 
 | Setting | Default | Hardened hosting |
 | --- | --- | --- |
-| `podSecurity.enforceRestricted` | `true` | keep `true` |
+| `podSecurity.enforceRestricted` | `auto` | `true`, so games that would run as their image's default user (often root) are refused |
 | `networkPolicies.enabled` | `true` | keep `true`, on a CNI that enforces NetworkPolicy |
 | `networkPolicies.strict` | `false` | `true`, with real `kubeletCIDRs` and `apiServerCIDRs` (fails closed without them) |
 | `networkPolicies.tenantIsolation` | `false` | `true` |
@@ -180,6 +180,9 @@ worker pool per tenant, or a separate cluster registered with the panel (see
 - Bind tenant users to roles **in their namespace**, never cluster-wide. Use a
   custom role with only the permissions they need. See
   [authorization](security.md#authorization).
+- To give someone only some servers, invite them with **Assigned servers only**
+  as the account role and give access per server. See
+  [account and server invitations](standalone-panel.md#account-and-server-invitations).
 - Prefer OIDC with group rules, and review the rule that maps a group to
   `admin`. See [OIDC provider setup](oidc.md).
 - Narrow `api.trustedProxies` to the networks your ingress controller runs in

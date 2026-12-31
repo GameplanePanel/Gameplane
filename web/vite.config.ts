@@ -164,7 +164,11 @@ export default defineConfig(({ mode }) => ({
       // have no SPA-route collision so they're forwarded unconditionally.
       // (/roles also covers /roles/permissions by prefix — the Users page's
       // Roles tab and the permission catalog both depend on it.)
-      "/api":    { target: apiTarget, changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") },
+      // /api/v1/... reaches the API unchanged: the API strips the version itself.
+      // Consoles need their own entry: it keeps the browser's Host, which the API
+      // compares with Origin when a WebSocket opens.
+      "^/api/v[0-9]+/ws/": { target: wsTarget, ws: true },
+      "/api":    { target: apiTarget, changeOrigin: true },
       "/auth":   { target: apiTarget, changeOrigin: true },
       "/events": { target: apiTarget, changeOrigin: true },
       "/fleet":  { target: apiTarget, changeOrigin: true },

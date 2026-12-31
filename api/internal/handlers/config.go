@@ -658,7 +658,7 @@ func (h *configHandler) buildInstallTimeSettings() json.RawMessage {
 		}
 		// roleRules is the same seed as one ordered list (spec 034). It is
 		// present whenever mapping is on, from either the new or old flags;
-		// roleMappings stays for one release so older dashboards still render.
+		// roleMappings is part of API v1 (docs/api-versioning.md).
 		if rules := h.helmPolicy.EffectiveRules(); rules != nil {
 			oidcHelm["roleRules"] = rules
 		}

@@ -50,7 +50,9 @@ These are CRD/API contracts; no new rollout controls or visual flow are defined.
 
 **API-only:** The dashboard never speaks directly to the operator or agent. All reads/writes flow through the Kubernetes API server and the REST/WebSocket API gateway (`api/`).
 
-**Internal readiness:** Dashboard nginx returns 404 for `/readyz` and everything under it (`/readyz/postgres-ha`), including query strings and normalized paths, before SPA routing or API proxying. Kubelet probes reach the API directly; public traffic cannot consume its database readiness slot. The nginx proxy smoke test checks rejection against a live upstream and confirms ordinary proxying still works.
+**Internal readiness:** Dashboard nginx returns 404 for `/readyz` and everything under it (`/readyz/postgres-ha`), also under a version such as `/api/v1`, including query strings and normalized paths, before SPA routing or API proxying. Kubelet probes reach the API directly; public traffic cannot consume its database readiness slot. The nginx proxy smoke test checks rejection against a live upstream and confirms ordinary proxying still works.
+
+**Versioned addresses:** everything under `/api/` goes to the API, whatever the `Accept` header. `/servers/{name}/files/stream` and `/restores:upload` under any version get the same upload limits as the addresses without a version. The dashboard itself uses the addresses without a version.
 
 **Download links:** nginx picks the SPA shell or the API by the `Accept` header, and browsers may ask for `text/html` when a link starts a download. `/servers/{name}/files/download`, `/servers/{name}/logs/download` and `/backups/{name}:download` therefore always go to the API (`$force_proxy` in `nginx.conf.template`).
 
@@ -107,7 +109,7 @@ Screens import HeroUI components from `@heroui/react` and atoms from `@/componen
 ### Shell components
 
 **Composition root:**
-- **`AppLayout.tsx` (T042)** — layout orchestrator: composes `AppShell` (layout), `Sidebar` (fixed or drawer variant), `TopBar` (breadcrumbs + search + notifications), and the authenticated page outlet. Owns identity loading, 401 redirects, permission-aware navigation and appearance integration. The ordinary shell has no global cluster selector; infrastructure navigation uses the registry's inventory capabilities.
+- **`AppLayout.tsx`** — layout orchestrator: composes `AppShell` (layout), `Sidebar` (fixed or drawer variant), `TopBar` (breadcrumbs + search + notifications), and the authenticated page outlet. Owns identity loading, 401 redirects, permission-aware navigation and appearance integration. The ordinary shell has no global cluster selector; infrastructure navigation uses the registry's inventory capabilities.
 - While a background identity poll retries or the service is temporarily unavailable, retain the last confirmed identity and keep editors mounted. A 401 or 403 clears that identity. Never restore it on a later failed poll. With no confirmed identity, wait for a successful read before rendering privileged views.
 
 **Layout atoms:**
@@ -265,7 +267,7 @@ The action dialogs in `web/src/components/server/` use the current server target
   - A `currentFrom` parameter can use a live metric until the user edits it. The confirmation dialog takes its accessible name from the action heading. Escape cancels before submission. While a command is running, keep the confirmation open and disable dismissal, matching the disabled Cancel button. Permission or target changes still invalidate the selection.
 - **ServerSleepCard.tsx** (158 lines) — Server sleep/idle state summary; HeroUI Card/Alert (line 2) plus a `Chip` re-exported from ui/PhaseChip (line 6)
 - **EventList.tsx** renders the Kubernetes events panel on Overview.
-- **PortOverridesEditor.tsx** (82 lines) — Port configuration helper; HeroUI Input/Button (line 1) (Settings tab, deferred)
+- **PortOverridesEditor.tsx** (82 lines) — Port configuration helper used by Create Server and Settings > Networking; HeroUI Input/Button (line 1)
 - **ConfigFields.tsx** — `ConfigFieldInput`/`ConfigFields`: schema-driven config field renderer shared by the Create wizard (variant `wizard`, stacked) and Settings > Game configuration (variant `settings`: label-left rows, required marker, write-only passwords with Remove/Undo via `removing`/`onRemove`/`onUndo`, file note, inline errors); native selects for enum and bool, text input with numeric keyboard for int
 
 ### File uploads
@@ -279,7 +281,7 @@ The Files tab uploads through `routes/tabs/UploadTray.tsx` (the tray) and `uploa
 
 ## Mods, Modpacks, Backups and Settings tabs
 
-Slice 2b of the HeroUI rebuild covers the Mods, Modpacks, Backups and Settings tabs. Spec 039 adds separate authority and identity checks to their workflows.
+This section covers the Mods, Modpacks, Backups and Settings tabs. Spec 039 adds separate authority and identity checks to their workflows.
 
 ### Screens and Routes
 
@@ -371,8 +373,8 @@ Settings → Version uses the same picker for full and scoped access. Scoped use
 Every component comes straight from `@heroui/react`; see each file's import.
 
 - **Table** — from `@heroui/react`, backup index table (Backups.tsx), schedules list (ScheduleForm.tsx scope), restores table in Backups tab 3
-- **Slider, NumberField, Switch** — resource controls, reservation settings and schedule inputs
-- **Popover, PopoverTrigger, PopoverContent** — from `@heroui/react`, underlying the `FilterPopover` composition, which is used only in `web/src/routes/Servers.tsx` (not in the top-level `Backups.tsx` route, which uses `BackupFilters` instead), module source selector in Modules
+- **Switch** — reservation settings. The resource sliders in `ResourceInput` are native range inputs
+- **Popover** — underlies the `FilterPopover` composition (`Servers.tsx`, `BackupFilters.tsx`, `NodeInventory.tsx`); the Modules page uses it directly for its Filters button
 - **Alert** — feedback for backup operations and creation
 - **Drawer** — `BackupDetailDrawer.tsx` displays a selected recovery point
 
@@ -457,7 +459,6 @@ The fleet page shows Backups, Schedules and Restores. A destination viewer can a
 - Slide-out right panel (HeroUI `Drawer`)
 - Shows phase, server, achieved consistency, snapshot ID, size, and start and completion times
 - Shows recorded capture coverage with archive roots and saved recovery prerequisites. Coverage guidance states that primary-only backups exclude extra data volumes and separate mod claims, and that rebuildable volumes are excluded.
-- Associated backup file listing (if applicable)
 - Download requires a completed Restic snapshot, an affirmative current download decision and the verified backup UID. Keep the backup’s cluster and namespace from drawer to download. A changed or denied fleet row closes the dialog. CSI snapshots remain inside the storage system.
 - Deletion requires a matching action preview and a confirmation naming the backup and its location. Send the reviewed UID and resource version. A changed row or lost grant dismisses the confirmation.
 - Close button or swipe-to-close
@@ -466,7 +467,7 @@ The fleet page shows Backups, Schedules and Restores. A destination viewer can a
 
 - Require a current `canRestore` decision and a complete recovery point. A Restic restore selects an eligible existing server in the same cluster and namespace. A CSI restore requires a live usable snapshot and a new server name. Preview the exact source UID, generation and intended target before `POST /restores`.
 - For protected writes, send the verified server, backup and destination UIDs when applicable. A destination for an existing target comes from that target’s own approved options. A copied inline policy must qualify at the new placement.
-- Upload uses `POST /restores:upload` with the server UID. Review the returned restore name and UID before confirming. A pending upload can be reopened from the server’s recent restores. Closing the dialog leaves an unconfirmed upload to expire after 30 minutes. The dashboard has no Restore DELETE operation.
+- Upload uses `POST /restores:upload` with the server UID. Review the returned restore name and UID before confirming. A pending upload can be reopened from the server’s recent restores. Closing the dialog while the file is still uploading cancels it. A finished, unconfirmed upload expires after 30 minutes. The dashboard has no Restore DELETE operation.
 
 **ScheduleForm.tsx**
 
@@ -480,7 +481,7 @@ The fleet page shows Backups, Schedules and Restores. A destination viewer can a
 - **BackupFilters.tsx** handles search, server and phase filters.
 - **RestoreDialog.tsx** and **UploadBackupDialog.tsx** verify the source, destination and confirmation.
 - **ScheduleForm.tsx** edits independent schedules. **ScheduleActions.tsx** renders current actions or the managed state.
-- **RetentionFields.tsx** (107 lines) — Sub-component with a numeric count input per retention bucket (keep last/hourly/daily/weekly/monthly/yearly)
+- **RetentionFields.tsx** (117 lines) — Sub-component with a numeric count input per retention bucket (keep last/hourly/daily/weekly/monthly/yearly)
 - **ErrorBanner.tsx** (15 lines) — Error display for backup/schedule operations
 - **BackupDownloadDialog.tsx**, **DownloadAction.tsx** and **DownloadStartedNote.tsx**: backup download (below)
 - **UploadBackupDialog.tsx**: restores a server from an uploaded archive (server Backups tab)
@@ -518,10 +519,10 @@ src/
                             # Modules, Cluster, Users, AdminSettings, AuditLog, AdminLogs, Backups;
                             # ServerDetail sub-pages (tabs): Overview, Console, Logs, Files,
                             # Mods, Modpacks, Players, Backups, Settings;
-                            # Settings sub-sections: General, Version, Resources, Networking,
-                            # Environment, Lifecycle, Backups (scheduled), Network capture, Placement, Security, Access, Share links, Danger
+                            # Settings sub-sections: General, Version, Game configuration, Resources, Networking,
+                            # Environment, Lifecycle, Backups (scheduled), Network capture, Placement, Security, Share links, Danger
                             # Also: Clusters, Share, ThemeSettings, ThemeCatalog, ThemeDetail, ThemeSources,
-                            # ProfileSftp, McpTokens, DnsZoneDetail, NotFound
+                            # ProfileSftp, McpTokens, DnsZoneDetail, ScopedAudit, NotFound
   pages/                    # ClusterDetail, Nodes
   demo/                     # Website demo start-up and mock handlers
   components/
@@ -530,6 +531,7 @@ src/
     server/                 # Server-detail helpers: ServerActionsMenu, action dialogs, status cards, config fields
     backups/                # Backup-flow components: restore, upload and download dialogs, schedules, filters
     modules/                # Module catalog, install flow, upload preview
+    access/                 # Spec 039 roles, assignments, blocks and access reviews
     clusters/ nodes/        # Cluster configuration, security, backup destinations, node inventory
     dns/ sftp/ themes/      # DNS zones and records, SFTP access, theme catalog and sources
     settings/ demo/         # Language pickers; website demo banner
@@ -603,6 +605,7 @@ Server Detail → Access separates direct membership from inherited fleet or wor
 
 ### Author roles and review changes
 
+- The role editor has **Reset to default** for the built-in panel roles operator and viewer, and for the four included server roles in the library. It loads what the role shipped with; nothing changes until you save.
 - **Panel Roles** uses `/users?tab=roles`. The catalog lists duties and which ones the caller can grant. Check both the caller’s operation and the selected role’s current transfer, edit or delete decision. Keep existing selections visible if a target disappears. A failed or incomplete catalog must never silently remove grants. Scope the catalog and target options to the current account and its authority. A refusal closes the editor and stops background catalog requests. Reopening Panel Roles or refreshing the catalog reads the latest choices without restoring a discarded proposal.
 - Review changes to `cluster:manage`, registration reads, node joins, kubeconfig issuance and SFTP token read or issue permissions, including selector changes. `POST /roles/permissions/issuance-preview` shows before and after by duty and scope. Submit the matching receipt on create or edit. Refresh an expired or changed review.
 - **Workload access** is available for authorized cluster and namespace scopes and from a person’s details. Binding mutations require both `bindings:read` and `scopeRoles:read` on the exact scope plus the correct write duty. A role edit must account for the affected assignees. A stale binding stays inactive. Rebind only after confirming a replacement identity and an assignable role. If the old role no longer qualifies, require a new explicit choice. During a temporary assignment or role lookup failure, keep unfinished input for the same account and scope, hide cached assignment details and discard confirmation. Resume with a new preview once the reads recover. Access denial or a replaced binding closes the editor. When editing a role, a failed assignment refresh blocks review and saving until the affected people can be checked.
@@ -657,10 +660,10 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
 
 ## Routing & Pages
 
-**Router:** TanStack Router v1.171 in `src/router/tree.tsx` defines a two-level structure:
+**Router:** TanStack Router v1.172 in `src/router/tree.tsx` defines a two-level structure:
 - Root route → `<Outlet>`
 - Login route (`/login`) → public sign-in and one-time invitation acceptance through `#invite=…`
-- App layout (`/app-layout`) → contains all authenticated pages
+- App layout (pathless route `app-layout`) → contains all authenticated pages
 - Catch-all (`$` splat child of the app layout) → `NotFoundPage` ("Page not found", button "Go to dashboard") rendered inside the app shell; the layout's auth guard (401 → `/login`) applies, so unauthenticated visitors never see the page, and `/login` and `/share/$token` still match first. The breadcrumb reads "Page not found".
 
 **Top-level Pages:**
@@ -697,7 +700,7 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
      - **Step 3 (Review & Export)**: Dual-pane view with syntax-editable YAML manifests (`module.yaml`, `template.yaml`, `README.md`), live offline validation diagnostics, memory scaling simulation (`autoFromMemoryLimit`), and action buttons to download a `.tar.gz` archive or publish to a cluster upload `ModuleSource`. For authors without upgrade rights, preview the archive against that source before enabling publication. Invalidate the result when the draft, cluster or source changes. A refused publication leaves draft download available.
 
 7. **Clusters** (`/clusters`) → `ClustersPage`; **Nodes** (`/nodes`) → `NodesPage`
-   - Each cluster card offers **View Details**, **View Nodes** (with inventory permission), then **View Servers**. View Details opens `/clusters/$clusterId` with Overview, Nodes and Configuration tabs.
+   - Each cluster card offers **View Details**, **View Nodes** (with inventory permission), then **View Servers**. View Details opens `/clusters/$clusterId` with Overview, Nodes, Configuration and Roles & Permissions tabs.
    - Nodes combines authorized inventory by default with URL cluster, text and status filters, sortable columns and responsive stacked rows. Its compact search and Filter popover match Backups: Cluster/Status choices are drafts until Apply, Clear resets drafts, and the badge counts applied filters without search. Cluster details reuse the same inventory with a fixed target and status-only popover. Incomplete coverage and missing metrics remain visible. Offer the Nodes tab only when the registration grants inventory access. A direct link without that grant explains the denial without mounting inventory.
    - Node joins and kubeconfig downloads require a local target, a supported deployment and the corresponding registration action. Configuration also exposes storage, backup destinations, root policy and confirmed remote removal under their own checks. Discard a join command on expiry, loss of authority or a changed browser session. Check the session and expiry again at Copy.
    - Require an explicit `canRegister` to register. Check the exact `registrationUID` and `registrationActions` from `/clusters` for node enrollment, kubeconfig download and removal. Send `X-Gameplane-Registration-UID` with each request and withdraw confirmations or late credentials when the target or permission changes. A supported local registration reports `clusterOps` to authorized issuers without requiring access to health. For an older registry, use an authorized health read to verify support when possible.
@@ -878,7 +881,7 @@ The list below describes the full editor. The effective template, available fiel
     - Both editors use the same tunnel credential panel. Store a credential for the saved provider, wait for confirmed presence, then enable the tunnel. Disabling preserves the settings and reference. Disable and save before removing a credential, then save a new recipient before configuring its credential.
     - The credential read returns presence and separate `canReplace` and `canRemove` decisions. Require those decisions and the matching operation preview. Removal can clean up a broken reference when explicitly allowed. Credentials go only to the dedicated endpoint with the selected server UID and resource version. A conflicting version clears the draft secret and refreshes the selected server.
 5. **Environment** — Raw entries require full visibility of the effective template. Preserve hidden or reserved values and the position of masked entries. New Secret references must be owned exclusively by this server. Service credentials are reserved. Limited editors use the typed Environment fields.
-6. **Lifecycle** — Pre/post-start/stop scripts, quiesce grace period
+6. **Lifecycle** — Auto-restart, stop command timeout, shutdown grace period, health probe overrides, idle auto-sleep, wake windows and wake on connect
 7. **Scheduled backups** — `BackupsSection` edits the server’s inline `spec.backupPolicy`. It previews the resulting schedule, destination, retention, power and backup effects. Editing, pausing, resuming and removing a policy have independent checks. The generated schedule is read-only on schedule lists.
 8. **Network capture** — `NetworkCaptureSection` records proposed changes in the draft. Save uses the dedicated enable or disable operation for the selected backend. Disabling stops active captures and asks for confirmation if needed. An injected sidecar can remain idle until pod recreation. A separate `capture.editRetention` decision controls the retention override. The minimum is 60 seconds and the maximum is the lesser of 604800 seconds and the site limit. Clearing the override restores the site default.
 9. **Placement** — Raw-JSON Monaco editors for `spec.tolerations` (array) and `spec.affinity` (object), each with inline parse-error feedback. Each label and its helper description stack vertically, with a separate gap before the editor on narrow screens. Below 768px, settings navigation becomes a horizontally scrollable tab row with horizontal keyboard navigation, leaving the editors and save controls the full content width; no node-selector builder UI (`web/src/routes/tabs/settings/Placement.tsx`)
@@ -1104,7 +1107,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 **Runtime:**
 - `react@19.3.1` — React library
 - `react-dom@19.3.1` — DOM renderer
-- `@tanstack/react-router@1.171.0` — code-based routing (`router/tree.tsx`)
+- `@tanstack/react-router@^1.172.1` — code-based routing (`router/tree.tsx`)
 - `@tanstack/react-query@5.109.0` — data fetching, caching, invalidation
 - `@tanstack/react-virtual@3.15.5` — virtualized lists for large tables
 - `@heroui/react@3.2.9` — component library (Button, Card, Modal, Table, Tabs, etc.); underlies every atom in `web/src/components/ui/`
@@ -1112,7 +1115,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `clsx@2.1.1` — conditional classNames
 - `tailwind-merge@3.7.3` — Tailwind class conflict resolution
 - `tailwindcss@^4.3.3` — utility-first CSS framework
-- `lucide-react@^1.94.0` — SVG icon library
+- `lucide-react@^1.96.0` — SVG icon library
 - `@monaco-editor/react@^4.7.0` — code editor (lazy-loaded, file/config edit tabs)
 - `@xterm/xterm@^6.0.0` — terminal emulator (Console tab)
 - `@xterm/addon-fit@^0.11.0` — xterm fit-to-container addon
@@ -1120,14 +1123,14 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 
 **Dev:**
 - `typescript@^7.1.2` — strict type checking
-- `vite@^8.4.4` — build + dev server
-- `@vitejs/plugin-react@^6.3.1` — React JSX transform + fast refresh
+- `vite@^8.4.6` — build + dev server
+- `@vitejs/plugin-react@^6.4.0` — React JSX transform + fast refresh
 - `vitest@^5.0.0` — unit test runner (Jest-like API, Vite-integrated)
 - `@vitest/coverage-v8@^5.1.2` — V8 coverage reporter
 - `@testing-library/react@16.3.3` — component test utilities
 - `@testing-library/jest-dom@8.0.0` — DOM matchers
 - `@testing-library/user-event@14.6.15` — user interaction simulation
-- `msw@^3.0.11` — Mock Service Worker for request interception (e2e mock mode)
+- `msw@^3.0.13` — Mock Service Worker for request interception (e2e mock mode)
 - `vitest-websocket-mock@0.8.0` — WebSocket mock for unit tests
 - `@playwright/test@^1.66.1` — browser e2e testing (mock + live modes)
 - `jsdom@^31.3.0` — DOM implementation for unit tests
@@ -1135,7 +1138,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `eslint-plugin-react-hooks@7.1.1` — React Hooks and compiler diagnostics
 - `oxlint` and `oxlint-tsgolint` — React rules and type-aware TypeScript linting
 - `tailwindcss@^4.3.3` + `postcss@^8.5.35` + `autoprefixer@^10.7.1` — CSS processing
-- `@tanstack/router-devtools@1.167.5` — TanStack Router dev tools (optional, for debugging)
+- `@tanstack/router-devtools@^1.167.7` — TanStack Router dev tools (optional, for debugging)
 
 ## Security considerations
 
@@ -1186,7 +1189,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 
 ## Remote server feature parity
 
-Local and remote Mods, Modpacks and Capture screens use the resource target captured when the server was opened. Updating a mod ID list requires its current ETag. Capture controls verify the target returned by `GET /servers/{name}/capabilities`. An unavailable backend or lost permission withdraws affected controls, including an open Start dialog. When new captures are disabled, users with historical read access can still inspect existing rows and download authorized files. See [remote server feature parity](../docs/remote-parity.md) for routing and integration coverage.
+Local and remote Mods, Modpacks and Capture screens use the resource target captured when the server was opened. Updating a mod ID list requires its current ETag. Capture controls verify the target returned by `GET /servers/{name}/capabilities`. An unavailable backend or lost permission withdraws affected controls, including an open Start dialog. When new captures are disabled, users with historical read access can still inspect existing rows and download authorized files. See [remote agent access](../docs/multicluster-agent-gateway.md#routing-and-identity) for routing and integration coverage.
 
 ## References
 

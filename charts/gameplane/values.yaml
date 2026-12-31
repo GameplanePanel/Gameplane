@@ -103,7 +103,8 @@ operator:
   priorityClassName: ""
   pdb: { enabled: false } # optional minAvailable OR maxUnavailable; defaults to maxUnavailable: 1
   # Additional managed game namespaces, beyond gamesNamespace. They must already
-  # exist. Label each with Restricted enforcement and the podSecurity.version
+  # exist. Label each with baseline enforcement (restricted when
+  # podSecurity.enforceRestricted is true) and the podSecurity.version
   # pin before enabling workloads. The chart grants namespace-local workload
   # permissions and includes their Secrets in the operator cache.
   gameNamespaces: []
@@ -937,7 +938,15 @@ updates:
   channel: ""
 
 podSecurity:
-  enforceRestricted: true    # require compatible nonroot templates and enforce Restricted game pods
+  # How strictly game pods are locked down:
+  #   auto   every game that sets a user runs under the Restricted profile. A
+  #          game that sets none runs as its image's own default user, which is
+  #          often root inside the container. The game namespace enforces
+  #          "baseline", which still blocks host access and privileged containers.
+  #   true   enforced: also refuse the games that set no user, and enforce
+  #          "restricted" on the game namespace.
+  #   false  no Restricted profile and no namespace enforcement.
+  enforceRestricted: auto
   version: v1.34             # pinned admission policy; change after testing workload compatibility
 
 # Default ModuleSource shipped with the chart. Disable when you manage

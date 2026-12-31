@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 const (
@@ -127,6 +128,33 @@ func bundledDBBackupNow(t *testing.T, namespace string) string {
 	return match[1]
 }
 
+// bundledDBPauseDailyBackup stops the daily backup for the rest of the test
+// and waits for one that already runs. A test that counts the files on the
+// volume would otherwise fail when it runs at the hour of the backup.
+func bundledDBPauseDailyBackup(t *testing.T, namespace string) {
+	t.Helper()
+	jobs := envInstance.K8s.BatchV1().CronJobs(namespace)
+	suspend := func(ctx context.Context, value bool) error {
+		_, err := jobs.Patch(ctx, bundledDBBackupJob, types.MergePatchType, fmt.Appendf(nil, `{"spec":{"suspend":%t}}`, value), metav1.PatchOptions{})
+		return err
+	}
+	if err := suspend(t.Context(), true); err != nil {
+		t.Fatalf("suspend the daily backup: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := suspend(context.WithoutCancel(t.Context()), false); err != nil {
+			t.Errorf("resume the daily backup: %v", err)
+		}
+	})
+	envInstance.Eventually(t, 10*time.Minute, func() (bool, string) {
+		daily, err := jobs.Get(t.Context(), bundledDBBackupJob, metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		return len(daily.Status.Active) == 0, "a daily backup is still running"
+	})
+}
+
 // bundledDBScaleAPI sets the number of API Pods in namespace and waits until that many
 // are there, and ready.
 func bundledDBScaleAPI(t *testing.T, namespace string, replicas int32) {
@@ -206,6 +234,8 @@ func TestBundledDB_Backup(t *testing.T) {
 	requireBundledDB(t)
 	ctx := t.Context()
 	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
+
+	bundledDBPauseDailyBackup(t, bundledDBNamespace)
 
 	// A new install ran one backup job at once, so that the volume exists
 	// before the first night. It wrote no file: the panel had no user.
