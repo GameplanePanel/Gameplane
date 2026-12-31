@@ -3523,6 +3523,144 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/servers/{name}/address-pools": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List the address pools this server can use
+         * @description Needs the permission to change this server's addressPool setting. The answer is a snapshot; saving a name that is not listed stays possible.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Pools of the cluster's address manager */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AddressPoolChoices"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description The address pool setting is not editable for this caller */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/secrets": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List the Secrets an environment variable of this server can use
+         * @description Lists Secrets owned only by this server, with their key names and never a value. Needs servers:write and full view of the server.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Names and key names of the server's Secrets */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClusterChoices"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Changing the environment is not permitted */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/servers/{name}/pods": {
         parameters: {
             query?: never;
@@ -5032,6 +5170,53 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/config/general/namespaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the namespaces the panel manages
+         * @description Choices for the default namespace. Needs the permission to change the general section.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Every managed games namespace */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClusterChoices"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description The general section is not editable for this caller */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -8416,6 +8601,58 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["SignInRequired"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/address-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the address pools a new server can use
+         * @description Needs the permission to create a server in this namespace. The answer is a snapshot; saving a name that is not listed stays possible.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Pools of the cluster's address manager */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AddressPoolChoices"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description Creating a server here is not permitted */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;
@@ -19319,6 +19556,33 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ClusterChoice: {
+            /** @description The value to save. */
+            name: string;
+            /** @description Address ranges of a pool. */
+            hint?: string;
+            /** @description Key names of a Secret. */
+            keys?: string[];
+        };
+        ClusterChoices: {
+            /** @description False when the cluster's list could not be read. The name can still be typed. */
+            available: boolean;
+            /** @description True when the list was cut at 1000 names. */
+            partial: boolean;
+            items: components["schemas"]["ClusterChoice"][];
+        };
+        AddressPoolChoices: {
+            /**
+             * @description Address manager the cluster's operator is set up for.
+             * @enum {string}
+             */
+            manager: "metallb" | "cilium" | "none" | "unknown";
+            /** @description False when the cluster's list could not be read. The name can still be typed. */
+            available: boolean;
+            /** @description True when the list was cut at 1000 names. */
+            partial: boolean;
+            items: components["schemas"]["ClusterChoice"][];
+        };
         NetworkCapture: {
             captureId: string;
             /** @description Immutable NetworkCapture UID. Send this as X-Gameplane-Capture-UID for a reviewed selection. */
