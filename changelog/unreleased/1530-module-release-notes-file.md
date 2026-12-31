@@ -6,3 +6,4 @@ mark a note as important. `gp-module init` writes the first note,
 when the current version has no note and fails when the file is damaged. Older
 Gameplane versions ignore the file. See
 [Release notes](../../docs/module-authoring.md#release-notes-changelogyaml).
+[PR #1530](https://github.com/GameplanePanel/Gameplane/pull/1530)
