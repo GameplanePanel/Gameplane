@@ -210,7 +210,7 @@
                   "x": 244,
                   "y": 0,
                   "width": 888,
-                  "height": 680,
+                  "height": 676,
                   "layout": {
                     "mode": "VERTICAL",
                     "gap": 24,
@@ -228,7 +228,7 @@
                       "x": 0,
                       "y": 0,
                       "width": 888,
-                      "height": 426,
+                      "height": 422,
                       "fills": [{"type": "SOLID", "color": "#1C1A20"}],
                       "effects": [{"type": "DROP_SHADOW", "radius": 4, "visible": true}],
                       "cornerRadius": 24,
@@ -271,7 +271,7 @@
                           "x": 0,
                           "y": 84,
                           "width": 888,
-                          "height": 278,
+                          "height": 274,
                           "layout": {
                             "mode": "VERTICAL",
                             "gap": 16,
@@ -371,10 +371,10 @@
                               "x": 20,
                               "y": 196,
                               "width": 848,
-                              "height": 82,
+                              "height": 78,
                               "layout": {
                                 "mode": "VERTICAL",
-                                "gap": 0,
+                                "gap": 4,
                                 "padding": [0, 0, 0, 0],
                                 "primary": "MIN",
                                 "counter": "MIN",
@@ -383,25 +383,76 @@
                               "layoutAlignSelf": "STRETCH",
                               "children": [
                                 {
-                                  "id": "1:3456",
-                                  "name": "Input/Primary",
-                                  "type": "INSTANCE",
+                                  "name": "Label",
+                                  "type": "TEXT",
                                   "x": 0,
                                   "y": 0,
+                                  "width": 128,
+                                  "height": 18,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "text": "Default namespace",
+                                  "font": ["Geist", 500, 14],
+                                  "variables": {"fills/0/color": "foreground/foreground"}
+                                },
+                                {
+                                  "name": "Default namespace picker",
+                                  "type": "INSTANCE",
+                                  "x": 0,
+                                  "y": 22,
                                   "width": 848,
-                                  "height": 82,
-                                  "component": "Input/Primary",
-                                  "componentId": "1:1082",
+                                  "height": 36,
+                                  "component": "Gameplane/Select",
+                                  "componentId": "1:311",
+                                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                  "strokeWeight": 1,
+                                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                                  "cornerRadius": 12,
                                   "layout": {
-                                    "mode": "VERTICAL",
-                                    "gap": 4,
-                                    "padding": [0, 0, 0, 0],
-                                    "primary": "MIN",
-                                    "counter": "MIN",
-                                    "sizing": ["HUG", "FIXED"]
+                                    "mode": "HORIZONTAL",
+                                    "gap": 0,
+                                    "padding": [8, 12, 8, 12],
+                                    "primary": "SPACE_BETWEEN",
+                                    "counter": "CENTER",
+                                    "sizing": ["FIXED", "FIXED"]
                                   },
                                   "layoutAlignSelf": "STRETCH",
-                                  "texts": ["Default namespace", "gameplane-games", "Where new GameServers land by default."]
+                                  "variables": {
+                                    "cornerRadius": "radius/xl",
+                                    "fills/0/color": "field/background",
+                                    "strokes/0/color": "field/border"
+                                  },
+                                  "texts": ["gameplane-games"]
+                                },
+                                {
+                                  "name": "Description Wrap",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 62,
+                                  "width": 230,
+                                  "height": 16,
+                                  "layout": {
+                                    "mode": "HORIZONTAL",
+                                    "gap": 0,
+                                    "padding": [0, 0, 0, 4],
+                                    "primary": "MIN",
+                                    "counter": "MIN",
+                                    "sizing": ["HUG", "HUG"]
+                                  },
+                                  "children": [
+                                    {
+                                      "name": "Description",
+                                      "type": "TEXT",
+                                      "x": 4,
+                                      "y": 0,
+                                      "width": 226,
+                                      "height": 16,
+                                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                      "text": "Where new GameServers land by default.",
+                                      "font": ["Geist", 400, 12],
+                                      "variables": {"fills/0/color": "foreground/muted"}
+                                    }
+                                  ]
                                 }
                               ]
                             }
@@ -412,7 +463,7 @@
                           "name": "Card Actions",
                           "type": "FRAME",
                           "x": 0,
-                          "y": 362,
+                          "y": 358,
                           "width": 888,
                           "height": 64,
                           "layout": {
@@ -455,7 +506,7 @@
                       "name": "Language Panel",
                       "type": "FRAME",
                       "x": 0,
-                      "y": 450,
+                      "y": 446,
                       "width": 888,
                       "height": 230,
                       "fills": [{"type": "SOLID", "color": "#1C1A20"}],

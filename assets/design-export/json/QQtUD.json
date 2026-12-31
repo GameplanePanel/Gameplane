@@ -924,25 +924,53 @@
                           "layoutAlignSelf": "STRETCH",
                           "children": [
                             {
-                              "id": "1:7285",
-                              "name": "Field",
-                              "type": "INSTANCE",
+                              "name": "Field Address pool",
+                              "type": "FRAME",
                               "x": 0,
-                              "y": 0,
+                              "y": 3,
                               "width": 309.5,
-                              "height": 62,
-                              "component": "Input/Primary",
-                              "componentId": "1:1082",
+                              "height": 56,
                               "layout": {
                                 "mode": "VERTICAL",
-                                "gap": 4,
-                                "padding": [0, 0, 0, 0],
+                                "gap": 0,
+                                "padding": [20, 0, 0, 0],
                                 "primary": "MIN",
                                 "counter": "MIN",
                                 "sizing": ["HUG", "FIXED"]
                               },
                               "layoutGrow": 1,
-                              "texts": ["Email", "pool-us-west", "We'll never share your email."]
+                              "children": [
+                                {
+                                  "name": "Address pool picker",
+                                  "type": "INSTANCE",
+                                  "x": 0,
+                                  "y": 20,
+                                  "width": 309.5,
+                                  "height": 36,
+                                  "component": "Gameplane/Select",
+                                  "componentId": "1:311",
+                                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                  "strokeWeight": 1,
+                                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                                  "cornerRadius": 12,
+                                  "layout": {
+                                    "mode": "HORIZONTAL",
+                                    "gap": 0,
+                                    "padding": [8, 12, 8, 12],
+                                    "primary": "SPACE_BETWEEN",
+                                    "counter": "CENTER",
+                                    "sizing": ["FIXED", "FIXED"]
+                                  },
+                                  "layoutAlignSelf": "STRETCH",
+                                  "variables": {
+                                    "cornerRadius": "radius/xl",
+                                    "fills/0/color": "field/background",
+                                    "strokes/0/color": "field/border"
+                                  },
+                                  "texts": ["Let the address manager choose"]
+                                }
+                              ]
                             },
                             {
                               "id": "1:7286",

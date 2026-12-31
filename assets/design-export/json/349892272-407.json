@@ -1,0 +1,2203 @@
+{
+  "file": "349892272-407",
+  "name": "States/Cluster dropdowns — Address pool, Secret and Namespace",
+  "type": "FRAME",
+  "x": 21870,
+  "y": 53564,
+  "width": 1120,
+  "height": 1616,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 28,
+    "padding": [36, 36, 36, 36],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Title",
+      "type": "TEXT",
+      "x": 36,
+      "y": 36,
+      "width": 136,
+      "height": 29,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "text": "Address pool",
+      "font": ["Geist", 500, 22],
+      "variables": {"fills/0/color": "foreground/foreground"}
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 93,
+      "width": 1048,
+      "height": 307,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State List open: each pool shows its addresses",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 307,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "List open: each pool shows its addresses",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Address pool",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 239,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 87,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Address pool",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Picker",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["Let the address manager choose"]
+                },
+                {
+                  "name": "Picker menu",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 177,
+                  "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 12, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 0,
+                    "padding": [4, 4, 4, 4],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Option Let the address manager choose",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 4,
+                      "width": 460,
+                      "height": 36,
+                      "component": "Gameplane/Picker Option",
+                      "fills": [{"type": "SOLID", "color": "#2C1926"}],
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {"fills/0/color": "accent/soft"},
+                      "texts": ["Let the address manager choose"]
+                    },
+                    {
+                      "name": "Option pool-us-west",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 40,
+                      "width": 460,
+                      "height": 48,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["pool-us-west", "203.0.113.40-203.0.113.60"]
+                    },
+                    {
+                      "name": "Option pool-lan",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 88,
+                      "width": 460,
+                      "height": 48,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["pool-lan", "192.168.10.0/27"]
+                    },
+                    {
+                      "name": "Divider",
+                      "type": "RECTANGLE",
+                      "x": 4,
+                      "y": 136,
+                      "width": 460,
+                      "height": 1,
+                      "fills": [{"type": "SOLID", "color": "#232227"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {"fills/0/color": "separator/separator"}
+                    },
+                    {
+                      "name": "Option Type a name",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 137,
+                      "width": 460,
+                      "height": 36,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["Type a name"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State The cluster has no address manager",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 298,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The cluster has no address manager",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Address pool",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 90,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 87,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Address pool",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Name box",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Input",
+                  "componentId": "1:706",
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["pool-us-west"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 28,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Load-balancer address pool set up by your cluster admin. Without one, the address manager chooses.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            },
+            {
+              "name": "Alert No address manager configured",
+              "type": "INSTANCE",
+              "x": 20,
+              "y": 150,
+              "width": 468,
+              "height": 128,
+              "component": "Alert/Warning",
+              "componentId": "1:2268",
+              "fills": [{"type": "SOLID", "color": "#F7B750", "opacity": 0.15}],
+              "strokes": [{"type": "SOLID", "color": "#F7B750"}],
+              "strokeWeight": 1,
+              "effects": [{"type": "DROP_SHADOW", "radius": 4, "visible": true}],
+              "cornerRadius": 8,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 16,
+                "padding": [16, 20, 16, 20],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {"fills/0/color": "warning/soft", "strokes/0/color": "warning/soft-foreground"},
+              "texts": [
+                "No address manager configured",
+                "This cluster has no MetalLB or Cilium address manager. Your pool and address preference will be saved but never applied.",
+                "Manage storage"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 428,
+      "width": 1048,
+      "height": 162,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State Settings with limited access",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 641,
+          "height": 144,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 601,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Settings with limited access",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Address pool",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 601,
+              "height": 76,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 87,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Address pool",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Picker",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 601,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["pool-us-west"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 601,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "The same list, for people who may only change some settings of this server.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State Phone width, Settings",
+          "type": "FRAME",
+          "x": 673,
+          "y": 0,
+          "width": 375,
+          "height": 162,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 335,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Phone width, Settings",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Address pool",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 335,
+              "height": 94,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 87,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Address pool",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "h",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 22,
+                  "width": 335,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Load-balancer address pool set up by your cluster admin. Without one, the address manager chooses.",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                },
+                {
+                  "name": "Picker",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 58,
+                  "width": 335,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["pool-us-west"]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Title",
+      "type": "TEXT",
+      "x": 36,
+      "y": 618,
+      "width": 217,
+      "height": 29,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "text": "Secret name and key",
+      "font": ["Geist", 500, 22],
+      "variables": {"fills/0/color": "foreground/foreground"}
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 675,
+      "width": 1048,
+      "height": 257,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State Secret: only those of this server",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 257,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Secret: only those of this server",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Secret and key",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 36,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Secret",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 230,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Picker",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 230,
+                      "height": 36,
+                      "component": "Gameplane/Select",
+                      "componentId": "1:311",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "SPACE_BETWEEN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["mc-survival-bot"]
+                    }
+                  ]
+                },
+                {
+                  "name": "Key",
+                  "type": "FRAME",
+                  "x": 238,
+                  "y": 0,
+                  "width": 230,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Picker",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 230,
+                      "height": 36,
+                      "component": "Gameplane/Select",
+                      "componentId": "1:311",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "SPACE_BETWEEN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["token"]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "Picker menu",
+              "type": "FRAME",
+              "x": 20,
+              "y": 96,
+              "width": 468,
+              "height": 141,
+              "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "effects": [{"type": "DROP_SHADOW", "radius": 12, "visible": true}],
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 0,
+                "padding": [4, 4, 4, 4],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+              "children": [
+                {
+                  "name": "Option mc-survival-bot",
+                  "type": "INSTANCE",
+                  "x": 4,
+                  "y": 4,
+                  "width": 460,
+                  "height": 48,
+                  "component": "Gameplane/Picker Option",
+                  "fills": [{"type": "SOLID", "color": "#2C1926"}],
+                  "cornerRadius": 8,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 8,
+                    "padding": [6, 10, 6, 10],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "accent/soft"},
+                  "texts": ["mc-survival-bot", "token, webhook-url"]
+                },
+                {
+                  "name": "Option mc-survival-extra",
+                  "type": "INSTANCE",
+                  "x": 4,
+                  "y": 52,
+                  "width": 460,
+                  "height": 48,
+                  "component": "Gameplane/Picker Option",
+                  "cornerRadius": 8,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 8,
+                    "padding": [6, 10, 6, 10],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "texts": ["mc-survival-extra", "password"]
+                },
+                {
+                  "name": "Divider",
+                  "type": "RECTANGLE",
+                  "x": 4,
+                  "y": 100,
+                  "width": 460,
+                  "height": 1,
+                  "fills": [{"type": "SOLID", "color": "#232227"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "separator/separator"}
+                },
+                {
+                  "name": "Option Type a name",
+                  "type": "INSTANCE",
+                  "x": 4,
+                  "y": 101,
+                  "width": 460,
+                  "height": 36,
+                  "component": "Gameplane/Picker Option",
+                  "cornerRadius": 8,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 8,
+                    "padding": [6, 10, 6, 10],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "texts": ["Type a name"]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State Key: the names inside the chosen Secret",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 233,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Key: the names inside the chosen Secret",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Secret and key",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 36,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Secret",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 230,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Picker",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 230,
+                      "height": 36,
+                      "component": "Gameplane/Select",
+                      "componentId": "1:311",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "SPACE_BETWEEN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["mc-survival-bot"]
+                    }
+                  ]
+                },
+                {
+                  "name": "Key",
+                  "type": "FRAME",
+                  "x": 238,
+                  "y": 0,
+                  "width": 230,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Picker",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 230,
+                      "height": 36,
+                      "component": "Gameplane/Select",
+                      "componentId": "1:311",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "SPACE_BETWEEN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["token"]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "Picker menu",
+              "type": "FRAME",
+              "x": 20,
+              "y": 96,
+              "width": 468,
+              "height": 117,
+              "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "effects": [{"type": "DROP_SHADOW", "radius": 12, "visible": true}],
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 0,
+                "padding": [4, 4, 4, 4],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+              "children": [
+                {
+                  "name": "Option token",
+                  "type": "INSTANCE",
+                  "x": 4,
+                  "y": 4,
+                  "width": 460,
+                  "height": 36,
+                  "component": "Gameplane/Picker Option",
+                  "fills": [{"type": "SOLID", "color": "#2C1926"}],
+                  "cornerRadius": 8,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 8,
+                    "padding": [6, 10, 6, 10],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "accent/soft"},
+                  "texts": ["token"]
+                },
+                {
+                  "name": "Option webhook-url",
+                  "type": "INSTANCE",
+                  "x": 4,
+                  "y": 40,
+                  "width": 460,
+                  "height": 36,
+                  "component": "Gameplane/Picker Option",
+                  "cornerRadius": 8,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 8,
+                    "padding": [6, 10, 6, 10],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "texts": ["webhook-url"]
+                },
+                {
+                  "name": "Divider",
+                  "type": "RECTANGLE",
+                  "x": 4,
+                  "y": 76,
+                  "width": 460,
+                  "height": 1,
+                  "fills": [{"type": "SOLID", "color": "#232227"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "separator/separator"}
+                },
+                {
+                  "name": "Option Type a name",
+                  "type": "INSTANCE",
+                  "x": 4,
+                  "y": 77,
+                  "width": 460,
+                  "height": 36,
+                  "component": "Gameplane/Picker Option",
+                  "cornerRadius": 8,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 8,
+                    "padding": [6, 10, 6, 10],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "texts": ["Type a name"]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 960,
+      "width": 1048,
+      "height": 124,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State The Secret is typed: the key is typed too",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 124,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The Secret is typed: the key is typed too",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Secret and key",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 56,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Secret",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 230,
+                  "height": 56,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Name box",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 230,
+                      "height": 36,
+                      "component": "Gameplane/Input",
+                      "componentId": "1:706",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "accent/accent"
+                      },
+                      "texts": ["my-new-secret"]
+                    },
+                    {
+                      "name": "Action",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 40,
+                      "width": 86,
+                      "height": 16,
+                      "fills": [{"type": "SOLID", "color": "#FF8AC4"}],
+                      "text": "Back to the list",
+                      "font": ["Geist", 500, 12],
+                      "variables": {"fills/0/color": "accent/soft-foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Key",
+                  "type": "FRAME",
+                  "x": 238,
+                  "y": 0,
+                  "width": 230,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Name box",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 230,
+                      "height": 36,
+                      "component": "Gameplane/Input",
+                      "componentId": "1:706",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["token"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State A saved reference that may not change",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 104,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "A saved reference that may not change",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Secret and key",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 36,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Secret",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 230,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Picker",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 230,
+                      "height": 36,
+                      "opacity": 0.5,
+                      "component": "Gameplane/Select",
+                      "componentId": "1:311",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "SPACE_BETWEEN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["mc-survival-agent"]
+                    }
+                  ]
+                },
+                {
+                  "name": "Key",
+                  "type": "FRAME",
+                  "x": 238,
+                  "y": 0,
+                  "width": 230,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Picker",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 230,
+                      "height": 36,
+                      "opacity": 0.5,
+                      "component": "Gameplane/Select",
+                      "componentId": "1:311",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "SPACE_BETWEEN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["token"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 1112,
+      "width": 1048,
+      "height": 136,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State The server has no Secret of its own",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 641,
+          "height": 136,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 601,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The server has no Secret of its own",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Secret and key",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 601,
+              "height": 68,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Secret",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 296.5,
+                  "height": 68,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Name box",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 296.5,
+                      "height": 36,
+                      "component": "Gameplane/Input",
+                      "componentId": "1:706",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["secret-name"]
+                    },
+                    {
+                      "name": "Helper",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 40,
+                      "width": 296.5,
+                      "height": 28,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "There is nothing to choose from in this cluster yet. You can type a name.",
+                      "font": ["Geist", 400, 11],
+                      "variables": {"fills/0/color": "foreground/muted"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Key",
+                  "type": "FRAME",
+                  "x": 304.5,
+                  "y": 0,
+                  "width": 296.5,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Name box",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 296.5,
+                      "height": 36,
+                      "component": "Gameplane/Input",
+                      "componentId": "1:706",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["key"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State Phone width: the table scrolls sideways, as today",
+          "type": "FRAME",
+          "x": 673,
+          "y": 0,
+          "width": 375,
+          "height": 104,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 335,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Phone width: the table scrolls sideways, as today",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Secret and key",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 335,
+              "height": 36,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Secret",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 163.5,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Picker",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 163.5,
+                      "height": 36,
+                      "component": "Gameplane/Select",
+                      "componentId": "1:311",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "SPACE_BETWEEN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["mc-survival-bot"]
+                    }
+                  ]
+                },
+                {
+                  "name": "Key",
+                  "type": "FRAME",
+                  "x": 171.5,
+                  "y": 0,
+                  "width": 163.5,
+                  "height": 36,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Picker",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 163.5,
+                      "height": 36,
+                      "component": "Gameplane/Select",
+                      "componentId": "1:311",
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "SPACE_BETWEEN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["token"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Title",
+      "type": "TEXT",
+      "x": 36,
+      "y": 1276,
+      "width": 200,
+      "height": 29,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "text": "Default namespace",
+      "font": ["Geist", 500, 22],
+      "variables": {"fills/0/color": "foreground/foreground"}
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 1333,
+      "width": 1048,
+      "height": 247,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State List open: the namespaces Gameplane manages",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 247,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "List open: the namespaces Gameplane manages",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Default namespace",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 179,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 128,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Default namespace",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Picker",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["gameplane-games"]
+                },
+                {
+                  "name": "Picker menu",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 117,
+                  "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 12, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 0,
+                    "padding": [4, 4, 4, 4],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Option gameplane-games",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 4,
+                      "width": 460,
+                      "height": 36,
+                      "component": "Gameplane/Picker Option",
+                      "fills": [{"type": "SOLID", "color": "#2C1926"}],
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {"fills/0/color": "accent/soft"},
+                      "texts": ["gameplane-games"]
+                    },
+                    {
+                      "name": "Option gameplane-events",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 40,
+                      "width": 460,
+                      "height": 36,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["gameplane-events"]
+                    },
+                    {
+                      "name": "Divider",
+                      "type": "RECTANGLE",
+                      "x": 4,
+                      "y": 76,
+                      "width": 460,
+                      "height": 1,
+                      "fills": [{"type": "SOLID", "color": "#232227"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {"fills/0/color": "separator/separator"}
+                    },
+                    {
+                      "name": "Option Type a name",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 77,
+                      "width": 460,
+                      "height": 36,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["Type a name"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State Without permission to change it",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 144,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Without permission to change it",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Default namespace",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 76,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 128,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Default namespace",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Name box",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "opacity": 0.5,
+                  "component": "Gameplane/Input",
+                  "componentId": "1:706",
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["gameplane-games"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Where new GameServers land by default.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
