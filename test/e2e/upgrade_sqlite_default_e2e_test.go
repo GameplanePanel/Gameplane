@@ -114,17 +114,30 @@ func (p *sqliteKeptPanel) records(job *accessMaintenance, lastEvent int64) sqlit
 	return state
 }
 
+// accessReset runs one step of the access reset CLI while the API is stopped.
+func (p *sqliteKeptPanel) accessReset(job *accessMaintenance, op string, extra ...string) []byte {
+	p.t.Helper()
+	return job.run(p.password+"\n", append([]string{"/work/api", "access-reset", op, "--local-admin=admin", "--standalone",
+		"--namespace=" + sqliteKept, "--panel-key-file=/keys/panel.key"}, extra...)...)
+}
+
+// policy returns the digest of the active access policy.
+func (p *sqliteKeptPanel) policy(job *accessMaintenance) string {
+	p.t.Helper()
+	var checkpoint struct{ Policy string }
+	p.decode(p.accessReset(job, "checkpoint"), &checkpoint)
+	if len(checkpoint.Policy) != 64 {
+		p.t.Fatal("the activated database has no policy digest")
+	}
+	return checkpoint.Policy
+}
+
 // activate does the access cutover that every install from before per-server
 // access goes through (docs/upgrades/per-server-access.md) and returns the
 // policy digest that reopens the panel.
 func (p *sqliteKeptPanel) activate(job *accessMaintenance) string {
 	t := p.t
 	t.Helper()
-	cli := func(op string, extra ...string) []byte {
-		t.Helper()
-		return job.run(p.password+"\n", append([]string{"/work/api", "access-reset", op, "--local-admin=admin", "--standalone",
-			"--namespace=" + sqliteKept, "--panel-key-file=/keys/panel.key"}, extra...)...)
-	}
 	var backup struct {
 		SHA256  string
 		AuditID int64
@@ -137,7 +150,7 @@ with sqlite3.connect("file:/data/gameplane.db?mode=ro",uri=True) as src, sqlite3
 with open("/work/recovery.db","rb") as f:
     print(json.dumps({"sha256":hashlib.file_digest(f,"sha256").hexdigest(),"auditId":last[0],"hash":last[1]}))`), &backup)
 	var report struct{ Digest string }
-	p.decode(cli("dry-run"), &report)
+	p.decode(p.accessReset(job, "dry-run"), &report)
 	fence, err := json.Marshal(map[string]any{
 		"window": "ci-sqlite-default", "writersIsolated": true, "oldReadersDrained": true,
 		"digest": report.Digest, "backupSha256": backup.SHA256, "auditId": backup.AuditID, "auditHash": backup.Hash,
@@ -146,13 +159,8 @@ with open("/work/recovery.db","rb") as f:
 		t.Fatal(err)
 	}
 	job.publishJSON(t, "/work/fence.json", fence)
-	cli("activate", "--fence-file=/work/fence.json", "--backup-file=/work/recovery.db")
-	var checkpoint struct{ Policy string }
-	p.decode(cli("checkpoint"), &checkpoint)
-	if len(checkpoint.Policy) != 64 {
-		t.Fatal("the activated database has no policy digest")
-	}
-	return checkpoint.Policy
+	p.accessReset(job, "activate", "--fence-file=/work/fence.json", "--backup-file=/work/recovery.db")
+	return p.policy(job)
 }
 
 // TestUpgrade_KeepsSQLiteByDefault upgrades an install of the last published
@@ -224,9 +232,16 @@ func TestUpgrade_KeepsSQLiteByDefault(t *testing.T) {
 	volume := string(claim.UID)
 
 	// ---- every way Helm treats the earlier values ------------------------
+	// From v0.7.0 on an install has per-server access and upgrades without the
+	// access cutover.
+	cutover := isPre070Release(from)
+	var first []string
+	if cutover {
+		first = []string{"--set", "api.accessMaintenance=true"}
+	}
 	flags := []string{"", "--reset-values", "--reuse-values", "--reset-then-reuse-values"}
 	for _, flag := range flags {
-		args := upgrade("--dry-run=server", "--set", "api.accessMaintenance=true")
+		args := upgrade(append([]string{"--dry-run=server"}, first...)...)
 		if flag != "" {
 			args = append(args, flag)
 		}
@@ -239,24 +254,36 @@ func TestUpgrade_KeepsSQLiteByDefault(t *testing.T) {
 		}
 	}
 
-	// ---- the upgrade, through the access cutover -------------------------
+	// ---- the upgrade, for an older release through the access cutover ----
 	p.scale(0)
-	if out, err := p.helm(upgrade("--set", "api.accessMaintenance=true")...); err != nil {
-		t.Fatalf("upgrade the published release: %v: %s", err, out)
+	if cutover {
+		if out, err := p.helm(upgrade(first...)...); err != nil {
+			t.Fatalf("upgrade the published release: %v: %s", err, out)
+		}
+		p.keepsSQLite("first upgrade", volume)
 	}
-	p.keepsSQLite("first upgrade", volume)
-	job := startAccessMaintenanceIn(t, sqliteKept, p.api(t.Context()).Spec.Template.Spec, "gameplane-test/api:"+tag)
+	maintenance := func() *accessMaintenance {
+		t.Helper()
+		return startAccessMaintenanceIn(t, sqliteKept, p.api(t.Context()).Spec.Template.Spec, "gameplane-test/api:"+tag)
+	}
+	job := maintenance()
 	published := p.records(job, 0)
-	policy := p.activate(job)
-	activated := p.records(job, published.LastEvent)
+	activated := published
+	var open []string
+	if cutover {
+		open = []string{"--set", "api.accessMaintenance=false", "--set-string", "api.accessResetCheckpoint=" + p.activate(job)}
+		activated = p.records(job, published.LastEvent)
+	}
 	job.close()
+	if !cutover {
+		p.scale(1)
+	}
 	// The cutover decides about access, so roles and grants may change with it.
 	// Accounts, settings and the events written before it may not.
 	if published.Logins != activated.Logins || published.Settings != activated.Settings || published.Events != activated.Events {
 		t.Fatalf("the upgrade changed records of the published release:\nbefore %+v\nafter  %+v", published, activated)
 	}
 
-	open := []string{"--set", "api.accessMaintenance=false", "--set-string", "api.accessResetCheckpoint=" + policy}
 	var session *APIClient
 	stillSignedIn := func(stage string) {
 		t.Helper()
@@ -286,6 +313,14 @@ func TestUpgrade_KeepsSQLiteByDefault(t *testing.T) {
 	}
 
 	// ---- a rendered chart ------------------------------------------------
+	if !cutover {
+		// A render that cannot see the cluster has to name the active policy.
+		p.scale(0)
+		job = maintenance()
+		open = []string{"--set-string", "api.accessResetCheckpoint=" + p.policy(job)}
+		job.close()
+		p.scale(1)
+	}
 	before := p.api(t.Context())
 	template := slices.Concat([]string{"template"}, p.base, open, []string{"--no-hooks"})
 	if out, err := p.helm(template...); err == nil || !strings.Contains(out, "Set api.db.driver to sqlite") {
@@ -315,7 +350,7 @@ func TestUpgrade_KeepsSQLiteByDefault(t *testing.T) {
 
 	// ---- the same records at the end -------------------------------------
 	p.scale(0)
-	job = startAccessMaintenanceIn(t, sqliteKept, p.api(t.Context()).Spec.Template.Spec, "gameplane-test/api:"+tag)
+	job = maintenance()
 	defer job.close()
 	final := p.records(job, published.LastEvent)
 	if final.Users != activated.Users || final.Roles != activated.Roles || final.Settings != activated.Settings || final.Events != activated.Events || final.Sessions == 0 {
