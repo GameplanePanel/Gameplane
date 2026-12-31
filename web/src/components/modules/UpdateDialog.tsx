@@ -188,15 +188,16 @@ function OlderReleases({ releases }: { releases: ModuleRelease[] }) {
 function ServerList({ servers }: { servers: ModuleUpdate["servers"] }) {
   const intl = useOptionalIntl();
   const names = servers.items.map((s) => s.name);
+  // The namespace only helps when two servers have the same name.
+  const label = ({ name, namespace }: ModuleUpdate["servers"]["items"][number]) =>
+    names.filter((n) => n === name).length > 1 ? `${namespace}/${name}` : name;
   return (
     <Section title={intl.formatMessage({ id: "web.components.modules.update_dialog.servers", defaultMessage: "Servers that use this module", description: "Module update window: heading above the list of servers that the update concerns" })}>
       {servers.items.length > 0 && (
         <ul className="rounded-xl border border-border">
           {servers.items.map((server) => (
             <li key={server.namespace + "/" + server.name} className="flex flex-wrap items-center justify-between gap-x-4 px-3 py-2 text-sm">
-              <span className="min-w-0 wrap-anywhere">
-                {names.filter((n) => n === server.name).length > 1 ? `${server.namespace}/${server.name}` : server.name}
-              </span>
+              <span className="min-w-0 wrap-anywhere">{label(server)}</span>
               <span className="text-xs text-muted">{intl.formatMessage(EFFECTS[server.effect])}</span>
             </li>
           ))}
