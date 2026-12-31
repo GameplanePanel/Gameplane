@@ -349,24 +349,53 @@
                                   ]
                                 },
                                 {
-                                  "name": "select",
-                                  "type": "INSTANCE",
+                                  "name": "ctrl",
+                                  "type": "FRAME",
                                   "x": 216,
                                   "y": 0,
                                   "width": 644,
                                   "height": 36,
-                                  "component": "Select/Primary",
-                                  "componentId": "1:1449",
                                   "layout": {
                                     "mode": "VERTICAL",
-                                    "gap": 4,
+                                    "gap": 0,
                                     "padding": [0, 0, 0, 0],
                                     "primary": "MIN",
                                     "counter": "MIN",
                                     "sizing": ["HUG", "FIXED"]
                                   },
                                   "layoutGrow": 1,
-                                  "texts": ["LoadBalancer"]
+                                  "children": [
+                                    {
+                                      "name": "Expose select",
+                                      "type": "INSTANCE",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 644,
+                                      "height": 36,
+                                      "component": "Gameplane/Select",
+                                      "componentId": "1:311",
+                                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                      "strokeWeight": 1,
+                                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                                      "cornerRadius": 12,
+                                      "layout": {
+                                        "mode": "HORIZONTAL",
+                                        "gap": 0,
+                                        "padding": [8, 12, 8, 12],
+                                        "primary": "SPACE_BETWEEN",
+                                        "counter": "CENTER",
+                                        "sizing": ["FIXED", "FIXED"]
+                                      },
+                                      "layoutAlignSelf": "STRETCH",
+                                      "variables": {
+                                        "cornerRadius": "radius/xl",
+                                        "fills/0/color": "field/background",
+                                        "strokes/0/color": "field/border"
+                                      },
+                                      "texts": ["LoadBalancer"]
+                                    }
+                                  ]
                                 }
                               ]
                             },
@@ -844,7 +873,7 @@
                                       "type": "INSTANCE",
                                       "x": 0,
                                       "y": 0,
-                                      "width": 86,
+                                      "width": 116,
                                       "height": 32,
                                       "component": "Gameplane/Button/Small/Ghost",
                                       "componentId": "1:1124",
@@ -857,7 +886,7 @@
                                         "counter": "CENTER",
                                         "sizing": ["HUG", "HUG"]
                                       },
-                                      "texts": ["Discard"]
+                                      "texts": ["Add override"]
                                     }
                                   ]
                                 }

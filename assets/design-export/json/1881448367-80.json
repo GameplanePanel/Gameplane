@@ -117,11 +117,10 @@
                   "y": 22,
                   "width": 468,
                   "height": 36,
-                  "component": "Gameplane/Select",
-                  "componentId": "1:311",
+                  "component": "Gameplane/Select Open",
                   "fills": [{"type": "SOLID", "color": "#17151A"}],
-                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
-                  "strokeWeight": 1,
+                  "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+                  "strokeWeight": 2,
                   "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
                   "cornerRadius": 12,
                   "layout": {
@@ -136,7 +135,7 @@
                   "variables": {
                     "cornerRadius": "radius/xl",
                     "fills/0/color": "field/background",
-                    "strokes/0/color": "field/border"
+                    "strokes/0/color": "accent/accent"
                   },
                   "texts": ["Default (ssd)"]
                 },
@@ -1043,7 +1042,7 @@
                       "type": "INSTANCE",
                       "x": 0,
                       "y": 0,
-                      "width": 80,
+                      "width": 213,
                       "height": 36,
                       "component": "Gameplane/Input",
                       "componentId": "1:706",
@@ -1060,6 +1059,7 @@
                         "counter": "CENTER",
                         "sizing": ["FIXED", "FIXED"]
                       },
+                      "layoutGrow": 1,
                       "variables": {
                         "cornerRadius": "radius/xl",
                         "fills/0/color": "field/background",
@@ -1070,7 +1070,7 @@
                     {
                       "name": "StorageUnit",
                       "type": "INSTANCE",
-                      "x": 92,
+                      "x": 225,
                       "y": 0,
                       "width": 110,
                       "height": 36,
@@ -1281,11 +1281,10 @@
                   "y": 22,
                   "width": 468,
                   "height": 36,
-                  "component": "Gameplane/Select",
-                  "componentId": "1:311",
+                  "component": "Gameplane/Select Open",
                   "fills": [{"type": "SOLID", "color": "#17151A"}],
-                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
-                  "strokeWeight": 1,
+                  "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+                  "strokeWeight": 2,
                   "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
                   "cornerRadius": 12,
                   "layout": {
@@ -1300,7 +1299,7 @@
                   "variables": {
                     "cornerRadius": "radius/xl",
                     "fills/0/color": "field/background",
-                    "strokes/0/color": "field/border"
+                    "strokes/0/color": "accent/accent"
                   },
                   "texts": ["hdd"]
                 },
@@ -1527,11 +1526,10 @@
                   "y": 22,
                   "width": 468,
                   "height": 36,
-                  "component": "Gameplane/Select",
-                  "componentId": "1:311",
+                  "component": "Gameplane/Select Open",
                   "fills": [{"type": "SOLID", "color": "#17151A"}],
-                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
-                  "strokeWeight": 1,
+                  "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+                  "strokeWeight": 2,
                   "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
                   "cornerRadius": 12,
                   "layout": {
@@ -1546,7 +1544,7 @@
                   "variables": {
                     "cornerRadius": "radius/xl",
                     "fills/0/color": "field/background",
-                    "strokes/0/color": "field/border"
+                    "strokes/0/color": "accent/accent"
                   },
                   "texts": ["games-old"]
                 },

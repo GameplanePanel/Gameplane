@@ -1072,7 +1072,7 @@
                                   "type": "INSTANCE",
                                   "x": 0,
                                   "y": 0,
-                                  "width": 80,
+                                  "width": 183.5,
                                   "height": 36,
                                   "component": "Gameplane/Input",
                                   "componentId": "1:706",
@@ -1089,6 +1089,7 @@
                                     "counter": "CENTER",
                                     "sizing": ["FIXED", "FIXED"]
                                   },
+                                  "layoutGrow": 1,
                                   "variables": {
                                     "cornerRadius": "radius/xl",
                                     "fills/0/color": "field/background",
@@ -1099,7 +1100,7 @@
                                 {
                                   "name": "StorageUnit",
                                   "type": "INSTANCE",
-                                  "x": 92,
+                                  "x": 195.5,
                                   "y": 0,
                                   "width": 110,
                                   "height": 36,

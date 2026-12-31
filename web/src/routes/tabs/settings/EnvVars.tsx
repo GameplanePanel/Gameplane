@@ -191,6 +191,10 @@ export function EnvVarsSection({ draft, onChange, locked, aliases, restricted, c
   );
 }
 
+// Wide enough for a name on a phone, where the table scrolls sideways. Without a
+// note the picker is as high as the text boxes beside it.
+const PICKER = "min-w-48 flex-1 [&_[data-slot=description]:empty]:hidden";
+
 interface SecretKey {
   name: string;
   key: string;
@@ -225,8 +229,8 @@ function SecretReference({ value, onChange, blocked, retained, secrets }: {
   if (retained && secrets?.status === "list") {
     return (
       <div className="flex items-start gap-2">
-        <ClusterPicker label={nameLabel} hideLabel className="min-w-40 flex-1" value={value.name} onChange={setName} choices={only(value.name)} disabled />
-        <ClusterPicker label={keyLabel} hideLabel className="min-w-40 flex-1" value={value.key} onChange={setKey} choices={only(value.key)} disabled />
+        <ClusterPicker label={nameLabel} hideLabel className={PICKER} value={value.name} onChange={setName} choices={only(value.name)} disabled />
+        <ClusterPicker label={keyLabel} hideLabel className={PICKER} value={value.key} onChange={setKey} choices={only(value.key)} disabled />
       </div>
     );
   }
@@ -234,7 +238,7 @@ function SecretReference({ value, onChange, blocked, retained, secrets }: {
   return (
     <div className="flex items-start gap-2">
       {secrets && !retained ? (
-        <ClusterPicker label={nameLabel} hideLabel className="min-w-40 flex-1" value={value.name} onChange={setName}
+        <ClusterPicker label={nameLabel} hideLabel className={PICKER} value={value.name} onChange={setName}
           choices={secrets} placeholder={nameExample}
           error={blocked && intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_reserved", defaultMessage: "This Secret is reserved.", description: "Env vars: error under the Secret name when the chosen Secret holds a credential of Gameplane itself and must not be used" })} />
       ) : (
@@ -242,7 +246,7 @@ function SecretReference({ value, onChange, blocked, retained, secrets }: {
           onChange={(e) => setName(e.target.value)} placeholder={nameExample} spellCheck={false} className="min-w-28 flex-1 text-xs" />
       )}
       {keys.length > 0 && !retained ? (
-        <ClusterPicker label={keyLabel} hideLabel className="min-w-40 flex-1" value={value.key} onChange={setKey}
+        <ClusterPicker label={keyLabel} hideLabel className={PICKER} value={value.key} onChange={setKey}
           choices={{ status: "list", partial: false, items: keys.map((name) => ({ name })), retry: () => undefined }} placeholder={keyExample} />
       ) : (
         <Input aria-label={keyLabel} value={value.key} disabled={retained}

@@ -82,6 +82,7 @@ var openAPIMountCalls = []string{
 	"handlers.MountServerSecrets",
 	"handlers.MountServerSettingsWithContent",
 	"handlers.MountShareLinks",
+	"handlers.MountStorageClasses",
 	"handlers.MountSystemLogs",
 	"handlers.MountTelemetry",
 	"handlers.MountTemplateReview",
@@ -129,6 +130,7 @@ func mountOpenAPIRoutes(r chi.Router) {
 		handlers.MountManagedNamespaces(p)
 		handlers.MountPodEvents(p, reg)
 		handlers.MountPods(p, reg, openAPIControlNS)
+		handlers.MountStorageClasses(p, reg, "")
 		handlers.MountLifecycleWithContent(p, reg, auditor, nil, openAPIControlNS)
 		handlers.MountShareLinks(p, reg, store)
 		handlers.MountOwnership(p, reg, store, auditor)

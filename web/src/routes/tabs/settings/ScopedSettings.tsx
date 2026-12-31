@@ -36,6 +36,11 @@ const messages = defineMessages({
     description:
       "Settings tab: footer button that throws away unsaved settings edits; disabled when nothing changed; keep it short",
   },
+  addressPool: {
+    id: "web.routes.tabs.settings.networking.address_pool",
+    defaultMessage: "Address pool",
+    description: "Networking: field label for the load balancer address pool name",
+  },
   hostname: {
     id: "web.routes.tabs.settings.networking.hostname",
     defaultMessage: "Hostname",
@@ -354,7 +359,9 @@ export function FieldEditor({
         const label =
           settingFieldLabel(intl, section, key) ||
           control?.label ||
-          (key === "hostname"
+          (networking && key === "addressPool"
+            ? intl.formatMessage(messages.addressPool)
+            : key === "hostname"
             ? intl.formatMessage(messages.hostname)
             : key
                 .replaceAll(".", " · ")

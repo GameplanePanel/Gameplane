@@ -711,7 +711,7 @@ describe("CreateServerWizard review", () => {
     fireEvent.click(screen.getByRole("button", { name: /Continue to Network/i }));
 
     fireEvent.click(screen.getByRole("button", { name: /LoadBalancer/i }));
-    fireEvent.change(screen.getByPlaceholderText("pool-us-west"), {
+    fireEvent.change(await screen.findByPlaceholderText("pool-us-west"), {
       target: { value: "us-west-pool" },
     });
     fireEvent.change(screen.getByPlaceholderText("203.0.113.50"), {
@@ -753,7 +753,7 @@ describe("CreateServerWizard review", () => {
     fireEvent.click(screen.getByRole("button", { name: /Continue to Network/i }));
 
     // NodePort is the default, so don't click LoadBalancer
-    fireEvent.change(screen.getByPlaceholderText("pool-us-west"), {
+    fireEvent.change(await screen.findByPlaceholderText("pool-us-west"), {
       target: { value: "us-west-pool" },
     });
 
@@ -769,7 +769,7 @@ describe("CreateServerWizard review", () => {
     fireEvent.click(screen.getByRole("button", { name: /Continue to Network/i }));
 
     fireEvent.click(screen.getByRole("button", { name: /LoadBalancer/i }));
-    fireEvent.change(screen.getByPlaceholderText("pool-us-west"), {
+    fireEvent.change(await screen.findByPlaceholderText("pool-us-west"), {
       target: { value: "   " },
     });
     fireEvent.change(screen.getByPlaceholderText("203.0.113.50"), {
