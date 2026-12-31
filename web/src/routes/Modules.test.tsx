@@ -6,13 +6,15 @@ import { renderWithQuery } from "@/test/render";
 
 import { ModulesPage } from "./Modules";
 import type { CatalogEntry } from "@/types";
+import { makeModuleUpdate } from "@/test/moduleNotes";
 
-// Modules.tsx calls Modules.catalog/install/upgrade/uninstall — stub
+// Modules.tsx calls Modules.catalog/install/updateWindow/update/uninstall — stub
 // the entire endpoints module so the test asserts on the wire calls
 // without spinning up fetch mocks.
 const catalog = vi.fn();
 const install = vi.fn();
-const upgrade = vi.fn();
+const updateWindow = vi.fn();
+const update = vi.fn();
 const uninstall = vi.fn();
 const removeUpload = vi.fn();
 const listSources = vi.fn();
@@ -22,7 +24,8 @@ vi.mock("@/lib/endpoints", async importOriginal => ({
   Modules: {
     catalog: () => catalog(),
     install: (body: unknown) => install(body),
-    upgrade: (name: string, version: string) => upgrade(name, version),
+    updateWindow: (name: string) => updateWindow(name),
+    update: (name: string, body: unknown) => update(name, body),
     uninstall: (name: string) => uninstall(name),
   },
   ModuleSources: {
@@ -101,7 +104,8 @@ function renderPage() {
 afterEach(() => {
   catalog.mockReset();
   install.mockReset();
-  upgrade.mockReset();
+  updateWindow.mockReset();
+  update.mockReset();
   uninstall.mockReset();
   removeUpload.mockReset();
   listSources.mockReset();
@@ -220,13 +224,19 @@ describe("ModulesPage", () => {
 
   it("upgrades an installed module to the latest version", async () => {
     catalog.mockResolvedValue({ items: [TERRARIA_UPGRADE] });
-    upgrade.mockResolvedValue({});
+    updateWindow.mockResolvedValue(makeModuleUpdate({ targetVersion: "1.1.0", requiresConfirmation: false }));
+    update.mockResolvedValue({});
     renderPage();
 
     await screen.findByText("Terraria");
     await userEvent.click(screen.getByRole("button", { name: /upgrade/i }));
+    await screen.findByRole("heading", { name: "Servers that use this module" });
+    expect(updateWindow).toHaveBeenCalledWith("terraria");
+    expect(update).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Update" }));
 
-    await waitFor(() => expect(upgrade).toHaveBeenCalledWith("terraria", "1.1.0"));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("terraria", { version: "1.1.0" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("uses the latest offered by the actual installation source, including when another catalog is newer", async () => {
@@ -238,10 +248,15 @@ describe("ModulesPage", () => {
       ],
     };
     catalog.mockResolvedValue({items:[entry]});
+    updateWindow.mockResolvedValue(makeModuleUpdate({targetVersion:"2",requiresConfirmation:false}));
+    update.mockResolvedValue({});
     const {client} = renderPage();
     await screen.findByText(/v2 available/);
     await userEvent.click(screen.getByRole("button",{name:"Upgrade"}));
-    await waitFor(() => expect(upgrade).toHaveBeenCalledWith("terraria","2"));
+    await screen.findByRole("heading",{name:"Servers that use this module"});
+    await userEvent.click(screen.getByRole("button",{name:"Update"}));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("terraria",{version:"2"}));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     catalog.mockResolvedValue({items:[{...entry,sources:[entry.sources[1]]}]});
     await client.invalidateQueries({queryKey:["modules-catalog"]});
     await waitFor(() => expect(screen.queryByRole("button",{name:"Upgrade"})).toBeNull());
@@ -423,13 +438,16 @@ describe("ModulesPage", () => {
     );
   });
 
-  it("shows upgrade error on the page", async () => {
+  it("shows upgrade error in the update window", async () => {
     catalog.mockResolvedValue({ items: [TERRARIA_UPGRADE] });
-    upgrade.mockRejectedValue(new Error("permission denied"));
+    updateWindow.mockResolvedValue(makeModuleUpdate({ targetVersion: "1.1.0", requiresConfirmation: false }));
+    update.mockRejectedValue(new Error("permission denied"));
     renderPage();
 
     await screen.findByText("Terraria");
     await userEvent.click(screen.getByRole("button", { name: /upgrade/i }));
+    await screen.findByRole("heading", { name: "Servers that use this module" });
+    await userEvent.click(screen.getByRole("button", { name: "Update" }));
 
     await waitFor(() =>
       expect(screen.getByText(/permission denied/)).toBeInTheDocument(),
