@@ -162,3 +162,26 @@ func TestRender_DropsTrailingBlanks(t *testing.T) {
 		t.Errorf("rendered:\n%s", data)
 	}
 }
+
+func TestRender_NoteAtTheLimitReadsBack(t *testing.T) {
+	note := strings.Repeat("a", MaxNoteSize)
+	data, err := Render([]Release{{Version: "1.0.0", Notes: note}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Parse(data, "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Releases[0].Notes != note {
+		t.Errorf("the note reads back as %d bytes, want %d", len(c.Releases[0].Notes), len(note))
+	}
+}
+
+func TestParse_KeepsTheYAMLError(t *testing.T) {
+	_, err := Parse([]byte("a: [\n"), "")
+	var e *Error
+	if !errors.As(err, &e) || errors.Unwrap(e) == nil {
+		t.Errorf("error %v does not wrap the YAML library's error", err)
+	}
+}

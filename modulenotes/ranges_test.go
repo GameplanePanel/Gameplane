@@ -53,6 +53,9 @@ func TestMissing(t *testing.T) {
 	if got := c.Missing("1.0.0", "3.0.0+build.2", nil); got != nil {
 		t.Errorf("Missing with build metadata = %v", got)
 	}
+	if got := c.Missing("1.0.0", "3.1.0+b", []string{"3.1.0", "2.5.0+a", "2.5.0"}); !slices.Equal(got, []string{"3.1.0+b", "2.5.0+a"}) {
+		t.Errorf("Missing with the same version twice = %v", got)
+	}
 	if got := c.Missing("3.1.0", "3.1.0", offered); got != nil {
 		t.Errorf("Missing for the installed version = %v", got)
 	}
