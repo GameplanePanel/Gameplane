@@ -3710,5 +3710,37 @@
     "width": 800,
     "height": 1146,
     "hash": "06de46f7535d18b48236b8c336f79d49ad055a1ca53a9da4d0170de850556d71"
+  },
+  {
+    "file": "1637919113-1",
+    "figId": "1637919113:1",
+    "name": "Screen/Dialog/Module Update — Version left the catalog",
+    "width": 560,
+    "height": 257,
+    "hash": "d1d20ca55482d495b0a5307e690320cf759c76c2b8d33b949214cd43838f1982"
+  },
+  {
+    "file": "1637919113-41",
+    "figId": "1637919113:41",
+    "name": "Screen/Dialog/Module Update — Already up to date",
+    "width": 560,
+    "height": 167,
+    "hash": "dc04f7711011031ac04362fa1d6381e4711afd22ecd47e876cfa0394a181b7af"
+  },
+  {
+    "file": "1637919113-81",
+    "figId": "1637919113:81",
+    "name": "Screen/Dialog/Module Update — Notes not checked yet",
+    "width": 560,
+    "height": 346,
+    "hash": "189371e376054c6c153ebdc6da5d47be4c3aee2751a63500961abb158ae851b1"
+  },
+  {
+    "file": "1637919113-124",
+    "figId": "1637919113:124",
+    "name": "Screen/Dialog/Module Release Notes — No notes",
+    "width": 560,
+    "height": 187,
+    "hash": "9887014465e1d0dc9d4d2a6a280a653b74562157caf6094990560d612a3dfdc8"
   }
 ]
