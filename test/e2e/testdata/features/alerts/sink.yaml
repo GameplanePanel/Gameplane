@@ -1,0 +1,173 @@
+# Notification sink for the TestFeatureAlerts_ tests. One Python server takes
+# https POSTs (fixture certificate) and SMTP with starttls, implicit TLS or no
+# TLS, and prints each request as a JSON line on stdout.
+# The https path picks the behaviour:
+#   /hook/...            answers 204
+#   /fail/<n>/...        answers 500 to the first n requests on that path
+#   /status/<code>/...   answers <code>
+#   /stall/<seconds>/... answers 204 after <seconds>
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: feature-alerts-sink
+  namespace: gameplane-system
+data:
+  sink.py: |
+    import base64, collections, json, socketserver, ssl, threading, time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain('/tls/tls.crt', '/tls/tls.key')
+    lock = threading.Lock()
+    hits = collections.Counter()
+
+    def record(**fields):
+        fields['at'] = time.time()
+        with lock:
+            print(json.dumps(fields), flush=True)
+
+    class Hook(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get('Content-Length', '0'))).decode()
+            record(proto='http', path=self.path, headers=dict(self.headers.items()), body=body)
+            parts = self.path.split('/')
+            status = 204
+            if parts[1] == 'fail':
+                with lock:
+                    hits[self.path] += 1
+                    if hits[self.path] <= int(parts[2]):
+                        status = 500
+            elif parts[1] == 'status':
+                status = int(parts[2])
+            elif parts[1] == 'stall':
+                time.sleep(int(parts[2]))
+            self.send_response(status)
+            self.end_headers()
+
+    class Mail(socketserver.StreamRequestHandler):
+        def reply(self, line):
+            self.wfile.write((line + '\r\n').encode())
+            self.wfile.flush()
+
+        def secure(self):
+            self.connection = tls.wrap_socket(self.connection, server_side=True)
+            self.rfile = self.connection.makefile('rb')
+            self.wfile = self.connection.makefile('wb')
+
+        def handle(self):
+            port = self.server.server_address[1]
+            encrypted = port == 2465
+            if encrypted:
+                self.secure()
+            user, sender, rcpts = '', '', []
+            self.reply('220 sink ready')
+            while True:
+                line = self.rfile.readline().decode().rstrip('\r\n')
+                if not line:
+                    return
+                verb = line.split(' ')[0].upper()
+                if verb in ('EHLO', 'HELO'):
+                    offer = ['250-sink']
+                    if port == 2525 and not encrypted:
+                        offer.append('250-STARTTLS')
+                    for item in offer:
+                        self.reply(item)
+                    self.reply('250 AUTH PLAIN')
+                elif verb == 'STARTTLS' and port == 2525:
+                    self.reply('220 go ahead')
+                    self.secure()
+                    encrypted = True
+                elif verb == 'AUTH':
+                    user = base64.b64decode(line.split(' ')[2]).decode().split('\0')[1]
+                    record(proto='smtp-auth', port=port, tls=encrypted, user=user)
+                    self.reply('235 ok')
+                elif verb == 'MAIL':
+                    sender = line.split('<')[1].split('>')[0]
+                    self.reply('250 ok')
+                elif verb == 'RCPT':
+                    rcpts.append(line.split('<')[1].split('>')[0])
+                    self.reply('250 ok')
+                elif verb == 'DATA':
+                    self.reply('354 end with .')
+                    data = []
+                    while True:
+                        row = self.rfile.readline().decode().rstrip('\r\n')
+                        if row == '.':
+                            break
+                        data.append(row)
+                    record(proto='smtp', port=port, tls=encrypted, user=user, sender=sender,
+                           to=rcpts, data='\n'.join(data))
+                    self.reply('250 queued')
+                elif verb == 'QUIT':
+                    self.reply('221 bye')
+                    return
+                else:
+                    self.reply('250 ok')
+
+    class MailServer(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    for port in (2525, 2465, 2526):
+        threading.Thread(target=MailServer(('0.0.0.0', port), Mail).serve_forever, daemon=True).start()
+    web = ThreadingHTTPServer(('0.0.0.0', 8443), Hook)
+    web.socket = tls.wrap_socket(web.socket, server_side=True, do_handshake_on_connect=False)
+    web.serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feature-alerts-sink
+  namespace: gameplane-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: feature-alerts-sink }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: feature-alerts-sink }
+    spec:
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: sink
+          image: python:3.14-alpine
+          command: ["python", "-u", "/app/sink.py"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          ports:
+            - { containerPort: 8443 }
+            - { containerPort: 2525 }
+            - { containerPort: 2465 }
+            - { containerPort: 2526 }
+          readinessProbe:
+            tcpSocket: { port: 8443 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: app, mountPath: /app, readOnly: true }
+            - { name: tls, mountPath: /tls, readOnly: true }
+      volumes:
+        - name: app
+          configMap: { name: feature-alerts-sink }
+        - name: tls
+          secret: { secretName: gameplane-e2e-fixture-tls }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: feature-alerts-sink
+  namespace: gameplane-system
+spec:
+  selector: { app.kubernetes.io/name: feature-alerts-sink }
+  ports:
+    - { name: https, port: 8443 }
+    - { name: smtp-starttls, port: 2525 }
+    - { name: smtp-implicit, port: 2465 }
+    - { name: smtp-plain, port: 2526 }

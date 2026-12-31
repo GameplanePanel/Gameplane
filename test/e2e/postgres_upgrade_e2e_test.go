@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -57,9 +58,16 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 	admin := envInstance.APIClient(t, adminUsername, adminPassword)
 	defer admin.Close()
 	name, password, id := envInstance.CreateUser(t, admin, "operator", "e2e-pg-upgrade")
-	// Exercise the published API's supplemental binding model before cutover.
-	checkedWorkloadRequest(t, admin, http.MethodPost, "/users/"+id+"/bindings",
-		map[string]string{"roleName": "viewer", "namespace": "gameplane-games"}, http.StatusCreated)
+	const scopedRole = "e2e-pg-upgrade-reader"
+	legacyAccess := isPre070Release(upgradeFromVersion())
+	if legacyAccess {
+		// Exercise the published API's supplemental binding model before cutover.
+		checkedWorkloadRequest(t, admin, http.MethodPost, "/users/"+id+"/bindings",
+			map[string]string{"roleName": "viewer", "namespace": "gameplane-games"}, http.StatusCreated)
+	} else {
+		createE2EWorkloadRole(t, admin, scopedRole, "local", "gameplane-games", []string{"servers:read"})
+		assignE2EWorkloadRole(t, admin, id, scopedRole, "local", "gameplane-games")
+	}
 	const general = `{"instanceName":"before-upgrade","externalURL":"https://upgrade.example","defaultNamespace":"gameplane-games"}`
 	resp, body, err := admin.DoContext(ctx, http.MethodPut, "/admin/config/general", json.RawMessage(general))
 	if err == nil {
@@ -91,9 +99,10 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 		"--set", "operator.leaderElect=false",
 		"--set", "defaultModuleSource.enabled=false",
 		"--wait", "--timeout", "6m"}
-	migrationDryRun(ctx, t, upgradeArgs, "unfenced legacy PostgreSQL upgrade", "api.accessMaintenance=true")
-	checkpoint := rehearseUpgradeAccessReset(t, upgradeArgs, "gameplane-test/api:"+tag, adminUsername, adminPassword, "")
-	upgrade := exec.CommandContext(ctx, "helm", append(upgradeArgs, "--set-string", "api.accessResetCheckpoint="+checkpoint)...)
+	if checkpoint := prepareUpgradeAccess(t, upgradeArgs, "gameplane-test/api:"+tag, adminUsername, adminPassword, ""); checkpoint != "" {
+		upgradeArgs = append(upgradeArgs, "--set-string", "api.accessResetCheckpoint="+checkpoint)
+	}
+	upgrade := exec.CommandContext(ctx, "helm", upgradeArgs...)
 	if out, err := upgrade.CombinedOutput(); err != nil {
 		t.Fatalf("upgrade the PostgreSQL install from %s: %v\n%s", upgradeFromVersion(), err, out)
 	}
@@ -114,26 +123,38 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 	if err := json.Unmarshal(assertAPIStatus(t, client, "/users/"+id+"/bindings", http.StatusOK), &bindings); err != nil {
 		t.Fatal(err)
 	}
-	if len(bindings) != 1 || bindings[0].Kind != "primary" || bindings[0].RoleName != "operator" || bindings[0].Cluster != "local" || bindings[0].Namespace != "*" {
-		t.Fatalf("only the primary operator role should survive: %+v", bindings)
-	}
-	var review struct {
-		Items []struct {
-			SubjectID                                          json.Number
-			Source, PriorRole, Cluster, Namespace, Disposition string
+	if legacyAccess {
+		if len(bindings) != 1 || bindings[0].Kind != "primary" || bindings[0].RoleName != "operator" || bindings[0].Cluster != "local" || bindings[0].Namespace != "*" {
+			t.Fatalf("only the primary operator role should survive: %+v", bindings)
 		}
-	}
-	if err := json.Unmarshal(assertAPIStatus(t, client, "/access/review", http.StatusOK), &review); err != nil {
-		t.Fatal(err)
-	}
-	retired := false
-	for _, row := range review.Items {
-		if row.SubjectID.String() == id && row.Source == "supplemental" && row.PriorRole == "viewer" && row.Cluster == "local" && row.Namespace == "gameplane-games" && row.Disposition == "pending" {
-			retired = true
+		var review struct {
+			Items []struct {
+				SubjectID                                          json.Number
+				Source, PriorRole, Cluster, Namespace, Disposition string
+			}
 		}
-	}
-	if !retired {
-		t.Fatal("missing review for the retired supplemental role")
+		if err := json.Unmarshal(assertAPIStatus(t, client, "/access/review", http.StatusOK), &review); err != nil {
+			t.Fatal(err)
+		}
+		retired := false
+		for _, row := range review.Items {
+			if row.SubjectID.String() == id && row.Source == "supplemental" && row.PriorRole == "viewer" && row.Cluster == "local" && row.Namespace == "gameplane-games" && row.Disposition == "pending" {
+				retired = true
+			}
+		}
+		if !retired {
+			t.Fatal("missing review for the retired supplemental role")
+		}
+	} else {
+		// Nothing is reset from v0.7.0 on: both roles stay.
+		kept := map[string]string{}
+		for _, b := range bindings {
+			kept[b.Kind+"/"+b.RoleName] = b.Cluster + "/" + b.Namespace
+		}
+		want := map[string]string{"primary/operator": "local/*", "workload/" + scopedRole: "local/gameplane-games"}
+		if !maps.Equal(kept, want) {
+			t.Fatalf("roles after the upgrade = %+v, want %+v", kept, want)
+		}
 	}
 
 	var settings struct {

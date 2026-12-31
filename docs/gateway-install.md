@@ -232,7 +232,7 @@ Node-join token creation and kubeconfig issuance remain local-only operations an
 are unavailable while viewing a remote cluster.
 
 Dashboard permissions are separate from Kubernetes credentials. In the
-cluster’s **Access** tab, preview a workload role with `cluster:read` and
+cluster’s **Roles & Permissions** tab, preview a workload role with `cluster:read` and
 assign it for the whole registration. Leave inherited server roles empty if
 the person only needs infrastructure access. The grant applies on the next
 request and leaves the account's primary panel role unchanged. See
@@ -418,4 +418,4 @@ kubectl --context <remote-context> -n <namespace> delete networkcapture <capture
 
 Record-only deletion does not free retained file storage. The API automatically
 skips file cleanup only for an operator-confirmed never-started capture with no
-recorded pod UID, as described in the [parity design](remote-parity.md).
+recorded pod UID, as described in [failure and rotation behavior](multicluster-agent-gateway.md#failure-and-rotation-behavior).

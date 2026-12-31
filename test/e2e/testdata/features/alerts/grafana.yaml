@@ -1,0 +1,90 @@
+# Grafana with the dashboard sidecar, watching every namespace for ConfigMaps
+# labelled grafana_dashboard=1, as kube-prometheus-stack does.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: feature-alerts-grafana
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: grafana
+  namespace: feature-alerts-grafana
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: feature-alerts-grafana
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: feature-alerts-grafana
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: feature-alerts-grafana }
+subjects:
+  - { kind: ServiceAccount, name: grafana, namespace: feature-alerts-grafana }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  namespace: feature-alerts-grafana
+data:
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: sidecar
+        type: file
+        updateIntervalSeconds: 10
+        options: { path: /tmp/dashboards }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: feature-alerts-grafana
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: grafana }
+  template:
+    metadata:
+      labels: { app: grafana }
+    spec:
+      serviceAccountName: grafana
+      securityContext:
+        fsGroup: 472
+      containers:
+        - name: sidecar
+          image: quay.io/kiwigrid/k8s-sidecar:1.30.3
+          env:
+            - { name: LABEL, value: grafana_dashboard }
+            - { name: LABEL_VALUE, value: "1" }
+            - { name: NAMESPACE, value: ALL }
+            - { name: RESOURCE, value: configmap }
+            - { name: FOLDER, value: /tmp/dashboards }
+            - { name: METHOD, value: WATCH }
+          volumeMounts:
+            - { name: dashboards, mountPath: /tmp/dashboards }
+        - name: grafana
+          image: grafana/grafana:11.6.0
+          env:
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "true" }
+            - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+          ports:
+            - { containerPort: 3000 }
+          readinessProbe:
+            httpGet: { path: /api/health, port: 3000 }
+          volumeMounts:
+            - { name: dashboards, mountPath: /tmp/dashboards }
+            - { name: provisioning, mountPath: /etc/grafana/provisioning/dashboards }
+      volumes:
+        - name: dashboards
+          emptyDir: {}
+        - name: provisioning
+          configMap: { name: grafana-provisioning }

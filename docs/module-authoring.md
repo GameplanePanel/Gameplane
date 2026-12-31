@@ -740,6 +740,9 @@ Semantics:
 - **Each (version + loader) combination gets its own mod volume** —
   switching entries mounts that combo's PVC and leaves the others intact,
   so a Paper plugin set survives a detour through Fabric. See §Mods.
+- Set `gameVersion` on every entry you can. Before a server saves a version
+  change, the dashboard compares `gameVersion` and `loader`, and warns when the
+  new version is older, the loader changes or the order is unknown.
 - At most 64 entries; `loader` must match a key of
   `capabilities.mods.loaders` (or be absent/`vanilla`-style for entries
   with no mod manager). Use the registry's loader token verbatim (e.g.
@@ -1408,6 +1411,13 @@ game's own logfile. Omit it for games that log only to stdout; the Logs
 tab's "Container output" source covers those.
 
 ### Security context
+
+A template that sets no user runs as its image's own default user. That is often
+root, so set a user whenever the image works with one: the game then runs under
+the Restricted profile. Set a positive `fsGroup` with it: a template that sets a
+user without one is refused on a default install. An install with `podSecurity.enforceRestricted=true`
+refuses templates without a positive `runAsUser` and `fsGroup`; see
+[pod security](security.md#pod-security).
 
 Some game images refuse to run as root or require a specific uid. Use
 `spec.security` in the template to set the module default for the pod and

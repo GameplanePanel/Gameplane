@@ -221,6 +221,10 @@ cd test/e2e/cmd/scale-bench
 ./run.sh down
 ```
 
+`make scale-bench STEPS=10,50,100,250` does the first two steps from the
+repository root. Both forms also run on a disposable cluster you name, see
+[test clusters](contributing.md#test-clusters).
+
 Its [README](../test/e2e/cmd/scale-bench/README.md) explains the options and how
 to read the output. CI on a pull request compiles the tool and tests its
 calculations. The benchmark itself runs [once a month](#monthly-run), or on demand:

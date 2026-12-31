@@ -19,15 +19,17 @@ NAMESPACE      ?= gameplane-system
 # -------- target cluster selection --------
 # CLUSTER selects where the dev/deploy targets act:
 #   kind   (default) — a local kind cluster these targets create + load into
-#   remote          — an existing cluster reached via REMOTE_KUBECONFIG
-#                     (e.g. a k3s test cluster)
-# Remote can't use `kind load`, so images must already be in a registry the
+#   remote          — an existing cluster, named by both REMOTE_KUBECONFIG and
+#                     REMOTE_CONTEXT. Neither has a default, so no target ever
+#                     acts on a cluster nobody named. The test targets need a
+#                     disposable one (docs/contributing.md, "Test clusters").
+# The dev targets can't use `kind load` there, so images must already be in a registry the
 # remote nodes can pull (set REGISTRY + run `make dev-push`) and the modules
 # pushed to a registry the in-cluster operator can reach (MODULE_REGISTRY +
 # MODULE_SOURCE_URL). The kind defaults below keep `make dev-up` unchanged.
 CLUSTER           ?= kind
-REMOTE_KUBECONFIG ?= $(HOME)/test-cluster.yaml
-REMOTE_CONTEXT    ?= default
+REMOTE_KUBECONFIG ?=
+REMOTE_CONTEXT    ?=
 MODULE_SOURCE_URL      ?= kind-registry:5000
 MODULE_SOURCE_INSECURE ?= true
 # Dev registries hold unsigned bundles, so the dev install turns off the chart's
@@ -41,11 +43,18 @@ MODULE_SOURCE_VERIFY   ?= false
 # kind-$(KIND_CLUSTER) matches the context name up.sh derives from the same
 # KIND_CLUSTER variable.
 ifeq ($(CLUSTER),remote)
-KUBECONFIG_ENV := KUBECONFIG=$(REMOTE_KUBECONFIG)
+ifeq ($(and $(strip $(REMOTE_KUBECONFIG)),$(strip $(REMOTE_CONTEXT))),)
+$(error CLUSTER=remote needs REMOTE_KUBECONFIG=<file> and REMOTE_CONTEXT=<context>)
+endif
+KUBECONFIG_ENV := KUBECONFIG="$(REMOTE_KUBECONFIG)"
 KUBE_CONTEXT   := $(REMOTE_CONTEXT)
+# What the test scripts read (deploy/kind/target.sh). Always set, so that a
+# leftover shell variable cannot turn a kind run into a remote one.
+TARGET_ENV     := REMOTE_KUBECONFIG="$(REMOTE_KUBECONFIG)" REMOTE_CONTEXT="$(REMOTE_CONTEXT)"
 else
 KUBECONFIG_ENV :=
 KUBE_CONTEXT   := kind-$(KIND_CLUSTER)
+TARGET_ENV     := REMOTE_KUBECONFIG= REMOTE_CONTEXT=
 endif
 
 GO_MODULES     := netguard gameaction gameproto gameversion addon pki telemetryschema themepkg bundlefetch i18n gp-module operator api agent telemetry-receiver sentinel
@@ -199,42 +208,95 @@ e2e-images: ## Build operator/api/agent/fakeoidc images tagged for e2e
 	docker build -t gameplane-test/telemetry-receiver:$(KIND_E2E_TAG) -f telemetry-receiver/Dockerfile .
 	docker build -t gameplane-test/fakeoidc:$(KIND_E2E_TAG) -f test/e2e/Dockerfile.fakeoidc .
 
+# Environment of test/e2e/run.sh: the target and the kind cluster's name and tag.
+E2E_RUN := $(TARGET_ENV) GAMEPLANE_E2E_CLUSTER=$(KIND_E2E_CLUSTER) GAMEPLANE_E2E_TAG=$(KIND_E2E_TAG) test/e2e/run.sh
+
 .PHONY: test-e2e
-test-e2e: ## Run E2E tests (CLUSTER=kind spins an ephemeral cluster; CLUSTER=remote reuses REMOTE_KUBECONFIG)
-	@hack/need.sh $(if $(filter remote,$(CLUSTER)),go kubectl helm,go docker kind kubectl helm)
+test-e2e: ## Run E2E tests (CLUSTER=kind spins an ephemeral cluster; CLUSTER=remote runs every bucket that works there)
+	@hack/need.sh $(if $(filter remote,$(CLUSTER)),go docker kubectl helm jq,go docker kind kubectl helm)
 ifeq ($(CLUSTER),remote)
-	cd test/e2e && GAMEPLANE_E2E_REUSE_CLUSTER=1 \
-		GAMEPLANE_E2E_CONTEXT=$(REMOTE_CONTEXT) KUBECONFIG=$(REMOTE_KUBECONFIG) \
-		go test -tags=e2e -timeout 50m -v ./...
+	$(E2E_RUN) suite
 else
 	$(MAKE) e2e-images
-	cd test/e2e && GAMEPLANE_E2E_CLUSTER=$(KIND_E2E_CLUSTER) GAMEPLANE_E2E_TAG=$(KIND_E2E_TAG) \
+	cd test/e2e && $(TARGET_ENV) GAMEPLANE_E2E_CLUSTER=$(KIND_E2E_CLUSTER) GAMEPLANE_E2E_TAG=$(KIND_E2E_TAG) \
 		go test -tags=e2e -timeout 50m -v ./...
 endif
 
 .PHONY: test-e2e-keep
-test-e2e-keep: ## Re-run E2E tests against an already-up cluster (skip create/destroy)
+test-e2e-keep: ## Re-run E2E tests against an already-up kind cluster (skip create/destroy)
+ifeq ($(CLUSTER),remote)
+	$(error CLUSTER=remote: use test-e2e, which keeps the cluster, or test-e2e-bucket)
+endif
 	cd test/e2e && GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=$(KIND_E2E_CLUSTER) \
 		go test -tags=e2e -timeout 50m -v ./...
 
 .PHONY: test-e2e-bucket
-test-e2e-bucket: ## Run one CI e2e bucket against an already-up cluster (BUCKET=operator|api-auth|api-roles|api-rbac|api-agent|api-mods|ratelimit|bot-fast|bot-heavy|multicluster|upgrade). BUCKET=multicluster additionally needs a second kind cluster up and GAMEPLANE_E2E_CLUSTER_B set to its name (default gameplane-e2e-b).
+test-e2e-bucket: ## Run one CI e2e bucket against an already-up cluster, CLUSTER=kind|remote (BUCKET=operator|api-auth|api-roles|api-rbac|api-agent|api-mods|ratelimit|bot-fast|bot-heavy|multicluster|upgrade). BUCKET=multicluster additionally needs a second kind cluster up and GAMEPLANE_E2E_CLUSTER_B set to its name (default gameplane-e2e-b).
 	@hack/need.sh go kubectl helm
-	cd test/e2e && GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=$(KIND_E2E_CLUSTER) \
-		go test -tags=e2e -timeout 50m -v -run "$$(./buckets.sh regex $(BUCKET))" ./...
+	$(E2E_RUN) bucket "$(BUCKET)"
+
+.PHONY: test-all
+test-all: ## Test every feature on kind, suite after suite, with a result for each feature (many hours; SUITES="operator web-live" runs a few, GAMES=all joins every game)
+	@hack/need.sh go docker kind kubectl helm jq oras cosign npm python3
+	GAMES="$(if $(filter command line environment,$(origin GAMES)),$(GAMES))" test/e2e/all.sh $(SUITES)
+
+.PHONY: test-hardware
+test-hardware: ## Propose long tests that fit the free CPU, memory and disk, and run them side by side (CLUSTER=kind|remote, PLAN=1, RUN=all|games,database, STABILITY=4h, DATABASE=24h, STEPS=10,50, RESUME=<folder>)
+	@hack/need.sh python3 git $(if $(filter remote,$(CLUSTER)),go docker kubectl helm jq,go docker kind kubectl helm jq oras cosign npm)
+	@$(TARGET_ENV) test/e2e/hardware.py $(if $(PLAN),--plan) $(if $(RUN),--run "$(RUN)") $(if $(RESUME),--resume "$(RESUME)") \
+		$(if $(STABILITY),--stability "$(STABILITY)") $(if $(DATABASE),--database "$(DATABASE)") \
+		$(if $(filter command line environment,$(origin STEPS)),--steps "$(STEPS)") $(if $(COMMIT),--commit "$(COMMIT)")
+
+# GAMES=all or a list such as GAMES=terraria,factorio.
+GAMES ?= all
+
+.PHONY: test-join
+test-join: ## Join every game server with a real client, one game after another (CLUSTER=kind|remote, GAMES=all|a,b, JOIN_QUERY=1 adds the query-only games)
+	@hack/need.sh $(if $(filter remote,$(CLUSTER)),go docker kubectl helm jq,go docker kind kubectl helm)
+	$(E2E_RUN) join "$(GAMES)"
 
 .PHONY: e2e-up
-e2e-up: e2e-images ## Bring up the e2e kind cluster + install chart (no tests)
-	./deploy/kind/e2e.sh up $(KIND_E2E_CLUSTER) $(KIND_E2E_TAG)
+e2e-up: e2e-images ## Install the e2e Gameplane without running tests (CLUSTER=kind creates the cluster, CLUSTER=remote uses yours)
+	$(TARGET_ENV) ./deploy/kind/e2e.sh up $(KIND_E2E_CLUSTER) $(KIND_E2E_TAG)
 
 .PHONY: e2e-down
-e2e-down: ## Tear down the e2e kind cluster
-	./deploy/kind/e2e.sh down $(KIND_E2E_CLUSTER)
+e2e-down: ## Delete the e2e kind cluster, or remove the e2e Gameplane from a remote one
+	$(TARGET_ENV) ./deploy/kind/e2e.sh down $(KIND_E2E_CLUSTER)
+
+# -------- long runs --------
+# Tests of hours or a day, on kind or a disposable remote cluster.
+STEPS    ?= 10,50,100
+DURATION ?=
+
+.PHONY: scale-bench scale-stability scale-down
+scale-bench: ## Measure the panel at growing server counts (STEPS=10,50,100, CLUSTER=kind|remote; docs/scalability.md)
+	$(TARGET_ENV) test/e2e/cmd/scale-bench/run.sh up
+	$(TARGET_ENV) test/e2e/cmd/scale-bench/run.sh run --label "steps-$(STEPS)" --steps "$(STEPS)"
+
+scale-stability: ## Run the stability test (DURATION=4h, CLUSTER=kind|remote; docs/stability.md)
+	$(TARGET_ENV) test/e2e/cmd/scale-bench/run.sh up
+	$(TARGET_ENV) test/e2e/cmd/scale-bench/run.sh run --label "soak-$(or $(DURATION),4h)" --soak "$(or $(DURATION),4h)"
+
+scale-down: ## Remove what scale-bench and scale-stability installed
+	$(TARGET_ENV) test/e2e/cmd/scale-bench/run.sh down
+
+.PHONY: db-soak-start db-soak-status db-soak-result db-soak-down
+db-soak-start: ## Start the 24-hour database test in the cluster (DURATION=24h, COMMIT=<commit on master>, CLUSTER=kind|remote)
+	$(TARGET_ENV) test/e2e/cmd/db-soak/run.sh start "$(or $(DURATION),24h)" "$(COMMIT)"
+
+db-soak-status: ## Show how far the database test is
+	$(TARGET_ENV) test/e2e/cmd/db-soak/run.sh status
+
+db-soak-result: ## Print the database test's result; fails unless it passed
+	$(TARGET_ENV) test/e2e/cmd/db-soak/run.sh result
+
+db-soak-down: ## Remove the database test
+	$(TARGET_ENV) test/e2e/cmd/db-soak/run.sh down
 
 # -------- web e2e (Playwright) --------
 # Mock mode: vite + MSW intercepting fetches. No cluster needed.
 # Live mode: vite proxies fetches to a kubectl port-forward globalSetup
-# spawns against the gameplane-e2e cluster. Run after `make e2e-up` and
+# spawns against the e2e cluster (CLUSTER=kind|remote). Run after `make e2e-up` and
 # the Go e2e suite (which writes the admin password to test/e2e/.tmp/).
 
 .PHONY: test-web-e2e-mock
@@ -242,9 +304,11 @@ test-web-e2e-mock: ## Playwright tests against vite + MSW mocks (no cluster)
 	cd web && npm ci && npx playwright install --with-deps chromium && npm run test:e2e:mock
 
 .PHONY: test-web-e2e-live
-test-web-e2e-live: ## Playwright tests against the live e2e cluster (requires e2e-up + Go e2e)
+test-web-e2e-live: ## Playwright tests against the live e2e cluster, CLUSTER=kind|remote (requires e2e-up + test-e2e-bucket BUCKET=api-auth)
 	cd web && npm ci && npx playwright install --with-deps chromium
-	hack/with-panel.sh --context "kind-$${GAMEPLANE_E2E_CLUSTER:-gameplane-e2e}" npm --prefix web run test:e2e:live
+	$(KUBECONFIG_ENV) GAMEPLANE_E2E_CLUSTER=$(KIND_E2E_CLUSTER) \
+		GAMEPLANE_E2E_CONTEXT="$(if $(filter remote,$(CLUSTER)),$(REMOTE_CONTEXT))" \
+		hack/with-panel.sh --context "$(if $(filter remote,$(CLUSTER)),$(REMOTE_CONTEXT),kind-$(KIND_E2E_CLUSTER))" npm --prefix web run test:e2e:live
 
 .PHONY: screenshots
 screenshots: ## Capture dashboard screenshots via Playwright mock mode (CI or maintainers; agents do not run it locally, OD-15)
@@ -303,7 +367,7 @@ check-old-chart-settings: ## Verify no doc names a setting that moved to an add-
 	hack/check-old-chart-settings.sh
 
 .PHONY: check-chart-size
-check-chart-size: ## Verify every packaged chart fits its size budget (spec 058; needs helm)
+check-chart-size: ## Verify no chart is too big to install, as the release does (spec 058; needs helm)
 	hack/check-chart-size.sh
 
 .PHONY: check-coverage-gaps
@@ -514,7 +578,7 @@ dev-install: ## Install Gameplane Helm chart into the selected cluster
 	# reports: never let CI or dev installs reach the project provider
 	# (spec 022 R17).
 	$(KUBECONFIG_ENV) helm upgrade --install $(CHART_RELEASE) $(CHART_DIR) \
-		--kube-context $(KUBE_CONTEXT) \
+		--kube-context "$(KUBE_CONTEXT)" \
 		--namespace $(NAMESPACE) --create-namespace \
 		--set-string "image.tag=$(TAG)" \
 		--set-string "image.registry=$(REGISTRY)" \
@@ -527,13 +591,16 @@ dev-install: ## Install Gameplane Helm chart into the selected cluster
 		--set-string "image.tag=$(TAG)" --set-string "image.registry=$(REGISTRY)"
 
 .PHONY: dr-drill
-dr-drill: ## Rehearse a whole-cluster loss on throwaway kind clusters (docs/disaster-recovery.md)
+dr-drill: ## Rehearse a whole-cluster loss on throwaway kind clusters, kind only (docs/disaster-recovery.md)
+ifeq ($(CLUSTER),remote)
+	$(error dr-drill deletes a whole cluster and builds a new one, so it only runs on its own kind clusters)
+endif
 	deploy/kind/disaster-recovery-drill.sh
 
 dev-down: ## Tear down: delete the kind cluster, or uninstall on a remote cluster
 ifeq ($(CLUSTER),remote)
-	$(KUBECONFIG_ENV) hack/install-addons.sh --uninstall --kube-context $(KUBE_CONTEXT) --namespace $(NAMESPACE) $(ADDONS)
-	$(KUBECONFIG_ENV) helm uninstall $(CHART_RELEASE) --kube-context $(KUBE_CONTEXT) --namespace $(NAMESPACE)
+	$(KUBECONFIG_ENV) hack/install-addons.sh --uninstall --kube-context "$(KUBE_CONTEXT)" --namespace $(NAMESPACE) $(ADDONS)
+	$(KUBECONFIG_ENV) helm uninstall $(CHART_RELEASE) --kube-context "$(KUBE_CONTEXT)" --namespace $(NAMESPACE)
 else
 	kind delete cluster --name $(KIND_CLUSTER)
 endif
@@ -570,4 +637,6 @@ test-ci-scope: ## Verify dependency-aware CI and image selection (CI only)
 	python3 -m unittest discover -s hack -p 'test_check_changed_coverage.py' -v
 	python3 -m unittest discover -s hack -p 'test_move_parity.py' -v
 	python3 -m unittest discover -s hack -p 'test_release_report.py' -v
+	python3 -m unittest discover -s hack -p 'test_feature_report.py' -v
+	python3 -m unittest discover -s hack -p 'test_hardware.py' -v
 	python3 -m unittest discover -s hack -p 'test_scalability_docs.py' -v

@@ -1,0 +1,39 @@
+# The operator's local module directory: a claim filled from the ConfigMap
+# e2e-content-local-bundle before the chart mounts it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: e2e-content-local
+  namespace: gameplane-system
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 16Mi }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: e2e-content-local-fill
+  namespace: gameplane-system
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: fill
+          image: busybox:1.36
+          command: ["sh", "-ec"]
+          args:
+            - |
+              mkdir -p /data/e2e-content-local
+              cp -L /bundle/* /data/e2e-content-local/
+              chmod -R a+rX /data
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: bundle, mountPath: /bundle }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: e2e-content-local }
+        - name: bundle
+          configMap: { name: e2e-content-local-bundle }

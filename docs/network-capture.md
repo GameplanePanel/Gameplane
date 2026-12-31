@@ -19,9 +19,10 @@ first: both ways need extra rights in the cluster.
 
 ### With Restricted game pods (the default)
 
-`podSecurity.enforceRestricted` is `true` by default. Game pods then never get a
-recorder. A separate worker with host-level rights records instead. The security
-section above explains the risks and which clusters are supported.
+`podSecurity.enforceRestricted` is `auto` by default. With `auto` or `true`,
+game pods never get a recorder. A separate worker with host-level rights records
+instead. The security section above explains the risks and which clusters are
+supported.
 
 1. Set the Helm value `capture.enabled: true` in the main chart.
 2. Install the [add-on](addons.md) for the separate worker:
