@@ -28,6 +28,34 @@ allowed_listeners=(
   'operator/internal/controller/archive_worker_pods.go: if p.Serve {'
 )
 
+# Every line of Go code that says http:// without calling a part.
+allowed_addresses=(
+  # The game itself, on the loopback address of its own Pod.
+  'agent/internal/rcon/palworld.go: baseURL:             fmt.Sprintf("http://%s", net.JoinHostPort(host, fmt.Sprint(port))),'
+  # Reads the scheme of an address an admin gave, and refuses or upgrades it.
+  'api/cmd/audit_bridge.go: rest, plain := strings.CutPrefix(url, "http://")'
+  'api/internal/audit/s3.go: if cfg.Insecure && netguard.RequireHTTPS("http://"+cfg.Endpoint) != nil {'
+  'api/internal/handlers/cluster_actions.go: endpoint := strings.TrimPrefix(strings.TrimPrefix(h.apiServerHost(), "https://"), "http://")'
+  # Refuses remote addresses in a theme.
+  'themepkg/css.go: if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(ref, "//") {'
+)
+
+# without drops the lines "file:line:code" that are listed as "file: code".
+without() {
+  local found file code allowed ok
+  while IFS= read -r found; do
+    [ -n "${found}" ] || continue
+    file="${found%%:*}"
+    code="${found#*:*:}"
+    code="${code#"${code%%[![:space:]]*}"}"
+    ok=0
+    for allowed in "$@"; do
+      if [ "${file}: ${code}" = "${allowed}" ]; then ok=1; fi
+    done
+    [ "${ok}" -eq 1 ] || printf '%s\n' "${found}"
+  done
+}
+
 # git grep exits 1 when nothing matches, which is the good case here. Assign the
 # result to a variable before anything else: a failure then ends the script.
 search() {
@@ -44,8 +72,9 @@ failed=0
 charts="$(search -nIE 'http://' -- 'charts' 'deploy/standalone/*.yaml' 'web/nginx.conf.template' \
   ':!charts/tests' ':(exclude,glob)charts/*/tests/**' ':(exclude,glob)charts/**/testdata/**' \
   ':(exclude,glob)charts/**/crds/**' ':!charts/gameplane/crd-manifests' ':(exclude,glob)charts/**/*.md')"
-# Go code names a whole address only where it calls one or has a default.
-defaults="$(search -nIE '["`]http://[A-Za-z0-9[]' -- '*.go' ':!*_test.go' ':!test' ':!specs' ':!gp-module')"
+# A Go part may put the name together later, so the scheme alone counts.
+defaults="$(search -nIE '["`]http://' -- '*.go' ':!*_test.go' ':!test' ':!specs' ':!gp-module')"
+defaults="$(without "${allowed_addresses[@]}" <<<"${defaults}")"
 # A comment may explain that http:// is refused. Addresses on the machine
 # itself are taken out one by one: another one on the same line still counts.
 addresses="$(printf '%s\n' "${charts}" "${defaults}" |
@@ -60,9 +89,9 @@ fi
 
 listens="$(search -hE 'listen[[:space:]]' -- web/nginx.conf.template)"
 # One directive per line, wherever it stands.
-ports="$(sed 's/#.*//' <<<"${listens}" |
-  { grep -oE '(^|[[:space:];{])listen[[:space:]]+[^;]*;?' || true; } |
-  { grep -vE 'listen[[:space:]]+(\[::\]:)?(8081|[0-9]+ ssl)[ ;]' || true; })"
+ports="$(sed 's/#.*//' <<<"${listens}" | tr ';{}' '\n\n\n' |
+  { grep -E '^[[:space:]]*listen[[:space:]]' || true; } |
+  { grep -vE 'listen[[:space:]]+(\[::\]:)?(8081|[0-9]+ ssl)([[:space:]]|$)' || true; })"
 if [ -n "${ports}" ]; then
   echo "web/nginx.conf.template listens without TLS on a port that is not its health port:" >&2
   echo "${ports}" >&2
@@ -70,22 +99,13 @@ if [ -n "${ports}" ]; then
 fi
 
 listeners="$(search -nIE '\.ListenAndServe([^T]|$)|\.Serve([^A-Za-z]|$)' -- '*.go' ':!*_test.go' ':!test' ':!specs' ':!gp-module')"
-while IFS= read -r found; do
-  [ -n "${found}" ] || continue
-  # file:line:code, with the code trimmed.
-  file="${found%%:*}"
-  code="${found#*:*:}"
-  code="${code#"${code%%[![:space:]]*}"}"
-  ok=0
-  for allowed in "${allowed_listeners[@]}"; do
-    if [ "${file}: ${code}" = "${allowed}" ]; then ok=1; fi
-  done
-  if [ "${ok}" -eq 0 ]; then
-    echo "This line opens a listener without TLS: ${found}" >&2
-    echo "Use pki.Server for its TLS configuration, or list the line in hack/check-internal-tls.sh with a reason." >&2
-    failed=1
-  fi
-done <<<"${listeners}"
+plain="$(without "${allowed_listeners[@]}" <<<"${listeners}")"
+if [ -n "${plain}" ]; then
+  echo "These lines open a listener without TLS:" >&2
+  echo "${plain}" >&2
+  echo "Use pki.Server for its TLS configuration, or list the line in hack/check-internal-tls.sh with a reason." >&2
+  failed=1
+fi
 
 [ "${failed}" -eq 0 ] || exit 1
 echo "✓ No connection inside an install is plain HTTP"

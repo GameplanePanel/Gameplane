@@ -382,6 +382,7 @@ jobs:
               # Go changes start this job through `lint`, charts run the check in `chart render`.
               - 'hack/check-internal-tls.sh'
               - 'hack/test_check_internal_tls.py'
+              - 'test/e2e/fixtures/wire-tap.py'
               - 'web/nginx.conf.template'
               - 'deploy/standalone/compose.yaml'
               - 'hack/check-doc-versions.sh'

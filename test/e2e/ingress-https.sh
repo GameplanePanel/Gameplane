@@ -25,6 +25,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
 "${kubectl[@]}" create secret tls gameplane-web-test --cert="${work}/tls.crt" --key="${work}/tls.key"
 "${kubectl[@]}" create secret generic gameplane-ingress-ca --from-file=ca.crt="${work}/tls.crt"
 "${kubectl[@]}" apply -f test/e2e/fixtures/ingress-backend.yaml
+# The server reads its certificate at the start only, and this one is new.
+"${kubectl[@]}" rollout restart deployment/gameplane-web
 "${kubectl[@]}" rollout status deployment/gameplane-web --timeout=120s
 
 # render prints the chart's Ingresses for a host, with the given extra values.

@@ -489,8 +489,12 @@ func checkReplaceCA(t *testing.T, admin *APIClient) {
 		t.Errorf("the CA is still %s", old)
 	}
 	// One more minute on the new CA alone, while the files reach the Pods.
+	onOldCA := use.count()
 	time.Sleep(time.Minute)
 	use.stop(t)
+	if now := use.count(); now.requests == onOldCA.requests || now.listings == onOldCA.listings {
+		t.Errorf("nothing used the panel on the new CA: %+v, before %+v", now, onOldCA)
+	}
 
 	after, err := podStates(ctx)
 	if err != nil {
@@ -519,8 +523,24 @@ type inUse struct {
 	cancel   context.CancelFunc
 	done     sync.WaitGroup
 	mu       sync.Mutex
-	requests int
+	good     uses
 	problems []string
+}
+
+// uses counts what succeeded.
+type uses struct{ requests, listings int }
+
+func (u *inUse) count() uses {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.good
+}
+
+func (u *inUse) add(requests, listings int) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.good.requests += requests
+	u.good.listings += listings
 }
 
 func (u *inUse) problem(format string, args ...any) {
@@ -535,10 +555,7 @@ func (u *inUse) stop(t *testing.T) {
 	t.Helper()
 	u.cancel()
 	u.done.Wait()
-	t.Logf("%d requests during the replacement", u.requests)
-	if u.requests == 0 {
-		t.Error("nothing used the panel")
-	}
+	t.Logf("%+v during the replacement", u.count())
 	for _, problem := range u.problems {
 		t.Error(problem)
 	}
@@ -591,15 +608,23 @@ func useDuring(t *testing.T, admin *APIClient) *inUse {
 				return
 			case <-ticker.C:
 			}
-			if err := freshRequest(ctx, admin, apiPort); err != nil && ctx.Err() == nil {
+			if err := freshRequest(ctx, admin, apiPort); err == nil {
+				u.add(1, 0)
+			} else if ctx.Err() == nil {
 				u.problem("request: %v", err)
 			}
-			if _, err := sftpEntryNames(files, "/"+tlsServer); err != nil && ctx.Err() == nil {
+			// A listing that hangs would end only with the test, and look like it.
+			hangs := time.AfterFunc(30*time.Second, func() {
+				u.problem("SFTP session: a listing took over 30 seconds")
+				_ = conn.Close()
+			})
+			_, err := sftpEntryNames(files, "/"+tlsServer)
+			hangs.Stop()
+			if err == nil {
+				u.add(0, 1)
+			} else if ctx.Err() == nil {
 				u.problem("SFTP session: %v", err)
 			}
-			u.mu.Lock()
-			u.requests++
-			u.mu.Unlock()
 		}
 	})
 	return u
