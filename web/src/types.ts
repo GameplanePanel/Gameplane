@@ -1010,7 +1010,7 @@ export interface RestoreUploadStatus {
 
 // Mirrors operator RestoreSafetyCopyStatus (spec 048).
 export interface RestoreSafetyCopyStatus {
-  phase?: "Taking" | "Copying" | "RollingBack" | "RolledBack" | "Kept" | "Removed";
+  phase?: "Taking" | "Copying" | "RollingBack" | "RolledBack" | "Kept" | "Lost" | "Removed";
   volumes?: Array<{ name: string; state: "Saving" | "Saved" | "Replacing" | "Replaced" | "Restoring" | "Restored" }>;
   rollbackAttempts?: number;
   lastRollbackError?: string;

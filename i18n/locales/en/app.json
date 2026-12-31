@@ -5747,6 +5747,10 @@
     "defaultMessage": "Kept until",
     "description": "Upload dialog: row label for when the kept old data is deleted"
   },
+  "web.components.backups.upload_backup_dialog.lost_hint": {
+    "defaultMessage": "Putting the old data back failed, and the volume that held it is gone. The server's data may be partly replaced. The server stays stopped.",
+    "description": "Upload dialog: text when the copy failed, the old data could not be put back and the volume holding it is gone"
+  },
   "web.components.backups.upload_backup_dialog.next": {
     "defaultMessage": "Next",
     "description": "Upload dialog: button that uploads the chosen file and moves to the next step; keep it short"
@@ -5816,7 +5820,7 @@
     "description": "Upload dialog: danger heading before confirming; {server} is the server name"
   },
   "web.components.backups.upload_backup_dialog.replaces_rollback": {
-    "defaultMessage": "If the copy fails, the old data is put back and the server stays stopped.",
+    "defaultMessage": "If the copy fails, Gameplane tries to put the old data back and keeps it for an administrator if that fails.",
     "description": "Upload dialog: second line of the danger note; what happens when the copy fails"
   },
   "web.components.backups.upload_backup_dialog.replaces_stop": {
@@ -5930,6 +5934,14 @@
   "web.components.backups.upload_backup_dialog.top_folder_question": {
     "defaultMessage": "Every file is inside one folder, \"{folder}\". Where should the files go?",
     "description": "Upload dialog: question above two choices on the review step, shown when all files of a plain archive sit in one top folder; {folder} is that folder's name"
+  },
+  "web.components.backups.upload_backup_dialog.unchanged": {
+    "defaultMessage": "Nothing changed",
+    "description": "Upload dialog: subtitle when the copy failed before any of the server's data changed"
+  },
+  "web.components.backups.upload_backup_dialog.unchanged_hint": {
+    "defaultMessage": "The copy failed before any of the server's data changed. The server was started again.",
+    "description": "Upload dialog: text when the copy failed before any data changed and the server was started again"
   },
   "web.components.backups.upload_backup_dialog.upload_failed": {
     "defaultMessage": "The upload failed. Try again.",
