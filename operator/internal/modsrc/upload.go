@@ -30,13 +30,20 @@ type uploadFetcher struct {
 }
 
 func (f *uploadFetcher) Index(ctx context.Context) ([]gameplanev1alpha1.ModuleEntry, []string, error) {
+	entries, _, warnings, err := f.IndexChangelogs(ctx)
+	return entries, warnings, err
+}
+
+func (f *uploadFetcher) IndexChangelogs(ctx context.Context) ([]gameplanev1alpha1.ModuleEntry, map[string][]byte, []string, error) {
 	bundles, warnings, err := f.scan(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	changelogs := make(map[string][]byte, len(bundles))
 	entries := make([]gameplanev1alpha1.ModuleEntry, 0, len(bundles))
 	for _, b := range bundles {
 		meta := b.bundle.Metadata
+		changelogs[meta.Name] = b.bundle.Changelog
 		entries = append(entries, gameplanev1alpha1.ModuleEntry{
 			Name:          meta.Name,
 			DisplayName:   meta.DisplayName,
@@ -44,6 +51,7 @@ func (f *uploadFetcher) Index(ctx context.Context) ([]gameplanev1alpha1.ModuleEn
 			Game:          meta.Game,
 			Categories:    meta.Categories,
 			Icon:          meta.Icon,
+			Homepage:      meta.Homepage,
 			Reference:     "upload:" + b.configMap,
 			Versions:      []string{meta.Version},
 			LatestVersion: meta.Version,
@@ -51,7 +59,7 @@ func (f *uploadFetcher) Index(ctx context.Context) ([]gameplanev1alpha1.ModuleEn
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
-	return entries, warnings, nil
+	return entries, changelogs, warnings, nil
 }
 
 func (f *uploadFetcher) Pull(ctx context.Context, name, version string) (*Bundle, error) {

@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/GameplanePanel/gameplane/bundlefetch/oci"
+	"github.com/GameplanePanel/gameplane/modulenotes"
 )
 
 // Canonical file names inside a module bundle, regardless of transport:
@@ -24,6 +25,8 @@ const (
 	FileTemplate = "template.yaml"
 	FileReadme   = "README.md"
 	FileIcon     = "icon.png"
+	// FileChangelog holds the release notes (package modulenotes).
+	FileChangelog = modulenotes.FileName
 )
 
 // Metadata mirrors the on-disk module.yaml schema documented in
@@ -83,6 +86,12 @@ type Bundle struct {
 	// was therefore not read. Locales never
 	// holds them; the reconciler reports them as LocalesTooLarge.
 	OversizedLocales []string
+
+	// Changelog is the raw changelog.yaml, or nil when the bundle ships none.
+	// The content is unvalidated: an empty file is not nil, and a file over
+	// oci.MaxChangelogLayerSize is oci.OversizedChangelog, so both are reported
+	// as unreadable and not as missing.
+	Changelog []byte
 }
 
 // FromFiles assembles and validates a Bundle from its files, keyed by
@@ -113,6 +122,12 @@ func FromFiles(digest string, files map[string][]byte) (*Bundle, error) {
 		b.Locales = locales
 	}
 	b.OversizedLocales = oversized
+	if log, ok := files[FileChangelog]; ok {
+		b.Changelog = append([]byte{}, log...)
+		if len(log) > oci.MaxChangelogLayerSize {
+			b.Changelog = oci.OversizedChangelog
+		}
+	}
 	return b, nil
 }
 

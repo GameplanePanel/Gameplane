@@ -28,6 +28,24 @@ type Fetcher interface {
 	Pull(ctx context.Context, name, version string) (*Bundle, error)
 }
 
+// ChangelogIndexer is a Fetcher that also returns the raw changelog.yaml of each
+// module it read during the index, keyed by module name, so the caller does not
+// have to pull every bundle a second time. A module that was read and ships no
+// file has a nil value; a module that could not be read has no key.
+type ChangelogIndexer interface {
+	IndexChangelogs(ctx context.Context) (entries []gameplanev1alpha1.ModuleEntry, changelogs map[string][]byte, warnings []string, err error)
+}
+
+// Index reads the catalog and the changelogs of f. The changelogs are nil when f
+// cannot return them.
+func Index(ctx context.Context, f Fetcher) (entries []gameplanev1alpha1.ModuleEntry, changelogs map[string][]byte, warnings []string, err error) {
+	if ci, ok := f.(ChangelogIndexer); ok {
+		return ci.IndexChangelogs(ctx)
+	}
+	entries, warnings, err = f.Index(ctx)
+	return entries, nil, warnings, err
+}
+
 // Options carries operator-level configuration that individual fetchers
 // need (set from CLI flags, not from the ModuleSource spec).
 type Options struct {
