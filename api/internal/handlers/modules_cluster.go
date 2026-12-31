@@ -15,7 +15,7 @@ import (
 
 // MountModulesWithRegistry retains central module ownership in combined installs.
 // Without a local cluster the caller must select the operator that owns modules.
-func MountModulesWithRegistry(r chi.Router, reg *kube.Registry, namespace string) {
+func MountModulesWithRegistry(r chi.Router, reg *kube.Registry, namespace string, opts ...ModulesOption) {
 	if reg.Default() != nil {
 		r.Group(func(local chi.Router) {
 			local.Use(func(next http.Handler) http.Handler {
@@ -26,7 +26,7 @@ func MountModulesWithRegistry(r chi.Router, reg *kube.Registry, namespace string
 					next.ServeHTTP(w, req)
 				})
 			})
-			mountModules(local, reg, reg.Default(), namespace)
+			mountModules(local, reg, reg.Default(), namespace, opts)
 		})
 		return
 	}
@@ -47,7 +47,7 @@ func MountModulesWithRegistry(r chi.Router, reg *kube.Registry, namespace string
 		}
 		// A request owns its handler/client; never mutate shared selection.
 		selected := chi.NewRouter()
-		mountModules(selected, reg, k, namespace)
+		mountModules(selected, reg, k, namespace, opts)
 		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, chi.NewRouteContext())
 		selected.ServeHTTP(w, req.WithContext(ctx))
 	}

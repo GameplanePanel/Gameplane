@@ -16,6 +16,7 @@ import (
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/preview"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/scaffold"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/validator"
+	"github.com/GameplanePanel/gameplane/modulenotes"
 )
 
 // BuilderPortDef specifies a network port configuration during scaffolding.
@@ -45,12 +46,16 @@ type BuilderScaffoldResponse struct {
 	TemplateYaml string `json:"templateYaml"`
 	ReadmeMd     string `json:"readmeMd"`
 	IconBase64   string `json:"iconBase64,omitempty"`
+	// ChangelogYaml holds the first release note.
+	ChangelogYaml string `json:"changelogYaml,omitempty"`
 }
 
 // BuilderValidateRequest carries module and template YAML for offline verification.
 type BuilderValidateRequest struct {
 	ModuleYaml   string `json:"moduleYaml"`
 	TemplateYaml string `json:"templateYaml"`
+	// ChangelogYaml holds the release notes. Optional.
+	ChangelogYaml string `json:"changelogYaml,omitempty"`
 }
 
 // BuilderValidateResponse returns findings from instant offline verification.
@@ -108,6 +113,8 @@ type BuilderExportRequest struct {
 	ReadmeMd     string `json:"readmeMd"`
 	IconBase64   string `json:"iconBase64,omitempty"`
 	TargetSource string `json:"targetSource,omitempty"`
+	// ChangelogYaml holds the release notes. Optional.
+	ChangelogYaml string `json:"changelogYaml,omitempty"`
 }
 
 // BuilderExportResponse describes the cluster installation result when targetSource is provided.
@@ -165,6 +172,8 @@ func (h modulesHandler) builderScaffold(w http.ResponseWriter, req *http.Request
 		TemplateYaml: files.TemplateYAML,
 		ReadmeMd:     files.ReadmeMD,
 		IconBase64:   files.IconBase64,
+
+		ChangelogYaml: files.ChangelogYAML,
 	}
 	if h.moduleActor(w, req, nil) == nil {
 		return
@@ -193,6 +202,9 @@ func (h modulesHandler) builderValidate(w http.ResponseWriter, req *http.Request
 		"template.yaml": []byte(body.TemplateYaml),
 		"README.md":     []byte("# " + dirName + "\n"),
 		"icon.png":      archetypes.PlaceholderIconBytes(),
+	}
+	if body.ChangelogYaml != "" {
+		files[modulenotes.FileName] = []byte(body.ChangelogYaml)
 	}
 
 	report, err := validator.ValidateFiles(dirName, files, validator.ValidateOptions{
@@ -343,6 +355,9 @@ func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) 
 		"module.yaml":   []byte(body.ModuleYaml),
 		"template.yaml": []byte(body.TemplateYaml),
 		"README.md":     []byte(readme),
+	}
+	if body.ChangelogYaml != "" {
+		files[modulenotes.FileName] = []byte(body.ChangelogYaml)
 	}
 
 	if body.IconBase64 != "" {

@@ -7,6 +7,8 @@
 //   - POST   /modules                   — install: create a Module CR
 //   - GET    /modules/{name}/locales/{tag} — module translations for a language
 //   - PATCH  /modules/{name}            — upgrade: patch spec.version
+//   - GET, POST /modules/{name}/update  — release notes of an update, and the
+//                                         update itself (module_changelog.go)
 //   - DELETE /modules/{name}            — uninstall: delete the Module CR
 //
 // Catalog data is read directly from ModuleSource.status.modules — the
@@ -17,29 +19,42 @@
 package handlers
 
 import (
-	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
 // MountModules wires the /modules surface onto r. namespace holds the
 // uploaded bundle and translation ConfigMaps.
-func MountModules(r chi.Router, k *kube.Client, namespace string) {
-	mountModules(r, nil, k, namespace)
+func MountModules(r chi.Router, k *kube.Client, namespace string, opts ...ModulesOption) {
+	mountModules(r, nil, k, namespace, opts)
 }
 
-func mountModules(r chi.Router, reg *kube.Registry, k *kube.Client, namespace string) {
+// ModulesOption sets an optional dependency of the module routes.
+type ModulesOption func(*modulesHandler)
+
+// WithModuleAudit records confirmed module updates in auditor. Without it, an
+// update that needs a confirmation is refused.
+func WithModuleAudit(auditor *audit.Auditor) ModulesOption {
+	return func(h *modulesHandler) { h.auditor = auditor }
+}
+
+func mountModules(r chi.Router, reg *kube.Registry, k *kube.Client, namespace string, opts []ModulesOption) {
 	h := modulesHandler{k: k, namespace: namespace}
+	for _, opt := range opts {
+		opt(&h)
+	}
 	r.Route("/modules", func(r chi.Router) {
 		r.Use(catalogAccess(reg, nil, k))
 		r.Get("/", h.listInstalled)
@@ -51,6 +66,7 @@ func mountModules(r chi.Router, reg *kube.Registry, k *kube.Client, namespace st
 		r.Post("/sources/{name}/upload", h.uploadBundle)
 		r.Delete("/sources/{name}/upload/{module}", h.deleteUpload)
 		r.Get("/catalog", h.catalog)
+		r.Get("/catalog/{module}/changelog", h.catalogChangelog)
 		r.Route("/builder", func(r chi.Router) {
 			r.Get("/archetypes", h.builderArchetypes)
 			r.Post("/scaffold", h.builderScaffold)
@@ -59,6 +75,9 @@ func mountModules(r chi.Router, reg *kube.Registry, k *kube.Client, namespace st
 			r.Post("/export", h.builderExport)
 		})
 		r.Get("/{name}/locales/{tag}", h.getLocales)
+		r.Get("/{name}/changelog", h.installedChangelog)
+		r.Get("/{name}/update", h.getUpdate)
+		r.Post("/{name}/update", h.update)
 		r.Get("/{name}", h.getInstalled)
 		r.Patch("/{name}", h.upgrade)
 		r.Delete("/{name}", h.uninstall)
@@ -68,6 +87,7 @@ func mountModules(r chi.Router, reg *kube.Registry, k *kube.Client, namespace st
 type modulesHandler struct {
 	k         *kube.Client
 	namespace string
+	auditor   *audit.Auditor
 }
 
 // SourceRef names one ModuleSource offering a catalog entry, with its
@@ -124,6 +144,18 @@ type CatalogEntry struct {
 	// UI can show a rollback target; the operator owns the rollback itself.
 	PreviousVersion string `json:"previousVersion,omitempty"`
 	PreviousDigest  string `json:"previousDigest,omitempty"`
+	// ChangelogState tells whether the release notes of the offered version can
+	// be read. It is absent until the operator indexed them.
+	ChangelogState string `json:"changelogState,omitempty"`
+	// UpdateVersion is the newest version in the source this copy was installed
+	// from, when that is newer than the installed one.
+	UpdateVersion string `json:"updateVersion,omitempty"`
+	// UpdateImportant is true when that update passes an important or unreadable
+	// release note that is not confirmed.
+	UpdateImportant bool `json:"updateImportant,omitempty"`
+	// HeldUpdate mirrors Module.status.heldUpdate: the version that a module
+	// without a fixed version does not install by itself.
+	HeldUpdate map[string]any `json:"heldUpdate,omitempty"`
 }
 
 type catalogResponse struct {
@@ -252,18 +284,8 @@ func (h modulesHandler) upgrade(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	metadata := map[string]any{"uid": current.GetUID(), "resourceVersion": current.GetResourceVersion()}
-	if uid != "" {
-		metadata["annotations"] = map[string]any{"gameplane.local/approved-source-uid": uid}
-	}
-	patch := map[string]any{"metadata": metadata, "spec": map[string]any{"version": in.Version}}
-	body, _ := json.Marshal(patch)
-	updated, err := h.k.Dynamic.Resource(kube.GVRModule).Patch(
-		req.Context(), name, types.MergePatchType, body, metav1.PatchOptions{},
-	)
-	if u := h.moduleActor(w, req, err); u != nil {
-		writeJSON(w, publicInstallation(req, u, updated))
-	}
+	passed := h.passedNotes(req.Context(), current, in.Version)
+	h.patchModule(w, req, current, uid, map[string]any{"version": in.Version}, passed)
 }
 
 // readyConditionReason returns the machine-readable reason of the Module's
@@ -286,7 +308,8 @@ func readyConditionReason(obj map[string]any) string {
 	return ""
 }
 
-// catalog merges available packages by name. Only callers with installation
+// catalog merges available packages by name, with one row for each installed copy
+// of a module. Only callers with installation
 // read access receive the cluster's installed versions and status.
 func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 	sources, err := h.k.Dynamic.Resource(kube.GVRModuleSource).List(req.Context(), metav1.ListOptions{})
@@ -306,6 +329,7 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 	}
 
 	merged := map[string]*CatalogEntry{}
+	offers := map[string]*moduleOffer{} // by source and module name
 	for i := range sources.Items {
 		src := &sources.Items[i]
 		for _, m := range sourcePackages(src) {
@@ -330,15 +354,19 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 				e.Icon = ic
 			}
 			offering := moduleOffering(src, m)
+			offer := &moduleOffer{source: src, row: m, SourceRef: offering}
+			offers[src.GetName()+"/"+name] = offer
 			e.Sources = appendUniqueSource(e.Sources, offering)
 			e.Versions = mergeVersions(e.Versions, offering.Versions)
 			if lv := offering.LatestVersion; lv != "" && (e.LatestVersion == "" || semverDescending(lv, e.LatestVersion)) {
 				e.LatestVersion = lv
 				e.Digest, _ = m["digest"].(string)
+				e.ChangelogState = string(offer.state())
 			}
 		}
 	}
 
+	var copies []*CatalogEntry
 	for i := range mods.Items {
 		mod := &mods.Items[i]
 		modName, _, _ := unstructured.NestedString(mod.Object, "spec", "name")
@@ -364,6 +392,13 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 			e = &CatalogEntry{Name: modName, Sources: []SourceRef{}}
 			merged[modName] = e
 		}
+		if e.Installed {
+			// Another copy of the same module: it has its own version, source and
+			// state, so it gets its own row.
+			again := availableEntry(e)
+			e = &again
+			copies = append(copies, e)
+		}
 		e.Installed = true
 		e.InstalledVersion = appliedVersion
 		e.InstalledFrom = srcName
@@ -378,10 +413,11 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 		e.PreviousDigest = previousDigest
 		e.PinnedVersion = pinnedVersion
 		e.Reason = reason
+		e.setUpdate(mod, offers[srcName+"/"+modName])
 	}
 
-	out := catalogResponse{Items: make([]CatalogEntry, 0, len(merged))}
-	for _, e := range merged {
+	out := catalogResponse{Items: make([]CatalogEntry, 0, len(merged)+len(copies))}
+	for _, e := range slices.AppendSeq(copies, maps.Values(merged)) {
 		// Belt-and-suspenders: whatever path built e, Sources must never
 		// serialize as null (see the CatalogEntry doc comment on Sources).
 		if e.Sources == nil {
@@ -390,9 +426,36 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 		out.Items = append(out.Items, *e)
 	}
 	sort.Slice(out.Items, func(i, j int) bool {
-		return out.Items[i].Name < out.Items[j].Name
+		if out.Items[i].Name != out.Items[j].Name {
+			return out.Items[i].Name < out.Items[j].Name
+		}
+		return out.Items[i].ModuleName < out.Items[j].ModuleName
 	})
 	writeJSON(w, out)
+}
+
+// availableEntry copies what e says about the available package, without the
+// installed copy that e describes.
+func availableEntry(e *CatalogEntry) CatalogEntry {
+	return CatalogEntry{
+		Name: e.Name, DisplayName: e.DisplayName, Summary: e.Summary, Game: e.Game, Categories: e.Categories, Icon: e.Icon,
+		Sources: e.Sources, Versions: e.Versions, LatestVersion: e.LatestVersion, Digest: e.Digest, ChangelogState: e.ChangelogState,
+	}
+}
+
+// setUpdate fills in the update of an installed copy. The version comes from the
+// copy's own source: another source can offer a different package of that name.
+func (e *CatalogEntry) setUpdate(mod *unstructured.Unstructured, offer *moduleOffer) {
+	e.HeldUpdate, _, _ = unstructured.NestedMap(mod.Object, "status", "heldUpdate")
+	e.ChangelogState = ""
+	if offer == nil {
+		return
+	}
+	e.ChangelogState = string(offer.state())
+	if newerVersion(e.InstalledVersion, offer.LatestVersion) {
+		e.UpdateVersion = offer.LatestVersion
+		e.UpdateImportant = notesBlock(notesWithoutText(offer.state()), offer.important(), updateFloor(mod), offer.LatestVersion)
+	}
 }
 
 func appendUniqueSource(s []SourceRef, v SourceRef) []SourceRef {

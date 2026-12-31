@@ -87,7 +87,7 @@ func publicInstallation(req *http.Request, u *auth.User, mod *unstructured.Unstr
 	out.SetName(mod.GetName())
 	out.SetUID(mod.GetUID())
 	out.SetResourceVersion(mod.GetResourceVersion())
-	for _, p := range [][]string{{"spec", "name"}, {"spec", "source", "name"}, {"spec", "version"}, {"status", "phase"}, {"status", "appliedTemplate"}, {"status", "appliedVersion"}, {"status", "appliedDigest"}, {"status", "verifiedDigest"}, {"status", "verifyPolicy"}, {"status", "previousVersion"}, {"status", "previousDigest"}} {
+	for _, p := range [][]string{{"spec", "name"}, {"spec", "source", "name"}, {"spec", "version"}, {"spec", "acceptedVersion"}, {"status", "phase"}, {"status", "appliedTemplate"}, {"status", "appliedVersion"}, {"status", "appliedDigest"}, {"status", "verifiedDigest"}, {"status", "verifyPolicy"}, {"status", "previousVersion"}, {"status", "previousDigest"}, {"status", "heldUpdate"}} {
 		copyProjection(out, mod, p)
 	}
 	return out

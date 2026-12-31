@@ -124,6 +124,12 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 		return []access.Request{{Action: "server.view", Operation: op}}, "dispatch"
 	case method == "GET" && tail == "/events":
 		return []access.Request{{Action: "events.view", Operation: op}}, "dispatch"
+	case method == http.MethodGet && tail == "/module-notes":
+		return []access.Request{{Action: "server.view", Operation: access.Projection("server.view")}}, "dispatch"
+	// Dismissing a notice changes what every reader of this server sees, so it
+	// needs the right to change the server's description.
+	case method == http.MethodPost && tail == "/module-notes/dismiss":
+		return []access.Request{{Action: "settings.general.edit", Selector: sa.Selector{Field: "description"}, Operation: access.Projection("settings.general.edit")}}, "dispatch"
 	case method == http.MethodPost && tail == ":clone":
 		return nil, "typed"
 	case (method == http.MethodGet || method == http.MethodPost) && (tail == ":shares" || tail == ":shares/"):
