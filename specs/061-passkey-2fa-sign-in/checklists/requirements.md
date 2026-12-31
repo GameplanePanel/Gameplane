@@ -31,4 +31,4 @@
 
 ## Notes
 
-- OD-1 to OD-3 are asked on decision cards; the spec is written for the recommended answers.
+- OD-1 to OD-3 settled 2026-12-31.

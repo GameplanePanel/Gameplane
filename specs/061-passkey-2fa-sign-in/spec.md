@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Draft; OD-1 to OD-3 are open (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned for 0.7.2, after spec 057.
+**Status**: Specified; OD-1 to OD-3 were settled by the maintainer on 2026-12-31 (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned for 0.7.2, after spec 057.
 
 **Input**: User description: "add passkey and 2fa", "for in panel account"
 
