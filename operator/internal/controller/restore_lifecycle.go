@@ -351,7 +351,7 @@ func (r *RestoreReconciler) cleanupRestore(ctx context.Context, rs *gameplanev1a
 			// an upload restore that failed before any volume changed starts
 			// the server again (spec 048 FR-002).
 			if !success || rs.Status.RecoveryPlan == nil {
-				gs.Spec.Suspend = !success && !(rs.DeletionTimestamp.IsZero() && failedUnchanged(rs))
+				gs.Spec.Suspend = !success && (!rs.DeletionTimestamp.IsZero() || !failedUnchanged(rs))
 			}
 			if err := r.Update(ctx, &gs); err != nil {
 				return ctrl.Result{}, err

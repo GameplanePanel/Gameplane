@@ -314,8 +314,8 @@ const (
 	SafetyCopyKept        RestoreSafetyCopyPhase = "Kept"
 	// SafetyCopyLost: putting the old data back failed and the staging
 	// claim that held it is gone, so the data may be partly replaced.
-	SafetyCopyLost RestoreSafetyCopyPhase = "Lost"
-	SafetyCopyRemoved     RestoreSafetyCopyPhase = "Removed"
+	SafetyCopyLost    RestoreSafetyCopyPhase = "Lost"
+	SafetyCopyRemoved RestoreSafetyCopyPhase = "Removed"
 )
 
 // SafetyCopyVolumeState mirrors the copy worker's journal for one volume.
