@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +32,8 @@ type tlsPort struct {
 	// certificate names the Secret of a part the port lets in. Empty for a
 	// port that asks for none.
 	certificate string
+	// serverName is the name in the part's certificate, if not the part's own.
+	serverName string
 }
 
 // tlsPorts maps part and old port to the new ones, in order of preference. The
@@ -40,6 +43,14 @@ var tlsPorts = map[string]map[int][]tlsPort{
 	"gameplane-api": {
 		80:   {{port: 443}, {port: 8443, certificate: "gameplane-pki-web"}},
 		8000: {{port: 8444}, {port: 8443, certificate: "gameplane-pki-web"}},
+		9090: {{port: 9090, certificate: monitoringCertName}},
+	},
+	"gameplane-operator": {
+		8080: {{port: 8080, certificate: monitoringCertName}},
+	},
+	// The agent in a game server's Pod.
+	"gameplane-game": {
+		9090: {{port: 9090, certificate: monitoringCertName, serverName: "agent.metrics.gameplane.internal"}},
 	},
 	"gameplane-web": {
 		80: {{port: 443}},
@@ -81,21 +92,49 @@ func (e *Env) tlsTarget(ctx context.Context, ns, target string, remotePort int) 
 		if err != nil {
 			return 0, nil, false, fmt.Errorf("read Pod %s: %w", name, err)
 		}
-		part = pod.Labels["app.kubernetes.io/name"]
-		for _, container := range pod.Spec.Containers {
-			for _, p := range container.Ports {
-				open[int(p.ContainerPort)] = true
-			}
+		part, open = pod.Labels["app.kubernetes.io/name"], tlsContainerPorts(pod.Spec)
+	case "deploy", "deployment":
+		deployment, err := e.K8s.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return 0, nil, false, fmt.Errorf("read Deployment %s: %w", name, err)
 		}
+		open = tlsContainerPorts(deployment.Spec.Template.Spec)
 	}
 	for _, candidate := range tlsPorts[part][remotePort] {
 		if !open[candidate.port] {
 			continue
 		}
+		if part == "gameplane-game" {
+			ns = "gameplane-system" // where the install's CA is
+		}
 		config, err := e.partTLS(ctx, ns, part, candidate.certificate)
-		return candidate.port, config, err == nil, err
+		if err != nil {
+			return 0, nil, false, err
+		}
+		if candidate.serverName != "" {
+			config.ServerName = candidate.serverName
+		}
+		return candidate.port, config, true, nil
 	}
 	return 0, nil, false, nil
+}
+
+// tlsContainerPorts lists the ports of a Pod. The metrics ports kept their
+// numbers in spec 057, so the one of an older release, which is plain, is told
+// apart by its name and by the missing certificate, and left out.
+func tlsContainerPorts(spec corev1.PodSpec) map[int]bool {
+	certified := slices.ContainsFunc(spec.Volumes, func(v corev1.Volume) bool {
+		return v.Secret != nil && strings.HasPrefix(v.Secret.SecretName, "gameplane-pki-")
+	})
+	open := map[int]bool{}
+	for _, container := range spec.Containers {
+		for _, p := range container.Ports {
+			if p.Name != "metrics" || certified {
+				open[int(p.ContainerPort)] = true
+			}
+		}
+	}
+	return open
 }
 
 // partTLS verifies a part with the install CA and presents the named
