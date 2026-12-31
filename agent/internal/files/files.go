@@ -249,30 +249,11 @@ func (h *handler) list(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *handler) read(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.followed(req.URL.Query().Get("path"), true)
-	if err != nil {
-		h.fail(w, err)
-		return
-	}
-	f, err := h.openFile(comps)
-	if err != nil {
-		h.fail(w, err)
+	f, fi, ok := h.openRegular(w, req, "is a directory")
+	if !ok {
 		return
 	}
 	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		httpErr(w, err)
-		return
-	}
-	if fi.IsDir() {
-		http.Error(w, "is a directory", http.StatusBadRequest)
-		return
-	}
-	if !fi.Mode().IsRegular() {
-		http.Error(w, "not a regular file", http.StatusBadRequest)
-		return
-	}
 	const maxRead = 2 << 20 // 2 MiB inline read
 	if fi.Size() > maxRead {
 		http.Error(w, "file too large; use /files/download", http.StatusRequestEntityTooLarge)
@@ -282,33 +263,43 @@ func (h *handler) read(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *handler) download(w http.ResponseWriter, req *http.Request) {
+	f, fi, ok := h.openRegular(w, req, "download of directories not supported")
+	if !ok {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	w.Header().Set("Content-Disposition",
+		fmt.Sprintf(`attachment; filename=%q`, fi.Name()))
+	http.ServeContent(w, req, fi.Name(), fi.ModTime(), f)
+}
+
+// openRegular opens the regular file the request names. When it cannot, it
+// answers the request and returns false; dirMessage is the answer for a
+// directory. The caller closes the file.
+func (h *handler) openRegular(w http.ResponseWriter, req *http.Request, dirMessage string) (*os.File, os.FileInfo, bool) {
 	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
-		return
+		return nil, nil, false
 	}
 	f, err := h.openFile(comps)
 	if err != nil {
 		h.fail(w, err)
-		return
+		return nil, nil, false
 	}
-	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
-	if err != nil {
+	switch {
+	case err != nil:
 		httpErr(w, err)
-		return
-	}
-	if fi.IsDir() {
-		http.Error(w, "download of directories not supported", http.StatusBadRequest)
-		return
-	}
-	if !fi.Mode().IsRegular() {
+	case fi.IsDir():
+		http.Error(w, dirMessage, http.StatusBadRequest)
+	case !fi.Mode().IsRegular():
 		http.Error(w, "not a regular file", http.StatusBadRequest)
-		return
+	default:
+		return f, fi, true
 	}
-	w.Header().Set("Content-Disposition",
-		fmt.Sprintf(`attachment; filename=%q`, fi.Name()))
-	http.ServeContent(w, req, fi.Name(), fi.ModTime(), f)
+	_ = f.Close()
+	return nil, nil, false
 }
 
 func (h *handler) mkdir(w http.ResponseWriter, req *http.Request) {

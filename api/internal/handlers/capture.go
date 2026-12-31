@@ -374,6 +374,20 @@ func (h *captureHandler) auditWriteOrFail(w http.ResponseWriter, req *http.Reque
 	return true
 }
 
+// captureServerUnreadable audits and answers a capture request whose
+// GameServer could not be read: 404 when it does not exist.
+func (h *captureHandler) captureServerUnreadable(w http.ResponseWriter, req *http.Request, auditPath, name string, err error) {
+	if apierrors.IsNotFound(err) {
+		if h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "server_not_found", http.StatusNotFound) {
+			httperr.WriteCode(w, req, http.StatusNotFound, errors.New("not found"))
+		}
+		return
+	}
+	if h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "error", http.StatusInternalServerError) {
+		httperr.Write(w, req, err)
+	}
+}
+
 // callerHTTPClient is the client for file transfers from per-server parts. It
 // has no overall timeout: a transfer may take hours.
 func callerHTTPClient(caller *pki.ServerCaller) *http.Client {

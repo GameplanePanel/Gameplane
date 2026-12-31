@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -117,17 +116,7 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 		gs, err = kube.GameServerFrom(live)
 	}
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "server_not_found", http.StatusNotFound) {
-				return
-			}
-			httperr.WriteCode(w, req, http.StatusNotFound, errors.New("not found"))
-		} else {
-			if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "error", http.StatusInternalServerError) {
-				return
-			}
-			httperr.Write(w, req, err)
-		}
+		h.captureServerUnreadable(w, req, auditPath, name, err)
 		return
 	}
 

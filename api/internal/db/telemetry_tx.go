@@ -37,21 +37,7 @@ func UpsertConfigTx(ctx context.Context, tx *sql.Tx, key, value string) error {
 
 // GetTelemetryStateTx is GetTelemetryState inside tx.
 func GetTelemetryStateTx(ctx context.Context, tx *sql.Tx) (TelemetryState, error) {
-	var st TelemetryState
-	err := tx.QueryRowContext(ctx,
-		`SELECT consent_source, COALESCE(install_id, ''), COALESCE(notice_shown_at, ''),
-		        COALESCE(next_due_at, ''), COALESCE(last_attempt_at, ''), COALESCE(last_success_at, ''),
-		        last_outcome, consecutive_failures, COALESCE(ext_unsupported_until, ''),
-		        COALESCE(ext_unsupported_endpoint, ''), COALESCE(last_id_rotation_at, '')
-		   FROM telemetry_state WHERE id = ?`, telemetrySingletonID).Scan(
-		&st.ConsentSource, &st.InstallID, &st.NoticeShownAt,
-		&st.NextDueAt, &st.LastAttemptAt, &st.LastSuccessAt,
-		&st.LastOutcome, &st.ConsecutiveFailures, &st.ExtUnsupportedUntil,
-		&st.ExtUnsupportedEndpoint, &st.LastIDRotationAt)
-	if err != nil {
-		return TelemetryState{}, fmt.Errorf("get telemetry state: %w", err)
-	}
-	return st, nil
+	return readTelemetryState(ctx, tx)
 }
 
 // UpdateTelemetryConsentTx sets consent_source, install_id and next_due_at
