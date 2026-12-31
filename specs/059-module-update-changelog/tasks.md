@@ -63,11 +63,11 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 ### Dashboard
 
-- [ ] T020 [US1] After T032, add the types and calls in `web/src/types.ts` and `web/src/lib/endpoints.ts`, keeping the window content of a `409`; tests in new `web/src/lib/endpoints_module_changelog.test.ts`
-- [ ] T021 [P] [US1] Build the note renderer `web/src/components/ui/ReleaseNotes.tsx` (R8): React elements only, a copy button per command block, links as in the contract, everything else as typed; tests in `ReleaseNotes.test.tsx` with hostile notes (HTML, `javascript:` links, images, unclosed blocks, very long lines)
-- [ ] T022 [US1] Build `web/src/components/modules/UpdateDialog.tsx`: important notes first and in full, older ordinary notes folded, missing versions named, a text for each state, servers and hidden count, confirmation box only when needed, and on `module_notes_changed` the new notes with the box cleared; tests in `UpdateDialog.test.tsx`
-- [ ] T023 [US1] Open the window from **Upgrade** and **Update to v…** in `web/src/components/modules/ModuleCard.tsx` and `web/src/routes/Modules.tsx`, with an "important" mark that is not colour alone; no path in the dashboard updates a module without the window
-- [ ] T024 [US1] Add the texts to `i18n/locales/en/app.json` and `i18n/locales/fr/app.json` (all new screens, T022 to T045), and the new routes to `web/src/demo/{route,handlers}.ts` with one important demo note
+- [x] T020 [US1] After T032, add the types and calls in `web/src/types.ts` and `web/src/lib/endpoints.ts`, keeping the window content of a `409`; tests in new `web/src/lib/endpoints_module_changelog.test.ts`
+- [x] T021 [P] [US1] Build the note renderer `web/src/components/ui/ReleaseNotes.tsx` (R8): React elements only, a copy button per command block, links as in the contract, everything else as typed; tests in `ReleaseNotes.test.tsx` with hostile notes (HTML, `javascript:` links, images, unclosed blocks, very long lines)
+- [x] T022 [US1] Build `web/src/components/modules/UpdateDialog.tsx`: important notes first and in full, older ordinary notes folded, missing versions named, a text for each state, servers and hidden count, confirmation box only when needed, and on `module_notes_changed` the new notes with the box cleared; tests in `UpdateDialog.test.tsx`
+- [x] T023 [US1] Open the window from **Upgrade** and **Update to v…** in `web/src/components/modules/ModuleCard.tsx` and `web/src/routes/Modules.tsx`, with an "important" mark that is not colour alone; no path in the dashboard updates a module without the window
+- [x] T024 [US1] Add the texts to `i18n/locales/en/app.json` and `i18n/locales/fr/app.json` (all new screens, T022 to T045), and the new routes to `web/src/demo/{route,handlers}.ts` with one important demo note
 
 **Checkpoint**: quickstart 1 and 2 pass. This is the request.
 
@@ -85,7 +85,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 - [x] T028 [US2] Envtests in new `operator/internal/controller/module_changelog_envtest_test.go`: the five scenarios of the story, `acceptedVersion` below, at and above the held version, a fixed version set while held, damaged notes, a deleted offered version, two copies with separate holds
 - [x] T029 [P] [US2] Add the gauge `gameplane_modules_held` in `operator/internal/controller/metrics_fleet.go` and describe it in `docs/monitoring.md`; test in new `metrics_modules_held_test.go`
 - [x] T030 [US2] In `POST /modules/{name}/update` accept `confirm` without `version` for a following module: set `spec.acceptedVersion`, leave `spec.version` empty (FR-017), same refusals and audit entry; tests in new `api/internal/handlers/module_confirm_following_test.go`
-- [ ] T031 [US2] Show the waiting state, its version and reason on `web/src/components/modules/ModuleCard.tsx`, and open the update window with **Review update**; tests in new `ModuleCard_held.test.tsx`
+- [x] T031 [US2] Show the waiting state, its version and reason on `web/src/components/modules/ModuleCard.tsx`, and open the update window with **Review update**; tests in new `ModuleCard_held.test.tsx`
 
 **Checkpoint**: quickstart 3 passes.
 
@@ -93,7 +93,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 ## Phase 5: Design (blocks every dashboard task)
 
-- [ ] T032 Design in `design.fig` (OpenPencil or Figma only), reusing existing components: update window (important, ordinary, no notes, unreadable, notes changed), module card (important, waiting), history, server notice (not installed yet, still runs the old version, installed), module builder note field, each with a phone layout; run `hack/design/fig-export.ts`, commit `assets/design-export/` with it, and get the maintainer's approval
+- [x] T032 Design in `design.fig` (OpenPencil or Figma only), reusing existing components: update window (important, ordinary, no notes, unreadable, notes changed), module card (important, waiting), history, server notice (not installed yet, still runs the old version, installed), module builder note field, each with a phone layout; run `hack/design/fig-export.ts`, commit `assets/design-export/` with it, and get the maintainer's approval
 
 ---
 
@@ -106,7 +106,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 - [x] T033 [US3] In new `operator/internal/controller/gameserver_module_version.go` keep the annotations `module-version` and `module-notes-seen` (R5, `contracts/cluster-objects.md`): both set to the same value at the first reconcile, then only `module-version` follows; a change restarts nothing and changes no template hash
 - [x] T034 [US3] Tests in new `operator/internal/controller/gameserver_module_version_test.go`: existing server, new server, `OnRequest` server that stays on the old version, unknown version, template not from a module, workload unchanged
 - [x] T035 [US3] Build the notice in new `api/internal/handlers/server_module_notes.go`: `GET /servers/{name}/module-notes` and `POST …/dismiss` per the contract; tests in `server_module_notes_test.go`: every row of the data model's table, no other server or source named, a reader cannot dismiss, `409` when the server's version moved, both annotations still refused on a normal server edit
-- [ ] T036 [US3] Build `web/src/components/server/ModuleNotesNotice.tsx` and show it above the tabs in `web/src/routes/ServerDetail.tsx`: which version the server runs, "not installed yet" or "installed", **Dismiss** only for those who may change the server; tests in `ModuleNotesNotice.test.tsx`
+- [x] T036 [US3] Build `web/src/components/server/ModuleNotesNotice.tsx` and show it above the tabs in `web/src/routes/ServerDetail.tsx`: which version the server runs, "not installed yet" or "installed", **Dismiss** only for those who may change the server; tests in `ModuleNotesNotice.test.tsx`
 
 **Checkpoint**: quickstart 4 passes.
 
@@ -120,7 +120,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 - [x] T037 [US4] In `operator/internal/controller/module_changelog.go` store the installed notes as `<template>-changelog` when a version is applied, and remove them when that version has no file; envtests in `module_changelog_envtest_test.go`, one with the source gone
 - [x] T038 [US4] Add `GET /modules/{name}/changelog` and `GET /modules/catalog/{module}/changelog` to `api/internal/handlers/module_changelog.go`; tests in new `module_history_test.go` (source unreachable, several sources without `source`, no file)
-- [ ] T039 [US4] Build `web/src/components/modules/ChangelogDialog.tsx` and link it from `ModuleCard.tsx` for installed and offered modules; tests in `ChangelogDialog.test.tsx`
+- [x] T039 [US4] Build `web/src/components/modules/ChangelogDialog.tsx` and link it from `ModuleCard.tsx` for installed and offered modules; tests in `ChangelogDialog.test.tsx`
 
 **Checkpoint**: quickstart 5 passes.
 
@@ -137,7 +137,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 - [x] T042 [P] [US5] Write the JSON schema of the file by hand in the module repository's `.schema/changelog.schema.json`, beside `module.schema.json`, which is hand-maintained too (`make module-schema` only generates the template schema)
 - [x] T043 [P] [US5] Explain notes in `docs/module-authoring.md`: the file, the limits, when to mark one important, and what a good important note says (FR-007)
 - [x] T044 [US5] Keep the file on upload and refuse a damaged one in `api/internal/handlers/module_upload.go`; accept `changelogYaml` in `api/internal/handlers/modules_builder.go`; tests in new `module_upload_changelog_test.go` and `modules_builder_changelog_test.go`
-- [ ] T045 [US5] Add the note field with its important mark to `web/src/components/modules/BuildModuleDialog.tsx`; tests in new `BuildModuleDialog_changelog.test.tsx`
+- [x] T045 [US5] Add the note field with its important mark to `web/src/components/modules/BuildModuleDialog.tsx`; tests in new `BuildModuleDialog_changelog.test.tsx`
 
 ### Module repository (`GameplanePanel/module`, after pull request 1 is on `master`)
 
