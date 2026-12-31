@@ -114,7 +114,7 @@ makes.
 | `themepkg` | Library | flat root package | matches |
 | `bundlefetch` | Library | `oci/`, `verify/`, `source/`, `provenance/` packages | matches |
 | `test/e2e` | Test suite | root package + `internal/<game>/` | matches (see §3) |
-| `web` | Web app | `src/pages/` + route definitions in `src/routes/` | `src/pages/` has started (`ClusterDetail.tsx`, `Nodes.tsx`); most screens still live in `src/routes/` → move each to `src/pages/<Screen>.tsx`; screens over 500 lines to split: `AdminSettings.tsx` 2,102, `CreateServer.tsx` 1,173, `ThemeSettings.tsx` 1,104, `tabs/Files.tsx` 996, `Users.tsx` 867, `tabs/settings/ShareLinks.tsx` 704, `Servers.tsx` 701, `Dashboard.tsx` 600, `tabs/Settings.tsx` 548, `tabs/settings/ScopedSettings.tsx` 514 |
+| `web` | Web app | `src/pages/` + route definitions in `src/routes/` | `src/pages/` has started (`ClusterDetail.tsx`, `Nodes.tsx`, `Servers/ServerCard.tsx`); most screens still live in `src/routes/` → move each to `src/pages/<Screen>.tsx`; screens over 500 lines to split: `AdminSettings.tsx` 2,102, `CreateServer.tsx` 1,173, `ThemeSettings.tsx` 1,104, `tabs/Files.tsx` 996, `Users.tsx` 867, `tabs/settings/ShareLinks.tsx` 704, `Dashboard.tsx` 600, `tabs/Settings.tsx` 548, `tabs/settings/ScopedSettings.tsx` 514 |
 
 ## 3. Exceptions
 
