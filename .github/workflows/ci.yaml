@@ -41,6 +41,11 @@ env:
   # rejects that login, every docker.io pull (docker run, kind node images, builds)
   # fails, so point the Docker CLI at an empty config and pull anonymously.
   DOCKER_CONFIG: /tmp/gameplane-ci-docker-config
+  # A download from GitHub sometimes stops without an error, and the checkout then
+  # waits until the job's time limit. Give up after a minute below 1 kB/s, so that
+  # actions/checkout can try again.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 permissions:
   contents: read
