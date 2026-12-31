@@ -1022,8 +1022,9 @@ earlier:
 - The data-root path itself is operator-configured and trusted (it may be a
   symlink).
 
-The mods package confines its own paths separately (`ConfinePath`/`ConfineRelPath`)
-and does not use this descriptor walk.
+The mods package does not use this descriptor walk. It checks each name
+(`validateComponent`) and works on directory handles (`os.Root`) that cannot
+leave the data root.
 
 ## SFTP endpoint (spec 040, optional)
 
