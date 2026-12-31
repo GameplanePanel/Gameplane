@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -162,6 +164,25 @@ func TestRestoreUpload_DeletedCopyPodIsRolledBack(t *testing.T) {
 	requireNoStagingClaim(t, ns, "rs-del")
 }
 
+// markServerStatefulSetObserved fakes the StatefulSet controller (envtest has
+// none): the restore stamps the stopped Pod template before its copy, which
+// bumps the generation, and a failed restore's cleanup waits until the
+// StatefulSet has observed it.
+func markServerStatefulSetObserved(t *testing.T, ns, name string) {
+	t.Helper()
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var ss appsv1.StatefulSet
+		if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: name}, &ss); err != nil {
+			return err
+		}
+		ss.Status.ObservedGeneration = ss.Generation
+		return k8sClient.Status().Update(context.Background(), &ss)
+	})
+	if err != nil {
+		t.Fatalf("mark statefulset observed: %v", err)
+	}
+}
+
 // Deleting a Restore while its copy runs keeps the Restore and its copy Pod
 // until the copy ends (spec 048, T031): a failed copy is put back first, then
 // the Restore and its staging claim go.
@@ -189,6 +210,7 @@ func TestRestoreUpload_DeletedRestoreFinishesTheCopy(t *testing.T) {
 	if r := getRestore(t, ns, "rs-gone"); safetyCopyPhase(r) != gameplanev1alpha1.SafetyCopyTaking {
 		t.Fatalf("restore left the copy: %s", describeRestoreStatus(r))
 	}
+	markServerStatefulSetObserved(t, ns, "smp")
 	finishWorkerPod(t, ns, "rs-gone-copy", corev1.PodFailed,
 		`{"copiedVolumes":[],"error":"volume \"primary\": disk full","safetyCopy":"rolled-back","restoredVolumes":["primary"]}`)
 	eventually(t, func() (bool, string) {
@@ -221,6 +243,7 @@ func TestRestoreUpload_DeletedRestoreRollsBackAKilledCopy(t *testing.T) {
 		r := getRestore(t, ns, "rs-gone2")
 		return !r.DeletionTimestamp.IsZero(), "waiting for the deletion to be recorded"
 	})
+	markServerStatefulSetObserved(t, ns, "smp")
 	finishWorkerPod(t, ns, "rs-gone2-copy", corev1.PodFailed, "")
 	waitForPod(t, ns, "rs-gone2-rollback-1")
 	finishWorkerPod(t, ns, "rs-gone2-rollback-1", corev1.PodSucceeded, `{"copiedVolumes":[],"safetyCopy":"rolled-back","restoredVolumes":["primary"]}`)
