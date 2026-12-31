@@ -795,6 +795,18 @@ describe("explicit creation location", () => {
     expect(screen.queryByRole("button", { name: /Continue to Configure/i })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
   });
+  it.each([
+    ["one reachable cluster", {}, { partial: false }, "No game templates"],
+    ["the requested cluster", { cluster: "local" }, { partial: false }, "No game templates"],
+    ["another requested cluster", { cluster: "remote" }, { partial: false }, "No available cluster"],
+    ["an incomplete answer", {}, { partial: true }, "No available cluster"],
+  ])("explains a cluster without game templates: %s", async (_name, requested, answer, title) => {
+    search = requested;
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ items: [], issues: [], totalReturned: 0, scopes: [{ cluster: "local", namespace: "games" }], ...answer }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    renderWithQuery(<CreateServerWizard />);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Continue to Configure/i })).not.toBeInTheDocument();
+  });
   it("selects the requested namespace's actual template without consulting a global selector", async () => {
     search = { cluster: "remote", ns: "second" };
     const first = template({ displayName: "First-site template" });

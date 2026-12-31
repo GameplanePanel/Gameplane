@@ -18,6 +18,25 @@ import type { EntryVerify } from "@/lib/verify";
 import type { CatalogEntry } from "@/types";
 import { cn } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { defineMessages, type MessageDescriptor } from "react-intl";
+
+// Why an installation failed, by the reason the operator reports. The API keeps
+// the raw error text to itself: it can hold source addresses and server names.
+const failureReasons: Record<string, MessageDescriptor | undefined> = defineMessages({
+  SourceNotFound: { id: "web.components.modules.module_card.failed_source_not_found", defaultMessage: "The module source no longer exists. Add it again, or uninstall this module.", description: "Module card: reason shown when the module source this module came from was deleted" },
+  SourceIdentityChanged: { id: "web.components.modules.module_card.failed_source_identity_changed", defaultMessage: "The module source was replaced after this module was approved. Install the module again to approve the new source.", description: "Module card: reason shown when the module source was deleted and created again under the same name after the module was approved" },
+  SourceConfig: { id: "web.components.modules.module_card.failed_source_config", defaultMessage: "The module source could not be read. Check its address and credentials in Settings.", description: "Module card: reason shown when the module source has a wrong address or credentials" },
+  PullFailed: { id: "web.components.modules.module_card.failed_pull_failed", defaultMessage: "The module could not be downloaded from its source.", description: "Module card: reason shown when the download of the module failed" },
+  VerifyConfig: { id: "web.components.modules.module_card.failed_verify_config", defaultMessage: "The signature settings of the module source are not valid.", description: "Module card: reason shown when the settings that say how to check module signatures are wrong" },
+  SignatureInvalid: { id: "web.components.modules.module_card.failed_signature_invalid", defaultMessage: "The signature of this module could not be verified, so it was not installed.", description: "Module card: reason shown when the signature check of the module failed" },
+  DigestMismatch: { id: "web.components.modules.module_card.failed_digest_mismatch", defaultMessage: "The downloaded module does not match the approved digest, so it was not installed.", description: "Module card: reason shown when the downloaded content differs from the approved content; a digest is a checksum" },
+  IncompatibleOperator: { id: "web.components.modules.module_card.failed_incompatible_operator", defaultMessage: "This module needs a newer version of Gameplane.", description: "Module card: reason shown when the module requires a newer Gameplane version than the installed one" },
+  ApplyTemplate: { id: "web.components.modules.module_card.failed_apply_template", defaultMessage: "The cluster refused the game template of this module.", description: "Module card: reason shown when the Kubernetes cluster refused the game template inside the module" },
+  InUse: { id: "web.components.modules.module_card.failed_in_use", defaultMessage: "A game server still uses this module. Delete that server first, then the module is removed.", description: "Module card: reason shown when the module is being removed but a game server still uses it" },
+});
+const failureFallback: MessageDescriptor = defineMessages({
+  other: { id: "web.components.modules.module_card.failed_other", defaultMessage: "The module could not be installed. Ask an administrator to check the operator logs.", description: "Module card: reason shown when an installation failed for a reason the dashboard does not know" },
+}).other;
 
 interface ModuleCardProps {
   cluster?: string;
@@ -155,15 +174,14 @@ export function ModuleCard({
         {versionUnavailable ? (
           <div className="rounded border border-primary/40 bg-primary/10 px-2 py-1 text-[11px] text-primary">{intl.formatMessage({ id: "web.components.modules.module_card.pinned_to_vpinnedversion_no_longer_in", defaultMessage: "Pinned to v{pinnedVersion} — no longer in the catalog. Update to v{latestVersion}.", description: "Module card: sentence with pinnedVersion, latestVersion in div" }, { pinnedVersion: entry.pinnedVersion, latestVersion: entry.latestVersion })}</div>
         ) : entry.phase === "Failed" &&
-          entry.reason !== "VersionUnavailable" &&
-          entry.lastError ? (
-          // Only surface the raw error for a genuine, current failure. Gating on
+          entry.reason !== "VersionUnavailable" ? (
+          // Only surface an error for a genuine, current failure. Gating on
           // phase===Failed hides a stale error while the operator is Pulling a
           // new version; excluding VersionUnavailable keeps the actionable
           // "update" banner (above) the sole treatment for that reason and
           // suppresses its leftover error during a re-pin transition.
           <div className="rounded border border-danger/40 bg-danger/10 px-2 py-1 text-[11px] text-danger">
-            {entry.lastError}
+            {entry.lastError ?? intl.formatMessage(failureReasons[entry.reason ?? ""] ?? failureFallback)}
           </div>
         ) : null}
       </CardContent>
