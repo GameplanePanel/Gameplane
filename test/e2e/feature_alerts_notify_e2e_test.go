@@ -97,6 +97,26 @@ func (s *featureAlertsSinks) testSend(t *testing.T, name string, want int) strin
 	return string(body)
 }
 
+// waitReachable retries a test send to a sink of its own until the API reaches
+// the sink's Service. A Pod can be ready a moment before its Service forwards
+// to it, and no other check may read that as a refused delivery.
+func (s *featureAlertsSinks) waitReachable(t *testing.T, name string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
+		resp, body, err := i18nNotifyTestSend(ctx, s.admin, "fa-"+name+"-"+s.id)
+		if err != nil {
+			t.Fatalf("test send %s: %v", name, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("test send %s = %d %s, want 200 or 502", name, resp.StatusCode, body)
+		}
+		return resp.StatusCode == http.StatusOK, fmt.Sprintf("test send %s = %d %s", name, resp.StatusCode, body)
+	})
+}
+
 // mailFrom matches a delivered mail of one SMTP sink that contains part.
 func (s *featureAlertsSinks) mailFrom(name, part string) func(featureAlertsRecord) bool {
 	return func(r featureAlertsRecord) bool {
@@ -203,9 +223,10 @@ func TestFeatureAlerts_Notifications(t *testing.T) {
 	s.webhook(t, "optin", s.url(s.path("hook", "optin")))
 	s.webhook(t, "retry", s.url(s.path("fail/2", "retry")))
 	s.webhook(t, "refused", s.url(s.path("status/404", "refused")))
+	s.webhook(t, "ready", s.url(s.path("hook", "ready")))
 
-	disabled := func(name string) map[string]any {
-		out := s.sink(name, "smtp")
+	disabled := func(name, kind string) map[string]any {
+		out := s.sink(name, kind)
 		out["enabled"] = false
 		return out
 	}
@@ -217,10 +238,11 @@ func TestFeatureAlerts_Notifications(t *testing.T) {
 	s.save(t,
 		s.sink("hook", "webhook"), s.sink("discord", "discord"), s.sink("slack", "slack"), s.sink("ntfy", "ntfy"),
 		s.sink("smtpstart", "smtp"), s.sink("smtpimplicit", "smtp"), s.sink("smtpnone", "smtp"),
-		disabled("authplain"), disabled("nostarttls"), externalSink,
+		disabled("authplain", "smtp"), disabled("nostarttls", "smtp"), disabled("ready", "webhook"), externalSink,
 		s.sink("optin", "webhook", "backup.succeeded", "restore.succeeded"),
 		s.sink("retry", "webhook"), s.sink("refused", "webhook"), noSecret,
 	)
+	s.waitReachable(t, "ready")
 
 	t.Run("the API stores webhook, ntfy and SMTP settings in labelled Secrets", func(t *testing.T) {
 		for name, want := range map[string]map[string]string{
