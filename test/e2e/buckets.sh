@@ -37,9 +37,12 @@ cd "$(dirname "$0")"
 # does zero logins. TestAPI_SecurityOverride_PermissionAndRootRule adds one
 # e2e-admin login and one login as its own custom-role user (two logins).
 # TestAPI_VersionedAddresses adds one e2e-admin login (five in this bucket).
+# TestAPI_ClusterChoices adds one e2e-admin login (six) and one login as its
+# own viewer.
 bucket_operator() { cat <<'EOF'
 TestHelmInstall_AllPodsReady
 TestAPI_VersionedAddresses
+TestAPI_ClusterChoices
 TestHelmInstall_OperatorSecretNamespaceBoundary
 TestHelmInstall_AllCRDsPresent
 TestHelmInstall_CRDApplyHookRunsOnFreshInstall
