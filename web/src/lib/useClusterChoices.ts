@@ -48,6 +48,9 @@ export function useClusterChoices<T extends ClusterChoiceList>({ queryKey, query
     queryKey,
     queryFn: ({ signal }) => withinWait(queryFn, signal),
     enabled,
+    // Run even when the browser reports being offline: a paused read would never
+    // reach the end of its wait and keep the field on "loading".
+    networkMode: "always",
     retry: false,
     retryOnMount: false,
     refetchOnWindowFocus: false,
