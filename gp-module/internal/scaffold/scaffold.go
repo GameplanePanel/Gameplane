@@ -10,6 +10,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/gp-module/internal/archetypes"
 	"github.com/GameplanePanel/gameplane/gp-module/internal/common"
+	"github.com/GameplanePanel/gameplane/modulenotes"
 	"gopkg.in/yaml.v3"
 )
 
@@ -33,8 +34,10 @@ type GeneratedFiles struct {
 	ModuleYAML   string `json:"moduleYaml"`
 	TemplateYAML string `json:"templateYaml"`
 	ReadmeMD     string `json:"readmeMd"`
-	IconBytes    []byte `json:"-"`
-	IconBase64   string `json:"iconBase64,omitempty"`
+	// ChangelogYAML holds the release notes, with a first one for 1.0.0.
+	ChangelogYAML string `json:"changelogYaml"`
+	IconBytes     []byte `json:"-"`
+	IconBase64    string `json:"iconBase64,omitempty"`
 }
 
 // Result holds the result of scaffolding a module to disk.
@@ -43,6 +46,12 @@ type Result struct {
 	Files        GeneratedFiles
 	CreatedFiles []string
 }
+
+// changelogHeader starts a new changelog.yaml.
+const changelogHeader = `# yaml-language-server: $schema=../.schema/changelog.schema.json
+# One note for each version, newest first. Add "important: true" when readers
+# must act before or after the update, can lose data, or lose something that worked.
+`
 
 // GenerateFiles generates the module files in-memory from options and archetype defaults.
 func GenerateFiles(opts Options) (*GeneratedFiles, error) {
@@ -227,14 +236,21 @@ func GenerateFiles(opts Options) (*GeneratedFiles, error) {
 		}
 	}
 
+	// 4. Render changelog.yaml
+	changelog, err := modulenotes.Render([]modulenotes.Release{{Version: "1.0.0", Notes: "First version."}})
+	if err != nil {
+		return nil, err
+	}
+
 	icon := archetypes.PlaceholderIconBytes()
 
 	return &GeneratedFiles{
-		ModuleYAML:   moduleBuf.String(),
-		TemplateYAML: templateBuf.String(),
-		ReadmeMD:     readmeBuf.String(),
-		IconBytes:    icon,
-		IconBase64:   base64.StdEncoding.EncodeToString(icon),
+		ModuleYAML:    moduleBuf.String(),
+		TemplateYAML:  templateBuf.String(),
+		ReadmeMD:      readmeBuf.String(),
+		ChangelogYAML: changelogHeader + string(changelog),
+		IconBytes:     icon,
+		IconBase64:    base64.StdEncoding.EncodeToString(icon),
 	}, nil
 }
 
@@ -279,6 +295,12 @@ func Scaffold(opts Options) (*Result, error) {
 		return nil, fmt.Errorf("failed to write %s: %w", readmePath, err)
 	}
 	created = append(created, readmePath)
+
+	changelogPath := filepath.Join(outDir, modulenotes.FileName)
+	if err := os.WriteFile(changelogPath, []byte(files.ChangelogYAML), 0600); err != nil {
+		return nil, fmt.Errorf("failed to write %s: %w", changelogPath, err)
+	}
+	created = append(created, changelogPath)
 
 	iconPath := filepath.Join(outDir, "icon.png")
 	if err := os.WriteFile(iconPath, files.IconBytes, 0600); err != nil {

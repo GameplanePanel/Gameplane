@@ -39,6 +39,9 @@ const (
 	// Spec 050: GameTemplate.spec.customVersion.
 	RuleCustomVersionInvalid       = "custom-version-invalid"
 	RuleCustomVersionLoaderUnknown = "custom-version-loader-unknown"
+	// Spec 059: changelog.yaml.
+	RuleReleaseNoteMissing = "release-note-missing"
+	RuleChangelogInvalid   = "changelog-invalid"
 )
 
 // ToolVersion is the gp-module release. cmd/gp-module surfaces it via

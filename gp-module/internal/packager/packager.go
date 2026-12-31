@@ -16,6 +16,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/gp-module/internal/common"
 	"github.com/GameplanePanel/gameplane/i18n/pack"
+	"github.com/GameplanePanel/gameplane/modulenotes"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,6 +28,8 @@ const (
 	MediaReadme   = "application/vnd.gameplane.module.readme.v1+md"
 	MediaIcon     = "image/png"
 	MediaLocale   = "application/vnd.gameplane.module.locale.v1+json"
+	// MediaChangelog types the release notes, changelog.yaml (spec 059).
+	MediaChangelog = "application/vnd.gameplane.module.changelog.v1+yaml"
 
 	DefaultMaxIconSize   = 512 * 1024  // 512 KiB
 	DefaultMaxBundleSize = 1024 * 1024 // 1 MiB
@@ -116,7 +119,7 @@ func CreateArchiveFromFiles(files map[string][]byte, limits PackageLimits) ([]by
 	gzw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gzw)
 
-	order := []string{"module.yaml", "template.yaml", "README.md", "icon.png"}
+	order := standardModuleFiles
 	written := make(map[string]bool)
 
 	writeFile := func(name string, data []byte) error {
@@ -176,7 +179,7 @@ func CreateArchiveFromFiles(files map[string][]byte, limits PackageLimits) ([]by
 // matches the layers PushOCI pushes, so the .tar.gz export and the OCI push
 // ship the same files. Anything else in the directory (dotfiles, editor
 // backups, earlier bundles) is left out.
-var standardModuleFiles = []string{"module.yaml", "template.yaml", "README.md", "icon.png"}
+var standardModuleFiles = []string{"module.yaml", "template.yaml", "README.md", modulenotes.FileName, "icon.png"}
 
 // CreateArchiveFromDir reads module files from a directory and compresses them into a .tar.gz archive.
 // Only the standard module files and the locales are included, as in an OCI push.
@@ -420,6 +423,9 @@ func PushOCI(opts PackageOptions) ([]PackageWarning, error) {
 	}
 	if _, ok := files["README.md"]; ok {
 		layerArgs = append(layerArgs, fmt.Sprintf("README.md:%s", MediaReadme))
+	}
+	if _, ok := files[modulenotes.FileName]; ok {
+		layerArgs = append(layerArgs, fmt.Sprintf("%s:%s", modulenotes.FileName, MediaChangelog))
 	}
 	if _, ok := files["icon.png"]; ok {
 		layerArgs = append(layerArgs, fmt.Sprintf("icon.png:%s", MediaIcon))
