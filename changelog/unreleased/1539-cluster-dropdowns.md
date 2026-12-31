@@ -8,3 +8,4 @@ The panel gets read-only access to the address pools of MetalLB or Cilium for
 this. On a registered cluster that takes [one optional
 permission](docs/gateway-install.md#address-pool-names); without it
 you type the pool's name.
+[PR #1539](https://github.com/GameplanePanel/Gameplane/pull/1539)
