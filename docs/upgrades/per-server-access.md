@@ -2,6 +2,13 @@
 
 This breaking 0.x cutover retires GameServer collaborator annotations and supplemental cluster and namespace role bindings across the installation. A registration can be offline throughout the window. Its old grants still expire. Ownership, the account's primary panel role, manual role overrides and their logical primary binding survive. The built-in primary panel administrator gains coverage across current and future registrations. A retained write can become unusable when its corresponding view is missing. Review template authors separately. Creating templates and changing workload configuration now require the additional whole-cluster `templates:admin` permission. Existing `templates:write` grants do not include it.
 
+## Releases older than v0.2.0-beta.7
+
+Upgrade to v0.6.5 first, sign in once, then follow this guide from there. <!-- doc-versions: historical -->
+Databases from v0.2.0-beta.3 to v0.2.0-beta.5 have no cluster on their role bindings and no hashed audit events. <!-- doc-versions: historical -->
+The access reset needs both and refuses the administrator's correct password with `valid local primary administrator credential required`.
+v0.6.5 adds them when it starts, with a normal `helm upgrade`. Sign in there so that the audit log has a hashed event. Servers, volumes and accounts stay. <!-- doc-versions: historical -->
+
 ## Before the window
 
 **Keep the old API serving until the maintenance window.** The new API refuses to start on an installation that still needs activation. A live Helm upgrade from a pre-cutover release requires `--set api.accessMaintenance=true`.

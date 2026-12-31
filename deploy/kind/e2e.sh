@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# Ephemeral kind cluster for end-to-end tests.
+# Cluster for end-to-end tests: an ephemeral kind cluster, or an existing one.
 #
 # Usage:
 #   deploy/kind/e2e.sh up    [cluster-name] [tag] [profile]
 #   deploy/kind/e2e.sh down  [cluster-name]
+#
+# With REMOTE_KUBECONFIG and REMOTE_CONTEXT set (deploy/kind/target.sh), `up`
+# installs the same thing on that existing cluster and `down` removes it
+# again. The cluster must be disposable and must not have a Gameplane of its
+# own. Only the default profile works there, and without the MetalLB address
+# pools, whose ranges come from kind's Docker network.
+# E2E_KEEP_IMAGES=1 does not load the images again.
 #
 # Diffs from dev-up (deploy/kind/up.sh):
 #   - Single-node by default; two-node adds one worker for Hostport handoff,
@@ -46,6 +53,26 @@ REPO="$(cd "${HERE}/../.." && pwd)"
 CHART_DIR="${REPO}/charts/gameplane"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "missing: $1" >&2; exit 1; }; }
+
+# shellcheck source=deploy/kind/target.sh
+. "${HERE}/target.sh"
+ADDRESS_MANAGER=metallb
+if target_is_remote; then
+    ADDRESS_MANAGER=none
+    if [ "${PROFILE}" != default ] || [ "${CNI}" != kindnet ]; then
+        echo "profile ${PROFILE} with ${CNI} needs a kind cluster: unset REMOTE_KUBECONFIG and REMOTE_CONTEXT" >&2
+        exit 2
+    fi
+fi
+
+# load_image <image> puts a local image on every node.
+load_image() {
+    if target_is_remote; then
+        [ "${E2E_KEEP_IMAGES:-}" = 1 ] || target_load "$1"
+    else
+        kind load docker-image "$1" --name "${CLUSTER}"
+    fi
+}
 
 # kind ships no LoadBalancer implementation, so without MetalLB every
 # LoadBalancer Service sits at <pending> forever and the address-pool tests
@@ -154,13 +181,7 @@ EOF
     return 1
 }
 
-case "${ACTION}" in
-up)
-    need kind
-    need kubectl
-    need helm
-    need docker
-
+create_kind_cluster() {
     # Start from a clean cluster every time. The self-hosted CI runner is
     # persistent, so a cancelled run can leave a zombie cluster behind: kind
     # still lists it, but its kubeconfig context is gone (kubectl then falls
@@ -232,8 +253,24 @@ EOF
 
     install_metallb
     apply_metallb_pools
+}
 
-    echo "loading gameplane-test/{operator,api,agent,sentinel,capture-sidecar,telemetry-receiver,mcp-server,sftp,audit-syslog-bridge,tunnel-frp,dns-hub,dns-manager,addon-installer}:${TAG} images into kind"
+case "${ACTION}" in
+up)
+    need kubectl
+    need helm
+    need docker
+    if target_is_remote; then
+        need jq
+        trap target_close EXIT
+        target_open ""
+        target_claim
+    else
+        need kind
+        create_kind_cluster
+    fi
+
+    echo "loading gameplane-test/{operator,api,agent,sentinel,capture-sidecar,telemetry-receiver,mcp-server,sftp,audit-syslog-bridge,tunnel-frp,dns-hub,dns-manager,addon-installer}:${TAG} images"
     for img in operator api agent sentinel capture-sidecar telemetry-receiver mcp-server sftp audit-syslog-bridge tunnel-frp dns-hub dns-manager addon-installer; do
         if ! docker image inspect "gameplane-test/${img}:${TAG}" >/dev/null 2>&1; then
             echo "  missing local image gameplane-test/${img}:${TAG} — building"
@@ -249,33 +286,37 @@ EOF
             "${REPO}/hack/submodules.sh" ensure "$(basename "$(dirname "${dockerfile}")")"
             docker build -t "gameplane-test/${img}:${TAG}" -f "${dockerfile}" "${REPO}"
         fi
-        kind load docker-image "gameplane-test/${img}:${TAG}" --name "${CLUSTER}"
+        load_image "gameplane-test/${img}:${TAG}"
     done
 
     # The game-bot probe runs the protocol bot inside the cluster. Only the
     # game-bot job builds it, so load it when it happens to be present rather
     # than forcing every other bucket to build it.
     if docker image inspect "gameplane-test/gameprobe:${TAG}" >/dev/null 2>&1; then
-        echo "loading gameplane-test/gameprobe:${TAG} into kind"
-        kind load docker-image "gameplane-test/gameprobe:${TAG}" --name "${CLUSTER}"
+        echo "loading gameplane-test/gameprobe:${TAG}"
+        load_image "gameplane-test/gameprobe:${TAG}"
     fi
 
     # The fake OIDC issuer (test/e2e/internal/fakeoidc) backs the
     # Helm-seeded OIDC role-mapping e2e tests (T049). Every bucket's
     # cluster gets it — its Dockerfile lives outside the per-component
     # <name>/Dockerfile convention, so it isn't covered by the loop above.
-    echo "loading gameplane-test/fakeoidc:${TAG} into kind"
+    echo "loading gameplane-test/fakeoidc:${TAG}"
     if ! docker image inspect "gameplane-test/fakeoidc:${TAG}" >/dev/null 2>&1; then
         echo "  missing local image gameplane-test/fakeoidc:${TAG} — building"
         docker build -t "gameplane-test/fakeoidc:${TAG}" -f "${REPO}/test/e2e/Dockerfile.fakeoidc" "${REPO}"
     fi
-    kind load docker-image "gameplane-test/fakeoidc:${TAG}" --name "${CLUSTER}"
+    load_image "gameplane-test/fakeoidc:${TAG}"
 
     # Create a second StorageClass for e2e install-time-default testing.
     # This must be created before the Helm install so the operator can find
     # it when materializing PVCs.
     echo "creating gameplane-e2e-install-default StorageClass"
-    kubectl apply -f - <<'EOF'
+    if target_is_remote; then
+        target_storage_class gameplane-e2e-install-default
+        target_storage_class standard # kind's default class; some tests name it
+    else
+        kubectl apply -f - <<'EOF'
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
@@ -288,6 +329,7 @@ provisioner: rancher.io/local-path
 volumeBindingMode: WaitForFirstConsumer
 reclaimPolicy: Delete
 EOF
+    fi
 
     # Stand up the fake OIDC issuer and its Secret *before* the one Helm
     # install below: the API process performs OIDC discovery against
@@ -482,7 +524,7 @@ EOF
         --set "api.oidc.redirectURL=https://gameplane.e2e.invalid/auth/oidc/helm/callback" \
         --set "api.oidc.roleMappings.admin[0]=gameplane-e2e-oidc-admins" \
         --set "operator.leaderElect=false" \
-        --set "operator.addressManager=metallb" \
+        --set "operator.addressManager=${ADDRESS_MANAGER}" \
         --set "operator.portPools[0].name=e2e-pool" \
         --set "operator.portPools[0].ports=31000-31005" \
         --set "operator.portPools[0].templates[0]=e2e-portpool-a" \
@@ -504,11 +546,17 @@ EOF
         --set-string "image.registry=gameplane-test" --set-string "image.tag=${TAG}"
 
     echo
-    echo "✓ cluster ${CLUSTER} ready (image tag ${TAG}, profile ${PROFILE})"
+    echo "✓ cluster ${KUBE_CONTEXT:-${CLUSTER}} ready (image tag ${TAG}, profile ${PROFILE})"
     echo "  GAMEPLANE_E2E_REUSE_CLUSTER=1 reuses this cluster across go test runs"
     ;;
 
 down)
+    if target_is_remote; then
+        trap target_close EXIT
+        target_open ""
+        target_uninstall
+        exit 0
+    fi
     if ! kind get clusters | grep -qx "${CLUSTER}"; then
         echo "cluster ${CLUSTER} not found — nothing to do"
         exit 0

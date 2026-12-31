@@ -45,4 +45,9 @@ jobs:
           key-suffix: race-${{ matrix.module }}
       - name: unit tests with the race detector
         working-directory: ${{ matrix.module }}
-        run: go test -race -count=1 ./...
+        # SQLite (modernc.org/sqlite/lib) is plain Go, and checking it too makes
+        # every new test database about ten times slower: the api tests no longer
+        # finish. Leave out only that package. The packages around it use
+        # sync.Map, and one unchecked copy of that code replaces the checked one
+        # in the whole test program, which then reports races that do not exist.
+        run: go test -race -gcflags='modernc.org/sqlite/lib=-race=false' -count=1 -timeout 30m ./...

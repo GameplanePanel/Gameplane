@@ -208,7 +208,7 @@ On a Kubernetes version that no supported CloudNativePG release covers, such
 as 1.30, use SQLite or your own PostgreSQL server.
 
 For a **new** installation, set `VERSION` to a chart version that includes
-`api.db.bundled`. The v0.6.2 and v0.6.4 charts require an external PostgreSQL connection. <!-- doc-versions: historical -->
+`api.db.bundled` (0.6.5 or newer). The v0.6.2 and v0.6.4 charts require an external PostgreSQL connection. <!-- doc-versions: historical -->
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -425,11 +425,14 @@ For an existing native installation:
    ownership and use Service-backed exposure. Add both
    `pod-security.kubernetes.io/enforce=restricted` and
    `pod-security.kubernetes.io/enforce-version=v1.34` (or your tested
-   `podSecurity.version`) to each externally managed game namespace. Enable
+   `podSecurity.version`) to each externally managed game namespace. With
+   `podSecurity.enforceRestricted=auto`, use `baseline` instead of `restricted`,
+   or games that set no user cannot start there. Enable
    PodSecurity and ValidatingAdmissionPolicy admission without exemptions for
-   these workloads. Set `podSecurity.enforceRestricted=true` explicitly on
-   upgrades that reuse older values. Keep `clusterOps.enabled` false
-   and the add-on chart `gameplane-node-diagnostics` out for untrusted workloads.
+   these workloads. Set `podSecurity.enforceRestricted` explicitly on
+   upgrades that reuse older values: `true` for this strict profile. Keep
+   `clusterOps.enabled` false and the add-on chart `gameplane-node-diagnostics`
+   out for untrusted workloads.
 6. Upgrade the chart and its matching API/operator images together. If this
    also crosses the access boundary, perform this step through the
    [fenced cutover](upgrades/per-server-access.md). Confirm the
@@ -462,7 +465,8 @@ operator:
 ```
 
 These additional namespaces receive operator workload RBAC. Provision their
-Restricted admission labels and any required API/gateway access before use.
+Pod Security admission label (`baseline` with `podSecurity.enforceRestricted=auto`,
+`restricted` with `true`) and any required API/gateway access before use.
 The [tenant network profile](security.md#tenant-network-profile) installs the
 chart's baseline NetworkPolicies in every managed namespace. With the compatibility
 defaults, the chart installs only the control-plane access rules there
@@ -576,6 +580,9 @@ Top-level knobs (see `values.yaml` for the full list):
   in the dashboard, whatever `groupsClaim` says. Otherwise, and with a
   dashboard override whose rule list is empty, mapping is off: new OIDC users
   are refused unless `defaultRole` names a role, and existing users keep signing in with the role they have
+- `api.invitations.publicURL` / `api.invitations.smtpSecretName`: setup links and
+  email for invitations (default empty). See
+  [enabling setup links](standalone-panel.md#enabling-setup-links).
 - `ingress.host` — dashboard hostname
 - `ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size` —
   defaults to `512m`, matching the dashboard nginx and API mod-upload
@@ -636,7 +643,7 @@ Top-level knobs (see `values.yaml` for the full list):
   API needs to manage zones here; empty grants nothing.
 - `updates.channel` — informational release-channel label (e.g., `stable`, `edge`) shown read-only in the dashboard's Admin Settings → Updates section; purely informational (Gameplane upgrades via Helm, not auto-update)
 - `image.digests` — optional map of image name to `sha256:` digest. A listed image is pulled by digest instead of by tag. Each GitHub release carries a ready-made `image-digests.yaml`; pass it with `-f`. See [Released images](security.md#released-images-digests-sbom-and-provenance) and the [hardened hosting profile](security.md#hardened-hosting-profile).
-- `podSecurity.enforceRestricted` — defaults to true on new installs. Enables the Restricted game/config-init profile and namespace admission. Templates require positive `security.runAsUser` and `security.fsGroup`; verify image compatibility and migrate existing file ownership before upgrading. Enabling it rolls existing Pods once.
+- `podSecurity.enforceRestricted` — `auto` (default), `true` or `false`. `auto` runs every game that sets a user under the Restricted profile (it then also needs a positive `fsGroup`), runs a game that sets none as its image's default user (often root in the container), and enforces the `baseline` level on the game namespace. `true` refuses the games that set no user and enforces `restricted`: templates then require positive `security.runAsUser` and `security.fsGroup`; verify image compatibility and migrate existing file ownership before upgrading. Changing from `false` to `auto` or `true` rolls existing Pods once. An upgrade with `--reuse-values` keeps the value of the old release, which was `true` by default before `auto` existed. See [pod security](security.md#pod-security).
   - `podSecurity.version` — pinned PSA minor, default `v1.34`; administrator override for a tested cluster version.
   - `operator.agentTokenExpirationSeconds` — projected agent-only token lifetime, 600–3600 seconds (default 3600); rotation is handled by client-go.
   - Captures on Restricted games need the add-on chart `gameplane-node-diagnostics` and `capture.enabled=true` here. The add-on creates a separate privileged namespace and bounded diagnostic storage. An administrator must additionally opt each server in through `:capture-node-enable`. Linux/containerd only; no capture-related game restart. Read the [host-privilege and cleanup requirements](security.md#network-capture-security-exception) before deployment.
@@ -1386,7 +1393,7 @@ default manager (`kubectl`). The hook takes those fields over with
 ### RBAC and permissions
 
 The built-in primary panel administrator can reach newly registered clusters.
-To grant someone else workload access, open the cluster's **Access** tab.
+To grant someone else workload access, open the cluster's **Roles & Permissions** tab.
 Choose the whole cluster for inventory, module and template permissions or a
 game namespace for narrower access. Select a role, preview the assignment and
 confirm it. The user's current session picks up the change on its next request.
@@ -1463,6 +1470,7 @@ upgrades to the chart under review. The starting points differ by database.
 | --- | --- | --- |
 | SQLite | v0.3.0 <!-- doc-versions: historical --> | amd64 |
 | SQLite | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | arm64 |
+| SQLite | v0.2.0-beta.3, the first public release, with stops at v0.6.5 and v0.7.0 <!-- doc-versions: historical --> | amd64 |
 | External PostgreSQL | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | amd64 |
 
 Both [SQLite](../test/e2e/upgrade_e2e_test.go) and [PostgreSQL](../test/e2e/postgres_upgrade_e2e_test.go)

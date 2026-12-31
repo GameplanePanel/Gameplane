@@ -99,7 +99,8 @@ spec:
           operator: In
           values: {{ $games | toJson }}
 {{- end }}
-{{- if and $operator .Values.podSecurity.enforceRestricted }}
+{{- $level := include "gameplane.podSecurityLevel" . }}
+{{- if and $operator $level }}
 {{- $restricted := printf "restricted-games.%s.%s" .Release.Name .Release.Namespace }}
 ---
 # Additional managed namespaces belong to their administrator. Refuse game
@@ -126,10 +127,10 @@ spec:
   validations:
     - expression: >-
         'pod-security.kubernetes.io/enforce' in namespaceObject.metadata.labels &&
-        namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
+        namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce'] in {{ ternary "['restricted']" "['baseline', 'restricted']" (eq $level "restricted") }} &&
         'pod-security.kubernetes.io/enforce-version' in namespaceObject.metadata.labels &&
         namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce-version'] == {{ .Values.podSecurity.version | default "v1.34" | quote }}
-      message: "Label the game namespace with Restricted Pod Security and the chart's configured enforce-version."
+      message: "Label the game namespace with {{ ternary "Restricted" "Baseline or Restricted" (eq $level "restricted") }} Pod Security and the chart's configured enforce-version."
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

@@ -1,0 +1,27 @@
+# A Python pod on the telemetry receiver's volume: the receiver image is
+# distroless, so reading, seeding and copying telemetry.db needs a helper.
+# NAMESPACE, TOOL and CLAIM are replaced by the test.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: TOOL
+  namespace: NAMESPACE
+spec:
+  terminationGracePeriodSeconds: 1
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    fsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: tool
+      image: python:3.14-alpine
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }
+      volumeMounts:
+        - { name: data, mountPath: /data }
+  volumes:
+    - name: data
+      persistentVolumeClaim: { claimName: CLAIM }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -33,6 +34,50 @@ func TestReconcileIdle_InvalidWakeWindowReturnsScheduleError(t *testing.T) {
 	}
 	if idleScheduleErr == nil {
 		t.Fatal("idleScheduleErr = nil, want the unparseable wake-window error surfaced")
+	}
+}
+
+// The wake is acknowledged in a metadata patch and status is written later in
+// the same reconcile. When that status write is lost, the next reconcile sees
+// no pending wake and must still report when the server was woken.
+func TestReconcileIdle_LastWakeTimeSurvivesALostStatusWrite(t *testing.T) {
+	ctx := context.Background()
+	seed := &gameplanev1alpha1.GameServer{
+		ObjectMeta: metav1.ObjectMeta{Name: "smp", Namespace: "games", Annotations: map[string]string{
+			IdleAsleepSinceAnnotation:   baseTime.Format(time.RFC3339),
+			IdleWakeRequestedAnnotation: "wake-1",
+		}},
+		Spec: gameplanev1alpha1.GameServerSpec{Idle: enabledIdle(30)},
+	}
+	r := newTestGameServerReconciler(t, seed)
+	key := client.ObjectKeyFromObject(seed)
+
+	var first gameplanev1alpha1.GameServer
+	if err := r.Get(ctx, key, &first); err != nil {
+		t.Fatal(err)
+	}
+	_, woken, _, _, err := r.reconcileIdle(ctx, &first, false)
+	if err != nil {
+		t.Fatalf("reconcileIdle: %v", err)
+	}
+	if woken == nil || woken.LastWakeTime == nil {
+		t.Fatalf("status = %+v, want the wake time", woken)
+	}
+
+	// woken is dropped here: the status write of this reconcile never landed.
+	var second gameplanev1alpha1.GameServer
+	if err := r.Get(ctx, key, &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.Status.Idle != nil || tokenPending(&second, IdleWakeRequestedAnnotation, IdleWakeCompletedAnnotation) {
+		t.Fatalf("object = %+v, want an acknowledged wake without idle status", second)
+	}
+	_, after, _, _, err := r.reconcileIdle(ctx, &second, false)
+	if err != nil {
+		t.Fatalf("second reconcileIdle: %v", err)
+	}
+	if after == nil || after.LastWakeTime == nil || after.LastWakeTime.Unix() != woken.LastWakeTime.Unix() {
+		t.Fatalf("status = %+v, want the wake time %v kept", after, woken.LastWakeTime)
 	}
 }
 

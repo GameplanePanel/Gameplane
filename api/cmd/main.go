@@ -444,6 +444,8 @@ func main() {
 
 	httpmetrics.Register(store.DB, Version)
 	r := chi.NewRouter()
+	// First, so every later middleware and the router see the unprefixed path.
+	r.Use(versionedPath(latestAPIVersion))
 	r.Use(httpmetrics.Middleware(isMetricsStream)) // outside Recoverer: panics count as 500
 	r.Use(middleware.RequestID, middleware.Recoverer)
 	// First, so no later middleware hides the connection's read deadline from it.
