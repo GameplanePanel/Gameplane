@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 describe("AppLayout DNS zone breadcrumb", () => {
-  it("shows Settings > DNS zones > the zone's domain", async () => {
+  it("shows Panel settings > DNS zones > the zone's domain", async () => {
     let asked = 0;
     server.use(http.get("/dns/zones/games-example-org", () => {
       asked += 1;
@@ -57,7 +57,7 @@ describe("AppLayout DNS zone breadcrumb", () => {
       const nav = await crumbs();
       // Until the page has loaded the zone, the leaf is the object name.
       expect(nav.getByText("games-example-org")).toBeInTheDocument();
-      expect(nav.getByText("Settings")).toBeInTheDocument();
+      expect(nav.getByText("Panel settings")).toBeInTheDocument();
       expect(nav.getByText("DNS zones")).toBeInTheDocument();
       // The zone detail page fills this cache entry.
       await act(() => queryClient.setQueryData(["dns-zone", "local", "games-example-org"], makeHostedZone()));
@@ -110,7 +110,7 @@ describe("AppLayout DNS zone breadcrumb", () => {
     const view = renderWithQuery(<AppLayout />, { client: queryClient });
     try {
       const nav = await crumbs();
-      expect(nav.getByText("Settings")).toBeInTheDocument();
+      expect(nav.getByText("Panel settings")).toBeInTheDocument();
       expect(nav.queryByText("DNS zones")).toBeNull();
     } finally {
       view.unmount();
