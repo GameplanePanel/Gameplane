@@ -175,7 +175,7 @@
               "variables": {"fills/0/color": "warning/10", "strokes/0/color": "warning/warning"},
               "texts": [
                 "An update of this server’s module has unreadable notes",
-                "Version 2.0.0 is not installed yet, and its release notes cannot be read. They may hold something important."
+                "This server runs 1.0.6. Version 2.0.0 is not installed yet, and its release notes cannot be read. They may hold something important."
               ]
             }
           ]
