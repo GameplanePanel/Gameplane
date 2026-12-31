@@ -108,7 +108,7 @@ specs/061-passkey-2fa-sign-in/
 ├── spec.md, OPEN-DECISIONS.md, plan.md, research.md, data-model.md, quickstart.md
 ├── contracts/{rest-api,screens,mobile-app}.md
 ├── checklists/requirements.md
-└── tasks.md                                (made by /speckit-tasks)
+└── tasks.md
 ```
 
 ### Source Code (repository root)
