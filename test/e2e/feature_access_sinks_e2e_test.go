@@ -301,6 +301,15 @@ func featureAccessS3Limits(t *testing.T, anon *APIClient, marker string) {
 	const events = 300
 	// The store keeps its data in an emptyDir: it comes back empty.
 	dnsScale(t, s3aStore, 0)
+	// A store that is still stopping can take an event and lose it with its data.
+	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
+		pods, err := envInstance.K8s.CoreV1().Pods(featureAccessSystemNS).List(t.Context(),
+			metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=" + s3aStore})
+		if err != nil {
+			return false, err.Error()
+		}
+		return len(pods.Items) == 0, fmt.Sprintf("%d object store pods left", len(pods.Items))
+	})
 	for i := range events {
 		featureAccessLogout(t, anon, fmt.Sprintf("%s-backlog-%d", marker, i), nil)
 	}
