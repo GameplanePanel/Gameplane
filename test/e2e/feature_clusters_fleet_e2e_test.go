@@ -29,6 +29,7 @@ type featureClustersFleet struct {
 	Partial bool `json:"partial"`
 	Issues  []struct {
 		Cluster string `json:"cluster"`
+		Code    string `json:"code"`
 	} `json:"issues"`
 	TotalReturned int `json:"totalReturned"`
 }
@@ -72,6 +73,7 @@ func TestFeatureClusters_FleetAcrossSites(t *testing.T) {
 	admin := featureAdmin(t)
 	suffix := featureClustersSuffix()
 	cluster, broken, name := "fc-fleet-"+suffix, "fc-fleetbad-"+suffix, "fc-fleet-"+suffix
+	unconfirmed := "fc-fleetanon-" + suffix
 	featureClustersRegister(t, admin, cluster)
 
 	// The same names on both sites, so only cluster and UID can tell them apart.
@@ -123,7 +125,8 @@ func TestFeatureClusters_FleetAcrossSites(t *testing.T) {
 		if out := featureClustersGetFleet(t, admin, "/fleet/servers?cluster="+cluster); out.Partial {
 			t.Fatalf("healthy site is already partial: %+v", out.Issues)
 		}
-		featureClustersPostCluster(t, admin, broken, featureClustersNoListKubeconfig(t, remote, broken))
+		featureClustersPostCluster(t, admin, broken, featureClustersLimitedKubeconfig(t, remote, broken,
+			rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: []string{"get"}}))
 		featureClustersWaitPhase(t, admin, broken, "Healthy")
 		envInstance.Eventually(t, 90*time.Second, func() (bool, string) {
 			out := featureClustersGetFleet(t, admin, "/fleet/servers")
@@ -135,11 +138,26 @@ func TestFeatureClusters_FleetAcrossSites(t *testing.T) {
 				fmt.Sprintf("partial=%v issues=%+v", out.Partial, out.Issues)
 		})
 	})
+	t.Run("a site that cannot be identified labels the totals partial without its name", func(t *testing.T) {
+		featureClustersPostCluster(t, admin, unconfirmed, featureClustersLimitedKubeconfig(t, remote, unconfirmed))
+		envInstance.Eventually(t, 90*time.Second, func() (bool, string) {
+			out := featureClustersGetFleet(t, admin, "/fleet/servers")
+			unnamed := false
+			for _, issue := range out.Issues {
+				if issue.Cluster == unconfirmed {
+					t.Fatalf("issue names a site that was not identified: %+v", issue)
+				}
+				unnamed = unnamed || issue.Cluster == "" && issue.Code == "unavailable"
+			}
+			return out.Partial && unnamed && out.uids(name)[cluster] == want["servers"][cluster],
+				fmt.Sprintf("partial=%v issues=%+v", out.Partial, out.Issues)
+		})
+	})
 }
 
-// featureClustersNoListKubeconfig is cluster B behind a credential that can
-// verify namespaces and cannot list any Gameplane resource.
-func featureClustersNoListKubeconfig(t *testing.T, remote *Env, name string) string {
+// featureClustersLimitedKubeconfig is cluster B behind a credential that can do
+// only what the rules allow. Without rules it cannot even identify the site.
+func featureClustersLimitedKubeconfig(t *testing.T, remote *Env, name string, rules ...rbacv1.PolicyRule) string {
 	t.Helper()
 	ctx := t.Context()
 	accounts := remote.K8s.CoreV1().ServiceAccounts("gameplane-system")
@@ -149,9 +167,7 @@ func featureClustersNoListKubeconfig(t *testing.T, remote *Env, name string) str
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = accounts.Delete(context.Background(), name, metav1.DeleteOptions{}) })
-	if _, err := rbac.ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: meta, Rules: []rbacv1.PolicyRule{
-		{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: []string{"get"}},
-	}}, metav1.CreateOptions{}); err != nil {
+	if _, err := rbac.ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: meta, Rules: rules}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rbac.ClusterRoles().Delete(context.Background(), name, metav1.DeleteOptions{}) })

@@ -142,8 +142,8 @@ func featureContentBackupWithoutVolume(t *testing.T) {
 		"quiesce":   false,
 	}))
 	got := featureContentWaitStatus(t, backups, gs+"-bk", "phase", "Failed", 7*time.Minute)
-	if msg, _, _ := unstructured.NestedString(got.Object, "status", "message"); msg == "" {
-		t.Error("Failed backup has no message")
+	if msg, _, _ := unstructured.NestedString(got.Object, "status", "message"); !strings.Contains(msg, gs+"-data") {
+		t.Errorf("Failed backup does not name the volume: %q", msg)
 	}
 	if id, _, _ := unstructured.NestedString(got.Object, "status", "snapshotID"); id != "" {
 		t.Errorf("Failed backup records snapshot %s", id)

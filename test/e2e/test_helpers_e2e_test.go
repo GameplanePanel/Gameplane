@@ -184,10 +184,21 @@ func cleanupCreatedCR(parent context.Context, t *testing.T, resources dynamic.Re
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 		defer cancel()
 		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
-		if err := resources.Delete(ctx, name, opts); err != nil && !apierrors.IsNotFound(err) {
+		err := resources.Delete(ctx, name, opts)
+		if templateInUse(err) {
+			// Another test's server, or one that is still going, uses it.
+			t.Logf("left template %s in place: %v", name, err)
+			return
+		}
+		if err != nil && !apierrors.IsNotFound(err) {
 			t.Errorf("delete %s (%s): %v", name, uid, err)
 		}
 	})
+}
+
+// templateInUse reports the refusal to delete a GameTemplate a server uses.
+func templateInUse(err error) bool {
+	return apierrors.IsInvalid(err) && strings.Contains(err.Error(), "template-in-use.")
 }
 
 // createRestore applies a Restore CR and registers cleanup on t.
