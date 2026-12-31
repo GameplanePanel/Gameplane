@@ -19,7 +19,7 @@ The shared code that gets a bundle (a module or a theme) from where it lives and
 
 - A `Loader` returns the filesystem to scan and an optional digest override (`git:<sha>` for git, empty otherwise). It is called afresh on every index and pull.
 - A bundle directory is any directory that holds the marker file the caller names (`module.yaml` for modules). `ReadDir` reads the named files plus the locale files, and hashes the directory (`sha256:` over relative path and bytes in lexical order) unless a digest override is given. `DigestFiles` hashes a file map to the same value, so a bundle has one digest whichever source served it.
-- Archives are capped at 64 MiB compressed, 256 MiB extracted and 10,000 files; members that escape the extraction root are refused. A locale file over 900 KiB, or past 4 MiB for all languages together, is replaced by `OversizedLocale`.
+- Archives are capped at 64 MiB compressed, 256 MiB extracted and 10,000 files; members that escape the extraction root are refused. A locale file over 900 KiB, or past 4 MiB for all languages together, is replaced by `OversizedLocale`. In the same way, a module's release notes (`changelog.yaml`, spec 059) over 256 KiB are not read: `Pull` returns `OversizedChangelog` in their place and still succeeds.
 - Git: only `https://`, `ssh://` and scp-style URLs; clones are shallow and in memory; a branch is tried before a tag; an authenticated clone that is redirected is refused.
 - HTTP: `https`, or `http` only with `insecure`; the credential header goes to the first request only, never to a redirect target.
 - What a file set means (parsing `module.yaml` or `theme.yaml`, which files are required, name and version rules, de-duplication, allow-list by name) stays with the caller.

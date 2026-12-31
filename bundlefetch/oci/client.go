@@ -214,6 +214,10 @@ func (c *Client) Pull(ctx context.Context, ref, reference string) (string, map[s
 			if !known {
 				continue
 			}
+			if title == LayerNameChangelog && layer.Size > limit {
+				files[title] = OversizedChangelog
+				continue
+			}
 			if layer.Size > limit {
 				return "", nil, fmt.Errorf("layer %s is %d bytes, over the %d-byte limit", title, layer.Size, limit)
 			}
