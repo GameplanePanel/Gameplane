@@ -141,6 +141,23 @@ func (r *BackupReconciler) prepareBackupWorkerSource(ctx context.Context, b *gam
 	return &source, r.Update(ctx, b)
 }
 
+// missingDataVolume names the server's data volume when it is gone or has no
+// storage, so a Backup that cannot start says why. Otherwise it is empty.
+func (r *BackupReconciler) missingDataVolume(ctx context.Context, b *gameplanev1alpha1.Backup) string {
+	key := client.ObjectKey{Namespace: b.Namespace, Name: b.Spec.ServerRef.Name + "-data"}
+	var claim corev1.PersistentVolumeClaim
+	err := r.backupAPIReader().Get(ctx, key, &claim)
+	switch {
+	case apierrors.IsNotFound(err):
+		return fmt.Sprintf(": game volume %s does not exist", key)
+	case err == nil && !claim.DeletionTimestamp.IsZero():
+		return fmt.Sprintf(": game volume %s is being deleted", key)
+	case err == nil && claim.Spec.VolumeName == "" && claim.Status.Phase == corev1.ClaimPending:
+		return fmt.Sprintf(": game volume %s has no storage yet", key)
+	}
+	return ""
+}
+
 func (r *BackupReconciler) buildPreparedBackupPodSpec(b *gameplanev1alpha1.Backup, tmpl *gameplanev1alpha1.GameTemplate, source *backupWorkerSource, serverUID types.UID, deadline time.Time, appliedFSGroup ...*int64) corev1.PodSpec {
 	spec := r.buildBackupPodSpec(b, tmpl, appliedFSGroup...)
 	automount := false
@@ -264,7 +281,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		return r.abortResticCopy(ctx, b, err.Error())
 	}
 	if b.Annotations[backupAuthorizedWorkerAnnotation] == "" && time.Now().After(preparation) {
-		return r.abortResticCopy(ctx, b, "worker preparation deadline exceeded before copy authorization")
+		return r.abortResticCopy(ctx, b, "worker preparation deadline exceeded before copy authorization"+r.missingDataVolume(ctx, b))
 	}
 	deadline, err := resticCopyDeadline(b)
 	if err != nil {
@@ -317,7 +334,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		return ctrl.Result{}, err
 	}
 	if source == nil {
-		if err := r.setBackupProgress(ctx, b, "WorkerPreparing", "waiting for the source workload to be created and scheduled"); err != nil {
+		if err := r.setBackupProgress(ctx, b, "WorkerPreparing", "waiting for the source workload to be created and scheduled"+r.missingDataVolume(ctx, b)); err != nil {
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
@@ -365,6 +382,9 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
 		if err := r.GameWorkloadPolicy.placeVolumeWorker(ctx, r.backupAPIReader(), bound, tmpl, &job.Spec.Template.Spec, nil); err != nil {
 			if apierrors.IsNotFound(err) {
+				if err := r.setBackupProgress(ctx, b, "WorkerPreparing", "waiting for the game volume"+r.missingDataVolume(ctx, b)); err != nil {
+					return ctrl.Result{}, err
+				}
 				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 			}
 			var rejected workloadPolicyRejection

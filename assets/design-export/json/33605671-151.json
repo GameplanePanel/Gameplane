@@ -1,0 +1,150 @@
+{
+  "file": "33605671-151",
+  "name": "States/Create Server — No game templates",
+  "type": "FRAME",
+  "x": 1640,
+  "y": 25319,
+  "width": 1160,
+  "height": 281,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 20,
+    "padding": [24, 24, 24, 24],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "State board title",
+      "type": "TEXT",
+      "x": 24,
+      "y": 24,
+      "width": 440,
+      "height": 31,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "text": "Create server · nothing to choose from",
+      "font": ["Geist", 600, 24],
+      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+    },
+    {
+      "name": "No game templates",
+      "type": "FRAME",
+      "x": 24,
+      "y": 75,
+      "width": 1112,
+      "height": 66,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 24.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "No game templates",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Message",
+          "type": "INSTANCE",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 66,
+          "component": "Alert/Accent",
+          "componentId": "1:5510",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "effects": [{"type": "DROP_SHADOW", "radius": 4, "visible": true}],
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 16,
+            "padding": [12, 16, 12, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["FIXED", "HUG"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "surface/surface"},
+          "texts": [
+            "No game templates",
+            "This cluster has no game template that you can use. Install a game on the Modules page, or ask an administrator."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "No available cluster",
+      "type": "FRAME",
+      "x": 24,
+      "y": 161,
+      "width": 1112,
+      "height": 96,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 39.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "No available cluster",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Message",
+          "type": "INSTANCE",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 96,
+          "component": "Alert/Danger",
+          "componentId": "1:5528",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "effects": [{"type": "DROP_SHADOW", "radius": 4, "visible": true}],
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 16,
+            "padding": [12, 16, 12, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["FIXED", "HUG"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "surface/surface"},
+          "texts": [
+            "No available cluster",
+            "The selected cluster is unavailable or no reachable cluster permits creation. Restore its access or return to the server list to choose an available cluster."
+          ]
+        }
+      ]
+    }
+  ]
+}
