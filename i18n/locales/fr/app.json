@@ -5047,6 +5047,10 @@
     "defaultMessage": "Notes de version",
     "description": "Module card: link that opens the release notes of the module; keep it short"
   },
+  "web.components.modules.module_card.release_notes_of": {
+    "defaultMessage": "Notes de version de {name}",
+    "description": "Module card: what a screen reader says for the link that opens the release notes; {name} is the module's display name. Start with the same words as the link"
+  },
   "web.components.modules.module_card.remove_upload": {
     "defaultMessage": "Supprimer le fichier envoyé",
     "description": "Module card: button that removes an uploaded module bundle; keep it short"

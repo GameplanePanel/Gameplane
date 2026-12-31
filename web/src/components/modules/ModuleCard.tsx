@@ -142,9 +142,9 @@ export function ModuleCard({
             </div>
           )}
           {onReleaseNotes && hasReleaseNotes(entry) && (
-            <button type="button" onClick={() => onReleaseNotes(entry)} className="text-xs font-medium text-link hover:underline">
+            <button type="button" onClick={() => onReleaseNotes(entry)} className="text-xs font-medium text-link hover:underline"
+              aria-label={intl.formatMessage({ id: "web.components.modules.module_card.release_notes_of", defaultMessage: "Release notes of {name}", description: "Module card: what a screen reader says for the link that opens the release notes; {name} is the module's display name. Start with the same words as the link" }, { name: entry.displayName ?? entry.name })}>
               {intl.formatMessage({ id: "web.components.modules.module_card.release_notes", defaultMessage: "Release notes", description: "Module card: link that opens the release notes of the module; keep it short" })}
-              <span className="sr-only"> {entry.displayName ?? entry.name}</span>
             </button>
           )}
           {entry.installed && entry.previousVersion && (
