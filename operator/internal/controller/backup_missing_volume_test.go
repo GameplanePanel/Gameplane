@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -25,15 +27,21 @@ func TestBackupNamesMissingVolume(t *testing.T) {
 			}
 		}, "game volume ns/server-data does not exist"},
 		"without storage": {func(t *testing.T, r *BackupReconciler, claim *corev1.PersistentVolumeClaim) {
-			claim.Spec.VolumeName, claim.Status.Phase = "", corev1.ClaimPending
+			claim.Spec.VolumeName = ""
 			if err := r.Update(t.Context(), claim); err != nil {
+				t.Fatal(err)
+			}
+			claim.Status.Phase = corev1.ClaimPending
+			if err := r.Status().Update(t.Context(), claim); err != nil {
 				t.Fatal(err)
 			}
 		}, "game volume ns/server-data has no storage yet"},
 		"present": {func(*testing.T, *BackupReconciler, *corev1.PersistentVolumeClaim) {}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, _ := guardFixture(t, guardBackup("first"))
+			backup := guardBackup("first")
+			backup.Spec.Quiesce = false
+			r, _ := guardFixture(t, backup)
 			var pod corev1.Pod
 			if err := r.Get(t.Context(), client.ObjectKey{Namespace: "ns", Name: "server-0"}, &pod); err != nil {
 				t.Fatal(err)
@@ -55,9 +63,19 @@ func TestBackupNamesMissingVolume(t *testing.T) {
 					t.Errorf("message %q, want %q in it", message, tc.want)
 				}
 			}
-			check(b.Status.Message)
+			waiting := meta.FindStatusCondition(b.Status.Conditions, "CaptureReady")
+			if waiting == nil || waiting.Reason != "WorkerPreparing" {
+				t.Fatalf("backup does not report that it waits: %+v", b.Status)
+			}
+			check(waiting.Message)
 
 			b.Annotations[backupPreparationDeadlineAnnotation] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+			// A backup that pauses saving can expire while it waits for the pod.
+			_, err := r.waitForBackupSource(t.Context(), b, "source pod absent")
+			if !errors.Is(err, errBackupSourceStartupTimeout) {
+				t.Fatalf("expired wait returned %v", err)
+			}
+			check(err.Error())
 			if err := r.Update(t.Context(), b); err != nil {
 				t.Fatal(err)
 			}
