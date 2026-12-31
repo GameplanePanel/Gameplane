@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: 578ff2fa740f153477b2c62fb84e53c26a0d37dce39d3e4962e6df20f0c387f7
+    gameplane.local/crd-bundle-sha256: 759cffba64e4e6a1872096c244ae6126b8ea77e79fd21ae683afad05853f166a
     controller-gen.kubebuilder.io/version: v0.23.0
   name: restores.gameplane.local
 spec:
@@ -460,8 +460,68 @@ spec:
                   receiverService:
                     description: ReceiverService is the ClusterIP Service the API or gateway streams the upload to.
                     type: string
+                  safetyCopy:
+                    description: SafetyCopy is the copy of the server's old data taken on the staging claim before any volume is replaced (spec 048).
+                    properties:
+                      keepUntil:
+                        description: KeepUntil is when the kept claim is deleted.
+                        format: date-time
+                        type: string
+                      keptClaimName:
+                        description: KeptClaimName is the staging claim kept with the old data, set only in phase Kept.
+                        maxLength: 253
+                        type: string
+                      lastRollbackError:
+                        description: LastRollbackError is the last roll-back failure.
+                        maxLength: 1024
+                        type: string
+                      phase:
+                        description: Phase is where the safety copy is.
+                        enum:
+                        - Taking
+                        - Copying
+                        - RollingBack
+                        - RolledBack
+                        - Kept
+                        - Removed
+                        type: string
+                      rollbackAttempts:
+                        description: RollbackAttempts counts the roll-back Pods the operator started.
+                        format: int32
+                        maximum: 3
+                        minimum: 0
+                        type: integer
+                      volumes:
+                        description: Volumes holds one entry per target volume the worker reported.
+                        items:
+                          description: SafetyCopyVolume is the safety copy state of one target volume.
+                          properties:
+                            name:
+                              description: Name is the logical volume name ("primary" or an extra volume).
+                              maxLength: 63
+                              type: string
+                            state:
+                              description: State is the volume's last known journal state.
+                              enum:
+                              - Saving
+                              - Saved
+                              - Replacing
+                              - Replaced
+                              - Restoring
+                              - Restored
+                              type: string
+                          required:
+                          - name
+                          - state
+                          type: object
+                        maxItems: 5
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                    type: object
                   stagingClaimName:
-                    description: StagingClaimName is the temporary PVC (OD-7); deleted when the restore ends.
+                    description: StagingClaimName is the temporary PVC (OD-7); deleted when the restore ends, unless the safety copy on it is kept (spec 048).
                     type: string
                   topFolder:
                     description: TopFolder is the single folder that holds every file of a plain archive, or empty when there is none.

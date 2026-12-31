@@ -16,8 +16,8 @@ const (
 	// receive modes.
 	archiveWorkerPort = 9443
 
-	// archiveWorkerLabel carries the worker mode ("export", "receive" or
-	// "copy") on Pods and Services. On the TLS Secret it carries "tls".
+	// archiveWorkerLabel carries the worker mode ("export", "receive",
+	// "copy" or "rollback") on Pods and Services. On the TLS Secret it carries "tls".
 	archiveWorkerLabel = "gameplane.local/archive-worker"
 
 	// archiveWorkerUIDLabel carries the owning BackupExport or Restore UID.
@@ -27,7 +27,7 @@ const (
 // archiveWorkerParams describes one archive worker Pod.
 type archiveWorkerParams struct {
 	Name, Namespace string // Pod, Service and TLS Secret share Name
-	Mode            string // "export", "receive" or "copy"
+	Mode            string // "export", "receive", "copy" or "rollback"
 	UID             string // BackupExport or Restore UID, passed as --uid
 
 	AgentImage           string

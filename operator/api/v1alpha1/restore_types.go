@@ -125,7 +125,8 @@ type RestoreUploadStatus struct {
 	// +kubebuilder:validation:MaxLength=255
 	// +optional
 	TopFolder string `json:"topFolder,omitempty"`
-	// StagingClaimName is the temporary PVC (OD-7); deleted when the restore ends.
+	// StagingClaimName is the temporary PVC (OD-7); deleted when the restore
+	// ends, unless the safety copy on it is kept (spec 048).
 	// +optional
 	StagingClaimName string `json:"stagingClaimName,omitempty"`
 	// ReceiverService is the ClusterIP Service the API or gateway streams the upload to.
@@ -137,6 +138,11 @@ type RestoreUploadStatus struct {
 	// Warnings are shown before confirmation (older game version, zip permission reset).
 	// +optional
 	Warnings []string `json:"warnings,omitempty"`
+	// SafetyCopy is the copy of the server's old data taken on the staging
+	// claim before any volume is replaced (spec 048). Absent until the copy
+	// starts.
+	// +optional
+	SafetyCopy *RestoreSafetyCopyStatus `json:"safetyCopy,omitempty"`
 }
 
 // RestoreRecoveryPlan pins a validated target mapping before any power mutation.
@@ -290,4 +296,78 @@ type RestoreList struct {
 
 func init() {
 	SchemeBuilder.Register(&Restore{}, &RestoreList{})
+}
+
+// RestoreSafetyCopyPhase is where the safety copy of an upload restore is.
+// +kubebuilder:validation:Enum=Taking;Copying;RollingBack;RolledBack;Kept;Removed
+type RestoreSafetyCopyPhase string
+
+// Safety copy phases: Taking while the copy Pod runs (safety copy and
+// replace), RollingBack while rollback Pods put the old data back,
+// RolledBack and Removed after a failed or a successful restore that needs
+// no old data kept, Kept when the staging claim was kept with it.
+const (
+	SafetyCopyTaking      RestoreSafetyCopyPhase = "Taking"
+	SafetyCopyCopying     RestoreSafetyCopyPhase = "Copying"
+	SafetyCopyRollingBack RestoreSafetyCopyPhase = "RollingBack"
+	SafetyCopyRolledBack  RestoreSafetyCopyPhase = "RolledBack"
+	SafetyCopyKept        RestoreSafetyCopyPhase = "Kept"
+	SafetyCopyRemoved     RestoreSafetyCopyPhase = "Removed"
+)
+
+// SafetyCopyVolumeState mirrors the copy worker's journal for one volume.
+// +kubebuilder:validation:Enum=Saving;Saved;Replacing;Replaced;Restoring;Restored
+type SafetyCopyVolumeState string
+
+// Volume states of the safety copy journal, in order: the old data is
+// saved, the volume replaced, and on a roll-back restored.
+const (
+	SafetyCopyVolumeSaving    SafetyCopyVolumeState = "Saving"
+	SafetyCopyVolumeSaved     SafetyCopyVolumeState = "Saved"
+	SafetyCopyVolumeReplacing SafetyCopyVolumeState = "Replacing"
+	SafetyCopyVolumeReplaced  SafetyCopyVolumeState = "Replaced"
+	SafetyCopyVolumeRestoring SafetyCopyVolumeState = "Restoring"
+	SafetyCopyVolumeRestored  SafetyCopyVolumeState = "Restored"
+)
+
+// SafetyCopyVolume is the safety copy state of one target volume.
+type SafetyCopyVolume struct {
+	// Name is the logical volume name ("primary" or an extra volume).
+	// +kubebuilder:validation:MaxLength=63
+	Name string `json:"name"`
+	// State is the volume's last known journal state.
+	State SafetyCopyVolumeState `json:"state"`
+}
+
+// RestoreSafetyCopyStatus reports the safety copy of an upload restore
+// (spec 048). The journal on the staging claim stays the source of truth.
+type RestoreSafetyCopyStatus struct {
+	// Phase is where the safety copy is.
+	// +optional
+	Phase RestoreSafetyCopyPhase `json:"phase,omitempty"`
+	// Volumes holds one entry per target volume the worker reported.
+	// +kubebuilder:validation:MaxItems=5
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Volumes []SafetyCopyVolume `json:"volumes,omitempty"`
+	// RollbackAttempts counts the roll-back Pods the operator started. The
+	// copy Pod's own roll-back is not counted.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=3
+	// +optional
+	RollbackAttempts int32 `json:"rollbackAttempts,omitempty"`
+	// LastRollbackError is the last roll-back failure.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	LastRollbackError string `json:"lastRollbackError,omitempty"`
+	// KeptClaimName is the staging claim kept with the old data, set only in
+	// phase Kept.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	KeptClaimName string `json:"keptClaimName,omitempty"`
+	// KeepUntil is when the kept claim is deleted. Absent while kept until an
+	// admin deletes it.
+	// +optional
+	KeepUntil *metav1.Time `json:"keepUntil,omitempty"`
 }

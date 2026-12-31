@@ -17,6 +17,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -73,6 +74,14 @@ type RestoreReconciler struct {
 	// RepositoryGate keeps two Jobs from preparing one repository at once. It
 	// must be the instance the BackupReconciler uses; nil disables the wait.
 	RepositoryGate *RepositoryGate
+	// EventRecorder reports the safety copy of upload restores (spec 048) on
+	// the Restore; nil (unit tests) records nothing.
+	EventRecorder recorder.EventRecorder
+	// SafetyCopyKeepDays is how many days a staging claim kept with the old
+	// data after a failed roll-back stays; 0 keeps it until an admin deletes
+	// it. Set from --backup-pre-restore-recovery-point-keep-days (spec 049's
+	// keep window, OD-2 A of spec 048).
+	SafetyCopyKeepDays int
 }
 
 // apiReader returns the uncached reader for live-consistency checks,
@@ -113,7 +122,13 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ 
 	if !rs.DeletionTimestamp.IsZero() || rs.Status.Phase == gameplanev1alpha1.RestorePhaseSucceeded ||
 		rs.Status.Phase == gameplanev1alpha1.RestorePhaseFailed {
 		if rs.Spec.Upload != nil {
-			// Upload workers and the staging claim never outlive the Restore.
+			// Upload workers and the staging claim never outlive the Restore,
+			// unless the claim holds the only copy of the old data (spec 048).
+			if !rs.DeletionTimestamp.IsZero() {
+				if err := r.keepClaimOnDelete(ctx, &rs); err != nil {
+					return ctrl.Result{}, err
+				}
+			}
 			if err := r.deleteUploadResources(ctx, &rs); err != nil {
 				return ctrl.Result{}, err
 			}
