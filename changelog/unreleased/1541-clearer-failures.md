@@ -6,4 +6,4 @@
 - A backup that cannot start because the server's data volume is missing or has no storage now names that volume.
 - Combined server, backup and schedule lists are marked as partial when a cluster you may read does not answer, instead of leaving it out silently.
 
-[PR #1540](https://github.com/GameplanePanel/Gameplane/pull/1540)
+[PR #1541](https://github.com/GameplanePanel/Gameplane/pull/1541)
