@@ -249,6 +249,10 @@ resource-version check against competing updates.
 On wake, the waker keeps serving until the public endpoints point to the ready
 game. Existing proxied connections can then finish during the waker's drain.
 
+A wake records its time in `gameplane.local/idle-last-wake`, in the same patch
+that acknowledges the request. `status.idle.lastWakeTime` takes the later of that
+annotation and its own value, so a lost status write does not lose the time.
+
 The sentinel starts the join deadline before its Kubernetes wake PATCH, whose
 separate five-second maximum fits inside that budget. Concurrent callers share
 the in-flight PATCH result. UDP reads enqueue coalesced requests to one bounded

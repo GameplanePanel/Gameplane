@@ -1,0 +1,94 @@
+# A syslog collector for both transports: TLS on tcp/6514 with RFC 6587 octet
+# counting, and udp/5514. It prints one JSON line per record.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-features-syslog
+  namespace: gameplane-system
+data:
+  sink.py: |
+    import json, socket, socketserver, ssl, threading
+
+    def emit(transport, raw):
+        print(json.dumps({"transport": transport, "record": raw.decode("utf-8", "replace")}), flush=True)
+
+    class UDP(socketserver.BaseRequestHandler):
+        def handle(self):
+            emit("udp", self.request[0])
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain("/tls/tls.crt", "/tls/tls.key")
+
+    def serve(connection):
+        try:
+            with context.wrap_socket(connection, server_side=True) as tls, tls.makefile("rb") as stream:
+                while True:
+                    length = b""
+                    while (c := stream.read(1)) not in (b" ", b""):
+                        length += c
+                    if not length.isdigit():
+                        return
+                    emit("tls", stream.read(int(length)))
+        except OSError as error:
+            print(json.dumps({"error": str(error)}), flush=True)
+
+    udp = socketserver.UDPServer(("", 5514), UDP)
+    udp.max_packet_size = 65535
+    threading.Thread(target=udp.serve_forever, daemon=True).start()
+    listener = socket.create_server(("", 6514))
+    while True:
+        conn, _ = listener.accept()
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-features-syslog
+  namespace: gameplane-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: e2e-features-syslog }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: e2e-features-syslog }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: sink
+          image: python:3.14-alpine
+          command: ["python", "-u", "/app/sink.py"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          ports:
+            - { containerPort: 6514, protocol: TCP }
+            - { containerPort: 5514, protocol: UDP }
+          readinessProbe:
+            tcpSocket: { port: 6514 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: app, mountPath: /app }
+            - { name: tls, mountPath: /tls, readOnly: true }
+      volumes:
+        - name: app
+          configMap: { name: e2e-features-syslog }
+        - name: tls
+          secret: { secretName: gameplane-e2e-fixture-tls }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-features-syslog
+  namespace: gameplane-system
+spec:
+  selector: { app.kubernetes.io/name: e2e-features-syslog }
+  ports:
+    - { name: tls, port: 6514, targetPort: 6514, protocol: TCP }
+    - { name: udp, port: 5514, targetPort: 5514, protocol: UDP }
