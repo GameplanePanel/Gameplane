@@ -1162,7 +1162,7 @@ export const screenshotLogLines = [
 
 // ============================================================================
 // Console Output Lines for RCON/PTY Console WebSocket demonstrations
-// (Empty array so terminal shows only "— connected —" matching Pencil design Xn5ns)
+// (Empty array: the console shows the mocked pod log stream, screenshotLogLines)
 // ============================================================================
 
 export const screenshotConsoleOutput: string[] = [];

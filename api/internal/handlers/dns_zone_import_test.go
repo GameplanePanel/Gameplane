@@ -41,7 +41,7 @@ func TestParseZoneFileAccepts(t *testing.T) {
 			wantRecs: []dnsRecord{
 				{Name: "www.example.com", Type: "A", TTL: 900, Values: []string{"192.0.2.1"}},
 				{Name: "mc.example.com", Type: "A", TTL: 900, Values: []string{"192.0.2.2"}},
-				{Name: "example.com", Type: "TXT", TTL: 900, Values: []string{`"hello"`}},
+				{Name: "example.com", Type: "TXT", TTL: 900, Values: []string{"hello"}},
 			},
 		},
 		{
@@ -105,7 +105,7 @@ func TestParseZoneFileAccepts(t *testing.T) {
 			text:       "; a comment line\n\ntxt IN TXT \"v=spf1 ; not a comment\" ; but this is\n",
 			defaultTTL: 300,
 			wantRecs: []dnsRecord{
-				{Name: "txt.example.com", Type: "TXT", TTL: 300, Values: []string{`"v=spf1 ; not a comment"`}},
+				{Name: "txt.example.com", Type: "TXT", TTL: 300, Values: []string{"v=spf1 ; not a comment"}},
 			},
 		},
 		{
@@ -637,8 +637,43 @@ func TestParseZoneFileKeepsEscapedQuotedData(t *testing.T) {
 	if len(res.rejected) != 0 || len(res.records) != 1 {
 		t.Fatalf("parse = %+v, want one record", res)
 	}
-	if got := res.records[0].Values; !slices.Equal(got, []string{`"a\";b"`}) {
-		t.Fatalf("values = %q, want the whole quoted data", got)
+	if got := res.records[0].Values; !slices.Equal(got, []string{`a";b`}) {
+		t.Fatalf("values = %q, want the whole text without its quotes", got)
+	}
+}
+
+func TestParseZoneFileTXTValues(t *testing.T) {
+	long := strings.Repeat("k", 255)
+	tests := []struct {
+		name, data, want, wantReason string
+	}{
+		{name: "quoted", data: `"v=spf1 -all"`, want: "v=spf1 -all"},
+		{name: "unquoted", data: `token=abc`, want: "token=abc"},
+		{name: "strings of one record are joined", data: `"v=DKIM1; k=rsa; p=` + long + `" "` + long + `"`, want: "v=DKIM1; k=rsa; p=" + long + long},
+		{name: "strings across lines", data: "( \"v=DKIM1; \"\n \"p=abc\" )", want: "v=DKIM1; p=abc"},
+		{name: "strings without a space between them", data: `"a""b"`, want: "ab"},
+		{name: "escaped quote and backslash", data: `"a\"b\\c"`, want: `a"b\c`},
+		{name: "decimal escapes", data: `"a\059b\195\169"`, want: "a;bé"},
+		{name: "empty string", data: `""`, wantReason: "the text is empty"},
+		{name: "escape above 255", data: `"a\256"`, wantReason: `a \DDD escape must be from 000 to 255`},
+		{name: "short decimal escape", data: `"a\12"`, wantReason: "incomplete backslash escape"},
+		{name: "trailing backslash", data: `a\`, wantReason: "incomplete backslash escape"},
+		{name: "control character", data: `"a\010b"`, wantReason: "the text holds a control character"},
+		{name: "not UTF-8", data: `"a\255"`, wantReason: "the text is not valid UTF-8"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res := parseZoneFile("txt IN TXT "+tc.data+"\n", "example.com", 300)
+			if tc.wantReason != "" {
+				if len(res.records) != 0 || !slices.Equal(rejectedReasons(res), []string{tc.wantReason}) {
+					t.Fatalf("parse = %+v, want the reason %q", res, tc.wantReason)
+				}
+				return
+			}
+			if len(res.rejected) != 0 || len(res.records) != 1 || !slices.Equal(res.records[0].Values, []string{tc.want}) {
+				t.Fatalf("parse = %+v, want the value %q", res, tc.want)
+			}
+		})
 	}
 }
 

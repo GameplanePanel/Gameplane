@@ -1,0 +1,39 @@
+# Serves the module archives of the ConfigMap e2e-content-http-files.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-content-http
+  namespace: gameplane-system
+  labels: { app.kubernetes.io/name: e2e-content-http }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: e2e-content-http }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: e2e-content-http }
+    spec:
+      containers:
+        - name: http
+          image: python:3.14-alpine
+          command: ["python", "-m", "http.server", "8000", "--directory", "/srv"]
+          ports:
+            - { name: http, containerPort: 8000 }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: files, mountPath: /srv }
+      volumes:
+        - name: files
+          configMap: { name: e2e-content-http-files }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-content-http
+  namespace: gameplane-system
+spec:
+  selector: { app.kubernetes.io/name: e2e-content-http }
+  ports:
+    - { name: http, port: 8000, targetPort: http }

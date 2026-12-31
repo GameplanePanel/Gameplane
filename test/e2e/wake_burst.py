@@ -154,6 +154,19 @@ class Cluster:
                 return events
             cursor = batch[-1]["object"]["metadata"]["resourceVersion"] if batch else boundary
 
+    def wait_ready(self, targets, seconds=60):
+        """Wait until every target's game Pod is Ready, or the time is up."""
+        deadline = time.monotonic() + seconds
+        waiting = list(targets)
+        while True:
+            waiting = [t for t in waiting if not any(
+                cond["type"] == "Ready" and cond["status"] == "True"
+                for pod in self.pod_list(t)["items"]
+                for cond in pod.get("status", {}).get("conditions", []))]
+            if not waiting or time.monotonic() >= deadline:
+                return
+            time.sleep(1)
+
     def baseline(self, t):
         gs = self.get(t, "gameserver", t["name"])
         annotations = gs["metadata"].get("annotations", {})
@@ -332,6 +345,12 @@ def run(args, targets):
                              "-n", restart[0], "--timeout=120s", timeout=130)
             except subprocess.SubprocessError as err:
                 report["errors"].append(f"operator recovery: {err}")
+        # A game can accept players before its readiness probe passes. Keep the
+        # watches open a little longer so they still record that transition.
+        try:
+            cluster.wait_ready(targets)
+        except (subprocess.SubprocessError, ValueError, KeyError) as err:
+            report["errors"].append(f"Pod readiness: {err}")
         finished.set()
         cohorts = {}
         for target, base, group, timeline, watch in zip(targets, bases, groups, history, watches):

@@ -252,6 +252,14 @@ ingress: { enabled: false }
 web: { enabled: false }
 defaultModuleSource: { enabled: false }
 api: { telemetry: { enabled: false } }
+# The drill's repository is a plain HTTP server on port 8000. The chart opens
+# only 443 and 22 for backups.
+networkPolicies:
+  backupEgress:
+    ports:
+      - { protocol: TCP, port: 443 }
+      - { protocol: TCP, port: 22 }
+      - { protocol: TCP, port: 8000 }
 EOF
 
 STAGE=build

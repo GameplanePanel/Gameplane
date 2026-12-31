@@ -215,6 +215,19 @@ func startAccessMaintenanceIn(t *testing.T, ns string, template corev1.PodSpec, 
 	return &accessMaintenance{run: run, execute: execute, close: closePod, postgres: postgres}
 }
 
+// prepareUpgradeAccess runs the access cutover when the installed release
+// needs it and returns its checkpoint. From v0.7.0 on, the chart must accept
+// a plain upgrade without one.
+func prepareUpgradeAccess(t *testing.T, upgradeArgs []string, apiImage, admin, password, server string) string {
+	t.Helper()
+	if !isPre070Release(upgradeFromVersion()) {
+		migrationDryRun(t.Context(), t, upgradeArgs, "plain upgrade of an install with per-server access", "")
+		return ""
+	}
+	migrationDryRun(t.Context(), t, upgradeArgs, "unfenced legacy access upgrade", "api.accessMaintenance=true")
+	return rehearseUpgradeAccessReset(t, upgradeArgs, apiImage, admin, password, server)
+}
+
 // Rehearse the documented manual cutover against the published release's
 // actual SQLite PVC or PostgreSQL database. Helm keeps the API down while
 // the new CLI inspects and activates the policy under the API service account.

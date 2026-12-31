@@ -310,8 +310,8 @@ existing session. The reader gets an explicit fixture-cluster/gameplane-games gr
 after login and uses the same session for remote reads. Both cookies are accepted before
 backup and rejected through `/users/me` after offline recovery. Remote server UID and
 share checks retain their authorization requirements.
-Because API-token issuance and Bearer authentication are not implemented, the drill
-seeds one row in the reserved `api_tokens` table offline after stopping the API.
+Because nothing writes the reserved `api_tokens` table (personal MCP tokens use
+`mcp_tokens`), the drill seeds one row in it offline after stopping the API.
 It requires that row in the archive and zero API-token rows after restoration.
 The JSON bearer-invalidation result combines that database check with the actual
 administrator/reader session and share-link HTTP rejection results.
@@ -497,7 +497,7 @@ value after each flip, and the audit rows for the flip and the refusal.
 
 ## The `//go:build e2e` boundary — why this module is invisible to ordinary tooling
 
-All 175 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
+All 246 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
 
 The golangci-lint job mirrors this: it must be invoked with `--build-tags=e2e` or it lints an effectively-empty package (the top-level package has no untagged files; the 97 untagged `.go` files under `internal/` and `cmd/` are separate packages).
 
@@ -510,7 +510,16 @@ rows. Each matrix leg skips cluster setup only when its selected test pattern
 is empty; full-scope and affected-component runs must include the affected
 buckets.
 
-The CI report counts `wake-hostport`, `recovery`, `standalone`, `themes`, `bundled-db` and
+The `features-*` buckets (`servers`, `content`, `network`, `alerts`, `access`, `clusters`,
+`storage`; amd64 only) hold the tests that close the gaps between `FEATURES.md` and the
+older suites. `features.json` maps every feature to its tests, and `hack/feature_report.py`
+checks that map and turns the logs of a run into one result per feature.
+`deploy/kind/features.sh` installs what a bucket needs beside the default chart: a second
+cluster for `features-clusters`, Prometheus for `features-alerts`, the CSI hostpath driver
+for `features-storage`, the modules submodule and a dashboard image for `features-content`;
+`features-network` runs on Cilium. `all.sh` (`make test-all`) runs every suite on one machine.
+
+The CI report counts the `features-*` buckets, `wake-hostport`, `recovery`, `standalone`, `themes`, `bundled-db` and
 `bundled-db-single` only when their exact
 `run go e2e (<bucket>)` test step completes with success or failure. Skipped,
 cancelled or absent test steps do not count as executed drills.
@@ -561,6 +570,7 @@ test/e2e/
 ├── internal/                   # Per-game protocol clients + shared probe harness — see internal/specs.md
 │   ├── fakeoidc/               # Fake OIDC issuer implementation (not part of the probe harness)
 │   ├── probe/, protocol/, <game>/
+├── run.sh                      # Runs join tests, one bucket or the suite on kind or a named cluster
 ├── joincoverage.sh, joincoverage_test.sh  # JoinDepth coverage reporting for the bot suite
 └── go.mod, go.sum              # Standalone module; workspace-linked via go.work
 ```
@@ -586,7 +596,21 @@ The suite reads these environment variables.
 | `GAMEPLANE_E2E_GAME_BOT` | set to run the game bot tests; they skip when unset |
 | `GAMEPLANE_E2E_GAMES` | game scope: unset for `fastGameSet`, `all`, or a comma-separated list |
 | `GAMEPLANE_E2E_BUNDLED_DB` | `1` lets the `TestBundledDB_*` drills run on their dedicated cluster |
+| `GAMEPLANE_E2E_PROBE_IMAGE` | overrides the game-bot probe image |
+| `GAMEPLANE_E2E_ARGOCD` | `1` adds the Argo CD subtest to the upgrade test |
+| `GAMEPLANE_E2E_ARTIFACT_DIR` | directory for the capture-overhead results (default a temp dir) |
+| `GAMEPLANE_E2E_WAKE_REPORTS` | directory for the cold-wake fleet reports |
+| `GAMEPLANE_E2E_CF_BLOCKED_SLUG`, `_FILE_ID`, `_JAR` | inputs of the hand-run blocked-mod modpack drill |
+| `GAMEPLANE_E2E_UNTURNED_GSLT` | Steam login token for the hand-run Unturned bot test |
 | `KUBECONFIG` | standard kubeconfig path override, honored by `newEnvForContext`'s loader |
+
+`run.sh` and the make targets around it run the suite on kind or on a
+disposable cluster named by `REMOTE_KUBECONFIG` and `REMOTE_CONTEXT`. The
+rules for that choice are in `deploy/kind/target.sh`: no default cluster, a
+private kubeconfig with only the named context, and refusal of a Gameplane the
+scripts did not install. `run.sh` lists the buckets and tests that only work on
+kind; a new bucket or test that needs kind must be left out there too.
+`docs/contributing.md` ("Test clusters") lists the commands.
 
 ### Key exported helpers on `Env` (env.go)
 
@@ -648,7 +672,8 @@ This module *is* a test tier; it carries no unit tests of its own and no `.testc
 
 - **`buckets.sh verify`** — the "e2e bucket coverage" CI job, structural proof every test is in exactly one bucket.
 - **CI's per-bucket jobs** — every bucket except `bot-heavy` runs against a real kind cluster (see the `e2e-*` jobs in `.github/workflows/ci.yaml`); `bot-heavy` is bucketed but never scheduled (see Non-goals).
-- **`postgres-availability`** runs alone at the end of the `e2e postgres` job. `TestUpgrade_PostgresAvailability` creates a user/session before migrating a live combined PostgreSQL Deployment from RollingUpdate to Recreate, watches API containers for overlapping writers, verifies the populated audit chain, then scales the database fixture down/up. A direct API Pod connection verifies failing readiness, healthy liveness, generic session 503s, no API restart, and recovery with the original session. It must not run in parallel with other tests because it upgrades the shared release and interrupts storage.
+- **`postgres-availability`** runs alone in the `e2e postgres` job, after `api-auth`, `api-roles` and `api-rbac` and before `postgres-pitr`, `postgres-upgrade` and `postgres-ha`. `TestUpgrade_PostgresAvailability` creates a user/session before migrating a live combined PostgreSQL Deployment from RollingUpdate to Recreate, watches API containers for overlapping writers, verifies the populated audit chain, then scales the database fixture down/up. A direct API Pod connection verifies failing readiness, healthy liveness, generic session 503s, no API restart, and recovery with the original session. It must not run in parallel with other tests because it upgrades the shared release and interrupts storage.
+- **`upgrade-first-release`** runs `TestUpgrade_FromFirstRelease` on a dedicated amd64 cluster. It fills the published v0.2.0-beta.3, the first public release, and takes the documented way to the working tree: the published v0.6.5, the published v0.7.0 with the fenced access reset, then a plain upgrade that moves the Grafana dashboards to the monitoring add-on. At every stop the server, its volume, the administrator, a second account's role, the audit chain, the agent CA and the CRDs must survive.
 - **`postgres-upgrade`** runs `TestUpgrade_PostgresFromPreviousRelease` on a dedicated cluster. It fences the published API, takes a custom-format dump, checks the independent audit head, activates the reset twice and verifies a single activation event and the recovery checkpoint. The upgraded API must accept the original session, preserve the primary role and settings, and show the retired namespace grant in the review queue.
 - **Direct downloads** in `TestAPI_ModManifestInstallUpgrade` use the public README pinned by `modDownloadURL`. The agent's public-address policy remains active. Check the complete SHA-256 against the Git blob when changing that revision. The test must reject forged registry metadata before any file appears, accept an unmanaged install, refuse a duplicate with 409 and return the original bytes without catalog metadata. `TestGameServer_TModLoader_Mods` shares this check in the separate `bot-heavy` bucket. On a 502, look for the agent failure category in the test output. The test reads a bounded tail of the agent log and prints only a recognized category. It never repeats the failed install.
 - **`joincoverage.sh`/`joincoverage_test.sh`** — reports which games/protocols the bot suite actually reaches JoinDepth on, cross-referenced with `internal/specs.md`'s JoinDepth model.
@@ -660,5 +685,5 @@ This module *is* a test tier; it carries no unit tests of its own and no `.testc
 - **`.golangci.yml`** — the G204 (`env.go`) and G402 (`internal/satisfactory/app.go`) gosec exclusions, and the `--build-tags=e2e` lint invocation.
 - **`CLAUDE.md`** — "e2e test conventions" section (bucket requirement, `t.Parallel()`, shared-state guards, login budget) this file expands on.
 - **`docs/contributing.md`** — human-facing test-tier overview.
-- **`Makefile`** — `make test-e2e`, `make test-e2e-keep`, `make test-e2e-bucket BUCKET=<name>`.
+- **`Makefile`** — `make test-e2e`, `make test-e2e-keep`, `make test-e2e-bucket BUCKET=<name>`, `make test-join`.
 - **`deploy/kind/`** — cluster bring-up scripts (`cluster.yaml`, `e2e.sh`, `upgrade.sh`) this suite's `TestMain` and the `upgrade` bucket depend on.

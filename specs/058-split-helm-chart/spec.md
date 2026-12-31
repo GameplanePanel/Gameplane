@@ -89,7 +89,7 @@ An admin installs Gameplane through a k3s `HelmChart` object with the chart embe
 **Acceptance Scenarios**:
 
 1. **Given** the split release, **When** the main chart is packaged, **Then** it is under the embed limit with the margin of SC-001.
-2. **Given** a pull request that makes the main chart exceed its size budget, **When** CI runs, **Then** it fails and names the size and the budget.
+2. **Given** a pull request that makes a chart exceed a size limit, **When** CI runs, **Then** it stays green and a comment names the size and the limit; **When** a release is started from that state, **Then** the release fails before anything is published.
 3. **Given** any add-on chart, **When** it is packaged, **Then** it is under the embed limit too.
 
 ---
@@ -242,7 +242,7 @@ This is off until the person who runs the cluster turns it on with a setting of 
 **Size**
 
 - **FR-022**: The packaged main chart MUST stay under the embed limit, and each packaged add-on chart too.
-- **FR-023**: CI MUST fail a pull request that takes the main chart over a size budget set below the embed limit, and MUST report the current size, so the margin is visible before it is gone.
+- **FR-023**: CI MUST report the size of every published chart on a pull request that touches the charts, and MUST warn from a threshold set below the limit, so the margin is visible before it is gone. A size MUST NOT fail a pull request. The release MUST fail before it publishes anything when a chart is over a limit (maintainer decision, 2026-12-30).
 
 **Versions and publishing**
 
@@ -276,7 +276,7 @@ This is off until the person who runs the cluster turns it on with a setting of 
 - **SC-004**: An admin who follows only the upgrade guide moves a panel with every in-scope feature on in under 30 minutes, and with the automatic move by one upgrade command.
 - **SC-005**: A panel with no optional feature on upgrades with zero extra steps.
 - **SC-006**: Each add-on is working within 2 minutes of one install command on a fresh panel, with zero changes to the main install.
-- **SC-007**: Every chart of a release carries the same version, and a pull request that breaks the size budget fails CI every time.
+- **SC-007**: Every chart of a release carries the same version, and no release is published with a chart over a size limit.
 - **SC-008**: A search of the docs and the website for the old settings finds them only in the upgrade guide and the changelog.
 - **SC-009**: Each of the seven add-ons can be installed and upgraded from the panel in the end-to-end test, and Helm then upgrades and removes it by command with no extra step.
 - **SC-010**: In tests, 100% of requests from another user, for another chart, version or namespace, or with the setting off, are refused.

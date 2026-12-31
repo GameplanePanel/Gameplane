@@ -9,8 +9,47 @@ permissions:
   contents: read
 
 jobs:
+  # A chart over a Kubernetes size limit cannot be installed. CI only warns
+  # about it on pull requests, so the release stops here, before any job below
+  # publishes an image, a chart or a module bundle.
+  chart-size:
+    name: chart sizes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: refuse a chart that is too big to install
+        run: hack/check-chart-size.sh
+
+  # A tag on a pull request's branch only has that request's partial CI run. The
+  # report below must describe the whole suite, so start it now, next to the
+  # image builds, unless a full run of exactly these files exists. No job needs
+  # this one: when the start fails, the release goes on and the report says that
+  # its CI run is partial.
+  full-ci:
+    name: start full CI if this commit has none
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write # starts ci.yaml on the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: start a full CI run on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 hack/release_report.py --start-ci "$GITHUB_REF_NAME"
+
   images:
     name: build & push images
+    needs: chart-size
     runs-on: ubuntu-latest
     # Go stages cross-compile (FROM --platform=$BUILDPLATFORM), so a component
     # normally builds in a few minutes; the margin covers a cold cache.
@@ -282,6 +321,8 @@ jobs:
           mapfile -t addons < <(hack/list-charts.sh)
           for chart in "${addons[@]}"; do helm dependency build "$chart"; done
           helm package charts/gameplane charts/gameplane/charts/gameplane-crds "${addons[@]}" -d dist
+          # Before anything reads, pushes or signs the packages.
+          hack/compress-charts.sh dist/*.tgz
       - name: check packaged chart image defaults
         run: python3 charts/tests/check_source_chart.py --release-chart "dist/gameplane-${GITHUB_REF_NAME#v}.tgz" --release-version "${GITHUB_REF_NAME#v}"
       # The chart is a published artifact like the images, so it must be signed
@@ -500,6 +541,7 @@ jobs:
 
   modules:
     name: push & sign module bundles
+    needs: chart-size
     runs-on: ubuntu-latest
     timeout-minutes: 15 # applied by extension per D-A, pending maintainer confirmation
     permissions:

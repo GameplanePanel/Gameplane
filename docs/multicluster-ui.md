@@ -15,7 +15,7 @@ standalone panels have no Local entry and can start with no registrations. The
 directory is available to cluster managers and users who can discover a
 registration through their workload, inventory or configuration permissions.
 
-- **View Details** opens the cluster overview with tabs for Nodes and Configuration.
+- **View Details** opens the cluster overview, with tabs for Nodes, Configuration and Roles & Permissions.
 - **View Nodes** opens `/nodes?cluster=<id>` when the user has its inventory
   permission. It does not change the remembered infrastructure selection.
 - **View Servers** opens the server list filtered to that cluster.
@@ -71,7 +71,7 @@ registration for configuration does not grant node inventory access.
 
 The registered kubeconfig needs [named Namespace reads](gateway-install.md#remote-workload-identity) for the UID of every managed namespace, including when a primary panel administrator opens the cluster. Check these separately from [remote inventory permissions](gateway-install.md#remote-inventory-permissions) and the user's cluster and namespace grants.
 
-Open the cluster's **Access** tab to review or create a workload role for a registration or namespace. Select the infrastructure permissions the person needs. Leave server-role inheritance empty for infrastructure-only access, or select the server roles that should apply to current and future matching servers. A published template-only role applies only to servers that match its approved identity.
+Open the cluster's **Roles & Permissions** tab to review or create a workload role for a registration or namespace. Select the infrastructure permissions the person needs. Leave server-role inheritance empty for infrastructure-only access, or select the server roles that should apply to current and future matching servers. A published template-only role applies only to servers that match its approved identity.
 
 Preview the assignment before confirming it. The preview counts distinct matching servers, breaks them down by inherited role and verified game template, and shows which servers gain or lose visibility for an assignee. A server that matches two roles contributes once to the distinct total. Review each server's visibility sources and Blocks. Game-neutral roles cover future servers throughout the scope. Published game roles apply when the effective template matches.
 

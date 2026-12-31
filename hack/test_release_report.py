@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -324,6 +325,144 @@ class RenderTest(unittest.TestCase):
         self.assertIn("releases/download/v1.2.0/qualification-report.md", "\n".join(summary(evidence())))
 
 
+class FullCITest(unittest.TestCase):
+    """The report describes a full run, also when only another commit with the same files has one."""
+
+    def run_of(self, number, event="push", sha=SHA, tree="tree-a", path=release_report.CI, conclusion="success"):
+        return {"id": number, "name": "ci", "event": event, "path": path, "head_sha": sha, "conclusion": conclusion,
+                "status": "completed", "head_commit": {"tree_id": tree}, "html_url": f"https://ci.example/{number}"}
+
+    def fake(self, own, others, jobs=()):
+        def gh(path, attempts=5):
+            if "head_sha=" in path:
+                return json.dumps({"workflow_runs": own})
+            if "/workflows/ci.yaml/runs" in path:
+                return json.dumps({"workflow_runs": [run for run in others if f"event={run['event']}&" in path]})
+            if "/jobs" in path:
+                return json.dumps({"jobs": [{"name": name, "status": "completed", "conclusion": result}
+                                            for name, result in dict(jobs).items()]})
+            raise AssertionError(path)
+        return patch.object(release_report, "gh", gh)
+
+    def test_a_run_of_another_commit_counts_only_with_the_same_files(self):
+        own = [self.run_of(1, "pull_request")]
+        others = [self.run_of(2, sha="merge"), self.run_of(3, sha="other", tree="tree-b")]
+        with self.fake(own, others):
+            self.assertEqual([run["id"] for run in release_report.runs_at("example/gameplane", SHA)], [1, 2])
+
+    def start(self, own, others=(), jobs=()):
+        with self.fake(own, others, jobs), patch.object(release_report.subprocess, "run") as called:
+            found = release_report.start_full_ci("example/gameplane", SHA, "v1.2.0")
+        return found, called
+
+    def test_a_partial_or_cancelled_run_starts_a_full_one(self):
+        for own in ([self.run_of(1, "pull_request")], [self.run_of(1, conclusion="cancelled")]):
+            found, called = self.start(own)
+            self.assertIsNone(found)
+            self.assertIn("ref=v1.2.0", called.call_args.args[0])
+
+    def test_a_run_of_chosen_suites_starts_a_full_one(self):
+        found, called = self.start([self.run_of(1, "workflow_dispatch")], jobs={"web": "skipped"})
+        self.assertIsNone(found)
+        called.assert_called_once()
+
+    def test_an_existing_full_run_is_not_repeated_even_when_it_failed(self):
+        found, called = self.start([self.run_of(1, "pull_request")], [self.run_of(2, sha="m", conclusion="failure")],
+                                   {"web": "success"})
+        self.assertEqual(found, "https://ci.example/2")
+        called.assert_not_called()
+
+    def test_a_cancelled_run_gives_way_to_an_older_one(self):
+        runs = [self.run_of(1), self.run_of(2, conclusion="cancelled")]
+        with patch.object(release_report, "read_jobs", lambda repo, run_id: []):
+            self.assertEqual(pick_ci_run("example/gameplane", runs)[0]["id"], 1)
+
+    def test_other_workflows_are_not_waited_for_as_long_as_ci(self):
+        stability = {**self.run_of(5, path=".github/workflows/stability.yaml"), "status": "in_progress"}
+        minutes = iter([0, 0, release_report.WAIT_OTHERS * 60 + 1])
+        with patch.object(release_report, "runs_at", lambda repo, sha: [stability]), \
+                patch.object(release_report.time, "monotonic", lambda: next(minutes)), \
+                patch.object(release_report.time, "sleep") as slept:
+            self.assertEqual(release_report.wait_for_runs("example/gameplane", SHA, 0, 240), [stability])
+        slept.assert_called_once()
+
+
+class LayoutTest(unittest.TestCase):
+    def text(self, change=lambda data: None):
+        data = evidence()
+        change(data)
+        return "\n".join(report(data))
+
+    def test_opens_with_the_verdict(self):
+        self.assertIn("**Every check that ran has passed.** The whole CI suite ran", self.text())
+        text = self.text(lambda data: data["ci"]["jobs"].append(job("lint (api)", "failure")))
+        self.assertIn("**1 check did not pass.**", text)
+        self.assertIn("**Only a part of the CI suite ran**",
+                      self.text(lambda data: data["ci"].update(event="pull_request")))
+
+    def test_names_the_commit_ci_ran_on_when_it_is_another_one(self):
+        self.assertNotIn("exactly the same files", self.text())
+        self.assertIn("exactly the same files", self.text(lambda data: data["ci"].update(commit="f" * 40)))
+
+    def test_a_partial_run_names_the_jobs_it_left_out(self):
+        def change(data):
+            data["ci"]["event"] = "pull_request"
+            data["ci"]["jobs"].append(job("helm lint", "skipped"))
+        self.assertIn("It left out: helm lint.", self.text(change))
+
+    def test_failed_weekly_and_other_runs_did_not_pass(self):
+        def change(data):
+            run = {**data["weekly"][0], "result": "failure"}
+            data["weekly"] = [{**run, "commit": "e" * 40}]
+            data["other_runs"] = [{**run, "name": "portable paths"}, {**run, "name": "screenshot refresh"}]
+        part = self.text(change).split("## Did not pass")[1].split("## Not tested")[0]
+        self.assertIn("commit `eeeeeeeeeeee` of `master`", part)
+        self.assertIn("portable paths", part)
+        self.assertNotIn("screenshot refresh", part)
+
+    def test_architectures_share_a_row_and_every_link_has_a_target(self):
+        def change(data):
+            data["ci"]["jobs"] += [job(f"go (api / {arch})", facts={"coverage": ["87.1"], "coverage_minimum": ["80"]})
+                                   for arch in ("amd64", "arm64")]
+        text = self.text(change)
+        self.assertRegex(text, r"\| Go \(api\) \| \[passed\]\[\d+\], 3 min \| \[passed\]\[\d+\], 3 min "
+                               r"\| 87\.1% covered \(minimum 80%\) \|")
+        used, targets = set(re.findall(r"\]\[(\d+)\]", text)), set(re.findall(r"^\[(\d+)\]: ", text, re.M))
+        self.assertEqual(used, targets)
+
+    def test_every_job_is_in_a_table(self):
+        names = ["helm lint", "vuln (go)", "lint (api)", "e2e game bot / TestX (kind)", "something new"]
+        text = self.text(lambda data: data["ci"]["jobs"].extend(job(name) for name in names))
+        for name in ("helm lint", "vuln (go)", "lint (api)", "TestX", "something new"):
+            self.assertIn(f"\n| {name} | [passed]", text)
+
+    def test_a_long_list_of_tests_moves_to_the_end(self):
+        def change(data):
+            data["suite"].update({f"TestBig{number}": "bot-heavy" for number in range(6)})
+        gaps, _, end = self.text(change).partition("## Upgrades")
+        self.assertIn("**6 end-to-end tests in `bot-heavy`** (all 6)", gaps)
+        self.assertNotIn("TestBig3", gaps)
+        self.assertIn("- `TestBig3`", end)
+
+    def test_coverage_and_unit_test_counts_are_read(self):
+        facts = parse_log(f"{STAMP}Total coverage threshold (80%) satisfied:\tPASS\n"
+                          f"{STAMP}Total test coverage: 87.1% (37302/42821)\n")
+        self.assertEqual((facts["coverage"], facts["coverage_minimum"]), (["87.1"], ["80"]))
+        facts = parse_log(f"{STAMP}\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m5188 passed\x1b[39m (5188)\n"
+                          f"{STAMP}All files          |   93.76 |    90.53 |   93.13 |   96.07 |\n")
+        self.assertEqual((facts["coverage"], facts["unit_tests"]), (["96.07"], ["5188"]))
+
+    def test_json_results_answer_without_the_evidence(self):
+        data = evidence()
+        data["ci"]["jobs"].append(job("helm lint", "failure"))
+        results = release_report.digest(data)
+        self.assertEqual(results["ci_scope"], "full")
+        self.assertEqual(results["did_not_pass"], ["helm lint: failed."])
+        self.assertEqual(results["end_to_end_tests"]["TestA"],
+                         {"result": "passed", "bucket": "operator", "jobs": ["e2e operator / amd64 (kind)"]})
+        self.assertEqual(results["images"][0]["signature"], "passed")
+
+
 class RepositoryTest(unittest.TestCase):
     """The names the report looks for must exist in the workflows it reads."""
 
@@ -332,6 +471,11 @@ class RepositoryTest(unittest.TestCase):
         for name in ("build & push images", "scan pushed image", "verify signature & check published key",
                      "publish GitHub release"):
             self.assertIn(f"name: {name}\n", text)
+
+    def test_ci_still_has_the_jobs_that_a_full_run_never_skips(self):
+        jobs = (release_report.ROOT / release_report.CI).read_text(encoding="utf-8")
+        for name in release_report.ALWAYS_RUN:
+            self.assertRegex(jobs, rf"(?m)^    name: {name}$|^  {name}:$")
 
     def test_every_bucket_test_is_known(self):
         suite = suite_tests(release_report.ROOT)
