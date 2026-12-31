@@ -24,7 +24,7 @@ type Options struct {
 }
 
 // Main runs the archive worker and returns the process exit code. args[0] is
-// the mode (export, receive or copy) and the rest are its flags.
+// the mode (export, receive, copy or rollback) and the rest are its flags.
 func Main(ctx context.Context, args []string, stderr io.Writer) int {
 	if len(args) == 0 || !validMode(args[0]) {
 		writeUsage(stderr)
@@ -43,13 +43,15 @@ func Main(ctx context.Context, args []string, stderr io.Writer) int {
 		return runReceive(ctx, opts, os.Getenv, stderr)
 	case "copy":
 		return runCopy(opts, os.Getenv, stderr, targetsDir)
+	case "rollback":
+		return runRollback(opts, os.Getenv, stderr, targetsDir)
 	}
 	return 2
 }
 
 func validMode(mode string) bool {
 	switch mode {
-	case "export", "receive", "copy":
+	case "export", "receive", "copy", "rollback":
 		return true
 	}
 	return false
@@ -85,7 +87,7 @@ func parseFlags(mode string, args []string) (Options, error) {
 }
 
 func writeUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "usage: archive-worker <export|receive|copy> --uid <server-uid> "+
+	_, _ = fmt.Fprintln(w, "usage: archive-worker <export|receive|copy|rollback> --uid <server-uid> "+
 		"[--addr :9443] [--cert FILE --key FILE --client-ca FILE] "+
 		"[--idle-timeout 10m] [--termination-log /dev/termination-log]")
 }
