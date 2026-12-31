@@ -10242,6 +10242,60 @@ paths:
           description: No such pod
         "401":
           $ref: '#/components/responses/SignInRequired'
+  /storage-classes:
+    get:
+      tags:
+        - Servers
+      security: [{ sessionCookie: [] }, { personalToken: [] }]
+      summary: List the storage a new server can be placed on
+      description: Requires servers:write in the selected cluster and namespace. When the cluster does not
+        allow the list, or does not answer in time, the answer is still 200, with available set to false.
+      parameters:
+        - $ref: '#/components/parameters/Cluster'
+        - $ref: '#/components/parameters/Namespace'
+      responses:
+        "200":
+          description: Storage classes of the cluster, by name
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - available
+                  - defaultName
+                  - defaultSource
+                  - items
+                properties:
+                  available:
+                    type: boolean
+                    description: False when the cluster refused or failed the read.
+                  defaultName:
+                    type: string
+                    description: Class a server gets when neither it nor its template names one. Empty when
+                      there is none or it is not known.
+                  defaultSource:
+                    type: string
+                    description: >-
+                      Where the default comes from. install is the panel's Helm value, cluster the cluster's
+                      own default, none means the cluster has no default, unknown means the panel cannot
+                      tell, for example on a registered cluster. More values can follow.
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - name
+                        - provisioner
+                        - clusterDefault
+                      properties:
+                        name:
+                          type: string
+                        provisioner:
+                          type: string
+                        clusterDefault:
+                          type: boolean
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+        "403": { description: "The caller may not create servers in this cluster and namespace" }
   /kube-events:
     get:
       tags:
