@@ -23,3 +23,9 @@ Designed in `design.fig` first, then exported; these are the rules the design an
 - Saving a new size keeps `storageClassName`, `mountPath`, `extra` and `dataSource`.
 
 All text goes through the i18n packs. The dropdown works by keyboard and has an accessible name.
+
+## Look of every dropdown (maintainer, 2026-12-31)
+
+- The arrow sits inside the box, at its right edge.
+- The field whose list is open has the accent border and its arrow points up (`Gameplane/Select Open` in the design). Its list hangs directly below it and is at least as wide as the field.
+- The size field takes the width up to the storage class.
