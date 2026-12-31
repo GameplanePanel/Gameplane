@@ -72,7 +72,7 @@ func TestServerSecretsNeedTheEnvironmentPermission(t *testing.T) {
 	seedRole(t, rt.Store, "choice-writer", "servers:read", "servers:write")
 	writer := workloadTestActor(t, rt.Store, "choice-writer", "choice-writer")
 	getChoices(t, choiceRouter(rt, writer), serverSecretsPath, http.StatusOK)
-	member := choiceMember(t, rt, "env-member", sa.Grant{Action: "console.view"})
+	member := choiceMember(t, rt, "env-member", sa.Grant{Action: "logs.live"})
 	rr := rawBindingRequest(t, choiceRouter(rt, member), http.MethodGet, serverSecretsPath, nil)
 	if rr.Code != http.StatusForbidden && rr.Code != http.StatusNotFound || strings.Contains(rr.Body.String(), "settings") {
 		t.Fatalf("member = %d %s", rr.Code, rr.Body)

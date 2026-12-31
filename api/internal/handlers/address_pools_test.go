@@ -188,7 +188,7 @@ func choicePlacement(t *testing.T, grants ...string) (*access.Runtime, *auth.Use
 }
 
 func TestNewServerPoolsNeedTheRightToCreate(t *testing.T) {
-	rt, writer := choicePlacement(t, "servers:read", "servers:write")
+	rt, writer := choicePlacement(t, "servers:read", "servers:write", "templates:read")
 	seedRole(t, rt.Store, "choice-reader", "servers:read")
 	reader := workloadTestActor(t, rt.Store, "choice-reader", "choice-reader")
 	got, _ := getChoices(t, choiceRouter(rt, writer), "/address-pools", http.StatusOK)
@@ -203,7 +203,7 @@ func TestNewServerPoolsNeedTheRightToCreate(t *testing.T) {
 }
 
 func TestServerPoolsFollowTheAddressPoolSetting(t *testing.T) {
-	rt, writer := choicePlacement(t, "servers:read", "servers:write")
+	rt, writer := choicePlacement(t, "servers:read", "servers:write", "templates:read")
 	srv, err := rt.Resolve(t.Context(), "local", scope.DefaultNamespace, "arena")
 	if err != nil {
 		t.Fatal(err)

@@ -107,7 +107,7 @@ func serverPoolsHandler(reg *kube.Registry) http.HandlerFunc {
 		}
 		edit := b.Server.Request("settings.networking.edit", sa.Selector{Field: "addressPool"},
 			sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/settings/networking"})
-		if !isPanelSession(ctx) || b.Snapshot.Decide(edit, b.Server.Gates(ctx)).Status != access.Permitted {
+		if !isPanelSession(ctx) || settingDecision(req, b, edit, nil).Status != access.Permitted {
 			accountDenied(w, req)
 			return
 		}
