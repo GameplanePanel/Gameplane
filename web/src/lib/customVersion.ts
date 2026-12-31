@@ -76,10 +76,6 @@ function rangeFor(rule: CustomVersionRule, v: ParsedVersion) {
   return undefined;
 }
 
-export function imageFor(rule: CustomVersionRule, v: ParsedVersion): string | undefined {
-  return rangeFor(rule, v)?.image;
-}
-
 type VersionChoice = Pick<GameServer["spec"], "version" | "customVersion">;
 
 export function selectedVersion(spec?: VersionChoice): string {
