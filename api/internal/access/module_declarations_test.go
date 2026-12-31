@@ -40,7 +40,7 @@ func TestDisplayModsKeepsPackLoadersWithoutTheirEnvironment(t *testing.T) {
 		packs = append(packs, row["modpacks"])
 	}
 	want := []any{
-		map[string]any{"mode": "env", "loaders": []string{"fabric", "forge"}},
+		map[string]any{"mode": "env", "loaders": []any{"fabric", "forge"}},
 		map[string]any{"mode": "deps"},
 	}
 	if !reflect.DeepEqual(packs, want) {
