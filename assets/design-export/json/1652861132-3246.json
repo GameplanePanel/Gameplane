@@ -1,0 +1,1680 @@
+{
+  "file": "1652861132-3246",
+  "name": "Screen/Dialog/Build Module — Step 1 (Release note)",
+  "type": "FRAME",
+  "x": 3040,
+  "y": 71093,
+  "width": 800,
+  "height": 1146,
+  "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+  "strokeWeight": 1,
+  "cornerRadius": 16,
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+  "children": [
+    {
+      "name": "ModalHeader",
+      "type": "FRAME",
+      "x": 0,
+      "y": 0,
+      "width": 800,
+      "height": 83,
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [20, 28, 20, 28],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "children": [
+        {
+          "name": "TitleGroup",
+          "type": "FRAME",
+          "x": 28,
+          "y": 20,
+          "width": 179,
+          "height": 43,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 4,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "Title",
+              "type": "TEXT",
+              "x": 0,
+              "y": 0,
+              "width": 179,
+              "height": 23,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "text": "Create game module",
+              "font": ["Geist", 600, 18],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+            },
+            {
+              "name": "Subtitle",
+              "type": "TEXT",
+              "x": 0,
+              "y": 27,
+              "width": 168,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "text": "Step 1 of 3 · Preset & Metadata",
+              "font": ["Geist", 400, 12],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            }
+          ]
+        },
+        {
+          "name": "CloseIcon",
+          "type": "FRAME",
+          "x": 754,
+          "y": 32.5,
+          "width": 18,
+          "height": 18,
+          "variables": {"fills/0/color": "muted"},
+          "children": [
+            {
+              "name": "path",
+              "type": "VECTOR",
+              "x": 4.5,
+              "y": 4.5,
+              "width": 9,
+              "height": 9,
+              "strokes": [{"type": "SOLID", "color": "#9E98A6"}],
+              "strokeWeight": 1.5
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Stepper",
+      "type": "FRAME",
+      "x": 0,
+      "y": 83,
+      "width": 800,
+      "height": 44,
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 12,
+        "padding": [12, 28, 12, 28],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "children": [
+        {
+          "name": "Step1_Active",
+          "type": "FRAME",
+          "x": 28,
+          "y": 12,
+          "width": 141,
+          "height": 20,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 8,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "Badge",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 20,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+              "cornerRadius": 999,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "FIXED"]
+              },
+              "variables": {"fills/0/color": "accent/accent"},
+              "children": [
+                {
+                  "name": "Num",
+                  "type": "TEXT",
+                  "x": 7.5,
+                  "y": 3,
+                  "width": 5,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "text": "1",
+                  "font": ["Geist", 600, 11],
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
+            },
+            {
+              "name": "Label",
+              "type": "TEXT",
+              "x": 28,
+              "y": 1.5,
+              "width": 113,
+              "height": 17,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "text": "Preset & Metadata",
+              "font": ["Geist", 500, 13],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+            }
+          ]
+        },
+        {
+          "name": "Sep1",
+          "type": "TEXT",
+          "x": 181,
+          "y": 14,
+          "width": 4,
+          "height": 16,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "·",
+          "font": ["Inter", 400, 13],
+          "variables": {"fills/0/color": "muted"}
+        },
+        {
+          "name": "Step2_Inactive",
+          "type": "FRAME",
+          "x": 197,
+          "y": 12,
+          "width": 133,
+          "height": 20,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 8,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "Badge",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 20,
+              "height": 20,
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 999,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "FIXED"]
+              },
+              "variables": {"strokes/0/color": "border/border"},
+              "children": [
+                {
+                  "name": "Num",
+                  "type": "TEXT",
+                  "x": 6.5,
+                  "y": 3,
+                  "width": 7,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "text": "2",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "Label",
+              "type": "TEXT",
+              "x": 28,
+              "y": 1.5,
+              "width": 105,
+              "height": 17,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "text": "Container & Ports",
+              "font": ["Geist", 400, 13],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            }
+          ]
+        },
+        {
+          "name": "Sep2",
+          "type": "TEXT",
+          "x": 342,
+          "y": 14,
+          "width": 4,
+          "height": 16,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "·",
+          "font": ["Inter", 400, 13],
+          "variables": {"fills/0/color": "muted"}
+        },
+        {
+          "name": "Step3_Inactive",
+          "type": "FRAME",
+          "x": 358,
+          "y": 12,
+          "width": 125,
+          "height": 20,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 8,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "Badge",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 20,
+              "height": 20,
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 999,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "FIXED"]
+              },
+              "variables": {"strokes/0/color": "border/border"},
+              "children": [
+                {
+                  "name": "Num",
+                  "type": "TEXT",
+                  "x": 6.5,
+                  "y": 3,
+                  "width": 7,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "text": "3",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "Label",
+              "type": "TEXT",
+              "x": 28,
+              "y": 1.5,
+              "width": 97,
+              "height": 17,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "text": "Review & Export",
+              "font": ["Geist", 400, 13],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Body",
+      "type": "FRAME",
+      "x": 0,
+      "y": 127,
+      "width": 800,
+      "height": 951,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 20,
+        "padding": [24, 28, 24, 28],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "ArchetypeLabel",
+          "type": "TEXT",
+          "x": 28,
+          "y": 24,
+          "width": 105,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "text": "Archetype preset",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+        },
+        {
+          "name": "ArchetypesRow",
+          "type": "FRAME",
+          "x": 28,
+          "y": 61,
+          "width": 744,
+          "height": 84,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 12,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["FIXED", "HUG"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "children": [
+            {
+              "name": "Archetype_SteamCMD_Selected",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 84,
+              "fills": [{"type": "SOLID", "color": "#2E2A27"}],
+              "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+              "strokeWeight": 2,
+              "cornerRadius": 8,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 6,
+                "padding": [14, 14, 14, 14],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutGrow": 1,
+              "variables": {"fills/0/color": "surface-alt", "strokes/0/color": "accent/accent"},
+              "children": [
+                {
+                  "name": "Title",
+                  "type": "TEXT",
+                  "x": 14,
+                  "y": 14,
+                  "width": 148,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "SteamCMD Dedicated",
+                  "font": ["Geist", 600, 14],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Desc",
+                  "type": "TEXT",
+                  "x": 14,
+                  "y": 38,
+                  "width": 212,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Automated updates & Steam login for Steamworks games",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "Archetype_Java",
+              "type": "FRAME",
+              "x": 252,
+              "y": 0,
+              "width": 240,
+              "height": 84,
+              "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 8,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 6,
+                "padding": [14, 14, 14, 14],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutGrow": 1,
+              "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+              "children": [
+                {
+                  "name": "Title",
+                  "type": "TEXT",
+                  "x": 14,
+                  "y": 14,
+                  "width": 81,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Java Server",
+                  "font": ["Geist", 600, 14],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Desc",
+                  "type": "TEXT",
+                  "x": 14,
+                  "y": 38,
+                  "width": 212,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Minecraft / Paper with heap calculation & JVM flags",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "Archetype_Generic",
+              "type": "FRAME",
+              "x": 504,
+              "y": 0,
+              "width": 240,
+              "height": 84,
+              "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 8,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 6,
+                "padding": [14, 14, 14, 14],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutGrow": 1,
+              "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+              "children": [
+                {
+                  "name": "Title",
+                  "type": "TEXT",
+                  "x": 14,
+                  "y": 14,
+                  "width": 122,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Generic Container",
+                  "font": ["Geist", 600, 14],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Desc",
+                  "type": "TEXT",
+                  "x": 14,
+                  "y": 38,
+                  "width": 212,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Custom binaries, scripts, or container images",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "ArchetypeConfigSection",
+          "type": "FRAME",
+          "x": 28,
+          "y": 165,
+          "width": 744,
+          "height": 167,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "children": [
+            {
+              "name": "ArchetypeConfigHeaderRow",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 279,
+              "height": 17,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "CENTER",
+                "sizing": ["HUG", "HUG"]
+              },
+              "children": [
+                {
+                  "name": "ArchetypeConfigLabel",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 147,
+                  "height": 17,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Archetype configuration",
+                  "font": ["Geist", 500, 13],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "ArchetypeConfigChip",
+                  "type": "INSTANCE",
+                  "x": 155,
+                  "y": 0,
+                  "width": 124,
+                  "height": 17,
+                  "component": "Chip/Soft/Default/SM",
+                  "componentId": "1:1002",
+                  "fills": [{"type": "SOLID", "color": "#232128"}],
+                  "cornerRadius": 16,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 2,
+                    "padding": [2, 4, 2, 4],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "default/default"},
+                  "texts": ["SteamCMD Dedicated"]
+                }
+              ]
+            },
+            {
+              "name": "ArchetypeConfigHint",
+              "type": "TEXT",
+              "x": 0,
+              "y": 27,
+              "width": 744,
+              "height": 32,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "These fields come from the SteamCMD Dedicated archetype’s config schema — they change automatically when you pick a different preset.",
+              "font": ["Geist", 400, 12],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
+              "name": "ArchetypeFieldsRow",
+              "type": "FRAME",
+              "x": 0,
+              "y": 69,
+              "width": 744,
+              "height": 98,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 16,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "MaxPlayersField",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 0,
+                  "width": 237.33,
+                  "height": 58,
+                  "component": "NumberField/Primary",
+                  "componentId": "1:5980",
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "texts": ["Maximum Players", "16"]
+                },
+                {
+                  "name": "ServerPasswordField",
+                  "type": "INSTANCE",
+                  "x": 253.33,
+                  "y": 0,
+                  "width": 237.33,
+                  "height": 98,
+                  "component": "Input/Primary",
+                  "componentId": "1:1082",
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "texts": ["Server Password", "Optional", "Password required for players to join the server."]
+                },
+                {
+                  "name": "SteamAppIdField",
+                  "type": "INSTANCE",
+                  "x": 506.67,
+                  "y": 0,
+                  "width": 237.33,
+                  "height": 98,
+                  "component": "Input/Primary",
+                  "componentId": "1:1082",
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "texts": [
+                    "Steam Application ID",
+                    "0",
+                    "From archetype defaults — the Steam app id used to download the game."
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "FormFields",
+          "type": "FRAME",
+          "x": 28,
+          "y": 352,
+          "width": 744,
+          "height": 575,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 16,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "children": [
+            {
+              "name": "NameFieldGroup",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 744,
+              "height": 61,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 6,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "NameLabelRow",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 744,
+                  "height": 17,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "HUG"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "children": [
+                    {
+                      "name": "Label",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 0,
+                      "width": 85,
+                      "height": 17,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "text": "Module Name",
+                      "font": ["Geist", 500, 13],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    },
+                    {
+                      "name": "DNSBadge",
+                      "type": "TEXT",
+                      "x": 628,
+                      "y": 1.5,
+                      "width": 116,
+                      "height": 14,
+                      "fills": [{"type": "SOLID", "color": "#21C45D"}],
+                      "text": "✓ Valid DNS-1123 label",
+                      "font": ["Geist", 400, 11],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "success/success"}
+                    }
+                  ]
+                },
+                {
+                  "name": "InputBox",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 23,
+                  "width": 744,
+                  "height": 38,
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 6,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 12, 0, 12],
+                    "primary": "CENTER",
+                    "counter": "MIN",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Val",
+                      "type": "TEXT",
+                      "x": 323.5,
+                      "y": 0,
+                      "width": 97,
+                      "height": 17,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "text": "cs2-competitive",
+                      "font": ["Geist", 400, 13],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "DisplayNameGroup",
+              "type": "FRAME",
+              "x": 0,
+              "y": 77,
+              "width": 744,
+              "height": 61,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 6,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 84,
+                  "height": 17,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Display Name",
+                  "font": ["Geist", 500, 13],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "InputBox",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 23,
+                  "width": 744,
+                  "height": 38,
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 6,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 12, 0, 12],
+                    "primary": "CENTER",
+                    "counter": "MIN",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Val",
+                      "type": "TEXT",
+                      "x": 285,
+                      "y": 0,
+                      "width": 174,
+                      "height": 17,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "text": "Counter-Strike 2 Competitive",
+                      "font": ["Geist", 400, 13],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "SummaryGroup",
+              "type": "FRAME",
+              "x": 0,
+              "y": 154,
+              "width": 744,
+              "height": 61,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 6,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 59,
+                  "height": 17,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Summary",
+                  "font": ["Geist", 500, 13],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "InputBox",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 23,
+                  "width": 744,
+                  "height": 38,
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 6,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 12, 0, 12],
+                    "primary": "CENTER",
+                    "counter": "MIN",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Val",
+                      "type": "TEXT",
+                      "x": 221.5,
+                      "y": 0,
+                      "width": 301,
+                      "height": 17,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "text": "High tickrate dedicated server for Counter-Strike 2",
+                      "font": ["Geist", 400, 13],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "ReleaseNoteGroup",
+              "type": "FRAME",
+              "x": 0,
+              "y": 231,
+              "width": 744,
+              "height": 153,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 6,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 179,
+                  "height": 17,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Release note for version 1.0.0",
+                  "font": ["Geist", 500, 13],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Textarea",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 23,
+                  "width": 744,
+                  "height": 84,
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 6,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 0,
+                    "padding": [10, 12, 10, 12],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Value",
+                      "type": "TEXT",
+                      "x": 12,
+                      "y": 10,
+                      "width": 720,
+                      "height": 17,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "First version of this module.",
+                      "font": ["Geist", 400, 13],
+                      "variables": {"fills/0/color": "foreground/foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Help",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 113,
+                  "width": 744,
+                  "height": 16,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "People see this before they update. You can use lists, links and command blocks.",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                },
+                {
+                  "name": "Confirm",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 135,
+                  "width": 393,
+                  "height": 18,
+                  "component": "Checkbox/Unchecked",
+                  "componentId": "1:2237",
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 8,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "texts": ["Important: people must act, or can lose data or a feature"]
+                }
+              ]
+            },
+            {
+              "name": "CategoriesGroup",
+              "type": "FRAME",
+              "x": 0,
+              "y": 400,
+              "width": 744,
+              "height": 175,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "CategoriesLabelRow",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 744,
+                  "height": 17,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "HUG"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "children": [
+                    {
+                      "name": "Label",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 0,
+                      "width": 66,
+                      "height": 17,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "text": "Categories",
+                      "font": ["Geist", 500, 13],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    },
+                    {
+                      "name": "RecommendedHint",
+                      "type": "TEXT",
+                      "x": 668,
+                      "y": 1.5,
+                      "width": 76,
+                      "height": 14,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "text": "Recommended",
+                      "font": ["Geist", 400, 11],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                    }
+                  ]
+                },
+                {
+                  "name": "ChipsRow",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 25,
+                  "width": 744,
+                  "height": 100,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 8,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "children": [
+                    {
+                      "name": "ChipsRow_Line1",
+                      "type": "FRAME",
+                      "x": 0,
+                      "y": 0,
+                      "width": 707,
+                      "height": 24,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [0, 0, 0, 0],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "children": [
+                        {
+                          "name": "Chip_Shooter",
+                          "type": "INSTANCE",
+                          "x": 0,
+                          "y": 0,
+                          "width": 64,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Shooter"]
+                        },
+                        {
+                          "name": "Chip_Sandbox",
+                          "type": "INSTANCE",
+                          "x": 72,
+                          "y": 0,
+                          "width": 69,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Sandbox"]
+                        },
+                        {
+                          "name": "Chip_Survival",
+                          "type": "INSTANCE",
+                          "x": 149,
+                          "y": 0,
+                          "width": 64,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Survival"]
+                        },
+                        {
+                          "name": "Chip_Simulation",
+                          "type": "INSTANCE",
+                          "x": 221,
+                          "y": 0,
+                          "width": 79,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Simulation"]
+                        },
+                        {
+                          "name": "Chip_Building",
+                          "type": "INSTANCE",
+                          "x": 308,
+                          "y": 0,
+                          "width": 65,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Building"]
+                        },
+                        {
+                          "name": "Chip_Adventure",
+                          "type": "INSTANCE",
+                          "x": 381,
+                          "y": 0,
+                          "width": 77,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Adventure"]
+                        },
+                        {
+                          "name": "Chip_Horror",
+                          "type": "INSTANCE",
+                          "x": 466,
+                          "y": 0,
+                          "width": 55,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Horror"]
+                        },
+                        {
+                          "name": "Chip_Coop_Unselected",
+                          "type": "INSTANCE",
+                          "x": 529,
+                          "y": 0,
+                          "width": 55,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Co-op"]
+                        },
+                        {
+                          "name": "Chip_PvP",
+                          "type": "INSTANCE",
+                          "x": 592,
+                          "y": 0,
+                          "width": 42,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["PvP"]
+                        },
+                        {
+                          "name": "Chip_Modded",
+                          "type": "INSTANCE",
+                          "x": 642,
+                          "y": 0,
+                          "width": 65,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Modded"]
+                        }
+                      ]
+                    },
+                    {
+                      "name": "ChipsRow_Line2",
+                      "type": "FRAME",
+                      "x": 0,
+                      "y": 32,
+                      "width": 66,
+                      "height": 24,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [0, 0, 0, 0],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "children": [
+                        {
+                          "name": "Chip_Creative",
+                          "type": "INSTANCE",
+                          "x": 0,
+                          "y": 0,
+                          "width": 66,
+                          "height": 24,
+                          "component": "Gameplane/Tag",
+                          "componentId": "1:1142",
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [4, 10, 4, 10],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"strokes/0/color": "border/border"},
+                          "texts": ["Creative"]
+                        }
+                      ]
+                    },
+                    {
+                      "name": "CustomTagInput",
+                      "type": "FRAME",
+                      "x": 0,
+                      "y": 64,
+                      "width": 744,
+                      "height": 36,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [0, 0, 0, 0],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "HUG"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "children": [
+                        {
+                          "name": "Custom Tag Input",
+                          "type": "INSTANCE",
+                          "x": 0,
+                          "y": 0,
+                          "width": 649,
+                          "height": 36,
+                          "component": "Gameplane/Input",
+                          "componentId": "1:706",
+                          "fills": [{"type": "SOLID", "color": "#17151A"}],
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                          "cornerRadius": 12,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [8, 12, 8, 12],
+                            "primary": "MIN",
+                            "counter": "CENTER",
+                            "sizing": ["FIXED", "FIXED"]
+                          },
+                          "layoutGrow": 1,
+                          "variables": {
+                            "cornerRadius": "radius/xl",
+                            "fills/0/color": "field/background",
+                            "strokes/0/color": "field/border"
+                          },
+                          "texts": ["Add custom tag..."]
+                        },
+                        {
+                          "name": "Add Tag Button",
+                          "type": "INSTANCE",
+                          "x": 657,
+                          "y": 2,
+                          "width": 87,
+                          "height": 32,
+                          "component": "Gameplane/Button/Small/Default",
+                          "componentId": "1:709",
+                          "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 0,
+                            "padding": [0, 0, 0, 0],
+                            "primary": "CENTER",
+                            "counter": "CENTER",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "texts": ["Add tag"]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "name": "SelectedTagsSection",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 133,
+                  "width": 744,
+                  "height": 42,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 8,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "children": [
+                    {
+                      "name": "SelectedTagsHeading",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 0,
+                      "width": 86,
+                      "height": 17,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "text": "Selected Tags",
+                      "font": ["Geist", 500, 13],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    },
+                    {
+                      "name": "SelectedTagsRow",
+                      "type": "FRAME",
+                      "x": 0,
+                      "y": 25,
+                      "width": 744,
+                      "height": 17,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [0, 0, 0, 0],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "HUG"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "children": [
+                        {
+                          "name": "Chip_Custom_Selected",
+                          "type": "INSTANCE",
+                          "x": 0,
+                          "y": 0,
+                          "width": 69,
+                          "height": 17,
+                          "component": "Chip/Primary/Accent/SM",
+                          "componentId": "1:981",
+                          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                          "cornerRadius": 16,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 2,
+                            "padding": [2, 4, 2, 4],
+                            "primary": "MIN",
+                            "counter": "CENTER",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "accent/accent"},
+                          "texts": ["speedrun ×"]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ModalFooter",
+      "type": "FRAME",
+      "x": 0,
+      "y": 1078,
+      "width": 800,
+      "height": 68,
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [16, 28, 16, 28],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "children": [
+        {
+          "name": "Hint",
+          "type": "TEXT",
+          "x": 28,
+          "y": 26,
+          "width": 58,
+          "height": 16,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Step 1 of 3",
+          "font": ["Geist", 400, 12],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "ButtonsRow",
+          "type": "FRAME",
+          "x": 451,
+          "y": 16,
+          "width": 321,
+          "height": 36,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 12,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "CancelButton",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 2,
+              "width": 67,
+              "height": 32,
+              "component": "Button/Outline/SM",
+              "componentId": "1:633",
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 5,
+                "padding": [8, 12, 8, 12],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "variables": {
+                "paddingRight": "spacing/3",
+                "paddingLeft": "spacing/3",
+                "topLeftRadius": "radius/xl",
+                "topRightRadius": "radius/xl",
+                "bottomLeftRadius": "radius/xl",
+                "bottomRightRadius": "radius/xl",
+                "strokes/0/color": "border-2"
+              },
+              "texts": ["Cancel"]
+            },
+            {
+              "name": "NextButton",
+              "type": "INSTANCE",
+              "x": 79,
+              "y": 0,
+              "width": 242,
+              "height": 36,
+              "component": "Button/Primary/MD",
+              "componentId": "1:1094",
+              "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+              "cornerRadius": 24,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [8, 16, 8, 16],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "variables": {
+                "itemSpacing": "spacing/2",
+                "cornerRadius": "radius/3xl",
+                "paddingRight": "spacing/4",
+                "paddingLeft": "spacing/4",
+                "fills/0/color": "accent/accent"
+              },
+              "texts": ["Continue to Container & Ports →"]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

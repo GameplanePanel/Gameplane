@@ -1,0 +1,1090 @@
+{
+  "file": "1652861132-1246",
+  "name": "Screen/Mobile — Modules (Release notes and updates)",
+  "type": "FRAME",
+  "x": 19350,
+  "y": 68643,
+  "width": 390,
+  "height": 844,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Mobile TopBar",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 64,
+      "component": "Gameplane/Mobile TopBar",
+      "componentId": "1:1782",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [0, 16, 0, 16],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["Modules", "AD"]
+    },
+    {
+      "name": "Body",
+      "type": "FRAME",
+      "x": 0,
+      "y": 64,
+      "width": 390,
+      "height": 780,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 16,
+        "padding": [16, 16, 24, 16],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "mc2",
+          "type": "FRAME",
+          "x": 16,
+          "y": 16,
+          "width": 358,
+          "height": 354,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 10,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "mc2h",
+              "type": "FRAME",
+              "x": 16,
+              "y": 16,
+              "width": 326,
+              "height": 36,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "SPACE_BETWEEN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "tile",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 36,
+                  "height": 36,
+                  "fills": [{"type": "SOLID", "color": "#17C964", "opacity": 0.15}],
+                  "cornerRadius": 6,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "CENTER",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "variables": {"fills/0/color": "success/soft"},
+                  "children": [
+                    {
+                      "name": "text",
+                      "type": "TEXT",
+                      "x": 9.5,
+                      "y": 9,
+                      "width": 17,
+                      "height": 18,
+                      "fills": [{"type": "SOLID", "color": "#17C964"}],
+                      "text": "MI",
+                      "font": ["JetBrains Mono", 400, 14],
+                      "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "success/soft-foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Badge",
+                  "type": "INSTANCE",
+                  "x": 264,
+                  "y": 9.5,
+                  "width": 62,
+                  "height": 17,
+                  "component": "Chip/Soft/Success/SM",
+                  "componentId": "1:1790",
+                  "fills": [{"type": "SOLID", "color": "#17C964", "opacity": 0.15}],
+                  "cornerRadius": 16,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 2,
+                    "padding": [2, 4, 2, 4],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "success/soft"},
+                  "texts": ["INSTALLED"]
+                }
+              ]
+            },
+            {
+              "name": "mc2Info",
+              "type": "FRAME",
+              "x": 16,
+              "y": 64,
+              "width": 326,
+              "height": 71,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 2,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "text",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 149,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Minecraft (Bedrock)",
+                  "font": ["Geist", 500, 16],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "text",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 23,
+                  "width": 238,
+                  "height": 15,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "text": "v1.21.5 installed · v2.0.0 available",
+                  "font": ["JetBrains Mono", 400, 11],
+                  "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "muted"}
+                },
+                {
+                  "name": "mc2Digest",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 40,
+                  "width": 136,
+                  "height": 13,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "children": [
+                    {
+                      "name": "icon",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0.5,
+                      "width": 12,
+                      "height": 12,
+                      "component": "lucide/fingerprint/12x12"
+                    },
+                    {
+                      "name": "text",
+                      "type": "TEXT",
+                      "x": 16,
+                      "y": 0,
+                      "width": 120,
+                      "height": 13,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "text": "sha256:5f0ab913…c47d",
+                      "font": ["JetBrains Mono", 400, 10],
+                      "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "muted"}
+                    }
+                  ]
+                },
+                {
+                  "name": "NotesLink",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 55,
+                  "width": 80,
+                  "height": 16,
+                  "fills": [{"type": "SOLID", "color": "#7DB4FF"}],
+                  "text": "Release notes",
+                  "font": ["Geist", 500, 12],
+                  "variables": {"fills/0/color": "foreground/link"}
+                }
+              ]
+            },
+            {
+              "name": "Categories",
+              "type": "FRAME",
+              "x": 16,
+              "y": 147,
+              "width": 326,
+              "height": 17,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 6,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "cat Sandbox",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 0,
+                  "width": 55,
+                  "height": 17,
+                  "component": "Chip/Tertiary/Default/SM",
+                  "componentId": "1:1932",
+                  "cornerRadius": 16,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 2,
+                    "padding": [2, 4, 2, 4],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "variables": {"cornerRadius": "radius/2xl"},
+                  "texts": ["Sandbox"]
+                },
+                {
+                  "name": "cat Survival",
+                  "type": "INSTANCE",
+                  "x": 61,
+                  "y": 0,
+                  "width": 51,
+                  "height": 17,
+                  "component": "Chip/Tertiary/Default/SM",
+                  "componentId": "1:1932",
+                  "cornerRadius": 16,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 2,
+                    "padding": [2, 4, 2, 4],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "variables": {"cornerRadius": "radius/2xl"},
+                  "texts": ["Survival"]
+                },
+                {
+                  "name": "cat Creative",
+                  "type": "INSTANCE",
+                  "x": 118,
+                  "y": 0,
+                  "width": 53,
+                  "height": 17,
+                  "component": "Chip/Tertiary/Default/SM",
+                  "componentId": "1:1932",
+                  "cornerRadius": 16,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 2,
+                    "padding": [2, 4, 2, 4],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "variables": {"cornerRadius": "radius/2xl"},
+                  "texts": ["Creative"]
+                }
+              ]
+            },
+            {
+              "name": "text",
+              "type": "TEXT",
+              "x": 16,
+              "y": 176,
+              "width": 326,
+              "height": 51,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Cross-platform edition for mobile, console and Windows clients. Allow-list and permissions managed from the wizard.",
+              "font": ["Geist", 400, 12],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
+              "name": "ImportantMark",
+              "type": "FRAME",
+              "x": 16,
+              "y": 239,
+              "width": 326,
+              "height": 32,
+              "fills": [{"type": "SOLID", "color": "#F59F0A", "opacity": 0.1}],
+              "strokes": [{"type": "SOLID", "color": "#F59F0A"}],
+              "strokeWeight": 1,
+              "cornerRadius": 8,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [8, 10, 8, 10],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {"fills/0/color": "warning/10", "strokes/0/color": "warning/warning"},
+              "children": [
+                {
+                  "name": "warning icon",
+                  "type": "FRAME",
+                  "x": 10,
+                  "y": 8,
+                  "width": 16,
+                  "height": 16,
+                  "children": [
+                    {
+                      "name": "path",
+                      "type": "VECTOR",
+                      "x": 1.32,
+                      "y": 1.99,
+                      "width": 13.35,
+                      "height": 12.01,
+                      "strokes": [{"type": "SOLID", "color": "#F59F0A"}],
+                      "strokeWeight": 1.33,
+                      "variables": {"strokes/0/color": "warning/warning"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Text",
+                  "type": "TEXT",
+                  "x": 34,
+                  "y": 8,
+                  "width": 282,
+                  "height": 16,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutGrow": 1,
+                  "text": "v2.0.0 has important notes.",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                }
+              ]
+            },
+            {
+              "name": "mc2f",
+              "type": "FRAME",
+              "x": 16,
+              "y": 283,
+              "width": 326,
+              "height": 55,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "text",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 86,
+                  "height": 15,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "text": "default (git)",
+                  "font": ["JetBrains Mono", 400, 11],
+                  "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "muted"}
+                },
+                {
+                  "name": "mc2Btns",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 23,
+                  "width": 326,
+                  "height": 32,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "children": [
+                    {
+                      "name": "btnDeploy",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 86,
+                      "height": 32,
+                      "component": "Button/Outline/SM",
+                      "componentId": "1:633",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 5,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "paddingRight": "spacing/3",
+                        "paddingLeft": "spacing/3",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Deploy"]
+                    },
+                    {
+                      "name": "btn Upgrade",
+                      "type": "INSTANCE",
+                      "x": 90,
+                      "y": 0,
+                      "width": 72,
+                      "height": 32,
+                      "component": "Button/Primary/SM",
+                      "componentId": "1:629",
+                      "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                      "cornerRadius": 24,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 5,
+                        "padding": [8, 10, 8, 10],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "accent/accent"},
+                      "texts": ["Upgrade"]
+                    },
+                    {
+                      "name": "btnUninstall",
+                      "type": "INSTANCE",
+                      "x": 90,
+                      "y": 0,
+                      "width": 78,
+                      "height": 32,
+                      "visible": false,
+                      "component": "Button/Outline/SM",
+                      "componentId": "1:633",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 5,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "paddingRight": "spacing/3",
+                        "paddingLeft": "spacing/3",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Uninstall"]
+                    },
+                    {
+                      "name": "btn Uninstall",
+                      "type": "INSTANCE",
+                      "x": 166,
+                      "y": 0,
+                      "width": 78,
+                      "height": 32,
+                      "component": "Button/Outline/SM",
+                      "componentId": "1:633",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 5,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "paddingRight": "spacing/3",
+                        "paddingLeft": "spacing/3",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Uninstall"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "mc3",
+          "type": "FRAME",
+          "x": 16,
+          "y": 386,
+          "width": 358,
+          "height": 370,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 10,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "mc3h",
+              "type": "FRAME",
+              "x": 16,
+              "y": 16,
+              "width": 326,
+              "height": 36,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "SPACE_BETWEEN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "tile",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 36,
+                  "height": 36,
+                  "fills": [{"type": "SOLID", "color": "#F7B75026", "opacity": 0.15}],
+                  "cornerRadius": 6,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "CENTER",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "variables": {"fills/0/color": "warning/soft"},
+                  "children": [
+                    {
+                      "name": "text",
+                      "type": "TEXT",
+                      "x": 9.5,
+                      "y": 9,
+                      "width": 17,
+                      "height": 18,
+                      "fills": [{"type": "SOLID", "color": "#F7B750"}],
+                      "text": "VA",
+                      "font": ["JetBrains Mono", 400, 14],
+                      "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "warning/soft-foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Badge",
+                  "type": "INSTANCE",
+                  "x": 264,
+                  "y": 9.5,
+                  "width": 62,
+                  "height": 17,
+                  "component": "Chip/Soft/Success/SM",
+                  "componentId": "1:1790",
+                  "fills": [{"type": "SOLID", "color": "#17C964", "opacity": 0.15}],
+                  "cornerRadius": 16,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 2,
+                    "padding": [2, 4, 2, 4],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "success/soft"},
+                  "texts": ["INSTALLED"]
+                }
+              ]
+            },
+            {
+              "name": "mc3Info",
+              "type": "FRAME",
+              "x": 16,
+              "y": 64,
+              "width": 326,
+              "height": 71,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 2,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "text",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 150,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Valheim (Dedicated)",
+                  "font": ["Geist", 500, 16],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "text",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 23,
+                  "width": 106,
+                  "height": 15,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "text": "v2.3.0 installed",
+                  "font": ["JetBrains Mono", 400, 11],
+                  "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "muted"}
+                },
+                {
+                  "name": "mc3Digest",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 40,
+                  "width": 136,
+                  "height": 13,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "children": [
+                    {
+                      "name": "icon",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0.5,
+                      "width": 12,
+                      "height": 12,
+                      "component": "lucide/fingerprint/12x12"
+                    },
+                    {
+                      "name": "text",
+                      "type": "TEXT",
+                      "x": 16,
+                      "y": 0,
+                      "width": 120,
+                      "height": 13,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "text": "sha256:9c14e07b…3ba8",
+                      "font": ["JetBrains Mono", 400, 10],
+                      "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "muted"}
+                    }
+                  ]
+                },
+                {
+                  "name": "NotesLink",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 55,
+                  "width": 80,
+                  "height": 16,
+                  "fills": [{"type": "SOLID", "color": "#7DB4FF"}],
+                  "text": "Release notes",
+                  "font": ["Geist", 500, 12],
+                  "variables": {"fills/0/color": "foreground/link"}
+                }
+              ]
+            },
+            {
+              "name": "Categories",
+              "type": "FRAME",
+              "x": 16,
+              "y": 147,
+              "width": 326,
+              "height": 17,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 6,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "cat Survival",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 0,
+                  "width": 51,
+                  "height": 17,
+                  "component": "Chip/Tertiary/Default/SM",
+                  "componentId": "1:1932",
+                  "cornerRadius": 16,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 2,
+                    "padding": [2, 4, 2, 4],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "variables": {"cornerRadius": "radius/2xl"},
+                  "texts": ["Survival"]
+                },
+                {
+                  "name": "cat Co-op",
+                  "type": "INSTANCE",
+                  "x": 57,
+                  "y": 0,
+                  "width": 42,
+                  "height": 17,
+                  "component": "Chip/Tertiary/Default/SM",
+                  "componentId": "1:1932",
+                  "cornerRadius": 16,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 2,
+                    "padding": [2, 4, 2, 4],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "variables": {"cornerRadius": "radius/2xl"},
+                  "texts": ["Co-op"]
+                },
+                {
+                  "name": "cat Building",
+                  "type": "INSTANCE",
+                  "x": 105,
+                  "y": 0,
+                  "width": 51,
+                  "height": 17,
+                  "component": "Chip/Tertiary/Default/SM",
+                  "componentId": "1:1932",
+                  "cornerRadius": 16,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 2,
+                    "padding": [2, 4, 2, 4],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "variables": {"cornerRadius": "radius/2xl"},
+                  "texts": ["Building"]
+                }
+              ]
+            },
+            {
+              "name": "text",
+              "type": "TEXT",
+              "x": 16,
+              "y": 176,
+              "width": 326,
+              "height": 51,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Valheim dedicated server (lloesche/valheim-server) with a stable/public-test channel picker, a BepInEx mod volume, and in-app Thunderstore browse. Crossplay-friendly.",
+              "font": ["Geist", 400, 12],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
+              "name": "Waiting",
+              "type": "FRAME",
+              "x": 16,
+              "y": 239,
+              "width": 326,
+              "height": 48,
+              "fills": [{"type": "SOLID", "color": "#F59F0A", "opacity": 0.1}],
+              "strokes": [{"type": "SOLID", "color": "#F59F0A"}],
+              "strokeWeight": 1,
+              "cornerRadius": 8,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 8,
+                "padding": [8, 10, 8, 10],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {"fills/0/color": "warning/10", "strokes/0/color": "warning/warning"},
+              "children": [
+                {
+                  "name": "warning icon",
+                  "type": "FRAME",
+                  "x": 10,
+                  "y": 8,
+                  "width": 16,
+                  "height": 16,
+                  "children": [
+                    {
+                      "name": "path",
+                      "type": "VECTOR",
+                      "x": 1.32,
+                      "y": 1.99,
+                      "width": 13.35,
+                      "height": 12.01,
+                      "strokes": [{"type": "SOLID", "color": "#F59F0A"}],
+                      "strokeWeight": 1.33,
+                      "variables": {"strokes/0/color": "warning/warning"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Text",
+                  "type": "TEXT",
+                  "x": 34,
+                  "y": 8,
+                  "width": 282,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutGrow": 1,
+                  "text": "Update to v3.0.0 waits. It has important notes to confirm first.",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                }
+              ]
+            },
+            {
+              "name": "mc3f",
+              "type": "FRAME",
+              "x": 16,
+              "y": 299,
+              "width": 326,
+              "height": 55,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "text",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 86,
+                  "height": 15,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "text": "default (git)",
+                  "font": ["JetBrains Mono", 400, 11],
+                  "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "muted"}
+                },
+                {
+                  "name": "mc3Btns",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 23,
+                  "width": 326,
+                  "height": 32,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "children": [
+                    {
+                      "name": "btnDeploy",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 86,
+                      "height": 32,
+                      "component": "Button/Outline/SM",
+                      "componentId": "1:633",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 5,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "paddingRight": "spacing/3",
+                        "paddingLeft": "spacing/3",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Deploy"]
+                    },
+                    {
+                      "name": "btn Review update",
+                      "type": "INSTANCE",
+                      "x": 90,
+                      "y": 0,
+                      "width": 110,
+                      "height": 32,
+                      "component": "Button/Primary/SM",
+                      "componentId": "1:629",
+                      "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                      "cornerRadius": 24,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 5,
+                        "padding": [8, 10, 8, 10],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "accent/accent"},
+                      "texts": ["Review update"]
+                    },
+                    {
+                      "name": "btnUninstall",
+                      "type": "INSTANCE",
+                      "x": 90,
+                      "y": 0,
+                      "width": 78,
+                      "height": 32,
+                      "visible": false,
+                      "component": "Button/Outline/SM",
+                      "componentId": "1:633",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 5,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "paddingRight": "spacing/3",
+                        "paddingLeft": "spacing/3",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Uninstall"]
+                    },
+                    {
+                      "name": "btn Uninstall",
+                      "type": "INSTANCE",
+                      "x": 204,
+                      "y": 0,
+                      "width": 78,
+                      "height": 32,
+                      "component": "Button/Outline/SM",
+                      "componentId": "1:633",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 5,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "paddingRight": "spacing/3",
+                        "paddingLeft": "spacing/3",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Uninstall"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

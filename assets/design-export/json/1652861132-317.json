@@ -1,0 +1,327 @@
+{
+  "file": "1652861132-317",
+  "name": "Screen/Dialog/Module Update — Ordinary notes",
+  "type": "FRAME",
+  "x": 11240,
+  "y": 68643,
+  "width": 560,
+  "height": 503,
+  "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+  "strokeWeight": 1,
+  "cornerRadius": 12,
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 16,
+    "padding": [20, 20, 20, 20],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+  "children": [
+    {
+      "name": "Head",
+      "type": "FRAME",
+      "x": 20,
+      "y": 20,
+      "width": 520,
+      "height": 21,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 4,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "Title",
+          "type": "TEXT",
+          "x": 0,
+          "y": 0,
+          "width": 520,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Update Project Zomboid",
+          "font": ["Geist", 600, 16],
+          "variables": {"fills/0/color": "foreground/foreground"}
+        }
+      ]
+    },
+    {
+      "name": "From To",
+      "type": "INSTANCE",
+      "x": 20,
+      "y": 57,
+      "width": 520,
+      "height": 56,
+      "component": "Gameplane/Version Change Summary",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "cornerRadius": 8,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 4,
+        "padding": [8, 12, 8, 12],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["From", "2.0.0", "To", "2.1.0"]
+    },
+    {
+      "name": "Heading",
+      "type": "TEXT",
+      "x": 20,
+      "y": 129,
+      "width": 54,
+      "height": 17,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "text": "Changes",
+      "font": ["Geist", 500, 13],
+      "variables": {"fills/0/color": "foreground/foreground"}
+    },
+    {
+      "name": "Gameplane/Release Note/Ordinary",
+      "type": "INSTANCE",
+      "x": 20,
+      "y": 162,
+      "width": 520,
+      "height": 81,
+      "component": "Gameplane/Release Note/Ordinary",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 6,
+        "padding": [12, 14, 12, 14],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": [
+        "2.1.0",
+        "January 8, 2027",
+        "The save folder can be on a separate volume.\nThe admin password is no longer written to the log."
+      ]
+    },
+    {
+      "name": "Missing",
+      "type": "TEXT",
+      "x": 20,
+      "y": 259,
+      "width": 520,
+      "height": 16,
+      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "The author wrote no note for 2.0.1.",
+      "font": ["Geist", 400, 12],
+      "variables": {"fills/0/color": "foreground/muted"}
+    },
+    {
+      "name": "Servers",
+      "type": "FRAME",
+      "x": 20,
+      "y": 291,
+      "width": 520,
+      "height": 144,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 6,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "Heading",
+          "type": "TEXT",
+          "x": 0,
+          "y": 0,
+          "width": 175,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "text": "Servers that use this module",
+          "font": ["Geist", 500, 13],
+          "variables": {"fills/0/color": "foreground/foreground"}
+        },
+        {
+          "name": "List",
+          "type": "FRAME",
+          "x": 0,
+          "y": 23,
+          "width": 520,
+          "height": 99,
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 10,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Gameplane/Affected Server Row",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 0,
+              "width": 520,
+              "height": 33,
+              "component": "Gameplane/Affected Server Row",
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 12,
+                "padding": [8, 12, 8, 12],
+                "primary": "SPACE_BETWEEN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "texts": ["my-server", "Restarts now"]
+            },
+            {
+              "name": "Gameplane/Affected Server Row",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 33,
+              "width": 520,
+              "height": 33,
+              "component": "Gameplane/Affected Server Row",
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 12,
+                "padding": [8, 12, 8, 12],
+                "primary": "SPACE_BETWEEN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "texts": ["weekend", "Takes it at the next start"]
+            },
+            {
+              "name": "Gameplane/Affected Server Row",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 66,
+              "width": 520,
+              "height": 33,
+              "component": "Gameplane/Affected Server Row",
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 12,
+                "padding": [8, 12, 8, 12],
+                "primary": "SPACE_BETWEEN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "texts": ["roleplay", "Waits until someone applies it"]
+            }
+          ]
+        },
+        {
+          "name": "Hidden",
+          "type": "TEXT",
+          "x": 0,
+          "y": 128,
+          "width": 520,
+          "height": 16,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "And 1 server you cannot see.",
+          "font": ["Geist", 400, 12],
+          "variables": {"fills/0/color": "foreground/muted"}
+        }
+      ]
+    },
+    {
+      "name": "Footer",
+      "type": "FRAME",
+      "x": 20,
+      "y": 451,
+      "width": 520,
+      "height": 32,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 8,
+        "padding": [0, 0, 0, 0],
+        "primary": "MAX",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "btn Cancel",
+          "type": "INSTANCE",
+          "x": 381,
+          "y": 0,
+          "width": 67,
+          "height": 32,
+          "component": "Button/Outline/SM",
+          "componentId": "1:633",
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 5,
+            "padding": [8, 12, 8, 12],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {
+            "paddingRight": "spacing/3",
+            "paddingLeft": "spacing/3",
+            "topLeftRadius": "radius/xl",
+            "topRightRadius": "radius/xl",
+            "bottomLeftRadius": "radius/xl",
+            "bottomRightRadius": "radius/xl",
+            "strokes/0/color": "border-2"
+          },
+          "texts": ["Cancel"]
+        },
+        {
+          "name": "btn Update",
+          "type": "INSTANCE",
+          "x": 456,
+          "y": 0,
+          "width": 64,
+          "height": 32,
+          "component": "Button/Primary/SM",
+          "componentId": "1:629",
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 5,
+            "padding": [8, 10, 8, 10],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "accent/accent"},
+          "texts": ["Update"]
+        }
+      ]
+    }
+  ]
+}

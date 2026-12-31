@@ -1,0 +1,95 @@
+{
+  "file": "1652861132-3222",
+  "name": "Screen/Mobile — Server Detail (Module note, installed)",
+  "type": "FRAME",
+  "x": 22668,
+  "y": 34121,
+  "width": 390,
+  "height": 306,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Mobile TopBar",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 64,
+      "component": "Gameplane/Mobile TopBar",
+      "componentId": "1:1782",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [0, 16, 0, 16],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["my-server", "AD"]
+    },
+    {
+      "name": "Body",
+      "type": "FRAME",
+      "x": 0,
+      "y": 64,
+      "width": 390,
+      "height": 242,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 16,
+        "padding": [16, 16, 24, 16],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "Gameplane/Module Notes Notice",
+          "type": "INSTANCE",
+          "x": 16,
+          "y": 16,
+          "width": 358,
+          "height": 202,
+          "component": "Gameplane/Module Notes Notice",
+          "fills": [{"type": "SOLID", "color": "#F59F0A", "opacity": 0.1}],
+          "strokes": [{"type": "SOLID", "color": "#F59F0A"}],
+          "strokeWeight": 1,
+          "cornerRadius": 10,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 10,
+            "padding": [14, 16, 14, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "warning/10", "strokes/0/color": "warning/warning"},
+          "texts": [
+            "Important note for this server’s module",
+            "Dismiss",
+            "This server runs 2.0.0 since the last update.",
+            "2.0.0",
+            "The world is stored in another folder from this version on. Copy it before you update, or the server starts with an empty world.",
+            "Show the whole note"
+          ]
+        }
+      ]
+    }
+  ]
+}

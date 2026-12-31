@@ -1,0 +1,151 @@
+{
+  "file": "1637919113-41",
+  "name": "Screen/Dialog/Module Update — Already up to date",
+  "type": "FRAME",
+  "x": 20700,
+  "y": 68643,
+  "width": 560,
+  "height": 167,
+  "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+  "strokeWeight": 1,
+  "cornerRadius": 12,
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 16,
+    "padding": [20, 20, 20, 20],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+  "children": [
+    {
+      "name": "Head",
+      "type": "FRAME",
+      "x": 20,
+      "y": 20,
+      "width": 520,
+      "height": 21,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 4,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "Title",
+          "type": "TEXT",
+          "x": 0,
+          "y": 0,
+          "width": 520,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Update Project Zomboid",
+          "font": ["Geist", 600, 16],
+          "variables": {"fills/0/color": "foreground/foreground"}
+        }
+      ]
+    },
+    {
+      "name": "Notice",
+      "type": "INSTANCE",
+      "x": 20,
+      "y": 57,
+      "width": 520,
+      "height": 42,
+      "component": "Gameplane/Inline Notice/Accent",
+      "fills": [{"type": "SOLID", "color": "#2C1926"}],
+      "cornerRadius": 12,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 12,
+        "padding": [12, 16, 12, 16],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "accent/soft"},
+      "texts": ["This module is up to date"]
+    },
+    {
+      "name": "Footer",
+      "type": "FRAME",
+      "x": 20,
+      "y": 115,
+      "width": 520,
+      "height": 32,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 8,
+        "padding": [0, 0, 0, 0],
+        "primary": "MAX",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "btn Cancel",
+          "type": "INSTANCE",
+          "x": 381,
+          "y": 0,
+          "width": 67,
+          "height": 32,
+          "component": "Button/Outline/SM",
+          "componentId": "1:633",
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 5,
+            "padding": [8, 12, 8, 12],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {
+            "paddingRight": "spacing/3",
+            "paddingLeft": "spacing/3",
+            "topLeftRadius": "radius/xl",
+            "topRightRadius": "radius/xl",
+            "bottomLeftRadius": "radius/xl",
+            "bottomRightRadius": "radius/xl",
+            "strokes/0/color": "border-2"
+          },
+          "texts": ["Cancel"]
+        },
+        {
+          "name": "btn Update",
+          "type": "INSTANCE",
+          "x": 456,
+          "y": 0,
+          "width": 64,
+          "height": 32,
+          "opacity": 0.5,
+          "component": "Button/Primary/SM",
+          "componentId": "1:629",
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 5,
+            "padding": [8, 10, 8, 10],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "accent/accent"},
+          "texts": ["Update"]
+        }
+      ]
+    }
+  ]
+}
