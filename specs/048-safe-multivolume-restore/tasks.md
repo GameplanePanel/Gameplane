@@ -63,7 +63,7 @@
 - [X] T017 [US2] In `operator/internal/controller/restore_upload.go`: when the copy Pod ends without `rolled-back`, disappears, or its node is gone, start `<restore>-rollback-<n>` (same mounts, node pinning, user as the copy Pod), at most 3, 2 minutes apart, counted in `status.upload.safetyCopy.rollbackAttempts`; on success fail with the put-back message and delete staging (research R3)
 - [X] T018 [US2] After the third failed roll-back: fail with the kept message (research R6), keep the staging claim (remove owner reference, label `restore.gameplane.local/safety-copy-kept=true`, annotations keep-until, restore name and UID), set `keptClaimName`/`keepUntil`, emit `SafetyCopyKept`; make `deleteUploadResources` and Restore deletion leave a kept claim alone (data-model.md)
 - [X] T019 [US2] Add `SafetyCopyCleanupReconciler` in new `operator/internal/controller/restore_safety_copy_cleanup.go` (shape of `RecoveryPointCleanupReconciler`): deletes labelled claims after keep-until, never when absent; register it in `operator/cmd/main.go` with the existing `--backup-pre-restore-recovery-point-keep-days` value; check the chart's operator RBAC already allows PVC update and delete
-- [ ] T020 [US2] Operator envtests (after sign-off): killed copy Pod → roll-back Pod → Failed with put-back message; 3 failed roll-backs → claim kept, owner reference gone, label and annotation set, Restore deletion keeps it; cleanup deletes it after the window and keeps it when keepDays is 0
+- [X] T020 [US2] Operator envtests (after sign-off): killed copy Pod → roll-back Pod → Failed with put-back message; 3 failed roll-backs → claim kept, owner reference gone, label and annotation set, Restore deletion keeps it; cleanup deletes it after the window and keeps it when keepDays is 0
 
 **Checkpoint**: US1 and US2 together meet SC-001 to SC-003.
 
@@ -74,19 +74,21 @@
 - [X] T021 [US3] Design pass in `design.fig` (OpenPencil only, rules 1-2; `pen-canvas-layout`, `pen-componentize`): upload dialog confirm note ("If the copy fails, the old data is put back and the server stays stopped."), failed screen "Old data put back", failed screen with kept claim and date; light, dark, mobile; run `hack/design/fig-export.ts`; send the export to valgul for approval
 - [X] T022 [US3] After approval: replace `replaces_partial`, `failed_subtitle`, `failed_hint` with the new keys in `i18n/locales/en/app.json` and `web/src/components/backups/UploadBackupDialog.tsx`; show the kept claim and date from `status.upload.safetyCopy`; mirror the status type in `web/src/types.ts`
 - [ ] T023 [US3] Web unit tests (after sign-off) for the three texts; browser smoke test of the dialog at sonnet (rule 13)
+  - Web unit tests added (signed off 2026-12-31, `web/src/routes/tabs/Backups_upload.test.tsx`); the browser smoke test is still to do.
 
 ---
 
 ## Phase 6: E2E, docs and polish
 
 - [ ] T024 E2E in the `backup-archives` bucket (after sign-off): two-volume server whose second volume does not fit → both volumes unchanged; copy Pod deleted mid-copy → volume unchanged (research R8); register in `test/e2e/buckets.sh`
+  - Copy-Pod case drafted as `TestBackupArchives_UploadRestoreRollsBack` (two-volume server), waiting for valgul's test sign-off. The "does not fit" case is open: kind's local-path volumes share one host disk with no size limit.
 - [X] T025 [P] Update spec 041: FR-014 text and a note under OD-7 that spec 048 changes its "partly replaced" consequence (`specs/041-downloadable-backup-archives/` or its `done_` folder)
 - [X] T026 [P] Update `agent/specs.md` (copy and rollback modes, journal), `operator/specs.md` (upload restore flow, kept claim, cleanup) and `docs/operator-operations.md` (staging size, kept claim, how to recover from it)
 - [ ] T027 [P] Website restore docs page: staging size and what happens on a failed copy (website PR + pointer bump)
-- [ ] T028 Add `changelog/unreleased/<PR>-safe-multivolume-restore.md`: old data put back on a failed upload restore; staging volume twice the size; unreadable files now refuse the restore (rule 19)
+- [X] T028 Add `changelog/unreleased/<PR>-safe-multivolume-restore.md`: old data put back on a failed upload restore; staging volume twice the size; unreadable files now refuse the restore (rule 19)
 - [ ] T029 valgul walks `quickstart.md` on the test cluster
 - [ ] T030 Archive: `git mv specs/048-safe-multivolume-restore specs/done_048-safe-multivolume-restore` after every task is done or withdrawn and merged (rule 16)
-- [ ] T031 Deleting a Restore while its copy or roll-back runs: hold the finalizer and drive `uploadRollback` to the end before the worker Pods go, instead of only keeping the staging claim (review finding 6, 2026-12-31; today the claim is kept but the running worker is deleted with the Restore)
+- [X] T031 Deleting a Restore while its copy or roll-back runs: hold the finalizer and drive `uploadRollback` to the end before the worker Pods go, instead of only keeping the staging claim (review finding 6, 2026-12-31; today the claim is kept but the running worker is deleted with the Restore)
 
 ---
 

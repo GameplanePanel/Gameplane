@@ -119,6 +119,12 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ 
 			}
 		}()
 	}
+	if !rs.DeletionTimestamp.IsZero() && !terminal && rs.Spec.Upload != nil && safetyCopyInUse(&rs) {
+		// A copy or roll-back worker may be changing the server's volumes:
+		// it is driven to its end, so the volumes are whole or put back,
+		// before the finalizer lets the workers go (spec 048).
+		return r.uploadCopy(ctx, &rs)
+	}
 	if !rs.DeletionTimestamp.IsZero() || rs.Status.Phase == gameplanev1alpha1.RestorePhaseSucceeded ||
 		rs.Status.Phase == gameplanev1alpha1.RestorePhaseFailed {
 		if rs.Spec.Upload != nil {
