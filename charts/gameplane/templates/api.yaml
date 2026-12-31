@@ -42,12 +42,12 @@ rules:
     resourceNames: {{ uniq (concat (list "kube-system" .Values.gamesNamespace) $rbac.additionalAPIGameNamespaces) | toJson }}
     verbs: [get]
   # Per-node pod counts for the dashboard's cluster meters
-  # (countNodePods in api/internal/handlers/cluster.go lists pods cluster-wide).
+  # (countNodePods in api/internal/handlers/cluster_nodes.go lists pods cluster-wide).
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]
   # Live node CPU/memory for the dashboard's cluster meters
-  # (fetchNodeUsage in api/internal/handlers/cluster.go reads the
+  # (fetchNodeUsage in api/internal/handlers/cluster_nodes.go reads the
   # metrics-server aggregated API). Optional by design: without
   # metrics-server — or without this rule — the read fails and the API
   # omits "used", so the dashboard shows "—" instead of a fake 0%. That
