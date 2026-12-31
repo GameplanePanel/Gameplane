@@ -731,19 +731,19 @@ func checkClusterRemoval(t *testing.T, admin, operatorClient *APIClient, cluster
 
 	// Delete the remote template while the registration still resolves.
 	// It is refused until cluster B's operator has seen its last server go.
-	var resp *http.Response
-	var body []byte
+	var status int
+	var answer string
 	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
-		var err error
-		resp, body, err = operatorClient.Delete("/templates/" + tmplName + "?cluster=" + clusterID)
+		resp, body, err := operatorClient.Delete("/templates/" + tmplName + "?cluster=" + clusterID)
 		if err != nil {
 			t.Fatalf("DELETE /templates/%s?cluster=%s: %v", tmplName, clusterID, err)
 		}
 		resp.Body.Close()
-		return resp.StatusCode != http.StatusUnprocessableEntity, string(body)
+		status, answer = resp.StatusCode, string(body)
+		return status != http.StatusUnprocessableEntity, answer
 	})
-	if resp.StatusCode >= 300 {
-		t.Fatalf("DELETE /templates/%s?cluster=%s: status=%d body=%s", tmplName, clusterID, resp.StatusCode, string(body))
+	if status >= 300 {
+		t.Fatalf("DELETE /templates/%s?cluster=%s: status=%d body=%s", tmplName, clusterID, status, answer)
 	}
 
 	// --- Removing the API-created registration ------------------------------
