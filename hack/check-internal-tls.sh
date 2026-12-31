@@ -76,10 +76,11 @@ charts="$(search -nIE 'http://' -- 'charts' 'deploy/standalone/*.yaml' 'web/ngin
 defaults="$(search -nIE '["`]http://' -- '*.go' ':!*_test.go' ':!test' ':!specs' ':!gp-module')"
 defaults="$(without "${allowed_addresses[@]}" <<<"${defaults}")"
 # A comment may explain that http:// is refused. Addresses on the machine
-# itself are taken out one by one: another one on the same line still counts.
+# itself are taken out one by one: another one on the same line still counts,
+# and so does http://localhost@elsewhere.
 addresses="$(printf '%s\n' "${charts}" "${defaults}" |
   { grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//|\{\{-? */\*)' || true; } |
-  sed -E 's#http://(127\.0\.0\.1|localhost|\[::1\])([^A-Za-z0-9.-]|$)#\2#g' |
+  sed -E 's#http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?([^A-Za-z0-9.@:-]|$)#\3#g' |
   { grep -F 'http://' || true; })"
 if [ -n "${addresses}" ]; then
   echo "These lines name a plain http:// address. Connections inside an install use mTLS (docs/security.md):" >&2
@@ -87,11 +88,11 @@ if [ -n "${addresses}" ]; then
   failed=1
 fi
 
-listens="$(search -hE 'listen[[:space:]]' -- web/nginx.conf.template)"
-# One directive per line, wherever it stands.
-ports="$(sed 's/#.*//' <<<"${listens}" | tr ';{}' '\n\n\n' |
+# One directive per line, however the file breaks its lines.
+listens="$(sed 's/#.*//' web/nginx.conf.template | tr '\n' ' ' | tr ';{}' '\n\n\n')"
+ports="$(printf '%s\n' "${listens}" |
   { grep -E '^[[:space:]]*listen[[:space:]]' || true; } |
-  { grep -vE 'listen[[:space:]]+(\[::\]:)?(8081|[0-9]+ ssl)([[:space:]]|$)' || true; })"
+  { grep -vE 'listen[[:space:]]+(\[::\]:|[0-9.]+:)?(8081|[0-9]+[[:space:]](.*[[:space:]])?ssl)([[:space:]]|$)' || true; })"
 if [ -n "${ports}" ]; then
   echo "web/nginx.conf.template listens without TLS on a port that is not its health port:" >&2
   echo "${ports}" >&2

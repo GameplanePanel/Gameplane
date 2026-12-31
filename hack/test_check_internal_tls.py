@@ -63,6 +63,25 @@ class CheckInternalTLS(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(path, result.stderr)
 
+    def test_a_user_name_is_not_the_machine_itself(self):
+        path = "charts/gameplane/values.yaml"
+        for address in ("localhost@gameplane-api:8000", "localhost:password@gameplane-api", "127.0.0.1:80@gameplane-api"):
+            with self.subTest(address):
+                self.assertEqual(self.check(files={path: f"url: http://{address}\n"}).returncode, 1)
+        for address in ("localhost", "localhost:8000", "127.0.0.1:8000/healthz", "[::1]:8000"):
+            with self.subTest(address):
+                result = self.check(files={path: f"url: http://{address}\n"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_other_ways_to_write_a_listener(self):
+        path = "web/nginx.conf.template"
+        result = self.check(files={path: "server {\n  listen\n    8080;\n}\n"})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for listener in ("8443\tssl", "0.0.0.0:8443 ssl", "[::]:8443 reuseport ssl", "0.0.0.0:8081", "\n  8443\n  ssl"):
+            with self.subTest(listener):
+                result = self.check(files={path: f"server {{ listen {listener}; }}\n"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_directives_without_a_space_between_them(self):
         path = "web/nginx.conf.template"
         result = self.check(files={path: "server {listen 8081;listen 8080;}\n"})
