@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Specified; OD-1 to OD-4 were settled by the maintainer on 2026-12-31 (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned for 0.7.2, after spec 057.
+**Status**: Planned ([plan.md](plan.md)); OD-1 to OD-4 were settled by the maintainer on 2026-12-31 (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned for 0.7.2, after spec 057.
 
 **Input**: User description: "add passkey and 2fa", "for in panel account"
 
@@ -111,7 +111,7 @@ A panel admin decides that admins, or everyone with a password account, must use
 **Acceptance Scenarios** *(OD-2)*:
 
 1. **Given** the setting is **Nobody**, **When** anyone signs in, **Then** 2FA is each person's choice.
-2. **Given** the setting is **Admins**, **When** an admin without 2FA signs in with their password, **Then** they can only set up 2FA or sign out until it is on.
+2. **Given** the setting is **Admins**, **When** an admin without 2FA signs in with their password, **Then** they can only set up 2FA or sign out until it is on. The same holds after a passkey alone.
 3. **Given** 2FA is required for someone, **When** they try to turn it off, **Then** it is refused and the page says why.
 4. **Given** an admin without 2FA, **When** they try to require it, **Then** they must turn on their own first.
 5. **Given** the setting is **Everyone**, **When** an SSO account signs in through its identity provider, **Then** nothing is asked.
@@ -197,7 +197,7 @@ Someone opens the mobile app and chooses **Sign in**. The phone's own browser sh
 **Requiring 2FA** *(OD-2)*
 
 - **FR-022**: The panel settings MUST let whoever may change sign-in settings require 2FA for nobody, for admins or for everyone with a password account. The default MUST be nobody, also after an upgrade.
-- **FR-023**: Someone covered by the setting without 2FA MUST be able to do nothing but set it up or sign out after their password sign-in.
+- **FR-023**: Someone covered by the setting without 2FA MUST be able to do nothing but set it up or sign out after they gave their password or passkey.
 - **FR-024**: Someone covered by the setting MUST NOT be able to turn 2FA off.
 - **FR-025**: The setting MUST NOT be turned on by a password account that does not have 2FA itself.
 - **FR-026**: SSO sign-ins MUST never be asked for a second step by the panel.
