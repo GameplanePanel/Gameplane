@@ -470,8 +470,9 @@ Operator notes:
   `restore.gameplane.local/safety-copy-keep-until`; `0` keeps it until you
   delete it). To recover, mount the claim in a Pod and copy
   `/safety/volumes/<name>` back onto each volume. Deleting the Restore while
-  its copy is running also keeps the claim this way. The message names the
-  recovery point too, if one was taken.
+  its copy is running waits until the copy, or putting the old data back,
+  ends; the Restore goes after that. The message names the recovery point
+  too, if one was taken.
 - Unsafe archives are rejected with a plain reason, and nothing is written to a
   server. The checks refuse absolute paths, `..` names, links that point outside
   the data folder, device files, truncated or oversized content, and archives
