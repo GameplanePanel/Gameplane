@@ -813,12 +813,12 @@
                               "id": "1:2348",
                               "name": "Val",
                               "type": "TEXT",
-                              "x": 593,
+                              "x": 459,
                               "y": 6,
-                              "width": 34,
+                              "width": 168,
                               "height": 18,
                               "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                              "text": "20Gi",
+                              "text": "20Gi · Default (ssd)",
                               "font": ["JetBrains Mono", 400, 14],
                               "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "foreground/foreground"}
                             }
