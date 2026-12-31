@@ -236,9 +236,12 @@ func (s *Service) refresh(ctx context.Context, src db.ThemeSource, recheck bool)
 	}
 
 	res, err := s.index(ctx, src, known, recheck)
+	// The fetch may have used up ctx; its outcome must still be recorded.
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	if err != nil {
 		msg := redact(err.Error())
-		if serr := s.store.SetThemeSourceSync(ctx, src.ID, now, &msg); serr != nil {
+		if serr := s.store.SetThemeSourceSync(wctx, src.ID, now, &msg); serr != nil {
 			s.logger.ErrorContext(ctx, "record theme source failure", "source", src.Name, "error", serr)
 		}
 		return fmt.Errorf("refresh theme source %q: %w", src.Name, err)
@@ -248,11 +251,11 @@ func (s *Service) refresh(ctx context.Context, src db.ThemeSource, recheck bool)
 	for _, e := range res.entries {
 		e.SourceID = src.ID
 		e.IndexedAt = indexedAt
-		if err := s.store.UpsertThemeCatalogEntry(ctx, e); err != nil {
+		if err := s.store.UpsertThemeCatalogEntry(wctx, e); err != nil {
 			return fmt.Errorf("refresh theme source %q: %w", src.Name, err)
 		}
 	}
-	if err := s.store.DeleteThemeCatalogEntriesNotIn(ctx, src.ID, res.keep); err != nil {
+	if err := s.store.DeleteThemeCatalogEntriesNotIn(wctx, src.ID, res.keep); err != nil {
 		return fmt.Errorf("refresh theme source %q: %w", src.Name, err)
 	}
 	var lastErr *string
@@ -260,7 +263,7 @@ func (s *Service) refresh(ctx context.Context, src db.ThemeSource, recheck bool)
 		msg := redact(strings.Join(res.failures, "; "))
 		lastErr = &msg
 	}
-	if err := s.store.SetThemeSourceSync(ctx, src.ID, now, lastErr); err != nil {
+	if err := s.store.SetThemeSourceSync(wctx, src.ID, now, lastErr); err != nil {
 		return fmt.Errorf("refresh theme source %q: %w", src.Name, err)
 	}
 	return nil

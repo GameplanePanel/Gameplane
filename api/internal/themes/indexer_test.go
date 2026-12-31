@@ -604,3 +604,69 @@ func TestRedactStripsURLUserinfo(t *testing.T) {
 		t.Fatalf("redact = %q", got)
 	}
 }
+
+// deadlineOCI runs the refresh budget out inside a tag listing, then fails the
+// call the way a real client does once its context is done. within names one
+// repository that still answers.
+type deadlineOCI struct {
+	*fakeOCI
+	expire context.CancelFunc
+	within string
+}
+
+func (d deadlineOCI) ListTags(ctx context.Context, ref string) ([]string, error) {
+	if ref == d.within {
+		return d.fakeOCI.ListTags(ctx, ref)
+	}
+	d.expire()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A refresh that runs out of time must still record its failure on the
+// source, whether or not some themes were already fetched.
+func TestRefreshBudgetExpiryIsRecorded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spec, within string
+		wantErr      bool
+	}{
+		"before any theme": {spec: ociSpecOne, wantErr: true},
+		"after one theme": {
+			spec:   `{"oci":{"url":"registry.test/themes","themes":["deep-ocean","slow"]}}`,
+			within: deepOceanRepo,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.oci.publish(deepOceanRepo, "1.2.0", "sha256:ok", goodFiles(t))
+			h.addSource("oci-src", "oci", tc.spec, nil)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h.svc = New(Deps{
+				Store:     h.store,
+				Clock:     h.clock.Now,
+				LocalRoot: h.localRoot,
+				OCI: func(oci.CredentialFunc, bool) source.OCIClient {
+					return deadlineOCI{h.oci, cancel, tc.within}
+				},
+				Verifier: func(context.Context, string, bool) (verify.Verifier, error) {
+					return h.verifier, nil
+				},
+			})
+			t.Cleanup(h.svc.WaitIdle)
+
+			err := h.svc.refresh(ctx, h.source("oci-src"), false)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("refresh error = %v, want error %v", err, tc.wantErr)
+			}
+			src := h.source("oci-src")
+			if src.LastError == nil {
+				t.Fatal("expired refresh left last_error empty")
+			}
+			if src.LastSyncAt == nil {
+				t.Fatal("expired refresh left last_sync_at empty")
+			}
+		})
+	}
+}

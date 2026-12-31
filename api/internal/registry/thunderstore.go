@@ -53,7 +53,10 @@ type tsPackage struct {
 	Rating    int64
 	Downloads int64
 	IsModpack bool
-	Versions  []tsVersion
+	// Deprecated packages stay in the index so installed modpacks can still
+	// resolve their dependencies; only Search hides them.
+	Deprecated bool
+	Versions   []tsVersion
 }
 
 type tsVersion struct {
@@ -162,10 +165,9 @@ func (t *Thunderstore) fetchIndex(ctx context.Context, community string) ([]tsPa
 		if err := dec.Decode(&raw); err != nil {
 			return nil, fmt.Errorf("thunderstore decode: %w", err)
 		}
-		if raw.IsDeprecated {
-			continue
-		}
-		out = append(out, compactPackage(raw))
+		p := compactPackage(raw)
+		p.Deprecated = raw.IsDeprecated
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -236,7 +238,7 @@ func (c *thunderstoreCommunity) Search(ctx context.Context, q SearchQuery) ([]Pr
 	for _, p := range pkgs {
 		// The modpacks browser shows only Modpacks; the mod browser hides
 		// them (they're meta-packages, not loadable plugins).
-		if p.IsModpack != wantModpack {
+		if p.Deprecated || p.IsModpack != wantModpack {
 			continue
 		}
 		if term != "" &&

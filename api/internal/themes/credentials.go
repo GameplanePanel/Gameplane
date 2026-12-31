@@ -198,15 +198,16 @@ func ociHost(url string) string {
 
 // registryKey normalises a docker config auths key or an oci registry host to a
 // bare host[:port]: the scheme and any path are dropped, the case is folded, and
-// the Docker Hub index host maps to docker.io, so "https://index.docker.io/v1/"
-// and "docker.io" match the same registry.
+// the Docker Hub index and registry hosts map to docker.io, so
+// "https://index.docker.io/v1/", "docker.io" and "registry-1.docker.io" match the
+// same registry.
 func registryKey(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if i := strings.Index(s, "://"); i >= 0 {
 		s = s[i+len("://"):]
 	}
 	host, _, _ := strings.Cut(s, "/")
-	if host == "index.docker.io" {
+	if host == "index.docker.io" || host == "registry-1.docker.io" {
 		return "docker.io"
 	}
 	return host

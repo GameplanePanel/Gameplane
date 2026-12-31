@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
@@ -140,5 +142,57 @@ func TestWriteUpstreamErr_GatewayStatuses(t *testing.T) {
 	writeUpstreamErr(rr, req, fmt.Errorf("proxy: %w", fakeTimeoutErr{}))
 	if rr.Code != http.StatusGatewayTimeout {
 		t.Fatalf("timeout: got %d want 504", rr.Code)
+	}
+}
+
+// A console reply larger than the default 32 KiB WebSocket read limit must
+// reach the browser whole, and the socket must stay open for another command.
+func TestConsoleLargeReplyIsRelayed(t *testing.T) {
+	k := &kube.Client{}
+	reg := streamTestRegistry(k)
+	tmpl := streamTestTemplate()
+	tmpl.Object["spec"] = map[string]any{"consoleMode": "rcon", "rcon": map[string]any{"protocol": "source"}}
+	if _, err := k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), tmpl, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, authorize := logSession(t, reg, "local", `[{"action":"server.view"},{"action":"logs.live"},{"action":"console.send"}]`)
+	large := strings.Repeat("x", 100<<10)
+	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"kind":"out","body":"`+large+`"}`)); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, _, err := conn.Read(r.Context()); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"kind":"out","body":"second"}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer agent.Close()
+	p := &proxy{k: k, transport: testDirectTransport(agent)}
+	r := chi.NewRouter()
+	r.Get("/ws/servers/{name}/console", p.agentWS("/console"))
+	panel := httptest.NewServer(authorize(r))
+	defer panel.Close()
+
+	ctx, conn := openPanelSocket(t, panel.URL, "/ws/servers/alpha/console?from=start&tail=200")
+	conn.SetReadLimit(64 << 20)
+	_, data, err := conn.Read(ctx)
+	if err != nil || len(data) <= len(large) {
+		t.Fatalf("console reply = %d bytes, error %v; want the full %d-byte reply", len(data), err, len(large))
+	}
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"kind":"in","body":"again"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, data, err = conn.Read(ctx); err != nil || string(data) != `{"kind":"out","body":"second"}` {
+		t.Fatalf("second command reply = %q, error %v", data, err)
 	}
 }

@@ -178,3 +178,48 @@ func TestThunderstoreCaches(t *testing.T) {
 		t.Errorf("upstream hits = %d, want 1 (cached)", got)
 	}
 }
+
+// tsDeprecatedCatalog has a deprecated package that a modpack still depends on.
+const tsDeprecatedCatalog = `[
+	{"name":"OldLib","full_name":"x-OldLib","owner":"x","package_url":"u","rating_score":5,"is_deprecated":true,"versions":[
+		{"name":"OldLib","full_name":"x-OldLib-2.0.0","version_number":"2.0.0","description":"Deprecated","icon":"i.png","download_url":"https://thunderstore.io/package/download/x/OldLib/2.0.0/","downloads":10,"file_size":512}
+	]},
+	{"name":"MegaPack","full_name":"packer-MegaPack","owner":"packer","package_url":"u","rating_score":700,"is_deprecated":false,"categories":["Modpacks"],"versions":[
+		{"name":"MegaPack","full_name":"packer-MegaPack-1.0.0","version_number":"1.0.0","description":"Pack","icon":"m.png","download_url":"https://thunderstore.io/package/download/packer/MegaPack/1.0.0/","downloads":1,"file_size":1024,"dependencies":["x-OldLib-2.0.0"]}
+	]}
+]`
+
+func TestThunderstoreDeprecatedDepStillResolves(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(tsDeprecatedCatalog))
+	}))
+	defer srv.Close()
+	c := testThunderstore(srv.URL)
+
+	files, err := c.ModpackDeps(context.Background(), "packer-MegaPack")
+	if err != nil {
+		t.Fatalf("ModpackDeps: %v", err)
+	}
+	if len(files) != 1 || files[0].Filename != "x-OldLib-2.0.0.zip" {
+		t.Fatalf("deps = %+v, want [x-OldLib-2.0.0.zip]", files)
+	}
+
+	versions, err := c.Versions(context.Background(), "x-OldLib", Filter{})
+	if err != nil {
+		t.Fatalf("Versions: %v", err)
+	}
+	if len(versions) != 1 {
+		t.Fatalf("Versions len = %d, want 1", len(versions))
+	}
+
+	mods, err := c.Search(context.Background(), SearchQuery{Limit: 10})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	for _, p := range mods {
+		if p.Title == "OldLib" {
+			t.Errorf("Search returned deprecated package %q", p.Title)
+		}
+	}
+}

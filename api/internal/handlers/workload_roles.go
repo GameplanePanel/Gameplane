@@ -278,13 +278,18 @@ func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scop
 		if err != nil {
 			return change, err
 		}
-		if current.Declared == nil || *current.Declared != id {
-			return change, errScopeDenied
-		}
-		if can, err := actor.canConvey(ctx, tx, id, current); err != nil {
-			return change, err
-		} else if !can {
-			return change, errScopeDenied
+		// A declaration on a replaced target grants nothing, so the primary admin may remove it.
+		orphaned := req.Operation == "delete" && actor.user.IsPrimaryAdmin() && current.Declared != nil && *current.Declared != id &&
+			current.Declared.Cluster == id.Cluster && current.Declared.Namespace == id.Namespace
+		if !orphaned {
+			if current.Declared == nil || *current.Declared != id {
+				return change, errScopeDenied
+			}
+			if can, err := actor.canConvey(ctx, tx, id, current); err != nil {
+				return change, err
+			} else if !can {
+				return change, errScopeDenied
+			}
 		}
 		change.Before = &current
 		next = current

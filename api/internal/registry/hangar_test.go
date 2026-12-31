@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 )
@@ -109,5 +110,31 @@ func TestHangarBadID(t *testing.T) {
 	got, err := testHangar("http://unused").Versions(context.Background(), "noslash", Filter{})
 	if err != nil || got != nil {
 		t.Errorf("bad id = %v, %v", got, err)
+	}
+}
+
+// The install check compares the server's loader with these, so each platform must name the servers that run it.
+func TestHangarVersionsReportPlatformLoaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"result":[
+			{"name":"p","downloads":{"PAPER":{"downloadUrl":"https://hangarcdn.papermc.io/p.jar"}}},
+			{"name":"w","downloads":{"WATERFALL":{"downloadUrl":"https://hangarcdn.papermc.io/w.jar"}}},
+			{"name":"v","downloads":{"VELOCITY":{"downloadUrl":"https://hangarcdn.papermc.io/v.jar"}}}
+		]}`))
+	}))
+	defer srv.Close()
+
+	got, err := testHangar(srv.URL).Versions(context.Background(), "Owner~Plug", Filter{})
+	if err != nil {
+		t.Fatalf("Versions: %v", err)
+	}
+	want := [][]string{{"paper", "purpur", "folia"}, {"waterfall"}, {"velocity"}}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if !slices.Equal(got[i].Loaders, want[i]) {
+			t.Errorf("version %s loaders = %v, want %v", got[i].ID, got[i].Loaders, want[i])
+		}
 	}
 }
