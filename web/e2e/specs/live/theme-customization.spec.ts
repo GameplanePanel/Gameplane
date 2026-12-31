@@ -468,9 +468,9 @@ test.describe("live: theme customization", () => {
     await gotoApp(page);
 
     // contracts/theme-ui.md §1.1: the TopBar user menu carries the
-    // "Theme & Appearance" entry point.
+    // "User settings" entry, which opens the Theme page first.
     await page.getByRole("button", { name: /user menu/i }).click();
-    const entry = page.getByRole("menuitem", { name: /theme & appearance/i });
+    const entry = page.getByRole("menuitem", { name: /user settings/i });
     await expect(entry).toBeVisible();
     await entry.click();
     await page.waitForURL((u) => new URL(u).pathname === "/settings/theme", { timeout: 15_000 });

@@ -318,6 +318,13 @@ describe("AppLayout", () => {
     expect(screen.queryByRole("button", { name: "Select cluster" })).not.toBeInTheDocument();
   });
 
+  it("leads a person who may only manage theme sources from Settings to that page", async () => {
+    server.use(http.get("/users/me", () => HttpResponse.json(makeUser({role: "assigned", permissionsByCluster: {local: {"*": ["themes:manage"]}}}))));
+    renderWithQuery(<AppLayout />);
+    const nav = await sidebarNav();
+    expect(await nav.findByRole("link", {name: "Settings"})).toHaveAttribute("href", "/admin/theme-sources");
+  });
+
   it("offers the audit log with only a remote namespace duty and withdraws it on refresh", async () => {
     let auditor = makeUser({role: "assigned", permissionsByCluster: {west: {staging: ["audit:scope:read"]}}});
     server.use(http.get("/users/me", () => HttpResponse.json(auditor)));
@@ -330,7 +337,7 @@ describe("AppLayout", () => {
       expect(await nav.findByRole("link", {name: "Audit log"})).toHaveAttribute("href", "/admin/audit");
       expect(nav.queryByRole("link", {name: /Users & RBAC/})).toBeNull();
       expect(crumbs.getByText("Audit log")).toBeVisible();
-      expect(crumbs.queryByRole("link", {name: "Settings"})).toBeNull();
+      expect(crumbs.queryByRole("link", {name: "Panel settings"})).toBeNull();
       expect(screen.queryByText("Central management.")).toBeNull();
       expect((await sidebarRoot()).queryByText("Central management")).toBeNull();
       const refresh = () => act(() => view.client.refetchQueries({queryKey: ["me"], exact: true}));
@@ -340,7 +347,7 @@ describe("AppLayout", () => {
       expect(crumbs.getByText("Audit log")).toBeVisible();
       auditor = makeUser({role: "admin"});
       await refresh();
-      expect(await crumbs.findByRole("link", {name: "Settings"})).toHaveAttribute("href", "/admin");
+      expect(await crumbs.findByRole("link", {name: "Panel settings"})).toHaveAttribute("href", "/admin");
       expect(await nav.findByRole("link", {name: "Audit log"})).toHaveAttribute("href", "/admin/audit");
       expect(screen.getByText("Central management.")).toBeVisible();
     } finally {

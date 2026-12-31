@@ -26,7 +26,7 @@ describe("AdminSettings CurseForge share key source", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await screen.findByRole("heading", { name: /Admin settings/i });
+    await screen.findByRole("heading", { name: /Panel settings/i });
     await userEvent.click(await screen.findByRole("button", { name: /Mod registries/i }));
 
     // The badge and source line belong to the CurseForge registry row, not the share row.

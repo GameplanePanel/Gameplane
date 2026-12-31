@@ -33,7 +33,7 @@ describe("AdminSettings: SSO provider without role rules", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await screen.findByRole("heading", { name: /Admin settings/i });
+    await screen.findByRole("heading", { name: /Panel settings/i });
     await user.click(await screen.findByRole("button", { name: /Authentication/i }));
     await user.click(await screen.findByRole("button", { name: /Add provider/i }));
     await user.type(screen.getByPlaceholderText("corp-sso"), "corp");

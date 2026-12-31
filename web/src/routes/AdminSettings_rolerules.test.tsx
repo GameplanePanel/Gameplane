@@ -52,7 +52,7 @@ function serveAuth(auth: AuthCfg, installTimeSettings?: InstallTimeSettings) {
 
 async function gotoAuth(user: User) {
   const { client } = renderWithQuery(<AdminSettingsPage />);
-  await screen.findByRole("heading", { name: /Admin settings/i });
+  await screen.findByRole("heading", { name: /Panel settings/i });
   await user.click(await screen.findByRole("button", { name: /Authentication/i }));
   return client;
 }

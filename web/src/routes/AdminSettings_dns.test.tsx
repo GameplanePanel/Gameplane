@@ -30,7 +30,7 @@ describe("AdminSettings DNS zones", () => {
   it("opens the DNS zones card from the settings nav", async () => {
     server.use(http.get("/dns/zones", () => HttpResponse.json({ items: [makeZone()] })));
     renderWithQuery(<AdminSettingsPage />);
-    await screen.findByRole("heading", { name: /Admin settings/i });
+    await screen.findByRole("heading", { name: /Panel settings/i });
     await userEvent.click(await screen.findByRole("button", { name: "DNS zones" }));
     // The list withdraws the old card when the set of authorized destinations changes.
     await screen.findByTestId("dns-zone-row");

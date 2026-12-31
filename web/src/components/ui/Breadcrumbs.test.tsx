@@ -63,7 +63,7 @@ describe("buildCrumbs", () => {
     const crumbs = buildCrumbs("/admin/audit");
     expect(crumbs).toEqual([
       { label: "gameplane", to: "/" },
-      { label: "Settings", to: "/admin" },
+      { label: "Panel settings", to: "/admin" },
       { label: "Audit log", to: "/admin/audit" },
     ]);
   });
@@ -113,7 +113,7 @@ describe("buildCrumbs", () => {
     const crumbs = buildCrumbs("/admin/logs");
     expect(crumbs).toEqual([
       { label: "gameplane", to: "/" },
-      { label: "Settings", to: "/admin" },
+      { label: "Panel settings", to: "/admin" },
       { label: "System logs", to: "/admin/logs" },
     ]);
   });
@@ -134,11 +134,28 @@ describe("buildCrumbs", () => {
     ]);
   });
 
-  it("collapses /settings/theme into a single Settings crumb, matching /admin", () => {
+  it("collapses a page of User settings into a single User settings crumb, matching /admin", () => {
     const crumbs = buildCrumbs("/settings/theme");
     expect(crumbs).toEqual([
       { label: "gameplane", to: "/" },
-      { label: "Settings", to: "/settings/theme" },
+      { label: "User settings", to: "/settings/theme" },
+    ]);
+  });
+
+  it("names the theme catalog below User settings and Theme", () => {
+    expect(buildCrumbs("/settings/theme/catalog")).toEqual([
+      { label: "gameplane", to: "/" },
+      { label: "User settings", to: "/settings" },
+      { label: "Theme", to: "/settings/theme" },
+      { label: "Catalog", to: "/settings/theme/catalog" },
+    ]);
+  });
+
+  it("puts theme sources below Panel settings", () => {
+    expect(buildCrumbs("/admin/theme-sources")).toEqual([
+      { label: "gameplane", to: "/" },
+      { label: "Panel settings", to: "/admin" },
+      { label: "Theme sources", to: "/admin/theme-sources" },
     ]);
   });
 });
@@ -223,7 +240,7 @@ describe("Breadcrumbs component", () => {
 
     const nav = screen.getByRole("navigation");
     expect(within(nav).getByText("gameplane")).toBeInTheDocument();
-    expect(within(nav).getByText("Settings")).toBeInTheDocument();
+    expect(within(nav).getByText("Panel settings")).toBeInTheDocument();
     expect(within(nav).getByText("Audit log")).toBeInTheDocument();
   });
 
@@ -316,7 +333,7 @@ describe("Breadcrumbs component", () => {
     // Verify structure
     const nav = screen.getByRole("navigation");
     expect(within(nav).getByText("gameplane")).toBeInTheDocument();
-    expect(within(nav).getByText("Settings")).toBeInTheDocument();
+    expect(within(nav).getByText("Panel settings")).toBeInTheDocument();
     expect(within(nav).getByText("Audit log")).toBeInTheDocument();
 
     // Verify last item has aria-current

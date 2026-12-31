@@ -204,10 +204,7 @@ describe("TopBar", () => {
     expect(screen.getByText("admin")).toBeInTheDocument();
   });
 
-  it.each([
-    ["MCP tokens", "/settings/mcp-tokens"],
-    ["Theme & Appearance", "/settings/theme"],
-  ])("opens personal %s without a panel role", async (label, to) => {
+  it("opens User settings without a panel role", async () => {
     const user = userEvent.setup();
     renderWithQuery(
       <TopBar
@@ -222,8 +219,8 @@ describe("TopBar", () => {
     await user.click(screen.getByRole("button", { name: /user menu/i }));
     expect(screen.getByText("Assigned servers only")).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /theme sources/i })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("menuitem", { name: label }));
-    expect(navigate).toHaveBeenCalledExactlyOnceWith({ to });
+    await user.click(screen.getByRole("menuitem", { name: "User settings" }));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: "/settings" });
   });
 
   it("renders logout button in user menu", async () => {

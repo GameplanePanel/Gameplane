@@ -37,7 +37,7 @@ test.describe("admin settings page", () => {
     await page.goto("/admin");
     await page.waitForLoadState("domcontentloaded");
 
-    await expect(page.getByRole("heading", { name: /admin settings/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /panel settings/i })).toBeVisible();
     // General tab is selected by default — its inputs are visible.
     await expect(page.getByText(/instance name/i)).toBeVisible();
   });

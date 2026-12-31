@@ -16,7 +16,7 @@ describe("buildCrumbs for DNS zones", () => {
     const path = "/admin/dns-zones/games-example-org";
     expect(buildCrumbs(path, undefined, undefined, { [path]: "games.example.org" })).toEqual([
       { label: "gameplane", to: "/" },
-      { label: "Settings", to: "/admin" },
+      { label: "Panel settings", to: "/admin" },
       // /admin/dns-zones redirects to /admin?section=dnsZones (router/tree.tsx).
       { label: "DNS zones", to: "/admin/dns-zones" },
       { label: "games.example.org", to: path },
@@ -31,10 +31,10 @@ describe("buildCrumbs for DNS zones", () => {
 
   it("ignores a label supplied for another path", () => {
     const crumbs = buildCrumbs("/admin", undefined, undefined, { "/admin/dns-zones/x": "x.example.org" });
-    expect(crumbs).toEqual([{ label: "gameplane", to: "/" }, { label: "Settings", to: "/admin" }]);
+    expect(crumbs).toEqual([{ label: "gameplane", to: "/" }, { label: "Panel settings", to: "/admin" }]);
   });
 
-  it("adds no section crumb to the list, like every other Admin settings section", () => {
-    expect(buildCrumbs("/admin")).toEqual([{ label: "gameplane", to: "/" }, { label: "Settings", to: "/admin" }]);
+  it("adds no section crumb to the list, like every other Panel settings section", () => {
+    expect(buildCrumbs("/admin")).toEqual([{ label: "gameplane", to: "/" }, { label: "Panel settings", to: "/admin" }]);
   });
 });

@@ -18,7 +18,7 @@ vi.mock("@tanstack/react-router", () => ({
 import { AdminSettingsPage } from "./AdminSettings";
 
 async function gotoSection(name: RegExp) {
-  await screen.findByRole("heading", { name: /Admin settings/i });
+  await screen.findByRole("heading", { name: /Panel settings/i });
   await userEvent.click(await screen.findByRole("button", { name }));
 }
 

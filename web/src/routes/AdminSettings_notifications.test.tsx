@@ -23,7 +23,7 @@ function seedSinks(notifications: NotificationsCfg) {
 }
 
 async function gotoNotifications() {
-  await screen.findByRole("heading", { name: /Admin settings/i });
+  await screen.findByRole("heading", { name: /Panel settings/i });
   await userEvent.click(await screen.findByRole("button", { name: /Notifications/i }));
 }
 

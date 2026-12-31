@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { SettingsNav } from "./SettingsNav";
+import { UserSettingsNav } from "./UserSettingsNav";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to, ...rest }: { children: ReactNode; to: string } & Record<string, unknown>) => (
@@ -9,33 +10,38 @@ vi.mock("@tanstack/react-router", () => ({
   ),
 }));
 
-describe("SettingsNav groups", () => {
-  it("lists Account (Theme, SFTP) before Server, with the admin sections under Server", () => {
-    render(<SettingsNav active="sftp" onSelect={() => undefined} showAdminSections showModuleSources />);
-    const account = screen.getByRole("group", { name: "Account" });
-    const server = screen.getByRole("group", { name: "Server" });
-    expect(account.compareDocumentPosition(server) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    expect(within(account).getByRole("link", { name: /Theme/ })).toHaveAttribute("href", "/settings/theme");
-    const sftp = within(account).getByRole("link", { name: /SFTP/ });
-    expect(sftp).toHaveAttribute("href", "/settings/sftp");
-    expect(sftp).toHaveAttribute("aria-current", "page");
-
+describe("SettingsNav", () => {
+  it("lists the panel sections and no personal page", () => {
+    render(<SettingsNav active="general" onSelect={() => undefined} showAdminSections showModuleSources showThemeSources />);
     for (const label of ["General", "Authentication", "Module sources", "Mod registries", "Notifications", "Telemetry", "Updates", "About"]) {
-      expect(within(server).getByRole("button", { name: label })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
+    expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Theme sources"]);
+    expect(screen.getByRole("link", { name: "Theme sources" })).toHaveAttribute("href", "/admin/theme-sources");
   });
 
   it("requires a workload source view for the Module sources link", () => {
-    render(<SettingsNav active="theme" onSelect={() => undefined} showAdminSections />);
+    render(<SettingsNav active="general" onSelect={() => undefined} showAdminSections />);
     expect(screen.queryByRole("button", {name:"Module sources"})).toBeNull();
   });
 
-  it("shows only the Account group to users without admin sections", () => {
-    render(<SettingsNav active="theme" onSelect={() => undefined} showAdminSections={false} />);
-    expect(screen.getByRole("group", { name: "Account" })).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Server" })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /SFTP/ })).toHaveAttribute("href", "/settings/sftp");
-    expect(screen.queryByRole("button", { name: "General" })).not.toBeInTheDocument();
+  it("shows only Theme sources to someone who may manage nothing else", () => {
+    render(<SettingsNav active="themeSources" onSelect={() => undefined} showAdminSections={false} showThemeSources />);
+    expect(screen.getByRole("link", { name: "Theme sources" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+});
+
+describe("UserSettingsNav", () => {
+  it("lists the personal pages only, with the open one marked", () => {
+    render(<UserSettingsNav active="sftp" />);
+    expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Theme", "/settings/theme"],
+      ["MCP tokens", "/settings/mcp-tokens"],
+      ["SFTP", "/settings/sftp"],
+    ]);
+    expect(screen.getByRole("link", { current: "page" })).toHaveTextContent("SFTP");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

@@ -541,7 +541,7 @@ describe("UsersPage tabs", () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(screen.getByRole("tab", { name: /Identity providers/i }));
-    expect(await screen.findByText(/configured in Admin Settings → Authentication/)).toBeInTheDocument();
+    expect(await screen.findByText(/configured in Panel settings → Authentication/)).toBeInTheDocument();
   });
 });
 

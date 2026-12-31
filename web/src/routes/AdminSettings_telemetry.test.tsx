@@ -77,7 +77,7 @@ function setup(cfg: TelemetryCfg, info: TelemetryInfo | "error") {
 }
 
 async function open() {
-  await screen.findByRole("heading", { name: /Admin settings/i });
+  await screen.findByRole("heading", { name: /Panel settings/i });
   await userEvent.click(await screen.findByRole("button", { name: /Telemetry/i }));
 }
 
