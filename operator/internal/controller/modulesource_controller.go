@@ -20,6 +20,7 @@ import (
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	"github.com/GameplanePanel/gameplane/operator/internal/modsrc"
+	"github.com/GameplanePanel/gameplane/operator/internal/verify"
 )
 
 // defaultRefreshInterval is used when ModuleSource.spec.refreshInterval
@@ -44,12 +45,16 @@ type ModuleSourceReconciler struct {
 	// NewFetcher lets envtest swap in an in-process Fetcher. nil → the
 	// real per-source-type fetcher from modsrc.ForSource.
 	NewFetcher func(ctx context.Context, src *gameplanev1alpha1.ModuleSource) (modsrc.Fetcher, error)
+
+	// NewVerifier is overridden in tests with an in-process fake. nil → the
+	// real cosign verifier from verify.Build.
+	NewVerifier func(ctx context.Context, src *gameplanev1alpha1.ModuleSource) (verify.Verifier, error)
 }
 
 // +kubebuilder:rbac:groups=gameplane.local,resources=modulesources,verbs=get;list;watch
 // +kubebuilder:rbac:groups=gameplane.local,resources=modulesources/status,verbs=get;update;patch
 // Credential Secret reads use the configured module namespace Role.
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 
 func (r *ModuleSourceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
@@ -64,11 +69,12 @@ func (r *ModuleSourceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return r.fail(ctx, &src, fmt.Errorf("configure source: %w", err))
 	}
 
-	entries, warnings, err := fetcher.Index(ctx)
+	entries, changelogs, warnings, err := modsrc.Index(ctx, fetcher)
 	for _, w := range warnings {
 		logger.Info("module index warning", "source", src.Name, "warning", w)
 	}
 
+	sameSpec := src.Status.ObservedGeneration == src.Generation
 	src.Status.ObservedGeneration = src.Generation
 
 	// Total index failure: the source is unreachable. Preserve the
@@ -109,6 +115,8 @@ func (r *ModuleSourceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{RequeueAfter: minRefreshInterval}, nil
 	}
 
+	retryNotes := r.storeChangelogs(ctx, &src, fetcher, src.Status.Modules, entries, changelogs, sameSpec)
+
 	now := metav1.Now()
 	src.Status.LastSync = &now
 	src.Status.Modules = entries
@@ -128,6 +136,9 @@ func (r *ModuleSourceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	if err := r.Status().Update(ctx, &src); err != nil {
 		return ctrl.Result{}, err
+	}
+	if retryNotes {
+		return ctrl.Result{RequeueAfter: minRefreshInterval}, nil
 	}
 	return ctrl.Result{RequeueAfter: refreshInterval(&src)}, nil
 }

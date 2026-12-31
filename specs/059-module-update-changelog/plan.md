@@ -86,7 +86,7 @@ Only modules with an empty `spec.version` and an installed version are concerned
 - an ordinary version comes before the important one: install that ordinary version, then wait;
 - the next version is important: keep the installed one.
 
-It records what waits in `status.heldUpdate` and stays `Ready`. `spec.acceptedVersion` confirms notes up to that version and leaves `spec.version` empty, so the module keeps following. Someone who manages modules from files sets the same field there. A damaged `changelog.yaml` counts as important for the newest version. A module that ships no file at all is not held ([R4](research.md#r4-holding-following-modules)).
+It records what waits in `status.heldUpdate` and stays `Ready`. `spec.acceptedVersion` confirms notes up to that version and leaves `spec.version` empty, so the module keeps following. Someone who manages modules from files sets the same field there. A damaged `changelog.yaml` counts as important, and the module then stays where it is, because nobody can tell which older version is safe. A module that ships no file at all is not held ([R4](research.md#r4-holding-following-modules)).
 
 ### 5. Operator: server baseline
 

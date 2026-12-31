@@ -350,7 +350,11 @@ func localesReference(b *modsrc.Bundle) (map[string]pack.Entry, error) {
 // moduleConfigMapNamespace keeps translations and proofs with uploaded bundles. Older
 // installations without a separate ConfigMap namespace use the module namespace.
 func (r *ModuleReconciler) moduleConfigMapNamespace() string {
-	return cmp.Or(r.FetchOptions.ConfigMapNamespace, r.Namespace, defaultLocalesNamespace)
+	return moduleConfigMapNamespace(r.FetchOptions, r.Namespace)
+}
+
+func moduleConfigMapNamespace(opts modsrc.Options, namespace string) string {
+	return cmp.Or(opts.ConfigMapNamespace, namespace, defaultLocalesNamespace)
 }
 
 // applyLocales validates the bundle's translation layers and publishes the

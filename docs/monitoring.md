@@ -361,6 +361,7 @@ notice a backup file that is damaged or removed after a good run.
 | `gameplane_api_build_info{version}`, `gameplane_operator_build_info{version}` | Running versions |
 | `gameplane_gameserver_phase{server_namespace,server,template,phase}` | Current phase of each server |
 | `gameplane_restores{phase}`, `gameplane_clusters{phase}` | Restore and cluster counts |
+| `gameplane_modules_held` | Modules with an update that waits for a confirmation because of its release notes |
 | `gameplane_backup_schedule_{last_run,last_success,next_run}_timestamp_seconds` | Schedule times; absent when unset |
 | `gameplane_restore_last_failure_timestamp_seconds{server_namespace,server}` | When a restore of the server last failed |
 | `gameplane_backup_schedule_last_run_succeeded` | 1 when the newest backup of the schedule succeeded |

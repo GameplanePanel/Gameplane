@@ -406,6 +406,21 @@ spec:
                         type: string
                       maxItems: 8
                       type: array
+                    changelogState:
+                      description: |-
+                        ChangelogState tells whether the release notes of LatestVersion can be
+                        read. Empty until this operator has indexed them.
+
+                          - None:       the module ships no notes
+                          - Available:  the notes are stored in the cluster
+                          - Invalid:    the notes are damaged or too large
+                          - Unverified: the bundle failed the source's signature check
+                      enum:
+                      - None
+                      - Available
+                      - Invalid
+                      - Unverified
+                      type: string
                     digest:
                       description: |-
                         Digest identifies the exact content backing LatestVersion: the
@@ -419,11 +434,23 @@ spec:
                     game:
                       description: Game is the game-family identifier from module.yaml.
                       type: string
+                    homepage:
+                      description: Homepage is the module's own page from module.yaml.
+                      type: string
                     icon:
                       description: |-
                         Icon is either a relative filename (resolved against the bundle)
                         or a URL/data URI passed straight through to the UI.
                       type: string
+                    importantVersions:
+                      description: |-
+                        ImportantVersions lists the versions up to LatestVersion whose release
+                        note is marked important, newest first. A full list may have been cut:
+                        an update that starts below its last entry then counts as important.
+                      items:
+                        type: string
+                      maxItems: 50
+                      type: array
                     latestVersion:
                       description: LatestVersion is Versions[0] when populated.
                       type: string
