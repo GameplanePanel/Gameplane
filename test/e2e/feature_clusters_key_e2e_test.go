@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+
+	"github.com/GameplanePanel/gameplane/pki"
 )
+
+const featureClustersKeyCert = "feature-clusters-key-cert"
 
 // featureClustersKeyPod runs a standalone API over a writable key directory,
 // so that a key could be generated, plus a container to inspect it with.
@@ -20,21 +25,23 @@ import (
 func featureClustersKeyPod(name, image string, provisioned bool, seed int) *corev1.Pod {
 	psc, sc := recoverySecurity()
 	no := false
-	args := []string{"--standalone", "--panel-key-file=/keys/panel.key", "--db-driver=sqlite",
+	args := []string{"--standalone", "--panel-key-file=/keys/panel.key", "--pki-dir=/pki", "--db-driver=sqlite",
 		"--db-dsn=file:/data/gameplane.db?_pragma=journal_mode(WAL)"}
 	if provisioned {
 		args = append(args, "--panel-key-provisioned")
 	}
 	mounts := []corev1.VolumeMount{{Name: "data", MountPath: "/data"}, {Name: "keys", MountPath: "/keys"}}
+	apiMounts := append(slices.Clone(mounts), corev1.VolumeMount{Name: "pki", MountPath: "/pki", ReadOnly: true})
 	empty := corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: corev1.PodSpec{
 		RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &no, SecurityContext: psc,
-		Volumes: []corev1.Volume{{Name: "data", VolumeSource: empty}, {Name: "keys", VolumeSource: empty}},
+		Volumes: []corev1.Volume{{Name: "data", VolumeSource: empty}, {Name: "keys", VolumeSource: empty},
+			{Name: "pki", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: featureClustersKeyCert}}}},
 		Containers: []corev1.Container{
 			{Name: "api", Image: image, ImagePullPolicy: corev1.PullIfNotPresent, Command: []string{"/api"}, Args: args,
-				SecurityContext: sc, VolumeMounts: mounts,
+				SecurityContext: sc, VolumeMounts: apiMounts,
 				ReadinessProbe: &corev1.Probe{PeriodSeconds: 1, ProbeHandler: corev1.ProbeHandler{
-					HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromInt32(8000)}}}},
+					HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromInt32(8081)}}}},
 			{Name: "inspect", Image: "busybox:1.36", Command: []string{"sleep", "900"}, SecurityContext: sc, VolumeMounts: mounts},
 		},
 	}}
@@ -58,6 +65,9 @@ func TestFeatureClusters_ProvisionedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The API does not start without a certificate.
+	featureAccessCertificate(t, ns, featureClustersKeyCert, pki.Request{
+		Identity: pki.Identity{Role: pki.RoleAPI}, DNSNames: []string{"gameplane-api"}, Serves: true, Calls: true})
 	image := ""
 	for _, c := range deploy.Spec.Template.Spec.Containers {
 		if c.Name == "api" {

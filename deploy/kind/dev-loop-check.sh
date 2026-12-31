@@ -6,7 +6,7 @@
 # Usage: deploy/kind/dev-loop-check.sh
 #
 # It uses the names of `make dev-up`, so it refuses to run while that cluster
-# exists. Needs docker, kind, kubectl, helm, oras and npm, and ports 5173 and 8000.
+# exists. Needs docker, kind, kubectl, helm, oras and npm, and ports 5173 and 8443.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
@@ -18,11 +18,11 @@ if grep -qx "${cluster}" <<<"$(kind get clusters 2>/dev/null)"; then
 fi
 kubectl() { command kubectl --context "${context}" "$@"; }
 log="$(mktemp -d)"
-forward="" vite=""
+vite=""
 stop() {
-    # npm starts vite as a child, so the whole process group has to go.
+    # npm starts vite as a child and make web-dev opens its own forward to the
+    # panel, so the whole process group has to go.
     [ -z "${vite}" ] || kill -- "-${vite}" 2>/dev/null || true
-    [ -z "${forward}" ] || kill "${forward}" 2>/dev/null || true
     rm -rf "${log}"
 }
 trap stop EXIT
@@ -36,8 +36,6 @@ kubectl wait modulesource/default --for=condition=Ready --timeout=5m
 [ "$(kubectl get modulesource default -o json | jq '.status.modules | length')" -gt 0 ]
 
 echo "make web-dev serves the dashboard and reaches the API"
-kubectl -n gameplane-system port-forward svc/gameplane-api 8000:80 >"${log}/forward" 2>&1 &
-forward=$!
 (cd web && npm ci --no-audit --no-fund)
 setsid make web-dev >"${log}/vite" 2>&1 &
 vite=$!
@@ -48,7 +46,7 @@ for _ in $(seq 60); do
 done
 grep -q '<div id="root"' "${log}/body" || { cat "${log}/vite" >&2; exit 1; }
 code="$(answer http://localhost:5173/healthz)"
-[ "${code}" = 200 ] || { echo "/healthz through web-dev answered ${code}" >&2; cat "${log}/vite" "${log}/forward" >&2; exit 1; }
+[ "${code}" = 200 ] || { echo "/healthz through web-dev answered ${code}" >&2; cat "${log}/vite" >&2; exit 1; }
 
 make dev-down
 if grep -qx "${cluster}" <<<"$(kind get clusters 2>/dev/null)"; then
