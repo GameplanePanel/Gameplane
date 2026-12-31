@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 
@@ -68,15 +69,22 @@ func beginCollection(ctx context.Context, rt *access.Runtime, k *kube.Client, cl
 // a storage source is unavailable. Only a live reader of the verified
 // scope may receive the corresponding availability issue.
 func beginTypedCollection(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string) *collectionRead {
+	read, _ := verifyTypedCollection(ctx, rt, k, cl, ns)
+	return read
+}
+
+// verifyTypedCollection also reports a namespace that is confirmed missing,
+// so a caller can tell it from a cluster that did not answer.
+func verifyTypedCollection(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string) (read *collectionRead, absent bool) {
 	if !accessRuntimeReady(rt) || k == nil || k.Typed == nil {
-		return nil
+		return nil, false
 	}
 	pin := rt.Registry.PinWorkloadClient(cl)
 	id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
 	if err != nil || pin.Client() != k || !pin.Current(rt.Registry, cl) || !id.Verified() || id.Cluster != cl || id.Namespace != ns {
-		return nil
+		return nil, errors.Is(err, kube.ErrWorkloadNamespaceAbsent)
 	}
-	return pinnedCollection(rt, pin, id)
+	return pinnedCollection(rt, pin, id), false
 }
 
 // pinnedCollection requires a verified initial scope. Confirm the recorded

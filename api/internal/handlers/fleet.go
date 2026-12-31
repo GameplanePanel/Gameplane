@@ -321,6 +321,9 @@ type fleetScopeResult struct {
 	issue      *fleetIssue
 	partial    bool
 	incomplete map[string]bool
+	// unverified: the caller may read this scope, but its cluster did not
+	// confirm its identity, so none of its rows can be returned.
+	unverified bool
 }
 
 func (h fleetHandler) resources(kind string) http.HandlerFunc {
@@ -367,6 +370,9 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		}
 		actors := out.currentFleetCollections(ctx, verificationCtx, policyCtx, reads)
 		for i := range results {
+			if results[i].unverified {
+				out.reportUnverified()
+			}
 			results[i].refresh(actors[results[i].read], kind)
 		}
 		for i, result := range results {
@@ -433,13 +439,16 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 	rt := h.runtime(ctx)
 	if rt == nil || u != auth.UserFromContext(ctx) || !workloadClientReady(s.cluster.k) ||
 		kind != "servers" && serverpolicy.RecoveryKind(kind) == "" {
+		out.unverified = s.granted
 		return fail("unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 	defer cancel()
-	out.read = beginCollection(ctx, rt, s.cluster.k, s.cluster.id, s.namespace)
+	var absent bool
+	out.read, absent = verifyTypedCollection(ctx, rt, s.cluster.k, s.cluster.id, s.namespace)
 	if !s.cluster.matches(out.read) {
 		out.read = nil
+		out.unverified = s.granted && !absent
 		return fail("unavailable")
 	}
 	var refs []serverpolicy.InventoryRef
@@ -626,17 +635,18 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		out.Issues = append(out.Issues, fleetIssue{Code: "limit", Message: "Inventory scope limit reached; narrow the cluster filter"})
 	}
 	type result struct {
-		read     *collectionRead
-		verified bool
-		item     any
-		issue    *fleetIssue
+		read       *collectionRead
+		verified   bool
+		unverified bool // The cluster did not confirm its identity.
+		item       any
+		issue      *fleetIssue
 	}
 	results := make([]result, len(allowed))
 	fleetParallel(len(allowed), func(i int) {
 		c := allowed[i]
 		results[i].read = beginTypedCollection(ctx, rt, c.k, c.id, "*")
 		if !c.matches(results[i].read) {
-			results[i].read = nil
+			results[i].read, results[i].unverified = nil, true
 			return
 		}
 		policy := u.InventoryOn(c.id)
@@ -673,6 +683,9 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		results[i].verified = live != nil && live.InventoryOn(cl) == u.InventoryOn(cl)
 	}
 	for i, r := range results {
+		if r.unverified {
+			out.reportUnverified()
+		}
 		if !r.verified {
 			continue
 		}
@@ -882,6 +895,7 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 		selections []*placementSelection
 		templates  []unstructured.Unstructured
 		code       string
+		unverified bool // The cluster did not confirm one of its scopes.
 	}
 	results := make([]templatesResult, len(allowed))
 	var budget atomic.Int64
@@ -890,12 +904,16 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 		c := allowed[i].cluster
 		read := beginCollection(ctx, h.runtime(ctx), c.k, c.id, "*")
 		if !c.matches(read) {
+			results[i].unverified = true
 			return
 		}
 		results[i].templates, results[i].code = h.readTemplates(ctx, read, &budget)
 		for _, ns := range allowed[i].namespaces {
-			if selection := beginPlacement(ctx, read, ns); selection != nil {
+			selection, absent := beginPlacement(ctx, read, ns)
+			if selection != nil {
 				results[i].selections = append(results[i].selections, selection)
+			} else if !absent {
+				results[i].unverified = true
 			}
 		}
 	})
@@ -909,6 +927,9 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 	remaining := fleetMaxItems
 	for i, placement := range allowed {
 		result := results[i]
+		if result.unverified {
+			out.reportUnverified()
+		}
 		for _, selection := range result.selections {
 			ns := selection.read.id.Namespace
 			item := selection.project(actors[selection.read], result.templates)
