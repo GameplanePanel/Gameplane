@@ -457,6 +457,11 @@ EOF
 # One admin login.
 bucket_upgrade_split() { printf '%s\n' TestUpgrade_SplitCharts; }
 
+# The same start from the first public release (v0.2.0-beta.3), with the two
+# stops the upgrade guides ask for on the way to the working tree: v0.6.5 and
+# v0.7.0. Set up like upgrade-split. Two logins per stop.
+bucket_upgrade_first_release() { printf '%s\n' TestUpgrade_FromFirstRelease; }
+
 # Runs alone after the normal PostgreSQL API buckets: upgrades the populated
 # release and stops/restores its database. No parallel tests may share it.
 bucket_postgres_availability() { cat <<'EOF'
@@ -707,7 +712,7 @@ EOF
 }
 
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split upgrade-first-release postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single
 }
 
 list_bucket() {
@@ -724,6 +729,7 @@ list_bucket() {
 	multicluster) bucket_multicluster ;;
 	upgrade) bucket_upgrade ;;
 	upgrade-split) bucket_upgrade_split ;;
+	upgrade-first-release) bucket_upgrade_first_release ;;
 	postgres-availability) bucket_postgres_availability ;;
 	postgres-pitr) bucket_postgres_pitr ;;
 	postgres-upgrade) bucket_postgres_upgrade ;;

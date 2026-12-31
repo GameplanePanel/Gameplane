@@ -1470,6 +1470,7 @@ upgrades to the chart under review. The starting points differ by database.
 | --- | --- | --- |
 | SQLite | v0.3.0 <!-- doc-versions: historical --> | amd64 |
 | SQLite | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | arm64 |
+| SQLite | v0.2.0-beta.3, the first public release, with stops at v0.6.5 and v0.7.0 <!-- doc-versions: historical --> | amd64 |
 | External PostgreSQL | v0.6.2 and v0.6.5 <!-- doc-versions: historical --> | amd64 |
 
 Both [SQLite](../test/e2e/upgrade_e2e_test.go) and [PostgreSQL](../test/e2e/postgres_upgrade_e2e_test.go)

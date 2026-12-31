@@ -2525,7 +2525,7 @@ jobs:
   # ghcr.io that the other kind jobs do not.
 
   e2e-upgrade:
-    name: e2e upgrade / ${{ matrix.arch }} (kind)${{ matrix.bucket == 'upgrade-split' && ' / add-ons' || '' }}
+    name: e2e upgrade / ${{ matrix.arch }} (kind)${{ matrix.bucket == 'upgrade-split' && ' / add-ons' || matrix.bucket == 'upgrade-first-release' && ' / first release' || '' }}
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-upgrade == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-upgrade')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -2538,7 +2538,8 @@ jobs:
         arch: [amd64]
         # upgrade-split starts from the last release whose main chart still
         # has the optional features, with all of them on (spec 058).
-        bucket: [upgrade, upgrade-split]
+        # upgrade-first-release starts from the first public release.
+        bucket: [upgrade, upgrade-split, upgrade-first-release]
     env:
       CLUSTER: gameplane-${{ matrix.bucket }}
       CTX: kind-gameplane-${{ matrix.bucket }}
@@ -2546,7 +2547,7 @@ jobs:
       # release that keeps API credentials in the release namespace, so the
       # credentials-namespace migration checks keep running. The arm64 jobs
       # exercise both the access cutover baseline and the previous release.
-      GAMEPLANE_UPGRADE_FROM: ${{ matrix.bucket == 'upgrade-split' && '0.7.0' || '0.3.0' }}
+      GAMEPLANE_UPGRADE_FROM: ${{ matrix.bucket == 'upgrade-split' && '0.7.0' || matrix.bucket == 'upgrade-first-release' && '0.2.0-beta.3' || '0.3.0' }}
     steps: &e2e-upgrade-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2570,7 +2571,7 @@ jobs:
         run: bash test/e2e/release-consumer-checks.sh
       - name: bring up cluster on the PREVIOUS release
         env:
-          GAMEPLANE_UPGRADE_ADDONS: ${{ matrix.bucket == 'upgrade-split' && '1' || '' }}
+          GAMEPLANE_UPGRADE_ADDONS: ${{ matrix.bucket != 'upgrade' && '1' || '' }}
         run: ./deploy/kind/upgrade.sh up "$CLUSTER" e2e
       - name: install Argo CD for the populated GitOps upgrade
         if: matrix.arch == 'amd64' && matrix.bucket == 'upgrade'
@@ -3553,7 +3554,7 @@ jobs:
                 if (drill && ['success', 'failure'].includes(drill.conclusion)) bucketSet.add(m[1]);
               }
               if (/^e2e multicluster \//.test(n)) bucketSet.add('multicluster');
-              if (/^e2e upgrade \//.test(n)) bucketSet.add(n.endsWith(' / add-ons') ? 'upgrade-split' : 'upgrade');
+              if (/^e2e upgrade \//.test(n)) bucketSet.add(n.endsWith(' / add-ons') ? 'upgrade-split' : n.endsWith(' / first release') ? 'upgrade-first-release' : 'upgrade');
               if (/^e2e postgres \//.test(n) && Array.isArray(j.steps)) {
                 const availability = j.steps.find((s) => s.name === 'run go e2e (PostgreSQL singleton upgrade and outage recovery)');
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');
