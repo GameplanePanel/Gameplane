@@ -271,6 +271,7 @@ func TestGitAuth_SSHUserFromURL(t *testing.T) {
 	}{
 		{"ssh URL user", "ssh://deploy@git.example.com/org/repo.git", "deploy", nil},
 		{"scp-like URL user", "deploy@git.example.com:org/repo.git", "deploy", nil},
+		{"URL without a user", "ssh://git.example.com/org/repo.git", "git", nil},
 		{"secret username wins", "ssh://deploy@git.example.com/org/repo.git", "ops", map[string][]byte{"username": []byte("ops")}},
 	}
 	for _, tc := range cases {
