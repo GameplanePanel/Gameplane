@@ -3,7 +3,7 @@
   "id": "1:59110",
   "name": "Screen/Mobile — Upload backup review",
   "type": "FRAME",
-  "x": 36510,
+  "x": 40350,
   "y": 45604,
   "width": 375,
   "height": 844,
@@ -126,7 +126,7 @@
           "variables": {"fills/0/color": "danger/soft"},
           "texts": [
             "Replaces all data on mc-survival",
-            "The server stops during the restore. If the copy fails partway, data may be partly replaced and the server stays stopped."
+            "The server stops during the restore. If the copy fails, the old data is put back and the server stays stopped."
           ]
         },
         {

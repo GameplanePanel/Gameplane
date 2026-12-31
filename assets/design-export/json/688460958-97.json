@@ -1,0 +1,92 @@
+{
+  "file": "688460958-97",
+  "name": "Screen/Dialog/Upload Backup — Failed, old data kept (Light)",
+  "type": "FRAME",
+  "x": 38240,
+  "y": 45604,
+  "width": 760,
+  "height": 300,
+  "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+  "strokeWeight": 1,
+  "cornerRadius": 16,
+  "clips": true,
+  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+  "children": [
+    {
+      "name": "Wizard Modal Header",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 760,
+      "height": 83,
+      "component": "Gameplane/Wizard Modal Header",
+      "componentId": "1:1889",
+      "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [20, 28, 20, 28],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["The restore failed", "Data may be partly replaced"]
+    },
+    {
+      "name": "Wizard Modal Footer",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 232,
+      "width": 760,
+      "height": 68,
+      "component": "Gameplane/Wizard Modal Footer",
+      "componentId": "1:2019",
+      "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [16, 28, 16, 28],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["Close"]
+    },
+    {
+      "name": "Body",
+      "type": "TEXT",
+      "x": 28,
+      "y": 107,
+      "width": 704,
+      "height": 32,
+      "fills": [{"type": "SOLID", "color": "#6E5262"}],
+      "text": "Putting the old data back failed. The old data is kept on the volume below until the date shown, so an administrator can recover it. The server stays stopped.",
+      "font": ["Geist", 400, 12]
+    },
+    {
+      "name": "Gameplane/Summary Row",
+      "type": "INSTANCE",
+      "x": 28,
+      "y": 151,
+      "width": 704,
+      "height": 28,
+      "component": "Gameplane/Summary Row",
+      "texts": ["Kept on", "rs-world-staging"]
+    },
+    {
+      "name": "Gameplane/Summary Row",
+      "type": "INSTANCE",
+      "x": 28,
+      "y": 179,
+      "width": 704,
+      "height": 28,
+      "component": "Gameplane/Summary Row",
+      "texts": ["Kept until", "7 Jan 2027, 14:30"]
+    }
+  ]
+}
