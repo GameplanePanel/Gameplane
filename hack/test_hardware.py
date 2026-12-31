@@ -1,6 +1,7 @@
 """Behavioral coverage for the plan of make test-hardware (run in CI)."""
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -128,6 +129,59 @@ class Run(unittest.TestCase):
             self.assertEqual({n: r["result"] for n, r in results.items()}, {"good": "passed", "bad": "failed"})
             self.assertEqual(json.loads((out / "results.json").read_text()), results)
             self.assertIn("| bad | games | failed |", (out / "report.md").read_text())
+
+
+class Resume(unittest.TestCase):
+    def resume(self, *argv, code="one", target="lab", before=("--steps", "10,50,100")):
+        """What is left to run, and which results still count, after everything passed."""
+        capacity = Capacity(32, 128, 2000)
+        jobs, _ = plan(capacity, *before)
+        hardware.describe(jobs, "one", "lab")
+        results = {j.name: {"group": j.group, "result": "passed", "tested": j.tested} for j in jobs}
+        results = json.loads(json.dumps(results))
+        jobs, _ = plan(capacity, *argv)
+        hardware.describe(jobs, code, target)
+        valid = hardware.still_valid(results, jobs, code, target)
+        return {j.name for j in jobs} - set(valid), valid
+
+    def test_the_same_choice_skips_what_passed(self):
+        left, valid = self.resume("--steps", "10,50,100")
+        self.assertEqual(left, set())
+        self.assertIn("scale", valid)
+
+    def test_more_servers_run_the_scale_test_again(self):
+        left, valid = self.resume("--steps", "10,50,100,250,500")
+        self.assertEqual(left, {"scale"})
+        self.assertNotIn("scale", valid)
+
+    def test_other_code_or_another_machine_runs_everything_again(self):
+        for change in ({"code": "two"}, {"target": "other"}):
+            with self.subTest(change):
+                self.assertEqual(self.resume("--steps", "10,50,100", **change)[1], {})
+
+    def test_a_result_that_does_not_say_what_it_tested_does_not_count(self):
+        old = {"scale": {"group": "scale", "result": "passed"}}
+        self.assertEqual(hardware.still_valid(old, [], "one", "lab"), {})
+
+    def test_the_checkout_changes_with_its_files(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(hardware, "REPO", Path(folder)):
+            def git(*command):
+                subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                                "-c", "commit.gpgsign=false", *command], check=True, capture_output=True)
+            git("init")
+            (Path(folder) / "a").write_text("1")
+            git("add", "a")
+            git("commit", "-m", "a")
+            seen = [hardware.checkout()]
+            self.assertNotIn("changes", seen[0])
+            (Path(folder) / "a").write_text("2")
+            seen.append(hardware.checkout())
+            (Path(folder) / "new").write_text("1")
+            seen.append(hardware.checkout())
+            (Path(folder) / "new").write_text("2")
+            seen.append(hardware.checkout())
+            self.assertEqual(len(set(seen)), 4)
+            self.assertEqual(seen[3], hardware.checkout())
 
 
 if __name__ == "__main__":
