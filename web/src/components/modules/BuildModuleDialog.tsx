@@ -10,10 +10,12 @@ import {
   ModalFooter,
   Button,
   Input,
+  Checkbox,
   Select,
   ListBox,
   ListBoxItem,
   Description,
+  TextArea,
 } from "@heroui/react";
 import {
   CheckCircle2,
@@ -31,6 +33,7 @@ import {
 } from "lucide-react";
 import { APIError } from "@/lib/api";
 import { validModuleName } from "@/lib/modulePermissions";
+import { firstChangelog } from "@/lib/moduleChangelog";
 import { useBuilderPublication } from "./useBuilderPublication";
 import {
   ModuleBuilder,
@@ -121,6 +124,9 @@ export function BuildModuleDialog({
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [summary, setSummary] = useState("");
+  // Empty until the author types: the field then shows the standard first note.
+  const [releaseNote, setReleaseNote] = useState<string | null>(null);
+  const [releaseImportant, setReleaseImportant] = useState(false);
   const [categories, setCategories] = useState<string[]>([]);
   const [customTagInput, setCustomTagInput] = useState("");
 
@@ -147,6 +153,7 @@ export function BuildModuleDialog({
   const nameInputId = useId();
   const displayNameInputId = useId();
   const summaryInputId = useId();
+  const releaseNoteInputId = useId();
   const customTagInputId = useId();
   const imageInputId = useId();
   const storageSizeInputId = useId();
@@ -161,6 +168,8 @@ export function BuildModuleDialog({
       setName("");
       setDisplayName("");
       setSummary("");
+      setReleaseNote(null);
+      setReleaseImportant(false);
       setCategories([]);
       setCustomTagInput("");
       setImage("");
@@ -237,6 +246,11 @@ export function BuildModuleDialog({
     setPorts(ports.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
   }
 
+  const note = releaseNote ?? intl.formatMessage({ id: "web.components.modules.build_module_dialog.first_release_note", defaultMessage: "First version of this module.", description: "Build module dialog: release note filled in for a new module; people read it before they install the module" });
+  function changelogFor(moduleSource: string) {
+    return firstChangelog(moduleSource, note, releaseImportant);
+  }
+
   function goToStep2() {
     if (!validModuleName(name)) {
       setError(intl.formatMessage({ id: "web.components.modules.build_module_dialog.module_name_invalid", defaultMessage: "Module name must be a valid lowercase DNS-1123 label.", description: "Build module dialog: validation error when the module name is not a valid DNS-1123 label" }));
@@ -275,6 +289,7 @@ export function BuildModuleDialog({
         ModuleBuilder.validate({
           moduleYaml: scaffoldRes.moduleYaml,
           templateYaml: scaffoldRes.templateYaml,
+          changelogYaml: changelogFor(scaffoldRes.moduleYaml),
         }, cluster),
         ModuleBuilder.preview({
           templateYaml: scaffoldRes.templateYaml,
@@ -298,7 +313,7 @@ export function BuildModuleDialog({
     const seq = ++validationSeqRef.current;
     try {
       const [valRes, prevRes] = await Promise.all([
-        ModuleBuilder.validate({ moduleYaml: mYaml, templateYaml: tYaml }, cluster),
+        ModuleBuilder.validate({ moduleYaml: mYaml, templateYaml: tYaml, changelogYaml: changelogFor(mYaml) }, cluster),
         ModuleBuilder.preview({ templateYaml: tYaml, memory: mem }, cluster),
       ]);
       if (seq === validationSeqRef.current) {
@@ -336,6 +351,7 @@ export function BuildModuleDialog({
         moduleYaml,
         templateYaml,
         readmeMd,
+        changelogYaml: changelogFor(moduleYaml),
       }, cluster);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -366,6 +382,7 @@ export function BuildModuleDialog({
         moduleYaml,
         templateYaml,
         readmeMd,
+        changelogYaml: changelogFor(moduleYaml),
         targetSource,
       }, cluster);
       if (onInstalled) {
@@ -547,6 +564,24 @@ export function BuildModuleDialog({
                       placeholder={intl.formatMessage({ id: "web.components.modules.build_module_dialog.short_description_of_the_game_server", defaultMessage: "Short description of the game server", description: "Build module dialog: example text shown inside the empty summary field, hinting what to write there" })}
                       className="mt-1"
                     />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor={releaseNoteInputId} className="text-xs font-medium text-fg">{intl.formatMessage({ id: "web.components.modules.build_module_dialog.release_note", defaultMessage: "Release note for version {version}", description: "Build module dialog: label above the text box for the release note of the new module; {version} is its version number" }, { version: "1.0.0" })}</label>
+                    <TextArea
+                      id={releaseNoteInputId}
+                      value={note}
+                      onChange={(e) => setReleaseNote(e.target.value)}
+                      rows={3}
+                      disabled={busy}
+                      aria-describedby={releaseNoteInputId + "-hint"}
+                      className="w-full"
+                    />
+                    <p id={releaseNoteInputId + "-hint"} className="text-xs text-muted">{intl.formatMessage({ id: "web.components.modules.build_module_dialog.release_note_hint", defaultMessage: "People see this before they update. You can use lists, links and command blocks.", description: "Build module dialog: hint under the release note text box" })}</p>
+                    <Checkbox isSelected={releaseImportant} onChange={setReleaseImportant} isDisabled={busy} className="flex-row items-center gap-2">
+                      <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                      <Checkbox.Content className="text-sm">{intl.formatMessage({ id: "web.components.modules.build_module_dialog.release_important", defaultMessage: "Important: people must act, or can lose data or a feature", description: "Build module dialog: checkbox that marks the release note as important" })}</Checkbox.Content>
+                    </Checkbox>
                   </div>
 
                   <div>

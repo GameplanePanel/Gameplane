@@ -1912,6 +1912,74 @@ export interface CatalogEntry {
   // reason is the Ready-condition reason (e.g. "VersionUnavailable") so the
   // UI can act on WHY a module failed.
   reason?: string;
+  // changelogState describes the release notes of the offered version (spec 059).
+  changelogState?: ChangelogState;
+  // updateVersion is the newest version of the copy's own source, when that is
+  // newer than the installed one. updateImportant: it still needs a confirmation.
+  updateVersion?: string;
+  updateImportant?: boolean;
+  heldUpdate?: HeldModuleUpdate;
+}
+
+/** Whether release notes can be read. Empty until the operator looked for them. */
+export type ChangelogState = "Available" | "None" | "Invalid" | "Unverified" | "";
+
+/** The version that a module without a fixed version does not install by itself. */
+export interface HeldModuleUpdate {
+  version: string;
+  reason: "ImportantNotes" | "NotesInvalid";
+  importantVersions?: string[];
+  digest?: string;
+}
+
+export interface ModuleRelease {
+  version: string;
+  date?: string; // YYYY-MM-DD
+  important?: boolean;
+  notes: string; // untrusted text of the module's author
+}
+
+export interface ModuleHistory {
+  module: string;
+  version: string;
+  changelogState: ChangelogState;
+  releases: ModuleRelease[];
+}
+
+/** What an update of an installed module brings (GET /modules/{name}/update). */
+export interface ModuleUpdate {
+  module: string;
+  source: string;
+  installedVersion: string;
+  targetVersion: string;
+  follows: boolean;
+  held: boolean;
+  changelogState: ChangelogState;
+  requiresConfirmation: boolean;
+  notesFingerprint: string;
+  releases: ModuleRelease[]; // newest first
+  missingVersions: string[];
+  homepage?: string;
+  servers: {
+    items: { namespace: string; name: string; effect: "restarts" | "next-start" | "waits" }[];
+    hidden: number;
+  };
+}
+
+export interface ModuleUpdateRequest {
+  version?: string;
+  confirm?: { version: string; notesFingerprint: string };
+}
+
+/** The important release notes that concern one server. */
+export interface ServerModuleNotes {
+  module: string;
+  runsVersion: string;
+  installedVersion: string;
+  offeredVersion: string;
+  done: ModuleRelease[];
+  ahead: ModuleRelease[];
+  notesUnreadable: boolean;
 }
 
 // ShareLink mirrors the list/create response shapes from the API's shareResp

@@ -263,6 +263,7 @@ The action dialogs in `web/src/components/server/` use the current server target
 - **ServerStatusCard** shows a dash when the agent reports no game version.
 - The **Game Template Roles** page keeps `candidate.quickActions` separate from the declaration set. A primary panel admin reviews and publishes one eligible permission at a time. For example, `quick:save-world` grants nothing until assigned to a custom role or server member. The action ID remains `save-world`. Reapprove changed definitions before reusing suspended grants.
 - The role, member and Block pickers distinguish published commands by template, action ID and definition. Choosing one command in a Block sends its exact selector. A missing selector would block every command. Keep **Reapprove permission** available after rollback because restoring the old definition does not clear a server's suspension.
+- **ModuleNotesNotice** sits above the tabs of a server. It shows the important release notes of a module version that the server does not run yet, and those of the last update until someone with `settings.general.edit` dismisses them. It names the version that the server really runs. An API without the route shows nothing.
 - **ServerActionsCard** uses the current server decision for each [quick action](../docs/module-authoring.md#actions) and checks its transport. The API marks full console shortcuts with `consoleShortcut: true` on the authorized action. Treat it as a display hint. The API decides access again at dispatch. Delegated moderation still needs the current player capability. Console shortcuts can return raw RCON details or a short PTY excerpt including concurrent lines. Delayed output stays on **Console**. A send acknowledgement alone does not confirm the game applied the change.
   - A `currentFrom` parameter can use a live metric until the user edits it. The confirmation dialog takes its accessible name from the action heading. Escape cancels before submission. While a command is running, keep the confirmation open and disable dismissal, matching the disabled Cancel button. Permission or target changes still invalidate the selection.
 - **ServerSleepCard.tsx** (158 lines) — Server sleep/idle state summary; HeroUI Card/Alert (line 2) plus a `Chip` re-exported from ui/PhaseChip (line 6)
@@ -428,6 +429,15 @@ Every component comes straight from `@heroui/react`; see each file's import.
 
 Choose from the versions offered by the selected source for the selected package. Recheck availability and installation rights before `POST /modules`. A version from a different source cannot authorize installation.
 
+**UpdateDialog.tsx, ChangelogDialog.tsx and ReleaseList.tsx (release notes, spec 059):**
+
+- **Upgrade**, **Review update** and **Update to v…** only open the update window; nothing in the dashboard updates a module without it. It reads `GET /modules/{name}/update` once and starts the update with `POST /modules/{name}/update`. It never calls `PATCH /modules/{name}`.
+- Important notes come first and in full. The newest ordinary note follows, older ones are folded. The window names versions without a note, says when notes are missing or unreadable, and lists the servers with what happens to each one and how many the reader cannot see.
+- When the API asks for a confirmation, **Update** stays disabled until the checkbox is ticked. A refusal that carries new notes replaces the content, says so and clears the checkbox. A module that follows its source is confirmed without a version, so it keeps following.
+- A version that left the catalog can be replaced by an offered one that is not newer. The window then says that there are no new notes.
+- The card shows an update that waits and why, or that the offered version has important or unreadable notes, with an icon and text. **Release notes** opens the history. The link is hidden when the module has no notes.
+- `ReleaseNotes.tsx` with `lib/releaseNotes.ts` shows the text of a note. It is untrusted: only React elements are built, only `https` links work and their address is always visible, pictures and HTML stay plain text.
+
 **UploadModuleDialog.tsx and SourceDialog.tsx**
 
 - Restrict an upload to a permitted upload source. Preview the archive before posting to `/modules/sources/{source}/upload`. Changing source identity or archive invalidates the preview. Deleting an uploaded package has its own named-source check and confirmation.
@@ -498,6 +508,7 @@ The fleet page shows Backups, Schedules and Restores. A destination viewer can a
 
 - **ModuleCard.tsx** — Card displaying module metadata, install/manage actions
 - **InstallDialog.tsx** — Modal for module installation (source, destination, version selection)
+- **UpdateDialog.tsx**, **ChangelogDialog.tsx**, **ReleaseList.tsx** — Update window, release notes history, and the note card they share
 - **UploadModuleDialog.tsx** — Modal for uploading a module bundle
 - **SourceDialog.tsx** — Modal for ModuleSource creation/edit (git URL, HTTP, local)
 - **ModuleSourcesPanel.tsx** — Panel for managing module sources (CRUD operations)
@@ -695,7 +706,7 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
 6. **Modules** (`/modules`) → `ModulesPage`
    - Show authorized installed modules, catalog packages and sources independently. Installation, deployment, upgrade, upload and removal actions follow the chosen source and cluster. A source editor retains the keyed OCI transparency log setting when saving other fields.
    - **Module Builder** (`BuildModuleDialog.tsx`): 3-step modal wizard for creating, validating, simulating, and packaging custom game modules directly from the dashboard:
-     - **Step 1 (Preset & Metadata)**: Choose an archetype preset (`steamcmd`, `java`, `generic`), enter DNS-1123 module name with live validation, display title, summary, and canonical category chips.
+     - **Step 1 (Preset & Metadata)**: Choose an archetype preset (`steamcmd`, `java`, `generic`), enter DNS-1123 module name with live validation, display title, summary, the first release note with its important mark (written to `changelog.yaml` for the version in `module.yaml`), and canonical category chips.
      - **Step 2 (Container & Ports)**: Configure container image ref (with digest pinning verification badge), custom TCP/UDP ports with advertise flags, and persistent volume size and mount path.
      - **Step 3 (Review & Export)**: Dual-pane view with syntax-editable YAML manifests (`module.yaml`, `template.yaml`, `README.md`), live offline validation diagnostics, memory scaling simulation (`autoFromMemoryLimit`), and action buttons to download a `.tar.gz` archive or publish to a cluster upload `ModuleSource`. For authors without upgrade rights, preview the archive against that source before enabling publication. Invalidate the result when the draft, cluster or source changes. A refused publication leaves draft download available.
 
@@ -977,7 +988,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **Logs** — `history(server, source, before?, ns?)`, `downloadURL(server, ns?)`, `fileStreamPath(server, ns?)` (WebSocket), `podStreamPath(server, ns?)` (WebSocket)
 
-- **Modules** — `catalog()`, `list()`, `install(body)`, `upgrade(name, version)`, `uninstall(name)`
+- **Modules** — `catalog()`, `list()`, `install(body)`, `upgrade(name, version)` (not used by the dashboard itself), `updateWindow(name)`, `update(name, body)`, `changelog(name)`, `catalogChangelog(module, source)`, `uninstall(name)`
 
 - **ModuleSources** — `list()`, `create(name, spec)`, `update(name, spec)`, `remove(name)`, `upload(source, file, opts?)` (blob), `removeUpload(source, module)`
 

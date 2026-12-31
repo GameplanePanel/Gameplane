@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowUpCircle,
@@ -8,6 +9,7 @@ import {
   Loader2,
   ShieldCheck,
   ShieldQuestion,
+  TriangleAlert,
   Trash2,
 } from "lucide-react";
 import { Button, Card, CardHeader, CardContent, CardFooter, Chip } from "@heroui/react";
@@ -30,7 +32,9 @@ interface ModuleCardProps {
   // sources list by the parent (see lib/verify.verifyForEntry).
   verify?: EntryVerify;
   onInstall?: (entry: CatalogEntry) => void;
+  /** Opens the update window. */
   onUpgrade?: (entry: CatalogEntry) => void;
+  onReleaseNotes?: (entry: CatalogEntry) => void;
   onUninstall?: (entry: CatalogEntry) => void;
   onRemoveUpload?: (entry: CatalogEntry) => void;
   busy?: boolean;
@@ -41,6 +45,7 @@ interface ModuleCardProps {
 //   - not installed      → "Install"
 //   - installed, current  → "Deploy" (navigate to /servers/new)
 //   - upgrade available  → "Upgrade" (healthy: a newer version is out)
+//   - update waits      → "Review update" (important notes to confirm first)
 //   - VersionUnavailable → "Update to vX" (Failed but recoverable: the
 //                          pinned version left the catalog, so offer the
 //                          available one instead of a dead red error)
@@ -55,6 +60,7 @@ export function ModuleCard({
   verify,
   onInstall,
   onUpgrade,
+  onReleaseNotes,
   onUninstall,
   onRemoveUpload,
   busy,
@@ -87,6 +93,8 @@ export function ModuleCard({
       !!e.latestVersion
     );
   };
+
+  const held = entry.installed ? entry.heldUpdate : undefined;
 
   const versionUnavailable = !!onUpgrade && isVersionUnavailable(entry);
 
@@ -133,6 +141,12 @@ export function ModuleCard({
               <span className="truncate">{shortDigest(digest)}</span>
             </div>
           )}
+          {onReleaseNotes && hasReleaseNotes(entry) && (
+            <button type="button" onClick={() => onReleaseNotes(entry)} className="text-xs font-medium text-link hover:underline"
+              aria-label={intl.formatMessage({ id: "web.components.modules.module_card.release_notes_of", defaultMessage: "Release notes of {name}", description: "Module card: what a screen reader says for the link that opens the release notes; {name} is the module's display name. Start with the same words as the link" }, { name: entry.displayName ?? entry.name })}>
+              {intl.formatMessage({ id: "web.components.modules.module_card.release_notes", defaultMessage: "Release notes", description: "Module card: link that opens the release notes of the module; keep it short" })}
+            </button>
+          )}
           {entry.installed && entry.previousVersion && (
             <div className="flex items-center gap-1 text-[10px] text-muted">
               <History className="h-3 w-3 shrink-0" />{intl.formatMessage({ id: "web.components.modules.module_card.rollback_target_vpreviousversion", defaultMessage: "rollback target · v{previousVersion}", description: "Module card: sentence with previousVersion in div" }, { previousVersion: entry.previousVersion })}</div>
@@ -166,6 +180,15 @@ export function ModuleCard({
             {entry.lastError}
           </div>
         ) : null}
+        {held ? (
+          <ImportantHint>{held.reason === "NotesInvalid"
+            ? intl.formatMessage({ id: "web.components.modules.module_card.held_unreadable", defaultMessage: "Update to v{version} waits. Its release notes cannot be read.", description: "Module card: the module does not update by itself because the notes of the new version cannot be read; {version} is that version" }, { version: held.version })
+            : intl.formatMessage({ id: "web.components.modules.module_card.held", defaultMessage: "Update to v{version} waits. It has important notes to confirm first.", description: "Module card: the module does not update by itself because the new version has important notes; {version} is that version" }, { version: held.version })}</ImportantHint>
+        ) : entry.updateImportant && entry.updateVersion && (
+          <ImportantHint>{entry.changelogState === "Available"
+            ? intl.formatMessage({ id: "web.components.modules.module_card.important_notes", defaultMessage: "v{version} has important notes.", description: "Module card: the offered update has important release notes; {version} is the new version" }, { version: entry.updateVersion })
+            : intl.formatMessage({ id: "web.components.modules.module_card.unreadable_notes", defaultMessage: "The release notes of v{version} cannot be read.", description: "Module card: the notes of the offered update cannot be read; {version} is the new version" }, { version: entry.updateVersion })}</ImportantHint>
+        )}
       </CardContent>
       <CardFooter
         className={cn(
@@ -196,7 +219,7 @@ export function ModuleCard({
               isDisabled={busy}
               className="h-8"
             >
-              <ArrowUpCircle className="h-3.5 w-3.5" />{intl.formatMessage({ id: "web.components.modules.module_card.upgrade", defaultMessage: "Upgrade", description: "Module card: button that upgrades an installed module to its latest version; keep it short" })}</Button>
+              <ArrowUpCircle className="h-3.5 w-3.5" />{held ? intl.formatMessage({ id: "web.components.modules.module_card.review_update", defaultMessage: "Review update", description: "Module card: button that shows the important notes of an update that waits; keep it short" }) : intl.formatMessage({ id: "web.components.modules.module_card.upgrade", defaultMessage: "Upgrade", description: "Module card: button that upgrades an installed module to its latest version; keep it short" })}</Button>
           )}
           {versionUnavailable && onUpgrade && (
             <Button
@@ -238,6 +261,22 @@ export function ModuleCard({
         </div>
       </CardFooter>
     </Card>
+  );
+}
+
+// hasReleaseNotes also counts notes that cannot be read: the window says so.
+// Without its source, an installed module can still have its own notes.
+function hasReleaseNotes(entry: CatalogEntry): boolean {
+  if (entry.changelogState) return entry.changelogState !== "None";
+  return entry.changelogState === undefined && entry.installed && !entry.sources.some((s) => s.name === entry.installedFrom);
+}
+
+function ImportantHint({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-2 rounded-lg border border-warning bg-warning/15 px-3 py-2 text-xs text-foreground">
+      <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+      <span className="min-w-0 wrap-anywhere">{children}</span>
+    </div>
   );
 }
 

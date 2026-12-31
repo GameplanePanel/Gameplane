@@ -4751,6 +4751,10 @@
     "defaultMessage": "Échec du chargement des archétypes",
     "description": "Build module dialog: error message shown in place of the archetype preset choices when they cannot be loaded"
   },
+  "web.components.modules.build_module_dialog.first_release_note": {
+    "defaultMessage": "Première version de ce module.",
+    "description": "Build module dialog: release note filled in for a new module; people read it before they install the module"
+  },
   "web.components.modules.build_module_dialog.install_to_cluster": {
     "defaultMessage": "Installer dans le cluster",
     "description": "Build module dialog: button on step 3 that installs the built module into the chosen cluster source; keep it short"
@@ -4818,6 +4822,18 @@
   "web.components.modules.build_module_dialog.recommended": {
     "defaultMessage": "Recommandé",
     "description": "Build module dialog: small note beside the Categories label marking the suggested tags"
+  },
+  "web.components.modules.build_module_dialog.release_important": {
+    "defaultMessage": "Important : il faut agir, ou l’on peut perdre des données ou une fonction",
+    "description": "Build module dialog: checkbox that marks the release note as important"
+  },
+  "web.components.modules.build_module_dialog.release_note": {
+    "defaultMessage": "Note de version pour la version {version}",
+    "description": "Build module dialog: label above the text box for the release note of the new module; {version} is its version number"
+  },
+  "web.components.modules.build_module_dialog.release_note_hint": {
+    "defaultMessage": "Elle s’affiche avant la mise à jour. Vous pouvez utiliser des listes, des liens et des blocs de commande.",
+    "description": "Build module dialog: hint under the release note text box"
   },
   "web.components.modules.build_module_dialog.remove_port": {
     "defaultMessage": "Supprimer le port",
@@ -4907,6 +4923,30 @@
     "defaultMessage": "avertissements",
     "description": "Build module dialog: word after the warning count at the end of the validation summary; the number shown before it is the count of warnings"
   },
+  "web.components.modules.changelog_dialog.close": {
+    "defaultMessage": "Fermer",
+    "description": "Release notes window: button that closes it; keep it short"
+  },
+  "web.components.modules.changelog_dialog.failed": {
+    "defaultMessage": "Impossible de charger les notes de version.",
+    "description": "Release notes window: error text with a retry button beside it"
+  },
+  "web.components.modules.changelog_dialog.title": {
+    "defaultMessage": "Notes de version de {name}",
+    "description": "Release notes window: title; {name} is the module's display name"
+  },
+  "web.components.modules.changelog_dialog.unreadable_text": {
+    "defaultMessage": "Le fichier est endommagé ou sa signature n’est pas valide.",
+    "description": "Release notes window: reason why the notes are not shown"
+  },
+  "web.components.modules.changelog_dialog.up_to_installed": {
+    "defaultMessage": "Jusqu’à la version installée, {version}",
+    "description": "Release notes window: line under the title for an installed module; {version} is its version"
+  },
+  "web.components.modules.changelog_dialog.up_to_offered": {
+    "defaultMessage": "Jusqu’à la version proposée, {version}",
+    "description": "Release notes window: line under the title for a module that is not installed; {version} is the version that can be installed"
+  },
   "web.components.modules.install_dialog.cancel": {
     "defaultMessage": "Annuler",
     "description": "Install dialog: button that closes the install dialog without installing; keep it short"
@@ -4955,6 +4995,18 @@
     "defaultMessage": "Déployer sur {cluster}",
     "description": "Module card: button label to deploy the module to a remote cluster; {cluster} is the cluster name"
   },
+  "web.components.modules.module_card.held": {
+    "defaultMessage": "La mise à jour vers v{version} attend. Elle a des notes importantes à confirmer d’abord.",
+    "description": "Module card: the module does not update by itself because the new version has important notes; {version} is that version"
+  },
+  "web.components.modules.module_card.held_unreadable": {
+    "defaultMessage": "La mise à jour vers v{version} attend. Ses notes de version sont illisibles.",
+    "description": "Module card: the module does not update by itself because the notes of the new version cannot be read; {version} is that version"
+  },
+  "web.components.modules.module_card.important_notes": {
+    "defaultMessage": "v{version} a des notes importantes.",
+    "description": "Module card: the offered update has important release notes; {version} is the new version"
+  },
   "web.components.modules.module_card.install": {
     "defaultMessage": "Installer",
     "description": "Module card: button that installs a module that is not installed yet; keep it short"
@@ -4991,9 +5043,21 @@
     "defaultMessage": "politique",
     "description": "Module card: small badge meaning a signature policy is declared for the module; its tooltip says whether keyless (Fulcio) signing is used; keep it short"
   },
+  "web.components.modules.module_card.release_notes": {
+    "defaultMessage": "Notes de version",
+    "description": "Module card: link that opens the release notes of the module; keep it short"
+  },
+  "web.components.modules.module_card.release_notes_of": {
+    "defaultMessage": "Notes de version de {name}",
+    "description": "Module card: what a screen reader says for the link that opens the release notes; {name} is the module's display name. Start with the same words as the link"
+  },
   "web.components.modules.module_card.remove_upload": {
     "defaultMessage": "Supprimer le fichier envoyé",
     "description": "Module card: button that removes an uploaded module bundle; keep it short"
+  },
+  "web.components.modules.module_card.review_update": {
+    "defaultMessage": "Examiner la mise à jour",
+    "description": "Module card: button that shows the important notes of an update that waits; keep it short"
   },
   "web.components.modules.module_card.rollback_target_vpreviousversion": {
     "defaultMessage": "cible de restauration · v{previousVersion}",
@@ -5038,6 +5102,10 @@
   "web.components.modules.module_card.uninstall": {
     "defaultMessage": "Désinstaller",
     "description": "Module card: button that removes an installed module; keep it short"
+  },
+  "web.components.modules.module_card.unreadable_notes": {
+    "defaultMessage": "Les notes de version de v{version} sont illisibles.",
+    "description": "Module card: the notes of the offered update cannot be read; {version} is the new version"
   },
   "web.components.modules.module_card.update_available_suffix": {
     "defaultMessage": "· v{version} disponible",
@@ -5118,6 +5186,22 @@
   "web.components.modules.module_sources_panel.uploaded_bundles": {
     "defaultMessage": "bundles envoyés",
     "description": "Module sources panel: location shown for a source whose modules are uploaded bundles"
+  },
+  "web.components.modules.release_list.important": {
+    "defaultMessage": "Important",
+    "description": "Release notes: label on the note of a version that the reader must act on; keep it short"
+  },
+  "web.components.modules.release_list.loading": {
+    "defaultMessage": "Chargement des notes de version…",
+    "description": "Release notes and module update windows: loading text"
+  },
+  "web.components.modules.release_list.none": {
+    "defaultMessage": "Ce module n’a pas de notes de version",
+    "description": "Release notes and module update windows: title shown when the author wrote no notes"
+  },
+  "web.components.modules.release_list.unreadable": {
+    "defaultMessage": "Les notes de version sont illisibles",
+    "description": "Release notes and module update windows: title of the warning about damaged, unsigned or not yet checked notes"
   },
   "web.components.modules.source_dialog.1h": {
     "defaultMessage": "1h",
@@ -5418,6 +5502,126 @@
   "web.components.modules.source_dialog.where_the_operator_discovers_and_pulls": {
     "defaultMessage": "Emplacement où l’opérateur détecte et récupère les bundles de modules.",
     "description": "Source dialog: explanation under the Add or Edit source heading saying where the operator discovers and pulls module bundles from"
+  },
+  "web.components.modules.update_dialog.cancel": {
+    "defaultMessage": "Annuler",
+    "description": "Module update window: button that closes it without an update; keep it short"
+  },
+  "web.components.modules.update_dialog.changed": {
+    "defaultMessage": "Les notes ont changé",
+    "description": "Module update window: title shown when the update was not started because its notes are different now"
+  },
+  "web.components.modules.update_dialog.changed_newer": {
+    "defaultMessage": "Une version plus récente est sortie pendant que cette fenêtre était ouverte. Relisez les notes et confirmez-les.",
+    "description": "Module update window: why the update was not started: another version is offered now"
+  },
+  "web.components.modules.update_dialog.changed_text": {
+    "defaultMessage": "Les notes ont changé pendant que cette fenêtre était ouverte. Relisez-les et confirmez-les.",
+    "description": "Module update window: why the update was not started: the notes of the same version are different now"
+  },
+  "web.components.modules.update_dialog.changes": {
+    "defaultMessage": "Changements",
+    "description": "Module update window: heading above the notes when none is important"
+  },
+  "web.components.modules.update_dialog.confirm_read": {
+    "defaultMessage": "J’ai lu les notes importantes",
+    "description": "Module update window: checkbox that must be ticked before an update with important notes"
+  },
+  "web.components.modules.update_dialog.confirm_without": {
+    "defaultMessage": "Mettre à jour sans les notes",
+    "description": "Module update window: checkbox that must be ticked before an update whose notes cannot be read"
+  },
+  "web.components.modules.update_dialog.effect_next_start": {
+    "defaultMessage": "La prend au prochain démarrage",
+    "description": "Module update window: a stopped server takes the new module version when it starts; keep it short"
+  },
+  "web.components.modules.update_dialog.effect_restarts": {
+    "defaultMessage": "Redémarre maintenant",
+    "description": "Module update window: what the update does to a running server; keep it short"
+  },
+  "web.components.modules.update_dialog.effect_waits": {
+    "defaultMessage": "Attend que quelqu’un l’applique",
+    "description": "Module update window: this server only takes a new module version when someone applies it; keep it short"
+  },
+  "web.components.modules.update_dialog.failed": {
+    "defaultMessage": "Impossible de charger le contenu de cette mise à jour.",
+    "description": "Module update window: error text with a retry button beside it"
+  },
+  "web.components.modules.update_dialog.from": {
+    "defaultMessage": "De",
+    "description": "Module update window: label before the installed version; keep it short"
+  },
+  "web.components.modules.update_dialog.hidden_more": {
+    "defaultMessage": "Et {count, plural, one {# serveur} other {# serveurs}} que vous ne pouvez pas voir.",
+    "description": "Module update window: under the server list; {count} is how many more servers use the module without the reader being allowed to see them"
+  },
+  "web.components.modules.update_dialog.hidden_only": {
+    "defaultMessage": "{count, plural, one {# serveur} other {# serveurs}} que vous ne pouvez pas voir.",
+    "description": "Module update window: in place of the server list when the reader may see none of the servers; {count} is how many there are"
+  },
+  "web.components.modules.update_dialog.missing": {
+    "defaultMessage": "L’auteur n’a pas écrit de note pour {versions}.",
+    "description": "Module update window: versions on the way that have no note; {versions} is a list of version numbers"
+  },
+  "web.components.modules.update_dialog.no_servers": {
+    "defaultMessage": "Aucun serveur n’utilise ce module.",
+    "description": "Module update window: in place of the server list when no server uses the module"
+  },
+  "web.components.modules.update_dialog.none_homepage": {
+    "defaultMessage": "Quelque chose a pu changer quand même. Consultez la page d’accueil du module avant de mettre à jour.",
+    "description": "Module update window: advice when the module has no notes; a link to its home page follows"
+  },
+  "web.components.modules.update_dialog.none_text": {
+    "defaultMessage": "Quelque chose a pu changer quand même.",
+    "description": "Module update window: advice when the module has neither notes nor a home page"
+  },
+  "web.components.modules.update_dialog.not_newer": {
+    "defaultMessage": "Il n’y a pas de nouvelles notes de version",
+    "description": "Module update window: title shown when the offered version is not newer than the installed one"
+  },
+  "web.components.modules.update_dialog.not_newer_text": {
+    "defaultMessage": "La version proposée n’est pas plus récente que celle qui est installée.",
+    "description": "Module update window: why there are no new notes"
+  },
+  "web.components.modules.update_dialog.older": {
+    "defaultMessage": "Afficher {count, plural, one {# version plus ancienne} other {# versions plus anciennes}}",
+    "description": "Module update window: button that unfolds the notes of the older versions; {count} is how many"
+  },
+  "web.components.modules.update_dialog.other_changes": {
+    "defaultMessage": "Autres changements",
+    "description": "Module update window: heading above the ordinary notes when important ones come before them"
+  },
+  "web.components.modules.update_dialog.read_first": {
+    "defaultMessage": "À lire d’abord",
+    "description": "Module update window: heading above the important notes"
+  },
+  "web.components.modules.update_dialog.servers": {
+    "defaultMessage": "Serveurs qui utilisent ce module",
+    "description": "Module update window: heading above the list of servers that the update concerns"
+  },
+  "web.components.modules.update_dialog.title": {
+    "defaultMessage": "Mettre à jour {name}",
+    "description": "Module update window: title; {name} is the module's display name"
+  },
+  "web.components.modules.update_dialog.to": {
+    "defaultMessage": "Vers",
+    "description": "Module update window: label before the new version; keep it short"
+  },
+  "web.components.modules.update_dialog.unknown_text": {
+    "defaultMessage": "Gameplane ne les a pas encore cherchées. Elles contiennent peut-être quelque chose d’important.",
+    "description": "Module update window: why the notes are not shown: this version was not checked for notes yet"
+  },
+  "web.components.modules.update_dialog.unreadable_text": {
+    "defaultMessage": "Le fichier est endommagé ou sa signature n’est pas valide. Les notes contiennent peut-être quelque chose d’important.",
+    "description": "Module update window: why the notes are not shown"
+  },
+  "web.components.modules.update_dialog.up_to_date": {
+    "defaultMessage": "Ce module est à jour",
+    "description": "Module update window: shown when the module was updated in the meantime"
+  },
+  "web.components.modules.update_dialog.update": {
+    "defaultMessage": "Mettre à jour",
+    "description": "Module update window: button that starts the update; keep it short"
   },
   "web.components.modules.upload_module_dialog.a_tar_gz_or_zip_holding_one_module": {
     "defaultMessage": "Un .tar.gz ou .zip contenant un seul répertoire de module (module.yaml + template.yaml). Il est stocké dans le cluster et indexé immédiatement par le catalogue.",
@@ -5766,6 +5970,54 @@
   "web.components.server.event_list.system_source": {
     "defaultMessage": "système",
     "description": "Event list: source shown when an event has no source"
+  },
+  "web.components.server.module_notes_notice.dismiss": {
+    "defaultMessage": "Masquer",
+    "description": "Server page: button that hides the release notes of the last module update for everyone; keep it short"
+  },
+  "web.components.server.module_notes_notice.done": {
+    "defaultMessage": "Ce serveur utilise {runs} depuis la dernière mise à jour.",
+    "description": "Server page: notice with the notes of the version that the server now runs; {runs} is a version number"
+  },
+  "web.components.server.module_notes_notice.next_start": {
+    "defaultMessage": "La version {version} est installée, mais ce serveur utilise encore {runs}. Il prend la nouvelle version à son prochain démarrage.",
+    "description": "Server page: notice about an installed module version that this server runs from its next start; {runs} and {version} are version numbers"
+  },
+  "web.components.server.module_notes_notice.not_installed": {
+    "defaultMessage": "Ce serveur utilise {runs}. La version {version} n’est pas encore installée.",
+    "description": "Server page: notice about a module version that is offered but not installed; {runs} and {version} are version numbers"
+  },
+  "web.components.server.module_notes_notice.show_all": {
+    "defaultMessage": "Afficher toute la note",
+    "description": "Server page: button that shows all of a long release note; keep it short"
+  },
+  "web.components.server.module_notes_notice.show_less": {
+    "defaultMessage": "Afficher moins",
+    "description": "Server page: button that folds a long release note again; keep it short"
+  },
+  "web.components.server.module_notes_notice.title": {
+    "defaultMessage": "Note importante pour le module de ce serveur",
+    "description": "Server page: title of the notice with important release notes of the module that the server uses"
+  },
+  "web.components.server.module_notes_notice.unreadable_done": {
+    "defaultMessage": "Ce serveur utilise {runs} depuis la dernière mise à jour, et ses notes de version sont illisibles. Elles contiennent peut-être quelque chose d’important.",
+    "description": "Server page: notice about unreadable notes of the version that the server now runs; {runs} is a version number"
+  },
+  "web.components.server.module_notes_notice.unreadable_installed": {
+    "defaultMessage": "Ce serveur utilise encore {runs}. Les notes de la version installée {version} sont illisibles. Elles contiennent peut-être quelque chose d’important.",
+    "description": "Server page: notice about unreadable notes of an installed version that the server does not run yet; {runs} and {version} are version numbers"
+  },
+  "web.components.server.module_notes_notice.unreadable_offered": {
+    "defaultMessage": "Ce serveur utilise {runs}. La version {version} n’est pas encore installée, et ses notes de version sont illisibles. Elles contiennent peut-être quelque chose d’important.",
+    "description": "Server page: notice about unreadable notes of a version that is offered; {runs} and {version} are version numbers"
+  },
+  "web.components.server.module_notes_notice.unreadable_title": {
+    "defaultMessage": "Une mise à jour du module de ce serveur a des notes illisibles",
+    "description": "Server page: title of the notice when the release notes of a module update cannot be read"
+  },
+  "web.components.server.module_notes_notice.waits": {
+    "defaultMessage": "La version {version} est installée, mais ce serveur utilise encore {runs}. Il prend la nouvelle version quand quelqu’un l’applique.",
+    "description": "Server page: notice about an installed module version that this server does not run until someone applies it; {runs} and {version} are version numbers"
   },
   "web.components.server.port_overrides_editor.add_override": {
     "defaultMessage": "Ajouter une exception",
@@ -6986,6 +7238,30 @@
   "web.components.ui.provenance_badge.overridden_in_dashboard": {
     "defaultMessage": "Remplacé dans le tableau de bord",
     "description": "Provenance badge: label when the value was edited in the dashboard"
+  },
+  "web.components.ui.release_notes.copied": {
+    "defaultMessage": "Copié",
+    "description": "Release notes: the copy button for a moment after the command was copied; keep it short"
+  },
+  "web.components.ui.release_notes.copy": {
+    "defaultMessage": "Copier",
+    "description": "Release notes: button beside a command block that copies the command; keep it short"
+  },
+  "web.components.ui.release_notes.copy_failed": {
+    "defaultMessage": "Copie impossible. Sélectionnez le texte.",
+    "description": "Release notes: shown under a command block when the browser refuses to copy it"
+  },
+  "web.components.ui.release_notes.external_mark": {
+    "defaultMessage": "↗",
+    "description": "Release notes: arrow after a link that leaves the dashboard"
+  },
+  "web.components.ui.release_notes.link": {
+    "defaultMessage": "{text} : {address}",
+    "description": "Release notes: a link in a note; {text} is the author's link text, {address} is where it leads, without https"
+  },
+  "web.components.ui.release_notes.new_tab": {
+    "defaultMessage": "(ouvre un autre site dans un nouvel onglet)",
+    "description": "Release notes: read by screen readers after a link that leaves the dashboard; not visible on screen"
   },
   "web.components.ui.removable_group_chip.remove": {
     "defaultMessage": "Retirer {label}",

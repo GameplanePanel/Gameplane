@@ -58,6 +58,11 @@ func TestServerModuleNotes(t *testing.T) {
 		{name: "module went back, server waits", applied: "1.0.0", runs: "2.1.0", seen: "1.0.0", done: []string{"2.0.0"}, change: func(f *notesFixture) {
 			f.installed = storedNotes(modulenotes.InstalledName("arena"), "sha256:old", installedNotesText, "GameTemplate", f.template)
 		}},
+		{name: "module and source went back", applied: "2.1.0", runs: "2.2.0", seen: "1.0.0", done: []string{"2.0.0"}, change: func(f *notesFixture) {
+			f.row["latestVersion"], f.row["versions"] = "1.0.0", []any{"1.0.0"}
+			f.offered = storedNotes(modulenotes.OfferedName("official", "arena"), "sha256:new", installedNotesText, "ModuleSource", newSource("official", nil))
+			f.installed = storedNotes(modulenotes.InstalledName("arena"), "sha256:old", notesText, "GameTemplate", f.template)
+		}},
 		{name: "dismissed", applied: "2.1.0", runs: "2.1.0", seen: "2.1.0"},
 		{name: "past the important note", applied: "2.0.0", runs: "2.0.0", seen: "2.0.0"},
 		{name: "nothing recorded yet", applied: "1.0.0"},

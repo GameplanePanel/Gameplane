@@ -10,8 +10,9 @@
 import { http, HttpResponse, passthrough, type RequestHandler, type WebSocketHandler } from "msw";
 import { buildScreenshotHandlers, handlers as defaultHandlers } from "@/test/handlers";
 import { getScreenshotData } from "@/test/screenshotData";
-import { makeRestore, makeSchedule, makeServer, makeUser } from "@/test/factories";
-import type { BackupSchedule, GameServer, GameServerPhase, Restore, User } from "@/types";
+import { makeCatalog, makeRestore, makeSchedule, makeServer, makeUser } from "@/test/factories";
+import { makeModuleUpdate, makeServerModuleNotes } from "@/test/moduleNotes";
+import type { BackupSchedule, CatalogEntry, GameServer, GameServerPhase, ModuleUpdateRequest, Restore, User } from "@/types";
 
 type Handler = RequestHandler | WebSocketHandler;
 
@@ -61,6 +62,19 @@ export function buildDemoHandlers(base: string): Handler[] {
   const restores: Restore[] = data.restores;
   const users: User[] = data.users;
   let signedIn = true;
+  let updated = false;
+  let dismissed = false;
+  // One installed module has an update with an important note.
+  const update = makeModuleUpdate({
+    servers: { items: servers.slice(0, 1).map((s) => ({ namespace: s.metadata.namespace ?? DEFAULT_NAMESPACE, name: s.metadata.name, effect: "restarts" })), hidden: 0 },
+  });
+  const valheim = (): CatalogEntry => makeCatalog({
+    name: "valheim", displayName: "Valheim", game: "valheim", moduleName: "valheim", summary: "Valheim dedicated server",
+    sources: [{ name: update.source, type: "oci" }], installed: true, installedFrom: update.source, phase: "Ready",
+    versions: [update.targetVersion, update.installedVersion], latestVersion: update.targetVersion,
+    installedVersion: updated ? update.targetVersion : update.installedVersion, changelogState: "Available",
+    ...(updated ? {} : { updateVersion: update.targetVersion, updateImportant: true }),
+  });
 
   const findServer = (name: string) => servers.find((s) => s.metadata.name === name);
   const creator = users[0];
@@ -82,6 +96,36 @@ export function buildDemoHandlers(base: string): Handler[] {
     }),
     http.post("/auth/logout", () => {
       signedIn = false;
+      return new HttpResponse(null, { status: 204 });
+    }),
+
+    // Module release notes
+    http.get("/modules/catalog", () => HttpResponse.json({ items: [makeCatalog(), valheim()] })),
+    http.get("/modules/:name/update", () => updated
+      ? HttpResponse.json({ code: "module_up_to_date", message: "no newer version is offered" }, { status: 409 })
+      : HttpResponse.json(update)),
+    http.post("/modules/:name/update", async ({ request }) => {
+      const input = await body<ModuleUpdateRequest>(request);
+      if (input.confirm?.notesFingerprint !== update.notesFingerprint) {
+        return HttpResponse.json({ code: "module_update_confirmation_required", message: "confirm the release notes first", update }, { status: 409 });
+      }
+      updated = true;
+      return HttpResponse.json({});
+    }),
+    http.get("/modules/:name/changelog", () => {
+      const version = updated ? update.targetVersion : update.installedVersion;
+      const first = { version: update.installedVersion, important: false, notes: "First version of this module." };
+      return HttpResponse.json({ module: update.module, version, changelogState: "Available", releases: [...(updated ? update.releases : []), first] });
+    }),
+    http.get("/servers/:name/module-notes", ({ params }) => {
+      if (String(params.name) !== update.servers.items[0]?.name || dismissed) return HttpResponse.json(makeServerModuleNotes());
+      const notes = update.releases.filter((r) => r.important);
+      return HttpResponse.json(makeServerModuleNotes(updated
+        ? { runsVersion: update.targetVersion, installedVersion: update.targetVersion, offeredVersion: update.targetVersion, done: notes }
+        : { offeredVersion: update.targetVersion, ahead: notes }));
+    }),
+    http.post("/servers/:name/module-notes/dismiss", () => {
+      dismissed = true;
       return new HttpResponse(null, { status: 204 });
     }),
 
