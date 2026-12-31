@@ -3,7 +3,7 @@
   "id": "1:59111",
   "name": "Screen/Mobile — Upload backup review (Light)",
   "type": "FRAME",
-  "x": 40925,
+  "x": 44765,
   "y": 45604,
   "width": 375,
   "height": 844,
@@ -126,7 +126,7 @@
           "variables": {"fills/0/color": "danger/soft"},
           "texts": [
             "Replaces all data on mc-survival",
-            "The server stops during the restore. If the copy fails, the old data is put back and the server stays stopped."
+            "The server stops during the restore. If the copy fails, Gameplane tries to put the old data back and keeps it for an administrator if that fails."
           ]
         },
         {

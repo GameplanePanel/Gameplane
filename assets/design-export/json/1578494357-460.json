@@ -151,7 +151,7 @@
       "variables": {"fills/0/color": "danger/soft"},
       "texts": [
         "This replaces all data on mc-survival",
-        "The server stops during the restore.\nIf the copy fails, the old data is put back and the server stays stopped."
+        "The server stops during the restore.\nIf the copy fails, Gameplane tries to put the old data back and keeps it for an administrator if that fails."
       ]
     },
     {

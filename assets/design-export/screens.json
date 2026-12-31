@@ -2301,7 +2301,7 @@
     "name": "Screen/Dialog/Upload Backup — Review (Gameplane archive, zip)",
     "width": 760,
     "height": 560,
-    "hash": "8046c05fcdab086bab32c745015921449ea75be5b35c2e57530cd0c067dce384"
+    "hash": "be6bc2d761c2a59327c76657a89598b0303cfcbc610f36cfaa0b7fe8e6e8d8a7"
   },
   {
     "file": "1578494357-460",
@@ -2309,7 +2309,7 @@
     "name": "Screen/Dialog/Upload Backup — Review (Gameplane archive, zip) (Light)",
     "width": 760,
     "height": 560,
-    "hash": "3cc07d30f4ae04ec00a9a065c8c772f81554896a483da06a65fdb6295429a91b"
+    "hash": "3a6f6ed30363c7591a951899cdd75b90edbb8469720a3d4493917afb18eb3d1d"
   },
   {
     "file": "1578494357-521",
@@ -2317,7 +2317,7 @@
     "name": "Screen/Dialog/Upload Backup — Review (plain archive)",
     "width": 760,
     "height": 430,
-    "hash": "61495558a2503796ddc0b370ee4ee9d06db5268ad4a577056fe3128b26699cbf"
+    "hash": "f64990bdca951ffe6612f9b8a9971596c1a951498fe7aa5352334760c0633033"
   },
   {
     "file": "1578494357-570",
@@ -2325,7 +2325,7 @@
     "name": "Screen/Dialog/Upload Backup — Review (plain archive) (Light)",
     "width": 760,
     "height": 430,
-    "hash": "2e5213561907916cb5cd859a1aa9768a48e504e05ba19ba326db187c2531b498"
+    "hash": "f27a542faa0e56de1eb92afd86dadb54be47828eb93ecd9385dae88eb181c69e"
   },
   {
     "file": "1578494357-619",
@@ -2429,7 +2429,7 @@
     "name": "Screen/Mobile — Backup Download",
     "width": 375,
     "height": 844,
-    "hash": "3dc36690e577f89a6a8f6e104041a68132effb26633f3ba22cb9c764515389c1"
+    "hash": "c92b8d5a2cd93076933608a92746bcce80341ab183411439f6d265acab4e4e2a"
   },
   {
     "file": "1153210908-39",
@@ -2437,7 +2437,7 @@
     "name": "Screen/Mobile — Backup Download (Light)",
     "width": 375,
     "height": 844,
-    "hash": "24e5d4162c35d1c314ebb94f1059551c518895a85aec703d53796490cd2efdfc"
+    "hash": "1d5ebffe3da7036aaae01f44b5b2be1c902599cbda0d8ea7106595fd65588eff"
   },
   {
     "file": "1153210908-77",
@@ -2445,7 +2445,7 @@
     "name": "Screen/Mobile — Upload backup review",
     "width": 375,
     "height": 844,
-    "hash": "dde7c0e8e67af3a3125b06d02cd90e1e104a57e968c8aafeef8667547e582b33"
+    "hash": "3e74ccdc57346008129733356d98c8d6b8857b2cbf39390bdcbdef1b71df3c9f"
   },
   {
     "file": "1153210908-115",
@@ -2453,7 +2453,7 @@
     "name": "Screen/Mobile — Upload backup review (Light)",
     "width": 375,
     "height": 844,
-    "hash": "8d9e4615d2bfd2514693ca92d99c8df3d9e4aa39c1603d1f9fb1bdcf93e18fee"
+    "hash": "aeca4b3a912179aa5bcb201a9dbe2ec3109a798d4240983250b16fad0c89c023"
   },
   {
     "file": "742824-1",
@@ -2517,7 +2517,7 @@
     "name": "Screen/Dialog/Upload Backup — Review (plain archive, top folder)",
     "width": 760,
     "height": 584,
-    "hash": "db7ec17fb6d862620fe8d6245e5d2ee671f2fa67057a796029c127d044d26415"
+    "hash": "07b7452535521ab1f3600910f66ad035ea006ee1f0d17b73cd2ea89c1444dcc9"
   },
   {
     "file": "9779194-62",
@@ -2525,7 +2525,7 @@
     "name": "Screen/Dialog/Upload Backup — Review (plain archive, top folder) (Light)",
     "width": 760,
     "height": 584,
-    "hash": "e75be15cec07b33eaead0fc161f7ee0fa13d72cdde5969b2457109ac02464616"
+    "hash": "194f55483cbacb2d86ea9399633c75194d3da86c14f7985169df3ae667b3cf6c"
   },
   {
     "file": "440032010-1877",
@@ -3549,7 +3549,7 @@
     "name": "Screen/Dialog/Upload Backup — Failed, old data kept",
     "width": 760,
     "height": 300,
-    "hash": "0a644349e5af8d32c20d2e182e384fff47bb510a4caae6e101f3c499440a5c6b"
+    "hash": "38947fb1bf2bedda0d1b624f35fc2a9903787dcd0ca2cbfcadf67b880dcf682c"
   },
   {
     "file": "688460958-97",
@@ -3557,6 +3557,38 @@
     "name": "Screen/Dialog/Upload Backup — Failed, old data kept (Light)",
     "width": 760,
     "height": 300,
-    "hash": "a27e8b5b010a51bdb3aa71e993a22d1c67cb00e432b156ff89563dc496b8f75f"
+    "hash": "4d5671648c4020259b9665e73a0f780ed42b1b8319564ea7c132d3320f6be497"
+  },
+  {
+    "file": "485252595-1",
+    "figId": "485252595:1",
+    "name": "Screen/Dialog/Upload Backup — Failed, nothing changed",
+    "width": 760,
+    "height": 270,
+    "hash": "20a2f4dff3946c5f2fac0f308c3333dbb0f104b75b336de5af3c878ac27411c1"
+  },
+  {
+    "file": "485252595-31",
+    "figId": "485252595:31",
+    "name": "Screen/Dialog/Upload Backup — Failed, nothing changed (Light)",
+    "width": 760,
+    "height": 270,
+    "hash": "76a1f48068a8ada0a979ffef32e30067908f224e92d92126118cc5e45c64d14f"
+  },
+  {
+    "file": "485252595-61",
+    "figId": "485252595:61",
+    "name": "Screen/Dialog/Upload Backup — Failed, old data lost",
+    "width": 760,
+    "height": 232,
+    "hash": "1c6454e1eff1dc639a69d06f3b7b03a01465c0b80031d1948d0a1bea21e10fe1"
+  },
+  {
+    "file": "485252595-90",
+    "figId": "485252595:90",
+    "name": "Screen/Dialog/Upload Backup — Failed, old data lost (Light)",
+    "width": 760,
+    "height": 232,
+    "hash": "c043b10cca475d0f57b9da5eacba7446fe31b4b9de2e559a61c5966e0fe38cf4"
   }
 ]
