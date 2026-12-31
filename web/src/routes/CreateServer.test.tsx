@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { makeUser } from "@/test/factories";
 import { renderWithQuery } from "@/test/render";
@@ -806,6 +806,23 @@ describe("explicit creation location", () => {
     renderWithQuery(<CreateServerWizard />);
     expect(await screen.findByText(title)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Continue to Configure/i })).not.toBeInTheDocument();
+  });
+  it.each([
+    ["the chosen cluster lost its last template", "local", "No game templates"],
+    ["only another cluster still answers", "remote", "No available cluster"],
+  ])("judges the cluster that was already chosen: %s", async (_name, answering, title) => {
+    search = {};
+    let placed = true;
+    fetchMock.mockImplementation((url: string) => Promise.resolve(new Response(JSON.stringify(!url.startsWith("/fleet/placements") ? { nodes: [] } : {
+      items: placed ? [{ cluster: "local", namespace: "games", templates: [template()] }] : [], partial: false, issues: [], totalReturned: placed ? 1 : 0,
+      scopes: [{ cluster: placed ? "local" : answering, namespace: "games" }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    const { client } = renderWithQuery(<CreateServerWizard />);
+    await screen.findByRole("button", { name: /Continue to Configure/i });
+    placed = false;
+    await act(async () => { await client.invalidateQueries(); });
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    if (answering === "local") expect(screen.getByRole("status")).toHaveTextContent("No game templates");
   });
   it("selects the requested namespace's actual template without consulting a global selector", async () => {
     search = { cluster: "remote", ns: "second" };

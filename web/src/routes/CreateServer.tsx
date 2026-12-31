@@ -295,9 +295,12 @@ export function CreateServerWizard() {
   const failed = placements.error && <ErrorCard title={intl.formatMessage({ id: "web.routes.create_server.locations_unavailable", defaultMessage: "Clusters unavailable", description: "Create server: title of the error card shown when the list of authorized server clusters fails to load" })} message={intl.formatMessage({ id: "web.routes.create_server.unable_to_load_authorized_server", defaultMessage: "Unable to load authorized server clusters.", description: "Create server: message under the clusters error title, saying the authorized server clusters could not be loaded" })} onRetry={() => void placements.refetch()} />;
   if (failed && !placement) return failed;
   // The API leaves out a cluster without a game template but still names its scope.
-  const withoutTemplates = placements.data?.partial === false && placements.data.scopes?.some((s) => (!search.cluster || s.cluster === search.cluster) && (!search.ns || s.namespace === search.ns));
+  // Once a cluster is chosen, only that one counts, even if the address names none.
+  const withoutTemplates = placements.data?.partial === false && placements.data.scopes?.some((s) => selected
+    ? JSON.stringify([s.cluster, s.namespace]) === selected
+    : (!search.cluster || s.cluster === search.cluster) && (!search.ns || s.namespace === search.ns));
   if (!placement && withoutTemplates) return (
-    <Alert status="accent" className="flex items-start gap-3">
+    <Alert role="status" status="accent" className="flex items-start gap-3">
       <Alert.Indicator />
       <Alert.Content>
         <Alert.Title>{intl.formatMessage({ id: "web.routes.create_server.no_game_templates_title", defaultMessage: "No game templates", description: "Create server: title of the notice shown when the cluster has no game template the user can create a server from" })}</Alert.Title>
