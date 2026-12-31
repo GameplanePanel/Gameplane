@@ -27,7 +27,7 @@ change, the one compile check to run, and how long CI takes.
 | API route | `api/` (handlers in `api/internal/handlers/`) | `go build ./...` in `api/` | same as any Go change |
 | Game module | `modules/<game>/`: PR in `GameplanePanel/module`, then a pointer bump here | `make module-validate MODULE=<game>` | 2.7 min in `GameplanePanel/module` (run 79, 2026-10-20); the bump PR here runs the docs gates |
 | Website | `website/`: PR in `GameplanePanel/website`, then a pointer bump here | `npm run build` in `website/` | 0.6 min in `GameplanePanel/website` (PR 25, 2026-10-22); the bump PR here runs the docs gates |
-| Split component | `mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/`, `sftp/`, `dns/`: PR in its own repo (`GameplanePanel/mcp`, `GameplanePanel/audit-syslog-bridge`, `GameplanePanel/tunnel`, `GameplanePanel/capture-sidecar`, `GameplanePanel/sftp`, `GameplanePanel/dns`), then a pointer bump here | follow that repo's docs | the bump PR here runs the build and optional-components e2e |
+| Split component | `mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/`, `sftp/`, `dns/`: PR in its own repo (`GameplanePanel/mcp`, `GameplanePanel/audit-syslog-bridge`, `GameplanePanel/tunnel`, `GameplanePanel/capture-sidecar`, `GameplanePanel/sftp`, `GameplanePanel/dns`), then a pointer bump here | follow that repo's docs | the bump PR here runs the build and the e2e tests that cover that component |
 
 Times are GitHub Actions wall clock for one PR run, measured 2026-10-20: runs
 2507, 2525 and 2524, and 11 Go PR runs for the median. Change-based test
@@ -108,7 +108,7 @@ Reopen the container with one of the named profiles (or `full`) and run the targ
 relevant screen, regenerate the export with `hack/design/fig-export.ts` (see
 `assets/design-export/MANIFEST.md`; it renders only the screens that changed, and the
 `design export` workflow commits it on pull requests from branches of this repository), review with the maintainers, *then*
-translate to React. This keeps the 419 designed screens (`assets/design-export/screens.json`) the source of truth and
+translate to React. This keeps the 426 designed screens (`assets/design-export/screens.json`) the source of truth and
 prevents the dashboard from drifting into code-led redesigns.
 
 Backend/operator/API changes do not need a design pass.
@@ -234,10 +234,10 @@ justification comments:
 
 - **ci.yaml**: the `e2e-go` jobs use a `job_timeout` matrix value of 60 or 75 minutes, 130 for `bundled-db`.
   The multicluster, web live, game bot and arm64 upgrade jobs run at 60, `e2e-upgrade` at 85,
-  `e2e-postgres` at 120 and `e2e-capture-overhead` at 45. E2E suites on kind clusters are inherently slow; the
+  `e2e-postgres` at 150 and `e2e-capture-overhead` at 45; `api (postgres)` runs at 40. E2E suites on kind clusters are inherently slow; the
   budgets are measured from prior runs.
 - **release.yaml**: the `images` job runs at 45 minutes.
-- **release-report.yaml**: the `report` job runs at 80 minutes, up to 60 of them waiting for the commit's CI.
+- **release-report.yaml**: the `report` job runs at 270 minutes, up to 240 of them waiting for the commit's full CI run.
 - **go-component.yaml**: the component `e2e-images` job runs at 45 minutes and its e2e jobs at 60 minutes or their matrix value.
 - **publish-edge.yaml**: the `images` job runs at 35 minutes (measured 31-minute
   historical max for full image build and push across all components).
@@ -350,8 +350,7 @@ Everything still runs on every push to `master`, and when a selection input chan
 `test/e2e/suite-components.json`). It also runs everything for a `ci.yaml` edit outside
 any job or in `changes`/`report`, a path no rule maps, and any selection error.
 
-To force a full run on your PR, add the label `ci: full-run` (read on the next push), or
-start the `ci` workflow by hand on your branch (`workflow_dispatch`).
+To force a full run, see [Testing every feature](#testing-every-feature).
 
 When you add an e2e test or a component, keep `test/e2e/suite-components.json` in step:
 add the test name pattern under `suites` with the components and paths it exercises, or
@@ -422,7 +421,7 @@ boots a Kind cluster on the same node config `make dev-up` uses and applies
 the dev ingress-nginx manifest pinned in `deploy/kind/up.sh`
 (`INGRESS_NGINX_VERSION`), waiting for the controller Deployment's rollout
 to finish (its replica available).
-It only runs when `deploy/kind/**` or the CI workflow file itself changes.
+On a pull request it runs only when `deploy/kind/**` or its job in `ci.yaml` changes, or on a full run.
 
 The `optional-components` bucket (`TestOptionalComponents_Lifecycle`) owns its
 cluster because it runs `helm upgrade`. It checks that the MCP server, the
@@ -446,7 +445,121 @@ The `e2e postgres / amd64 (kind)` job boots the cluster with
 `deploy/kind/postgres.yaml` and installs the chart with `api.db.driver=postgres`.
 It runs the `api-auth`, `api-roles` and `api-rbac` buckets. Between buckets
 it restarts the API and waits for the shared login budget to refill.
-PostgreSQL keeps this budget across restarts.
+PostgreSQL keeps this budget across restarts. It then runs
+`postgres-availability` and `postgres-pitr` on the same cluster, and
+`postgres-upgrade` (once from each of two published releases) and `postgres-ha`
+on fresh clusters.
+
+### Testing every feature
+
+`test/e2e/features.json` lists the tests that prove each feature of `FEATURES.md`,
+and, under `open`, the claims that no test here can prove, with the reason. The
+`e2e bucket coverage` job fails when a feature is missing from it or names a test
+that does not exist or does not run in CI. So a new feature needs an entry, and
+usually a test, in the same PR.
+
+A PR runs every test that uses a component it changes: edit the API, and every
+feature test of the API runs. To run everything, whatever changed:
+
+- **On a PR:** add the label `ci: full-run`. It starts a full run at once, and every
+  later push runs in full while the label is there. On a fork's PR the run starts
+  with the next push. You can also ask an AI agent for `full ci`.
+- **On any branch:** `gh workflow run ci.yaml --ref <branch>`. With
+  `-f e2e_buckets="features-servers dns"` only those buckets run, for a quick check;
+  such a run never sets `ci gate`. The name `web-live` runs the live dashboard tests.
+- **On your machine:** `make test-all`. It gives each suite a kind cluster of its own,
+  one after another, takes many hours and keeps the logs in `tmp/all-tests/`.
+  `SUITES="operator web-live"` runs a few (`test/e2e/all.sh list` names them), and
+  `GAMES=all` also joins the games that are too large for CI.
+- **On stronger hardware:** `make test-hardware` runs these suites side by side and
+  adds the [long tests](#long-tests-on-real-hardware).
+
+Each ends with the **feature report**: passed, failed, partly run or not run, for
+every feature. In CI it is in the summary of the run. In a full run a feature with
+no result fails the `feature report` job.
+
+### Long tests on real hardware
+
+```sh
+make test-hardware
+```
+
+It reads the free CPU, memory and disk, proposes the tests that fit, asks which
+groups you want, and runs as many at the same time as there is room for:
+
+| Group | What it runs |
+|---|---|
+| `features` | every suite of `make test-all` |
+| `games` | every game test, also the big games that CI leaves out |
+| `scale` | the [scalability benchmark](scalability.md), with more servers on a stronger machine. It runs alone, because it measures speed |
+| `stability` | the [stability test](stability.md), 4 hours (`STABILITY=12h`) |
+| `database` | the [database test](../test/e2e/cmd/db-soak/README.md), 24 hours (`DATABASE=48h`). It tests the published image of the newest `master` commit in your branch, not your changes |
+
+A test that needs more memory or disk than there is gets listed with the reason.
+Before it starts, the plan shows about how long your choice takes, and how long it
+would take with 1, 2, 4 or more CPUs. That is theory: it adds up times from CI and
+guesses for the big games.
+
+- `PLAN=1` only shows the plan. `RUN=all` or `RUN=games,database` starts without
+  questions, for example in `tmux`.
+- With `CLUSTER=remote` it measures and uses a [named cluster](#test-clusters).
+  Everything there shares one Gameplane, so only the games and the database test
+  run side by side.
+- Logs, `results.json` and `report.md` are in `tmp/hardware-tests/`. A failed test
+  does not stop the others. `RESUME=<folder>` runs what has not passed yet.
+- Ctrl+C stops the tests and removes their clusters.
+
+### Test clusters
+
+Every test command uses a kind cluster by default. To use a cluster you
+already have, add `CLUSTER=remote` and name it with both settings:
+
+```sh
+make test-join CLUSTER=remote REMOTE_KUBECONFIG=~/test-cluster.yaml REMOTE_CONTEXT=my-lab
+```
+
+**Name a disposable cluster only.** The tests install, change and delete
+Gameplane, its game servers and its custom resource definitions. There is no
+default and your current context is never used. The scripts refuse a cluster
+that already has a Gameplane they did not install: uninstall it first and
+delete its namespaces.
+
+| Command | What it does | Named cluster |
+|---|---|---|
+| `make e2e-up`, `make e2e-down` | install and remove the test Gameplane | yes |
+| `make test-e2e` | the whole suite | the buckets below, one after another |
+| `make test-e2e-bucket BUCKET=<name>` | one CI bucket, after `make e2e-up` | the buckets below, and `bot-heavy`, `capture-overhead` |
+| `make test-join` | join every game that has a protocol bot, one after another. `GAMES=terraria,factorio` picks some, `JOIN_JOBS=4` runs four at a time, `JOIN_QUERY=1` adds the games that only answer a query | yes |
+| `make test-web-e2e-live` | the dashboard against the live API, after `make e2e-up` and `BUCKET=api-auth` | yes |
+| `make scale-bench STEPS=10,50,100` | the [scalability benchmark](scalability.md) | yes |
+| `make scale-stability DURATION=4h` | the [stability test](stability.md) | yes, without the restarts when the API server is not a Pod (k3s) |
+| `make scale-down` | remove what the last two installed | yes |
+| `make db-soak-start`, `db-soak-status`, `db-soak-result`, `db-soak-down` | the [24-hour database test](../test/e2e/cmd/db-soak/README.md). It runs inside the cluster, so with a named one your machine can be off | yes |
+| `make test-hardware` | [long tests](#long-tests-on-real-hardware) that fit the free CPU, memory and disk | yes, without the suites that only run on kind |
+| `make test-all` | [every feature](#testing-every-feature) | no, it makes a cluster for each suite |
+| `make dr-drill` | the [disaster recovery drill](disaster-recovery.md) | no, it deletes whole clusters |
+
+Buckets on a named cluster: `operator`, `api-auth`, `api-roles`, `api-rbac`,
+`api-agent`, `api-mods`, `bot-fast`, `telemetry`, `optional-components`,
+`backup-archives`, `recovery`, `standalone`, `sftp`, `themes`, `dns` and
+`ratelimit`. Within them the address pool tests, the cold wake fleet and the
+rollout rehearsal are skipped, because they are fixed to kind. The other
+buckets stop machines, need a second cluster, a special install or a published
+release to start from, so they only run on kind.
+
+Keep in mind for a named cluster:
+
+- Images need no registry: a short-lived privileged Pod on each node imports
+  them. It needs k3s, RKE2 or a containerd with `ctr` on the node, nodes with
+  the same CPU architecture as your machine, and the right to run privileged
+  Pods.
+- It needs a default StorageClass.
+- The logs and the summary of `make test-join` are in `tmp/join-tests/`. One
+  game that fails or hangs does not stop the others.
+- `test-join`, `test-e2e` and the benchmarks leave their install in place.
+  Remove it with `make e2e-down` or `make scale-down`, with the same three
+  settings. The benchmarks and the e2e tests install different builds, so
+  remove one before you start the other.
 
 ## Where design docs go
 
@@ -564,8 +677,11 @@ transparency log. The jobs run in this order:
 
 ```mermaid
 flowchart TD
-    T["Tag v* pushed"] --> IM["images: one leg per component (15)"]
-    T --> MO["modules: push and sign official bundles"]
+    T["Tag v* pushed"] --> SZ["chart sizes: refuse a chart too big to install"]
+    SZ --> IM["images: one leg per component (15)"]
+    SZ --> MO["modules: push and sign official bundles"]
+    T --> FC["full-ci: start a full CI run if these files have none"]
+    FC -. "waits for the run" .-> R
     IM --> P["Push image by digest"]
     P --> S["Trivy scan, then cosign sign (keyed)"]
     S --> V["Verify signature; check signing/cosign.pub matches the key"]
@@ -576,13 +692,21 @@ flowchart TD
     R --> GR["github-release: CHANGELOG section as notes, report attached"]
 ```
 
+The first job, `chart sizes`, runs `hack/check-chart-size.sh`. When a chart is
+over a size limit it cannot be installed, so the job fails and nothing is
+published. On a pull request the same script only reports: `chart render` posts
+every chart's size as a comment and warns from 85% of a limit, but a size never
+fails the pull request. The limits are in
+[the size contract](../specs/058-split-helm-chart/contracts/size-budget.md).
+
 After a release, set the version that the upgrade tests start from to that
 release: `FROM_VERSION` in `deploy/kind/upgrade.sh`,
 `defaultUpgradeFromVersion` in `test/e2e/upgrade_e2e_test.go` and, in
 `ci.yaml`, `GAMEPLANE_UPGRADE_FROM` of the arm64 upgrade job and of both
 upgrade steps of the PostgreSQL job. The amd64 upgrade job keeps its older
 versions on purpose, to cover old migrations: its `upgrade-split` bucket stays
-on the last release before the add-on charts.
+on the last release before the add-on charts, and `upgrade-first-release` on the
+first public release.
 
 Before tagging, fold the files in `changelog/unreleased/` into a
 `## [x.y.z]` section of `CHANGELOG.md` and delete them (keep the folder's
@@ -596,12 +720,18 @@ relative links do not resolve on the release page.
 
 Every release carries `qualification-report.md` and the same evidence as
 `qualification-report.json`, and its notes end with a short table from it. The
-report says what CI tested for the tagged commit, with which versions, and
-what has no passing result: jobs that failed or never finished, end-to-end tests
-that did not run, the oldest supported Kubernetes version, the upgrade
-from the previous release. `hack/release_report.py` reads all of it from the
-jobs and logs of GitHub Actions. Never edit the report. To close a gap, make CI
-test it.
+report opens with the verdict, then lists what did not pass, what was not tested,
+and every job by area with its test counts and coverage.
+`hack/release_report.py` reads all of it from the jobs and logs of GitHub Actions.
+In the JSON file, `results` holds the short answer and the keys after it hold the
+evidence. Never edit the report. To close a gap, make CI test it.
+
+The report describes a full CI run, not the partial one of a pull request. It takes
+the newest full run of the tagged commit, or of another commit with exactly the same
+files, such as the merge commit of the tagged branch. When there is none, or it was
+cancelled, the `full-ci` job of the release starts one on the tag. The release page
+then appears only after that run, about an hour later and up to four hours when CI is
+busy. The images and charts do not wait for it.
 
 The report describes the release and does not block it: red CI is
 published as red. Releases are immutable, so a published report cannot be
@@ -619,8 +749,9 @@ corrected later. To get a complete one:
    `gh workflow run scalability.yaml --ref master`. On `master` it also opens a pull
    request with its numbers. Both also run by themselves once a month.
 2. Tag once CI has passed on that commit. If CI still runs, the release waits up
-   to 60 minutes for it, then reports it as not finished. A later push to `master`
-   cancels the CI run of the tagged commit, and the report then says so.
+   to four hours for it, then reports it as not finished. Other workflows, such as
+   a stability run, get at most one hour. When a later push to `master` cancels the
+   CI run after the tag, the report says so.
 
 Signing is **mandatory and fail-closed**: if `COSIGN_PRIVATE_KEY` is not
 configured, the release job fails before anything is pushed. A one-time key

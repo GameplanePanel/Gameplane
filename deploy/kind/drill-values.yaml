@@ -1,0 +1,4 @@
+# DR_VALUES for `make dr-drill` with the local test images (`make e2e-images`)
+# instead of the published ones. They must be loaded into the drill's clusters:
+# DR_NODE_SETUP="kind load image-archive <images.tar> --name".
+image: { registry: gameplane-test, tag: e2e }

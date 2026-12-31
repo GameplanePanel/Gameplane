@@ -57,9 +57,13 @@ schema carry the same version, and the chart's `appVersion` pins the images.
 | Database schema newer than the API (a downgrade) | Unsupported. The API checks `schema_migrations` for unknown migrations. The emergency `--allow-newer-schema` flag (`GAMEPLANE_ALLOW_NEWER_SCHEMA=true`) only relaxes that check. It cannot give an older binary the new access rules. See [API database migrations](../api/internal/db/migrations/README.md#newer-schemas-downgrades). |
 | Official modules and the chart | The default OCI module source serves the module versions published for this release line. A module can set `gameplaneMinVersion`, and an older operator refuses to install it. |
 
-CRDs are served as `gameplane.local/v1alpha1`. A field can still change
-between releases while the project is before v1. Breaking changes are marked
-`Breaking:` in the [changelog](../CHANGELOG.md).
+The HTTP API is versioned: a client written for v1 keeps working after an
+upgrade. See [API versioning](api-versioning.md).
+
+CRDs are served as `gameplane.local/v1alpha1`. Their fields can still change
+between releases, but the API returns these objects, so a change must not break
+[v1 of the API](api-versioning.md#kubernetes-objects-in-answers). Breaking changes
+are marked `Breaking:` in the [changelog](../CHANGELOG.md).
 
 ## Upgrades
 
@@ -71,6 +75,7 @@ Helm upgrade cannot activate an older installation.
 | --- | --- |
 | SQLite from v0.3.0 | CI exercises a populated database and a running server on amd64. |
 | SQLite from v0.6.2 or v0.6.5 | CI exercises both starting versions on arm64, including the running server and its volume. |
+| SQLite from v0.2.0-beta.3, the first public release | Supported [with stops at v0.6.5](upgrades/per-server-access.md#releases-older-than-v020-beta7) and v0.7.0. CI exercises every step on amd64. |
 | External PostgreSQL from v0.6.2 or v0.6.5 | CI exercises both populated installations on amd64 and verifies the external database connection survives. |
 | Previous release to signed release artifacts | The release workflow qualifies the published chart and images on amd64 with SQLite. |
 | Downgrade or `helm rollback` across a schema change | Unsupported. Never use `--allow-newer-schema` to run a pre-cutover API on an activated database. Follow [recovery under a fence](upgrades/per-server-access.md#restore-under-a-fence). |

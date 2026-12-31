@@ -22,14 +22,14 @@ import (
 
 // setupLegacyReport makes the leader say what still runs on certificates from
 // before the install CA.
-func setupLegacyReport(mgr ctrl.Manager, namespace, caNamespace, caName string) error {
+func setupLegacyReport(mgr ctrl.Manager, namespace, caNamespace, caName string, games []string) error {
 	client, err := kubernetes.NewForConfigAndClient(mgr.GetConfig(), mgr.GetHTTPClient())
 	if err != nil {
 		return fmt.Errorf("kube client: %w", err)
 	}
 	reporter := &controller.LegacyReporter{
 		Reader: mgr.GetClient(), Status: mgr.GetAPIReader(), Publisher: kubestore.New(client, namespace),
-		Namespace: namespace, CANamespace: caNamespace, CAName: caName,
+		Namespace: namespace, CANamespace: caNamespace, CAName: caName, Namespaces: games,
 	}
 	if err := metrics.Registry.Register(reporter); err != nil {
 		return fmt.Errorf("register the metric of old certificates: %w", err)

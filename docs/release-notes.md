@@ -16,7 +16,7 @@ Version 0.7.2 gives each install one certificate authority and encrypts every co
 | Any add-on | Upgrade it right after the main chart. SFTP sign-ins and DNS changes wait until then |
 | Your own Prometheus settings | Give the scrape the monitoring certificate: [monitoring.md](monitoring.md#your-own-scrape-settings) |
 | A pinned agent image | Move the pin to this release, or those servers stay on the old certificates |
-| Argo CD or Flux | Keep the two old agent Secrets until `gameplane-pki-legacy` lists no server: [argocd.md](argocd.md) |
+| Argo CD or Flux | Keep the two old agent Secrets until `legacyDependentsTotal` in `gameplane-pki-legacy` is `0`: [argocd.md](argocd.md) |
 
 A later release stops trusting the old certificates and refuses to install while a part still uses one. `kubectl -n gameplane-system get configmap gameplane-pki-legacy -o jsonpath='{.data}'` lists what is left. Renewing and replacing certificates by hand is in [certificates.md](certificates.md).
 

@@ -1,0 +1,34 @@
+name: full ci
+
+# The label "ci: full-run" on a pull request runs every test on its branch at
+# once, whatever the change touches: this starts ci.yaml by hand
+# (docs/contributing.md, "Testing every feature"). A branch of a fork is not in
+# this repository, so it cannot be started here: ci.yaml reads the label itself
+# on the next push.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  group: full-ci-${{ github.event.pull_request.number }}-${{ github.event.label.id }}
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: start a full run
+    if: >-
+      github.event.label.name == 'ci: full-run' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts ci.yaml
+    steps:
+      - name: start ci.yaml on the pull request's branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: gh api "repos/$REPO/actions/workflows/ci.yaml/dispatches" -f ref="$BRANCH"

@@ -27,7 +27,7 @@ Argo CD renders the chart without seeing the cluster, so the chart cannot tell a
 
 `examples/argocd-values.yaml` leaves the driver empty, so the choice is always yours. Do not set `postgres` on an install that runs on SQLite: the panel would start on a new, empty database. The SQLite volume would stay, and `driver: sqlite` would bring the panel back.
 
-Before you return to a chart up to v0.6.5, make sure the driver is still written down: [Going back to an older chart](install.md#going-back-to-an-older-chart).
+Before you return to a chart before v0.7.2, make sure the driver is still written down: [Going back to an older chart](install.md#going-back-to-an-older-chart).
 
 ## Upgrades and rollback
 
@@ -61,7 +61,7 @@ flowchart TD
 
 Provision the release namespace before syncing, and keep its ownership outside the workload Application. The Pod `gameplane-pki` creates the CA `gameplane-ca` and one certificate per part after the first sync. Argo CD does not track these Secrets, so it neither compares nor prunes them. Back up `gameplane-ca`: a lost CA means new certificates for every part.
 
-To use a CA of your own, create a Secret with `ca.crt` and `ca.key` in the release namespace and set `pki.caSecretRef.name`. An install that already names one in `api.agentMTLS.caSecretRef.name` keeps using it as the CA for all certificates. Its client Secret (`api.agentMTLS.clientCertRef.name`) is only needed until `legacyDependents` in the ConfigMap `gameplane-pki-legacy` is empty.
+To use a CA of your own, create a Secret with `ca.crt` and `ca.key` in the release namespace and set `pki.caSecretRef.name`. An install that already names one in `api.agentMTLS.caSecretRef.name` keeps using it as the CA for all certificates. Its client Secret (`api.agentMTLS.clientCertRef.name`) is only needed until `legacyDependentsTotal` in the ConfigMap `gameplane-pki-legacy` is `0`. An empty value means that the operator could not find out.
 
 [Add-ons](addons.md) are one Application each, with `helm.releaseName` set to the chart name. Before the upgrade that moves an optional feature to an add-on, read [how to keep its data under pruning](upgrades/split-charts.md#argo-cd).
 

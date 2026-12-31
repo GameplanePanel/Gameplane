@@ -52,7 +52,9 @@ func TestRunningPodOfAnOlderReleaseKeepsItsTemplate(t *testing.T) {
 	if got := apply(1); !apiequality.Semantic.DeepEqual(got, old) {
 		t.Fatalf("the Pod of a running server changed, which restarts it:\n%+v\nwant\n%+v", got, old)
 	}
-	apply(0)
+	if got := apply(0); !apiequality.Semantic.DeepEqual(got, old) {
+		t.Fatalf("a stopped server changed before its next start:\n%+v\nwant\n%+v", got, old)
+	}
 	for _, when := range []string{"at the next start", "while it runs"} {
 		got := apply(1)
 		agent := slices.IndexFunc(got.Containers, func(c corev1.Container) bool { return c.Name == "agent" })

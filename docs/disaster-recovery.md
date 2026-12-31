@@ -819,7 +819,8 @@ checkpoint fails for the new UIDs. It compares the synthetic administrator,
 inventory and audit position before verifying the new checkpoint and reopening
 through Helm. The final check compares every restored world file. This fixture
 has one administrator, no delegated grants and no sign-ins before recovery.
-CI does not run it. Settings are listed at the top of
+CI does not run it. It only runs on kind clusters that it creates, because it
+deletes a whole cluster. Settings are listed at the top of
 [`disaster-recovery-drill.sh`](../deploy/kind/disaster-recovery-drill.sh), and
 the times go to `disaster-recovery-report.json`.
 

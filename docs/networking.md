@@ -486,9 +486,9 @@ operator deletes the Service and creates it again with the new class. The server
 usually, a new external address, so players reconnect. Removing the field
 leaves the Service's class as it is until the Service is next replaced. The
 class is a Kubernetes qualified name, such as `example.com/games`: the part
-after the slash is at most 63 characters. The dashboard doesn't edit the
-class, and keeps it when you save other networking settings; set it through
-the API or `kubectl`.
+after the slash is at most 63 characters. In the dashboard, set **Load
+balancer class** under **Settings → Networking**, or use the API or
+`kubectl`.
 
 An address pool or address (`addressPool`, `address`) is a request to the
 configured address manager; a Service of another class is outside that
@@ -676,6 +676,9 @@ spec:
       - { group: "", kind: ConfigMap, name: gameplane-ca-bundle }
 ```
 
+With `web.enabled=false` there is no Service `gameplane-web`. Write
+`gameplane-api` in its place, in `backendRefs`, `targetRefs` and `hostname`.
+
 ### Who may reach the dashboard's port
 
 The dashboard does not ask the controller for a certificate, so any Pod that may
@@ -697,6 +700,8 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+          podSelector:
+            matchLabels: { app.kubernetes.io/component: controller }
       ports:
         - { protocol: TCP, port: 8443 }
         - { protocol: TCP, port: 8081 }

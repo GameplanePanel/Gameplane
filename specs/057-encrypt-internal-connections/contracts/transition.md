@@ -69,7 +69,7 @@ Preflight Job `gameplane-pki-preflight`, before anything changes:
 |---|---|
 | `gameplane-pki-legacy` missing, or `phase` is `unknown`, and an old authority Secret present | Fail: "upgrade to <transition release> first" |
 | `legacyDependents` not empty | Fail, listing them and the step: restart the server, or remove the pinned agent image |
-| `phase` of `gameplane-pki-status` is `rotating` or `unknown` | Fail: finish the CA replacement first |
+| `phase` of `gameplane-pki-status` is `rotating` or `unknown`, or `ca.crt` of a supplied CA holds more than one certificate | Fail: finish the CA replacement first. A supplied CA has no `phase` of its own, its owner takes the steps |
 | none of the above | Pass |
 
 Then the chart removes the old Secrets, the old Service port entries and the old values. The operator issues from the install CA for every server, including those that were stopped during the whole transition (FR-023), and receivers no longer contain the code path for an old authority.
@@ -85,7 +85,7 @@ The admin starts it with one documented command that sets the annotation `gamepl
 | `finish` | Removes the old CA from `ca.crt`, and so from every Secret | Until every certificate follows, those of game servers included |
 | none | Removes the annotation. Only now `phase` is `current` again | none |
 
-`phase` of `gameplane-pki-status` is `rotating` throughout and `replacementStep` names the step. While the CA cannot be read it keeps the last known value, or is `unknown` when there is none. A CA that has already ended goes from the start straight to `reissue`, because nothing can follow it any more. No Pod restarts. Stopping in any step leaves a working install, and the command can be run again.
+`phase` of `gameplane-pki-status` is `rotating` throughout and `replacementStep` names the step. While the CA cannot be read it keeps the last known value, or is `unknown` when there is none; with the status unreadable too, nothing is written. The bundle is written before the status, so in the step that the status names it holds the CAs of that step. When the bundle cannot be written, the status keeps the step before. A CA that has already ended goes from the start straight to `reissue`, because nothing can follow it any more. No Pod restarts. Stopping in any step leaves a working install, and the command can be run again.
 
 The issuer has no rights in the namespaces of game servers. The operator writes into the ConfigMap `gameplane-pki-servers` which generation of the CA all servers follow, and wakes the reconcile of those that do not. The issuer goes on without this ConfigMap only when the part lists name no operator. A server whose configuration is refused still gets its certificates.
 

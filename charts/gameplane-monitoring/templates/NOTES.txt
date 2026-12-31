@@ -4,8 +4,9 @@ Gameplane monitoring is installed for the release in namespace {{ .Release.Names
 {{- if $m.enabled }}
 
 Configure Prometheus monitor label selectors AND discovery of the release
-namespace. Verify agent and tunnel targets have up=1. Every target needs the
-certificate in the Secret gameplane-pki-monitoring; the monitors name it.
+namespace. Verify agent and tunnel targets have up=1. Every part of Gameplane
+asks for the certificate in the Secret gameplane-pki-monitoring; the monitors
+name it.{{ if gt (int $install.databaseInstances) 0 }} The panel database is scraped without it.{{ end }}
 See docs/monitoring.md and docs/examples/monitoring for a complete configuration.
 {{- if $m.externallyManagedPolicy }}
 External scrape policies are selected: this setting opens no network access.

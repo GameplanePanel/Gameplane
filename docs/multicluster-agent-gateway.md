@@ -152,6 +152,14 @@ template lookup. RCON module actions use the gateway. Stdin module actions use t
 selected Kubernetes client and verify workload ownership before attach; Kubernetes
 attach does not support atomic UID preconditions, so this is a preflight check.
 
+Registry browsing resolves the selected GameServer and GameTemplate before it
+uses the central provider configuration. Modpack and mod-ID updates go to that
+cluster, with resource-version and UID protection, and the remote operator
+applies the game configuration. They retry a bounded number of Kubernetes
+version conflicts only while the server's UID, original spec and ownership
+grants are unchanged. A concurrent configuration or ownership edit stays a
+conflict, and transport failures are not retried.
+
 ## Failure and rotation behavior
 
 The central API reads the registration and credential from its management store
@@ -180,14 +188,40 @@ Capture files use a separate allowlisted gateway route:
 /v1/clusters/{cluster}/namespaces/{namespace}/servers/{name}/uids/{serverUID}/captures/{captureName}/uids/{captureUID}/file
 ```
 
-Only GET and DELETE are supported. The gateway checks the live server, capture
+Only GET and DELETE are supported. No client-supplied host, port or filesystem
+path is accepted. Downloads keep Range handling, streaming and synchronous
+audit. The gateway checks the live server, capture
 ownership, completion state and retention before reaching the fixed local capture
 sidecar port (9091). The sidecar verifies the server and capture UIDs against
-persisted file identity, including after a restart. Remote deletion removes the
-file before deleting its NetworkCapture resource; an unavailable gateway leaves
-the resource available for retry. Local and remote requests both require
-a file bound to the original UIDs. For older files or a local
+persisted file identity, including after a restart. Local and remote requests
+both require a file bound to the original UIDs. For older files or a local
 `fileCleanupUnconfirmed` warning, follow [capture cleanup recovery](gateway-install.md#capture-cleanup-recovery).
+
+Remote deletion removes the file before it deletes the NetworkCapture resource,
+with a UID precondition. It needs a 204 cleanup acknowledgement, or a 410 that
+confirms both the identity and the PCAP are absent. Any other result keeps the
+resource for a retry. The sidecar keeps an identity tombstone, so repeating a
+cleanup for the same UID after a lost response is safe. Local deletion also
+verifies both UIDs, but can succeed with a `fileCleanupUnconfirmed` warning.
+
+The API skips the remote cleanup only for a capture that the operator marked
+Completed with a current `SidecarStopped=True` condition, reason
+`never_started`, and that never had a `gameplane.local/capture-pod-uid`
+annotation. A capture with an empty, Pending or Running phase must be stopped
+with `:capture-stop` first. A Failed phase, a missing completion time, a 404 or
+a gateway error does not prove that no file exists.
+
+```mermaid
+flowchart TD
+    start["DELETE capture on a remote cluster"] --> phase{"Phase Completed, Failed or Expired?"}
+    phase -- "No: empty, Pending or Running" --> stop["409: stop the capture first"]
+    phase -- "Yes" --> never{"Completed, never_started, no pod UID annotation?"}
+    never -- "Yes" --> delete["Delete CR with UID precondition"]
+    never -- "No" --> cleanup["Gateway DELETE of capture file"]
+    cleanup -- "204 or 410" --> delete
+    cleanup -- "Other status, transport error or unavailable sidecar" --> retain["503: CR retained for retry"]
+    delete --> done["Success"]
+```
 
 `GET /servers/{name}/capabilities` reports the selected server identity and its
 cluster's capture support, enabled state, retention limits and start defaults.
@@ -197,5 +231,14 @@ permissions still come from normal server and capture authorization. Historical
 downloads remain available when a cluster disables new captures, provided its
 gateway and bound files remain accessible.
 
-See [remote parity design and acceptance](remote-parity.md) for the test matrix
-and the boundary between server operations and central administration.
+## What stays central
+
+Users, provider credentials, the module catalog, installation administration and
+node enrollment are managed centrally. Clusters keep independent game workloads
+and storage. Cross-cluster scheduling and migration are not supported.
+
+## Tests
+
+`TestMultiCluster_GatewayParity` runs a real gateway between two Kubernetes
+clusters. See the [e2e specification](../test/e2e/specs.md) and
+[contributing](contributing.md#testing).

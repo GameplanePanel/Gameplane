@@ -36,8 +36,10 @@ cd "$(dirname "$0")"
 # Login tally (operator bucket): TestGameServer_SecurityOverrideAppliesOnRestart
 # does zero logins. TestAPI_SecurityOverride_PermissionAndRootRule adds one
 # e2e-admin login and one login as its own custom-role user (two logins).
+# TestAPI_VersionedAddresses adds one e2e-admin login (five in this bucket).
 bucket_operator() { cat <<'EOF'
 TestHelmInstall_AllPodsReady
+TestAPI_VersionedAddresses
 TestHelmInstall_OperatorSecretNamespaceBoundary
 TestHelmInstall_AllCRDsPresent
 TestHelmInstall_CRDApplyHookRunsOnFreshInstall
@@ -457,6 +459,11 @@ EOF
 # One admin login.
 bucket_upgrade_split() { printf '%s\n' TestUpgrade_SplitCharts; }
 
+# The same start from the first public release (v0.2.0-beta.3), with the two
+# stops the upgrade guides ask for on the way to the working tree: v0.6.5 and
+# v0.7.0. Set up like upgrade-split. Two logins per stop.
+bucket_upgrade_first_release() { printf '%s\n' TestUpgrade_FromFirstRelease; }
+
 # Runs alone after the normal PostgreSQL API buckets: upgrades the populated
 # release and stops/restores its database. No parallel tests may share it.
 bucket_postgres_availability() { cat <<'EOF'
@@ -510,6 +517,7 @@ EOF
 # Dedicated release: enables real PSA enforcement and privileged diagnostics.
 bucket_restricted_workloads() { cat <<'EOF'
 TestRestrictedWorkloads_NodeCaptureAndTokenRotation
+TestRestrictedWorkloads_ImageDefaultUser
 EOF
 }
 
@@ -693,6 +701,129 @@ TestDatabaseChoice_SQLiteVolumeSurvivesUninstall
 EOF
 }
 
+# The features-* buckets close the gaps that test/e2e/features.json lists: each
+# test covers claims of FEATURES.md that no older test proves. They are ordinary
+# buckets, so a change to a component runs every one of its tests here as well.
+# featureAdmin (feature_helpers_e2e_test.go) shares one admin session in each
+# bucket, so the login budget only pays for the users a test signs in itself.
+# deploy/kind/features.sh installs what a bucket needs beside the default chart.
+
+# features-servers: Game servers: console protocols, files, mods, players, clones and events.
+# FeatureServers_Namespaces and _StandaloneRegistryKeys change or add a Helm
+# release and do not run in parallel. Downloads come from the public registries.
+bucket_features_servers() { cat <<'EOF'
+TestFeatureServers_Clone
+TestFeatureServers_ConsoleProtocols
+TestFeatureServers_EventsAndPhase
+TestFeatureServers_Files
+TestFeatureServers_GracefulStop
+TestFeatureServers_KeyedRegistries
+TestFeatureServers_Logs
+TestFeatureServers_ModUpdates
+TestFeatureServers_Modpack
+TestFeatureServers_Namespaces
+TestFeatureServers_OwnershipAndDelegation
+TestFeatureServers_PTYActions
+TestFeatureServers_Players
+TestFeatureServers_Registries
+TestFeatureServers_SettingsConfig
+TestFeatureServers_StandaloneRegistryKeys
+TestFeatureServers_SteamNames
+TestFeatureServers_Wipe
+EOF
+}
+
+# features-content: Modules, module sources, schedules, backup repositories and the Helm
+# options. Needs the `modules` submodule, oras, cosign and python3 with PyYAML.
+bucket_features_content() { cat <<'EOF'
+TestFeatureContent_ActionInputValidation
+TestFeatureContent_BackupQuiesceDefault
+TestFeatureContent_EditorSchemas
+TestFeatureContent_GitSource
+TestFeatureContent_GpModuleCLI
+TestFeatureContent_HTTPArchiveSource
+TestFeatureContent_HelmDashboard
+TestFeatureContent_HelmOptions
+TestFeatureContent_ModuleSpecs
+TestFeatureContent_PublishSignedBundle
+TestFeatureContent_ResticRepositories
+TestFeatureContent_ReusedClaims
+TestFeatureContent_ScheduleTimesAndKeepAll
+TestFeatureContent_UnreachableSourceModule
+TestFeatureContent_VersionLoaderSwitch
+EOF
+}
+
+# features-network: Addresses, tunnels, DNS, idle sleep and wake. Runs on Cilium; the idle
+# tests wait out the real five-minute floor.
+bucket_features_network() { cat <<'EOF'
+TestFeatureNetwork_AddressManagers
+TestFeatureNetwork_ClusterIPAndNodePort
+TestFeatureNetwork_DNS
+TestFeatureNetwork_IdleSleepAndWake
+TestFeatureNetwork_IdleStaleHeartbeat
+TestFeatureNetwork_SourceRanges
+TestFeatureNetwork_TunnelWhileAsleep
+TestFeatureNetwork_WakeProtocols
+TestFeatureNetwork_WakeWindows
+EOF
+}
+
+# features-alerts: Notifications, telemetry, metrics and system logs, with a real Prometheus.
+bucket_features_alerts() { cat <<'EOF'
+TestFeatureAlerts_BundledReceiver
+TestFeatureAlerts_Metrics
+TestFeatureAlerts_MonitoringObjects
+TestFeatureAlerts_Notifications
+TestFeatureAlerts_StandaloneTelemetryProvider
+TestFeatureAlerts_SystemLogs
+TestFeatureAlerts_TelemetryReport
+EOF
+}
+
+# features-access: Sign-in, sharing, audit, network policies and release keys. Adds a second
+# panel-only release in e2e-features-access.
+bucket_features_access() { cat <<'EOF'
+TestFeatureAccess_AccountRemoval
+TestFeatureAccess_AuditSinksAndScopes
+TestFeatureAccess_AuditTrail
+TestFeatureAccess_CSRF
+TestFeatureAccess_ControlPlaneHardening
+TestFeatureAccess_GameSidecars
+TestFeatureAccess_IsolatedPanel
+TestFeatureAccess_PasswordRedaction
+TestFeatureAccess_PrimaryAdminOnly
+TestFeatureAccess_ReleaseKeyChain
+TestFeatureAccess_ShareFollowsCreator
+TestFeatureAccess_SignInSettings
+TestFeatureAccess_Syslog
+TestFeatureAccess_ThemeHTTPSource
+TestFeatureAccess_TrustedProxy
+TestFeatureAccess_UnlabelledSecrets
+EOF
+}
+
+# features-clusters: Several sites and the standalone panel. Needs two kind clusters and
+# docker compose, like the multicluster bucket.
+bucket_features_clusters() { cat <<'EOF'
+TestFeatureClusters_ClusterOps
+TestFeatureClusters_ComposeBinding
+TestFeatureClusters_DialGuard
+TestFeatureClusters_FleetAcrossSites
+TestFeatureClusters_Gateway
+TestFeatureClusters_Inventory
+TestFeatureClusters_ModWrites
+TestFeatureClusters_ProvisionedKey
+TestFeatureClusters_StandalonePanel
+EOF
+}
+
+# features-storage: Backups from CSI volume snapshots, on the hostpath test driver.
+bucket_features_storage() { cat <<'EOF'
+TestFeatureStorage_VolumeSnapshotBackup
+EOF
+}
+
 # addons owns its cluster: one test uninstalls and reinstalls an add-on
 # release (spec 058) that other buckets rely on, the others install
 # panel-only releases in their own namespaces and upgrade them across the split.
@@ -721,7 +852,7 @@ EOF
 }
 
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single internal-tls
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split upgrade-first-release postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single internal-tls features-servers features-content features-network features-alerts features-access features-clusters features-storage
 }
 
 list_bucket() {
@@ -738,6 +869,7 @@ list_bucket() {
 	multicluster) bucket_multicluster ;;
 	upgrade) bucket_upgrade ;;
 	upgrade-split) bucket_upgrade_split ;;
+	upgrade-first-release) bucket_upgrade_first_release ;;
 	postgres-availability) bucket_postgres_availability ;;
 	postgres-pitr) bucket_postgres_pitr ;;
 	postgres-upgrade) bucket_postgres_upgrade ;;
@@ -761,6 +893,13 @@ list_bucket() {
 	bundled-db-single) bucket_bundled_db_single ;;
 	internal-tls) bucket_internal_tls ;;
 	monitoring) bucket_monitoring ;;
+	features-servers) bucket_features_servers ;;
+	features-content) bucket_features_content ;;
+	features-network) bucket_features_network ;;
+	features-alerts) bucket_features_alerts ;;
+	features-access) bucket_features_access ;;
+	features-clusters) bucket_features_clusters ;;
+	features-storage) bucket_features_storage ;;
 	*)
 		echo "unknown bucket: $1 (known: $(bucket_names | tr '\n' ' '))" >&2
 		exit 2

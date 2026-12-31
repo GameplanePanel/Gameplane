@@ -317,10 +317,8 @@ func (r *GameServerReconciler) reconcileTemplateRevision(ctx context.Context, gs
 			if err := r.GameWorkloadPolicy.validate(gs, target); err != nil {
 				return effective, false, workloadPolicyRejection{err}
 			}
-			if r.RestrictedWorkloads {
-				if err := validateRestrictedSecurity(resolveGameSecurity(target, gs)); err != nil {
-					return nil, false, err
-				}
+			if err := r.validateWorkloadIdentity(resolveGameSecurity(target, gs)); err != nil {
+				return nil, false, err
 			}
 			drained, err := r.templateWorkloadDrained(ctx, gs)
 			if err != nil || !drained {
@@ -400,10 +398,8 @@ func (r *GameServerReconciler) reconcileTemplateRevision(ctx context.Context, gs
 			if err := r.GameWorkloadPolicy.validate(gs, target); err != nil {
 				return effective, false, workloadPolicyRejection{err}
 			}
-			if r.RestrictedWorkloads {
-				if err := validateRestrictedSecurity(resolveGameSecurity(target, gs)); err != nil {
-					return nil, false, err
-				}
+			if err := r.validateWorkloadIdentity(resolveGameSecurity(target, gs)); err != nil {
+				return nil, false, err
 			}
 			// Do not replace an unrelated restart or already-issued stop.
 			pending, err := backupLifecycleTransitionPending(ctx, r.wipeReader(), gs)
@@ -557,7 +553,7 @@ func (r *GameServerReconciler) preserveBaselinePodTemplate(ctx context.Context, 
 	}
 	// Provenance initialization must not suppress a real security upgrade.
 	// This also covers installing credential isolation and revisions together.
-	if ss.Spec.Template.Spec.AutomountServiceAccountToken == nil || *ss.Spec.Template.Spec.AutomountServiceAccountToken || r.RestrictedWorkloads != (ss.Spec.Template.Annotations[workloadSecurityLabel] == "restricted") {
+	if ss.Spec.Template.Spec.AutomountServiceAccountToken == nil || *ss.Spec.Template.Spec.AutomountServiceAccountToken || r.RestrictedWorkloads != (ss.Spec.Template.Annotations[workloadSecurityLabel] != "") {
 		return false, nil
 	}
 	for _, c := range ss.Spec.Template.Spec.Containers {

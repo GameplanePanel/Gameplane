@@ -69,6 +69,9 @@ type Issuer struct {
 	// replacement, or the pass of an issuer before this one.
 	progress   replacement
 	remembered bool
+	// unpublished is the CA that progress belongs to until its bundle and
+	// that progress are published.
+	unpublished *pki.CA
 
 	mu       sync.Mutex
 	snapshot Snapshot
@@ -178,8 +181,15 @@ func (i *Issuer) Pass(ctx context.Context) error {
 
 	i.remember(ctx)
 	ca, err := i.authority(ctx)
+	if err != nil && !i.remembered {
+		// Neither the CA nor the last status can be read. What is published may
+		// be the step of a replacement, so it stays until one of them can.
+		return err
+	}
 	if err != nil {
-		return errors.Join(err, i.publish(ctx, nil, i.progress, err))
+		// What an earlier pass saw but could not publish goes out now, the
+		// bundle before the step.
+		return errors.Join(err, i.publish(ctx, i.unpublished, i.progress, err))
 	}
 	lists, err := i.cfg.Store.PartLists(ctx)
 	if err != nil {
@@ -215,7 +225,16 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	err = errors.Join(problems...)
 	operator := slices.ContainsFunc(parts, func(p Part) bool { return p.Role == pki.RoleOperator })
 	progress, replaceErr := i.replace(ctx, ca, err == nil, operator)
-	i.progress = progress
+	if progress.changed != nil {
+		// Whoever copies the bundle in the step that the status names must find
+		// what belongs to that step.
+		ca = progress.changed
+		i.mu.Lock()
+		i.snapshot.CAFingerprint, i.snapshot.CANotAfter = ca.Fingerprint(), ca.NotAfter()
+		i.mu.Unlock()
+	}
+	// What this pass saw is newer than any status.
+	i.progress, i.remembered, i.unpublished = progress, true, ca
 	err = errors.Join(err, replaceErr)
 	return errors.Join(err, i.publish(ctx, ca, progress, err))
 }
@@ -405,9 +424,15 @@ func (i *Issuer) publish(ctx context.Context, ca *pki.CA, progress replacement, 
 	now := i.cfg.Now()
 	due := now.Sub(i.publishedAt) >= publishInterval
 	if !due && maps.EqualFunc(objects, i.lastPublished, maps.Equal[map[string]string, map[string]string]) {
+		i.unpublished = nil
 		return nil
 	}
-	for name, data := range objects {
+	// The bundle goes first: the status says when it can be copied.
+	for _, name := range []string{CABundle, Status} {
+		data, ok := objects[name]
+		if !ok {
+			continue
+		}
 		written := maps.Clone(data)
 		if name == Status {
 			written["observedAt"] = now.UTC().Format(time.RFC3339)
@@ -416,6 +441,6 @@ func (i *Issuer) publish(ctx context.Context, ca *pki.CA, progress replacement, 
 			return fmt.Errorf("publish %s: %w", name, err)
 		}
 	}
-	i.lastPublished, i.publishedAt = objects, now
+	i.lastPublished, i.publishedAt, i.unpublished = objects, now, nil
 	return nil
 }

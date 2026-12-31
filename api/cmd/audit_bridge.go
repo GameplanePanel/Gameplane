@@ -48,9 +48,15 @@ func (b *bridgeTarget) current() audit.WebhookTarget {
 		return audit.WebhookTarget{}
 	}
 	url := strings.TrimSpace(status.Record.Bridge.WebhookURL)
+	rest, plain := strings.CutPrefix(url, "http://")
+	if plain {
+		url = "https://" + rest
+	}
 	if !bundledServiceURL(url, bridgeService, b.namespace) {
-		rest, plain := strings.CutPrefix(url, "http://")
-		return audit.WebhookTarget{Waiting: plain && bundledServiceURL("https://"+rest, bridgeService, b.namespace)}
+		return audit.WebhookTarget{}
+	}
+	if plain {
+		return audit.WebhookTarget{Waiting: true}
 	}
 	auth := b.auth
 	if auth == "" {

@@ -119,7 +119,7 @@ The message names the parts and the step. A hook is used, and not a `lookup` in 
 
 **Decision.** nginx in the web Pod serves HTTPS on 8443 with a certificate of the install CA and asks for no client certificate. The chart's Ingress objects point at the new port and set `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`. The documentation gives the equivalent for Traefik and for a Gateway API controller, how to make the controller verify web's certificate (the CA is published in a ConfigMap), and a client certificate for the controller as an optional step.
 
-With `web.enabled=false` the API opens a second port, HTTPS without client certificate, that serves the routes a browser uses and is the Ingress backend. The mTLS port is unchanged.
+With `web.enabled=false` the API opens a second port, HTTPS without client certificate, that serves the routes web would pass on and is the Ingress backend. The mTLS port is unchanged.
 
 The telemetry receiver's dashboard follows the same rule: HTTPS, its token as today, and its `/metrics` moves to the mTLS metrics port.
 

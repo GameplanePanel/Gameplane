@@ -196,6 +196,10 @@ cd test/e2e/cmd/scale-bench
 ./run.sh down
 ```
 
+`make scale-stability DURATION=4h` does the first two steps from the repository
+root. Both forms also run on a disposable cluster you name, see
+[test clusters](contributing.md#test-clusters).
+
 The result is `tmp/scale-bench/soak.md` in the repository, rewritten after
 every cycle. It starts with the verdict and the list of problems. The
 [README](../test/e2e/cmd/scale-bench/README.md) explains the options and what

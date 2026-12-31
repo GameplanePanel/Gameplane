@@ -326,7 +326,7 @@ Authentik sends the group names in the `groups` claim. Suppose you want:
 - members of `gameplane login only` to get the custom `login-only` role
 - everyone else to be refused
 
-Create the `login-only` role first (Users & RBAC → Roles), then set the rules in the Authentik provider. Helm values:
+Create the `login-only` role first (Users & RBAC → Panel Roles), then set the rules in the Authentik provider. Helm values:
 
 ```yaml
 api:
@@ -448,7 +448,7 @@ For this checkout, use the `registry` and `tag` from the
 
 ```bash
 helm install gameplane ./charts/gameplane \
-  --namespace gameplane \
+  --namespace gameplane-system --create-namespace \
   --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
   --set api.oidc.enabled=true \
   --set api.oidc.issuer="https://keycloak.example.com/realms/master" \
@@ -537,7 +537,7 @@ A user whose role was set by hand (role source `manual`) always signs in with th
 
 ## Managing Role Mappings from the Dashboard
 
-Once a Gameplane instance is running with Helm-seeded role mappings, admins can override any role's group list directly from the dashboard — **no Helm upgrade or API restart required**. Changes take effect on the next OIDC login for that user.
+Once a Gameplane instance is running with Helm-seeded role mappings, admins can override the Helm role rules and fallback directly from the dashboard — **no Helm upgrade or API restart required**. Changes take effect on the next OIDC login for that user.
 
 ### Override a Role's Group Mapping
 
@@ -551,7 +551,7 @@ Once a Gameplane instance is running with Helm-seeded role mappings, admins can 
 
 5. Click **Save role rules**.
 
-The override takes effect immediately on the very next OIDC login for that role — no API restart, no `helm upgrade`, no redeployment. Users who already hold that role keep it on their current session; users on new logins are assigned roles based on the updated mapping.
+The override takes effect immediately on the very next OIDC login — no API restart, no `helm upgrade`, no redeployment. Users who already hold that role keep it on their current session; users on new logins are assigned roles based on the updated mapping.
 
 ### Reset a Role Back to Its Helm Default
 

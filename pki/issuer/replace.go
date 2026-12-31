@@ -47,6 +47,8 @@ type replacement struct {
 	settled bool
 	// unknown is true while nobody could tell whether one runs.
 	unknown bool
+	// changed is the CA that this step wrote, nil when it wrote none.
+	changed *pki.CA
 }
 
 func (r replacement) status() map[string]string {
@@ -113,7 +115,8 @@ func (i *Issuer) replace(ctx context.Context, ca *pki.CA, healthy, servers bool)
 		return replacement{step: step}, fmt.Errorf("%s has the annotation %s=%q, want %q", CASecret, ReplaceKey, step, ReplaceStart)
 	}
 
-	if _, err := pki.ParseCA(data[pki.CAFile], data[CAKeyFile]); err != nil {
+	written, err := pki.ParseCA(data[pki.CAFile], data[CAKeyFile])
+	if err != nil {
 		return replacement{step: step}, fmt.Errorf("replace the CA: %w", err)
 	}
 	changed := *i.lastCA
@@ -126,9 +129,10 @@ func (i *Issuer) replace(ctx context.Context, ca *pki.CA, healthy, servers bool)
 	if err := i.cfg.Store.UpdateSecret(ctx, &changed); err != nil {
 		return replacement{step: step}, fmt.Errorf("replace the CA: %w", err)
 	}
+	i.lastCA = &changed // Restored from here when somebody deletes it now.
 	i.cfg.Log.Info("replacing the CA", "from", step, "to", next)
 	// The certificates follow with the next pass.
-	return replacement{step: next}, nil
+	return replacement{step: next, changed: written}, nil
 }
 
 // settled reports whether every certificate follows ca, and whether it has for
