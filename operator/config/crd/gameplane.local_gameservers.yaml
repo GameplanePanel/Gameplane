@@ -3393,6 +3393,11 @@ spec:
                   observed as Ready.
                 format: date-time
                 type: string
+              storageClassName:
+                description: |-
+                  StorageClassName is the StorageClass of the server's data volume, read
+                  from the volume claim itself. Empty until the claim exists.
+                type: string
               templateRevision:
                 description: |-
                   TemplateRevision is a read model; operator-owned annotations and immutable

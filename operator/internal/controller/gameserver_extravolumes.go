@@ -6,7 +6,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -26,20 +25,6 @@ func effectiveExtraVolumes(
 		return gs.Spec.Storage.Extra
 	}
 	return tmpl.Spec.Storage.Extra
-}
-
-// extraVolumeStorageClass resolves the StorageClassName extra PVCs are
-// created with: the GameServer's override if set, else the template's —
-// identical precedence to the primary data PVC (reconcilePVC) and the
-// per-(version+loader) mod PVCs (reconcileModPVC), so all of a server's
-// volumes land in the same storage class by default.
-func extraVolumeStorageClass(
-	gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate,
-) *string {
-	if gs.Spec.Storage != nil && gs.Spec.Storage.StorageClassName != nil {
-		return gs.Spec.Storage.StorageClassName
-	}
-	return tmpl.Spec.Storage.StorageClassName
 }
 
 // extraVolumePodName is the pod Volume name for an extra volume (DNS-1123
@@ -114,14 +99,20 @@ func extraVolumeMounts(
 // list is deliberately left in place — GC'd only when the GameServer itself
 // is deleted via the owner reference — so editing spec.storage.extra can
 // never silently destroy a directory's persistent data.
-// StorageClass precedence: per-volume override (GameServer.Spec.Storage.StorageClassName)
-// > template default (GameTemplate.Spec.Storage.StorageClassName)
-// > install-time default (r.DefaultStorageClassName) > cluster default.
+// StorageClass precedence: newVolumeStorageClass, with the data PVC's class.
 func (r *GameServerReconciler) reconcileExtraPVCs(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate,
 ) error {
-	sc := extraVolumeStorageClass(gs, tmpl)
-	for _, ev := range effectiveExtraVolumes(gs, tmpl) {
+	extras := effectiveExtraVolumes(gs, tmpl)
+	if len(extras) == 0 {
+		return nil
+	}
+	dataClass, err := dataVolumeStorageClass(ctx, r.Client, gs)
+	if err != nil {
+		return err
+	}
+	sc := r.newVolumeStorageClass(gs, tmpl, dataClass)
+	for _, ev := range extras {
 		pvc := &corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{Name: extraPVCName(gs, ev.Name), Namespace: gs.Namespace},
 		}
@@ -129,11 +120,7 @@ func (r *GameServerReconciler) reconcileExtraPVCs(
 			if pvc.ResourceVersion == "" {
 				pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 				pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: ev.Size}
-				if sc != nil {
-					pvc.Spec.StorageClassName = sc
-				} else if r.DefaultStorageClassName != "" {
-					pvc.Spec.StorageClassName = ptr.To(r.DefaultStorageClassName)
-				}
+				pvc.Spec.StorageClassName = sc
 			}
 			return nil
 		})

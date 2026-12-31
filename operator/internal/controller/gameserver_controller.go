@@ -30,7 +30,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -278,7 +277,9 @@ type GameServerReconciler struct {
 	// Empty string means use the cluster's default StorageClass.
 	// Precedence: GameServer.Spec.Storage.StorageClassName (explicit override) >
 	// GameTemplate.Spec.Storage.StorageClassName (template default) >
-	// DefaultStorageClassName (install-time default) > cluster default.
+	// DefaultStorageClassName (install-time default) > cluster default. Extra
+	// and mod PVCs follow the data PVC's class before the template's; see
+	// newVolumeStorageClass.
 	DefaultStorageClassName string
 }
 
@@ -973,13 +974,7 @@ func (r *GameServerReconciler) reconcilePVC(
 		if pvc.ResourceVersion == "" {
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 			pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: size}
-			if gs.Spec.Storage != nil && gs.Spec.Storage.StorageClassName != nil {
-				pvc.Spec.StorageClassName = gs.Spec.Storage.StorageClassName
-			} else if tmpl.Spec.Storage.StorageClassName != nil {
-				pvc.Spec.StorageClassName = tmpl.Spec.Storage.StorageClassName
-			} else if r.DefaultStorageClassName != "" {
-				pvc.Spec.StorageClassName = ptr.To(r.DefaultStorageClassName)
-			}
+			pvc.Spec.StorageClassName = r.newVolumeStorageClass(gs, tmpl, "")
 			// Seed the volume from a CSI VolumeSnapshot when requested
 			// (this is how volume-snapshot Restores stand up a new server).
 			// DataSource is immutable once the PVC binds, so it only ever
