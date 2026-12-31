@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowLeft, ArrowRight, Check, ExternalLink, Loader2, Megaphone, X } from "lucide-react";
@@ -1047,6 +1047,8 @@ const PLACEMENT_LABELS = defineMessages({
   gpu: { id: "web.routes.create_server.node_placement_gpu", defaultMessage: "GPU-enabled", description: "Create server: node placement option requiring a GPU-capable node" },
 });
 
+type ReviewRow = [string, ReactNode];
+
 /**
  * Review step: a read-only summary of every earlier step, with an Edit link
  * per section. Password-type config values are masked, and the reservation
@@ -1061,10 +1063,10 @@ function Review({ state, onEdit, location, cluster, storageClasses }: { state: W
     {
       key: "template",
       title: intl.formatMessage(REVIEW_LABELS.template),
-      rows: [[intl.formatMessage(REVIEW_LABELS.template), state.template ? text(moduleIds.templateDisplayName, state.template.spec.displayName) : empty]] as Array<[string, string]>,
+      rows: [[intl.formatMessage(REVIEW_LABELS.template), state.template ? text(moduleIds.templateDisplayName, state.template.spec.displayName) : empty]] as ReviewRow[],
     },
     ...(hasVersions
-      ? [{ key: "version", title: intl.formatMessage(REVIEW_LABELS.version), rows: [[intl.formatMessage(REVIEW_LABELS.version), state.customVersion ? customVersionLabel(intl, state.template?.spec.customVersion, { ...state.customVersion, version: state.customVersion.version.trim() }) : state.version || empty]] as Array<[string, string]> }]
+      ? [{ key: "version", title: intl.formatMessage(REVIEW_LABELS.version), rows: [[intl.formatMessage(REVIEW_LABELS.version), state.customVersion ? customVersionLabel(intl, state.template?.spec.customVersion, { ...state.customVersion, version: state.customVersion.version.trim() }) : state.version || empty]] as ReviewRow[] }]
       : []),
     {
       key: "configure",
@@ -1081,10 +1083,13 @@ function Review({ state, onEdit, location, cluster, storageClasses }: { state: W
             ]
           : []),
         [intl.formatMessage(REVIEW_LABELS.storage), storageClasses
-          ? intl.formatMessage({ id: "web.routes.create_server.review_storage_value", defaultMessage: "{size} · {storageClass}", description: "Create server: review value of the Storage row; {size} is the size, such as 20Gi, and {storageClass} the storage class or the word Default" }, { size: state.storageSize, storageClass: state.storageClass || defaultStorageClassLabel(intl, storageClasses, state.template?.spec.storage?.storageClassName) })
+          ? intl.formatMessage({ id: "web.routes.create_server.review_storage_value", defaultMessage: "{size} · {storageClass}", description: "Create server: review value of the Storage row; {size} is the size, such as 20Gi, and {storageClass} the storage class or the word Default" }, {
+              size: <span key="size">{state.storageSize}</span>,
+              storageClass: <span key="storageClass">{state.storageClass || defaultStorageClassLabel(intl, storageClasses, state.template?.spec.storage?.storageClassName)}</span>,
+            })
           : state.storageSize],
         [intl.formatMessage(REVIEW_LABELS.placement), intl.formatMessage(PLACEMENT_LABELS[state.nodePlacement])],
-      ] as Array<[string, string]>,
+      ] as ReviewRow[],
     },
     {
       key: "network",
@@ -1103,9 +1108,9 @@ function Review({ state, onEdit, location, cluster, storageClasses }: { state: W
         ...(state.expose === "LoadBalancer"
           ? [[intl.formatMessage(REVIEW_LABELS.ip_allow_list), parseSourceRanges(state.sourceRanges).join(", ") || intl.formatMessage(REVIEW_LABELS.all_sources)] as [string, string]]
           : []),
-      ] as Array<[string, string]>,
+      ] as ReviewRow[],
     },
-  ] as Array<{ key: StepKey; title: string; rows: Array<[string, string]> }>;
+  ] as Array<{ key: StepKey; title: string; rows: ReviewRow[] }>;
   return (
     <div className="space-y-4 text-sm">
       {sections.map((sec) => (
