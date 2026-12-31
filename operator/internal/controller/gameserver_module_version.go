@@ -27,7 +27,7 @@ func (r *GameServerReconciler) recordModuleVersion(ctx context.Context, gs *game
 	if err != nil {
 		return fmt.Errorf("read GameTemplate for the module version: %w", err)
 	}
-	version, err := serverModuleVersion(gs, effective, &installed)
+	version, revision, err := serverModuleVersion(gs, effective, &installed)
 	if err != nil || version == "" {
 		return err
 	}
@@ -36,6 +36,7 @@ func (r *GameServerReconciler) recordModuleVersion(ctx context.Context, gs *game
 		annotations = map[string]string{}
 	}
 	annotations[gameplanev1alpha1.AnnotationServerModuleVersion] = version
+	annotations[gameplanev1alpha1.AnnotationServerModuleRevision] = revision
 	if annotations[gameplanev1alpha1.AnnotationServerNotesSeen] == "" {
 		// The first record is the baseline. A new server has nothing to catch up
 		// on, and a server from before this feature gets no old notices.
@@ -53,35 +54,41 @@ func (r *GameServerReconciler) recordModuleVersion(ctx context.Context, gs *game
 	return nil
 }
 
-// serverModuleVersion is the module version behind the template that gs runs.
-// While gs waits for a newer template, that is the version kept with its snapshot
-// or, for a snapshot from before this feature, the last one recorded. It is empty
-// when the template does not come from a module.
-func serverModuleVersion(gs *gameplanev1alpha1.GameServer, effective, installed *gameplanev1alpha1.GameTemplate) (string, error) {
+// serverModuleVersion is the module version behind the template that gs runs, and
+// the hash of that template's content. While gs waits for a newer template, that
+// is the version recorded for the same content, or else the one kept with its
+// snapshot: a module version that changed nothing in the template leaves the
+// older label on the snapshot. The version is empty when the template does not
+// come from a module.
+func serverModuleVersion(gs *gameplanev1alpha1.GameServer, effective, installed *gameplanev1alpha1.GameTemplate) (version, revision string, err error) {
 	if installed.Labels[gameplanev1alpha1.LabelManagedBy] != gameplanev1alpha1.ManagedByModule {
-		return "", nil
+		return "", "", nil
 	}
 	_, want, err := templateSnapshot(installed)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	_, got, err := templateSnapshot(effective)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if v := installed.Labels[gameplanev1alpha1.LabelModuleVersion]; got == want && modulenotes.ValidVersion(v) {
-		return v, nil
+		return v, got, nil
+	}
+	recorded := gs.Annotations[gameplanev1alpha1.AnnotationServerModuleVersion]
+	if recorded != "" && gs.Annotations[gameplanev1alpha1.AnnotationServerModuleRevision] == got {
+		return recorded, got, nil
 	}
 	if v := effective.Labels[gameplanev1alpha1.LabelModuleVersion]; modulenotes.ValidVersion(v) {
-		return v, nil
+		return v, got, nil
 	}
-	if v := gs.Annotations[gameplanev1alpha1.AnnotationServerModuleVersion]; v != "" {
-		return v, nil
+	if recorded != "" {
+		return recorded, got, nil
 	}
 	// Nothing recorded yet and the server runs an older template. Official
 	// modules keep the version of the template equal to the module's.
 	if v := effective.Spec.Version; modulenotes.ValidVersion(v) {
-		return v, nil
+		return v, got, nil
 	}
-	return "", nil
+	return "", "", nil
 }

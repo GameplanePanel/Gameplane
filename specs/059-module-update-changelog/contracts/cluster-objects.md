@@ -67,6 +67,7 @@ data:
 | Annotation | Written by |
 |---|---|
 | `gameplane.local/module-version` | operator |
+| `gameplane.local/module-version-revision` | operator: content hash of the template that the version was recorded for |
 | `gameplane.local/module-notes-seen` | operator once, then the API on dismiss |
 
-Neither is an input of the game's workload, so a change restarts nothing.
+None is an input of the game's workload, so a change restarts nothing.

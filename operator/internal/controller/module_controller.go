@@ -458,8 +458,9 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 	if !ownedBy(&existing, mod) || existing.DeletionTimestamp != nil {
 		return nil, fmt.Errorf("template %q is owned by a different Module", desired.Name)
 	}
-	// Removing translations also has a ConfigMap and report to reconcile.
-	if existing.Annotations[localesPendingAnnotation] != "" || existing.Annotations[localesProblemsAnnotation] != "" ||
+	// Removing translations also has a ConfigMap and report to reconcile, and
+	// so has a bundle that no longer ships release notes.
+	if r.hasInstalledChangelog(ctx, &existing) || existing.Annotations[localesPendingAnnotation] != "" || existing.Annotations[localesProblemsAnnotation] != "" ||
 		meta.FindStatusCondition(existing.Status.Conditions, gameplanev1alpha1.GameTemplateConditionLocalesValid) != nil {
 		desired.Annotations[localesPendingAnnotation] = bundle.Digest
 	}

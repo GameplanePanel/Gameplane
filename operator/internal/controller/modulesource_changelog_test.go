@@ -157,6 +157,11 @@ func TestStoreChangelogs_FailedRemovalIsRetried(t *testing.T) {
 	if !r.storeChangelogs(t.Context(), notesSource(), nil, first, second, map[string][]byte{"mc": nil}, true) {
 		t.Error("no retry asked")
 	}
+	// Damaged notes still need a confirmation while the old ones are in the way.
+	damaged := offeredEntry("sha256:c")
+	if !r.storeChangelogs(t.Context(), notesSource(), nil, first, damaged, map[string][]byte{"mc": []byte("releases: {")}, true) || damaged[0].ChangelogState != "Invalid" {
+		t.Errorf("state = %q with damaged notes, want Invalid and a retry", damaged[0].ChangelogState)
+	}
 	broken = false
 	third := offeredEntry("sha256:b")
 	r.storeChangelogs(t.Context(), notesSource(), nil, second, third, map[string][]byte{"mc": nil}, true)

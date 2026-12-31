@@ -105,6 +105,12 @@ func (h serverNotesHandler) notice(ctx context.Context, k *kube.Client, b access
 	if err != nil {
 		return out, err
 	}
+	taken := installed
+	if modulenotes.Compare(runs, out.InstalledVersion) > 0 && offered.state == modulenotes.StateAvailable {
+		// The module went back and the server did not: only the offered notes
+		// still reach the version that it runs.
+		taken = offered
+	}
 	floor, ceiling, ahead := seen, out.OfferedVersion, offered
 	if modulenotes.Compare(runs, floor) > 0 {
 		floor = runs
@@ -112,9 +118,9 @@ func (h serverNotesHandler) notice(ctx context.Context, k *kube.Client, b access
 	if modulenotes.Compare(out.InstalledVersion, ceiling) >= 0 {
 		ceiling, ahead = out.InstalledVersion, installed
 	}
-	out.Done = append(out.Done, modulenotes.Important(installed.log.Between(seen, runs))...)
+	out.Done = append(out.Done, modulenotes.Important(taken.log.Between(seen, runs))...)
 	out.Ahead = append(out.Ahead, modulenotes.Important(ahead.log.Between(floor, ceiling))...)
-	out.NotesUnreadable = modulenotes.Compare(runs, seen) > 0 && installed.unreadable() ||
+	out.NotesUnreadable = modulenotes.Compare(runs, seen) > 0 && taken.unreadable() ||
 		modulenotes.Compare(ceiling, floor) > 0 && ahead.unreadable()
 	return out, nil
 }
@@ -170,11 +176,11 @@ func (h serverNotesHandler) dismiss(w http.ResponseWriter, req *http.Request) {
 	if !ok || !currentPodResponse(w, req, k, b) {
 		return
 	}
-	target := b.Server.Target
+	ctx, target := req.Context(), b.Server.Target
 	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(target.Namespace)
 	// The operator writes to the same object often, so a lost race is retried.
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		gs, err := servers.Get(req.Context(), target.Name, metav1.GetOptions{})
+		gs, err := servers.Get(ctx, target.Name, metav1.GetOptions{})
 		if err != nil {
 			return err
 		}
@@ -194,7 +200,7 @@ func (h serverNotesHandler) dismiss(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		_, err = servers.Patch(req.Context(), target.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+		_, err = servers.Patch(ctx, target.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 		return err
 	})
 	if errors.Is(err, errServerVersionMoved) {

@@ -69,7 +69,7 @@ Refusals are `409` with the window content of `GET …/update` under `update`:
 | Code | When |
 |---|---|
 | `module_update_confirmation_required` | an important or unreadable note lies in the range and `confirm` is missing |
-| `module_notes_changed` | `confirm` names another version or fingerprint than the current one |
+| `module_notes_changed` | `confirm` names another version or fingerprint than the current one, or a following module would confirm a version that its source does not offer |
 | `module_up_to_date` | the version to confirm is already installed |
 
 - Moving to an older version or to the installed one needs no confirmation.
