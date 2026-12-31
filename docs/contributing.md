@@ -768,12 +768,12 @@ so inspect the image's tags before re-running the failed jobs.
 
 GHCR creates a new package as private, and the release's consumer
 qualification pulls anonymously. Before the first release that publishes a new
-package (most recently `charts/gameplane-crds`), or right after it if the
+package (most recently the seven add-on charts, `charts/gameplane-<name>`, in v0.7.1 <!-- doc-versions: historical -->), or right after it if the
 qualification stops there, make the package public under GHCR → package →
 *Package settings* → *Change visibility*, then re-run the failed jobs. The
 `github-release` job handles re-runs, so the tag doesn't need to be moved. The
-packages are the component images in the matrix of `release.yaml`, the two charts
-and the module bundles.
+packages are the component images in the matrix of `release.yaml`, the main chart,
+`gameplane-crds`, the add-on charts and the module bundles.
 
 ## Community Visibility & Outreach
 

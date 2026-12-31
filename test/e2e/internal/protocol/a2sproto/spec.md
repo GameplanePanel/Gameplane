@@ -1,6 +1,6 @@
 # A2S (Valve Source Query) Protocol
 
-**Status:** pre-v1 (v0.7.0)  
+**Status:** pre-v1 (v0.7.1)  
 **Module / package:** `test/e2e/internal/protocol/a2sproto`  
 **Dependencies:** stdlib only (Go 1.27+)
 
