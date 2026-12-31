@@ -42,14 +42,14 @@ description: "Task list for 028 split big packages and files"
 - [ ] T010 [US4] PR: AdminSettings (2,478) → `pages/AdminSettings.tsx` + `pages/AdminSettings/<Section>.tsx`, each ≤ 500; its five test files move next to the file they test
 - [ ] T011 [US4] PR: CreateServer (1,351) → `pages/CreateServer.tsx` + sections, each ≤ 500; three test files move
 - [ ] T012 [US4] PR: ThemeSettings (886) and Users (825) → pages + sections
-- [ ] T013 [US4] PR: Servers (680), Backups (642), Dashboard (596) → pages + sections
+- [ ] T013 [US4] PR: Servers (680), Backups (642), Dashboard (596) → pages + sections *Note 2026-12-31: Servers.tsx is split in place (pages/Servers/ServerCard.tsx) and Backups is below 500 lines already; Dashboard remains.*
 - [ ] T014 [US4] PR: `routes/tabs/` → `pages/ServerDetail/tabs/` (OD-8), same file names; Mods (1,290) and Files (670) split into `pages/ServerDetail/tabs/<Tab>/<Part>.tsx`, each ≤ 500
 - [ ] T015 [US4] PR: `routes/tabs/settings/` → `pages/ServerDetail/tabs/settings/` (OD-8), same file names; Networking (1,045) and ShareLinks (658) split into parts, each ≤ 500
 - [ ] T016 [US4] PR: `lib/endpoints.ts` (1,046) split in place, each file ≤ 500
-- [ ] T017 [US4] PR: `components/modules/BuildModuleDialog.tsx` (973) and `components/modules/SourceDialog.tsx` (573) split in place (same folder)
+- [ ] T017 [US4] PR: `components/modules/BuildModuleDialog.tsx` (973) and `components/modules/SourceDialog.tsx` (573) split in place (same folder) *Note 2026-12-31: SourceDialog.tsx is split in place (sourceForm.ts); BuildModuleDialog.tsx remains.*
 - [ ] T018 [US4] PR: `components/CaptureWidget.tsx` (826) split in place
 - [ ] T019 [US4] PR: `components/server/ServerActionsCard.tsx` (658) split in place
-- [ ] T061 [US4] PR: `web/scripts/i18n-migrate.ts` (1,195) split in place into files of ≤ 500 lines under `web/scripts/` (OD-11); `npm run i18n:migrate` entry point unchanged
+- [X] T061 [US4] PR: `web/scripts/i18n-migrate.ts` (1,195) split in place into files of ≤ 500 lines under `web/scripts/` (OD-11); `npm run i18n:migrate` entry point unchanged *Done note 2026-12-31: i18n-migrate.ts and i18n-migrate-{ast,text,transform,check,spaces}.ts*
 - [ ] T020 [US4] For each web PR: sonnet browser smoke test of the moved screens, visual-diff and screenshot jobs green, `web/specs.md` paths updated
 
 **Checkpoint**: no screen code in `web/src/routes/`; no web production file over 500 lines.
@@ -59,15 +59,15 @@ description: "Task list for 028 split big packages and files"
 - [ ] T021 [US2] Scout the whole package once: call graph between the R3 groups, helpers used by several groups, cycles; update the R3 table in `research.md` with any reassignment and its reason
 - [ ] T022 [US2] PR: shared helper package under `api/internal/handlers/` (name from T021) with the multi-group helpers, `semver.go`, `validate.go`
 - [ ] T023 [US2] PR: `mods` group
-- [ ] T024 [US2] PR: `shares` group, `shares.go` (617) split ≤ 500
-- [ ] T025 [US2] PR: `capture` group, `capture.go` (1,569) split ≤ 500; move the `.golangci.yml` gosec path rule for `internal/handlers/capture\.go$` to the new file(s) with the same scope
+- [ ] T024 [US2] PR: `shares` group, `shares.go` (617) split ≤ 500 *Note 2026-12-31: shares.go is split in place; the move to its own package remains.*
+- [ ] T025 [US2] PR: `capture` group, `capture.go` (1,569) split ≤ 500; move the `.golangci.yml` gosec path rule for `internal/handlers/capture\.go$` to the new file(s) with the same scope *Note 2026-12-31: capture.go is split in place (gosec G704 code stayed in capture.go, so the .golangci.yml rule is unchanged); the move to its own package remains.*
 - [ ] T026 [US2] PR: `settings` group, `config.go` (855) split
 - [ ] T027 [US2] PR: `modules` group
-- [ ] T028 [US2] PR: `clusters` group, `cluster.go` (517) and `fleet.go` (780) split
-- [ ] T029 [US2] PR: `servers` group, `resources.go` (759) and `tunnelcreds.go` (523) split
-- [ ] T030 [US2] PR: `access` group, `users.go` (957) split; `api/internal/handlers/` root then holds no resource code
+- [ ] T028 [US2] PR: `clusters` group, `cluster.go` (517) and `fleet.go` (780) split *Note 2026-12-31: cluster.go is split in place; fleet.go and the move to its own package remain.*
+- [ ] T029 [US2] PR: `servers` group, `resources.go` (759) and `tunnelcreds.go` (523) split *Note 2026-12-31: resources.go and tunnelcreds.go are split in place; the move to its own package remains.*
+- [ ] T030 [US2] PR: `access` group, `users.go` (957) split; `api/internal/handlers/` root then holds no resource code *Note 2026-12-31: users.go is split in place; the move to its own package remains.*
 - [ ] T031 [US2] PR: `api/cmd/main.go` (914) split into `package main` files ≤ 500 with the same mount order
-- [ ] T032 [US2] PR: `api/internal/audit/audit.go` (1,050) split in place
+- [X] T032 [US2] PR: `api/internal/audit/audit.go` (1,050) split in place *Done note 2026-12-31: audit.go, webhook.go, chain.go, middleware.go, prune.go*
 - [ ] T033 [US2] PR: `api/internal/auth/oidc.go` (711) split in place
 - [ ] T034 [US2] For each api PR: new `suite_envtest_test.go` per sub-package with envtest tests (OD-6, OD-9); envtest job time before/after in the PR (R5; stop and ask if > +2 min); `api/specs.md` and `docs/agent-architecture.md` paths updated
 
@@ -91,18 +91,18 @@ description: "Task list for 028 split big packages and files"
 
 - [ ] T044 [P] PR: `capture-sidecar/internal/httpserver/handlers.go` (975) split in place *Note 2026-11-17: capture-sidecar moved to its own repo (PR #995, merged); carried into that repo per OD-12; the PR opens there.*
 - [ ] T045 [P] PR: `agent/internal/mods/mods.go` (932) split in place; the `.golangci.yml` path rules for `internal/mods/mods\.go$` and `internal/(mods/mods|files/files)\.go$` follow the code with the same scope
-- [ ] T046 [P] PR: `agent/internal/rcon/battleye.go` (703) split in place
-- [ ] T047 [P] PR: `agent/internal/files/rooted_linux.go` (603) split in place
+- [X] T046 [P] PR: `agent/internal/rcon/battleye.go` (703) split in place *Done note 2026-12-31: battleye.go, battleye_receive.go*
+- [X] T047 [P] PR: `agent/internal/files/rooted_linux.go` (603) split in place *Done note 2026-12-31: rooted_linux.go, rooted_store_linux.go, rooted_remove_linux.go*
 - [ ] T048 [P] PR: `agent/internal/players/players.go` (509) split in place
-- [ ] T049 [P] PR: `i18n/cmd/i18n-check/main.go` (781) split into `package main` files
+- [X] T049 [P] PR: `i18n/cmd/i18n-check/main.go` (781) split into `package main` files *Done note 2026-12-31: main.go, module.go, server.go, report.go*
 
 ## Phase 7: User Story 1 — Small services match the service layout (Priority: P1 for layout, last by OD-1)
 
 - [ ] T050 [US1] PR: `audit-syslog-bridge` → `cmd/main.go` + `internal/<concern>/`; Dockerfile and Makefile `image-audit-syslog` build path; `specs.md` *Note 2026-11-17: audit-syslog-bridge moved to its own repo (PR #995, merged); carried into that repo per OD-12; the PR opens there.*
 - [ ] T051 [US1] PR: `mcp-server` → `cmd/main.go` + `internal/{tools,fixadvice}/`; Dockerfile; `specs.md`, `README.md` *Note 2026-11-17: mcp-server moved to GameplanePanel/mcp (PR #993, merged); carried into that repo per OD-12; the PR opens there.*
-- [ ] T052 [US1] PR: `telemetry-receiver` → `cmd/main.go` + `internal/<concern>/`, `views.go` (733) split; `design-export/`, `web/`, `telemetry-dashboard.pen` stay; Dockerfile, Makefile e2e image target (line 190); `specs.md`
+- [ ] T052 [US1] PR: `telemetry-receiver` → `cmd/main.go` + `internal/<concern>/`, `views.go` (733) split; `design-export/`, `web/`, `telemetry-dashboard.pen` stay; Dockerfile, Makefile e2e image target (line 190); `specs.md` *Note 2026-12-31: views.go is split in place; the move to cmd/ and internal/ remains.*
 - [ ] T053 [US1] PR: `tunnel` → `cmd/main.go` + `internal/<concern>/`, `playit_reporter.go` (525) split; `main_test.go` moves with the code it tests, unsplit, with only the FR-005/OD-6 mechanical edits; the three Dockerfiles; only after #721, #722, #723 merge *Note 2026-11-17: #721, #722, #723 are closed. tunnel moved to its own repo (PR #995, merged); carried into that repo per OD-12; the PR opens there.*
-- [ ] T054 [US1] PR: `sentinel` → `cmd/main.go` + `internal/<concern>/`; `main_test.go` moves with the code it tests, unsplit, with only the FR-005/OD-6 mechanical edits; Dockerfile; only after #729 merges *Note 2026-11-17: #729 is closed, so this gate is met.*
+- [ ] T054 [US1] PR: `sentinel` → `cmd/main.go` + `internal/<concern>/`; `main_test.go` moves with the code it tests, unsplit, with only the FR-005/OD-6 mechanical edits; Dockerfile; only after #729 merges *Note 2026-11-17: #729 is closed, so this gate is met.* *Note 2026-12-31: main.go is split in place; the move to cmd/ and internal/ remains.*
 
 **Checkpoint**: every service in 027 OD-3 has a thin `cmd/main.go` and nothing at its root.
 
