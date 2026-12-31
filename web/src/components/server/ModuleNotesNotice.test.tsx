@@ -85,7 +85,7 @@ describe("ModuleNotesNotice", () => {
   });
 
   it.each<[string, Partial<ServerModuleNotes>, RegExp, boolean]>([
-    ["offered", { offeredVersion: "2.0.0" }, /^Version 2\.0\.0 is not installed yet, and its release notes cannot be read/, false],
+    ["offered", { offeredVersion: "2.0.0" }, /^This server runs 1\.0\.0\. Version 2\.0\.0 is not installed yet, and its release notes cannot be read/, false],
     ["installed", { installedVersion: "2.0.0", offeredVersion: "2.0.0" }, /installed version 2\.0\.0 cannot be read/, false],
     ["running", { ...done, done: [] }, /since the last update, and its release notes cannot be read/, true],
   ])("warns about unreadable notes of the %s version", async (_, notes, text, dismissable) => {

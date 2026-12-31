@@ -9100,8 +9100,8 @@
     "description": "Server page: notice about unreadable notes of an installed version that the server does not run yet; {runs} and {version} are version numbers"
   },
   "web.components.server.module_notes_notice.unreadable_offered": {
-    "defaultMessage": "Version {version} is not installed yet, and its release notes cannot be read. They may hold something important.",
-    "description": "Server page: notice about unreadable notes of a version that is offered; {version} is a version number"
+    "defaultMessage": "This server runs {runs}. Version {version} is not installed yet, and its release notes cannot be read. They may hold something important.",
+    "description": "Server page: notice about unreadable notes of a version that is offered; {runs} and {version} are version numbers"
   },
   "web.components.server.module_notes_notice.unreadable_title": {
     "defaultMessage": "An update of this server’s module has unreadable notes",
