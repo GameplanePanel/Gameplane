@@ -26,6 +26,15 @@ type ModuleSpec struct {
 	// +optional
 	Version string `json:"version,omitempty"`
 
+	// AcceptedVersion confirms the important release notes of every version up
+	// to and including this one (semver). It only matters while version is
+	// empty: a module that follows its source waits before a version with an
+	// important note until this field covers it.
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`
+	// +optional
+	AcceptedVersion string `json:"acceptedVersion,omitempty"`
+
 	// Digest, when set, pins the exact bundle content (an OCI manifest
 	// digest like "sha256:…", "git:<sha>", or a sha256 content hash).
 	// Install fails with a DigestMismatch if the resolved bundle's digest
@@ -92,6 +101,11 @@ type ModuleStatus struct {
 	// +optional
 	PreviousDigest string `json:"previousDigest,omitempty"`
 
+	// HeldUpdate is the newer version that waits for a confirmation because of
+	// its release notes. Absent when nothing waits.
+	// +optional
+	HeldUpdate *HeldModuleUpdate `json:"heldUpdate,omitempty"`
+
 	// LastError is a short human-readable message for the most recent
 	// failed reconcile. Cleared on success.
 	// +optional
@@ -103,6 +117,35 @@ type ModuleStatus struct {
 	// +patchStrategy=merge
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchMergeKey:"type" patchStrategy:"merge"`
 }
+
+// HeldModuleUpdate is an offered version that a following Module does not
+// install by itself. Setting spec.acceptedVersion to it, or pinning
+// spec.version, releases it.
+type HeldModuleUpdate struct {
+	// Version is the version that waits.
+	Version string `json:"version"`
+
+	// Digest is the bundle digest of that version.
+	// +optional
+	Digest string `json:"digest,omitempty"`
+
+	// Reason is ImportantNotes, or NotesInvalid when the release notes cannot
+	// be read.
+	// +kubebuilder:validation:Enum=ImportantNotes;NotesInvalid
+	Reason string `json:"reason"`
+
+	// ImportantVersions lists the versions with an unconfirmed important note,
+	// newest first.
+	// +kubebuilder:validation:MaxItems=50
+	// +optional
+	ImportantVersions []string `json:"importantVersions,omitempty"`
+}
+
+// Reasons of a held update, also used by the UpdateHeld condition.
+const (
+	HeldImportantNotes = "ImportantNotes"
+	HeldNotesInvalid   = "NotesInvalid"
+)
 
 // Module phases.
 const (
@@ -123,6 +166,9 @@ const (
 const (
 	ModuleConditionReady   = "Ready"
 	ModuleConditionPulling = "Pulling"
+	// ModuleConditionUpdateHeld is True while status.heldUpdate is set and
+	// absent otherwise.
+	ModuleConditionUpdateHeld = "UpdateHeld"
 )
 
 // ModuleFinalizer guards delete while a GameServer references the
@@ -141,6 +187,25 @@ const (
 	// ManagedByModule is the value of LabelManagedBy when a Module owns
 	// a GameTemplate.
 	ManagedByModule = "Module"
+)
+
+// LabelModuleChangelog marks a ConfigMap that holds release notes. Its value
+// tells which: ChangelogOffered is the newest version of a source's catalog
+// entry, ChangelogInstalled the bundle behind a GameTemplate.
+const (
+	LabelModuleChangelog = "gameplane.local/module-changelog"
+	ChangelogOffered     = "offered"
+	ChangelogInstalled   = "installed"
+)
+
+// Annotations on a GameServer for the notice about important release notes.
+const (
+	// AnnotationServerModuleVersion is the module version the server's
+	// admitted template came from.
+	AnnotationServerModuleVersion = "gameplane.local/module-version"
+	// AnnotationServerNotesSeen is the module version up to which the notes
+	// are settled for the server.
+	AnnotationServerNotesSeen = "gameplane.local/module-notes-seen"
 )
 
 // LabelModuleUpload marks a ConfigMap in the operator namespace as an

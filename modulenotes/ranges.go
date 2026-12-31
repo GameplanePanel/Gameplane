@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -71,14 +72,12 @@ func (c *Changelog) Has(version string) bool {
 
 // Missing returns the versions an update from installed to target passes that
 // have no note: target itself, and every version in offered. The order of
-// offered is kept.
+// offered is kept, and versions that differ only in build metadata count once.
 func (c *Changelog) Missing(installed, target string, offered []string) []string {
 	var out []string
-	if inRange(target, installed, target) && !c.Has(target) {
-		out = append(out, target)
-	}
-	for _, v := range offered {
-		if v != target && inRange(v, installed, target) && !c.Has(v) {
+	for _, v := range append([]string{target}, offered...) {
+		same := func(o string) bool { return Compare(o, v) == 0 }
+		if inRange(v, installed, target) && !c.Has(v) && !slices.ContainsFunc(out, same) {
 			out = append(out, v)
 		}
 	}

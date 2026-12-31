@@ -444,6 +444,9 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	tmpl := *effective
+	if err := r.recordModuleVersion(ctx, &gs, effective); err != nil {
+		return requeueOnConflict(ctrl.Result{}, err)
+	}
 
 	if err := validateProbeHosts(effectiveGameProbes(&gs, &tmpl)); err != nil {
 		return ctrl.Result{}, r.setPhase(ctx, &gs, err.Error())
