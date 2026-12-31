@@ -88,4 +88,19 @@ test.describe("create-server wizard", () => {
     await expect(reason).toContainText(/lowercase|name/i);
     await expect(page.getByRole("button", { name: /continue/i })).toBeDisabled();
   });
+
+  for (const [answer, title, other] of [
+    ["complete", "No game templates", "No available cluster"],
+    ["partial", "No available cluster", "No game templates"],
+  ]) {
+    test(`explains a cluster without game templates after a ${answer} answer`, async ({ page }) => {
+      await page.context().addCookies([
+        { name: "e2e_no_templates", value: answer, url: "http://localhost:5173" },
+      ]);
+      await page.goto("/servers/new");
+      await expect(page.getByText(title, { exact: true })).toBeVisible();
+      await expect(page.getByText(other, { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /continue/i })).toHaveCount(0);
+    });
+  }
 });

@@ -98,6 +98,42 @@ spec:
         - key: kubernetes.io/metadata.name
           operator: In
           values: {{ $games | toJson }}
+{{- $templates := printf "template-in-use.%s.%s" .Release.Name .Release.Namespace }}
+---
+# Deleting a template would leave its servers without one. The operator checks
+# the live servers itself when it removes a Module's template. The API passes
+# on the text of an Invalid answer, but not that of a Forbidden one.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $templates }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gameplane.local"]
+        apiVersions: ["*"]
+        operations: ["DELETE"]
+        resources: ["gametemplates"]
+        scope: Cluster
+  matchConditions:
+    - name: caller-is-not-operator
+      expression: "request.userInfo.username != 'system:serviceaccount:{{ .Release.Namespace }}:gameplane-operator'"
+  validations:
+    - expression: "!has(oldObject.status) || !has(oldObject.status.inUseCount) || oldObject.status.inUseCount == 0"
+      messageExpression: "'GameTemplate ' + oldObject.metadata.name + ' is still used by ' + string(oldObject.status.inUseCount) + ' game server(s). Delete those servers first.'"
+      message: "This GameTemplate is still used by a game server."
+      reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $templates }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $templates }}
+  validationActions: [Deny]
 {{- end }}
 {{- $level := include "gameplane.podSecurityLevel" . }}
 {{- if and $operator $level }}

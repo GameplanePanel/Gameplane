@@ -2,7 +2,7 @@
 
 ## CI before completion
 
-**Never force a full CI run.** Push the feature branch and let [CI select tests](docs/contributing.md#how-ci-picks-tests). A `partial` selection is valid. Jobs excluded by design do not block completion.
+**Never force a full CI run**, unless the maintainer asks for one (“full ci”): then start `gh api -X POST repos/GameplanePanel/Gameplane/actions/workflows/ci.yaml/dispatches -f ref=<branch>` and report its [feature report](docs/contributing.md#testing-every-feature). Push the feature branch and let [CI select tests](docs/contributing.md#how-ci-picks-tests). A `partial` selection is valid. Jobs excluded by design do not block completion.
 
 **Zero failures.** Before calling work done, verified, green or ready to merge, wait for every selected test and check on the latest PR commit to pass, including `ci gate` and `code health`. A single failure blocks sign-off even if the gate passes. Human approval is separate.
 
@@ -78,6 +78,6 @@ Use the [Makefile](Makefile) except for compile checks. See [contributing](docs/
 - **Dev.** `make dev-up` (Kind, OCI registry on port 5001, Helm), `make web-dev` (Vite proxy), `make images` before `make dev-load`, `make dev-install`, `make dev-down`.
 - **Build in CI.** `make build` combines `make build-go` and `make build-web`. `make tidy` updates Go modules.
 - **Dev containers.** Run `make devcontainers` for all profiles and website/module copies after editing `.devcontainer/{versions.toml,profiles.toml,devcontainer-lock.json,setup.sh}` or any `system-deps.toml`. CI checks drift with `make check-devcontainers`.
-- **CI only.** `make lint`, `make test`, `make cover`, `make test-integration`, `make test-e2e` and `make test-e2e-bucket BUCKET=<name>`.
+- **CI only.** `make lint`, `make test`, `make cover`, `make test-integration`, `make test-e2e`, `make test-e2e-bucket BUCKET=<name>` and `make test-join`.
 - **E2E.** Exercise real user or operator paths for each feature and protocol-level joins for games per the [constitution](.specify/memory/constitution.md). Register tests in [buckets.sh](test/e2e/buckets.sh) and [suite-components.json](test/e2e/suite-components.json). Use `t.Parallel()`, unique names, `ociPushMu` for module pushes and `ensureResticRepo(t)` for shared backup repos. Cap each API bucket at ~7 admin logins per cluster (IP burst 10 at 5/min, user burst 6 at 3/min).
 - **Minimum coverage.** 91% netguard, gameaction. 90% gameproto, gameversion, addon, telemetryschema, themepkg, bundlefetch, i18n, agent. 80% gp-module, api. 72% operator. 70% telemetry-receiver, sentinel. Web requires 92% lines, 76% functions, 82% branches and 92% statements.

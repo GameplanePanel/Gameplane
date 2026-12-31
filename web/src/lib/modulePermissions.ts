@@ -53,6 +53,7 @@ export function installedEntry(mod: Module): CatalogEntry {
     installedVersion: mod.status?.appliedVersion, previousVersion: mod.status?.previousVersion,
     appliedDigest: mod.status?.appliedDigest, verifiedDigest: mod.status?.verifiedDigest,
     verifyPolicy: mod.status?.verifyPolicy,
+    reason: mod.status?.conditions?.find((c) => c.type === "Ready")?.reason,
   };
 }
 

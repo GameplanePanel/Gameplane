@@ -51,6 +51,7 @@ These have a written spec and no code yet. None of them blocks v1.
 - **Changelog when updating a module** ([spec 059](../specs/059-module-update-changelog/spec.md)): the Modules page shows what changes before you update a module, for every version in between that has notes, says which versions have none, and warns about steps such as copying a world first.
 - **Shared code repositories** ([spec 051](../specs/051-shared-code-repos/spec.md)): one copy of the CRD types and small helpers that the split components repeat today.
 - **Interactive guides on the website** ([spec 060](../specs/060-interactive-guides/spec.md)): click through common tasks on a practice dashboard inside the docs.
+- **Passkeys and two-factor sign-in** ([spec 061](../specs/061-passkey-2fa-sign-in/spec.md)): people whose account lives in the panel can add a second step to their password, or sign in with a passkey.
 
 ### Production-readiness hardening (planned)
 

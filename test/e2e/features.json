@@ -1,0 +1,1440 @@
+{
+  "Create a game server from a module template": {
+    "go": [
+      "TestAPI_LifecycleStartStop",
+      "TestGameServer_OperatorMaterializesChildren"
+    ],
+    "web": [
+      "createAndCleanupServer.spec.ts"
+    ]
+  },
+  "Start, stop and restart a server": {
+    "go": [
+      "TestAPI_LifecycleStartStop",
+      "TestAPI_LifecycleRestart",
+      "TestGameServer_SuspendScalesToZeroAndBack"
+    ],
+    "web": [
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Show server phase and conditions": {
+    "go": [
+      "TestGameServer_HeartbeatReachesRunning",
+      "TestGameServer_NonexistentStorageClassSurfacesError",
+      "TestGameServer_WipeReportsFailureOnPermissionDenied",
+      "TestFeatureServers_EventsAndPhase/Suspended_phase_and_condition_reasons"
+    ],
+    "web": [
+      "createAndCleanupServer.spec.ts",
+      "liveAgentScreens.spec.ts",
+      "features/server-phases.spec.ts"
+    ]
+  },
+  "Clone a server into a new GameServer": {
+    "go": [
+      "TestAPI_LifecycleClone",
+      "TestFeatureServers_Clone/clone_copies_the_source_spec"
+    ]
+  },
+  "Switch game version on a running server": {
+    "go": [
+      "TestGameServer_VersionSwitch",
+      "TestGameServer_CustomVersion"
+    ]
+  },
+  "Delete a server": {
+    "go": [
+      "TestGameServer_CascadingDelete",
+      "TestAPI_OwnerOnlyServerOperations_RequireOwnerOrAdmin",
+      "TestGameServer_IngressNetworkPolicyShapeAndCascade"
+    ],
+    "web": [
+      "createAndCleanupServer.spec.ts"
+    ]
+  },
+  "Hand off server ownership and delegate server roles": {
+    "go": [
+      "TestAPI_OwnerCollaboratorAccess",
+      "TestAPI_OwnerOnlyServerOperations_RequireOwnerOrAdmin",
+      "TestFeatureServers_OwnershipAndDelegation/transfer_to_an_account_that_cannot_sign_in_is_refused",
+      "TestFeatureServers_OwnershipAndDelegation/a_delegate_cannot_delegate_membership_management"
+    ],
+    "web": [
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Graceful stop with the game's native shutdown sequence": {
+    "go": [
+      "TestFeatureServers_GracefulStop/sequence_over_stdin_saves_before_the_pod_scales_down",
+      "TestFeatureServers_GracefulStop/sequence_over_RCON_saves_before_the_pod_scales_down",
+      "TestFeatureServers_GracefulStop/sequence_over_telnet_saves_before_the_pod_scales_down"
+    ]
+  },
+  "Wipe world data with typed confirmation": {
+    "go": [
+      "TestGameWorkerPoolAndQuota",
+      "TestGameServer_WipeReportsFailureOnPermissionDenied",
+      "TestAPI_OwnerOnlyServerOperations_RequireOwnerOrAdmin",
+      "TestFeatureServers_Wipe/a_wrong_or_missing_confirmation_is_refused",
+      "TestFeatureServers_Wipe/confirmed_wipe_suspends,_empties_the_data_and_resumes"
+    ],
+    "web": [
+      "servers-core.spec.ts"
+    ]
+  },
+  "Browse and filter the server list across namespaces": {
+    "go": [
+      "TestFeatureServers_Namespaces/servers_from_several_namespaces_are_listed"
+    ],
+    "web": [
+      "servers-core.spec.ts",
+      "per-server-access.spec.ts",
+      "features/server-phases.spec.ts"
+    ],
+    "open": [
+      "filtering across namespaces and clusters in the UI: needs a second games namespace and cluster"
+    ]
+  },
+  "Keep game data on a PVC with clear storage errors": {
+    "go": [
+      "TestGameServer_PVCSurvivesPodDelete",
+      "TestGameServer_NonexistentStorageClassSurfacesError",
+      "TestGameServer_InstallTimeDefaultApplies"
+    ]
+  },
+  "Edit game configuration from the Settings tab": {
+    "go": [
+      "TestGameServer_OperatorMaterializesChildren",
+      "TestUpgrade_FromPreviousRelease",
+      "TestFeatureServers_SettingsConfig/a_saved_value_reaches_the_game_environment",
+      "TestFeatureServers_SettingsConfig/a_bad_value_is_rejected"
+    ],
+    "web": [
+      "features/config-forms.spec.ts"
+    ]
+  },
+  "Live console stream for PTY-mode games": {
+    "go": [
+      "TestAPI_ConsolePTYRoundTrip"
+    ],
+    "web": [
+      "consolePTY.spec.ts"
+    ]
+  },
+  "Container startup output stream": {
+    "go": [
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC"
+    ],
+    "web": [
+      "liveAgentScreens.spec.ts",
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Run template quick actions": {
+    "go": [
+      "TestAPI_ConsolePTYRoundTrip/installed_module_shortcut",
+      "TestAPI_OwnerCollaboratorAccess/delegate_one_uploaded_PTY_action_without_console_access",
+      "TestMultiCluster_GatewayParity/real-Minecraft-RCON-players-and-status",
+      "TestGameServer_MinecraftJavaBot_Joined"
+    ],
+    "web": [
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Validate action input and run actions on PTY-only games": {
+    "go": [
+      "TestGameServer_TerrariaBot_Joined",
+      "TestAPI_OwnerCollaboratorAccess/delegate_one_uploaded_PTY_action_without_console_access",
+      "TestFeatureServers_PTYActions/an_action_reaches_a_PTY-only_game",
+      "TestFeatureServers_PTYActions/invalid_input_is_rejected_and_nothing_reaches_the_console"
+    ],
+    "web": [
+      "per-server-access.spec.ts",
+      "features/typed-actions.spec.ts"
+    ],
+    "open": [
+      "Control characters are escaped: the product rejects them instead of escaping (gameaction/action.go CheckText); the test asserts rejection",
+      "control characters and newlines in a parameter are escaped: the single-line dialog input cannot enter them; API-level test"
+    ]
+  },
+  "Live game log tail": {
+    "go": [
+      "TestAPI_LogsTailWS",
+      "TestMultiCluster_GatewayParity/files-mods-and-selected-CRs",
+      "TestFeatureServers_Logs/live-only_access_starts_at_the_end_and_follows_rotation"
+    ]
+  },
+  "Replay and download the full game log": {
+    "go": [
+      "TestFeatureServers_Logs/history_and_download_return_the_stored_log",
+      "TestFeatureServers_Logs/live,_history_and_download_are_separate_permissions"
+    ],
+    "web": [
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Send commands over RCON and eight console protocols": {
+    "go": [
+      "TestMultiCluster_GatewayParity/real-Minecraft-RCON-players-and-status",
+      "TestGameServer_MinecraftJavaBot_Joined",
+      "TestGameServer_VintageStory_RCON",
+      "TestFeatureServers_ConsoleProtocols/telnet",
+      "TestFeatureServers_ConsoleProtocols/WebSocket",
+      "TestFeatureServers_ConsoleProtocols/BattlEye",
+      "TestFeatureServers_ConsoleProtocols/Satisfactory",
+      "TestFeatureServers_ConsoleProtocols/Palworld",
+      "TestFeatureServers_ConsoleProtocols/Nuclear_Option_without_authentication",
+      "TestFeatureServers_ConsoleProtocols/REST"
+    ],
+    "open": [
+      "CLI console protocol: Gameplane does not do this: agent/cmd/main.go writes to /var/run/gameplane/console.pipe but the operator mounts no shared volume there",
+      "rcon.authentication=false for protocols other than Nuclear Option: Gameplane does not do this: agent/cmd/main.go + agent/internal/rcon/password_file.go still require a password file"
+    ]
+  },
+  "Console toolbar with history, clear, download and fullscreen": {
+    "web": [
+      "features/console-toolbar.spec.ts"
+    ]
+  },
+  "Kubernetes events timeline for a server": {
+    "go": [
+      "TestFeatureServers_EventsAndPhase/events_return_pod_and_parent_events",
+      "TestFeatureServers_EventsAndPhase/events_are_capped_at_the_newest_50"
+    ],
+    "web": [
+      "features/server-phases.spec.ts"
+    ]
+  },
+  "Browse, edit, create, download and delete files": {
+    "go": [
+      "TestAPI_AgentFilesRoundTrip",
+      "TestMultiCluster_GatewayParity/files-mods-and-selected-CRs"
+    ],
+    "web": [
+      "liveAgentScreens.spec.ts"
+    ]
+  },
+  "Upload files and manage folders": {
+    "go": [
+      "TestAPI_AgentFilesRoundTrip",
+      "TestMultiCluster_GatewayParity/files-mods-and-selected-CRs",
+      "TestFeatureServers_Files/an_uploaded_file_is_group-readable_for_the_game",
+      "TestFeatureServers_Files/deleting_a_folder_removes_its_contents",
+      "TestFeatureServers_Files/a_folder_holding_reserved_entries_is_not_removed"
+    ]
+  },
+  "Confine file access to the exposed root": {
+    "go": [
+      "TestAPI_AgentFilesRoundTrip",
+      "TestSFTP_Lifecycle",
+      "TestMultiCluster_GatewayParity/sftp-api",
+      "TestFeatureServers_Files/dot-dot_and_symlink_escapes_cannot_be_read",
+      "TestFeatureServers_Files/creating_missing_parent_folders_needs_permission"
+    ],
+    "open": [
+      "Archive extraction requires the underlying file permissions: Gameplane does not do this: gp-module/pkg/serveraccess/catalog.go has no extract operation (only archiveCreate/archiveDownload)"
+    ]
+  },
+  "View online players and capacity": {
+    "go": [
+      "TestAPI_AgentPlayers",
+      "TestMultiCluster_GatewayParity/real-Minecraft-RCON-players-and-status",
+      "TestFeatureServers_Players/online_players_and_capacity_are_listed"
+    ],
+    "web": [
+      "liveAgentScreens.spec.ts"
+    ],
+    "open": [
+      "The list refreshes every 5 seconds: no live test times the refresh"
+    ]
+  },
+  "Manage the whitelist, kick, ban and banned list": {
+    "go": [
+      "TestMultiCluster_GatewayParity/real-Minecraft-RCON-players-and-status",
+      "TestFeatureServers_Players/kick_removes_the_player",
+      "TestFeatureServers_Players/ban,_banned_list_and_unban",
+      "TestFeatureServers_Players/whitelist_add,_list_and_remove"
+    ],
+    "open": [
+      "HTTP 501 for a template without kick: Gameplane does not do this: api/internal/ws/game_access.go moderation path answers 403 'operation unavailable' before the agent's 501"
+    ]
+  },
+  "Steam display names on player lists": {
+    "go": [
+      "TestFeatureServers_SteamNames/without_a_Steam_key_players_keep_their_Steam_ID"
+    ],
+    "open": [
+      "Names are resolved with a Steam Web API key: needs a Steam key; resolver URL is hardcoded at api/internal/steam/resolver.go"
+    ]
+  },
+  "Install, upgrade and upload mods": {
+    "go": [
+      "TestAPI_ModManifestInstallUpgrade",
+      "TestAPI_ModUpload"
+    ]
+  },
+  "Reject path-traversal and symlink-escape mod archives": {
+    "go": [
+      "TestAPI_ModArchiveConfinement_PathTraversalRejected",
+      "TestAPI_ModArchiveConfinement_SymlinkEscapeRejected",
+      "TestAPI_ModArchiveConfinement_ValidArchiveExtracts"
+    ]
+  },
+  "Install mods by launch-parameter ID": {
+    "go": [
+      "TestMultiCluster_GatewayParity/files-mods-and-selected-CRs"
+    ]
+  },
+  "Browse and install from seven public registries": {
+    "go": [
+      "TestAPI_ModManifestInstallUpgrade",
+      "TestFeatureServers_Registries/Modrinth_search,_versions_and_install",
+      "TestFeatureServers_Registries/Thunderstore_search,_versions_and_install",
+      "TestFeatureServers_Registries/Hangar_search,_versions_and_install",
+      "TestFeatureServers_Registries/GitHub_Releases_search,_versions_and_install",
+      "TestFeatureServers_Registries/uMod_search,_versions_and_install",
+      "TestFeatureServers_Registries/SpigotMC_search_and_versions",
+      "TestFeatureServers_Registries/Factorio_search_and_versions,_install_needs_a_login"
+    ],
+    "open": [
+      "Factorio install with a login: needs a factorio.com account",
+      "SpigotMC install: Gameplane does not do this: api/internal/registry/spigot.go uses the per-version download URL, which redirects to spigotmc.org and is blocked by Cloudflare"
+    ]
+  },
+  "Browse CurseForge, Steam Workshop and Nexus Mods": {
+    "go": [
+      "TestGameServer_Modpack_CurseForgeThenModrinth",
+      "TestFeatureServers_KeyedRegistries/without_a_key_CurseForge,_Steam_Workshop_and_Nexus_are_not_configured"
+    ],
+    "web": [
+      "mod-registries.spec.ts"
+    ],
+    "open": [
+      "CurseForge search and install: needs a CurseForge key",
+      "Steam Workshop search and install: needs a Steam key",
+      "Nexus browse and refused download: needs a Nexus key"
+    ]
+  },
+  "Store and replace registry API keys from Settings": {
+    "go": [
+      "TestFeatureServers_KeyedRegistries/keys_are_stored,_replaced_and_removed",
+      "TestFeatureServers_KeyedRegistries/an_empty_key_and_an_unknown_provider_are_refused",
+      "TestFeatureServers_StandaloneRegistryKeys/the_standalone_panel_keeps_registry_keys_in_its_database"
+    ],
+    "web": [
+      "mod-registries.spec.ts"
+    ]
+  },
+  "Check installed mods for newer versions": {
+    "go": [
+      "TestFeatureServers_ModUpdates/an_outdated_mod_is_reported,_uploads_are_not",
+      "TestFeatureServers_ModUpdates/an_upgraded_mod_has_no_update"
+    ]
+  },
+  "Install a modpack from a provider": {
+    "go": [
+      "TestGameServer_Modpack_CurseForgeThenModrinth",
+      "TestMultiCluster_GatewayParity/files-mods-and-selected-CRs",
+      "TestFeatureServers_Modpack/a_deps-mode_modpack_installs_its_dependencies"
+    ]
+  },
+  "Run on-demand and scheduled restic backups": {
+    "go": [
+      "TestBackup_StoppedCopiesRemainRestorable",
+      "TestRestore_RoundTrip",
+      "TestBackupSchedule_CreatesBackupCR",
+      "TestBackupSchedule_SuspendStopsScheduling",
+      "TestBackupSchedule_ConcurrencyForbid",
+      "TestFeatureContent_ScheduleTimesAndKeepAll/status_records_the_last_and_next_schedule_times"
+    ],
+    "web": [
+      "backup-restore.spec.ts"
+    ]
+  },
+  "Trim backups with keep-last retention and prune on delete": {
+    "go": [
+      "TestBackupSchedule_RetentionTrimsPast",
+      "TestBackup_DeleteForgetsSnapshot",
+      "TestFeatureContent_ScheduleTimesAndKeepAll/an_empty_retention_policy_keeps_every_backup"
+    ]
+  },
+  "Connect a restic repository through a labelled Secret": {
+    "go": [
+      "TestBackup_OperatorMaterializesJob",
+      "TestRestore_RoundTrip",
+      "TestFeatureContent_ResticRepositories/S3-compatible_storage",
+      "TestFeatureContent_ResticRepositories/sftp_with_the_key_and_known_hosts_from_the_Secret"
+    ],
+    "web": [
+      "backup-restore.spec.ts"
+    ],
+    "open": [
+      "Backblaze B2 and Azure repositories: needs outside accounts"
+    ]
+  },
+  "Report failed backups and rejected restores": {
+    "go": [
+      "TestBackup_FailsOnMissingPVC",
+      "TestBackup_FailsOnBadCredentials",
+      "TestRestore_RejectsMissingBackup",
+      "TestRestore_FailsOnMissingSnapshot",
+      "TestFeatureContent_HelmOptions/a_backup_of_a_missing_data_volume_fails"
+    ]
+  },
+  "Restore a restic snapshot into an existing server": {
+    "go": [
+      "TestRestore_RoundTrip"
+    ],
+    "web": [
+      "backup-restore.spec.ts"
+    ]
+  },
+  "Quiesce game writes before each backup": {
+    "go": [
+      "TestGameServer_MinecraftJavaBot_Joined",
+      "TestFeatureContent_BackupQuiesceDefault"
+    ]
+  },
+  "Tune backup and restore Job retry limit and deadline": {
+    "go": [
+      "TestFeatureContent_HelmOptions/job_limits_and_restic_image_reach_backup_and_restore_Jobs"
+    ]
+  },
+  "Browse backups and restores on the dashboard Backups page": {
+    "web": [
+      "backup-restore.spec.ts",
+      "features/backups-page.spec.ts"
+    ],
+    "open": [
+      "location filter narrowing and partial totals: needs a second cluster"
+    ]
+  },
+  "Create and restore CSI volume-snapshot backups": {
+    "go": [
+      "TestFeatureStorage_VolumeSnapshotBackup/captures_a_VolumeSnapshot_instead_of_running_restic",
+      "TestFeatureStorage_VolumeSnapshotBackup/restores_into_a_new_GameServer",
+      "TestFeatureStorage_VolumeSnapshotBackup/new_server_holds_the_snapshot_data",
+      "TestFeatureStorage_VolumeSnapshotBackup/original_server_is_left_untouched",
+      "TestFeatureStorage_VolumeSnapshotBackup/refuses_to_restore_over_the_original_server",
+      "TestFeatureStorage_VolumeSnapshotBackup/deleting_the_Backup_removes_the_VolumeSnapshot"
+    ]
+  },
+  "Backup and restore drill runbook": {
+    "go": [
+      "TestPanel_OfflineRecovery",
+      "TestBundledDB_Recovery",
+      "TestPanel_PostgresPointInTimeRecovery",
+      "TestRestore_RoundTrip"
+    ],
+    "jobs": [
+      "e2e disaster recovery drill (kind)"
+    ]
+  },
+  "Discover modules from OCI and upload sources": {
+    "go": [
+      "TestModuleSourceAndModule/ModuleSourceIndexesFromOCIRegistry",
+      "TestModuleSourceUpload",
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC/installed-upload-authority",
+      "TestAPI_ModuleUpload_ExtractionStaysWithinBudget"
+    ]
+  },
+  "Install modules and block deleting ones a server uses": {
+    "go": [
+      "TestModuleSourceAndModule/ModuleMaterializesGameTemplate",
+      "TestModule_FinalizerBlocksWhileTemplateInUse",
+      "TestFeatureContent_TemplateInUse"
+    ]
+  },
+  "Reject unsafe or unreachable module sources": {
+    "go": [
+      "TestModuleSource_RejectsSSRFTarget",
+      "TestModule_FailsOnUnreachableRegistry",
+      "TestFeatureContent_UnreachableSourceModule/the_source_and_its_Module_report_the_failure"
+    ]
+  },
+  "Switch a running server to another module version": {
+    "go": [
+      "TestGameServer_VersionSwitch",
+      "TestGameServer_CustomVersion",
+      "TestFeatureContent_VersionLoaderSwitch/switching_the_loader_keeps_a_separate_mods_volume_per_loader"
+    ],
+    "open": [
+      "a separate game data volume per version: Gameplane does not do this: only the mods volume is per loader, data is shared (FEATURES.md)"
+    ]
+  },
+  "Browse the official catalog and merged module states": {
+    "go": [
+      "TestFeatureContent_HelmOptions/the_default_ModuleSource_lists_every_official_module"
+    ],
+    "web": [
+      "features/modules-states.spec.ts"
+    ],
+    "open": [
+      "verified state: needs a signed OCI bundle and its key"
+    ]
+  },
+  "Pin or verify module bundles with digests and signatures": {
+    "go": [
+      "TestModule_DigestPinEnforcedAfterInstall",
+      "TestModule_VerifySignedBundleInstalls",
+      "TestModule_VerifyRejectsUnsignedBundle"
+    ],
+    "open": [
+      "keyless signature verification: needs a public Sigstore/OIDC identity"
+    ]
+  },
+  "Use a Git repository, HTTP archive or local directory as a module source": {
+    "go": [
+      "TestModuleSource_RejectsSSRFTarget",
+      "TestFeatureContent_GitSource/a_module_is_indexed_from_the_pinned_ref",
+      "TestFeatureContent_HTTPArchiveSource/tar.gz_archive_is_indexed_and_installed",
+      "TestFeatureContent_HTTPArchiveSource/zip_archive_is_indexed_and_installed",
+      "TestFeatureContent_HelmOptions/a_module_is_indexed_from_a_directory_mounted_into_the_operator"
+    ],
+    "open": [
+      "https archive URL: fixture serves plain http"
+    ]
+  },
+  "Template reference (specs.md) for every official module": {
+    "go": [
+      "TestFeatureContent_ModuleSpecs/every_official_module_carries_a_specs.md"
+    ]
+  },
+  "Declare a mods capability in a GameTemplate": {
+    "go": [
+      "TestAPI_ModUpload",
+      "TestAPI_ModManifestInstallUpgrade",
+      "TestMultiCluster_GatewayParity"
+    ]
+  },
+  "Render an install wizard and declare typed admin actions": {
+    "go": [
+      "TestGameServer_OperatorMaterializesChildren",
+      "TestGameServer_MinecraftJavaBot_Joined",
+      "TestGameServer_TerrariaBot_Joined",
+      "TestFeatureContent_ActionInputValidation/the_API_rejects_invalid_and_missing_action_inputs"
+    ],
+    "web": [
+      "features/config-forms.spec.ts",
+      "features/typed-actions.spec.ts",
+      "features/modules-states.spec.ts"
+    ]
+  },
+  "Author modules in the dashboard Modules builder": {
+    "web": [
+      "features/module-builder.spec.ts"
+    ]
+  },
+  "Scaffold, validate, preview and package modules with gp-module": {
+    "go": [
+      "TestModule_ScaffoldAndPackage",
+      "TestModule_SteamcmdScaffoldKeepsNonRootSecurity",
+      "TestFeatureContent_GpModuleCLI/init_generates_a_module_directory_for_an_archetype",
+      "TestFeatureContent_GpModuleCLI/validate_--json_reports_a_clean_and_a_broken_module",
+      "TestFeatureContent_GpModuleCLI/preview_applies_a_memory_limit_and_user_configuration",
+      "TestFeatureContent_GpModuleCLI/package_builds_a_tar.gz_and_applies_size_limits"
+    ]
+  },
+  "Push and sign module bundles for OCI sources": {
+    "go": [
+      "TestFeatureContent_PublishSignedBundle/the_published_bundle_is_indexed_verified_and_installed"
+    ],
+    "open": [
+      "signing with the official key: only happens in release CI"
+    ]
+  },
+  "Editor JSON schemas for module.yaml and template.yaml": {
+    "go": [
+      "TestFeatureContent_EditorSchemas/every_official_module.yaml_validates_against_its_schema",
+      "TestFeatureContent_EditorSchemas/every_official_file_names_its_schema_for_the_editor",
+      "TestFeatureContent_EditorSchemas/scaffolded_templates_validate_against_the_schema",
+      "TestFeatureContent_EditorSchemas/the_generated_template_schema_is_current"
+    ],
+    "open": [
+      "every official template.yaml validates against the schema: Gameplane does not do this: modules/squad/template.yaml and 9 others",
+      "a scaffolded module.yaml validates: Gameplane does not do this: homepage \"\" is not a uri, gp-module/internal/scaffold/scaffold.go"
+    ]
+  },
+  "Expose a server through a ClusterIP Service": {
+    "go": [
+      "TestGameServer_PortPoolAllocation",
+      "TestGameServer_OperatorMaterializesChildren",
+      "TestFeatureNetwork_ClusterIPAndNodePort/a_server_without_expose_gets_a_ClusterIP_Service"
+    ]
+  },
+  "Apply a per-server egress NetworkPolicy for the tunnel pod": {
+    "go": [
+      "TestNetworkIsolation_EnforcedAndUpgrade",
+      "TestOptionalComponents_Lifecycle/tunnel-frp"
+    ]
+  },
+  "Expose a server through NodePort, LoadBalancer or Hostport": {
+    "go": [
+      "TestColdWakeFleet_ConcurrentJoins",
+      "TestAddressPool_DefaultPoolNoPreference",
+      "TestGameServer_HostportWakeStableEndpoint",
+      "TestFeatureNetwork_ClusterIPAndNodePort/a_pinned_node_port_is_used"
+    ]
+  },
+  "Request or change a named address pool or specific external IP": {
+    "go": [
+      "TestAddressPool_NamedPoolAssignment",
+      "TestAddressPool_ExplicitAddressRequest",
+      "TestAddressPool_ChangePoolOnRunningServer",
+      "TestAddressPool_RESTAPICarriesPool",
+      "TestAddressPool_NonLoadBalancerIgnored",
+      "TestFeatureNetwork_AddressManagers/without_a_manager_the_request_is_reported_unhonored",
+      "TestFeatureNetwork_AddressManagers/a_Cilium_pool_preference_is_written_and_honored"
+    ],
+    "open": [
+      "the pool is carried through the REST API: not covered"
+    ]
+  },
+  "Report address assignment, conflicts and pool errors": {
+    "go": [
+      "TestAddressPool_NamedPoolAssignment",
+      "TestAddressPool_AddressInUseConflict",
+      "TestAddressPool_HostnameHolderKeepsAddress",
+      "TestAddressPool_NonexistentPoolError",
+      "TestAddressPool_PoolExhausted",
+      "TestFeatureNetwork_ClusterIPAndNodePort/a_request_nobody_serves_is_AssignmentPending"
+    ],
+    "open": [
+      "ServiceNotReady reason: transient state, no way found to provoke it"
+    ]
+  },
+  "Relay players through frp, Tailscale or playit.gg": {
+    "go": [
+      "TestOptionalComponents_Lifecycle/tunnel-frp",
+      "TestOptionalComponents_Lifecycle/frp-identity-health",
+      "TestGameServer_TunnelCredentialRefusalSurfaced",
+      "TestFeatureNetwork_TunnelWhileAsleep/PUT_tunnel-credentials_creates_an_owned_Secret"
+    ],
+    "open": [
+      "Tailscale tailnet join: needs an outside account",
+      "playit tunnel and public address in status: needs an outside account"
+    ]
+  },
+  "Keep the tunnel pod running while the game sleeps": {
+    "go": [
+      "TestFeatureNetwork_TunnelWhileAsleep/the_tunnel_stays_connected_while_the_game_sleeps"
+    ]
+  },
+  "Restrict game ingress with a sourceRanges allowlist": {
+    "go": [
+      "TestFeatureNetwork_SourceRanges/only_listed_sources_reach_the_Service_port",
+      "TestFeatureNetwork_SourceRanges/tunnel_traffic_is_not_gated"
+    ]
+  },
+  "Publish a server's address record from its hostname": {
+    "go": [
+      "TestDNS_RecordManagers",
+      "TestDNS_MinecraftJavaSRVJoin_Joined",
+      "TestFeatureNetwork_DNS/an_IPv6_address_publishes_an_AAAA_record_only",
+      "TestFeatureNetwork_DNS/a_dual-stack_load_balancer_address_publishes_A_and_AAAA",
+      "TestFeatureNetwork_DNS/a_NodePort_server_publishes_only_a_real_node_ExternalIP",
+      "TestFeatureNetwork_DNS/a_tunnel_address_and_its_public_port_are_published"
+    ]
+  },
+  "Publish SRV records declared by a game template": {
+    "go": [
+      "TestDNS_RecordManagers",
+      "TestDNS_MinecraftJavaSRVJoin_Joined",
+      "TestFeatureNetwork_DNS/a_NodePort_server_publishes_only_a_real_node_ExternalIP",
+      "TestFeatureNetwork_DNS/a_tunnel_address_and_its_public_port_are_published"
+    ]
+  },
+  "Connect DNS zones at Cloudflare, OVH, Hetzner or an RFC 2136 server": {
+    "go": [
+      "TestDNS_RecordManagers",
+      "TestDNS_ProviderCloudflare",
+      "TestDNS_ProviderOVH",
+      "TestDNS_ProviderHetzner",
+      "TestFeatureNetwork_DNS/a_hostname_goes_to_the_zone_with_the_longest_suffix",
+      "TestFeatureNetwork_DNS/only_the_provider_manager_can_read_its_credentials"
+    ],
+    "web": [
+      "features/dns-zones.spec.ts"
+    ],
+    "open": [
+      "Cloudflare, OVH and Hetzner zones: needs outside accounts (existing tests run with repository secrets)",
+      "adding a zone in Admin Settings: needs the DNS add-on plus an RFC 2136 server fixture"
+    ]
+  },
+  "Host a zone as a hidden primary for secondary DNS servers": {
+    "go": [
+      "TestDNS_RecordManagers",
+      "TestFeatureNetwork_DNS/a_transfer_from_an_allowed_address_still_needs_the_TSIG_key",
+      "TestFeatureNetwork_DNS/IXFR_sends_only_the_change"
+    ]
+  },
+  "Edit hosted zone records and import a zone file once": {
+    "go": [
+      "TestFeatureNetwork_DNS/admin_records_are_added_edited_and_deleted",
+      "TestFeatureNetwork_DNS/a_zone_file_is_imported_once"
+    ],
+    "open": [
+      "dashboard screens on a live cluster: needs the DNS add-on and a hosted zone"
+    ]
+  },
+  "Leave records Gameplane did not create alone, next to ExternalDNS": {
+    "go": [
+      "TestDNS_RecordManagers"
+    ]
+  },
+  "Wake a sleeping server from the dashboard or wake verb": {
+    "go": [
+      "TestFeatureNetwork_IdleSleepAndWake/the_wake_verb_brings_it_back"
+    ],
+    "web": [
+      "features/sleep-wake.spec.ts"
+    ]
+  },
+  "Sleep idle servers after empty minutes": {
+    "go": [
+      "TestGameServer_A2SPlayerCountDrivesIdle",
+      "TestGameServer_IdleNeverSleepsWithoutAPlayerCount",
+      "TestCRD_Validation_IdleRejectsBadValues/afterMinutes_below_the_floor",
+      "TestFeatureNetwork_IdleSleepAndWake/sleeps_only_after_afterMinutes_and_runs_the_stop_sequence_first"
+    ]
+  },
+  "Explain and monitor idle sleep": {
+    "go": [
+      "TestGameServer_IdleNeverSleepsWithoutAPlayerCount",
+      "TestGameServer_A2SPlayerCountDrivesIdle",
+      "TestFeatureNetwork_IdleSleepAndWake/reason_names_the_online_players",
+      "TestFeatureNetwork_IdleSleepAndWake/gauge_reports_the_sleeping_server",
+      "TestFeatureNetwork_IdleStaleHeartbeat"
+    ],
+    "web": [
+      "features/sleep-wake.spec.ts"
+    ],
+    "open": [
+      "counting-down state: needs a game that reports a player count"
+    ]
+  },
+  "Wake a sleeping server on a cron wake window": {
+    "go": [
+      "TestFeatureNetwork_WakeWindows/sleeps_until_the_tick",
+      "TestFeatureNetwork_WakeWindows/the_window_wakes_the_server"
+    ],
+    "open": [
+      "a configurable 'cluster timezone': Gameplane has no such setting: windows are evaluated in UTC (operator/internal/controller/gameserver_idle.go, wakeWindowDue); only UTC is asserted"
+    ]
+  },
+  "Arm wake-on-connect and hold advertised ports while asleep": {
+    "go": [
+      "TestGameServer_WakeOnConnect_PingDoesNotWake",
+      "TestGameServer_WakeOnConnect_LoginWakes",
+      "TestGameServer_WakeOnConnect_UnarmedNoSentinel",
+      "TestGameServer_HostportWakeStableEndpoint",
+      "TestColdWakeFleet_ConcurrentJoins"
+    ]
+  },
+  "Wake on game joins with per-port protocols and try-again disconnects": {
+    "go": [
+      "TestGameServer_WakeOnConnect_PingDoesNotWake",
+      "TestGameServer_WakeOnConnect_LoginWakes",
+      "TestColdWakeFleet_ConcurrentJoins",
+      "TestGameServer_HostportWakeStableEndpoint",
+      "TestFeatureNetwork_WakeProtocols/each_port_parses_its_own_protocol",
+      "TestFeatureNetwork_WakeProtocols/a_Terraria_join_wakes_and_gets_a_Terraria_disconnect",
+      "TestFeatureNetwork_WakeProtocols/a_held_Minecraft_login_gets_a_Minecraft_disconnect"
+    ]
+  },
+  "Register, rotate and remove remote clusters": {
+    "go": [
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC",
+      "TestStandalone_HelmPanelLifecycle"
+    ],
+    "jobs": [
+      "standalone Compose smoke"
+    ]
+  },
+  "Create and read servers on a chosen registered cluster": {
+    "go": [
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC",
+      "TestStandalone_HelmPanelLifecycle",
+      "TestMultiCluster_GatewayParity"
+    ]
+  },
+  "Enforce per-cluster RBAC grants on remote servers": {
+    "go": [
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC",
+      "TestMultiCluster_TokenRemoteGrant",
+      "TestStandalone_HelmPanelLifecycle"
+    ]
+  },
+  "Route module, registry and mod-ID writes to the selected cluster": {
+    "go": [
+      "TestMultiCluster_GatewayParity/files-mods-and-selected-CRs",
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC/installed-upload-authority",
+      "TestFeatureClusters_ModWrites/mod_id_and_modpack_writes_with_another_servers_UID_are_refused",
+      "TestFeatureClusters_ModWrites/mod_id_write_with_a_stale_revision_is_refused",
+      "TestFeatureClusters_StandalonePanel/module_catalog_needs_a_cluster-wide_grant_on_the_remote",
+      "TestFeatureClusters_StandalonePanel/module_install_lands_on_the_selected_cluster"
+    ],
+    "open": [
+      "A modpack write against a stale resourceVersion is refused: the modpack API takes no revision from the caller (only the server UID); the internal update conflict cannot be provoked deterministically"
+    ]
+  },
+  "Keep node join tokens and kubeconfig issuance local to the central cluster": {
+    "go": [
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC",
+      "TestFeatureClusters_ClusterOps/join_and_kubeconfig_stay_local_while_enabled"
+    ]
+  },
+  "Add nodes and download kubeconfig from the Cluster page": {
+    "go": [
+      "TestFeatureClusters_ClusterOps/join_command_carries_a_working_bootstrap_token",
+      "TestFeatureClusters_ClusterOps/downloaded_kubeconfig_reads_and_cannot_write"
+    ],
+    "open": [
+      "A real node joins with the command: needs an extra machine; the token is checked against the API server instead"
+    ]
+  },
+  "Show API health and node inventory per registered cluster": {
+    "go": [
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC",
+      "TestStandalone_HelmPanelLifecycle",
+      "TestFeatureClusters_Inventory/cluster_version_and_last_check_time_are_reported",
+      "TestFeatureClusters_Inventory/node_list_and_capacity_come_from_the_chosen_cluster",
+      "TestFeatureClusters_Inventory/a_failed_remote_read_is_an_error,_not_local_data"
+    ]
+  },
+  "Combined counts, search and location filters across sites": {
+    "go": [
+      "TestFeatureClusters_FleetAcrossSites/combined_totals_list_same-named_objects_of_every_site",
+      "TestFeatureClusters_FleetAcrossSites/location_filter_narrows_servers_backups_and_schedules",
+      "TestFeatureClusters_FleetAcrossSites/a_site_that_cannot_be_listed_labels_the_totals_partial",
+      "TestFeatureClusters_FleetAcrossSites/a_site_that_cannot_be_identified_labels_the_totals_partial_without_its_name"
+    ],
+    "open": [
+      "dashboard totals across sites and partial-total labels: needs a second cluster"
+    ]
+  },
+  "Open canonical server links that carry cluster and namespace": {
+    "web": [
+      "per-server-access.spec.ts",
+      "features/canonical-links.spec.ts"
+    ],
+    "open": [
+      "a link to a non-local cluster: needs a second cluster"
+    ]
+  },
+  "Block unsafe remote dial addresses, with an optional CIDR allowlist": {
+    "go": [
+      "TestStandalone_HelmPanelLifecycle",
+      "TestFeatureClusters_DialGuard/unsafe_cluster_destinations_are_refused_at_registration",
+      "TestFeatureClusters_DialGuard/unsafe_gateway_URLs_are_refused",
+      "TestFeatureClusters_StandalonePanel/unsafe_cluster_destinations_are_refused_despite_the_allowlist",
+      "TestFeatureClusters_StandalonePanel/unsafe_and_unlisted_gateway_URLs_are_refused"
+    ],
+    "open": [
+      "Loopback refused for remote Kubernetes dials on a combined install: Gameplane does not do this (documented in docs/security.md): api/internal/kubeconfig/loader.go"
+    ]
+  },
+  "Run remote agent operations through the mTLS gateway": {
+    "go": [
+      "TestMultiCluster_GatewayParity/files-mods-and-selected-CRs",
+      "TestMultiCluster_GatewayParity/capture-files-and-identity",
+      "TestMultiCluster_GatewayParity/real-Minecraft-RCON-players-and-status",
+      "TestMultiCluster_GatewayParity/authenticated-denials",
+      "TestFeatureClusters_Gateway/PUT_stores_the_URL_and_a_labelled_credential"
+    ],
+    "open": [
+      "An agent too old for the UID route is refused: needs a previous-release agent image on cluster B (operator-wide setting)"
+    ]
+  },
+  "Rotate gateway trust and revoke gateway access": {
+    "go": [
+      "TestMultiCluster_GatewayParity/rotation-revocation-and-endpoint-replacement",
+      "TestFeatureClusters_Gateway/repeated_PUT_rotates_the_credential_in_use",
+      "TestFeatureClusters_Gateway/DELETE_revokes_access_and_keeps_the_registration"
+    ]
+  },
+  "Keep games running when the gateway is down": {
+    "go": [
+      "TestFeatureClusters_Gateway/a_gateway_outage_leaves_games_and_the_remote_operator_running"
+    ]
+  },
+  "Run the central panel without a local Kubernetes cluster": {
+    "go": [
+      "TestStandalone_HelmPanelLifecycle",
+      "TestFeatureClusters_ComposeBinding",
+      "TestFeatureClusters_StandalonePanel/servers_and_modules_without_a_selected_cluster_are_refused",
+      "TestFeatureClusters_StandalonePanel/module_install_lands_on_the_selected_cluster"
+    ],
+    "jobs": [
+      "standalone Compose smoke"
+    ]
+  },
+  "Manage the standalone panel encryption key": {
+    "go": [
+      "TestPanel_OfflineRecovery",
+      "TestStandaloneBundledDB_Lifecycle",
+      "TestFeatureClusters_ProvisionedKey/generated_and_32_byte_provisioned_keys_start",
+      "TestFeatureClusters_ProvisionedKey/a_missing_provisioned_key_fails_and_none_is_generated",
+      "TestFeatureClusters_ProvisionedKey/a_provisioned_key_that_is_not_32_bytes_fails_and_is_kept"
+    ],
+    "jobs": [
+      "standalone Compose smoke"
+    ]
+  },
+  "Sign in with local accounts and disable or re-enable local login": {
+    "go": [
+      "TestAPI_BootstrapAndLogin",
+      "TestAPI_LogoutInvalidatesSession",
+      "TestAPI_PasswordResetInvalidatesSession",
+      "TestAPI_DynamicAuthProviders",
+      "TestFeatureAccess_AccountRemoval/session_cookie_is_httponly_secure_lax",
+      "TestFeatureAccess_IsolatedPanel/passwords_are_stored_with_argon2id",
+      "TestFeatureAccess_IsolatedPanel/verified_idp_can_demote_its_last_admin_and_recovery_restores_local_login"
+    ],
+    "web": [
+      "login-and-shell.spec.ts"
+    ],
+    "jobs": [
+      "standalone Compose smoke"
+    ]
+  },
+  "Throttle login attempts and show generic login errors": {
+    "go": [
+      "TestAPI_LoginRateLimit",
+      "TestAPI_LoginPrivacy",
+      "TestAPI_DynamicAuthProviders"
+    ],
+    "web": [
+      "share-links.spec.ts"
+    ]
+  },
+  "Enforce a fixed permission catalog with built-in and custom roles": {
+    "go": [
+      "TestAPI_CustomRole_Lifecycle",
+      "TestAPI_BuiltinRole_Immutable",
+      "TestAPI_RBAC_ViewerCannotMutate",
+      "TestAPI_RBAC_ViewerCannotMutate_Matrix",
+      "TestAPI_RBAC_OperatorCanWriteServers_NotUsers",
+      "TestAPI_RBAC_OperatorCannotReachCaptures",
+      "TestAPI_RBAC_AdminCanReachAll",
+      "TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions",
+      "TestFeatureAccess_PrimaryAdminOnly/only_the_primary_admin_edits_server_roles"
+    ],
+    "web": [
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Bind roles per namespace and require cluster-wide grants for cluster permissions": {
+    "go": [
+      "TestAPI_PerNamespaceBinding_GrantsScopedAccess",
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC",
+      "TestFeatureAccess_AuditSinksAndScopes/namespace_role_is_bound_to_the_namespace_uid"
+    ],
+    "web": [
+      "role-bindings.spec.ts",
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Restrict destructive server actions to the owner or an admin": {
+    "go": [
+      "TestAPI_OwnerOnlyServerOperations_RequireOwnerOrAdmin",
+      "TestAPI_OwnerCollaboratorAccess"
+    ],
+    "web": [
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Manage dashboard user accounts and remove users with their linked data": {
+    "go": [
+      "TestAPI_AccountRemoval_RevokesSharesAndAllowsSSOReprovision",
+      "TestAPI_CustomRole_Lifecycle",
+      "TestFeatureAccess_IsolatedPanel/setup_link_works_once_and_expires_after_an_hour",
+      "TestFeatureAccess_IsolatedPanel/access_review_history_survives_account_removal",
+      "TestFeatureAccess_AccountRemoval/removed_session_and_tokens_are_refused",
+      "TestFeatureAccess_AccountRemoval/audit_history_outlives_the_account"
+    ],
+    "web": [
+      "users-and-roles.spec.ts",
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Refuse changes that would lock out every admin": {
+    "go": [
+      "TestFeatureAccess_IsolatedPanel/last_primary_admin_cannot_be_locked_out",
+      "TestFeatureAccess_IsolatedPanel/verified_idp_can_demote_its_last_admin_and_recovery_restores_local_login"
+    ]
+  },
+  "Save and customize dashboard theme preferences": {
+    "go": [
+      "TestAPI_ThemePreferences"
+    ],
+    "web": [
+      "theme-customization.spec.ts",
+      "features/theme-contrast.spec.ts"
+    ]
+  },
+  "Browse, preview and install themes from the theme catalog": {
+    "go": [
+      "TestAPI_ThemeMarketplaceLifecycle",
+      "TestStandalone_ThemeSourceInstall",
+      "TestFeatureAccess_ThemeHTTPSource/http_source_lists_its_theme",
+      "TestFeatureAccess_PrimaryAdminOnly/theme_sources_need_themes_manage"
+    ],
+    "open": [
+      "git and local theme source types: not written: git needs a smart-HTTP git server, local needs a volume mounted into the API",
+      "catalog theme preview across the dashboard: needs a published theme source (OCI/git/http fixture); no upload source type"
+    ]
+  },
+  "Require the CSRF header on mutating requests": {
+    "go": [
+      "TestFeatureAccess_CSRF/create_without_or_with_wrong_token_is_refused",
+      "TestFeatureAccess_CSRF/delete_with_wrong_token_is_refused"
+    ]
+  },
+  "Share a read-only status link for one GameServer": {
+    "go": [
+      "TestAPI_AccountRemoval_RevokesSharesAndAllowsSSOReprovision",
+      "TestPanel_OfflineRecovery",
+      "TestFeatureAccess_ShareFollowsCreator/waking_needs_the_link_to_allow_it",
+      "TestFeatureAccess_ShareFollowsCreator/manual_stop_is_not_woken",
+      "TestFeatureAccess_ShareFollowsCreator/creator_losing_access_closes_the_link",
+      "TestFeatureAccess_ShareFollowsCreator/ownership_transfer_revokes_the_link"
+    ],
+    "web": [
+      "share-links.spec.ts",
+      "features/sleep-wake.spec.ts"
+    ],
+    "open": [
+      "Wake refused when the creator keeps view access but lacks power.wake: not written: only the link flag and the creator's whole access are exercised"
+    ]
+  },
+  "Recover an admin with bootstrap-admin": {
+    "go": [
+      "TestAPI_BootstrapAndLogin",
+      "TestAPI_BootstrapAdminForceEndsExistingSessions",
+      "TestPanel_OfflineRecovery",
+      "TestBundledDB_SingleMachine",
+      "TestFeatureAccess_IsolatedPanel/bootstrap_refuses_to_promote_a_pending_invitation",
+      "TestFeatureAccess_IsolatedPanel/verified_idp_can_demote_its_last_admin_and_recovery_restores_local_login",
+      "TestFeatureAccess_IsolatedPanel/malformed_sign_in_settings_must_be_archived"
+    ],
+    "jobs": [
+      "standalone Compose smoke"
+    ]
+  },
+  "Sign in with dashboard-managed or Helm-configured OIDC providers": {
+    "go": [
+      "TestAPI_DynamicAuthProviders",
+      "TestAPI_SSORoleRules",
+      "TestAPI_OIDCHelmSeeded_AdminOnFirstLogin",
+      "TestAPI_OIDCHelmSeeded_DefaultRoleOnNoMapping",
+      "TestFeatureAccess_PrimaryAdminOnly/only_the_primary_admin_manages_sign_in_providers",
+      "TestFeatureAccess_SignInSettings/helm_provider_is_read_only",
+      "TestFeatureAccess_SignInSettings/new_issuer_or_client_needs_a_new_secret_reference"
+    ]
+  },
+  "Map IdP group claims to dashboard roles": {
+    "go": [
+      "TestAPI_OIDCHelmSeeded_AdminOnFirstLogin",
+      "TestAPI_OIDCHelmSeeded_DefaultRoleOnNoMapping",
+      "TestAPI_OIDCHelmSeeded_RoleReevaluatedOnGroupChange",
+      "TestAPI_OIDCHelmOverride_EffectiveAtLoginTime/OverrideTakesEffectAtLogin",
+      "TestAPI_OIDCHelmOverride_EffectiveAtLoginTime/DeleteRevertToHelmSeed",
+      "TestAPI_AuthConfig_RoleMappings",
+      "TestAPI_SSORoleRules",
+      "TestFeatureAccess_SignInSettings/most_privileged_mapping_wins_and_is_audited"
+    ],
+    "jobs": [
+      "chart render"
+    ]
+  },
+  "Follow OIDC setup guides for five identity providers": {
+    "go": [
+      "TestFeatureAccess_SignInSettings/keycloak_guide"
+    ],
+    "jobs": [
+      "chart render"
+    ],
+    "open": [
+      "Google, Okta and Entra ID guides: needs an outside account",
+      "Authentik guide: not written: needs Authentik with PostgreSQL, Redis and its flow setup"
+    ]
+  },
+  "Record and page through the audit log": {
+    "go": [
+      "TestAPI_AuditEmitsOnMutation",
+      "TestAPI_AuditPaginationAndFilter",
+      "TestMultiCluster_ClusterDispatchAndScopedRBAC",
+      "TestFeatureAccess_AuditTrail/records_actor_method_path_status_and_ip",
+      "TestFeatureAccess_AuditTrail/pages_backwards_with_limit_and_before",
+      "TestFeatureAccess_AuditTrail/export_filters"
+    ],
+    "web": [
+      "dataScreens.spec.ts"
+    ],
+    "open": [
+      "Filter parameters on GET /admin/audit: Gameplane does not do this: GET /admin/audit takes only limit and before; filters exist on /admin/audit/export"
+    ]
+  },
+  "Export the audit trail and verify its hash chain": {
+    "go": [
+      "TestPanel_PostgresPointInTimeRecovery",
+      "TestPanel_PostgresActiveActiveFailover",
+      "TestUpgrade_PostgresAvailability",
+      "TestUpgrade_PostgresFromPreviousRelease",
+      "TestPanel_OfflineRecovery",
+      "TestFeatureAccess_AuditTrail/exports_csv_and_json_downloads",
+      "TestFeatureAccess_AuditTrail/export_filters",
+      "TestFeatureAccess_AuditTrail/verify_accepts_the_untouched_chain",
+      "TestFeatureAccess_IsolatedPanel/retention_and_tamper_detection"
+    ],
+    "web": [
+      "per-server-access.spec.ts"
+    ]
+  },
+  "Forward audit events to stdout or a webhook": {
+    "go": [
+      "TestOptionalComponents_Lifecycle/enable",
+      "TestOptionalComponents_Lifecycle/syslog",
+      "TestFeatureAccess_AuditSinksAndScopes/stdout_json_lines",
+      "TestFeatureAccess_AuditSinksAndScopes/webhook_retries_until_accepted",
+      "TestFeatureAccess_AuditSinksAndScopes/webhook_outage_delays_events",
+      "TestFeatureAccess_AuditSinksAndScopes/webhook_skips_events_answered_400",
+      "TestFeatureAccess_AuditSinksAndScopes/webhook_skips_events_answered_413",
+      "TestFeatureAccess_IsolatedPanel/retention_and_tamper_detection"
+    ]
+  },
+  "Ship audit events to syslog or S3-compatible storage": {
+    "go": [
+      "TestOptionalComponents_Lifecycle/syslog",
+      "TestOptionalComponents_S3AuditDelivery",
+      "TestFeatureAccess_Syslog/tcp_with_tls",
+      "TestFeatureAccess_Syslog/udp_from_the_chart",
+      "TestFeatureAccess_AuditSinksAndScopes/s3_batches_are_bounded"
+    ],
+    "open": [
+      "Chart-deployed bridge sending TLS to a collector with a private CA: Gameplane does not do this: charts/gameplane-audit-syslog-bridge mounts no CA; TLS is tested with the bridge image in a test Deployment"
+    ]
+  },
+  "Prune audit events past a retention age": {
+    "go": [
+      "TestFeatureAccess_IsolatedPanel/retention_and_tamper_detection"
+    ]
+  },
+  "Resolve client IPs through trusted proxies": {
+    "go": [
+      "TestFeatureAccess_TrustedProxy/forwarded_address_is_audited",
+      "TestFeatureAccess_TrustedProxy/login_limit_is_per_forwarded_address",
+      "TestFeatureAccess_AuditSinksAndScopes/forwarded_address_from_untrusted_peer_is_ignored"
+    ]
+  },
+  "Run Gameplane pods hardened and optionally enforce restricted Pod Security": {
+    "go": [
+      "TestRestrictedWorkloads_NodeCaptureAndTokenRotation",
+      "TestFeatureAccess_ControlPlaneHardening/gameplane-operator_pod_is_hardened",
+      "TestFeatureAccess_ControlPlaneHardening/gameplane-api_pod_is_hardened",
+      "TestFeatureAccess_Syslog/udp_from_the_chart/bridge_pod_is_hardened",
+      "TestFeatureAccess_GameSidecars/agent_sidecar_is_hardened"
+    ],
+    "jobs": [
+      "chart render"
+    ]
+  },
+  "Redact password values and confine credentials to labelled Secrets": {
+    "go": [
+      "TestFeatureAccess_PasswordRedaction/password_values_are_returned_as_the_marker",
+      "TestFeatureAccess_PasswordRedaction/saving_the_marker_keeps_the_stored_password",
+      "TestFeatureAccess_PasswordRedaction/unreadable_template_redacts_every_value",
+      "TestFeatureAccess_UnlabelledSecrets/auth_provider_secret",
+      "TestFeatureAccess_UnlabelledSecrets/notification_sink_secret"
+    ]
+  },
+  "Encrypt agent and capture control traffic with mTLS": {
+    "go": [
+      "TestGameServer_HeartbeatReachesRunning",
+      "TestAPI_AgentFilesRoundTrip",
+      "TestGameServer_NetworkCaptureStartStopDownload",
+      "TestHelmInstall_MTLSClientCertReissuedOnCAChange",
+      "TestFeatureAccess_GameSidecars/agent_requires_the_panel_certificate",
+      "TestFeatureAccess_GameSidecars/capture_sidecar_requires_the_panel_certificate"
+    ]
+  },
+  "Isolate pods with NetworkPolicies": {
+    "go": [
+      "TestGameServer_IngressNetworkPolicyShapeAndCascade",
+      "TestNetworkIsolation_EnforcedAndUpgrade",
+      "TestNetworkIsolation_BundledDatabase",
+      "TestHelmInstall_APIServerEgressPolicy_AllowsPrivateRanges"
+    ],
+    "open": [
+      "API pod egress policy allowing private ranges: Gameplane does not do this: charts/gameplane/templates/networkpolicies.yaml has no policy selecting the API pod for egress"
+    ]
+  },
+  "Audit OIDC role assignments and mapping overrides": {
+    "go": [
+      "TestAPI_SSORoleRules/committed_role_decisions",
+      "TestFeatureAccess_SignInSettings/most_privileged_mapping_wins_and_is_audited"
+    ]
+  },
+  "Verify release signatures with the current cosign key": {
+    "go": [
+      "TestFeatureAccess_ReleaseKeyChain/ed25519_key_endorses_the_2026_07_key",
+      "TestFeatureAccess_ReleaseKeyChain/2026_07_key_endorses_the_current_key"
+    ],
+    "jobs": [
+      "chart render",
+      "e2e upgrade"
+    ],
+    "open": [
+      "Retired Ed25519 key verifying pre-July-2026 releases: needs the published release artifacts from ghcr.io"
+    ]
+  },
+  "Store sink credentials in API-created Secrets": {
+    "go": [
+      "TestAPI_I18n_NotifyLanguage",
+      "TestFeatureAlerts_Notifications/the_API_stores_webhook,_ntfy_and_SMTP_settings_in_labelled_Secrets"
+    ],
+    "web": [
+      "admin-notifications.spec.ts"
+    ]
+  },
+  "Use pre-created labelled Secrets for sinks": {
+    "go": [
+      "TestFeatureAlerts_Notifications/hand-made_Secrets_are_used,_rotated_in_Kubernetes_and_left_alone_by_the_panel"
+    ]
+  },
+  "Alert on unhealthy servers, failed backups and restores": {
+    "go": [
+      "TestFeatureAlerts_Notifications/an_unhealthy_server_alerts_and_then_recovers",
+      "TestFeatureAlerts_Notifications/failed_backups_and_restores_alert_every_default_sink",
+      "TestFeatureAlerts_Notifications/backup_and_restore_success_are_opt-in"
+    ]
+  },
+  "Deliver alerts through a bounded queue with retries, test sends and metrics": {
+    "go": [
+      "TestAPI_I18n_NotifyLanguage",
+      "TestFeatureAlerts_Notifications/5xx_responses_are_retried_twice_with_backoff,_4xx_are_not",
+      "TestFeatureAlerts_Notifications/deliveries_are_counted_as_sent,_failed_and_skipped",
+      "TestFeatureAlerts_Notifications/a_stalled_sink_blocks_no_request_and_the_bounded_queue_drops",
+      "TestFeatureAlerts_Notifications/each_kind_gets_its_own_payload_format"
+    ],
+    "web": [
+      "admin-notifications.spec.ts"
+    ],
+    "open": [
+      "retries after a network error (only 5xx retries are counted): not asserted"
+    ]
+  },
+  "Guard sink dials and keep sink URLs out of errors": {
+    "go": [
+      "TestFeatureAlerts_Notifications/blocked_destinations_are_refused_at_dial_time_and_tokens_stay_out_of_errors"
+    ],
+    "web": [
+      "admin-notifications.spec.ts"
+    ]
+  },
+  "Label alerts with the instance name and post JSON webhook payloads": {
+    "go": [
+      "TestAPI_I18n_NotifyLanguage",
+      "TestFeatureAlerts_Notifications/each_kind_gets_its_own_payload_format",
+      "TestFeatureAlerts_Notifications/failed_backups_and_restores_alert_every_default_sink"
+    ]
+  },
+  "Send alerts to Discord, Slack, ntfy, SMTP or a generic webhook": {
+    "go": [
+      "TestAPI_I18n_NotifyLanguage",
+      "TestFeatureAlerts_Notifications/each_kind_gets_its_own_payload_format",
+      "TestFeatureAlerts_Notifications/SMTP_delivers_with_starttls_by_default,_implicit_TLS_and_none",
+      "TestFeatureAlerts_Notifications/authentication_is_refused_with_tls_none"
+    ],
+    "web": [
+      "admin-notifications.spec.ts"
+    ]
+  },
+  "Send daily usage counts with admin and install-time off switches": {
+    "go": [
+      "TestTelemetryLifecycle/notice_pending_on_fresh_install",
+      "TestTelemetryLifecycle/seen_opens_gate_and_first_report_arrives",
+      "TestTelemetryLifecycle/all_off_stops_reports",
+      "TestTelemetryLifecycle/operator_disabled_sends_nothing",
+      "TestTelemetryLifecycle/preview_matches_received"
+    ]
+  },
+  "Send extended usage reports with a resettable, signed install ID": {
+    "go": [
+      "TestTelemetryLifecycle/reset_id_counts_as_new_install",
+      "TestTelemetryLifecycle/forged_other_key_gets_409",
+      "TestTelemetryLifecycle/claimed_id_rotates_and_recovers",
+      "TestTelemetryLifecycle/extended_off_sends_basic_only",
+      "TestTelemetryLifecycle/custom_destination_receives_only",
+      "TestFeatureAlerts_TelemetryReport/the_report_holds_banded_environment,_module_counts_and_feature_flags",
+      "TestFeatureAlerts_TelemetryReport/without_a_configured_receiver_the_destination_is_the_project_receiver"
+    ],
+    "jobs": [
+      "telemetry default gate"
+    ],
+    "open": [
+      "UI language: Gameplane does not do this: api/internal/telemetry/collect.go (collectFeatures sets Language: \"en\")"
+    ]
+  },
+  "Run a bundled telemetry receiver from Helm": {
+    "go": [
+      "TestTelemetryLifecycle/seen_opens_gate_and_first_report_arrives",
+      "TestTelemetryLifecycle/unsigned_tampered_replayed_get_403",
+      "TestFeatureAlerts_BundledReceiver/data_survives_a_restart_and_old_rows_expire",
+      "TestFeatureAlerts_BundledReceiver/reports_with_unknown_fields_are_refused",
+      "TestFeatureAlerts_BundledReceiver/only_aggregates_and_pseudonymous_activity_are_stored"
+    ]
+  },
+  "Limit and proof-of-work gate report ingestion on the receiver": {
+    "go": [
+      "TestTelemetryLifecycle/pow_receiver_accepts_solved_reports",
+      "TestTelemetryLifecycle/pow_refuses_missing_and_invalid",
+      "TestFeatureAlerts_BundledReceiver/each_source_is_limited_to_20_reports_a_day",
+      "TestFeatureAlerts_StandaloneTelemetryProvider/proof-of-work_difficulty_rises_with_the_request_rate"
+    ]
+  },
+  "Expose receiver summary, dashboard and metrics": {
+    "go": [
+      "TestTelemetryLifecycle/public_summary_five_keys",
+      "TestTelemetryLifecycle/dashboard_refuses_unauthenticated",
+      "TestTelemetryLifecycle/dashboard_shows_reports",
+      "TestFeatureAlerts_StandaloneTelemetryProvider/a_short_dashboard_token_stops_the_receiver",
+      "TestFeatureAlerts_StandaloneTelemetryProvider/public_summary_and_private_dashboard_and_metrics",
+      "TestFeatureAlerts_BundledReceiver/the_summary_and_metrics_stay_closed_on_the_public_port"
+    ]
+  },
+  "Run a standalone telemetry provider": {
+    "go": [
+      "TestTelemetryLifecycle/custom_destination_receives_only",
+      "TestFeatureAlerts_StandaloneTelemetryProvider/public_summary_and_private_dashboard_and_metrics",
+      "TestFeatureAlerts_StandaloneTelemetryProvider/the_database_is_backed_up_and_restored_as_the_runbook_says"
+    ],
+    "open": [
+      "Cloudflare settings and DNS-01 certificate, Ingress TLS: needs a Cloudflare account and a domain",
+      "NetworkPolicy enforcement and Traefik routing (the manifests are applied only): needs Traefik and a policy-enforcing CNI check"
+    ]
+  },
+  "Show a version-trend view in the receiver dashboard": {
+    "go": [
+      "TestFeatureAlerts_StandaloneTelemetryProvider/the_version-trend_view_counts_upgrades,_downgrades_and_unordered_changes"
+    ]
+  },
+  "Serve API, operator and agent Prometheus metrics": {
+    "go": [
+      "TestHelmInstall_MetricsNotOnPublicPort",
+      "TestMonitoring_DiscoveryPerformanceAndPolicy",
+      "TestNetworkIsolation_EnforcedAndUpgrade",
+      "TestFeatureAlerts_Metrics/API_request,_latency,_stream_and_database_pool_series",
+      "TestFeatureAlerts_Metrics/operator_controller-runtime,_fleet_and_backup-schedule_series",
+      "TestFeatureAlerts_Metrics/agent_series_on_the_game_pod"
+    ]
+  },
+  "Admin system log viewer": {
+    "go": [
+      "TestFeatureAlerts_SystemLogs/the_raw_download_is_the_pod's_own_log,_bounded_by_tailLines",
+      "TestFeatureAlerts_SystemLogs/follow_streams_new_lines_and_counts_as_an_open_stream",
+      "TestFeatureAlerts_SystemLogs/unknown_components_and_pods_are_refused",
+      "TestFeatureAlerts_SystemLogs/a_viewer_cannot_read_them"
+    ],
+    "web": [
+      "features/system-logs.spec.ts"
+    ],
+    "open": [
+      "filtering log lines: Gameplane does not do this: web/src/routes/AdminLogs.tsx toolbar has only source, tail, follow, download",
+      "a new line arriving while following: no deterministic way to make the API or operator write a given line"
+    ]
+  },
+  "Ship ServiceMonitor, PrometheusRule and Grafana objects from Helm": {
+    "go": [
+      "TestMonitoring_DiscoveryPerformanceAndPolicy",
+      "TestFeatureAlerts_MonitoringObjects/Prometheus_scrapes_the_API,_operator_and_receiver_through_ServiceMonitors",
+      "TestFeatureAlerts_MonitoringObjects/the_PrometheusRule_groups_are_loaded_and_evaluate",
+      "TestFeatureAlerts_MonitoringObjects/a_Grafana_sidecar_imports_the_six_dashboards"
+    ],
+    "jobs": [
+      "helm lint",
+      "chart render"
+    ]
+  },
+  "Capture game pod packets and expire captures automatically": {
+    "go": [
+      "TestGameServer_NetworkCaptureStartStopDownload",
+      "TestNetworkCapture_RetentionExpiry",
+      "TestAPI_RBAC_OperatorCannotReachCaptures"
+    ]
+  },
+  "Localized dashboard and community language packs": {
+    "go": [
+      "TestAPI_I18n_AuthLocale",
+      "TestAPI_I18n_LanguagePref",
+      "TestAPI_I18n_InstanceDefault",
+      "TestAPI_I18n_ProblemJSON",
+      "TestAPI_I18n_NotifyLanguage",
+      "TestAPI_I18n_ModuleLocales"
+    ],
+    "web": [
+      "i18n.spec.ts",
+      "features/language.spec.ts",
+      "features/modules-states.spec.ts"
+    ]
+  },
+  "Install and upgrade the panel from the Helm chart": {
+    "go": [
+      "TestHelmInstall_AllPodsReady",
+      "TestHelmInstall_CRDApplyHookRunsOnFreshInstall",
+      "TestHelmInstall_AllCRDsPresent",
+      "TestUpgrade_FromPreviousRelease",
+      "TestUpgrade_FromFirstRelease",
+      "TestManagementPlacementAndDisruption",
+      "TestFeatureContent_HelmDashboard/one_release_serves_the_dashboard_and_proxies_the_API"
+    ]
+  },
+  "Read-only MCP server": {
+    "go": [
+      "TestOptionalComponents_Lifecycle/mcp",
+      "TestOptionalComponents_MCPScope",
+      "TestFeatureContent_HelmOptions/MCP_get_pod_logs_list_events_and_propose_fix_read_without_writing"
+    ]
+  },
+  "Helper image overrides for air-gapped mirrors": {
+    "go": [
+      "TestFeatureContent_HelmOptions/job_limits_and_restic_image_reach_backup_and_restore_Jobs",
+      "TestFeatureContent_HelmOptions/config-init_uses_the_overridden_image"
+    ]
+  },
+  "Rolling edge images": {
+    "jobs": [
+      "chart render"
+    ],
+    "open": [
+      "The published edge images start: they are built after a merge, so no test of the change can use them"
+    ]
+  },
+  "Local Kind development loop": {
+    "jobs": [
+      "e2e local dev loop (kind)"
+    ]
+  },
+  "Store API data in PostgreSQL": {
+    "go": [
+      "TestBundledDB_NewInstall",
+      "TestBundledDB_Backup",
+      "TestPanel_PostgresActiveActiveFailover",
+      "TestUpgrade_PostgresFromPreviousRelease"
+    ],
+    "jobs": [
+      "e2e postgres"
+    ]
+  },
+  "Reuse an existing PVC for the API database or standalone panel key": {
+    "go": [
+      "TestUpgrade_FromPreviousRelease/ArgoCD",
+      "TestFeatureContent_ReusedClaims/a_fresh_install_mounts_the_existing_claims_and_keeps_them"
+    ],
+    "jobs": [
+      "chart render"
+    ]
+  }
+}

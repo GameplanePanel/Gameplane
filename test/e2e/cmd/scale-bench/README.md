@@ -34,11 +34,17 @@ errors or late heartbeats mean that the numbers are suspect.
 
 ## Running it
 
-You need docker, kind, kubectl, helm and Go.
+You need docker, kind, kubectl, helm, curl and Go.
 
     ./run.sh up      # disposable kind cluster, images, KWOK, Gameplane
     ./run.sh run --label defaults --steps 10,50,100
     ./run.sh down
+
+To use an existing disposable cluster instead of kind, set `REMOTE_KUBECONFIG`
+and `REMOTE_CONTEXT` for all three commands
+([test clusters](../../../../docs/contributing.md#test-clusters)). This machine
+must reach port 30080 of a node, or set `SCALE_BENCH_API_URL`. `down` then
+removes what `up` installed and leaves the cluster.
 
 `up` installs the chart with its default resources. `SCALE_BENCH_VALUES`
 names an extra values file, for example to give the operator more CPU; run
@@ -89,7 +95,8 @@ how long the dashboard and a live log took to work again with the same sign-in,
 how long until every server was `Running` with nothing queued (and stayed so
 for a minute), and creates one more server. `--skip-restart` leaves this part out. Killing the API server needs
 a privileged pod on the control plane node, so it only works on kind and similar
-clusters.
+clusters. On a named cluster without a `kube-apiserver` Pod, such as k3s,
+`run.sh` adds `--skip-restart` by itself.
 
 Last, it deletes everything and compares the number of stored objects of every
 kind with the numbers from before the run.

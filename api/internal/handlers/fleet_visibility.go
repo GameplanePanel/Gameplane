@@ -41,6 +41,17 @@ func (out *fleetResult[T]) currentFleetCollections(scan, verify, policy context.
 	return actors
 }
 
+// reportUnverified marks the result partial when a cluster the caller may read
+// could not be verified. Its name stays out: the grant may belong to an earlier
+// registration with the same name.
+func (out *fleetResult[T]) reportUnverified() {
+	out.Partial = true
+	issue := *fleetSafeIssue("", "", "unavailable")
+	if !slices.Contains(out.Issues, issue) {
+		out.Issues = append(out.Issues, issue)
+	}
+}
+
 // A guessed registration or namespace must not be distinguishable through
 // the partial bit or a named issue when no reportable scope was verified.
 func (out *fleetResult[T]) hideUnknown(f fleetFilter) {

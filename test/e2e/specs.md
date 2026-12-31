@@ -484,7 +484,7 @@ value after each flip, and the audit rows for the flip and the refusal.
 
 ## The `//go:build e2e` boundary — why this module is invisible to ordinary tooling
 
-All 199 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
+All 246 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
 
 The golangci-lint job mirrors this: it must be invoked with `--build-tags=e2e` or it lints an effectively-empty package (the top-level package has no untagged files; the 97 untagged `.go` files under `internal/` and `cmd/` are separate packages).
 
@@ -497,7 +497,16 @@ rows. Each matrix leg skips cluster setup only when its selected test pattern
 is empty; full-scope and affected-component runs must include the affected
 buckets.
 
-The CI report counts `wake-hostport`, `recovery`, `standalone`, `themes`, `bundled-db` and
+The `features-*` buckets (`servers`, `content`, `network`, `alerts`, `access`, `clusters`,
+`storage`; amd64 only) hold the tests that close the gaps between `FEATURES.md` and the
+older suites. `features.json` maps every feature to its tests, and `hack/feature_report.py`
+checks that map and turns the logs of a run into one result per feature.
+`deploy/kind/features.sh` installs what a bucket needs beside the default chart: a second
+cluster for `features-clusters`, Prometheus for `features-alerts`, the CSI hostpath driver
+for `features-storage`, the modules submodule and a dashboard image for `features-content`;
+`features-network` runs on Cilium. `all.sh` (`make test-all`) runs every suite on one machine.
+
+The CI report counts the `features-*` buckets, `wake-hostport`, `recovery`, `standalone`, `themes`, `bundled-db` and
 `bundled-db-single` only when their exact
 `run go e2e (<bucket>)` test step completes with success or failure. Skipped,
 cancelled or absent test steps do not count as executed drills.
@@ -548,6 +557,7 @@ test/e2e/
 ├── internal/                   # Per-game protocol clients + shared probe harness — see internal/specs.md
 │   ├── fakeoidc/               # Fake OIDC issuer implementation (not part of the probe harness)
 │   ├── probe/, protocol/, <game>/
+├── run.sh                      # Runs join tests, one bucket or the suite on kind or a named cluster
 ├── joincoverage.sh, joincoverage_test.sh  # JoinDepth coverage reporting for the bot suite
 └── go.mod, go.sum              # Standalone module; workspace-linked via go.work
 ```
@@ -580,6 +590,14 @@ The suite reads these environment variables.
 | `GAMEPLANE_E2E_CF_BLOCKED_SLUG`, `_FILE_ID`, `_JAR` | inputs of the hand-run blocked-mod modpack drill |
 | `GAMEPLANE_E2E_UNTURNED_GSLT` | Steam login token for the hand-run Unturned bot test |
 | `KUBECONFIG` | standard kubeconfig path override, honored by `newEnvForContext`'s loader |
+
+`run.sh` and the make targets around it run the suite on kind or on a
+disposable cluster named by `REMOTE_KUBECONFIG` and `REMOTE_CONTEXT`. The
+rules for that choice are in `deploy/kind/target.sh`: no default cluster, a
+private kubeconfig with only the named context, and refusal of a Gameplane the
+scripts did not install. `run.sh` lists the buckets and tests that only work on
+kind; a new bucket or test that needs kind must be left out there too.
+`docs/contributing.md` ("Test clusters") lists the commands.
 
 ### Key exported helpers on `Env` (env.go)
 
@@ -654,5 +672,5 @@ This module *is* a test tier; it carries no unit tests of its own and no `.testc
 - **`.golangci.yml`** — the G204 (`env.go`) and G402 (`internal/satisfactory/app.go`) gosec exclusions, and the `--build-tags=e2e` lint invocation.
 - **`CLAUDE.md`** — "e2e test conventions" section (bucket requirement, `t.Parallel()`, shared-state guards, login budget) this file expands on.
 - **`docs/contributing.md`** — human-facing test-tier overview.
-- **`Makefile`** — `make test-e2e`, `make test-e2e-keep`, `make test-e2e-bucket BUCKET=<name>`.
+- **`Makefile`** — `make test-e2e`, `make test-e2e-keep`, `make test-e2e-bucket BUCKET=<name>`, `make test-join`.
 - **`deploy/kind/`** — cluster bring-up scripts (`cluster.yaml`, `e2e.sh`, `upgrade.sh`) this suite's `TestMain` and the `upgrade` bucket depend on.

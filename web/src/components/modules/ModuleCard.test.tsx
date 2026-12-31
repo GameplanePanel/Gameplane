@@ -94,6 +94,17 @@ describe("ModuleCard", () => {
     expect(screen.getByText(/image-pull-backoff/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["PullFailed", /could not be downloaded from its source/],
+    ["SignatureInvalid", /signature of this module could not be verified/],
+    ["InUse", /game server still uses this module/],
+    ["SomethingNew", /Ask an administrator to check the operator logs/],
+    [undefined, /Ask an administrator to check the operator logs/],
+  ])("explains a failed installation without the raw error: %s", (reason, text) => {
+    renderWithQuery(<ModuleCard entry={makeCatalog({ installed: true, phase: "Failed", moduleName: "minecraft-vanilla", reason })} {...handlers} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
   it("VersionUnavailable Failed offers an Update instead of a dead error", async () => {
     const onUpgrade = vi.fn();
     renderWithQuery(

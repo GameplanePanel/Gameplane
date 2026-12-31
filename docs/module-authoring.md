@@ -462,7 +462,9 @@ The operator pulls the artifact, parses `module.yaml` + `template.yaml`,
 and creates a `GameTemplate` owned by this `Module`. Deleting the
 `Module` deletes the `GameTemplate`. The operator refuses to delete the
 module while any `GameServer` references the template; the UI surfaces
-this as a clear "still in use by N servers" message.
+this as a clear "still in use by N servers" message. Kubernetes also refuses
+to delete a `GameTemplate` itself while a `GameServer` uses it, whether the
+request comes from the dashboard, `kubectl` or a GitOps tool.
 
 If a `Module` fails to upgrade (pull error, bad signature, incompatible
 operator), the previously-installed `GameTemplate` keeps running unchanged;

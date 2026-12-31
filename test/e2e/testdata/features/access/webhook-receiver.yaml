@@ -1,0 +1,94 @@
+# An https audit webhook receiver. It logs one JSON line per request and fails
+# chosen events: "-flaky" twice with 500, "-rej400" and "-rej413" always.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-features-audit-hook
+  namespace: gameplane-system
+data:
+  server.py: |
+    import json, ssl
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    flaky = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.answer(200)
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            target = body.get("target", "")
+            status = 200
+            if target.endswith("-flaky"):
+                flaky[target] = flaky.get(target, 0) + 1
+                status = 500 if flaky[target] <= 2 else 200
+            elif target.endswith("-rej400"):
+                status = 400
+            elif target.endswith("-rej413"):
+                status = 413
+            print(json.dumps({"target": target[:100], "status": status, "id": body.get("id"),
+                              "hash": body.get("hash"), "key": self.headers.get("Idempotency-Key")}), flush=True)
+            self.answer(status)
+
+        def answer(self, status):
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain("/tls/tls.crt", "/tls/tls.key")
+    server = ThreadingHTTPServer(("", 8443), Handler)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    server.serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-features-audit-hook
+  namespace: gameplane-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: e2e-features-audit-hook }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: e2e-features-audit-hook }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: receiver
+          image: python:3.14-alpine
+          command: ["python", "-u", "/app/server.py"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          ports: [{ containerPort: 8443 }]
+          readinessProbe:
+            httpGet: { path: /, port: 8443, scheme: HTTPS }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: app, mountPath: /app }
+            - { name: tls, mountPath: /tls, readOnly: true }
+      volumes:
+        - name: app
+          configMap: { name: e2e-features-audit-hook }
+        - name: tls
+          secret: { secretName: gameplane-e2e-fixture-tls }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-features-audit-hook
+  namespace: gameplane-system
+spec:
+  selector: { app.kubernetes.io/name: e2e-features-audit-hook }
+  ports: [{ port: 8443, targetPort: 8443 }]
