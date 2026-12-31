@@ -63,10 +63,14 @@ var infrastructureRoutes = map[string]infrastructureDuty{
 	"GET /modules":                         {"modules:installed:read", "modules:read"},
 	"GET /modules/{}":                      {"modules:installed:read", "modules:read"},
 	"GET /modules/{}/locales/{}":           {"modules:installed:read", "modules:read"},
+	"GET /modules/{}/changelog":            {"modules:installed:read", "modules:read"},
+	"GET /modules/{}/update":               {"modules:installed:read", "modules:read"},
+	"POST /modules/{}/update":              {"modules:upgrade", "modules:manage"},
 	"POST /modules":                        {"modules:install", "modules:manage"},
 	"PATCH /modules/{}":                    {"modules:upgrade", "modules:manage"},
 	"DELETE /modules/{}":                   {"modules:uninstall", "modules:manage"},
 	"GET /modules/catalog":                 {"modules:catalog:read", "modules:read"},
+	"GET /modules/catalog/{}/changelog":    {"modules:catalog:read", "modules:read"},
 	"GET /modules/sources":                 {"moduleSources:read", "modules:read"},
 	"POST /modules/sources":                {"moduleSources:create", "modules:manage"},
 	"PUT /modules/sources/{}":              {"moduleSources:edit", "modules:manage"},
@@ -125,7 +129,11 @@ func infrastructureDutyFor(method, path string) (infrastructureDuty, bool) {
 				if len(p) == 5 && p[3] == "upload" {
 					p[4] = "{}"
 				}
-			case "catalog", "builder":
+			case "catalog":
+				if len(p) == 4 && p[3] == "changelog" {
+					p[2] = "{}"
+				}
+			case "builder":
 			default:
 				p[1] = "{}"
 				if len(p) == 4 && p[2] == "locales" {

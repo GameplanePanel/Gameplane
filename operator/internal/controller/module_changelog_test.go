@@ -1,15 +1,26 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strconv"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/GameplanePanel/gameplane/modulenotes"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	"github.com/GameplanePanel/gameplane/operator/internal/modsrc"
+	"github.com/GameplanePanel/gameplane/operator/internal/verify"
 )
 
 func heldModule(applied, accepted, pinned string) *gameplanev1alpha1.Module {
@@ -125,5 +136,67 @@ func TestSetHeldUpdate(t *testing.T) {
 	setHeldUpdate(mod, nil)
 	if mod.Status.HeldUpdate != nil || len(mod.Status.Conditions) != 0 {
 		t.Errorf("status = %+v, want nothing held", mod.Status)
+	}
+}
+
+// A storage failure does not fail the install, and the notes are stored later
+// without another version.
+func TestInstalledNotesAreStoredAfterAFailure(t *testing.T) {
+	const digest = "sha256:installed"
+	src := &gameplanev1alpha1.ModuleSource{ObjectMeta: metav1.ObjectMeta{Name: "official", UID: "source-uid"}}
+	src.Status.Modules = []gameplanev1alpha1.ModuleEntry{{Name: "mc", Reference: "r/mc", Versions: []string{"2.0.0"}, LatestVersion: "2.0.0", Digest: digest}}
+	mod := &gameplanev1alpha1.Module{
+		ObjectMeta: metav1.ObjectMeta{Name: "mc", UID: "module-uid", Generation: 1, Finalizers: []string{gameplanev1alpha1.ModuleFinalizer}},
+		Spec:       gameplanev1alpha1.ModuleSpec{Source: corev1.LocalObjectReference{Name: src.Name}, Name: "mc"},
+	}
+	broken := true
+	s := scrapeScheme(t)
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(src, mod).WithStatusSubresource(mod, &gameplanev1alpha1.GameTemplate{}).
+		WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1.ConfigMap); ok && broken {
+				return errors.New("quota")
+			}
+			if obj.GetUID() == "" {
+				obj.SetUID("uid-of-" + types.UID(obj.GetName()))
+			}
+			return c.Create(ctx, obj, opts...)
+		}}).Build()
+	r := &ModuleReconciler{
+		Client: cl, Scheme: s, Namespace: "gp",
+		NewFetcher: func(context.Context, *gameplanev1alpha1.ModuleSource) (modsrc.Fetcher, error) {
+			return settleFetcher{bundle: &modsrc.Bundle{
+				Digest: digest, Changelog: []byte(offeredNotes),
+				TemplateYAML: []byte("spec:\n  displayName: MC\n  game: mc\n  version: 2.0.0\n  image: ghcr.io/test/mc:2.0.0\n"),
+			}}, nil
+		},
+		NewVerifier: func(context.Context, *gameplanev1alpha1.ModuleSource) (verify.Verifier, error) {
+			return verify.Nop{}, nil
+		},
+	}
+	reconcile := func() ctrl.Result {
+		t.Helper()
+		res, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(mod)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got gameplanev1alpha1.Module
+		if err := cl.Get(t.Context(), client.ObjectKeyFromObject(mod), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status.Phase != gameplanev1alpha1.ModulePhaseReady || got.Status.AppliedVersion != "2.0.0" {
+			t.Fatalf("status = %+v", got.Status)
+		}
+		return res
+	}
+	if res := reconcile(); res.RequeueAfter != retryLocalesAfter {
+		t.Errorf("requeue after %s, want a retry", res.RequeueAfter)
+	}
+	broken = false
+	if res := reconcile(); res.RequeueAfter != 0 {
+		t.Errorf("requeue after %s once the notes are stored", res.RequeueAfter)
+	}
+	var cm corev1.ConfigMap
+	if err := cl.Get(t.Context(), types.NamespacedName{Namespace: "gp", Name: modulenotes.InstalledName("mc")}, &cm); err != nil || cm.Data[modulenotes.FileName] != offeredNotes {
+		t.Errorf("stored notes = %v, %v", cm.Data, err)
 	}
 }

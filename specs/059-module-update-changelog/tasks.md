@@ -21,7 +21,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 ## Phase 1: Setup
 
-- [ ] T001 After #1237 merges, check every path, function and fact named in `specs/059-module-update-changelog/plan.md`, `research.md` and `contracts/` against fresh `origin/master`, and correct them. At least: `gp-module/internal` moved to `gp-module/pkg`; the new permission for reading modules, updating modules, seeing and changing a server, written into `contracts/rest-api.md`; the catalog and its rows (R10); the routes and pages that spec 039 rewrote
+- [x] T001 After #1237 merges, check every path, function and fact named in `specs/059-module-update-changelog/plan.md`, `research.md` and `contracts/` against fresh `origin/master`, and correct them. At least: `gp-module/internal` moved to `gp-module/pkg`; the new permission for reading modules, updating modules, seeing and changing a server, written into `contracts/rest-api.md`; the catalog and its rows (R10); the routes and pages that spec 039 rewrote
 - [ ] T002 Write the implementation brief (AGENTS.md rule 18) to `/mnt/project-files/notes/059/brief.md`: exact files, functions and before/after shapes per pull request; list every existing test that must change and ask for sign-off on one card
 - [x] T003 Create the Go module `modulenotes/` (`go.mod`, `.testcoverage.yml` at 90, `system-deps.toml`, `specs.md`) and register it wherever `gameversion` is listed: `go.work`, `Makefile` (`GO_MODULES`), `.github/workflows/{ci,publish-edge,race-weekly}.yaml`, `.github/dependabot.yml`, `hack/auto_label.py`, `.coderabbit.yaml`, `operator/Dockerfile`, `api/Dockerfile`, `README.md`, `AGENTS.md`, `docs/layout.md`; run `make devcontainers`
 
@@ -54,12 +54,12 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 ### API
 
-- [ ] T014 [US1] In `api/internal/handlers/modules.go` give the catalog one row per installed copy and add `changelogState`, `updateVersion` (from the copy's own source), `updateImportant` and `heldUpdate` (R10, contract `GET /modules/catalog`); no extra cluster read
-- [ ] T015 [US1] Build the update window in new `api/internal/handlers/module_changelog.go`: notes between installed and offered, missing versions, state, fingerprint, `requiresConfirmation`, `https` homepage; stored text whose digest differs from the status counts as unreadable; mount `GET /modules/{name}/update`
-- [ ] T016 [US1] Add the servers of the window in `api/internal/handlers/module_changelog.go`: `restarts`, `next-start` or `waits` from the server's state and rollout policy (R7), names only for servers the reader may see, the rest counted
-- [ ] T017 [US1] Add `POST /modules/{name}/update` (OD-4): accept `confirm`, refuse with `409` and the window content as in the contract, and set the fixed version to the one confirmed (FR-012, FR-013). `PATCH /modules/{name}` keeps its behaviour and only gains `importantNotes` in its answer
-- [ ] T018 [US1] Add the event `module.update_confirmed` and its target in new `api/internal/audit/modules.go`; write it before the change and stop the update when it cannot be written (FR-024)
-- [ ] T019 [P] [US1] API tests in new `api/internal/handlers/module_changelog_test.go` and `api/internal/audit/modules_test.go`: each state, two copies of one module, two sources offering it, hidden servers, missing and outdated confirmation, moving to an older or the same version, a script on `PATCH` that is never refused, failed audit write, the rights of each route
+- [x] T014 [US1] In `api/internal/handlers/modules.go` give the catalog one row per installed copy and add `changelogState`, `updateVersion` (from the copy's own source), `updateImportant` and `heldUpdate` (R10, contract `GET /modules/catalog`); no extra cluster read
+- [x] T015 [US1] Build the update window in new `api/internal/handlers/module_changelog.go`: notes between installed and offered, missing versions, state, fingerprint, `requiresConfirmation`, `https` homepage; stored text whose digest differs from the status counts as unreadable; mount `GET /modules/{name}/update`
+- [x] T016 [US1] Add the servers of the window in `api/internal/handlers/module_changelog.go`: `restarts`, `next-start` or `waits` from the server's state and rollout policy (R7), names only for servers the reader may see, the rest counted
+- [x] T017 [US1] Add `POST /modules/{name}/update` (OD-4): accept `confirm`, refuse with `409` and the window content as in the contract, and set the fixed version to the one confirmed (FR-012, FR-013). `PATCH /modules/{name}` keeps its behaviour and only gains `importantNotes` in its answer
+- [x] T018 [US1] Add the event `module.update_confirmed` and its target in new `api/internal/audit/modules.go`; write it before the change and stop the update when it cannot be written (FR-024)
+- [x] T019 [P] [US1] API tests in new `api/internal/handlers/module_changelog_test.go` and `api/internal/audit/modules_test.go`: each state, two copies of one module, two sources offering it, hidden servers, missing and outdated confirmation, moving to an older or the same version, a script on `PATCH` that is never refused, failed audit write, the rights of each route
 
 ### Dashboard
 
@@ -84,7 +84,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 - [x] T027 [US2] Use it in `operator/internal/controller/module_controller.go`: a held module stays `Ready` on its version, records `heldUpdate`, does not flicker to `Pulling` and is not downloaded again while the held digest is the same; check the notes of the downloaded bundle too, so a source that changed after its index cannot slip through
 - [x] T028 [US2] Envtests in new `operator/internal/controller/module_changelog_envtest_test.go`: the five scenarios of the story, `acceptedVersion` below, at and above the held version, a fixed version set while held, damaged notes, a deleted offered version, two copies with separate holds
 - [x] T029 [P] [US2] Add the gauge `gameplane_modules_held` in `operator/internal/controller/metrics_fleet.go` and describe it in `docs/monitoring.md`; test in new `metrics_modules_held_test.go`
-- [ ] T030 [US2] In `POST /modules/{name}/update` accept `confirm` without `version` for a following module: set `spec.acceptedVersion`, leave `spec.version` empty (FR-017), same refusals and audit entry; tests in new `api/internal/handlers/module_confirm_following_test.go`
+- [x] T030 [US2] In `POST /modules/{name}/update` accept `confirm` without `version` for a following module: set `spec.acceptedVersion`, leave `spec.version` empty (FR-017), same refusals and audit entry; tests in new `api/internal/handlers/module_confirm_following_test.go`
 - [ ] T031 [US2] Show the waiting state, its version and reason on `web/src/components/modules/ModuleCard.tsx`, and open the update window with **Review update**; tests in new `ModuleCard_held.test.tsx`
 
 **Checkpoint**: quickstart 3 passes.
@@ -105,7 +105,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 - [x] T033 [US3] In new `operator/internal/controller/gameserver_module_version.go` keep the annotations `module-version` and `module-notes-seen` (R5, `contracts/cluster-objects.md`): both set to the same value at the first reconcile, then only `module-version` follows; a change restarts nothing and changes no template hash
 - [x] T034 [US3] Tests in new `operator/internal/controller/gameserver_module_version_test.go`: existing server, new server, `OnRequest` server that stays on the old version, unknown version, template not from a module, workload unchanged
-- [ ] T035 [US3] Build the notice in new `api/internal/handlers/server_module_notes.go`: `GET /servers/{name}/module-notes` and `POST …/dismiss` per the contract; tests in `server_module_notes_test.go`: every row of the data model's table, no other server or source named, a reader cannot dismiss, `409` when the server's version moved, both annotations still refused on a normal server edit
+- [x] T035 [US3] Build the notice in new `api/internal/handlers/server_module_notes.go`: `GET /servers/{name}/module-notes` and `POST …/dismiss` per the contract; tests in `server_module_notes_test.go`: every row of the data model's table, no other server or source named, a reader cannot dismiss, `409` when the server's version moved, both annotations still refused on a normal server edit
 - [ ] T036 [US3] Build `web/src/components/server/ModuleNotesNotice.tsx` and show it above the tabs in `web/src/routes/ServerDetail.tsx`: which version the server runs, "not installed yet" or "installed", **Dismiss** only for those who may change the server; tests in `ModuleNotesNotice.test.tsx`
 
 **Checkpoint**: quickstart 4 passes.
@@ -119,7 +119,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 **Independent test**: quickstart 5.
 
 - [ ] T037 [US4] In `operator/internal/controller/module_changelog.go` store the installed notes as `<template>-changelog` when a version is applied, and remove them when that version has no file; envtests in new `module_changelog_store_envtest_test.go`, one with the source gone
-- [ ] T038 [US4] Add `GET /modules/{name}/changelog` and `GET /modules/catalog/{module}/changelog` to `api/internal/handlers/module_changelog.go`; tests in new `module_history_test.go` (source unreachable, several sources without `source`, no file)
+- [x] T038 [US4] Add `GET /modules/{name}/changelog` and `GET /modules/catalog/{module}/changelog` to `api/internal/handlers/module_changelog.go`; tests in new `module_history_test.go` (source unreachable, several sources without `source`, no file)
 - [ ] T039 [US4] Build `web/src/components/modules/ChangelogDialog.tsx` and link it from `ModuleCard.tsx` for installed and offered modules; tests in `ChangelogDialog.test.tsx`
 
 **Checkpoint**: quickstart 5 passes.
@@ -136,7 +136,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 - [x] T041 [P] [US5] Write a first note in new modules in `gp-module/internal/scaffold/scaffold.go`; test in new `scaffold_changelog_test.go`
 - [ ] T042 [P] [US5] Write the JSON schema of the file by hand in the module repository's `.schema/changelog.schema.json`, beside `module.schema.json`, which is hand-maintained too (`make module-schema` only generates the template schema)
 - [x] T043 [P] [US5] Explain notes in `docs/module-authoring.md`: the file, the limits, when to mark one important, and what a good important note says (FR-007)
-- [ ] T044 [US5] Keep the file on upload and refuse a damaged one in `api/internal/handlers/module_upload.go`; accept `changelogYaml` in `api/internal/handlers/modules_builder.go`; tests in new `module_upload_changelog_test.go` and `modules_builder_changelog_test.go`
+- [x] T044 [US5] Keep the file on upload and refuse a damaged one in `api/internal/handlers/module_upload.go`; accept `changelogYaml` in `api/internal/handlers/modules_builder.go`; tests in new `module_upload_changelog_test.go` and `modules_builder_changelog_test.go`
 - [ ] T045 [US5] Add the note field with its important mark to `web/src/components/modules/BuildModuleDialog.tsx`; tests in new `BuildModuleDialog_changelog.test.tsx`
 
 ### Module repository (`GameplanePanel/module`, after pull request 1 is on `master`)

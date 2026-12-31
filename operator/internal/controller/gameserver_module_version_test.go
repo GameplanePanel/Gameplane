@@ -73,6 +73,29 @@ func TestRecordModuleVersion(t *testing.T) {
 	want("2.0.0", "1.0.0")
 }
 
+// A server can take a version while the catalog already offers the next one.
+func TestServerModuleVersionOfSnapshot(t *testing.T) {
+	r, gs, tmpl := revisionFixture(t)
+	gs.Annotations[runs] = "1.0.0"
+	publish := func(version string) {
+		tmpl.Labels = map[string]string{gameplanev1alpha1.LabelManagedBy: gameplanev1alpha1.ManagedByModule, gameplanev1alpha1.LabelModuleVersion: version}
+		tmpl.Spec.Image = "example.invalid/game:" + version
+	}
+	publish("2.0.0")
+	revision, err := r.saveTemplateSnapshot(t.Context(), gs, tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish("3.0.0")
+	effective, err := loadTemplateSnapshot(t.Context(), r.Client, gs, revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := serverModuleVersion(gs, effective, tmpl); err != nil || got != "2.0.0" {
+		t.Errorf("got %q, %v; want the version of the snapshot", got, err)
+	}
+}
+
 func TestServerModuleVersionWithoutRecord(t *testing.T) {
 	installed := &gameplanev1alpha1.GameTemplate{}
 	installed.Labels = map[string]string{gameplanev1alpha1.LabelManagedBy: gameplanev1alpha1.ManagedByModule, gameplanev1alpha1.LabelModuleVersion: "2.0.0"}

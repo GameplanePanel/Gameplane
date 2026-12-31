@@ -51,6 +51,7 @@ require (
 	github.com/GameplanePanel/gameplane/gameversion v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
+	github.com/GameplanePanel/gameplane/modulenotes v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
 	github.com/GameplanePanel/gameplane/telemetryschema v0.0.0
 	github.com/GameplanePanel/gameplane/themepkg v0.0.0
@@ -87,7 +88,6 @@ require (
 	dario.cat/mergo v1.0.2 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20250102033503-faa5f7b0171c // indirect
-	github.com/GameplanePanel/gameplane/modulenotes v0.0.0 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/ProtonMail/go-crypto v1.5.2 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect

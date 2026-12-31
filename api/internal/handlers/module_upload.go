@@ -4,7 +4,7 @@
 //   - DELETE /modules/sources/{name}/upload/{module}   — remove a bundle
 //
 // The body is a tar.gz or zip holding one module directory (module.yaml
-// + template.yaml [+ README.md, icon.png, locales/<tag>.json]). After validation the files
+// + template.yaml [+ README.md, icon.png, changelog.yaml, locales/<tag>.json]). After validation the files
 // are written into a ConfigMap labeled gameplane.local/module-upload=true in
 // the module ConfigMap namespace — the exact shape an upload-type ModuleSource
 // indexes, and the same thing `kubectl apply` of such a ConfigMap
@@ -34,6 +34,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/i18n/pack"
+	"github.com/GameplanePanel/gameplane/modulenotes"
 )
 
 // Bundle files are a couple of YAML docs and an icon; the ConfigMap
@@ -62,7 +63,7 @@ const (
 // anything else in the archive (junk like .DS_Store, nested docs) is
 // ignored. Translation files locales/<tag>.json are copied too, under the
 // ConfigMap key locales.<tag>.json (a key cannot contain "/").
-var bundleFileNames = []string{"module.yaml", "template.yaml", "README.md", "icon.png"}
+var bundleFileNames = []string{"module.yaml", "template.yaml", "README.md", "icon.png", modulenotes.FileName}
 
 const (
 	uploadLocalesDir       = "locales"
@@ -266,6 +267,12 @@ func parseUploadedBundle(body []byte) (map[string][]byte, *uploadedMetadata, err
 	}
 	if img, _ := tmpl.Spec["image"].(string); img == "" {
 		return nil, nil, errors.New("template.yaml: spec.image is required")
+	}
+	if raw, ok := files[modulenotes.FileName]; ok {
+		// The operator would hold every update to a bundle with damaged notes.
+		if _, err := modulenotes.Parse(raw, meta.Version); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	return files, &meta, nil

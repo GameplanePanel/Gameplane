@@ -76,6 +76,7 @@ var openAPIMountCalls = []string{
 	"handlers.MountSecuritySettings",
 	"handlers.MountServerCapabilities",
 	"handlers.MountServerMembers",
+	"handlers.MountServerModuleNotes",
 	"handlers.MountServerRoles",
 	"handlers.MountServerSettingsWithContent",
 	"handlers.MountShareLinks",
@@ -154,6 +155,7 @@ func mountOpenAPIRoutes(r chi.Router) {
 		handlers.MountTunnelCredentials(p, reg)
 		handlers.MountSystemLogs(p, k8s, openAPIControlNS)
 		handlers.MountModulesWithRegistry(p, reg, openAPIControlNS)
+		handlers.MountServerModuleNotes(p, reg, openAPIControlNS)
 		handlers.MountRegistrySecrets(p, k8s, openAPIControlNS)
 		handlers.MountRegistryShareWithOptions(p, k8s, openAPIControlNS, handlers.RegistryShareOptions{StartupKeySet: true})
 		handlers.MountRegistryWithOptions(p, reg, nil, handlers.RegistryOptions{Audit: auditor, Home: k8s, ControlNS: openAPIControlNS})

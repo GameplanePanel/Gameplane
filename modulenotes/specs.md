@@ -30,12 +30,15 @@ Shared reader of a module's `changelog.yaml` (spec 059). Three components must a
 modulenotes/
 ├── changelog.go   # Release, Changelog, Error, Parse, Render, limits
 ├── ranges.go      # State, version order, ranges, NeedsConfirmation, Fingerprint
+├── stored.go      # names and annotations of the stored notes
 └── *_test.go
 ```
 
 ## External interface / contracts
 
-- The file format is in `docs/module-authoring.md`.
+- The file format is in `docs/module-authoring.md`. The limit for one note counts the trimmed text.
+- `Error.Unwrap` returns the YAML library's error when the file is not valid YAML.
+- `stored.go` names the ConfigMaps in which the operator stores notes and the API reads them (`OfferedName`, `InstalledName`), and their annotations for the source, the module and the bundle digest.
 - `State` values are stored in `ModuleSource.status.modules[].changelogState`: empty (never indexed by an operator that knows the feature), `None`, `Available`, `Invalid`, `Unverified`.
 - `ImportantVersions` returns at most 50 versions. A full list may have been cut, so `NeedsConfirmation` is also true for an update that starts below its oldest entry.
 - Versions compare by semantic precedence. Build metadata is ignored, so `1.0.0+a` and `1.0.0+b` are the same version.

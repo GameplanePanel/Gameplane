@@ -1,10 +1,10 @@
 # Contract: REST API
 
-All module routes take `?cluster=` as today. "May see modules" is `modules:read`, "may update modules" is `modules:manage`, "may see" and "may change" a server are `servers:read` and `servers:write` in its namespace.
+All module routes take `?cluster=` as today. "May see modules" is `modules:installed:read`, "may see the catalog" is `modules:catalog:read`, "may update modules" is `modules:upgrade` (the older `modules:read` and `modules:manage` include them). "May see" a server is `server.view`; "may change" it is `settings.general.edit` on its description, so a delegated editor of the general settings can dismiss a notice.
 
 ## `GET /modules/{name}/update`
 
-The update window of one installed module. Right: may see modules; only starting the update needs the right to update them.
+The update window of one installed module. Right: may see modules and the catalog; only starting the update needs the right to update them.
 
 ```json
 {
@@ -44,7 +44,7 @@ History of an installed module up to its installed version. Right: may see modul
 
 ## `GET /modules/catalog/{module}/changelog?source={source}`
 
-The same for a module that is not installed, up to the offered version of that source. `source` may be left out when only one source offers the module; otherwise `400`.
+The same for a module that is not installed, up to the offered version of that source. Right: may see the catalog. `source` may be left out when only one source offers the module; otherwise `400`.
 
 ## `PATCH /modules/{name}`
 

@@ -609,7 +609,8 @@ func main() {
 		handlers.MountDestinations(p, reg)
 		handlers.MountTunnelCredentials(p, reg)
 		handlers.MountSystemLogs(p, k8s, cfg.namespace)
-		handlers.MountModulesWithRegistry(p, reg, moduleConfigMapNS)
+		handlers.MountModulesWithRegistry(p, reg, moduleConfigMapNS, handlers.WithModuleAudit(auditor))
+		handlers.MountServerModuleNotes(p, reg, moduleConfigMapNS)
 		handlers.MountRegistrySecrets(p, k8s, credentialsNS)
 		handlers.MountRegistryShareWithOptions(p, k8s, credentialsNS, handlers.RegistryShareOptions{
 			StartupKeySet: cfg.curseforgeAPIKey != "",

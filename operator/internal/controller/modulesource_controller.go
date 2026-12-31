@@ -7,6 +7,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -74,7 +75,7 @@ func (r *ModuleSourceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		logger.Info("module index warning", "source", src.Name, "warning", w)
 	}
 
-	sameSpec := src.Status.ObservedGeneration == src.Generation
+	sameSpec := catalogIsCurrent(&src)
 	src.Status.ObservedGeneration = src.Generation
 
 	// Total index failure: the source is unreachable. Preserve the
@@ -141,6 +142,14 @@ func (r *ModuleSourceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{RequeueAfter: minRefreshInterval}, nil
 	}
 	return ctrl.Result{RequeueAfter: refreshInterval(&src)}, nil
+}
+
+// catalogIsCurrent reports whether the stored catalog was indexed with the
+// present spec. A failed index keeps the catalog of an older spec, which can have
+// another signature policy, and still moves status.observedGeneration.
+func catalogIsCurrent(src *gameplanev1alpha1.ModuleSource) bool {
+	synced := meta.FindStatusCondition(src.Status.Conditions, gameplanev1alpha1.ModuleSourceConditionSynced)
+	return synced != nil && synced.Status == metav1.ConditionTrue && synced.ObservedGeneration == src.Generation
 }
 
 // indexedMessage summarizes a successful index pass. entries is always the

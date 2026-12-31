@@ -1527,6 +1527,11 @@ components:
         status:
           type: object
           additionalProperties: true
+        importantNotes:
+          type: array
+          description: Only in the answer to PATCH /modules/{name}, when the change passed important release notes.
+          items:
+            $ref: '#/components/schemas/ModuleRelease'
       additionalProperties: true
     ModuleSource:
       type: object
@@ -1753,6 +1758,135 @@ components:
           type: string
         previousDigest:
           type: string
+        changelogState:
+          $ref: '#/components/schemas/ModuleChangelogState'
+        updateVersion:
+          type: string
+          description: Newest version offered by the source this copy was installed from. Omitted when nothing newer is offered.
+        updateImportant:
+          type: boolean
+          description: Important release notes lie between the installed version and updateVersion.
+        heldUpdate:
+          type: object
+          description: Update that waits for a confirmation. Omitted when none waits.
+          properties:
+            version:
+              type: string
+            reason:
+              type: string
+              enum: [ImportantNotes, NotesInvalid]
+            importantVersions:
+              type: array
+              items:
+                type: string
+            since:
+              type: string
+              format: date-time
+    ModuleChangelogState:
+      type: string
+      description: >-
+        Whether the release notes of the offered version can be shown. Omitted or empty
+        when the cluster's operator did not read them yet.
+      enum: ["", None, Available, Invalid, Unverified]
+    ModuleRelease:
+      type: object
+      required: [version, important, notes]
+      properties:
+        version:
+          type: string
+        date:
+          type: string
+          format: date
+        important:
+          type: boolean
+        notes:
+          type: string
+          description: Text written by the module's author. Treat it as untrusted.
+    ModuleHistory:
+      type: object
+      required: [module, version, changelogState, releases]
+      properties:
+        module:
+          type: string
+        version:
+          type: string
+          description: Version up to which the notes are listed.
+        changelogState:
+          $ref: '#/components/schemas/ModuleChangelogState'
+        releases:
+          type: array
+          description: Newest first.
+          items:
+            $ref: '#/components/schemas/ModuleRelease'
+    ModuleUpdate:
+      type: object
+      required: [module, source, installedVersion, targetVersion, follows, held, changelogState, requiresConfirmation, notesFingerprint, releases, missingVersions, servers]
+      properties:
+        module:
+          type: string
+        source:
+          type: string
+        installedVersion:
+          type: string
+        targetVersion:
+          type: string
+        follows:
+          type: boolean
+          description: The module installs new versions by itself.
+        held:
+          type: boolean
+          description: An update waits for a confirmation.
+        changelogState:
+          $ref: '#/components/schemas/ModuleChangelogState'
+        requiresConfirmation:
+          type: boolean
+        notesFingerprint:
+          type: string
+          description: Identifies the notes in releases. A confirmation repeats it.
+        releases:
+          type: array
+          description: Notes after the installed version, up to the target. Newest first.
+          items:
+            $ref: '#/components/schemas/ModuleRelease'
+        missingVersions:
+          type: array
+          description: Offered versions in between that have no note.
+          items:
+            type: string
+        homepage:
+          type: string
+          format: uri
+        servers:
+          type: object
+          required: [items, hidden]
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [namespace, name, effect]
+                properties:
+                  namespace:
+                    type: string
+                  name:
+                    type: string
+                  effect:
+                    type: string
+                    enum: [restarts, next-start, waits]
+            hidden:
+              type: integer
+              description: Number of affected servers that the caller may not see.
+    ModuleUpdateRefusal:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [module_update_confirmation_required, module_notes_changed, module_up_to_date]
+        message:
+          type: string
+        update:
+          $ref: '#/components/schemas/ModuleUpdate'
     ModuleArchetype:
       type: object
       required:
@@ -4246,6 +4380,70 @@ paths:
                 items: { "$ref": "#/components/schemas/ServerActivity" }
         "404": { description: "Target is unavailable or hidden" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/servers/{name}/module-notes':
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/Namespace" }
+      - { "$ref": "#/components/parameters/ServerUID" }
+    get:
+      tags: [Servers]
+      summary: Read the important release notes that concern a visible server
+      description: "Names no other server and no module source. The lists are empty when the server's template is not from a module."
+      responses:
+        '200':
+          description: Important notes of the server's module
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [module, runsVersion, installedVersion, offeredVersion, done, ahead, notesUnreadable]
+                properties:
+                  module: { type: string }
+                  runsVersion: { type: string, description: Module version the server runs. }
+                  installedVersion: { type: string }
+                  offeredVersion: { type: string }
+                  done:
+                    type: array
+                    description: Notes of versions the server already took over and nobody dismissed.
+                    items: { "$ref": "#/components/schemas/ModuleRelease" }
+                  ahead:
+                    type: array
+                    description: Notes of versions the server does not run yet.
+                    items: { "$ref": "#/components/schemas/ModuleRelease" }
+                  notesUnreadable:
+                    type: boolean
+                    description: Notes that matter for this server cannot be read.
+        '404': { description: Target is unavailable or hidden }
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/servers/{name}/module-notes/dismiss':
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/Namespace" }
+      - { "$ref": "#/components/parameters/ServerUID" }
+    post:
+      tags: [Servers]
+      summary: Dismiss the release notes of the version a server runs
+      description: "Never covers the notes of later versions."
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: { type: string, description: The runsVersion that was shown. }
+      responses:
+        "204": { description: Dismissed }
+        '400': { description: Missing or invalid version }
+        '403': { description: The caller may not change this server }
+        '404': { description: Target is unavailable or hidden }
+        '409': { description: The server runs another module version now }
+        "401": { "$ref": "#/components/responses/SignInRequired" }
   '/servers/{name}/pods':
     parameters:
       - { "$ref": "#/components/parameters/ServerUID" }
@@ -6091,6 +6289,9 @@ paths:
                   type: string
                 templateYaml:
                   type: string
+                changelogYaml:
+                  type: string
+                  description: Content of the module's release notes file, changelog.yaml.
                 readmeMd:
                   type: string
                 iconBase64:
@@ -6278,6 +6479,9 @@ paths:
                     type: string
                   templateYaml:
                     type: string
+                  changelogYaml:
+                    type: string
+                    description: Content of the module's release notes file, changelog.yaml.
                   readmeMd:
                     type: string
                   iconBase64:
@@ -6302,6 +6506,9 @@ paths:
                   type: string
                 templateYaml:
                   type: string
+                changelogYaml:
+                  type: string
+                  description: Content of the module's release notes file, changelog.yaml.
       responses:
         '200':
           description: Findings
@@ -6370,6 +6577,28 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/ModuleCatalogEntry'
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/modules/catalog/{module}/changelog':
+    parameters:
+      - { name: module, in: path, required: true, schema: { type: string } }
+      - { "$ref": "#/components/parameters/Cluster" }
+    get:
+      tags: [Modules]
+      summary: Read the release notes of a module that a source offers
+      parameters:
+        - name: source
+          in: query
+          description: ModuleSource name. Required when several sources offer the module.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Release notes up to the offered version
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleHistory'
+        '400': { description: "Several sources offer the module and none was named" }
+        '404': { description: No source offers this module }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/modules/sources':
     parameters:
@@ -6592,6 +6821,23 @@ paths:
               schema:
                 $ref: '#/components/schemas/Module'
         "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/modules/{name}/changelog':
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { "$ref": "#/components/parameters/Cluster" }
+    get:
+      tags: [Modules]
+      summary: Read the release notes of an installed module
+      description: "Lists the notes up to the installed version. Works while the module source is unreachable."
+      responses:
+        '200':
+          description: Release notes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleHistory'
+        '404': { description: Module not found }
+        "401": { "$ref": "#/components/responses/SignInRequired" }
   '/modules/{name}/locales/{tag}':
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -6610,6 +6856,75 @@ paths:
                 additionalProperties:
                   type: string
                 description: Text of each message id.
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/modules/{name}/update':
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { "$ref": "#/components/parameters/Cluster" }
+    get:
+      tags: [Modules]
+      summary: Read what an update of an installed module brings
+      description: "Needs the right to see installed modules and the right to see the module catalog."
+      responses:
+        '200':
+          description: Notes and affected servers of the update to the newest offered version
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleUpdate'
+        '404': { description: Module not found }
+        '409':
+          description: Nothing newer is offered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleUpdateRefusal'
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+    post:
+      tags: [Modules]
+      summary: Update a module, with confirmation of important release notes
+      description: >-
+        Refuses to pass an important or unreadable release note that the request does not
+        confirm. Send version to install that version as a fixed one. Send only confirm for
+        a module that follows its source: the version is accepted and the module keeps
+        following. PATCH /modules/{name} changes the version without this check.
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: At least one of version and confirm is required.
+              properties:
+                version:
+                  type: string
+                confirm:
+                  type: object
+                  additionalProperties: false
+                  required: [version, notesFingerprint]
+                  properties:
+                    version:
+                      type: string
+                    notesFingerprint:
+                      type: string
+      responses:
+        '200':
+          description: Changed module
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Module'
+        '400': { description: "Incomplete request, or no version for a module with a fixed version" }
+        '404': { description: Module not found }
+        '409':
+          description: The update needs a confirmation, the confirmation is outdated, or the version is already installed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleUpdateRefusal'
+        '500': { description: "The confirmation could not be written to the audit log; nothing changed" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/namespaces':
     parameters:
