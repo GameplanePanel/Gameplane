@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Specified; OD-1 to OD-3 were settled by the maintainer on 2026-12-31; OD-4, sign-in from the mobile app, is a proposal (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned for 0.7.2, after spec 057.
+**Status**: Specified; OD-1 to OD-4 were settled by the maintainer on 2026-12-31 (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned for 0.7.2, after spec 057.
 
 **Input**: User description: "add passkey and 2fa", "for in panel account"
 
@@ -127,7 +127,7 @@ Someone opens the mobile app and chooses **Sign in**. The phone's own browser sh
 
 **Independent Test**: sign in to the app with a passkey, with a password and a code, and with SSO, then check that the app works and that the browser is not left signed in to the dashboard.
 
-**Acceptance Scenarios** *(OD-4, proposal)*:
+**Acceptance Scenarios** *(OD-4)*:
 
 1. **Given** a panel with this feature, **When** someone chooses **Sign in** in the app, **Then** the panel's sign-in page opens in the phone's browser sheet with every method the panel offers.
 2. **Given** they signed in there, **When** the page asks whether the Gameplane app may sign in as them and they confirm, **Then** the app is signed in with the same rights and duration as today.
@@ -208,7 +208,7 @@ Someone opens the mobile app and chooses **Sign in**. The phone's own browser sh
 - **FR-028**: For an account with 2FA, a client that does not know the second step MUST get a failed sign-in and never a session.
 - **FR-029**: SFTP keys, SFTP passwords and MCP tokens MUST keep working as today. The settings page MUST say that 2FA does not cover them.
 
-**Mobile app** *(OD-4, proposal)*
+**Mobile app** *(OD-4)*
 
 - **FR-030**: The mobile app MUST be able to sign in through the panel's own sign-in page in the phone's browser sheet, with every method the page offers, SSO included. It MUST NOT use a web view inside the app.
 - **FR-036**: The page MUST return to the app with a code that works once, for at most one minute, and only for the app that started the sign-in. No password, session or token may be in the address.

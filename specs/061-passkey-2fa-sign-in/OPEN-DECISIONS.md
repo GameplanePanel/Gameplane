@@ -1,6 +1,6 @@
 # Open decisions: Passkeys and two-factor sign-in (spec 061)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-3 are settled; OD-4 is a proposal and waits for an answer.
+Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
 
 ## OD-1: How does a passkey sign someone in? (SETTLED: A, maintainer 2026-12-31)
 
@@ -31,11 +31,13 @@ Affects User Story 4, FR-022 to FR-026 and SC-004.
 
 Affects User Story 3 and FR-016 to FR-021.
 
-## OD-4: How do people with 2FA or a passkey sign in to the mobile app? (OPEN, proposed: A)
+## OD-4: How do people with 2FA or a passkey sign in to the mobile app? (SETTLED: A, maintainer 2026-12-31)
 
 Raised by the maintainer's question on 2026-12-31: "what if the signin flow changed if passkey is on to temp redirect for oauth?" The app cannot be told that an account has a passkey before it signs in, because that would reveal which accounts exist. It therefore uses the browser for everyone when the panel supports it.
 
 - A. Through the panel's sign-in page in the phone's browser sheet, in 0.7.2. Passkeys, codes and SSO all work, and the app needs no code screen. (Recommended: SSO accounts can use the app for the first time, and part of the work exists on the `feat/047-device-signin` branch.)
 - B. A code screen in the app for 0.7.2, the browser later. Less work now, but no passkeys or SSO in the app, and the screen is replaced later.
+
+**Settled (maintainer picked "Browser sign-in in 0.7.2" on the decision card, 2026-12-31):** the app signs in through the panel's sign-in page in the phone's browser sheet.
 
 Affects User Story 5, FR-030 and FR-036 to FR-040.
