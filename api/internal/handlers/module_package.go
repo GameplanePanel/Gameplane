@@ -90,6 +90,12 @@ func publicInstallation(req *http.Request, u *auth.User, mod *unstructured.Unstr
 	for _, p := range [][]string{{"spec", "name"}, {"spec", "source", "name"}, {"spec", "version"}, {"status", "phase"}, {"status", "appliedTemplate"}, {"status", "appliedVersion"}, {"status", "appliedDigest"}, {"status", "verifiedDigest"}, {"status", "verifyPolicy"}, {"status", "previousVersion"}, {"status", "previousDigest"}} {
 		copyProjection(out, mod, p)
 	}
+	// Keep the reason of a failed installation. publicModuleHealth removes its
+	// text, which can name servers and private addresses.
+	if conditions, ok, err := unstructured.NestedSlice(mod.Object, "status", "conditions"); ok && err == nil {
+		_ = unstructured.SetNestedSlice(out.Object, conditions, "status", "conditions")
+		publicModuleHealth(out)
+	}
 	return out
 }
 

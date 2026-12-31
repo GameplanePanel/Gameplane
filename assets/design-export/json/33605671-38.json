@@ -1,0 +1,860 @@
+{
+  "file": "33605671-38",
+  "name": "States/Modules — Failed installation",
+  "type": "FRAME",
+  "x": 8200,
+  "y": 68643,
+  "width": 1160,
+  "height": 1321,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 20,
+    "padding": [24, 24, 24, 24],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "State board title",
+      "type": "TEXT",
+      "x": 24,
+      "y": 24,
+      "width": 402,
+      "height": 31,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "text": "Modules · why an installation failed",
+      "font": ["Geist", 600, 24],
+      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+    },
+    {
+      "name": "Failed module card",
+      "type": "FRAME",
+      "x": 24,
+      "y": 75,
+      "width": 1112,
+      "height": 342,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 162.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Card in the catalog",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Module card",
+          "type": "INSTANCE",
+          "x": 244,
+          "y": 0,
+          "width": 271,
+          "height": 342,
+          "component": "Gameplane/Module Card/Failed",
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 10,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [16, 16, 16, 16],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "texts": [
+            "MI",
+            "FAILED",
+            "Minecraft (Bedrock)",
+            "v1.21.5 installed",
+            "sha256:5f0ab913…c47d",
+            "Sandbox",
+            "Survival",
+            "Creative",
+            "Cross-platform edition for mobile, console and Windows clients. Allow-list and permissions managed from the wizard.",
+            "The module could not be downloaded from its source.",
+            "default (git)",
+            "Uninstall"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Source missing",
+      "type": "FRAME",
+      "x": 24,
+      "y": 437,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Source missing",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The module source no longer exists. Add it again, or uninstall this module.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Source replaced",
+      "type": "FRAME",
+      "x": 24,
+      "y": 517,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Source replaced",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The module source was replaced after this module was approved. Install the module again to approve the new source.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Source settings",
+      "type": "FRAME",
+      "x": 24,
+      "y": 597,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Source settings",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The module source could not be read. Check its address and credentials in Settings.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Download failed",
+      "type": "FRAME",
+      "x": 24,
+      "y": 677,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Download failed",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The module could not be downloaded from its source.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Verification settings",
+      "type": "FRAME",
+      "x": 24,
+      "y": 757,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Verification settings",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The signature settings of the module source are not valid.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Signature refused",
+      "type": "FRAME",
+      "x": 24,
+      "y": 837,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Signature refused",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The signature of this module could not be verified, so it was not installed.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Digest mismatch",
+      "type": "FRAME",
+      "x": 24,
+      "y": 917,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Digest mismatch",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The downloaded module does not match the approved digest, so it was not installed.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Newer Gameplane needed",
+      "type": "FRAME",
+      "x": 24,
+      "y": 997,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Newer Gameplane needed",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "This module needs a newer version of Gameplane.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Template refused",
+      "type": "FRAME",
+      "x": 24,
+      "y": 1077,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Template refused",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The cluster refused the game template of this module.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Still in use",
+      "type": "FRAME",
+      "x": 24,
+      "y": 1157,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Still in use",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "A game server still uses this module. Delete that server first, then the module is removed.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Any other reason",
+      "type": "FRAME",
+      "x": 24,
+      "y": 1237,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Any other reason",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Failure reason",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#2E1317"}],
+          "strokes": [{"type": "SOLID", "color": "#E0304F"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "danger/soft", "strokes/0/color": "danger/danger"},
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F87171"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The module could not be installed. Ask an administrator to check the operator logs.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "danger/soft-foreground"}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

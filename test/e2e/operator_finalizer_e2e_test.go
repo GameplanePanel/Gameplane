@@ -275,11 +275,29 @@ func TestGameTemplate_DeletionWithLiveServer(t *testing.T) {
 	}
 	preUID := pre.UID
 
-	// Delete the GameTemplate. Cluster-scoped, no finalizer (the test
-	// helper doesn't register one), so it goes away immediately.
-	if err := envInstance.Dyn.Resource(gameTemplateGVR).
-		Delete(ctx, tmpl, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-		t.Fatalf("delete template: %v", err)
+	// A template in use is refused once the operator has counted the server.
+	templates := envInstance.Dyn.Resource(gameTemplateGVR)
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		live, err := templates.Get(ctx, tmpl, metav1.GetOptions{})
+		if err != nil {
+			return false, "get template: " + err.Error()
+		}
+		used, _, _ := unstructured.NestedInt64(live.Object, "status", "inUseCount")
+		return used == 1, fmt.Sprintf("inUseCount=%d", used)
+	})
+	if err := templates.Delete(ctx, tmpl, metav1.DeleteOptions{}); !templateInUse(err) {
+		t.Fatalf("delete a template in use: %v, want a refusal", err)
+	}
+
+	// The count can lag behind a new server, so a delete can still get
+	// through. Force that as the operator, which the refusal does not cover.
+	// Cluster-scoped, no finalizer (the test helper doesn't register one), so
+	// the template goes away immediately.
+	if err := operatorDynamicClient(t).Resource(gameTemplateGVR).Delete(ctx, tmpl, metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete template as the operator: %v", err)
+	}
+	if _, err := templates.Get(ctx, tmpl, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("template is still there after its delete: %v", err)
 	}
 
 	// Watch for ~30s: the StatefulSet must still be present with the

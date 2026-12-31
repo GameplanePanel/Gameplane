@@ -205,6 +205,11 @@ export const fleetHandlers = [
       });
       return HttpResponse.json({ items, scopes, partial: false, issues: [], totalReturned: items.length });
     }
+    // e2e affordance: createServer.spec.ts needs a cluster without any game
+    // template, answered completely or with another cluster left out.
+    if (kind === "placements" && cookies.e2e_no_templates) {
+      return HttpResponse.json({ items: [], scopes: [{ cluster: "local", namespace: "gameplane-games" }], partial: cookies.e2e_no_templates === "partial", issues: [], totalReturned: 0 });
+    }
     if (kind === "placements") {
       const namespacesResponse = await fixture(request, scoped("/namespaces"));
       const namespaces = namespacesResponse.ok ? (await namespacesResponse.json() as { namespaces: string[] }).namespaces : [];

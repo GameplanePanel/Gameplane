@@ -101,6 +101,13 @@ describe("module workload permissions", () => {
     expect(deniedRead).not.toHaveBeenCalled();
   });
 
+  it("explains a failed installation to a reader without catalog access", async () => {
+    remote([installed]);
+    server.use(http.get("/modules", () => HttpResponse.json({items:[makeModule({status:{phase:"Failed", conditions:[{type:"Ready",status:"False",reason:"InUse"}]}})]})));
+    renderWithQuery(<ModulesPage />);
+    expect(await screen.findByText(/game server still uses this module/)).toBeVisible();
+  });
+
   it.each(["create", "edit", "delete"])("offers standalone source %s without a catalog grant", async action => {
     const deniedRead = remote([sources,"moduleSources:"+action]);
     server.use(http.get("/modules/sources", () => HttpResponse.json({items:[makeModuleSource()]})));
