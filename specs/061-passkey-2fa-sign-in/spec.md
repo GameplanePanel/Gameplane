@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Specified; OD-1 to OD-3 were settled by the maintainer on 2026-12-31 (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned for 0.7.2, after spec 057.
+**Status**: Specified; OD-1 to OD-3 were settled by the maintainer on 2026-12-31; OD-4, sign-in from the mobile app, is a proposal (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned for 0.7.2, after spec 057.
 
 **Input**: User description: "add passkey and 2fa", "for in panel account"
 
@@ -23,14 +23,14 @@ Accounts that sign in through single sign-on (SSO) are not concerned: their iden
 | A password reset ends the account's sessions and deletes its SFTP keys and SFTP password | The same reset must say what happens to passkeys and 2FA |
 | A browser sign-in lasts 12 hours | A second step is asked about once a day |
 | SFTP and MCP clients use their own keys, passwords and tokens, never the panel password | They keep working and are not asked for a second step |
-| The mobile app signs in with the panel password through the same call as the dashboard | It needs a screen for the code before people with 2FA can use it |
+| The mobile app has its own username and password form, uses the same call as the dashboard, and offers no SSO | It has nowhere to give a second step (OD-4) |
 | A command on the cluster can create or recover an admin | It is the last way back in, so it must also get past 2FA |
 
 ### Limits of passkeys
 
 - A passkey belongs to the web address it was made on. If the panel moves to another address, its passkeys stop working there. If the panel has two addresses, each needs its own passkey.
 - Browsers refuse passkeys on a panel opened by IP address, such as `https://192.168.1.10`.
-- The mobile app connects to any panel address, and phones only let an app use passkeys for addresses that the app and the site have both declared. The app therefore uses codes, not passkeys.
+- Phones only let an app use passkeys itself for addresses that the app and the site have both declared. The mobile app connects to any panel address, so it cannot do that. The phone's browser can use passkeys on any panel, and the app can sign in through it (OD-4).
 
 ### Words used here
 
@@ -117,10 +117,33 @@ A panel admin decides that admins, or everyone with a password account, must use
 5. **Given** the setting is **Everyone**, **When** an SSO account signs in through its identity provider, **Then** nothing is asked.
 6. **Given** the setting is on, **When** an admin opens the user list, **Then** they see which password accounts have 2FA.
 
+---
+
+### User Story 5 - Sign in to the mobile app with any method (Priority: P2)
+
+Someone opens the mobile app and chooses **Sign in**. The phone's own browser sheet opens the panel's sign-in page. They sign in there as on a computer, with a passkey, a password and second step, or SSO, confirm that the app may use their account, and are back in the app, signed in.
+
+**Why this priority**: without it, turning on 2FA locks people out of the app. It reuses the sign-in page of the stories above, so the app needs no screens of its own for codes or passkeys.
+
+**Independent Test**: sign in to the app with a passkey, with a password and a code, and with SSO, then check that the app works and that the browser is not left signed in to the dashboard.
+
+**Acceptance Scenarios** *(OD-4, proposal)*:
+
+1. **Given** a panel with this feature, **When** someone chooses **Sign in** in the app, **Then** the panel's sign-in page opens in the phone's browser sheet with every method the panel offers.
+2. **Given** they signed in there, **When** the page asks whether the Gameplane app may sign in as them and they confirm, **Then** the app is signed in with the same rights and duration as today.
+3. **Given** they are already signed in at the panel or their identity provider in that browser, **When** the app opens the page, **Then** it still asks them to confirm.
+4. **Given** they close the browser sheet or refuse, **When** they return to the app, **Then** it shows the sign-in screen and nothing is signed in.
+5. **Given** a panel older than this feature, **When** someone signs in, **Then** the app shows its username and password form as today.
+6. **Given** a panel opened by IP address, **When** the page opens, **Then** a password and a code work, and passkeys are not offered.
+
 ### Edge Cases
 
+- **Another app catches the way back to the Gameplane app**: what it gets is useless without a secret that only the app that started the sign-in has.
+- **Another app starts a sign-in and pretends to be Gameplane**: nothing is handed over without the person's confirmation on the page.
+- **A link that finishes a sign-in the app did not start**: the app ignores it.
+
 - **Panel moved to another address**: passkeys made on the old address do not work. The settings page shows the address of each passkey. The password and the other second steps still work.
-- **Passkeys as the only second step**: turning 2FA on this way still gives recovery codes, and the page advises adding an authenticator app, which the mobile app needs.
+- **Passkeys as the only second step**: turning 2FA on this way still gives recovery codes, and the page advises adding an authenticator app for places where the passkey does not work.
 - **Removing the last second step**: removing the authenticator app or the last passkey while it is the only second step is refused until 2FA is turned off or another one is added.
 - **Wrong clock on the phone or server**: a code from just before or just after the current one is accepted.
 - **Second step left open**: it expires after a few minutes and sign-in starts again from the password.
@@ -184,7 +207,15 @@ A panel admin decides that admins, or everyone with a password account, must use
 - **FR-027**: Accounts without 2FA MUST keep signing in as today from every existing client. The existing programming interface MUST only be extended.
 - **FR-028**: For an account with 2FA, a client that does not know the second step MUST get a failed sign-in and never a session.
 - **FR-029**: SFTP keys, SFTP passwords and MCP tokens MUST keep working as today. The settings page MUST say that 2FA does not cover them.
-- **FR-030**: The mobile app MUST be able to ask for an app code or a recovery code.
+
+**Mobile app** *(OD-4, proposal)*
+
+- **FR-030**: The mobile app MUST be able to sign in through the panel's own sign-in page in the phone's browser sheet, with every method the page offers, SSO included. It MUST NOT use a web view inside the app.
+- **FR-036**: The page MUST return to the app with a code that works once, for at most one minute, and only for the app that started the sign-in. No password, session or token may be in the address.
+- **FR-037**: The page MUST name the account and ask for confirmation before it hands anything to the app, also when the person was already signed in.
+- **FR-038**: Signing in for the app MUST NOT leave the browser signed in to the dashboard.
+- **FR-039**: The app MUST use the browser whenever the panel supports it, and its own form otherwise. The panel MUST NOT tell the app whether an account exists, has 2FA or has passkeys, or which version the panel runs.
+- **FR-040**: The app's session MUST have the same rights, duration and rules for ending as today.
 
 **Safety and quality**
 
@@ -200,6 +231,7 @@ A panel admin decides that admins, or everyone with a password account, must use
 - **Passkey**: belongs to one account; name, address it works on, date added, last use.
 - **Recovery code**: belongs to one account; used or not.
 - **Unfinished sign-in**: a correct password that waits for its second step; expires quickly.
+- **App sign-in code**: belongs to one finished sign-in and to the app that started it; works once and expires within a minute.
 - **2FA requirement**: one choice for the whole panel: nobody, admins or everyone.
 
 ## Success Criteria *(mandatory)*
@@ -221,7 +253,8 @@ A panel admin decides that admins, or everyone with a password account, must use
 - The person's controls go on the user settings page that is being split from the panel settings, in a section "Sign-in and security". The requirement goes with the other sign-in settings on the panel settings page.
 - Codes follow the common standard, so any authenticator app works.
 - There is no "trust this browser" choice: with 12-hour sessions the second step comes about once a day, and a passkey makes it quick. It can be added later.
-- The mobile app's code screen is a change in its own repository. The release notes tell people who use the app to update it before they turn on 2FA.
+- The mobile app's part is a change in its own repository. The release notes tell people who use the app to update it before they turn on 2FA, because older versions refuse their sign-in.
+- The unmerged `feat/047-device-signin` branch already returns an SSO sign-in to the app with a one-time code tied to a secret. That part can be reused. Its long-lived device sign-ins and their list of allowed pages stay with spec 047: that list predates most of the app's screens.
 - The proxy sign-in proposed in pull request #1487 counts as SSO here.
 - Building starts after the settings pages are split and spec 057 is merged.
 
@@ -229,7 +262,8 @@ A panel admin decides that admins, or everyone with a password account, must use
 
 - 2FA for SSO accounts.
 - Codes by email, text message or phone notification.
-- Passkeys in the mobile app.
+- Passkeys on the mobile app's own screens, without the browser sheet.
+- Longer sign-ins for the mobile app and a list of signed-in devices (spec 047).
 - Accounts with a passkey and no password at all.
 - A second step for SFTP, MCP tokens or share links.
 - Letting people change or recover their own password.

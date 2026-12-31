@@ -31,4 +31,4 @@
 
 ## Notes
 
-- OD-1 to OD-3 settled 2026-12-31.
+- OD-1 to OD-3 settled 2026-12-31. OD-4 is a proposal.
