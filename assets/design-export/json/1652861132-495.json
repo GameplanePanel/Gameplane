@@ -1,0 +1,221 @@
+{
+  "file": "1652861132-495",
+  "name": "Screen/Dialog/Module Release Notes",
+  "type": "FRAME",
+  "x": 14095,
+  "y": 68643,
+  "width": 560,
+  "height": 591,
+  "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+  "strokeWeight": 1,
+  "cornerRadius": 12,
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 16,
+    "padding": [20, 20, 20, 20],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+  "children": [
+    {
+      "name": "Head",
+      "type": "FRAME",
+      "x": 20,
+      "y": 20,
+      "width": 520,
+      "height": 41,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 4,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "Title",
+          "type": "TEXT",
+          "x": 0,
+          "y": 0,
+          "width": 520,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Release notes of Project Zomboid",
+          "font": ["Geist", 600, 16],
+          "variables": {"fills/0/color": "foreground/foreground"}
+        },
+        {
+          "name": "Subtitle",
+          "type": "TEXT",
+          "x": 0,
+          "y": 25,
+          "width": 520,
+          "height": 16,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Up to the installed version, 2.0.0",
+          "font": ["Geist", 400, 12],
+          "variables": {"fills/0/color": "foreground/muted"}
+        }
+      ]
+    },
+    {
+      "name": "Gameplane/Release Note/Important",
+      "type": "INSTANCE",
+      "x": 20,
+      "y": 77,
+      "width": 520,
+      "height": 206,
+      "component": "Gameplane/Release Note/Important",
+      "fills": [{"type": "SOLID", "color": "#F59F0A", "opacity": 0.1}],
+      "strokes": [{"type": "SOLID", "color": "#F59F0A"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 10,
+        "padding": [12, 14, 14, 14],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "warning/10", "strokes/0/color": "warning/warning"},
+      "texts": [
+        "Important",
+        "2.0.0",
+        "December 25, 2026",
+        "The world is stored in another folder from this version on. Copy it before you update, or the server starts with an empty world.",
+        "1.  Stop all players from joining.\n2.  Run this command while the server is running:",
+        "kubectl -n gameplane-games exec my-server-0 -- cp -r /home/steam/Zomboid /data/world",
+        "Copy",
+        "Full guide: github.com/GameplanePanel/module ↗"
+      ]
+    },
+    {
+      "name": "Gameplane/Release Note/Ordinary",
+      "type": "INSTANCE",
+      "x": 20,
+      "y": 299,
+      "width": 520,
+      "height": 64,
+      "component": "Gameplane/Release Note/Ordinary",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 6,
+        "padding": [12, 14, 12, 14],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["1.1.0", "December 18, 2026", "The server list shows the real player count."]
+    },
+    {
+      "name": "Gameplane/Release Note/Ordinary",
+      "type": "INSTANCE",
+      "x": 20,
+      "y": 379,
+      "width": 520,
+      "height": 64,
+      "component": "Gameplane/Release Note/Ordinary",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 6,
+        "padding": [12, 14, 12, 14],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["1.0.6", "December 2, 2026", "New image with security fixes."]
+    },
+    {
+      "name": "Gameplane/Release Note/Ordinary",
+      "type": "INSTANCE",
+      "x": 20,
+      "y": 459,
+      "width": 520,
+      "height": 64,
+      "component": "Gameplane/Release Note/Ordinary",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 6,
+        "padding": [12, 14, 12, 14],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["1.0.5", "November 20, 2026", "New image with security fixes."]
+    },
+    {
+      "name": "Footer",
+      "type": "FRAME",
+      "x": 20,
+      "y": 539,
+      "width": 520,
+      "height": 32,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 8,
+        "padding": [0, 0, 0, 0],
+        "primary": "MAX",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "btn Close",
+          "type": "INSTANCE",
+          "x": 461,
+          "y": 0,
+          "width": 59,
+          "height": 32,
+          "component": "Button/Outline/SM",
+          "componentId": "1:633",
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 5,
+            "padding": [8, 12, 8, 12],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {
+            "paddingRight": "spacing/3",
+            "paddingLeft": "spacing/3",
+            "topLeftRadius": "radius/xl",
+            "topRightRadius": "radius/xl",
+            "bottomLeftRadius": "radius/xl",
+            "bottomRightRadius": "radius/xl",
+            "strokes/0/color": "border-2"
+          },
+          "texts": ["Close"]
+        }
+      ]
+    }
+  ]
+}
