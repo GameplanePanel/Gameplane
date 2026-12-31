@@ -33,8 +33,8 @@ YAML
    ```
 
    Settings → Environment → Add from secret: `walk-own` is listed and `walk-other` is not; the key dropdown holds `password` and `token`. The browser's network tab shows no value. Saving works.
-7. **Limited user.** As a user who can only read servers, `GET /address-pools`, `/server-secrets?server=walk-a` and `/managed-namespaces` are all refused without a name.
-8. **Namespaces.** Users → a user → grants: the Namespace dropdown holds exactly the games namespaces. With a remote cluster and an allowed role, "All namespaces" is offered. Admin settings → General → Default namespace holds the same names.
+7. **Limited user.** As a member who may change only the address pool of `walk-a`, the settings page offers the same dropdown. As a user who can only read servers, `GET /address-pools`, `/servers/walk-a/address-pools`, `/servers/walk-a/secrets` and `/admin/config/general/namespaces` are all refused without a name.
+8. **Namespaces.** Admin settings → General → Default namespace holds exactly the games namespaces.
 9. **Remote cluster.** In the wizard, pick a pool, then switch to a remote cluster without the optional grant: the pool is cleared and the field is a text box. Apply the grant from `docs/gateway-install.md` and press Retry: the remote pools are listed.
 
 Clean up: delete `walk-a`, then `kubectl -n gameplane-games delete secret walk-other --ignore-not-found` and `kubectl -n metallb-system delete ipaddresspool walk-lan walk-public --ignore-not-found`.

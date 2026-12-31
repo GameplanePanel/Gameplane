@@ -1,7 +1,7 @@
 # Feature Specification: Cluster pickers with live data
 
 **Feature**: `053-cluster-pickers`
-**Status**: Planned (`plan.md`, `tasks.md`); OD-1 and OD-2 settled by the maintainer on 2026-12-21 (see `OPEN-DECISIONS.md`)
+**Status**: In progress (`tasks.md`), fields re-checked on 2026-12-31 after spec 039 merged; OD-1 and OD-2 settled by the maintainer on 2026-12-21 (see `OPEN-DECISIONS.md`)
 **Asked by**: the maintainer, 2026-12-21 ("make all cluster selection that already exist (ie the current ip pool choice and other) have a dropdown with data from the cluster"; "with fall back to manual").
 
 ## Problem
@@ -16,17 +16,20 @@ that never gets its address.
 ### Fields covered
 
 Every existing free-text field that names one object in the cluster, from a
-read of the dashboard on 2026-12-21 (master `3a8c674`), except the admin
-Secret fields left out by OD-2 (see Out of scope):
+read of the dashboard on 2026-12-31 (master `391a914cb`), except the admin
+Secret fields left out by OD-2 (see Out of scope). Spec 039 removed field 3 and
+turned field 6 into a dropdown of its own, and it added a second settings form
+for people who may change only some fields (field 2b):
 
 | # | Screen | Field | What it names | Where the object lives |
 |---|---|---|---|---|
 | 1 | New Server wizard | Address pool | Load-balancer address pool | The server's cluster |
 | 2 | Server → Settings → Networking | Address pool | Load-balancer address pool | The server's cluster |
-| 3 | New Server wizard, tunnel | Or use existing Secret (GitOps) | Secret | The server's namespace |
+| 2b | Server → Settings, limited access | Address pool | Load-balancer address pool | The server's cluster |
+| 3 | ~~New Server wizard, tunnel~~ | Removed by spec 039: tunnel credentials are set in Networking after creation | | |
 | 4 | Server → Settings → Environment | Secret name | Secret | The server's namespace |
 | 5 | Server → Settings → Environment | Secret key | Key inside the Secret of field 4 | The server's namespace |
-| 6 | Users, role grant | Namespace | Games namespace | The cluster picked in the same form |
+| 6 | ~~Users, role grant~~ | Already a dropdown since spec 039 | | |
 | 7 | Admin settings, General | Default namespace | Games namespace | The panel's own cluster |
 
 ## User Scenarios & Testing *(mandatory)*
@@ -85,17 +88,16 @@ Secret, then the key inside it, from two dropdowns.
 
 ### User Story 4 - Pick a namespace (Priority: P3)
 
-An admin grants a role in one namespace, or sets the default namespace, by
-picking from the games namespaces Gameplane manages.
+An admin sets the default namespace by picking from the games namespaces
+Gameplane manages. Role grants already have a dropdown since spec 039.
 
 **Why this priority**: most installs have a single games namespace.
 
-**Independent Test**: on an install with two games namespaces, grant a role in the second one from the dropdown.
+**Independent Test**: on an install with two games namespaces, set the second one as the default from the dropdown.
 
 **Acceptance Scenarios**:
 
 1. **Given** two games namespaces, **When** the admin opens the dropdown, **Then** exactly those two are listed, not every namespace of the cluster.
-2. **Given** a role that may be granted on all namespaces of a remote cluster, **When** the admin opens the dropdown, **Then** "All namespaces" is one of the entries, under the same rules as today.
 
 ### Edge Cases
 
@@ -161,7 +163,7 @@ picking from the games namespaces Gameplane manages.
 
 ### Measurable Outcomes
 
-- **SC-001**: All seven rows of the "Fields covered" table offer a dropdown filled from the cluster; no covered field is left as text only.
+- **SC-001**: Every row of the "Fields covered" table that is not struck out offers a dropdown filled from the cluster; no covered field is left as text only.
 - **SC-002**: On a cluster with pools set up, a user can choose a pool without leaving the dashboard and without typing.
 - **SC-003**: With list reading refused, slow or offline, every covered form can still be filled in and saved by typing.
 - **SC-004**: Lists show within 2 seconds on a healthy cluster with 500 Secrets in the namespace, and no form waits more than 5 seconds for one.
@@ -173,6 +175,6 @@ picking from the games namespaces Gameplane manages.
 
 - "Cluster selection" means picking something that exists in the cluster, not picking which cluster; choosing the cluster itself is already a dropdown.
 - "Fall back to manual" means the typed field of today stays reachable at all times (OD-1).
-- Spec 039 (per-server access) rewrites the New Server wizard, Networking and user access screens. Whichever ships second adapts: fields 1, 2, 3 and 6 are covered in the form they have on master when this is built, and a field that 039 removes drops out of the table. FR-013 then follows 039's permissions.
-- The panel already refuses, on save, any Secret that does not belong to the server (fields 3 and 4). A server that does not exist yet can own no Secret, so on today's master field 3 has nothing valid to offer in the wizard and the refusal also applies to typed names. That is an existing problem, handled apart from this spec; field 3 shows the empty-list fallback until it is solved.
+- Spec 039 (per-server access) shipped first. The table above and FR-013 follow its screens and permissions.
+- The panel already refuses, on save, any Secret that does not belong to the server (field 4). The wizard has no Secret field any more.
 - MetalLB and Cilium remain the only address managers Gameplane supports.
