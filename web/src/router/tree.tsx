@@ -168,7 +168,7 @@ function RoutedUsersPage() {
 const adminRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/admin",
-  // Lets the theme page's settings nav deep-link a section via
+  // Lets other pages deep-link a section via
   // /admin?section=<key>; AdminSettingsPage reads it on mount.
   validateSearch: (search: Record<string, unknown>): { section?: string } => ({
     section: typeof search.section === "string" ? search.section : undefined,
@@ -178,6 +178,14 @@ const adminRoute = new Route({
       <AdminSettingsPage />
     </RequirePermission>
   ),
+});
+
+// User settings: a person's own settings, one page per entry of
+// UserSettingsNav. /settings itself opens the first one.
+const userSettingsRoute = new Route({
+  getParentRoute: () => appLayoutRoute,
+  path: "/settings",
+  component: () => <Navigate to="/settings/theme" replace />,
 });
 
 // Per-user theme preferences need no special permission (any authenticated
@@ -205,12 +213,19 @@ const themeDetailRoute = new Route({
 
 const themeSourcesRoute = new Route({
   getParentRoute: () => appLayoutRoute,
-  path: "/settings/theme-sources",
+  path: "/admin/theme-sources",
   component: () => (
     <RequirePermission perm={THEMES_MANAGE_PERM}>
       <ThemeSourcesPage />
     </RequirePermission>
   ),
+});
+
+// The address of the theme sources page before 0.7.2.
+const oldThemeSourcesRoute = new Route({
+  getParentRoute: () => appLayoutRoute,
+  path: "/settings/theme-sources",
+  component: () => <Navigate to="/admin/theme-sources" replace />,
 });
 
 // Personal SFTP credentials (spec 040): every signed-in user manages their own
@@ -313,10 +328,12 @@ export const routeTree = rootRoute.addChildren([
     clusterDetailRoute,
     usersRoute,
     adminRoute,
+    userSettingsRoute,
     themeSettingsRoute,
     themeCatalogRoute,
     themeDetailRoute,
     themeSourcesRoute,
+    oldThemeSourcesRoute,
     profileSftpRoute,
     mcpTokensRoute,
     auditLogRoute,

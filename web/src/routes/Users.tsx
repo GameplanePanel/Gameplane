@@ -855,7 +855,7 @@ function PersonScopes({userId, me}:{userId:number; me:ExtendedUser}) {
 function IdpTab() {
   const intl = useOptionalIntl();
   return (
-    <Card className="p-6 text-sm text-foreground/60">{intl.formatMessage({ id: "web.routes.users.oidc_identity_providers_configured_in", defaultMessage: "Identity providers are configured in Admin Settings → Authentication.", description: "Users: direct operators to the authentication settings for identity providers" })}</Card>
+    <Card className="p-6 text-sm text-foreground/60">{intl.formatMessage({ id: "web.routes.users.oidc_identity_providers_configured_in", defaultMessage: "Identity providers are configured in Panel settings → Authentication.", description: "Users: direct operators to the authentication settings for identity providers" })}</Card>
   );
 }
 

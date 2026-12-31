@@ -117,7 +117,7 @@ with role rules the role comes from the user's IdP groups (see
 ### Dashboard-managed providers
 
 Only primary panel administrators can edit OIDC providers under
-**Admin Settings → Authentication**. The auth configuration stores public
+**Panel settings → Authentication**. The auth configuration stores public
 issuer and client identifiers. The API stores the client secret separately
 as `gameplane-auth-<name>` in the API credentials namespace or the
 standalone encrypted credential store.
@@ -1121,7 +1121,7 @@ being collapsed into one.
 
 ## Sharing the CurseForge key with game servers
 
-CurseForge modpacks on Java 17+ images use a key built into the image. The `java8` tags for Minecraft 1.16.5 and older need the admin’s key. To share the managed key, use **Share the CurseForge key with game servers** in Admin Settings or `PUT /admin/registries/curseforge/share`. The account needs the Mod registries view and management duties. Server roles cannot grant this panel setting. A key supplied only by `--curseforge-api-key` cannot be shared.
+CurseForge modpacks on Java 17+ images use a key built into the image. The `java8` tags for Minecraft 1.16.5 and older need the admin’s key. To share the managed key, use **Share the CurseForge key with game servers** in Panel settings or `PUT /admin/registries/curseforge/share`. The account needs the Mod registries view and management duties. Server roles cannot grant this panel setting. A key supplied only by `--curseforge-api-key` cannot be shared.
 
 Use a dedicated `Opaque` Secret named `gameplane-modreg-curseforge` in the credentials namespace, labelled `gameplane.local/mod-registry=true`, with a non-empty `apiKey`. The API and operator check its live identity, resource version and purpose. A Secret with another controller or owner, an RCON grant, a conflicting credential label or a reserved name cannot supply the key. The operator only copies the key when `gameplane.local/share-with-game-servers=true` is present as an annotation. Resolve conflicting ownership at the source before changing the sharing policy. The key is never returned by the panel or recorded in the audit log.
 
@@ -1697,7 +1697,7 @@ Secrets Gameplane reads or creates, by convention:
   spec or `ps` output.
 - notification sinks — any Secret labelled
   `gameplane.local/notification-sink=true` in the API credentials namespace
-  (user-supplied; referenced by name from Admin Settings → Notifications, read
+  (user-supplied; referenced by name from Panel settings → Notifications, read
   by the API at delivery time — see [notifications](notifications.md)).
 - DNS provider credentials and TSIG keys: Secrets labelled
   `gameplane.io/dns-credentials=<provider>` (`cloudflare`, `ovh`, `hetzner`,

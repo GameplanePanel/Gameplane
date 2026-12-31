@@ -14,7 +14,7 @@ mode, which is described in [mcp-server](security.md#mcp-server-optional).
 
 Any signed-in user can do this.
 
-1. Open **Settings → MCP tokens**.
+1. Open **User settings → MCP tokens** (in the avatar menu, top right).
 2. Select **Create token**.
 3. Enter a name, for example `claude-desktop`.
 4. Under **Expires in**, choose 7, 30, 90 or 365 days. The default is 30.
@@ -82,7 +82,7 @@ player names, so use one you trust with that data.
 
 ## Revoke a token
 
-In **Settings → MCP tokens**, select **Revoke** on the token. Any client that
+In **User settings → MCP tokens**, select **Revoke** on the token. Any client that
 uses it stops working at once. The **Last used** column helps you find tokens
 you no longer need.
 

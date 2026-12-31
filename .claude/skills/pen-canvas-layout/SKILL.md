@@ -65,7 +65,7 @@ description: "How design.fig (and the other design files) is organised on the ca
 
 Rows follow the dashboard's navigation. Source of truth: `web/src/components/AppLayout.tsx` (sidebar),
 `web/src/routes/ServerDetail.tsx` (tabs), `web/src/routes/tabs/Settings.tsx` `SECTIONS` (server settings),
-`web/src/components/ui/SettingsNav.tsx` (admin settings). When the app's order changes, the rows follow it.
+`web/src/components/ui/SettingsNav.tsx` (panel settings) and `UserSettingsNav.tsx` (user settings). When the app's order changes, the rows follow it.
 
 Current order. Every page, tab, section or step named here is its own row, so the canvas has more rows than this list has lines:
 

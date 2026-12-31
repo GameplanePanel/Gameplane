@@ -32,11 +32,11 @@ The same three rules hold for every add-on:
 
 The add-on reads the rest from the main install: image registry, tag and pull secrets, namespaces, and whether network policies are on. The panel notices the add-on within two minutes, without a restart.
 
-**Admin settings, Add-ons** lists the seven with their version, and has the command to copy for each one that is missing or needs an upgrade.
+**Panel settings, Add-ons** lists the seven with their version, and has the command to copy for each one that is missing or needs an upgrade.
 
 ## Install from the panel
 
-The main admin can also install and upgrade add-ons in **Admin settings, Add-ons**. This is off by default. Turn it on in the main chart:
+The main admin can also install and upgrade add-ons in **Panel settings, Add-ons**. This is off by default. Turn it on in the main chart:
 
 ```sh
 helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \

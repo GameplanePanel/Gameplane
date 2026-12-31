@@ -854,7 +854,7 @@ addonMigration:
   enabled: true
 
 # Lets the main admin install and upgrade the official add-ons in the
-# dashboard (Admin Settings, Add-ons). It adds a Pod that runs Helm on the
+# dashboard (Panel settings, Add-ons). It adds a Pod that runs Helm on the
 # add-on charts of its own image. Off by default: that Pod's service account
 # is close to cluster admin, since add-ons create namespaces and cluster
 # roles (docs/security.md). The API gets none of these rights. Off, the
@@ -908,7 +908,7 @@ backups:
     keepDays: 7
 
 # Informational release-channel label shown read-only in the dashboard's
-# Admin Settings → Updates section. Nothing consumes it — Gameplane is
+# Panel settings → Updates section. Nothing consumes it — Gameplane is
 # upgraded via Helm (image tags / chart versions). Empty (default)
 # auto-derives from the selected images: "edge" for rolling builds, "stable"
 # otherwise. Set explicitly only to override that derivation — an
@@ -1034,7 +1034,7 @@ uploadModuleSource:
 # Theme marketplace (spec 043). The official theme source (ghcr.io/gameplanepanel/gameplane-themes)
 # is seeded on first start, reconciled from these values on every start, and can be browsed by every signed-in user. Set
 # officialSource.enabled to false on air-gapped installs that do not mirror it; the source
-# can also be disabled later from Settings → Theme sources.
+# can also be disabled later from Panel settings → Theme sources.
 #
 # Official themes are signed with the same cosign key pair as the official modules, so the
 # signing public key here is the same block as defaultModuleSource.oci.verify.cosignPublicKey

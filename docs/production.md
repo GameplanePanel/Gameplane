@@ -349,7 +349,7 @@ printf '%s' "$ADMIN_PASSWORD" | kubectl -n gameplane-system exec -i deploy/gamep
 ```
 
 Keep this account for emergencies, even when everyone else uses OIDC. Sign in at
-`https://panel.example.com` and set **Admin Settings → General → External URL**
+`https://panel.example.com` and set **Panel settings → General → External URL**
 to that address. Sign-in providers do not work without it.
 
 ### Two API replicas

@@ -5,17 +5,15 @@
 // once in PasswordShownOnceDialog and never cached.
 
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
 import type { User } from "@/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card } from "@heroui/react";
 import { Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { SettingsNav } from "@/components/ui/SettingsNav";
+import { UserSettingsNav } from "@/components/ui/UserSettingsNav";
 import { AddKeyDialog, ChangeLoginNameDialog, GeneratePasswordDialog, PasswordShownOnceDialog } from "@/components/sftp/SftpDialogs";
-import { adminSettingsNav, can, identityDenied, useMe } from "@/lib/auth";
-import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
+import { identityDenied, useMe } from "@/lib/auth";
 import { errorTextIntl } from "@/lib/errors";
 import { formatRelative } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -49,7 +47,6 @@ export function ProfileSftpPage() {
 
 function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?:SftpSelf; error:unknown}) {
   const intl = useOptionalIntl();
-  const navigate = useNavigate();
   const qc = useQueryClient();
 
   const [addingKey, setAddingKey] = useState(false);
@@ -96,12 +93,7 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <SettingsNav
-          active="sftp"
-          {...adminSettingsNav(me)}
-          showThemeSources={can(me, THEMES_MANAGE_PERM)}
-          onSelect={(key) => void navigate({to:"/admin", search:{section:key}})}
-        />
+        <UserSettingsNav active="sftp" />
 
         <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
           {error || mismatch ? (

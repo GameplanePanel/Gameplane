@@ -18,12 +18,22 @@ const routeLabelMessages = defineMessages({
   clusters: { id: "web.components.ui.breadcrumbs.clusters", defaultMessage: "Clusters", description: "Breadcrumb: label for the clusters crumb" },
   nodes: { id: "web.components.ui.breadcrumbs.nodes", defaultMessage: "Nodes", description: "Breadcrumb: label for the node inventory crumb" },
   users: { id: "web.components.ui.breadcrumbs.users_rbac", defaultMessage: "Users & RBAC", description: "Breadcrumb: label for the users and roles crumb" },
-  admin: { id: "web.components.ui.breadcrumbs.settings", defaultMessage: "Settings", description: "Breadcrumb: label for the settings crumb (also used for the theme settings page)" },
+  admin: { id: "web.components.ui.breadcrumbs.settings", defaultMessage: "Panel settings", description: "Breadcrumb: label for the panel settings crumb, the settings of the whole installation" },
   audit: { id: "web.components.ui.breadcrumbs.audit_log", defaultMessage: "Audit log", description: "Breadcrumb: label for the audit log crumb" },
   "dns-zones": { id: "web.components.ui.breadcrumbs.dns_zones", defaultMessage: "DNS zones", description: "Breadcrumb: label for the DNS zones crumb above a zone's detail page" },
   logs: { id: "web.components.ui.breadcrumbs.system_logs", defaultMessage: "System logs", description: "Breadcrumb: label for the system logs crumb" },
   backups: { id: "web.components.ui.breadcrumbs.backups", defaultMessage: "Backups", description: "Breadcrumb: label for the backups crumb" },
   new: { id: "web.components.ui.breadcrumbs.new", defaultMessage: "New", description: "Breadcrumb: label for the create-new crumb" },
+});
+
+// Labels below /settings (a person's own settings) and for the theme sources
+// page. Kept apart from routeLabelMessages, where a server named "theme" would
+// pick them up.
+const settingsLabelMessages = defineMessages({
+  settings: { id: "web.components.ui.breadcrumbs.user_settings", defaultMessage: "User settings", description: "Breadcrumb: label for the crumb of a person's own settings (theme, MCP tokens, SFTP)" },
+  theme: { id: "web.components.ui.settings_nav.theme", defaultMessage: "Theme", description: "Settings nav: label of the Theme settings page" },
+  catalog: { id: "web.components.ui.breadcrumbs.theme_catalog", defaultMessage: "Catalog", description: "Breadcrumb: label for the theme catalog crumb" },
+  themeSources: { id: "web.components.ui.settings_nav.theme_sources", defaultMessage: "Theme sources", description: "Settings nav: label of the Theme sources settings page (admins with themes:manage)" },
 });
 
 const dashboardLeafMessage = defineMessages({
@@ -43,6 +53,17 @@ function routeLabel(intl: IntlShape, part: string): string {
     : part;
 }
 
+// The label of the part at depth i (0 = first), for the settings pages.
+function settingsLabel(intl: IntlShape, parts: string[], i: number): string | undefined {
+  if (parts[0] === "admin" && i === 1 && parts[i] === "theme-sources") return intl.formatMessage(settingsLabelMessages.themeSources);
+  if (parts[0] !== "settings") return undefined;
+  // A page directly under /settings shows one "User settings" crumb, like /admin.
+  if (i === 0 || parts.length === 2) return intl.formatMessage(settingsLabelMessages.settings);
+  if (i === 1 && parts[i] === "theme") return intl.formatMessage(settingsLabelMessages.theme);
+  if (i === 2 && parts[i] === "catalog") return intl.formatMessage(settingsLabelMessages.catalog);
+  return undefined;
+}
+
 /**
  * Builds breadcrumb items from the current pathname.
  * Maps route parts to human-readable labels per the label map,
@@ -60,14 +81,13 @@ export function buildCrumbs(
   const crumbs: Crumb[] = [{ label: "gameplane", to: "/" }];
   const parts = pathname.split("/").filter(Boolean);
   let acc = "";
-  for (const p of parts) {
+  for (const [i, p] of parts.entries()) {
     acc += "/" + p;
     // Server detail pages ("/servers/:name/...") drop the "Servers" ancestor
     // crumb per design (dPP50, F9pUrx) — the list page itself still shows it.
     if (p === "servers" && parts.length > 1) continue;
-    // /settings/theme renders as the same single "Settings" crumb as /admin.
-    if (p === "settings" && parts[parts.length - 1] === "theme") continue;
-    const label = p === "theme" && parts[0] === "settings" ? routeLabel(intl, "admin") : routeLabel(intl, p);
+    if (i === 0 && p === "settings" && parts.length === 2) continue;
+    const label = settingsLabel(intl, parts, i) ?? routeLabel(intl, p);
     crumbs.push({ label: labels?.[acc] ?? label, to: acc });
   }
   if (parts.length === 0) crumbs.push({ label: intl.formatMessage(dashboardLeafMessage) });

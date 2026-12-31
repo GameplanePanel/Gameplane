@@ -8,7 +8,7 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { Button, Card, CardContent, CardHeader } from "@heroui/react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { SettingsNav } from "@/components/ui/SettingsNav";
+import { UserSettingsNav } from "@/components/ui/UserSettingsNav";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
@@ -27,8 +27,6 @@ import {
   themePreviewBannerMessages,
 } from "@/components/themes/messages";
 import { Themes } from "@/lib/endpoints";
-import { adminSettingsNav, can, useMe } from "@/lib/auth";
-import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { useThemePreview } from "@/lib/useThemePreview";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { formatWith } from "@/components/themes/formatWith";
@@ -60,8 +58,6 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function ThemeDetailPage() {
   const intl = useOptionalIntl();
   const navigate = useNavigate();
-  const { data: me } = useMe();
-  const canManage = can(me, THEMES_MANAGE_PERM);
   const { id } = useParams({ from: "/app-layout/settings/theme/catalog/$id" });
   const themeId = Number(id);
   const validId = Number.isInteger(themeId) && themeId > 0;
@@ -280,12 +276,7 @@ export function ThemeDetailPage() {
       />
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
-        <SettingsNav
-          active="theme"
-          {...adminSettingsNav(me)}
-          showThemeSources={canManage}
-          onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
-        />
+        <UserSettingsNav active="theme" />
 
         <div className="min-w-0 space-y-6">
           <Link

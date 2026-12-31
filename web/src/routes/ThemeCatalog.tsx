@@ -9,7 +9,7 @@ import { Button, Input, ListBox, Select, ToggleButton } from "@heroui/react";
 import { TextOption } from "@/components/ui/TextOption";
 import { Search } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { SettingsNav } from "@/components/ui/SettingsNav";
+import { UserSettingsNav } from "@/components/ui/UserSettingsNav";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { ThemeCard } from "@/components/themes/ThemeCard";
@@ -21,7 +21,7 @@ import {
 } from "@/components/themes/useThemeActions";
 import { installedThemesMessages, themeCatalogMessages, themePreviewBannerMessages } from "@/components/themes/messages";
 import { Themes } from "@/lib/endpoints";
-import { adminSettingsNav, can, useMe } from "@/lib/auth";
+import { can, useMe } from "@/lib/auth";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { useThemePreview } from "@/lib/useThemePreview";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -158,7 +158,7 @@ export function ThemeCatalogPage() {
         <p className="mt-1 text-sm text-muted">{intl.formatMessage(themeCatalogMessages.emptyText)}</p>
         {canManage ? (
           <div className="mt-4">
-            <Button variant="outline" size="sm" onPress={() => void navigate({ to: "/settings/theme-sources" })}>
+            <Button variant="outline" size="sm" onPress={() => void navigate({ to: "/admin/theme-sources" })}>
               {intl.formatMessage(themeCatalogMessages.goToSources)}
             </Button>
           </div>
@@ -203,12 +203,7 @@ export function ThemeCatalogPage() {
       />
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
-        <SettingsNav
-          active="theme"
-          {...adminSettingsNav(me)}
-          showThemeSources={canManage}
-          onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
-        />
+        <UserSettingsNav active="theme" />
 
         <div className="min-w-0 space-y-6">
           {pageError ? (

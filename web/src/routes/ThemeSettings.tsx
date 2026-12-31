@@ -8,7 +8,6 @@
 // action that deletes stored custom colors/CSS (FR-012).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Label, RadioGroup, Radio, Switch } from "@heroui/react";
 import {
@@ -23,12 +22,11 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { SettingsNav } from "@/components/ui/SettingsNav";
+import { UserSettingsNav } from "@/components/ui/UserSettingsNav";
 import { LanguagePicker } from "@/components/settings/LanguagePicker";
 import { cn } from "@/lib/utils";
 import { errorTextIntl } from "@/lib/errors";
-import { adminSettingsNav, can, useMe } from "@/lib/auth";
-import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
+import { useMe } from "@/lib/auth";
 import { Themes, Users } from "@/lib/endpoints";
 import {
   applySavedThemeOrPreview,
@@ -197,7 +195,6 @@ export function ThemeSettingsPage() {
   const intl = useOptionalIntl();
   const fmt = useFormat();
   const { data: me } = useMe();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   // Save/import both persist through useThemePreferences; lastError/lastDone
@@ -598,14 +595,7 @@ export function ThemeSettingsPage() {
       />
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
-        {/* Theme is open to every user; the admin sections only show for
-            editors with access to all admin sections. */}
-        <SettingsNav
-          active="theme"
-          {...adminSettingsNav(me)}
-          showThemeSources={can(me, THEMES_MANAGE_PERM)}
-          onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
-        />
+        <UserSettingsNav active="theme" />
 
         <div className="space-y-6">
           {!draft ? (

@@ -4,13 +4,13 @@ Gameplane supports OpenID Connect (OIDC) for single sign-on. Providers are manag
 
 ## Prerequisites
 
-Before adding a provider, set **Admin Settings → General → External URL** to your public dashboard hostname (e.g. `https://gameplane.example.com`). The API refuses to build providers without it — the redirect/callback URL is derived from this setting.
+Before adding a provider, set **Panel settings → General → External URL** to your public dashboard hostname (e.g. `https://gameplane.example.com`). The API refuses to build providers without it — the redirect/callback URL is derived from this setting.
 
 The issuer must be an `https://` URL, and so must the authorization and token endpoints it advertises: the client secret is sent to the token endpoint. An `http://` issuer is refused, from the dashboard and from `api.oidc.issuer`; there is no opt-in. An in-cluster IdP (Keycloak, Authentik) must serve TLS; if its certificate comes from your own CA, set `api.trustedCA.configMapName` (see [URLs that carry credentials](security.md#urls-that-carry-credentials)).
 
 ## Adding a provider
 
-**Admin Settings → Authentication → Add provider**
+**Panel settings → Authentication → Add provider**
 
 Fill in:
 - **Issuer URL**: the identity provider's issuer, without the `/.well-known/openid-configuration` suffix
@@ -281,7 +281,7 @@ api:
 
 When one SSO provider is the only way to sign in, the login page has nothing to ask. Opening the dashboard then goes straight to that provider, with no **Continue with …** click. This applies when **all** of these are true:
 
-- local accounts are turned off (**Admin Settings → Authentication**)
+- local accounts are turned off (**Panel settings → Authentication**)
 - exactly one SSO provider is enabled, from the dashboard or from Helm (the `helm` provider counts)
 - `api.oidc.autoRedirect` is `true`, the default
 
@@ -541,7 +541,7 @@ Once a Gameplane instance is running with Helm-seeded role mappings, admins can 
 
 ### Override a Role's Group Mapping
 
-1. Navigate to **Admin Settings → Authentication**
+1. Navigate to **Panel settings → Authentication**
 
 2. Locate the Helm-configured provider section (displayed as read-only)
 
@@ -557,7 +557,7 @@ The override takes effect immediately on the very next OIDC login — no API res
 
 If you've overridden the Helm rules and want to restore the Helm-seeded rules and fallback:
 
-1. Navigate to **Admin Settings → Authentication**
+1. Navigate to **Panel settings → Authentication**
 
 2. On the override card, click **Reset to Helm default**. This changes only the draft.
 
@@ -583,7 +583,7 @@ A user in both `gameplane-admins` (admin, Helm-seeded) and `dev-team` (viewer, D
 | Issue | Check |
 |-------|-------|
 | Sign-in with the provider is missing or fails at the start | **Wrong issuer URL or TLS failure.** Verify the exact issuer URL in your IdP's OIDC endpoints, including trailing slash if present. Test locally: `curl https://issuer/.well-known/openid-configuration`. If the IdP uses a private CA, put the CA certificate in a ConfigMap and set `api.trustedCA.configMapName`. An `http://` issuer is refused: the API logs `oidc disabled` (Helm flags) or the provider's sign-in fails with the generic error (dashboard), and `helm upgrade` fails on an `http://` `api.oidc.issuer`. |
-| "redirect_uri mismatch" at login | **External URL changed after registering the app.** If you set a new `External URL` in Admin Settings, update the redirect URI in your IdP's client config to match `{new-url}/auth/oidc/{provider-name}/callback`. |
+| "redirect_uri mismatch" at login | **External URL changed after registering the app.** If you set a new `External URL` in Panel settings, update the redirect URI in your IdP's client config to match `{new-url}/auth/oidc/{provider-name}/callback`. |
 | "state mismatch" or "nonce mismatch" (login error) | **Cookies blocked or expired.** Ensure your browser accepts the `gameplane_oidc_state` and `gameplane_oidc_nonce` cookies and that you finish signing in within 5 minutes. Check browser DevTools → Network/Cookies for blocked third-party cookies if in an iframe. |
 | New users are refused ("login not permitted") while existing users still sign in | **The provider has no role rules and no fallback role.** Add role rules, or set the provider's fallback role (`api.oidc.defaultRole` for Helm) to the role every account of the provider should get. The audit log shows `rule=none … result=refused_deny`. |
 | Login succeeds but user is stuck at viewer role | **The user got the fallback role.** An admin must promote them on the Users page (sidebar: Users & RBAC). From v0.2.0-beta.6+, group claims can map to roles automatically; check Authentication settings for the provider's role rules. <!-- doc-versions: historical --> |

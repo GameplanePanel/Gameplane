@@ -1,4 +1,4 @@
-import { Link as LinkIcon, Menu, UserCircle, LogOut, Palette } from "lucide-react";
+import { Cog, Menu, UserCircle, LogOut } from "lucide-react";
 import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -122,18 +122,11 @@ export function TopBar({
               <DropdownSection>
                 <Separator className="my-1" />
                 <DropdownItem
-                  key="theme"
-                  onClick={() => void navigate({ to: "/settings/theme" })}
+                  key="user-settings"
+                  onClick={() => void navigate({ to: "/settings" })}
                 >
                   <div className="flex items-center gap-2">
-                    <Palette className="h-4 w-4" />{intl.formatMessage({ id: "web.components.ui.top_bar.theme_appearance", defaultMessage: "Theme & Appearance", description: "Top bar: user menu item that opens the Theme and Appearance settings; keep it short" })}</div>
-                </DropdownItem>
-                <DropdownItem
-                  key="mcp-tokens"
-                  onClick={() => void navigate({ to: "/settings/mcp-tokens" })}
-                >
-                  <div className="flex items-center gap-2">
-                    <LinkIcon className="h-4 w-4" />{intl.formatMessage({ id: "web.components.ui.top_bar.mcp_tokens", defaultMessage: "MCP tokens", description: "Top bar: user menu item that opens the personal MCP tokens settings; keep it short" })}</div>
+                    <Cog className="h-4 w-4" />{intl.formatMessage({ id: "web.components.ui.top_bar.user_settings", defaultMessage: "User settings", description: "Top bar: user menu item that opens the person's own settings (theme, MCP tokens, SFTP); keep it short" })}</div>
                 </DropdownItem>
                 <DropdownItem
                   key="logout"

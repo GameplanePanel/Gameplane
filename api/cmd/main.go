@@ -405,7 +405,7 @@ func main() {
 
 	// Notification delivery: watch CRD status transitions (server health,
 	// backup/restore outcomes) and push matching events to the sinks
-	// configured in Admin Settings. Best-effort mirror — never gates
+	// configured in Panel settings. Best-effort mirror — never gates
 	// reconciliation or requests.
 	notifier := notify.New(store, k8s, credentialsNS)
 

@@ -532,13 +532,13 @@ func (r *Registry) build(ctx context.Context, p Provider, input providerInputs) 
 func (r *Registry) redirectURL(ctx context.Context, name string) (string, error) {
 	raw, ok, err := r.store.ConfigValue(ctx, "general")
 	if err != nil || !ok {
-		return "", errors.New("set Admin Settings → General → External URL first (needed for the OIDC redirect URL)")
+		return "", errors.New("set Panel settings → General → External URL first (needed for the OIDC redirect URL)")
 	}
 	var g struct {
 		ExternalURL string `json:"externalURL"`
 	}
 	if json.Unmarshal([]byte(raw), &g) != nil || g.ExternalURL == "" {
-		return "", errors.New("set Admin Settings → General → External URL first (needed for the OIDC redirect URL)")
+		return "", errors.New("set Panel settings → General → External URL first (needed for the OIDC redirect URL)")
 	}
 	base, err := url.Parse(g.ExternalURL)
 	if err != nil {

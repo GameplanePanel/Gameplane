@@ -1,6 +1,6 @@
 // Dynamic OIDC login routes: /auth/oidc/{provider}/start|callback resolve
 // the provider through the auth registry per request, so a provider added
-// in Admin Settings works without an API restart. The legacy
+// in Panel settings works without an API restart. The legacy
 // /auth/oidc/start|callback pair aliases the synthetic "helm" provider —
 // its redirect URL is registered verbatim at existing IdPs and must keep
 // working.

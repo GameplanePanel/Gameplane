@@ -16,19 +16,19 @@ Step-by-step guides are on the website:
 
 The rest of this page is for authors. In short, for users and admins:
 
-- **Users** open **Settings → Theme** and press **Browse themes** on the
+- **Users** open **User settings → Theme** (in the avatar menu) and press **Browse themes** on the
   **Installed themes** card. **Preview** switches the whole dashboard to a
   theme until you press **Keep** (install and use it) or **Exit preview**.
   Each user installs themes for their own account, up to 50
   (`MaxInstalledThemes` in `api/internal/themes/install.go`), and no
   permission is needed.
 - **Admins** with the `themes:manage` permission manage where themes come from
-  on **Settings → Theme sources** (`/settings/theme-sources`). A source is of
+  on **Panel settings → Theme sources** (`/admin/theme-sources`). A source is of
   type `oci`, `git`, `http` or `local`. The built-in official source lists the
   official themes with nothing to set up. The Helm value
   `themes.officialSource` decides whether a new install creates it and where
   it points; turning it off later leaves the existing source as it is, so
-  disable that one on **Settings → Theme sources**.
+  disable that one on **Panel settings → Theme sources**.
 - A private `git` or `http` source gets its credential only when the Secret
   carries the annotation `gameplane.local/git-source-url` or
   `gameplane.local/http-source-url` with the exact URL of the source, as for
