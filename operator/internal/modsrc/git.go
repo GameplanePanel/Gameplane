@@ -1,9 +1,11 @@
 package modsrc
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
+	neturl "net/url"
 	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing/transport"
@@ -53,6 +55,18 @@ func newGit(ctx context.Context, c client.Client, namespace string, spec *gamepl
 // checkGitURL allows https and ssh transports only (see source.CheckGitURL).
 func checkGitURL(raw string) error { return source.CheckGitURL(raw) }
 
+// sshURLUser returns the user named in an ssh:// or scp-like git URL, or "".
+func sshURLUser(raw string) string {
+	if source.IsSCPLikeURL(raw) {
+		user, _, _ := strings.Cut(raw, "@")
+		return user
+	}
+	if u, err := neturl.Parse(raw); err == nil && u.User != nil {
+		return u.User.Username()
+	}
+	return ""
+}
+
 // gitAuth resolves the source's credential Secret into a go-git auth
 // method. Key contract (documented in docs/module-authoring.md):
 // "token" or "username"+"password" for https; "ssh-privatekey"
@@ -71,10 +85,9 @@ func gitAuth(ctx context.Context, c client.Client, namespace string, secretRef *
 		if !ok {
 			return nil, fmt.Errorf("secret %s has no \"ssh-privatekey\" key (required for ssh URLs)", secretRef.Name)
 		}
-		user := "git"
-		if u, ok := sec.Data["username"]; ok && len(u) > 0 {
-			user = string(u)
-		}
+		// The secret's username wins; otherwise the user in the URL, because go-git
+		// authenticates as the auth method's user and ignores the URL's.
+		user := cmp.Or(string(sec.Data["username"]), sshURLUser(url), "git")
 		keys, err := gitssh.NewPublicKeys(user, key, "")
 		if err != nil {
 			return nil, fmt.Errorf("parse ssh-privatekey in %s: %w", secretRef.Name, err)
