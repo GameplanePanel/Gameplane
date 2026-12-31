@@ -4,8 +4,8 @@ Designed in `design.fig` first, then exported; these are the rules the design an
 
 ## New Server wizard, Configure step
 
-- A "Storage" dropdown sits beside the size field, full width below it on mobile.
-- Options: "Default (`name`)" first and preselected, or "Default" when the name is unknown; then every class by name, with the provisioner as secondary text and a "Cluster default" tag where it applies; "Type a name" is always last and opens a text box under the dropdown.
+- A "Storage class" dropdown sits beside the size field, full width below it on mobile.
+- Options: "Default (`name`)" first and preselected, or "Default" when the name is unknown; then every class by name, with the provisioner as secondary text and a "Cluster default" tag where it applies; "Type a name" is always last and opens a text box in place of the dropdown, with "Back to the list" (053 `contracts/ui.md`).
 - A typed name that is not in the list: a warning that the server will wait until that storage exists. It does not block creation.
 - The name in the default option is the template's class, else `defaultName`.
 - Hint: the storage cannot be changed after the server is created.
@@ -13,6 +13,7 @@ Designed in `design.fig` first, then exported; these are the rules the design an
 - Loading: the dropdown is disabled and shows the default; the user can continue.
 - `available: false`, a failed request, an empty list or no answer after 5 seconds: the dropdown is replaced by a text box (empty = default), with a message that the list is unavailable and a Retry button. The text is checked as a Kubernetes name.
 - Changing the target cluster clears the choice.
+- Shown only with `servers:write` in the chosen cluster and namespace, like node placement. A caller with only `servers:create` may set nothing but the size (spec 039).
 - The review step has a Storage row with size and storage. The YAML preview shows `storageClassName` only when one is chosen.
 
 ## Settings → Resources (OD-3)
