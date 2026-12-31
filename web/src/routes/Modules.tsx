@@ -6,7 +6,9 @@ import { Button, Input, Label, ListBox, ListBoxItem, Popover, Select } from "@he
 
 import { RemoveUploadDialog, useRefreshUploads } from "@/components/modules/ModuleUploadActions";
 import { ModuleCard } from "@/components/modules/ModuleCard";
+import { ChangelogDialog } from "@/components/modules/ChangelogDialog";
 import { InstallDialog } from "@/components/modules/InstallDialog";
+import { UpdateDialog } from "@/components/modules/UpdateDialog";
 import { UploadModuleDialog } from "@/components/modules/UploadModuleDialog";
 import { BuildModuleDialog } from "@/components/modules/BuildModuleDialog";
 import { ClusterModuleSources } from "@/components/modules/ModuleSourcesPanel";
@@ -130,6 +132,8 @@ function ModulesCatalog({ cluster, clusterDisplayName, access, clusterSelector, 
   const [sourceFilter, setSourceFilter] = useState("");
   const [catFilter, setCatFilter] = useState<Set<string>>(new Set());
   const [installTarget, setInstallTarget] = useState<CatalogEntry | null>(null);
+  const [updateTarget, setUpdateTarget] = useState<string | null>(null);
+  const [notesTarget, setNotesTarget] = useState<string | null>(null);
   const [uninstallTarget, setUninstallTarget] = useState<CatalogEntry | null>(null);
   const [removeUploadTarget, setRemoveUploadTarget] = useState<{entry: CatalogEntry; receipt: string} | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -143,6 +147,13 @@ function ModulesCatalog({ cluster, clusterDisplayName, access, clusterSelector, 
   const items = useMemo(() => (data?.items ?? []).map(installationVersions), [data]);
   // Discard a receipt if the package or the selected upload source changes.
   const current = (target: CatalogEntry) => !denied(error) && items.some(e => e.name === target.name && JSON.stringify(e) === JSON.stringify(target));
+  // The update and release notes windows stay open while the catalog refreshes:
+  // the API checks again what was read there.
+  const opened = (key: string | null) => denied(error) ? undefined : items.find(e => entryKey(e) === key);
+  const updating = access.upgrade ? opened(updateTarget) : undefined;
+  const reading = opened(notesTarget);
+  if (updateTarget && !updating) setUpdateTarget(null);
+  if (notesTarget && !reading) setNotesTarget(null);
   if (installTarget && !current(installTarget)) setInstallTarget(null);
   if (uninstallTarget && (!current(uninstallTarget) || blocked)) setUninstallTarget(null);
   function removalReceipt(entry: CatalogEntry) {
@@ -198,16 +209,6 @@ function ModulesCatalog({ cluster, clusterDisplayName, access, clusterSelector, 
       Modules.install(args, cluster),
     onSuccess: async () => {
       setInstallTarget(null);
-      setPageError(null);
-      await qc.invalidateQueries({ queryKey: ["modules-catalog", cluster] });
-    },
-    onError: (err: Error) => setPageError(formatErr(err)),
-  });
-
-  const upgradeMutation = useMutation({
-    mutationFn: (args: { name: string; version: string }) =>
-      Modules.upgrade(args.name, args.version, cluster),
-    onSuccess: async () => {
       setPageError(null);
       await qc.invalidateQueries({ queryKey: ["modules-catalog", cluster] });
     },
@@ -291,20 +292,18 @@ function ModulesCatalog({ cluster, clusterDisplayName, access, clusterSelector, 
             readTemplates={access.templates}
             installationOnly={!access.catalog}
             canDeploy={!blocked && !!entry.moduleName && deployable.has(entry.moduleName)}
-            key={entry.name}
+            key={entryKey(entry)}
             entry={entry}
             verify={verifyForEntry(entry, sourcesData?.items ?? [])}
             onInstall={access.install && entry.sources.some(s => packageVersions(entry,s).length > 0) ? setInstallTarget : undefined}
-            onUpgrade={access.upgrade && entry.moduleName && entry.latestVersion ? e => {
-              if (!e.moduleName || !e.latestVersion) return;
-              upgradeMutation.mutate({ name: e.moduleName, version: e.latestVersion });
-            } : undefined}
+            onUpgrade={access.upgrade && entry.moduleName && entry.latestVersion ? e => setUpdateTarget(entryKey(e)) : undefined}
+            onReleaseNotes={access.catalog ? e => setNotesTarget(entryKey(e)) : undefined}
             onUninstall={access.uninstall && entry.moduleName ? setUninstallTarget : undefined}
             onRemoveUpload={removalReceipt(entry) ? e => {
               const receipt = removalReceipt(e);
               if (receipt) setRemoveUploadTarget({entry: e, receipt});
             } : undefined}
-            busy={blocked || installMutation.isPending || upgradeMutation.isPending || uninstallMutation.isPending}
+            busy={blocked || installMutation.isPending || uninstallMutation.isPending}
           />
         ))}
         {visible.length === 0 && (
@@ -332,6 +331,20 @@ function ModulesCatalog({ cluster, clusterDisplayName, access, clusterSelector, 
           });
         }}
       />}
+
+      {updating && <UpdateDialog
+        key={entryKey(updating)}
+        cluster={cluster}
+        entry={updating}
+        disabled={blocked}
+        onClose={() => setUpdateTarget(null)}
+        onUpdated={async () => {
+          setUpdateTarget(null);
+          setPageError(null);
+          await qc.invalidateQueries({ queryKey: ["modules-catalog", cluster] });
+        }}
+      />}
+      {reading && <ChangelogDialog cluster={cluster} entry={reading} onClose={() => setNotesTarget(null)} />}
 
       {access.upload && <UploadModuleDialog
         disabled={blocked || sourcesError}
@@ -383,6 +396,11 @@ function ModulesCatalog({ cluster, clusterDisplayName, access, clusterSelector, 
           onClose={() => setRemoveUploadTarget(null)} />}
     </div>
   );
+}
+
+// A module can be installed several times; each copy has its own card.
+function entryKey(entry: CatalogEntry): string {
+  return JSON.stringify([entry.name, entry.moduleName]);
 }
 
 function formatErr(err: Error): string {

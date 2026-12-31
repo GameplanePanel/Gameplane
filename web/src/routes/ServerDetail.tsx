@@ -22,6 +22,7 @@ import { can as hasPanelPermission, identityDenied, useMe } from "@/lib/auth";
 import { PhaseChip } from "@/components/ui/PhaseChip";
 import { GameIcon } from "@/components/ui/GameIcon";
 import { capitalize, formatUptime, ignoreRejection } from "@/lib/utils";
+import { ModuleNotesNotice } from "@/components/server/ModuleNotesNotice";
 import { ServerActionsMenu } from "@/components/server/ServerActionsMenu";
 import { CaptureWidget } from "@/components/CaptureWidget";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
@@ -421,6 +422,13 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents, openPol
             <ErrorBanner err={act.error} onDismiss={() => act.reset()} />
           </div>
         )}
+
+        <ModuleNotesNotice
+          name={name}
+          ns={ns}
+          revision={gs?.status?.templateRevision?.effective}
+          onRequest={gs?.spec.templateRollout?.policy === "OnRequest"}
+        />
 
         <nav className="overflow-x-auto scrollbar-thin">
           <Tabs
