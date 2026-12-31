@@ -121,10 +121,13 @@ func (e *Env) tlsTarget(ctx context.Context, ns, target string, remotePort int) 
 
 // tlsContainerPorts lists the ports of a Pod. The metrics ports kept their
 // numbers in spec 057, so the one of an older release, which is plain, is told
-// apart by its name and by the missing certificate, and left out.
+// apart by its name and by the missing certificate, and left out. The operator
+// mounts none: it reads its own from the API server, and has flags for that.
 func tlsContainerPorts(spec corev1.PodSpec) map[int]bool {
 	certified := slices.ContainsFunc(spec.Volumes, func(v corev1.Volume) bool {
 		return v.Secret != nil && strings.HasPrefix(v.Secret.SecretName, "gameplane-pki-")
+	}) || slices.ContainsFunc(spec.Containers, func(c corev1.Container) bool {
+		return slices.ContainsFunc(c.Args, func(arg string) bool { return strings.HasPrefix(arg, "--pki-") })
 	})
 	open := map[int]bool{}
 	for _, container := range spec.Containers {
