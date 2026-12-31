@@ -1,12 +1,12 @@
 # netguard — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** github.com/GameplanePanel/gameplane/netguard
 
 ## Purpose
 
 Shared SSRF/egress dial-guard restricting outbound connections so they cannot be aimed at cloud instance-metadata endpoints or other cluster-internal SSRF targets. Enforced at dial time to defeat DNS rebinding past a name-based allowlist. Used by:
-- **Operator reconciliation** (module-source HTTP/git fetches)
+- **Operator reconciliation** (module-source HTTP/git fetches, remote cluster endpoints)
 - **API gateway** (notification sinks, OIDC, audit sinks, remote cluster endpoints, telemetry, Steam resolver, mod registries, theme sources)
 - **Agent sidecar** (mod downloads, WebSocket RCON)
 
@@ -110,8 +110,8 @@ Single package; no subdirectories or internal structure.
 - **`docs/security.md`** — threat model and SSRF defense rationale.
 - **`bundlefetch/{oci,source,verify}`** (used by `operator/internal/modsrc` and the API's theme sources) — source fetches and signature checks via `IsAllowed`.
 - **`agent/internal/rcon/websocket.go`** — loopback WebSocket RCON via `IsAllowed`.
-- **`agent/internal/mods/mods.go`** — mod downloads via `IsPublic`.
+- **`agent/internal/mods/download.go`** — mod downloads via `IsPublic`.
 - **`api/internal/notify/{notify,deliver}.go`** — admin-configured notification sinks via `IsAllowed`.
 - **`api/internal/steam/resolver.go`** — Steam name resolution via `IsPublic`.
-- **`api/internal/registry/registry.go`** — module registry queries (Modrinth, Thunderstore, etc.) via `IsPublic`.
+- **`api/internal/registry/registry.go`** — mod registry queries (Modrinth, Thunderstore, etc.) via `IsPublic`.
 - **`go.work`** — workspace linking netguard to operator, agent, and other Go modules.

@@ -174,6 +174,7 @@ func main() {
 		portPoolTemplateFlags            cidrListFlag
 		gameDataStorageClass             string
 		captureEnabled                   bool
+		allowImageDefaultUser            bool
 		restrictedWorkloads              bool
 		agentTokenExpirationSeconds      int64
 		captureDefaultRetention          int64
@@ -256,6 +257,8 @@ func main() {
 	flag.StringVar(&tunnelPlayitImage, "tunnel-playit-image", controller.DefaultTunnelPlayitImage,
 		"Image for the Playit tunnel relay pod that routes players through a Playit tunnel. "+
 			"Point at a private registry mirror for air-gapped installs.")
+	flag.BoolVar(&allowImageDefaultUser, "allow-image-default-user", false,
+		"With --restricted-workloads, run a game whose template and server set no run-as user as its image's default user, which may be root, instead of refusing it")
 	flag.BoolVar(&restrictedWorkloads, "restricted-workloads", false, "Require compatible nonroot templates and render Restricted game workloads")
 	flag.Int64Var(&agentTokenExpirationSeconds, "agent-token-expiration-seconds", 3600, "Projected agent token lifetime (600-3600 seconds)")
 	flag.BoolVar(&captureEnabled, "capture-enabled", false,
@@ -623,6 +626,7 @@ func main() {
 			Reader:    pkiSecrets,
 			Namespace: cmp.Or(pkiCASecretNamespace, pkiNamespace), Name: cmp.Or(pkiCASecret, issuer.CASecret),
 			Lifetime: pkiLifetime, RenewBefore: pkiRenewBefore,
+			Namespaces: strings.Split(gameNamespaces, ","),
 		}
 		pkiClient, err := kubernetes.NewForConfigAndClient(mgr.GetConfig(), mgr.GetHTTPClient())
 		if err != nil {
@@ -688,6 +692,7 @@ func main() {
 		ProbeIngressFromCIDRs:       probeIngressFromCIDR,
 		CaptureEnabled:              captureEnabled,
 		RestrictedWorkloads:         restrictedWorkloads,
+		AllowImageDefaultUser:       allowImageDefaultUser,
 		GameWorkloadPolicy:          gameWorkloadPolicy,
 		AuxiliaryWorkerPool:         auxiliaryPool,
 		AgentTokenExpirationSeconds: agentTokenExpirationSeconds,
@@ -852,8 +857,11 @@ func main() {
 			setupLog.Error(err, "invalid certificate lifetimes")
 			os.Exit(1)
 		}
-		metrics.Registry.MustRegister(controller.NewPartCertificateCollector(mgr.GetAPIReader(), pkiNamespace))
-		if err := setupLegacyReport(mgr, pkiNamespace, agentCASecretNamespace, agentCASecretName); err != nil {
+		metrics.Registry.MustRegister(
+			controller.NewPartCertificateCollector(mgr.GetAPIReader(), pkiNamespace),
+			controller.NewServerCertificateCollector(mgr.GetClient()),
+		)
+		if err := setupLegacyReport(mgr, pkiNamespace, agentCASecretNamespace, agentCASecretName, strings.Split(gameNamespaces, ",")); err != nil {
 			setupLog.Error(err, "unable to set up the report on old certificates")
 			os.Exit(1)
 		}

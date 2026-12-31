@@ -1584,6 +1584,8 @@ export interface Role {
   description: string;
   builtin: boolean;
   permissions: string[];
+  /** What an editable built-in role shipped with; absent on every other role. */
+  defaults?: { description: string; permissions: string[] };
 }
 
 // One grantable permission and whether it is namespaced.
@@ -1690,6 +1692,8 @@ export interface LoginProvider {
 
 export interface LoginProvidersResp {
   providers: LoginProvider[];
+  /** Install-wide setting: skip the login page when one SSO provider is the only method; absent on older APIs. */
+  autoRedirect?: boolean;
 }
 
 export interface LoginResponse {

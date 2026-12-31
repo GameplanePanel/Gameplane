@@ -82,7 +82,7 @@ def check_refusals(chart):
     render(chart, {"apiURL": "https://panel.example.com"}, failure="serviceTokenSecret must name a Secret")
     render(chart, {**REMOTE, "apiURL": "http://panel.example.com"}, failure="must be an https:// URL")
     render(chart, release="sftp", failure=f'must be installed under the release name "{NAME}", not "sftp"')
-    render(chart, version="0.7.0", failure="an add-on must have the same minor version as the main chart")
+    render(chart, version="999.0.0", failure="an add-on must have the same minor version as the main chart")
     # The old spelling is a typo here, not a setting without effect.
     for old in ({"sftp": {"port": 2222}}, {"enabled": True}):
         # Helm 3 and Helm 4 word the refusal differently.

@@ -119,6 +119,17 @@ http:
           - url: https://127.0.0.1:8443
 ```
 
+Traefik also cuts off uploads that take longer than 60 seconds. Lift that in its
+static configuration, for the entry point your browsers use (here `websecure`):
+
+```yaml
+entryPoints:
+  websecure:
+    transport:
+      respondingTimeouts:
+        readTimeout: 0
+```
+
 A proxy that runs in a container of its own cannot reach `127.0.0.1` of the
 host. Run it with host networking, or attach it to the Compose network and use
 the address `https://web:8443`.
@@ -566,7 +577,8 @@ the polling interval may be missed.
 ### Rotate a registered kubeconfig
 
 Create a replacement credential on the remote cluster, then update its existing
-registration. This requires central `cluster:manage` permission:
+registration. This requires central `cluster:replaceKubeconfig` and
+`cluster:registrations:read` on that registration (or the broader `cluster:manage`):
 
 ```sh
 jq -n --rawfile kubeconfig replacement-kubeconfig.yaml '{kubeconfig:$kubeconfig}' |
@@ -588,7 +600,7 @@ deleting and re-registering a cluster just to replace its kubeconfig.
 
 The built-in primary panel administrator already covers new registrations.
 To delegate access, wait for the registration to connect and open the cluster's
-**Access** tab. Choose the whole cluster for inventory, modules and templates,
+**Roles & Permissions** tab. Choose the whole cluster for inventory, modules and templates,
 or select a game namespace for narrower duties. Create or select a role with
 the permissions the person needs.
 

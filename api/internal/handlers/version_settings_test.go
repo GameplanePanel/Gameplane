@@ -107,7 +107,7 @@ func assertVersionChoices(t *testing.T, choices map[string]any) {
 		t.Fatalf("incomplete choices %s", encoded)
 	}
 	v, _ := versions[0].(map[string]any)
-	if v["id"] != "1.21.1-neoforge" || v["default"] != true || v["loader"] != "neoforge" || v["displayName"] != "1.21.1 NeoForge" {
+	if v["id"] != "1.21.1-neoforge" || v["default"] != true || v["loader"] != "neoforge" || v["displayName"] != "1.21.1 NeoForge" || v["gameVersion"] != "1.21.1" {
 		t.Fatalf("catalog metadata lost: %s", encoded)
 	}
 	for _, field := range []string{`"runtimeTag":"java8"`, `"below":"1.17"`, `"runtimeTag":"java21"`, `"displayName":"Forge"`, `"loader":"fabric"`} {

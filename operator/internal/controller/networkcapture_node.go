@@ -63,7 +63,7 @@ func (r *NetworkCaptureReconciler) useNodeCapture(ctx context.Context, nc *gamep
 	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: nc.Namespace, Name: gs.Name + "-0"}, &pod); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	return pod.Annotations[workloadSecurityLabel] == "restricted", nil
+	return pod.Annotations[workloadSecurityLabel] != "", nil
 }
 
 func nodeGameContainerID(pod *corev1.Pod) (string, error) {
@@ -593,6 +593,13 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 			nc.Annotations = map[string]string{}
 		}
 		nc.Annotations[nodeCaptureNamespaceAnnotation] = diagnostics
+		// The add-on's record can change during a reconcile. Bind only the
+		// namespace that passes the live checks; the next pass reports why not.
+		if failure, err := r.validateNodeCaptureNamespace(ctx, nc); err != nil {
+			return ctrl.Result{}, err
+		} else if failure != "" {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
 		nc.Annotations[capturePodUIDAnnotation] = string(pod.UID)
 		nc.Annotations[nodeCaptureNodeAnnotation] = pod.Spec.NodeName
 		nc.Annotations[nodeCaptureContainerAnnotation] = containerID

@@ -259,7 +259,11 @@ type GameServerReconciler struct {
 	CaptureEnabled bool
 
 	// RestrictedWorkloads applies the opt-in PSA-compatible game profile.
-	RestrictedWorkloads         bool
+	RestrictedWorkloads bool
+	// AllowImageDefaultUser relaxes RestrictedWorkloads for a server whose
+	// template and overrides set no run-as user: it runs as the image's own
+	// default user instead of being refused.
+	AllowImageDefaultUser       bool
 	GameWorkloadPolicy          *GameWorkloadPolicy
 	AuxiliaryWorkerPool         *AuxiliaryWorkerPool
 	AgentTokenExpirationSeconds int64
@@ -480,10 +484,8 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// touching any children: invalid config must fail loudly (mirroring
 	// the missing-template path) instead of materializing a pod that
 	// silently ignores what the user asked for.
-	if r.RestrictedWorkloads {
-		if err := validateRestrictedSecurity(resolveGameSecurity(&tmpl, &gs)); err != nil {
-			return ctrl.Result{}, r.setRestrictedSecurityRefused(ctx, &gs, &tmpl, err.Error())
-		}
+	if err := r.validateWorkloadIdentity(resolveGameSecurity(&tmpl, &gs)); err != nil {
+		return ctrl.Result{}, r.setRestrictedSecurityRefused(ctx, &gs, &tmpl, err.Error())
 	}
 	if err := r.GameWorkloadPolicy.validate(&gs, &tmpl); err != nil {
 		return r.reconcileRejectedGameWorkload(ctx, &gs, &tmpl, err)
@@ -864,7 +866,8 @@ func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&gameplanev1alpha1.Backup{}, handler.EnqueueRequestsFromMapFunc(mapBackupToGameServer),
 			builder.WithPredicates(gameServerBackupEvents())).
 		Watches(&gameplanev1alpha1.GameTemplate{}, handler.EnqueueRequestsFromMapFunc(r.mapTemplateToGameServers),
-			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+			// The verified module origin arrives as an annotation.
+			builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapSecuritySettingsToGameServers))
 	if r.Addons.Reader != nil {
 		changes := make(chan event.GenericEvent)
@@ -2273,8 +2276,8 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		// below overwrites it.
 		// A change of workload profile (restricted mode on or off) replaces the
 		// pods anyway, so it also takes the desired security values.
-		profileChange := ss.ResourceVersion != "" &&
-			r.RestrictedWorkloads != (ss.Spec.Template.Annotations[workloadSecurityLabel] == "restricted")
+		priorProfile := ss.Spec.Template.Annotations[workloadSecurityLabel]
+		profileChange := ss.ResourceVersion != "" && r.workloadModeChanged(priorProfile)
 		securityRefresh := ss.ResourceVersion == "" || profileChange ||
 			(ss.Spec.Replicas != nil && *ss.Spec.Replicas == 0 && actualReplicas > 0)
 		priorTemplate := ss.Spec.Template.Spec.DeepCopy()
@@ -2284,6 +2287,14 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		keepsOldPod := !securityRefresh && predatesInstallCA(priorTemplate, agentImageForTemplate(tmpl, r.AgentImage))
 		priorSecurityApplied := ss.Spec.Template.Annotations[securityAppliedAnnotation]
 		desiredSecurity := resolveGameSecurity(tmpl, gs)
+		// An override can move a server between the Restricted and the
+		// image-default profile. Like the other security parts, a running
+		// workload keeps the profile it was started with.
+		profile, profileSecurity := r.workloadProfile(desiredSecurity), desiredSecurity
+		if !securityRefresh {
+			profile = priorProfile
+			profileSecurity = runningGameSecurity(desiredSecurity, priorTemplate)
+		}
 		// Pod-level filesystem group and change policy the pod spec renders with.
 		// A kept template renders from what it already carries, which may predate
 		// the feature (no policy set).
@@ -2493,21 +2504,21 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		} else {
 			ss.Spec.Template.Spec.TerminationGracePeriodSeconds = priorTemplate.TerminationGracePeriodSeconds
 		}
-		if r.RestrictedWorkloads && ss.Spec.Template.Spec.SecurityContext == nil {
+		if profile == workloadProfileRestricted && ss.Spec.Template.Spec.SecurityContext == nil {
 			// Restricted mode requires a pod security context (applyWorkloadSecurity
 			// sets its restricted fields on it). Validation refuses a restricted
 			// server without an fsGroup; this keeps the write from dereferencing nil.
 			ss.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{}
 		}
-		if r.RestrictedWorkloads {
+		if profile != "" {
 			if ss.Spec.Template.Annotations == nil {
 				ss.Spec.Template.Annotations = map[string]string{}
 			}
-			ss.Spec.Template.Annotations[workloadSecurityLabel] = "restricted"
+			ss.Spec.Template.Annotations[workloadSecurityLabel] = profile
 		} else {
 			delete(ss.Spec.Template.Annotations, workloadSecurityLabel)
 		}
-		applyWorkloadSecurityResolved(&ss.Spec.Template.Spec, resolveGameSecurity(tmpl, gs), r.RestrictedWorkloads, r.AgentTokenExpirationSeconds)
+		applyWorkloadSecurityResolved(&ss.Spec.Template.Spec, profileSecurity, profile == workloadProfileRestricted, r.AgentTokenExpirationSeconds)
 		if !securityRefresh {
 			// A running workload keeps the game container and config-init
 			// security it was started with. applyWorkloadSecurity above derives
@@ -2825,7 +2836,7 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 		return nil
 	}
 
-	if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] == "restricted" || (gs.Spec.Capture != nil && gs.Spec.Capture.NodeDiagnostic) {
+	if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] != "" || (gs.Spec.Capture != nil && gs.Spec.Capture.NodeDiagnostic) {
 		gs.Status.Capture.Ready = r.nodeDiagnostics().Namespace != "" && gs.Spec.Capture.NodeDiagnostic && pod.Status.Phase == corev1.PodRunning
 		return r.patchCaptureStatus(ctx, gs, base)
 	}

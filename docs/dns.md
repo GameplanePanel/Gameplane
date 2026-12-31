@@ -108,6 +108,9 @@ managers and leaves your zones, credentials and published records in place.
 Zones are managed from **Admin Settings → DNS zones** and need the administrator
 role on the cluster. The add-on gives the native in-cluster API the access it
 needs to create zones and credential Secrets.
+On a cluster installed with `api.enabled=false`, set `dns.panelSubjects` so the
+central panel can manage zones there, see
+[remote DNS zones](gateway-install.md#remote-dns-zones).
 
 ## Connect a zone at a provider
 
@@ -356,6 +359,36 @@ default from `operator.templateHostnames` for its template. A server publishes
 when it has one, `spec.networking.dns.publish` is not `false`, and at least one
 record can be built.
 
+### Who may publish a name
+
+Editing a server is not enough to publish a name in a connected zone. A user
+who sets or changes a hostname that belongs to one needs the **Publish server
+names in a selected DNS zone** permission (`dns:publish`) with that zone
+selected. An admin can always publish. For a panel role, pick the permission
+and its zones under **Users & RBAC → Roles**; those zones are the ones of the home
+cluster. For another cluster, use a role of that cluster or namespace.
+
+- When zones are nested, the longest matching zone counts. A role with
+  `example.com` cannot publish `play.games.example.com` when
+  `games.example.com` is connected too.
+- A name that is already published stays, and the rest of the server can still
+  be edited. Clearing the hostname or turning publication off needs no extra
+  permission. Turning it on again does.
+- A clone keeps the hostname of its source, so it needs the permission too. A
+  restore into a new server does not.
+- Names outside every connected zone are not checked. If you connect a zone
+  later, servers that already have a hostname in it start to publish it.
+- A zone that is disconnected and added again is a new zone, so select it again
+  in the roles that used it.
+
+On a remote cluster the panel must be able to list DNSZones, or only admins can
+set new hostnames there: the panel cannot tell a cluster without DNS from one
+whose zones it may not read. See
+[Remote DNS zones](gateway-install.md#remote-dns-zones).
+
+The check is in the Gameplane API. Someone who can write `GameServer` objects
+with `kubectl` can still set any hostname.
+
 ### The address record
 
 The address record is an A record for an IPv4 address and an AAAA record for
@@ -528,6 +561,9 @@ as the zone holds any admin record.
 - A target without a trailing dot in a CNAME, NS, MX or SRV record is relative
   to the origin in a zone file. Gameplane makes it absolute, so `www IN CNAME web`
   in `example.com` becomes `web.example.com.`.
+- TXT values are stored as plain text, as you would type them in the panel: the
+  quotes go, `\"` and `\DDD` escapes are decoded, and the strings of one record
+  (a long DKIM key, for example) are joined.
 - A CNAME must be alone on its name, and a name that already has a CNAME takes
   no other record. Offending lines are rejected.
 - An import that yields more than 64 records is refused as a whole, and so is
@@ -672,6 +708,7 @@ kubectl -n <game namespace> get gameserver <name> -o jsonpath='{.status.dns}'
 | Symptom | Likely cause and fix |
 |---|---|
 | A server shows nothing under DNS | The server has no hostname, publication is off for it, or the layer is off. Check that the `gameplane-dns` add-on is installed, the hostname, and **Publish to DNS**. |
+| Saving a server says publishing the name requires `dns:publish` | The user's role lacks the permission for that zone. See [Who may publish a name](#who-may-publish-a-name). |
 | A zone is **Manager unreachable** | The manager pod is down or the mTLS link fails. Check the pod and its logs. Nothing is deleted while a manager is down. Changes queue and apply when it returns. |
 | A zone is **Credentials rejected** or **No write permission** | Check the token or key against [the provider's list](#credentials-per-provider). |
 | A zone is **Zone not found** | The credentials work, but the account has no zone of that name. Check the name, and for Hetzner that the zone is in primary mode. |

@@ -71,30 +71,35 @@ commit and must not be used as one. A commit tag could be moved by hand too,
 so the result also names the digest the nodes resolved it to; compare it with
 the digest the build published when in doubt.
 
-The chart's commit is not written on the cluster. The commands below install
-the chart from the same checkout that names the tool and the panel image, and
+The chart's commit is not written on the cluster. `run.sh` installs
+the chart from the same commit that names the tool and the panel image, and
 that is what ties the three together.
 
 ## Run it
 
-It needs CloudNativePG and a panel of its own in the namespace
-`gameplane-soak`, installed from a checkout of the commit under test with the
-bundled database. A panel-only install touches no other Gameplane on the
-cluster. The commit must be on `master`: its images are published under the
-tag `sha-<short commit>`, and `image.tag` names them. Without it a checkout
-runs the `edge` images, which follow `master` and can be another commit:
+From the repository root, on a kind cluster that the script creates:
 
 ```sh
-helm install gameplane-soak charts/gameplane --namespace gameplane-soak --create-namespace \
-  --set operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false \
-  --set api.db.driver=postgres --set image.tag="sha-$(git rev-parse --short=7 HEAD)" --wait --timeout 10m
-kubectl -n gameplane-soak create secret generic db-soak-admin --from-literal=password="$(openssl rand -hex 16)"
-kubectl -n gameplane-soak get secret db-soak-admin -o jsonpath='{.data.password}' | base64 -d \
-  | kubectl -n gameplane-soak exec -i deploy/gameplane-api -c api -- /api bootstrap-admin --username=admin --password-stdin --force
-sed "s/GAMEPLANE_COMMIT/$(git rev-parse HEAD)/" test/e2e/cmd/db-soak/job.yaml | kubectl apply -f -
+make db-soak-start      # DURATION=24h (at least 45m), COMMIT=<commit on master, default HEAD>
+make db-soak-status
+make db-soak-result     # fails unless the run passed
+make db-soak-down
 ```
 
-The last command puts the commit of the checkout into the Job. The Job builds
+To use an existing disposable cluster, add `CLUSTER=remote
+REMOTE_KUBECONFIG=<file> REMOTE_CONTEXT=<context>` to each command
+([test clusters](../../../../docs/contributing.md#test-clusters)). The run is a
+Job inside the cluster, so your machine can be off meanwhile. A kind cluster
+needs the machine on for the whole run.
+
+`run.sh` installs CloudNativePG when the cluster has none, and a panel of its
+own with the bundled database in the namespace `gameplane-soak`. A panel-only
+install touches no other Gameplane on the cluster. The commit must be on
+`master`: its images are published under the tag `sha-<short commit>`, and
+`image.tag` names them. The chart comes from the same commit, not from the
+working tree. `down` leaves CloudNativePG installed on a named cluster.
+
+The script puts the commit into the Job. The Job builds
 the tool from exactly that commit and expects the API Pods to run
 `ghcr.io/gameplanepanel/gameplane/api:sha-<short commit>` of it; it refuses a
 branch name, and it refuses to start when the panel runs anything else. Next
@@ -102,16 +107,14 @@ to the Job, `job.yaml` creates a service account that may read Pods, delete
 them, keep the result and read the one Cluster object `gameplane-db`, a
 ConfigMap that asks the panel's issuer for a monitoring certificate, and a
 NetworkPolicy that lets the Job's Pod read the metrics port of the database
-copies. Follow the run and read the result:
+copies. To follow the run and read the result by hand:
 
 ```sh
 kubectl -n gameplane-soak logs -f job/db-soak
 kubectl -n gameplane-soak get configmap db-soak-result -o jsonpath='{.data.summary\.txt}'
 ```
 
-The Job succeeds only when every check passes. Remove everything with
-`helm uninstall gameplane-soak -n gameplane-soak` and
-`kubectl delete namespace gameplane-soak`.
+The Job succeeds only when every check passes.
 
 ## Limits of the result
 

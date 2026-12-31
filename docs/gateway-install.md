@@ -232,12 +232,29 @@ Node-join token creation and kubeconfig issuance remain local-only operations an
 are unavailable while viewing a remote cluster.
 
 Dashboard permissions are separate from Kubernetes credentials. In the
-cluster’s **Access** tab, preview a workload role with `cluster:read` and
+cluster’s **Roles & Permissions** tab, preview a workload role with `cluster:read` and
 assign it for the whole registration. Leave inherited server roles empty if
 the person only needs infrastructure access. The grant applies on the next
 request and leaves the account's primary panel role unchanged. See
 [workload roles](multicluster-ui.md#user-access) for namespace assignments
 and role changes.
+
+### Remote DNS zones
+
+Before a user who is not an admin gives a server on this cluster a new hostname,
+the panel checks which [DNS zone](dns.md#who-may-publish-a-name) the name belongs
+to. If the registered identity may not list DNSZones, the save is refused with
+"the cluster's DNS zones cannot be checked right now", also when the cluster does
+not use Gameplane's DNS. Add this rule to the ClusterRole of that identity:
+
+```yaml
+- apiGroups: [gameplane.local]
+  resources: [dnszones]
+  verbs: [list]
+```
+
+`panelSubjects` of the `gameplane-dns` add-on already grants it when the add-on is
+installed on this cluster.
 
 ### Remote security settings
 
@@ -401,4 +418,4 @@ kubectl --context <remote-context> -n <namespace> delete networkcapture <capture
 
 Record-only deletion does not free retained file storage. The API automatically
 skips file cleanup only for an operator-confirmed never-started capture with no
-recorded pod UID, as described in the [parity design](remote-parity.md).
+recorded pod UID, as described in [failure and rotation behavior](multicluster-agent-gateway.md#failure-and-rotation-behavior).

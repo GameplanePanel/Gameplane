@@ -486,9 +486,9 @@ operator deletes the Service and creates it again with the new class. The server
 usually, a new external address, so players reconnect. Removing the field
 leaves the Service's class as it is until the Service is next replaced. The
 class is a Kubernetes qualified name, such as `example.com/games`: the part
-after the slash is at most 63 characters. The dashboard doesn't edit the
-class, and keeps it when you save other networking settings; set it through
-the API or `kubectl`.
+after the slash is at most 63 characters. In the dashboard, set **Load
+balancer class** under **Settings → Networking**, or use the API or
+`kubectl`.
 
 An address pool or address (`addressPool`, `address`) is a request to the
 configured address manager; a Service of another class is outside that
@@ -587,8 +587,10 @@ The Secret is a copy. Make it again if you replace the install's authority.
 
 ### Traefik
 
-This is for Traefik's own Kubernetes provider. It verifies backends by default,
-so without these settings it answers every request with an error. Name a
+This is for Traefik's own Kubernetes provider, the one k3s turns on. (With its
+ingress-nginx provider, only the [upload limit](#uploads-longer-than-a-minute)
+below needs a change.) Traefik verifies backends by default, so without these
+settings it answers every request with `500 Internal Server Error`. Name a
 `ServersTransport` (`rootCAs` needs Traefik 3.4 or newer):
 
 ```yaml
@@ -612,11 +614,54 @@ ingress:
     traefik.ingress.kubernetes.io/service.serverstransport: gameplane-system-gameplane@kubernetescrd
 ```
 
-### Gateway API
+If Traefik then answers `404 page not found` on every path, the annotation names
+a `ServersTransport` that does not exist. With `web.enabled=false`, set
+`serverName` to `gameplane-api.gameplane-system.svc`.
 
-Route to port 443 of the Service and attach a `BackendTLSPolicy`:
+#### Uploads longer than a minute
+
+Traefik gives a client 60 seconds to send a whole request, in every provider. A
+file or backup upload that takes longer is cut off. Lift that limit on the HTTPS
+entry point. On k3s, which installs Traefik itself:
 
 ```yaml
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      websecure:
+        transport:
+          respondingTimeouts:
+            readTimeout: 0
+```
+
+If you have a `HelmChartConfig` for Traefik already, add the lines to it. With
+Traefik's own Helm chart, put what is below `valuesContent` in its values. The
+limit is for everything behind that entry point, not only for Gameplane.
+
+### Gateway API
+
+Route to port 443 of the Service and attach a `BackendTLSPolicy`. Replace the
+Gateway's name and namespace and the host name:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gameplane
+  namespace: gameplane-system
+spec:
+  parentRefs:
+    - { name: my-gateway, namespace: my-gateway-namespace }
+  hostnames: [gameplane.example.com]
+  rules:
+    - backendRefs:
+        - { name: gameplane-web, port: 443 }
+---
 apiVersion: gateway.networking.k8s.io/v1
 kind: BackendTLSPolicy
 metadata:
@@ -630,6 +675,9 @@ spec:
     caCertificateRefs:
       - { group: "", kind: ConfigMap, name: gameplane-ca-bundle }
 ```
+
+With `web.enabled=false` there is no Service `gameplane-web`. Write
+`gameplane-api` in its place, in `backendRefs`, `targetRefs` and `hostname`.
 
 ### Who may reach the dashboard's port
 
@@ -652,14 +700,22 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+          podSelector:
+            matchLabels: { app.kubernetes.io/component: controller }
       ports:
         - { protocol: TCP, port: 8443 }
         - { protocol: TCP, port: 8081 }
 ```
 
+### What was checked
 
-The Traefik and Gateway API settings follow the documentation of those projects
-and are not covered by CI.
+CI does not cover the Traefik and Gateway API settings. They were checked by hand
+in December 2026 on k3s 1.37.4 with the Traefik 3.8.1 it installs, once as an
+Ingress controller and once as a Gateway (Gateway API 1.7): the page, the API, and
+that a wrong certificate name is refused. Sign-in, the live log and a 90-second
+upload were checked through the Ingress. Traefik takes over a new authority by
+itself: requests through both went on without a failure while it was
+[replaced](certificates.md). Other Gateway controllers were not tried.
 
 ## Related
 

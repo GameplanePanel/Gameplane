@@ -111,6 +111,10 @@ Takes (dict "root" <root context> "requires" <list>), where requires may hold
 {{- if or (not $theirs) (ne $own $theirs) -}}
 {{- fail (printf "%s %s does not match the Gameplane install, which is at version %q: an add-on must have the same minor version as the main chart. Run: helm upgrade --install %s oci://ghcr.io/gameplanepanel/charts/%s --version %s -n %s" $chart $root.Chart.Version $install.version $chart $chart ($install.version | default "<version of the gameplane release>") $root.Release.Namespace) -}}
 {{- end -}}
+{{- /* The main chart goes first: an add-on may count on something that only its own release of the main chart has. */ -}}
+{{- if gt ((semver $root.Chart.Version).Compare (semver ($install.version | trimPrefix "v"))) 0 -}}
+{{- fail (printf "%s %s is newer than the Gameplane install, which is at version %q. Upgrade the main chart first, then run this command again." $chart $root.Chart.Version $install.version) -}}
+{{- end -}}
 {{- if and (has "apiEnabled" $requires) (not $install.apiEnabled) -}}
 {{- fail (printf "%s needs the Gameplane API, and this install runs without it (api.enabled=false). Install it on the cluster that runs the panel." $chart) -}}
 {{- end -}}

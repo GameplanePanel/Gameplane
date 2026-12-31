@@ -18,6 +18,10 @@ on:
         description: Run only release qualification for this published tag (for example v1.0.0)
         required: false
         type: string
+      e2e_buckets:
+        description: Run only these e2e buckets of the amd64 matrix, separated by spaces (for example features-servers; web-live runs the live dashboard tests). Never counts as a passed CI run
+        required: false
+        type: string
 # Cancel superseded runs so rapid pushes to the same ref don't waste
 # runner minutes on stale commits.
 concurrency:
@@ -41,6 +45,11 @@ env:
   # rejects that login, every docker.io pull (docker run, kind node images, builds)
   # fails, so point the Docker CLI at an empty config and pull anonymously.
   DOCKER_CONFIG: /tmp/gameplane-ci-docker-config
+  # A download from GitHub sometimes stops without an error, and the checkout then
+  # waits until the job's time limit. Give up after a minute below 1 kB/s, so that
+  # actions/checkout can try again.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 permissions:
   contents: read
@@ -88,11 +97,12 @@ jobs:
       specs: ${{ steps.combine.outputs.specs }}
       docs: ${{ steps.combine.outputs.docs }}
       kindsmoke: ${{ steps.combine.outputs.kindsmoke }}
-      lint: ${{ steps.scope.outputs.lint }}
-      modules: ${{ steps.scope.outputs.modules }}
+      # A manual run of named e2e buckets skips the unit and lint jobs.
+      lint: ${{ inputs.e2e_buckets && 'false' || steps.scope.outputs.lint }}
+      modules: ${{ inputs.e2e_buckets && '[]' || steps.scope.outputs.modules }}
       lint-exclude: ${{ steps.scope.outputs.lint-exclude }}
       go-exclude: ${{ steps.scope.outputs.go-exclude }}
-      e2e-unit: ${{ steps.scope.outputs.e2e-unit }}
+      e2e-unit: ${{ inputs.e2e_buckets && 'false' || steps.scope.outputs.e2e-unit }}
       bot-matrix: ${{ steps.bots.outputs.matrix }}
       capture_overhead: ${{ steps.combine.outputs.capture_overhead }}
       submodules: ${{ steps.combine.outputs.submodules }}
@@ -134,6 +144,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           CI_FULL_RUN: "${{ contains(github.event.pull_request.labels.*.name, 'ci: full-run') }}"
+          E2E_ONLY: ${{ inputs.e2e_buckets }}
         run: python3 hack/ci_scope.py e2e --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: select the unit test packages and web tests the change affects
         id: units
@@ -203,6 +214,8 @@ jobs:
               - 'hack/chart_crd_descriptions.py'
               - 'hack/check-chart-size.sh'
               - 'hack/list-charts.sh'
+              - 'hack/package-addons.sh'
+              - 'hack/compress-charts.sh'
             # Compose builds only API, its local module dependencies, and web.
             # Deployment prose and unrelated Go/chart changes need no smoke VM.
             standalone:
@@ -311,6 +324,10 @@ jobs:
               - 'hack/test_move_parity.py'
               - 'hack/release_report.py'
               - 'hack/test_release_report.py'
+              - 'hack/feature_report.py'
+              - 'hack/test_feature_report.py'
+              - 'test/e2e/hardware.py'
+              - 'hack/test_hardware.py'
               - 'hack/scalability_docs.py'
               - 'hack/test_scalability_docs.py'
               - 'hack/check-ci-report-coverage.sh'
@@ -365,6 +382,7 @@ jobs:
               # Go changes start this job through `lint`, charts run the check in `chart render`.
               - 'hack/check-internal-tls.sh'
               - 'hack/test_check_internal_tls.py'
+              - 'test/e2e/fixtures/wire-tap.py'
               - 'web/nginx.conf.template'
               - 'deploy/standalone/compose.yaml'
               - 'hack/check-doc-versions.sh'
@@ -419,6 +437,7 @@ jobs:
           CODEGEN: ${{ steps.filter.outputs.codegen }}
           GITHUB: ${{ steps.filter.outputs.github }}
           SPECS: ${{ steps.filter.outputs.specs }}
+          E2E_ONLY: ${{ inputs.e2e_buckets }}
           DOCS: ${{ steps.filter.outputs.docs }}
           KINDSMOKE: "${{ steps.filter.outputs.kindsmoke == 'true' || steps.scope.outputs.all == 'true' || steps.e2e.outputs.all == 'true' || steps.units.outputs.all == 'true' || steps.jobs.outputs.all == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ci: full-run') }}"
         run: |
@@ -438,6 +457,11 @@ jobs:
           # master push and forced full run (manual dispatch or ci: full-run
           # label), independently of its file filter.
           ksv=false; [ "$KINDSMOKE" = true ] && ksv=true
+          # A manual run of named buckets needs the images and nothing else.
+          if [ -n "$E2E_ONLY" ]; then
+            gov=false webv=false chv=false standalonev=false e2ev=false ghv=false specsv=false
+            docsv=false capov=false subv=false cgv=false ksv=false wlv=true
+          fi
           {
             echo "go=$gov"
             echo "web=$webv"
@@ -881,23 +905,31 @@ jobs:
             sleep $((attempt * 30))
           done
           go mod download
+      - name: prove the API v1 check can fail
+        if: matrix.module == 'api'
+        run: ./hack/check-api-v1_test.sh
+      - name: API v1 is not broken
+        if: matrix.module == 'api'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./hack/check-api-v1.sh
       - name: lint (operator/api - envtest build tags)
         if: matrix.module == 'operator' || matrix.module == 'api'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           working-directory: ${{ matrix.module }}
           args: --build-tags=envtest
       - name: lint (test/e2e - e2e build tags)
         if: matrix.module == 'test/e2e'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           working-directory: ${{ matrix.module }}
           args: --build-tags=e2e
       - name: lint (other modules - no build tags)
         if: matrix.module != 'operator' && matrix.module != 'api' && matrix.module != 'test/e2e'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           working-directory: ${{ matrix.module }}
@@ -1378,8 +1410,11 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      pull-requests: write # the chart size comment
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - run: helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh > /tmp/rendered.yaml
       - name: check source chart image selection
@@ -1392,8 +1427,28 @@ jobs:
           for chart in "${addons[@]}"; do
             helm dependency build "$chart"
           done
-      - name: packaged chart sizes stay under the embed limit
-        run: hack/check-chart-size.sh
+      # Reports only: a chart over a limit warns here and blocks the release
+      # (the `chart sizes` job of release.yaml), never a pull request.
+      - name: report chart sizes
+        run: |
+          hack/check-chart-size.sh --warn-only --markdown "$RUNNER_TEMP/chart-size.md"
+          cat "$RUNNER_TEMP/chart-size.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: post chart sizes on the pull request
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          body="$RUNNER_TEMP/chart-size.md"
+          existing=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" --paginate \
+            -q '.[] | select((.body // "") | startswith("<!-- gameplane-chart-size -->")) | .id' | tail -n1) || true
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$existing" -F "body=@$body" >/dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR_NUMBER/comments" -F "body=@$body" >/dev/null
+          fi || echo "::notice::could not post the PR comment (a fork PR has a read-only token); the job summary has the sizes"
       - name: no chart names a plain HTTP address
         run: hack/check-internal-tls.sh
       - name: add-on library chart renders
@@ -2059,6 +2114,8 @@ jobs:
         run: ./test/e2e/buckets.sh verify
       - name: verify every e2e test declares what it exercises
         run: python3 hack/ci_scope.py verify-suites
+      - name: verify every feature has a test
+        run: python3 hack/feature_report.py verify
       - name: selection rules map every changed path
         # An unmapped path already forced the full suite; this makes the gap visible
         # so a rule gets added to hack/ci_scope.py (spec 023 quickstart scenario 12).
@@ -2084,7 +2141,7 @@ jobs:
   e2e-go:
     name: e2e ${{ matrix.bucket }} / ${{ matrix.arch }} (kind)
     needs: [changes, build-images]
-    if: (needs.changes.outputs.e2e == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-go')
+    if: (needs.changes.outputs.e2e == 'true') || inputs.e2e_buckets != '' || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-go')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.job_timeout }}
     permissions:
@@ -2099,8 +2156,8 @@ jobs:
         # wide; the api buckets stay within the login limiter's budget).
         # The arm64 job below uses the same steps/settings except for the
         # wake-hostport, network-isolation, management-placement,
-        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns, addons, bundled-db and internal-tls buckets, which run once on amd64.
-        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, addons, bundled-db, bundled-db-single, internal-tls]
+        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns, addons, bundled-db, internal-tls and features-* buckets, which run once on amd64.
+        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, addons, bundled-db, bundled-db-single, internal-tls, features-servers, features-content, features-network, features-alerts, features-access, features-clusters, features-storage]
         arch: [amd64]
         include:
           - bucket: monitoring
@@ -2200,6 +2257,34 @@ jobs:
             parallel: 1
             test_timeout: 35m # every certificate on every port, a recording of the traffic, and an 11-minute replacement of the install CA (spec 057)
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
+          - bucket: features-servers
+            parallel: 3
+            test_timeout: 50m # mod and modpack installs from the public registries, console protocols, clones
+            job_timeout: 90
+          - bucket: features-content
+            parallel: 3
+            test_timeout: 60m # restic repositories, signed bundles, module sources and Helm options
+            job_timeout: 100
+          - bucket: features-network
+            parallel: 3
+            test_timeout: 60m # idle tests wait out the real five-minute floor
+            job_timeout: 100
+          - bucket: features-alerts
+            parallel: 3
+            test_timeout: 50m # one-minute report intervals and a real Prometheus
+            job_timeout: 90
+          - bucket: features-access
+            parallel: 3
+            test_timeout: 50m # Keycloak sign-in, a second panel and enforced network policies
+            job_timeout: 90
+          - bucket: features-clusters
+            parallel: 1
+            test_timeout: 50m # two kind clusters, a standalone panel and Docker Compose
+            job_timeout: 100
+          - bucket: features-storage
+            parallel: 1
+            test_timeout: 20m # one snapshot backup and restore
+            job_timeout: 60
     env:
       CLUSTER: gameplane-e2e
       CTX: kind-gameplane-e2e
@@ -2266,7 +2351,7 @@ jobs:
       - name: bring up cluster + helm install
         if: env.RUN_REGEX != '' || env.TAIL_REGEX != ''
         env:
-          GAMEPLANE_E2E_CNI: ${{ (matrix.bucket == 'network-isolation' || matrix.bucket == 'monitoring') && 'cilium' || 'kindnet' }}
+          GAMEPLANE_E2E_CNI: ${{ (matrix.bucket == 'network-isolation' || matrix.bucket == 'monitoring' || matrix.bucket == 'features-network') && 'cilium' || 'kindnet' }}
           GAMEPLANE_E2E_PROFILE: ${{ matrix.bucket == 'wake-hostport' && 'two-node' || (matrix.bucket == 'management-placement' || matrix.bucket == 'backup-preparation') && 'management' || matrix.bucket == 'bundled-db' && 'bundled-db' || 'default' }}
         run: ./deploy/kind/e2e.sh up "$CLUSTER" e2e "$GAMEPLANE_E2E_PROFILE"
       - name: install real monitoring fixture
@@ -2277,6 +2362,17 @@ jobs:
         run: |
           kubectl config use-context "$CTX"
           bash deploy/kind/cnpg.sh install
+      - name: install oras for the feature tests
+        if: matrix.bucket == 'features-content' && env.RUN_REGEX != ''
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+      - name: install cosign for the feature tests
+        if: matrix.bucket == 'features-content' && env.RUN_REGEX != ''
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: install what the feature tests need
+        if: startsWith(matrix.bucket, 'features-') && env.RUN_REGEX != ''
+        env:
+          E2E_BUCKET: ${{ matrix.bucket }}
+        run: ./deploy/kind/features.sh "$E2E_BUCKET" "$CLUSTER" e2e
       - name: run go e2e (${{ matrix.bucket }})
         if: env.RUN_REGEX != ''
         env:
@@ -2287,6 +2383,9 @@ jobs:
           # bundled-db bucket (spec 055): its drills stop database copies and workers,
           # so they run only where this is set.
           GAMEPLANE_E2E_BUNDLED_DB: ${{ (matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && '1' || '' }}
+          # features-clusters bucket: the second cluster that features.sh starts.
+          GAMEPLANE_E2E_CLUSTER_B: ${{ matrix.bucket == 'features-clusters' && 'gameplane-e2e-b' || '' }}
+          GAMEPLANE_E2E_REQUIRE_GATEWAY: ${{ matrix.bucket == 'features-clusters' && '1' || '' }}
           GAMEPLANE_E2E_GAME_BOT: ${{ matrix.bucket == 'dns' && '1' || '' }}
           GAMEPLANE_E2E_GAMES: ${{ matrix.bucket == 'dns' && 'minecraft-java' || '' }}
           DNS_E2E_CLOUDFLARE_ZONE: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_CLOUDFLARE_ZONE || '' }}
@@ -2331,7 +2430,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || matrix.bucket == 'addons' && 'gameplane-system,gameplane-games,e2e-addons-split,e2e-addons-plain,e2e-addons-monitoring,e2e-addons-version,gameplane-diagnostics' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || matrix.bucket == 'addons' && 'gameplane-system,gameplane-games,e2e-addons-split,e2e-addons-plain,e2e-addons-monitoring,e2e-addons-version,gameplane-diagnostics' || startsWith(matrix.bucket, 'features-') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-features-access,e2e-dns,monitoring' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:
@@ -2501,7 +2600,7 @@ jobs:
   # ghcr.io that the other kind jobs do not.
 
   e2e-upgrade:
-    name: e2e upgrade / ${{ matrix.arch }} (kind)
+    name: e2e upgrade / ${{ matrix.arch }} (kind)${{ matrix.bucket == 'upgrade-split' && ' / add-ons' || matrix.bucket == 'upgrade-first-release' && ' / first release' || '' }}
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-upgrade == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-upgrade')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -2512,20 +2611,24 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64]
+        # upgrade-split starts from the last release whose main chart still
+        # has the optional features, with all of them on (spec 058).
+        # upgrade-first-release starts from the first public release.
+        bucket: [upgrade, upgrade-split, upgrade-first-release]
     env:
-      CLUSTER: gameplane-upgrade
-      CTX: kind-gameplane-upgrade
-      # The release to upgrade FROM. This job stays on v0.3.0, the last
+      CLUSTER: gameplane-${{ matrix.bucket }}
+      CTX: kind-gameplane-${{ matrix.bucket }}
+      # The release to upgrade FROM. The upgrade bucket stays on v0.3.0, the last
       # release that keeps API credentials in the release namespace, so the
       # credentials-namespace migration checks keep running. The arm64 jobs
       # exercise both the access cutover baseline and the previous release.
-      GAMEPLANE_UPGRADE_FROM: 0.3.0
+      GAMEPLANE_UPGRADE_FROM: ${{ matrix.bucket == 'upgrade-split' && '0.7.0' || matrix.bucket == 'upgrade-first-release' && '0.2.0-beta.3' || '0.3.0' }}
     steps: &e2e-upgrade-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Argo fetches the exact tested commit from a read-only Git server.
           # A shallow server can advertise a ref that a fresh fetch rejects.
-          fetch-depth: ${{ matrix.arch == 'amd64' && '0' || '1' }}
+          fetch-depth: ${{ matrix.arch == 'amd64' && matrix.bucket == 'upgrade' && '0' || '1' }}
       - uses: ./.github/actions/go-cache
         with:
           key-suffix: e2e
@@ -2539,19 +2642,22 @@ jobs:
         with:
           arch: ${{ matrix.arch }}
       - name: verify release consumer provenance and cluster ownership guards
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.bucket == 'upgrade'
         run: bash test/e2e/release-consumer-checks.sh
       - name: bring up cluster on the PREVIOUS release
+        env:
+          GAMEPLANE_UPGRADE_ADDONS: ${{ matrix.bucket != 'upgrade' && '1' || '' }}
         run: ./deploy/kind/upgrade.sh up "$CLUSTER" e2e
       - name: install Argo CD for the populated GitOps upgrade
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.bucket == 'upgrade'
         run: bash deploy/kind/argocd.sh
       - name: run go e2e (upgrade)
         env:
-          GAMEPLANE_E2E_ARGOCD: ${{ matrix.arch == 'amd64' && '1' || '' }}
+          GAMEPLANE_E2E_ARGOCD: ${{ matrix.arch == 'amd64' && matrix.bucket == 'upgrade' && '1' || '' }}
+          BUCKET: ${{ matrix.bucket }}
           UPGRADE_TEST_TIMEOUT: ${{ matrix.arch == 'amd64' && '55m' || '35m' }}
         run: |
-          RUN_REGEX="$(./test/e2e/buckets.sh regex upgrade)"
+          RUN_REGEX="$(./test/e2e/buckets.sh regex "$BUCKET")"
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
@@ -2577,9 +2683,10 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64]
+        bucket: [upgrade]
         # Keep 0.6.2 for the access cutover. Advance the second entry with
         # deploy/kind/upgrade.sh when the previous published release changes.
-        upgrade_from: ["0.6.2", "0.6.5"]
+        upgrade_from: ["0.6.2", "0.7.0"]
     env:
       CLUSTER: gameplane-upgrade
       CTX: kind-gameplane-upgrade
@@ -2969,7 +3076,7 @@ jobs:
         if: "!cancelled() && steps.pg_reset.outcome == 'success'"
         env:
           # Advance with the second entry of the arm64 upgrade matrix.
-          GAMEPLANE_UPGRADE_FROM: 0.6.5
+          GAMEPLANE_UPGRADE_FROM: 0.7.0
         run: *published-postgres-upgrade
       - name: dump the previous release PostgreSQL upgrade cluster on failure
         if: failure() && steps.pg_previous.outcome == 'failure'
@@ -3075,6 +3182,87 @@ jobs:
         if: always()
         run: kind delete cluster --name "$CLUSTER" || true
 
+  # Rehearses docs/disaster-recovery.md with this change's images: loses a whole
+  # cluster and rebuilds it (`make dr-drill`).
+  e2e-recovery-drill:
+    name: e2e disaster recovery drill (kind)
+    needs: [changes, build-images]
+    if: (needs.changes.outputs.e2e == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-recovery-drill')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - name: load images
+        uses: ./.github/actions/e2e-images
+      - name: run the drill
+        env:
+          DR_VALUES: deploy/kind/drill-values.yaml
+          DR_REPORT: ${{ runner.temp }}/disaster-recovery-report.json
+          DR_NODE_SETUP: kind load image-archive ${{ runner.temp }}/e2e-images/e2e-images.tar --name
+        run: make dr-drill
+
+  # The commands a contributor starts with: `make dev-up`, `make web-dev` and
+  # `make dev-down`. Same gate as the ingress smoke: the kind setup and full runs.
+  e2e-dev-loop:
+    name: e2e local dev loop (kind)
+    needs: [changes]
+    if: (needs.changes.outputs.kindsmoke == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-dev-loop')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90 # Builds every image.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/go-cache
+        with:
+          key-suffix: e2e
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24", cache: "npm", cache-dependency-path: web/package-lock.json }
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+      - name: dev-up, web-dev and dev-down
+        run: |
+          git submodule update --init modules
+          deploy/kind/dev-loop-check.sh
+      - name: dump cluster state on failure (e2e-dev-loop)
+        if: failure()
+        uses: ./.github/actions/dump-cluster-state
+        with:
+          context: kind-gameplane-dev
+
+  # What this run says about each feature of FEATURES.md, from the logs of the
+  # e2e jobs (hack/feature_report.py). In a full run it fails when a feature got
+  # no result; a failed test already fails its own job.
+  feature-report:
+    name: feature report
+    needs: [changes, e2e-buckets, e2e-go, e2e-go-arm64, e2e-multicluster, e2e-multicluster-arm64, e2e-upgrade, e2e-upgrade-arm64, e2e-web-live, e2e-web-live-arm64, e2e-game-bot, e2e-postgres, e2e-recovery-drill, e2e-dev-loop, standalone-compose, helm, chart-template, telemetry-default-gate]
+    if: always() && needs.changes.outputs.weblive == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Reads this run's jobs and their logs.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: result of each feature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          FULL: ${{ !inputs.e2e_buckets && fromJSON(needs.changes.outputs.scope || '""') == 'full' && '--full' || '' }}
+        run: python3 hack/feature_report.py run "$RUN_ID" ${FULL:+"$FULL"}
+
   # Meant to be the one required status check of the "protect main" ruleset
   # (the maintainer adds "ci gate" there; until then it only reports). It fails
   # when any job of this run failed, was cancelled or timed out, so a red suite
@@ -3086,7 +3274,8 @@ jobs:
   # second step reads the run's job list, so any other job that is missing from
   # `needs` fails the gate instead of slipping past it.
   gate:
-    name: ci gate
+    # The required check must not turn green for a run of a few buckets.
+    name: ${{ inputs.e2e_buckets && 'chosen e2e buckets' || 'ci gate' }}
     needs:
       [
         changes,
@@ -3121,6 +3310,9 @@ jobs:
         e2e-game-bot,
         e2e-postgres,
         e2e-kind-ingress-smoke,
+        e2e-recovery-drill,
+        e2e-dev-loop,
+        feature-report,
         telemetry-default-gate,
         move-parity,
       ]
@@ -3175,13 +3367,13 @@ jobs:
               exit 0
             fi
             jobs="$fresh"
-            running="$(awk -F'\t' '$2 != "completed" && $1 != "ci gate" && $1 != "ci report" && $1 != "e2e capture overhead (kind)"' <<<"$jobs")"
+            running="$(awk -F'\t' '$2 != "completed" && $1 != "ci gate" && $1 != "chosen e2e buckets" && $1 != "ci report" && $1 != "e2e capture overhead (kind)"' <<<"$jobs")"
             [ -z "$running" ] && break
             [ "$round" -lt 4 ] && sleep 15
           done
           bad=0
           while IFS=$'\t' read -r name status conclusion; do
-            case "$name" in "ci gate" | "ci report" | "e2e capture overhead (kind)") continue ;; esac
+            case "$name" in "ci gate" | "chosen e2e buckets" | "ci report" | "e2e capture overhead (kind)") continue ;; esac
             if [ "$status" != completed ]; then
               echo "::error::job '$name' was still $status when the gate ran: add it to the gate job's needs"
               bad=1
@@ -3241,6 +3433,9 @@ jobs:
         e2e-capture-overhead,
         e2e-postgres,
         e2e-kind-ingress-smoke,
+        e2e-recovery-drill,
+        e2e-dev-loop,
+        feature-report,
       ]
     if: always() && (github.event_name != 'workflow_dispatch' || inputs.published_release == '')
     runs-on: ubuntu-latest
@@ -3338,6 +3533,7 @@ jobs:
               'api-postgres',
               'e2e-buckets', 'e2e-go', 'e2e-go-arm64', 'e2e-multicluster', 'e2e-multicluster-arm64', 'e2e-upgrade', 'e2e-upgrade-arm64',
               'e2e-web-live', 'e2e-web-live-arm64', 'e2e-game-bot', 'e2e-capture-overhead', 'e2e-postgres', 'e2e-kind-ingress-smoke',
+              'e2e-recovery-drill', 'e2e-dev-loop', 'feature-report',
             ];
 
             // Maps each workflow job id to how its `name:` field (as reported by
@@ -3362,7 +3558,7 @@ jobs:
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
               'api-postgres': (n) => n.startsWith('api (postgres) / '),
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
-              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|internal-tls) \//.test(n) && n.includes('/ amd64 '),
+              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|internal-tls|features-[a-z]+) \//.test(n) && n.includes('/ amd64 '),
               'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|bundled-db-single) \//.test(n) && n.includes('/ arm64 '),
               'e2e-multicluster': (n) => n.startsWith('e2e multicluster /') && n.includes('/ amd64 '),
               'e2e-multicluster-arm64': (n) => n.startsWith('e2e multicluster /') && n.includes('/ arm64 '),
@@ -3374,6 +3570,9 @@ jobs:
               'e2e-capture-overhead': (n) => n === 'e2e capture overhead (kind)',
               'e2e-postgres': (n) => n === 'e2e postgres / amd64 (kind)',
               'e2e-kind-ingress-smoke': (n) => n === 'ingress-nginx smoke (kind)',
+              'e2e-recovery-drill': (n) => n === 'e2e disaster recovery drill (kind)',
+              'e2e-dev-loop': (n) => n === 'e2e local dev loop (kind)',
+              'feature-report': (n) => n === 'feature report',
               'submodule-freshness': (n) => n === 'submodule freshness',
               'dependency-review': (n) => n === 'dependency review',
               'vuln-go': (n) => n === 'vuln (go)',
@@ -3515,8 +3714,8 @@ jobs:
             const bucketSet = new Set();
             for (const j of apiJobs) {
               const n = j.name || '';
-              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|internal-tls) \//);
-              const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes', 'bundled-db', 'bundled-db-single'].includes(m[1]);
+              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|internal-tls|features-[a-z]+) \//);
+              const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes', 'bundled-db', 'bundled-db-single', 'internal-tls'].includes(m[1]) || m && m[1].startsWith('features-');
               if (m && !executionGated) bucketSet.add(m[1]);
               // Partial selection can complete these legs without running
               // their drills. Count completed execution, including failure.
@@ -3525,7 +3724,7 @@ jobs:
                 if (drill && ['success', 'failure'].includes(drill.conclusion)) bucketSet.add(m[1]);
               }
               if (/^e2e multicluster \//.test(n)) bucketSet.add('multicluster');
-              if (/^e2e upgrade \//.test(n)) bucketSet.add('upgrade');
+              if (/^e2e upgrade \//.test(n)) bucketSet.add(n.endsWith(' / add-ons') ? 'upgrade-split' : n.endsWith(' / first release') ? 'upgrade-first-release' : 'upgrade');
               if (/^e2e postgres \//.test(n) && Array.isArray(j.steps)) {
                 const availability = j.steps.find((s) => s.name === 'run go e2e (PostgreSQL singleton upgrade and outage recovery)');
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');

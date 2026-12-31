@@ -187,8 +187,8 @@ transport.tls.keyFile = "/etc/frp/frps.key"
 ```
 
 Then add the content of `frps.crt` to the GameServer. Never copy `frps.key`
-there. The dashboard has no field for it yet, but keeps the value when you
-change other tunnel settings.
+there. In the dashboard, paste it into **frp CA certificate** under
+**Settings → Networking**, or set it in the manifest.
 
 ```yaml
       frp:

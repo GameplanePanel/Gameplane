@@ -37,7 +37,7 @@
     "name": "Screen/Dashboard Home",
     "width": 1440,
     "height": 1150,
-    "hash": "c570d4263e7095a37d85dd980a6b52ee1d641dd34a3e927591e32250299ce5a2"
+    "hash": "2c7aeff8f379697b08833981ec111aa631501df4ae1157ee7ead873c6e1c35c4"
   },
   {
     "file": "EZFW0",
@@ -333,7 +333,7 @@
     "name": "Legacy/Cluster Settings — Superseded",
     "width": 1440,
     "height": 900,
-    "hash": "b1a40643ce4eb2ae88e4e2d4c05a2ef5041e88c2ceb35038de3ff137ecb57ed3"
+    "hash": "80c6d38ecfeb37312571a1c150c59333969a00f8caed3591f381c1fa5cce560b"
   },
   {
     "file": "bYDHC",
@@ -653,7 +653,7 @@
     "name": "Legacy/Cluster Settings — Default storage — Superseded",
     "width": 1440,
     "height": 900,
-    "hash": "c052670ebe6d6040afd72c5d7906b7aa1b9664acf1360ab75fb2ae2ca04de7e8"
+    "hash": "627d4d9196eee45c476334fc4c95adcfe24b1e80f1ce414002dadfa617c58851"
   },
   {
     "file": "QgW58",
@@ -685,7 +685,7 @@
     "name": "Screen/Servers (Light)",
     "width": 1440,
     "height": 1010,
-    "hash": "8c41d7d9f443bd5118e891bb1fb7d210b454254382ce89ce6768eb417089d605"
+    "hash": "b6cbe0aef9d9d37806e8e7403c687b97328c1e4a66645c0b4174b2b30b929695"
   },
   {
     "file": "F9pUrx",
@@ -693,7 +693,7 @@
     "name": "Screen/Servers",
     "width": 1440,
     "height": 900,
-    "hash": "5ed7d1113fde7e3c5081ee07bf82794313f81b525a1bcf7d9df07233fc65b1da"
+    "hash": "7bc17d845ae529d8f50e3bd4082c0281f8a5e3b6c2ab83cc05acc80fabb0cad9"
   },
   {
     "file": "Hy9r0",
@@ -725,7 +725,7 @@
     "name": "Screen/Dashboard Home (Light)",
     "width": 1440,
     "height": 1150,
-    "hash": "582d53b8b16e9e998f5be7f73584ba9bdd155e4cdc953b4f0a6055974fcf9b5c"
+    "hash": "fe783616e78827ee53c469b80569e02deccf92617505a64f723b5bb856765587"
   },
   {
     "file": "DWztv",
@@ -773,7 +773,7 @@
     "name": "Screen/Server Detail — Settings · Version",
     "width": 1440,
     "height": 900,
-    "hash": "cba95133f346eee8452f25fab607a5dba82ae42bf079720504cc6630767a5588"
+    "hash": "f9228d4a8b66c16e63d678bd3ba1649c9ad25d48cd19f899ea81f14b02ebd1c3"
   },
   {
     "file": "iLm38",
@@ -981,7 +981,7 @@
     "name": "Screen/Servers — Cluster filters open",
     "width": 1440,
     "height": 900,
-    "hash": "7d4ff2d0678610e9cefff6d3706a7f79983937a51d5d20d8383fd0145bb743d9"
+    "hash": "502b9e97eb860711f476f81eb156eaa5f0d19d5c747b1fc222367b2eaaa32b71"
   },
   {
     "file": "pnAbF",
@@ -1013,7 +1013,7 @@
     "name": "Screen/Dashboard — Partial cluster coverage",
     "width": 1440,
     "height": 1220,
-    "hash": "df160882670a3758d433ef2ee1c79d4f6339d6bdbee8340db6b982feab1aab3a"
+    "hash": "29a9ee1b6523598d1bad4cbff65cd2703e00168a4a118abb5c0b916c94d077d0"
   },
   {
     "file": "w1QYmf",
@@ -1117,7 +1117,7 @@
     "name": "Screen/Dashboard Home — Telemetry notice (default)",
     "width": 1440,
     "height": 1380,
-    "hash": "2fdc978c9b8279d3710f3e72a02e1ebdf9b621be2c76601fef2abc2e3bef152b"
+    "hash": "d2d8b14fe8870f9c10429fb840494ca98114b315ab419d930c40c4493fe3833d"
   },
   {
     "file": "l7TRz9",
@@ -1133,7 +1133,7 @@
     "name": "Screen/Dashboard Home — Telemetry notice (bundled)",
     "width": 1440,
     "height": 1380,
-    "hash": "02d307f04f497ff345c6071354badd43d761ca5695ef8ac889eb793ca21119b9"
+    "hash": "49cd17efc1b222fa412d5ce5901828157e7a544d3413a8665ef06ca1d5acd601"
   },
   {
     "file": "r0heh",
@@ -1397,7 +1397,7 @@
     "name": "Screen/Nodes — All clusters",
     "width": 1440,
     "height": 900,
-    "hash": "b6a2be1d151ebdebc7f2e210819c857016aa7a144b919f6e22972713f2e6d9b3"
+    "hash": "8643a2120479b409f297d04728b13f9166eab43ceffedc29f0f9c1af12d7ec47"
   },
   {
     "file": "wqnM9",
@@ -1413,7 +1413,7 @@
     "name": "Screen/Cluster Details — Nodes",
     "width": 1440,
     "height": 900,
-    "hash": "29d97ef7df7cd24760a0b81ba604a6bb06db887e0c8fcc3ab6f7cd6f48327df0"
+    "hash": "fc1769c954472fb02850fe8c588448299a7d4096f65abc2da66549856d567a1d"
   },
   {
     "file": "OecJ5",
@@ -1437,7 +1437,7 @@
     "name": "Screen/Nodes — Add node target",
     "width": 1440,
     "height": 900,
-    "hash": "4027e22202f5b469c97f5d112f68c4de75823844a67d6a0fc1b1d8d325a75eee"
+    "hash": "70b0b9507599d733b7b15c48c8bf2bc34f1f771587cf12ece7371a2b752d983c"
   },
   {
     "file": "N2nTf",
@@ -1445,7 +1445,7 @@
     "name": "Screen/Mobile — Nodes — All clusters",
     "width": 390,
     "height": 1620,
-    "hash": "bbc3d28382d6cd4d9c928fe550af0775b396dd62d386361f62241466a1011e8f"
+    "hash": "5ffb6cea3339152478671fb904da2c060bf526e86088815d3d871d438e1c25fe"
   },
   {
     "file": "T70dJ",
@@ -2021,7 +2021,7 @@
     "name": "Screen/Servers — Row action hover",
     "width": 1440,
     "height": 900,
-    "hash": "6409430b58b6ed871e345255ce49019b34f56f42ea14d5ead4d2249b0c636741"
+    "hash": "53aa753372d370570caa3d38fe504e07a2f6639a8264289d370ac830f543e48c"
   },
   {
     "file": "1-50620",
@@ -2189,7 +2189,7 @@
     "name": "Screen/Theme preview — banner",
     "width": 1440,
     "height": 944,
-    "hash": "6c77c07311f3619b471a3b5e3be8ceaebe7e1112e8dd86add67a6f63cab46934"
+    "hash": "43d307c391c07a03406f73eb82d28f93b7f3afd79bcf1f0a66a2af9873aad236"
   },
   {
     "file": "1-59058",
@@ -2781,7 +2781,7 @@
     "name": "Screen/Dashboard Home — Demo",
     "width": 1440,
     "height": 1194,
-    "hash": "ccb08fe73f0cfcd98699b7ce8a8cf6c91ca5376f0900d4500de4a86bd7d63542"
+    "hash": "7c59dca0ab7ee11e67e6310d31a4933e49120c996d29671e24107b825ac7d6d7"
   },
   {
     "file": "319096369-1",
@@ -3352,12 +3352,68 @@
     "hash": "07afc0f8d6d31cd81e232620ba669d3beb824bb1220b08a5a5775d38e02932c5"
   },
   {
+    "file": "1539594400-3",
+    "figId": "1539594400:3",
+    "name": "Gameplane/Role Editor Modal — Defaults loaded",
+    "width": 672,
+    "height": 656,
+    "hash": "07f33a5fed4faf9753381bde628b3d288104ef4b4deeee6d741ac39013a9dea3"
+  },
+  {
+    "file": "1539594400-199",
+    "figId": "1539594400:199",
+    "name": "Gameplane/Server Role Editor — Defaults loaded",
+    "width": 820,
+    "height": 520,
+    "hash": "12f67233a83ecbe2dd971e59058e928361477791c5747f2fdc8001a497f36a1d"
+  },
+  {
+    "file": "796951899-19",
+    "figId": "796951899:19",
+    "name": "Screen/Server Detail — Settings · Version (Risky change)",
+    "width": 1440,
+    "height": 900,
+    "hash": "5a2e0d017b63e3f1ec371e2e3d5d14f453c8d3b5601ccede1b3c7b5204570eff"
+  },
+  {
+    "file": "796951899-359",
+    "figId": "796951899:359",
+    "name": "Screen/Server Detail — Settings · Version (Confirm risky change)",
+    "width": 1440,
+    "height": 900,
+    "hash": "ff24f72d4b8149219d6c94eeea0b7765322149652d497acacb86d0c51104a150"
+  },
+  {
+    "file": "796951899-736",
+    "figId": "796951899:736",
+    "name": "Screen/Server Detail — Settings · Version (Confirm, no backup destination)",
+    "width": 1440,
+    "height": 900,
+    "hash": "ffc3b41926da099abc773cf85183eb9f251d92595b10c4baf5eb1a1974f605bf"
+  },
+  {
+    "file": "796951899-1116",
+    "figId": "796951899:1116",
+    "name": "Screen/Server Detail — Settings · Version (Backing up)",
+    "width": 1440,
+    "height": 900,
+    "hash": "9cee44470b2e69c83bec8e244fdc77cb3a990fac18666ea00f18f1aba888004e"
+  },
+  {
+    "file": "796951899-1500",
+    "figId": "796951899:1500",
+    "name": "Screen/Server Detail — Settings · Version (Backup failed)",
+    "width": 1440,
+    "height": 900,
+    "hash": "3a109057843008b605ba46c5505eb591bc45f1fa3f480f4417ec66d9ce8d43db"
+  },
+  {
     "file": "757114568-523",
     "figId": "757114568:523",
     "name": "Screen/Admin Settings — Add-ons",
     "width": 1440,
     "height": 1077,
-    "hash": "409e11807f8aea7d0c7c3e930046761fccae97236d3f499fbbfc9b9a2aa4770e"
+    "hash": "e2734ccf7e82ea70b4889daac6b771109117ba2a79fca6722006f1bb75cc61bc"
   },
   {
     "file": "757114568-1216",
@@ -3365,7 +3421,7 @@
     "name": "Screen/Admin Settings — Add-ons (Light)",
     "width": 1440,
     "height": 1077,
-    "hash": "9eecede06bc9769fb5502ca4411ef8ad9600e039c425d5793781d876cbe404bd"
+    "hash": "3698f108785912adcb2db6dee68d96a18d7f6571f8a9943af4a642448d2250bf"
   },
   {
     "file": "757114568-1909",
@@ -3373,7 +3429,7 @@
     "name": "Screen/Admin Settings — Add-ons (Problems)",
     "width": 1440,
     "height": 900,
-    "hash": "d36c12c28e43781224fda8ccd0fc0738ab26aa99481054bc7566eeaed3e7c59e"
+    "hash": "a66cd91ca9992e7f4cea79c203d54760df09c46d1cb02c07362fcd6f1ba6e2ac"
   },
   {
     "file": "757114568-2602",
@@ -3381,7 +3437,7 @@
     "name": "Screen/Mobile — Admin Settings — Add-ons",
     "width": 390,
     "height": 1613,
-    "hash": "455730e6acfd70f27a449d75a52351b3bffa1e1e9b5a9ec43ae741ea612c128d"
+    "hash": "d2b5a31c4f19354d04d76477732e479109bcb837c621d0a43b82dd4175fb87e3"
   },
   {
     "file": "174484253-1600",
@@ -3389,7 +3445,7 @@
     "name": "Screen/Admin Settings — Add-ons (Install from the panel)",
     "width": 1440,
     "height": 1143,
-    "hash": "62f4c73b303e7bab86cd12412ba0687a5bf66df9e1c0fe7dd653329d3a2dcef9"
+    "hash": "8853bf2a6e8d5d7b14dd9b49918c718828f854891d795ca5824f7f617b9a39db"
   },
   {
     "file": "174484253-2163",
@@ -3397,7 +3453,7 @@
     "name": "Screen/Admin Settings — Add-ons (Install from the panel) (Light)",
     "width": 1440,
     "height": 1143,
-    "hash": "017117dc0fff0a4c763fe6b42f933eaf9d461baae9dbe7d9d5a132aaa02e175f"
+    "hash": "00f2e3bd1e149fb85d9a99037c7c1e7562e95900cf661706a2474f1e1081e849"
   },
   {
     "file": "174484253-2726",
@@ -3405,7 +3461,7 @@
     "name": "Screen/Mobile — Admin Settings — Add-ons (Install from the panel)",
     "width": 390,
     "height": 1783,
-    "hash": "667acd9ad314a33691501298c80de266ed4e802c40db28a07d941e4e1e99683d"
+    "hash": "0f00e299fab476f63d2a30fed22489c3cba41a810ebce38c78e3b91bdf484515"
   },
   {
     "file": "174484253-3042",
@@ -3413,7 +3469,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (DNS)",
     "width": 1440,
     "height": 1143,
-    "hash": "d64ed882196cd857ed3653c464bf48eb9d465137d9cd1c9aebfa115dc948f997"
+    "hash": "41a88687ed7e2d3b2e3074fb97fc821e1bcae179e2364e53b5cdaf852ee9352c"
   },
   {
     "file": "174484253-3505",
@@ -3421,7 +3477,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (SFTP)",
     "width": 1440,
     "height": 1143,
-    "hash": "c3eddaad81a5ab26c93d9a6f8c74e9ce61dba009efd4285bdc0915450387efab"
+    "hash": "d189c653c725fc6dd22a0f6cc593f32b3637b7afe8778e292b8089ef359ca22a"
   },
   {
     "file": "174484253-3953",
@@ -3429,7 +3485,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (MCP server)",
     "width": 1440,
     "height": 1143,
-    "hash": "7b4dc5bd3d756ca7da1fbc8b5d31229285274c1544dba0b85b978db73b65fbe3"
+    "hash": "bd0419c73d10b558b1721afcfbe5ffc321f88de54ee252a169d0f9eb86956963"
   },
   {
     "file": "174484253-4382",
@@ -3437,7 +3493,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (Syslog bridge)",
     "width": 1440,
     "height": 1143,
-    "hash": "b62a1298677835f1fbafa259013ac94922e0a997393d1d2f23cd4c29b077c173"
+    "hash": "d5439e0fdcec4637d8af7f0cf562227bc731471fffb4962e5afdcc078e9b4d50"
   },
   {
     "file": "174484253-4830",
@@ -3445,7 +3501,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (Telemetry receiver)",
     "width": 1440,
     "height": 1143,
-    "hash": "1d9856f164cfbd3abda598e9368e95c5b1a1a3ce608d5b824682b04c6440291f"
+    "hash": "12713bcf66600997dbb39be68ea231b6142f25e4061b3c039dd4a13a03dec72c"
   },
   {
     "file": "174484253-5264",
@@ -3453,7 +3509,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (Monitoring)",
     "width": 1440,
     "height": 1143,
-    "hash": "842d4e6f75c7327e704171c17c7299eb64a08073b133b74d4cad4d472d8f4bb2"
+    "hash": "cff31d3e788402d978860ef0b6ee65190f33c71a2ee18c173e57b28d793b4c2d"
   },
   {
     "file": "174484253-5703",
@@ -3461,7 +3517,7 @@
     "name": "Screen/Admin Settings — Add-ons · Install dialog (Node diagnostics)",
     "width": 1440,
     "height": 1143,
-    "hash": "f8a494664098e053c32e715c648928fccc9909a64b2a1ff3c11f6fb5cd128a0a"
+    "hash": "d05384483bf61c6af9fd82e3f5b5e99e08f9278b7384d179d77e6ccf1c55a455"
   },
   {
     "file": "174484253-6137",
@@ -3469,6 +3525,6 @@
     "name": "Screen/Admin Settings — Add-ons · Upgrade dialog (SFTP)",
     "width": 1440,
     "height": 1143,
-    "hash": "b25b3ba84e053c0ddd4d2f267fa3c4b8d2818bd467660b4c2d369438d69a24f3"
+    "hash": "c0e7865c2ce1bccbbc81933a13d572fdede35b066f075d74e9814fdcec236d60"
   }
 ]

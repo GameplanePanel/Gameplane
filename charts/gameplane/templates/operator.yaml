@@ -508,7 +508,11 @@ spec:
             - --module-configmap-namespace={{ include "gameplane.credentialsNamespace" . }}
             {{- end }}
             - --module-namespace={{ .Values.operator.moduleNamespace | default .Release.Namespace }}
-            - --restricted-workloads={{ .Values.podSecurity.enforceRestricted }}
+            {{- $podSecurityLevel := include "gameplane.podSecurityLevel" . }}
+            - --restricted-workloads={{ ne $podSecurityLevel "" }}
+            {{- if eq $podSecurityLevel "baseline" }}
+            - --allow-image-default-user
+            {{- end }}
             - --agent-token-expiration-seconds={{ .Values.operator.agentTokenExpirationSeconds | default 3600 }}
             {{- if and .Values.capture .Values.capture.enabled }}
             - --capture-enabled=true
@@ -607,6 +611,8 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           volumeMounts:
+            # Git module sources over SSH write their known_hosts here.
+            - { name: tmp, mountPath: /tmp }
             {{- include "gameplane.addonMounts" (list "dns" "sftp" "node-diagnostics") | indent 12 }}
             - { name: agent-ca, mountPath: /etc/gameplane/agent-ca, readOnly: true }
             - { name: agent-client, mountPath: /etc/gameplane/agent-client, readOnly: true }
@@ -614,6 +620,7 @@ spec:
             - { name: local-modules, mountPath: {{ .Values.operator.localModules.mountPath }}, readOnly: true }
             {{- end }}
       volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 16Mi } }
         {{- include "gameplane.addonVolumes" (list "dns" "sftp" "node-diagnostics") | indent 8 }}
         # From before spec 057, for servers that still use the old agent CA.
         - name: agent-ca

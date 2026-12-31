@@ -20,6 +20,9 @@ type roleDTO struct {
 	Builtin      bool           `json:"builtin"`
 	Permissions  []string       `json:"permissions"`
 	Selections   panelChoiceSet `json:"selections,omitempty"`
+	// Defaults is what an editable built-in role shipped with. The role editor
+	// loads it for a reset; saving it is an ordinary PATCH.
+	Defaults *rbac.RoleDefaults `json:"defaults,omitempty"`
 }
 
 func (h *roleHandler) catalog(w http.ResponseWriter, req *http.Request) {
@@ -121,6 +124,9 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 		}
 		usage[d.Name] = used
 		d.Builtin = builtin != 0
+		if d.Builtin {
+			d.Defaults = rbac.DefaultsFor(d.Name)
+		}
 		d.Permissions = []string{}
 		out = append(out, d)
 	}

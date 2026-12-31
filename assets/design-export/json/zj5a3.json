@@ -438,11 +438,11 @@
                     "Storage",
                     "25%",
                     "NODES",
-                    "kubelab-control",
+                    "cluster-control",
                     "0 pods · cpu 0%",
-                    "kubelab-worker-1",
+                    "cluster-worker-1",
                     "0 pods · cpu 0%",
-                    "kubelab-worker-2",
+                    "cluster-worker-2",
                     "0 pods · cpu 0%"
                   ]
                 }

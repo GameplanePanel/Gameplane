@@ -20,7 +20,7 @@ GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E
 
 A successful run is the only event that licenses updating `Last Verified` to the current date.
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/dont-starve-together`  
 **Dependencies:** stdlib + shared `protocol/a2sproto` and `protocol/joindepth`; tested against jamesits/dst-server:vanilla (query-port assertion UNMEASURED against a real server — see "Measured connectivity")
 
@@ -211,11 +211,11 @@ Don't Starve Together is included in the **heavy set** of bot tests (opt-in only
 - **Throughput:** First boot requires downloading the game server binary and world generation; timeouts are possible on slow CI infrastructure.
 - **Shared resource contention:** Multiple heavy games running on a single CI runner cause OOM and I/O contention; running them serially is safer.
 
-The command to run this test locally (against a persistent cluster like kubelab):
+The command to run this test locally (against a persistent cluster like the test cluster):
 
 ```bash
 GAMEPLANE_E2E_REUSE_CLUSTER=1 \
-GAMEPLANE_E2E_CONTEXT=kubelab \
+GAMEPLANE_E2E_CONTEXT=<context> \
 GAMEPLANE_E2E_GAME_BOT=1 \
 GAMEPLANE_E2E_GAMES=dont-starve-together \
 make test-e2e-keep

@@ -37,7 +37,7 @@ reserves about 0.2 CPU cores and 150 MiB. The games decide the rest. Work out th
 node count with [a first estimate](sizing.md#a-first-estimate) and keep room for
 the largest server to start on another node. In a benchmark with chart defaults
 the panel keeps up with 500 running servers, and with 1000 if you raise the
-limits of the operator and the API. Read [scalability](scalability.md) if you plan for more than 500.
+limits of the operator and the API. It was measured before [per-server access](scalability.md#per-server-access). Read [scalability](scalability.md) if you plan for more than 500.
 
 ## 1. Prepare the cluster
 
@@ -104,6 +104,11 @@ can read the same annotations, so the chart needs no changes:
 providers:
   kubernetesIngressNGINX:
     enabled: true
+ports:
+  websecure:
+    transport:
+      respondingTimeouts:
+        readTimeout: 0   # the default of 60s cuts off longer uploads
 service:
   spec:
     externalTrafficPolicy: Local
@@ -140,8 +145,8 @@ v0.6.4: sign-in, visitor addresses, the raised body limit on the file upload
 route, the 512 MB limit on other routes, the request rate limit, and share links
 staying out of the access log. CI does not cover it. Later versions serve the
 dashboard to the controller over HTTPS
-(`nginx.ingress.kubernetes.io/backend-protocol: HTTPS`). Traefik lists that
-annotation as supported; this step has not been checked by hand yet.
+(`nginx.ingress.kubernetes.io/backend-protocol: HTTPS`). That was checked by hand
+with Traefik 3.8.1: the page, the API, the live log, an upload and the body limit.
 
 `externalTrafficPolicy: Local` keeps the visitor's address. Without it, visitors
 can appear under the address of one of your nodes, and then they share one
@@ -294,8 +299,13 @@ go through this list:
 | `operator.addressManager` | `metallb` or `cilium`, if servers should ask for an address from a pool. |
 
 These defaults are already right for production, so leave them alone:
-`podSecurity.enforceRestricted`, `networkPolicies.enabled`, and the signature
-checks for modules and themes.
+`networkPolicies.enabled`, and the signature checks for modules and themes.
+
+`podSecurity.enforceRestricted` is `auto` by default, so every official game
+starts, some of them as root inside their container. Set it to `true` when
+people you do not trust run game servers, and stop the games that set no user
+first if you change it later: Pods that already run are not deleted. See
+[pod security](security.md#pod-security).
 
 ## 5. Install
 
@@ -306,7 +316,7 @@ check the chart's signature with
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```sh
-VERSION=0.6.5
+VERSION=0.7.0
 curl -fsSLO "https://github.com/GameplanePanel/Gameplane/releases/download/v$VERSION/image-digests.yaml"
 curl -fsSLo gameplane-cosign.pub \
   "https://raw.githubusercontent.com/GameplanePanel/Gameplane/v$VERSION/signing/cosign.pub"

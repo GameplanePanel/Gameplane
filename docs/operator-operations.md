@@ -128,8 +128,14 @@ uses the lifecycle guard to stop without changing user suspend intent. Success
 releases the guard and preserves current suspend/idle/restart intent; failed or
 cancelled writes leave the target suspended for inspection.
 
-Restic backup and restore workers run as UID 65532, with the template's
-`security.fsGroup` (65532 by default). Source files must be readable by that
+Restic backup and restore workers run as the server's applied user and group.
+With no applied user (image default) or root, they run as UID and GID 65532,
+even when the server has a group. A user without a group gets its own UID as
+primary group. Their filesystem group is the one the server last applied. A
+server that never started uses its override, else the template's
+`security.fsGroup`. A server created before these settings were recorded uses
+the template's current value, so a template change can alter it. With no
+filesystem group they use 65532. Source files must be readable by that
 identity; restore requires writable existing files and writable/searchable
 parent directories on every included claim. A successful backup does not prove
 that an in-place restore can overwrite existing files. Configure ownership,
@@ -308,7 +314,7 @@ retrying; removing owner annotations is not proof that copying stopped.
 
 Custom Restic images must provide the restic CLI (including `snapshots --retry-lock`),
 POSIX `/bin/sh`, `date +%s`, `cat`, `touch`, `sleep`, and `timeout -s TERM -k 5`.
-The pinned `restic/restic:0.19.1` release uses Alpine/BusyBox and supports this
+The pinned `restic/restic:0.20.0` release uses Alpine/BusyBox and supports this
 contract. The gate runs under the existing non-root, read-only-root-filesystem
 security context. Node/operator clocks must be synchronized for absolute token
 expiry. No worker receives Kubernetes API credentials.

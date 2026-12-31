@@ -3,6 +3,7 @@ package issuer
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +59,10 @@ func TestReplaceCA_StepByStep(t *testing.T) {
 
 	annotateCA(t, store, ReplaceStart)
 	pass(t, i)
+	bundle, err := pki.ParseCertificates([]byte(store.published[CABundle][pki.CAFile]))
+	if err != nil || len(bundle) != 2 || store.published[Status]["replacementStep"] != replaceTrustBoth {
+		t.Fatalf("%d CAs to copy in step %q (%v), want 2", len(bundle), store.published[Status]["replacementStep"], err)
+	}
 	pass(t, i)
 	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, old)
 
@@ -72,6 +77,9 @@ func TestReplaceCA_StepByStep(t *testing.T) {
 
 	c2.now = c2.now.Add(time.Second)
 	pass(t, i)
+	if got := i.Snapshot().CAFingerprint; got == old || got != store.published[Status]["installCAFingerprint"] {
+		t.Fatalf("the metrics still describe the CA %s", got)
+	}
 	pass(t, i)
 	next := store.published[Status]["installCAFingerprint"]
 	if next == old {
@@ -145,11 +153,59 @@ func TestReplaceCA_DeletedInBetween(t *testing.T) {
 	pass(t, i)
 	annotateCA(t, store, ReplaceStart)
 	pass(t, i)
-	pass(t, i)
+	key := store.secrets["system/"+CASecret].Data[nextKeyFile]
+	bundle := store.published[CABundle][pki.CAFile]
 	delete(store.secrets, "system/"+CASecret)
 	pass(t, i)
 	pass(t, i)
 	wantStep(t, store, PhaseRotating, replaceTrustBoth, 2, "")
+	if !slices.Equal(key, store.secrets["system/"+CASecret].Data[nextKeyFile]) || store.published[CABundle][pki.CAFile] != bundle {
+		t.Fatal("another CA comes next than the one that was published")
+	}
+}
+
+// bundleStore cannot write the bundle.
+type bundleStore struct {
+	*memory
+	refused error
+}
+
+func (b *bundleStore) Publish(ctx context.Context, name string, data map[string]string) error {
+	if name == CABundle && b.refused != nil {
+		return b.refused
+	}
+	return b.memory.Publish(ctx, name, data)
+}
+
+// The status says when the bundle can be copied, so it names no step whose
+// bundle is not there yet.
+func TestReplaceCA_NoStepWithoutItsBundle(t *testing.T) {
+	store := &bundleStore{memory: newMemory(webParts)}
+	i, _ := newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store.memory, ReplaceStart)
+	store.refused = errors.New("refused")
+	if err := i.Pass(t.Context()); !errors.Is(err, store.refused) {
+		t.Fatalf("got %v", err)
+	}
+
+	unreadable := errors.New("unreadable")
+	store.failGet[CASecret] = unreadable
+	restarted, _ := newIssuer(t, store, nil)
+	for name, issuer := range map[string]*Issuer{"running": i, "restarted": restarted} {
+		if err := issuer.Pass(t.Context()); !errors.Is(err, unreadable) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := store.published[Status]["replacementStep"]; got != "" {
+			t.Fatalf("%s: step %q is named without its bundle", name, got)
+		}
+	}
+
+	store.refused = nil
+	delete(store.failGet, CASecret)
+	pass(t, i)
+	pass(t, i)
+	wantStep(t, store.memory, PhaseRotating, replaceTrustBoth, 2, "")
 }
 
 func TestReplaceCA_Refused(t *testing.T) {
@@ -343,5 +399,70 @@ func TestReplaceCA_AfterItsEnd(t *testing.T) {
 			pass(t, i)
 			wantStep(t, store, PhaseCurrent, "", 1, "")
 		})
+	}
+}
+
+// startingStore cannot read the status once and cannot publish at first.
+type startingStore struct {
+	*memory
+	unread  bool
+	refused error
+}
+
+func (s *startingStore) Published(ctx context.Context, name string) (map[string]string, error) {
+	if name == Status && !s.unread {
+		s.unread = true
+		return nil, errors.New("not yet")
+	}
+	return s.memory.Published(ctx, name)
+}
+
+func (s *startingStore) Publish(ctx context.Context, name string, data map[string]string) error {
+	if s.refused != nil {
+		return s.refused
+	}
+	return s.memory.Publish(ctx, name, data)
+}
+
+// An older status must not replace what the issuer has seen since.
+func TestReplaceCA_AnOldStatusComesTooLate(t *testing.T) {
+	store := newMemory(webParts)
+	i, _ := newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store, ReplaceStart)
+
+	starting := &startingStore{memory: store, refused: errors.New("refused")}
+	i, _ = newIssuer(t, starting, nil)
+	if err := i.Pass(t.Context()); !errors.Is(err, starting.refused) {
+		t.Fatalf("got %v", err)
+	}
+	starting.refused = nil
+	store.failGet[CASecret] = errors.New("unreadable")
+	if err := i.Pass(t.Context()); err == nil {
+		t.Fatal("an unreadable CA must be an error")
+	}
+	if got := store.published[Status]; got["phase"] != PhaseRotating || got["replacementStep"] != replaceTrustBoth {
+		t.Fatalf("the replacement is hidden: %v", got)
+	}
+}
+
+// With neither the CA nor the last status there is nothing to say, so what is
+// published stays.
+func TestReplaceCA_NothingReadableKeepsTheStatus(t *testing.T) {
+	store := newMemory(webParts)
+	i, _ := newIssuer(t, store, nil)
+	pass(t, i)
+	annotateCA(t, store, ReplaceStart)
+	pass(t, i)
+	before := maps.Clone(store.published[Status])
+
+	refused := errors.New("refused")
+	store.failGet[CASecret] = refused
+	i, _ = newIssuer(t, &startingStore{memory: store}, nil)
+	if err := i.Pass(t.Context()); !errors.Is(err, refused) {
+		t.Fatalf("got %v", err)
+	}
+	if got := store.published[Status]; !maps.Equal(got, before) {
+		t.Fatalf("status %v, want %v", got, before)
 	}
 }

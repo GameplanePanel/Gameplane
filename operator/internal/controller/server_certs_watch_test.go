@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -122,5 +123,58 @@ func TestServerCertificateWatcher_Errors(t *testing.T) {
 	certificates.Name = caSecret.Name
 	if err := w.pass(t.Context()); !errors.Is(err, refused) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// refusingReader answers like the operator's cache for a namespace it has no
+// right to read Secrets in.
+type refusingReader struct {
+	client.Reader
+	namespace string
+}
+
+func (r refusingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*corev1.Secret); ok && key.Namespace == r.namespace {
+		return errors.New("unknown namespace for the cache")
+	}
+	return r.Reader.Get(ctx, key, obj, opts...)
+}
+
+// One server that cannot be read must not stop the report on the others.
+func TestServerCertificateWatcher_UnreadableNamespace(t *testing.T) {
+	ca, caSecret := installCASecret(t)
+	gs, stray := watchedServer("a"), watchedServer("b")
+	stray.Namespace = "elsewhere"
+	reader := refusingReader{namespace: stray.Namespace, Reader: fake.NewClientBuilder().WithScheme(testScheme(t)).
+		WithObjects(caSecret, gs, stray, watchedSecret(t, ca, gs, agentTLSSecretName(gs), 10*time.Hour)).Build()}
+	for name, tc := range map[string]struct {
+		namespaces       []string
+		generation, list string
+	}{
+		"not managed": {namespaces: []string{"games"}, generation: ca.Generation()},
+		"managed":     {list: "elsewhere/b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := &published{}
+			w := &serverCertificateWatcher{
+				certificates: &InstallCertificates{
+					Reader: reader, Namespace: caSecret.Namespace, Name: caSecret.Name,
+					Lifetime: 10 * time.Hour, RenewBefore: time.Hour, Publisher: out, Namespaces: tc.namespaces,
+				},
+				reader: reader, stale: make(chan event.GenericEvent, 1),
+			}
+			if err := w.pass(t.Context()); (err != nil) != (tc.list != "") {
+				t.Fatalf("got %v", err)
+			}
+			if out.data[issuer.ServerGenerationKey] != tc.generation || out.data["behind"] != tc.list {
+				t.Fatalf("published %v", out.data)
+			}
+		})
+	}
+
+	r, out := legacyReporter(t)
+	r.Reader, r.Namespaces = reader, []string{"games"}
+	if err := r.pass(t.Context()); err != nil || out.data["phase"] != phaseInstallOnly {
+		t.Fatalf("report on old certificates: %v, %v", out.data, err)
 	}
 }

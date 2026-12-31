@@ -1,6 +1,6 @@
 # gameaction — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** `github.com/GameplanePanel/gameplane/gameaction`  
 **Dependencies:** stdlib only (Go 1.27+)
 
@@ -41,7 +41,7 @@ effects. An implementation match alone conveys no authority.
 
 ```
 gameaction/
-├── action.go           # Core API: Param, Resolve, Command, Compile, Render, CheckText, ErrControlChar, ErrMetaChar
+├── action.go           # Core API: Param, Resolve, ResolveScoped, Command, Compile, Render, CheckText, ErrControlChar, ErrMetaChar
 ├── action_test.go      # Unit tests (91% coverage gate)
 ├── definition.go       # Implementation digest for scoped RCON dispatch
 ├── definition_test.go  # Digest compatibility and change detection

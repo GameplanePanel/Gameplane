@@ -277,6 +277,30 @@ api:
     defaultRole: "viewer"
 ```
 
+## Skipping the Login Page
+
+When one SSO provider is the only way to sign in, the login page has nothing to ask. Opening the dashboard then goes straight to that provider, with no **Continue with …** click. This applies when **all** of these are true:
+
+- local accounts are turned off (**Admin Settings → Authentication**)
+- exactly one SSO provider is enabled, from the dashboard or from Helm (the `helm` provider counts)
+- `api.oidc.autoRedirect` is `true`, the default
+
+With local accounts on, or with two or more SSO providers, the login page shows as before.
+
+**Turn it off** for the whole install to always show the login page:
+
+```yaml
+api:
+  oidc:
+    autoRedirect: false
+```
+
+This value works on its own: it also applies when `api.oidc.enabled` is `false` and the provider was added in the dashboard. Outside Helm, start the API with `--oidc-auto-redirect=false` or set `GAMEPLANE_OIDC_AUTO_REDIRECT=false`.
+
+**Signing out** goes to `/login?signed-out`, which always shows the login page. Without that, the provider would sign the user straight back in: signing out of Gameplane does not end the session at the identity provider. On a shared computer, sign out there too. An expired Gameplane session does redirect, so people whose provider session is still open continue without a click.
+
+**If sign-in fails**, the browser stops on an error message; it does not go back to the login page and try again. To reach the login page without being redirected, open `https://gameplane.example.com/login?signed-out`. If the provider itself is broken, turn local accounts back on with the [break-glass command](security.md#lockout-guard-and-break-glass). That makes two sign-in methods, so the redirect stops at once.
+
 ## SSO Group Role Rules
 
 A provider maps IdP groups to Gameplane roles with an **ordered list of rules**. Each rule says "members of group X get role Y".
@@ -302,7 +326,7 @@ Authentik sends the group names in the `groups` claim. Suppose you want:
 - members of `gameplane login only` to get the custom `login-only` role
 - everyone else to be refused
 
-Create the `login-only` role first (Users & RBAC → Roles), then set the rules in the Authentik provider. Helm values:
+Create the `login-only` role first (Users & RBAC → Panel Roles), then set the rules in the Authentik provider. Helm values:
 
 ```yaml
 api:
@@ -424,7 +448,7 @@ For this checkout, use the `registry` and `tag` from the
 
 ```bash
 helm install gameplane ./charts/gameplane \
-  --namespace gameplane \
+  --namespace gameplane-system --create-namespace \
   --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
   --set api.oidc.enabled=true \
   --set api.oidc.issuer="https://keycloak.example.com/realms/master" \
@@ -513,7 +537,7 @@ A user whose role was set by hand (role source `manual`) always signs in with th
 
 ## Managing Role Mappings from the Dashboard
 
-Once a Gameplane instance is running with Helm-seeded role mappings, admins can override any role's group list directly from the dashboard — **no Helm upgrade or API restart required**. Changes take effect on the next OIDC login for that user.
+Once a Gameplane instance is running with Helm-seeded role mappings, admins can override the Helm role rules and fallback directly from the dashboard — **no Helm upgrade or API restart required**. Changes take effect on the next OIDC login for that user.
 
 ### Override a Role's Group Mapping
 
@@ -527,7 +551,7 @@ Once a Gameplane instance is running with Helm-seeded role mappings, admins can 
 
 5. Click **Save role rules**.
 
-The override takes effect immediately on the very next OIDC login for that role — no API restart, no `helm upgrade`, no redeployment. Users who already hold that role keep it on their current session; users on new logins are assigned roles based on the updated mapping.
+The override takes effect immediately on the very next OIDC login — no API restart, no `helm upgrade`, no redeployment. Users who already hold that role keep it on their current session; users on new logins are assigned roles based on the updated mapping.
 
 ### Reset a Role Back to Its Helm Default
 
@@ -565,4 +589,5 @@ A user in both `gameplane-admins` (admin, Helm-seeded) and `dev-team` (viewer, D
 | Login succeeds but user is stuck at viewer role | **The user got the fallback role.** An admin must promote them on the Users page (sidebar: Users & RBAC). From v0.2.0-beta.6+, group claims can map to roles automatically; check Authentication settings for the provider's role rules. <!-- doc-versions: historical --> |
 | Login succeeds but role did not update when groups changed at IdP | Check the role source. For a hand-set role, see [Return to SSO Control](#return-to-sso-control). For a delegated user manager, check the audit log for `result=guard_last_manager`. Give another active account user management authority before trying again. A verified demotion from primary `admin` always applies to an SSO-managed account. |
 | User created in one IdP logs in as a different account after linking IdP accounts | **Account linking is by OIDC identity, not email.** OIDC identities are permanently linked to Gameplane accounts by (issuer, subject) — the combination of your identity provider and the user's subject claim (a unique per-provider identifier, not email). If a user's email address or display name changes at the IdP, they will still log in as the same Gameplane account. However, if you add a different IdP or reconfigure an existing one to use a different subject attribute, that user will be treated as a new person on first login with the new issuer/subject pair. To prevent duplicate accounts, ensure your IdP subject claim is stable and won't change if you reconfigure the provider. |
+| The login page never shows, and the provider refuses the sign-in or is down | **The only provider is opened automatically.** Open `/login?signed-out` to see the login page. To get in without the provider, or to turn the redirect off, see [Skipping the login page](#skipping-the-login-page). |
 | Provider missing or unable to sign in | Verify that the provider is enabled and that its dedicated Secret has the configured name, the `gameplane.local/auth-provider=true` label and a nonempty `clientSecret`. Check the API credentials namespace, conflicting service labels and any change of issuer or client ID. Restore an external credential at its source. |

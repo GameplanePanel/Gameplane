@@ -1,6 +1,6 @@
 # gameproto — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** `github.com/GameplanePanel/gameplane/gameproto`  
 **Dependencies:** stdlib only (Go 1.27+)
 
@@ -20,7 +20,7 @@ Shared wire-protocol parser for game server handshakes (Minecraft Java Edition a
 ## Non-goals / boundaries
 
 - Does **not** execute joins — only parses handshakes and classifies them. Execution (gameplay, RCON, etc.) is outside the scope.
-- Does **not** validate player credentials or enforceRBAC — classification is protocol-only, not business logic.
+- Does **not** validate player credentials or enforce RBAC — classification is protocol-only, not business logic.
 - Does **not** persist state or maintain connections — parsing and response building are pure, stateless functions.
 - Does **not** interact with Kubernetes objects directly — the sentinel and its callers own the operator integration.
 - Does **not** support join-attempt forwarding or address rewriting — replies and consumed bytes are protocol-native, unmodified.

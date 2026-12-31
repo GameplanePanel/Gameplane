@@ -2,6 +2,13 @@
 
 This breaking 0.x cutover retires GameServer collaborator annotations and supplemental cluster and namespace role bindings across the installation. A registration can be offline throughout the window. Its old grants still expire. Ownership, the account's primary panel role, manual role overrides and their logical primary binding survive. The built-in primary panel administrator gains coverage across current and future registrations. A retained write can become unusable when its corresponding view is missing. Review template authors separately. Creating templates and changing workload configuration now require the additional whole-cluster `templates:admin` permission. Existing `templates:write` grants do not include it.
 
+## Releases older than v0.2.0-beta.7
+
+Upgrade to v0.6.5 first, sign in once, then follow this guide from there. <!-- doc-versions: historical -->
+Databases from v0.2.0-beta.3 to v0.2.0-beta.5 have no cluster on their role bindings and no hashed audit events. <!-- doc-versions: historical -->
+The access reset needs both and refuses the administrator's correct password with `valid local primary administrator credential required`.
+v0.6.5 adds them when it starts, with a normal `helm upgrade`. Sign in there so that the audit log has a hashed event. Servers, volumes and accounts stay. <!-- doc-versions: historical -->
+
 ## Before the window
 
 **Keep the old API serving until the maintenance window.** The new API refuses to start on an installation that still needs activation. A live Helm upgrade from a pre-cutover release requires `--set api.accessMaintenance=true`.
@@ -17,7 +24,7 @@ Update game agents, capture sidecars and remote gateways before reopening the pa
 - Live-only log and console readers need the dedicated `/logs/live` stream. A reader without history starts at the end and cannot replay old output after rotation. Verify that Logs and Console clear replayed setup output when a Block removes setup access. A reader who retains `logs.history` can still page through game output.
 - Named RCON actions require `POST /scoped/actions/run` through the agent and any remote gateway. Check that the game pod has loaded the current command and parameter definitions. The API does not retry a mismatch on the legacy route.
 - Check [installed game actions](../module-authoring.md#actions) as a primary panel admin, a non-admin with `server.view`, `console.send` and `logs.live`, and a player with one delegated action. Verify that the first two can run valid shortcuts on an interactive console, the player sees only the granted button and a Block on that action stops all three. Check the [exceptions](../module-authoring.md#quick-action-exceptions) for games without an interactive console.
-- Verify a [game status readout](../../api/specs.md#game-status-and-player-lists-spec-039) on each cluster. The agent and gateway need `GET /scoped/status/v1` on the UID-bound route. A missing route or a different metric definition makes the readout unavailable. Check the effective template and roll out the matching game pod before retrying. The dashboard and MCP keep using `GET /servers/{name}/status`. The panel never falls back to the agent’s unfiltered `/status` route.
+- Verify a [game status readout](../../api/specs.md#game-status-and-player-lists-spec-039) on each cluster. The agent and gateway need `GET /scoped/status/v1` on the UID-bound route. A missing route or a different metric definition makes the readout unavailable. Check the effective template and roll out the matching game pod before retrying. The operator adds the missing template origin to servers created before 0.7.0, which their quick actions and metrics need. It does not restart them. A server that still runs an older template revision gets it with its next template update. The dashboard and MCP keep using `GET /servers/{name}/status`. The panel never falls back to the agent’s unfiltered `/status` route.
 - Review [status commands](../module-authoring.md#status) before enabling monitoring. Move writes to named actions and remove raw roster and settings queries. For a count readout, check both the specific metric and `players.count` in the effective access preview. Review any changed permission meaning before approving it again.
 - Verify that Kick and Ban use an uncached roster from `/scoped/players` on the **Players** tab and when delegated individually. Full console shortcuts use the game's native target. Check the current player ID or connection number before acting.
 - [Content listing, installation, upload and removal](../../agent/specs.md#scoped-mod-installs) require the agent's `/scoped/content/v1/mods` routes. The API and gateway do not retry against legacy paths.
@@ -26,7 +33,7 @@ Update game agents, capture sidecars and remote gateways before reopening the pa
 
 New, cloned and CSI-restored servers start with capture off. Enable it on the target through its dedicated controls. Change a generated `<name>-auto` backup schedule in **Server Settings**. Direct edits and deletion through the schedules API are refused.
 
-The earlier `v0.7.0-beta.1` tag contains CS2 1.1.0. CS2 1.2.0 updates the game image. Once CS2 1.3.0 is published, review its proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
+The earlier `v0.7.0-beta.1` tag contains CS2 1.1.0. CS2 1.2.0 updates the game image. v0.7.0 publishes CS2 1.3.1. Review its proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
 
 ### Check clients and permissions
 

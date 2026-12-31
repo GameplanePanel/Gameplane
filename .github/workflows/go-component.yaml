@@ -84,7 +84,7 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           args: --config=.gameplane/.golangci.yml
@@ -306,7 +306,7 @@ jobs:
         uses: ./.github/actions/e2e-images
       - name: bring up cluster + helm install
         env:
-          GAMEPLANE_E2E_CNI: ${{ (matrix.bucket == 'network-isolation' || matrix.bucket == 'monitoring') && 'cilium' || 'kindnet' }}
+          GAMEPLANE_E2E_CNI: ${{ (matrix.bucket == 'network-isolation' || matrix.bucket == 'monitoring' || matrix.bucket == 'features-network') && 'cilium' || 'kindnet' }}
           GAMEPLANE_E2E_PROFILE: ${{ matrix.bucket == 'wake-hostport' && 'two-node' || (matrix.bucket == 'management-placement' || matrix.bucket == 'backup-preparation') && 'management' || 'default' }}
         run: ./deploy/kind/e2e.sh up "$CLUSTER" e2e "$GAMEPLANE_E2E_PROFILE"
       - name: install real monitoring fixture
@@ -317,6 +317,17 @@ jobs:
         run: |
           kubectl config use-context "$CTX"
           bash deploy/kind/cnpg.sh install
+      - name: install oras for the feature tests
+        if: matrix.bucket == 'features-content'
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+      - name: install cosign for the feature tests
+        if: matrix.bucket == 'features-content'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: install what the feature tests need
+        if: startsWith(matrix.bucket, 'features-')
+        env:
+          E2E_BUCKET: ${{ matrix.bucket }}
+        run: ./deploy/kind/features.sh "$E2E_BUCKET" "$CLUSTER" e2e
       - name: run go e2e (${{ matrix.bucket }})
         env:
           E2E_BUCKET: ${{ matrix.bucket }}
@@ -324,6 +335,9 @@ jobs:
           PARALLEL: ${{ matrix.parallel }}
           # dns bucket: the Minecraft SRV join boots a real server. The cloud
           # provider tests need Gameplane's secrets and skip here.
+          # features-clusters bucket: the second cluster that features.sh starts.
+          GAMEPLANE_E2E_CLUSTER_B: ${{ matrix.bucket == 'features-clusters' && 'gameplane-e2e-b' || '' }}
+          GAMEPLANE_E2E_REQUIRE_GATEWAY: ${{ matrix.bucket == 'features-clusters' && '1' || '' }}
           GAMEPLANE_E2E_GAME_BOT: ${{ matrix.bucket == 'dns' && '1' || '' }}
           GAMEPLANE_E2E_GAMES: ${{ matrix.bucket == 'dns' && 'minecraft-java' || '' }}
         run: |
@@ -349,7 +363,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'network-isolation' && 'gameplane-system,gameplane-games,e2e-standalone-panel,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'network-isolation' && 'gameplane-system,gameplane-games,e2e-standalone-panel,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || startsWith(matrix.bucket, 'features-') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-features-access,e2e-dns,monitoring' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-multicluster:

@@ -73,19 +73,21 @@ func (w *serverCertificateWatcher) pass(ctx context.Context) error {
 	if err := w.reader.List(ctx, &servers); err != nil {
 		return fmt.Errorf("list game servers: %w", err)
 	}
-	var behind []string
+	var (
+		behind   []string
+		problems []error
+	)
 	for i := range servers.Items {
 		gs := &servers.Items[i]
-		if gs.DeletionTimestamp != nil {
+		if gs.DeletionTimestamp != nil || !manages(w.certificates.Namespaces, gs.Namespace) {
 			continue
 		}
 		current, err := w.follows(ctx, ca, gs)
-		if err != nil {
-			return err
-		}
 		if current {
 			continue
 		}
+		// One that cannot be read counts as behind, and the others go on.
+		problems = append(problems, err)
 		behind = append(behind, gs.Namespace+"/"+gs.Name)
 		select {
 		case <-ctx.Done():
@@ -93,7 +95,7 @@ func (w *serverCertificateWatcher) pass(ctx context.Context) error {
 		case w.stale <- event.GenericEvent{Object: gs}:
 		}
 	}
-	return w.publish(ctx, ca, behind)
+	return errors.Join(append(problems, w.publish(ctx, ca, behind))...)
 }
 
 // follows reports whether every certificate the server has is of ca and

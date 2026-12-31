@@ -2,8 +2,8 @@ apiVersion: v2
 name: gameplane-sftp
 description: Gameplane add-on. SFTP access to game server files, with every login checked by the panel.
 type: application
-version: 0.6.5
-appVersion: "0.6.5"
+version: 0.7.0
+appVersion: "0.7.0"
 kubeVersion: ">=1.30.0-0"
 annotations:
   gameplane.local/source-checkout: "true"

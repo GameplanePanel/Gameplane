@@ -23,6 +23,10 @@ def record(objects, namespace="gameplane-system"):
     return config["data"]
 
 
+# Volumes of the add-ons that are not presence records. main checks each one.
+OTHER_VOLUMES = {"addon-audit-bridge-token", "addon-migration"}
+
+
 def addon_mounts(objects, kind, name, container):
     """Return the add-on names a workload mounts, after checking each mount."""
     spec = one(objects, kind, name)["spec"]["template"]["spec"]
@@ -31,16 +35,16 @@ def addon_mounts(objects, kind, name, container):
               if m["name"].startswith("addon-")}
     assert set(volumes) == set(mounts), (sorted(volumes), sorted(mounts))
     for volume_name, volume in volumes.items():
+        if volume_name in OTHER_VOLUMES:
+            continue
         addon = volume_name.removeprefix("addon-")
-        if addon == "audit-bridge-token":
-            continue  # checked in main
         # Optional: the pod starts whether or not the add-on is installed.
         assert volume["configMap"] == {"name": f"gameplane-addon-{addon}", "optional": True}, volume
         mount = mounts[volume_name]
         assert mount["mountPath"] == f"/etc/gameplane/addons/{addon}" and mount["readOnly"] is True, mount
         # A subPath mount is never updated by the kubelet.
         assert "subPath" not in mount, mount
-    return sorted(a.removeprefix("addon-") for a in volumes if a != "addon-audit-bridge-token")
+    return sorted(a.removeprefix("addon-") for a in volumes if a not in OTHER_VOLUMES)
 
 
 def main():
@@ -70,6 +74,10 @@ def main():
         assert tokens == ([{"name": "addon-audit-bridge-token", "secret": {
             "secretName": "gameplane-audit-syslog-bridge-token", "optional": True,
             "items": [{"key": "token", "path": "token"}]}}] if holds else []), tokens
+        # What the automatic migration could not move: optional, only for the API.
+        failures = [v for v in volumes if v["name"] == "addon-migration"]
+        assert failures == ([{"name": "addon-migration", "configMap": {
+            "name": "gameplane-addon-migration", "optional": True}}] if holds else []), failures
     assert data["captureEnabled"] == "false"
     assert set(data["protectedNamespaces"].split(",")) >= {"gameplane-system", "gameplane-games", "gameplane-system-credentials"}
 

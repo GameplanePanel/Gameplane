@@ -31,7 +31,9 @@ const authDir = join(here, ".auth");
 const storageFile = join(authDir, "storage.json");
 
 const PORT = 18080;
-const CTX = process.env.GAMEPLANE_E2E_CLUSTER ?? "gameplane-e2e";
+// Same choice as the Go suite (test/e2e/env.go): a named context, or the kind cluster's.
+const CTX =
+  process.env.GAMEPLANE_E2E_CONTEXT || `kind-${process.env.GAMEPLANE_E2E_CLUSTER ?? "gameplane-e2e"}`;
 
 export default async function globalSetup(): Promise<void> {
   if (!existsSync(passwordFile)) {
@@ -53,7 +55,7 @@ export default async function globalSetup(): Promise<void> {
     "kubectl",
     [
       "--context",
-      `kind-${CTX}`,
+      CTX,
       "port-forward",
       "-n",
       "gameplane-system",
