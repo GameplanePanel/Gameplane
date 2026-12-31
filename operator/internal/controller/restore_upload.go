@@ -685,9 +685,13 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		return r.failUpload(ctx, rs, reason)
 	}
 	gs := target.gs
-	res, proceed, err := r.bindAndClaimUpload(ctx, rs, gs)
-	if err != nil || !proceed {
-		return res, err
+	// A deleted Restore that finishes its copy (spec 048) already holds the
+	// target. Deletion bumps its generation, so the claim is not checked again.
+	if rs.DeletionTimestamp.IsZero() {
+		res, proceed, err := r.bindAndClaimUpload(ctx, rs, gs)
+		if err != nil || !proceed {
+			return res, err
+		}
 	}
 
 	if rs.Status.Phase == gameplanev1alpha1.RestorePhaseSuspending {

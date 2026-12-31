@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -328,7 +329,7 @@ func (r *RestoreReconciler) startRollbackPod(ctx context.Context, rs *gameplanev
 		safetyCopy(rs).LastRollbackError = truncateSafetyError(reason)
 		return r.keepSafetyCopy(ctx, rs, target.gs.Name)
 	}
-	if err := r.ensureUploadObject(ctx, rs, pod); err != nil {
+	if err := r.ensureRollbackPod(ctx, rs, pod); err != nil {
 		return ctrl.Result{}, err
 	}
 	sc := safetyCopy(rs)
@@ -339,6 +340,30 @@ func (r *RestoreReconciler) startRollbackPod(ctx context.Context, rs *gameplanev
 		}
 	}
 	return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
+}
+
+// ensureRollbackPod creates rollback Pod pod. Unlike the other upload objects
+// it is also created for a Restore being deleted: the finalizer holds the
+// Restore until the roll-back ends, so the Pod always has its owner.
+func (r *RestoreReconciler) ensureRollbackPod(ctx context.Context, rs *gameplanev1alpha1.Restore, pod *corev1.Pod) error {
+	if rs.DeletionTimestamp.IsZero() {
+		return r.ensureUploadObject(ctx, rs, pod)
+	}
+	var existing corev1.Pod
+	err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(pod), &existing)
+	if err == nil {
+		return archiveChildReady(&existing, rs, "Restore")
+	}
+	if !apierrors.IsNotFound(err) {
+		return fmt.Errorf("get rollback pod %s: %w", pod.Name, err)
+	}
+	if err := controllerutil.SetControllerReference(rs, pod, r.Scheme); err != nil {
+		return fmt.Errorf("set owner of rollback pod %s: %w", pod.Name, err)
+	}
+	if err := r.Create(ctx, pod); err != nil {
+		return fmt.Errorf("create rollback pod %s: %w", pod.Name, err)
+	}
+	return nil
 }
 
 // uploadWorkerPod builds a copy or rollback worker for target, as the
