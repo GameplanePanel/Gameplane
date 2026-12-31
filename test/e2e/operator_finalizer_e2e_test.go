@@ -11,7 +11,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // TestModule_FinalizerBlocksWhileTemplateInUse: the Module reconciler
@@ -291,19 +290,12 @@ func TestGameTemplate_DeletionWithLiveServer(t *testing.T) {
 	}
 
 	// The count can lag behind a new server, so a delete can still get
-	// through. Clear it to force that. The operator puts the count back, so
-	// try until the delete wins. Cluster-scoped, no finalizer (the test
-	// helper doesn't register one), so the template goes away immediately.
-	envInstance.Eventually(t, time.Minute, func() (bool, string) {
-		if _, err := templates.Patch(ctx, tmpl, types.MergePatchType,
-			[]byte(`{"status":{"inUseCount":0}}`), metav1.PatchOptions{}, "status"); err != nil {
-			return false, "clear inUseCount: " + err.Error()
-		}
-		if err := templates.Delete(ctx, tmpl, metav1.DeleteOptions{}); err != nil {
-			return false, "delete template: " + err.Error()
-		}
-		return true, ""
-	})
+	// through. Force that as the operator, which the refusal does not cover.
+	// Cluster-scoped, no finalizer (the test helper doesn't register one), so
+	// the template goes away immediately.
+	if err := operatorDynamicClient(t).Resource(gameTemplateGVR).Delete(ctx, tmpl, metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete template as the operator: %v", err)
+	}
 	if _, err := templates.Get(ctx, tmpl, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("template is still there after its delete: %v", err)
 	}
