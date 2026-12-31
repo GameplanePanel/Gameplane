@@ -1,6 +1,6 @@
 # Open decisions: storage choice for game servers (spec 052)
 
-OD-1 to OD-3 are settled by the maintainer on decision cards, 2026-12-21.
+OD-1 to OD-3 are settled by the maintainer on decision cards, 2026-12-21. OD-4 was settled the same way on 2026-12-31.
 
 Settled by the request itself (maintainer, 2026-12-21): the storage is picked from a dropdown.
 
@@ -28,3 +28,12 @@ Typing a name as the last dropdown entry follows spec 053, where the maintainer 
 A replaces three tests in `web/src/routes/tabs/settings/Resources.test.tsx` that type into the field: "setting storageClassName", "clearing storageClassName leaves storage undefined if no size" and "preserves storage size when setting storageClassName". The card said so.
 
 **Settled** (maintainer picked "Read-only, shows the real storage"): this is the sign-off for replacing exactly those three tests.
+
+## OD-4: Does the API still refuse a changed class on an existing server?
+
+OD-3 option A says the API refuses changes. The API versioning rule of 2026-12-30 (`docs/api-versioning.md`) came later and says that refusing a value v1 accepted breaks v1. Both cannot hold for `PUT /servers/{name}`.
+
+- A. No refusal. The dashboard row is read-only and `status.storageClassName` shows the real storage; a changed name in the spec is stored and moves nothing, as today. (Recommended: v1 stays whole and nobody can be misled in the dashboard.)
+- B. Refuse it in a v2 of that route. The dashboard then calls v2.
+
+**Settled 2026-12-31: A.** It replaces the "the API refuses changes" half of OD-3. T020 and T021 are withdrawn.

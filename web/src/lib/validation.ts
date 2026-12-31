@@ -33,6 +33,12 @@ export function isValidK8sName(s: string): boolean {
   return s.length > 0 && s.length <= 57 && DNS_LABEL.test(s) && /^[a-z]/.test(s);
 }
 
+// isValidStorageClassName checks the name of a cluster object that is not used
+// as a DNS label, such as a StorageClass: a DNS-1123 subdomain.
+export function isValidStorageClassName(s: string): boolean {
+  return s.length > 0 && s.length <= 253 && s.split(".").every((part) => DNS_LABEL.test(part));
+}
+
 export function isValidQuantity(s: string): boolean {
   const trimmed = s.trim();
   if (trimmed === "" || trimmed !== s) return false;

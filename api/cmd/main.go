@@ -567,6 +567,7 @@ func main() {
 		handlers.MountNamespaces(p, reg)
 		handlers.MountPodEvents(p, reg)
 		handlers.MountPods(p, reg, cfg.namespace)
+		handlers.MountStorageClasses(p, reg, cfg.gameDataStorageClass)
 		handlers.MountLifecycleWithContent(p, reg, auditor, regSet, credentialsNS)
 		handlers.MountShareLinks(p, reg, store)
 		handlers.MountOwnership(p, reg, store, auditor)

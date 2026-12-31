@@ -18,6 +18,7 @@ export interface StorageInputProps {
   id?: string;
   disabled?: boolean;
   invalid?: boolean;
+  fullWidth?: boolean; // the number box takes the width the unit leaves
 }
 
 // Display-only rounding so a unit switch doesn't show float noise.
@@ -33,7 +34,7 @@ function roundDisplay(n: number): number {
  * because the parsed amount keeps its own binary unit and a commit that equals
  * what is shown emits nothing.
  */
-export function StorageInput({ value, onChange, label, id, disabled = false, invalid = false }: StorageInputProps) {
+export function StorageInput({ value, onChange, label, id, disabled = false, invalid = false, fullWidth = false }: StorageInputProps) {
   const intl = useOptionalIntl();
   const parsed = useMemo(() => parseMemQuantity(value), [value]);
   const [unit, setUnit] = useState<StorageUnit>(parsed && parsed.unit !== "Ki" ? parsed.unit : parsed ? "Mi" : "Gi");
@@ -88,7 +89,8 @@ export function StorageInput({ value, onChange, label, id, disabled = false, inv
         aria-invalid={invalid || undefined}
         aria-label={intl.formatMessage({ id: "web.components.ui.storage_input.value_label", defaultMessage: "{name} value", description: "Storage input: accessible name of the number field; {name} is the field name, e.g. Storage size" }, { name: label })}
         className={cn(
-          "h-9 w-24 rounded-md border bg-surface px-3 text-sm text-fg",
+          "h-9 rounded-md border bg-surface px-3 text-sm text-fg",
+          fullWidth ? "w-24 min-w-0 flex-1" : "w-24",
           "placeholder:text-muted focus:outline-hidden focus:ring-1",
           invalid ? "border-danger focus:border-danger focus:ring-danger" : "border-border focus:border-primary focus:ring-primary",
           "disabled:opacity-50",

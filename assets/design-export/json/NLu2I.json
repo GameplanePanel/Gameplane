@@ -134,9 +134,9 @@
           "name": "Modal",
           "type": "FRAME",
           "x": 240,
-          "y": 12.5,
+          "y": 6,
           "width": 960,
-          "height": 2189,
+          "height": 2202,
           "fills": [{"type": "SOLID", "color": "#1C1A20"}],
           "strokes": [{"type": "SOLID", "color": "#2C2932"}],
           "strokeWeight": 1,
@@ -304,7 +304,7 @@
               "x": 0,
               "y": 229,
               "width": 960,
-              "height": 1892,
+              "height": 1905,
               "layout": {
                 "mode": "HORIZONTAL",
                 "gap": 12,
@@ -322,7 +322,7 @@
                   "x": 24,
                   "y": 24,
                   "width": 627,
-                  "height": 1844,
+                  "height": 1857,
                   "layout": {
                     "mode": "VERTICAL",
                     "gap": 12,
@@ -1010,7 +1010,7 @@
                       "x": 0,
                       "y": 599,
                       "width": 627,
-                      "height": 77,
+                      "height": 90,
                       "layout": {
                         "mode": "HORIZONTAL",
                         "gap": 16,
@@ -1026,7 +1026,7 @@
                           "type": "FRAME",
                           "x": 0,
                           "y": 0,
-                          "width": 627,
+                          "width": 305.5,
                           "height": 77,
                           "layout": {
                             "mode": "VERTICAL",
@@ -1055,7 +1055,7 @@
                               "type": "FRAME",
                               "x": 0,
                               "y": 22,
-                              "width": 627,
+                              "width": 305.5,
                               "height": 36,
                               "layout": {
                                 "mode": "HORIZONTAL",
@@ -1072,7 +1072,7 @@
                                   "type": "INSTANCE",
                                   "x": 0,
                                   "y": 0,
-                                  "width": 80,
+                                  "width": 183.5,
                                   "height": 36,
                                   "component": "Gameplane/Input",
                                   "componentId": "1:706",
@@ -1089,6 +1089,7 @@
                                     "counter": "CENTER",
                                     "sizing": ["FIXED", "FIXED"]
                                   },
+                                  "layoutGrow": 1,
                                   "variables": {
                                     "cornerRadius": "radius/xl",
                                     "fills/0/color": "field/background",
@@ -1099,7 +1100,7 @@
                                 {
                                   "name": "StorageUnit",
                                   "type": "INSTANCE",
-                                  "x": 92,
+                                  "x": 195.5,
                                   "y": 0,
                                   "width": 110,
                                   "height": 36,
@@ -1122,7 +1123,7 @@
                               "type": "TEXT",
                               "x": 0,
                               "y": 62,
-                              "width": 627,
+                              "width": 305.5,
                               "height": 15,
                               "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                               "layoutAlignSelf": "STRETCH",
@@ -1134,14 +1135,12 @@
                           ]
                         },
                         {
-                          "id": "1:10706",
-                          "name": "NodePlacement",
+                          "name": "Field Storage class",
                           "type": "FRAME",
                           "x": 321.5,
                           "y": 0,
                           "width": 305.5,
-                          "height": 77,
-                          "visible": false,
+                          "height": 90,
                           "layout": {
                             "mode": "VERTICAL",
                             "gap": 4,
@@ -1153,163 +1152,239 @@
                           "layoutGrow": 1,
                           "children": [
                             {
-                              "id": "1:10707",
                               "name": "Label",
                               "type": "TEXT",
                               "x": 0,
                               "y": 0,
-                              "width": 108,
+                              "width": 90,
                               "height": 18,
                               "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                              "text": "Node placement",
+                              "text": "Storage class",
                               "font": ["Geist", 500, 14],
-                              "variables": {"fontFamily": "typography/font-sans"}
+                              "variables": {"fills/0/color": "foreground/foreground"}
                             },
                             {
-                              "id": "1:10708",
-                              "name": "Segmented",
-                              "type": "FRAME",
+                              "name": "Storage class select",
+                              "type": "INSTANCE",
                               "x": 0,
                               "y": 22,
                               "width": 305.5,
                               "height": 36,
-                              "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+                              "component": "Gameplane/Select",
+                              "componentId": "1:311",
+                              "fills": [{"type": "SOLID", "color": "#17151A"}],
                               "strokes": [{"type": "SOLID", "color": "#2C2932"}],
                               "strokeWeight": 1,
-                              "cornerRadius": 6,
+                              "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                              "cornerRadius": 12,
                               "layout": {
                                 "mode": "HORIZONTAL",
-                                "gap": 4,
-                                "padding": [4, 4, 4, 4],
-                                "primary": "MIN",
+                                "gap": 0,
+                                "padding": [8, 12, 8, 12],
+                                "primary": "SPACE_BETWEEN",
                                 "counter": "CENTER",
-                                "sizing": ["FIXED", "HUG"]
+                                "sizing": ["FIXED", "FIXED"]
                               },
                               "layoutAlignSelf": "STRETCH",
-                              "variables": {"strokes/0/color": "border/border"},
-                              "children": [
-                                {
-                                  "id": "1:10709",
-                                  "name": "Seg",
-                                  "type": "FRAME",
-                                  "x": 4,
-                                  "y": 4,
-                                  "width": 96.5,
-                                  "height": 28,
-                                  "fills": [{"type": "SOLID", "color": "#2C1926"}],
-                                  "cornerRadius": 4,
-                                  "layout": {
-                                    "mode": "HORIZONTAL",
-                                    "gap": 0,
-                                    "padding": [0, 12, 0, 12],
-                                    "primary": "CENTER",
-                                    "counter": "CENTER",
-                                    "sizing": ["FIXED", "FIXED"]
-                                  },
-                                  "layoutGrow": 1,
-                                  "variables": {"fills/0/color": "accent/soft"},
-                                  "children": [
-                                    {
-                                      "id": "1:10710",
-                                      "name": "Label",
-                                      "type": "TEXT",
-                                      "x": 34.75,
-                                      "y": 6,
-                                      "width": 27,
-                                      "height": 16,
-                                      "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
-                                      "text": "Auto",
-                                      "font": ["Geist", 500, 12],
-                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "accent/accent"}
-                                    }
-                                  ]
-                                },
-                                {
-                                  "id": "1:10711",
-                                  "name": "Seg",
-                                  "type": "FRAME",
-                                  "x": 104.5,
-                                  "y": 4,
-                                  "width": 96.5,
-                                  "height": 28,
-                                  "cornerRadius": 4,
-                                  "layout": {
-                                    "mode": "HORIZONTAL",
-                                    "gap": 0,
-                                    "padding": [0, 12, 0, 12],
-                                    "primary": "CENTER",
-                                    "counter": "CENTER",
-                                    "sizing": ["FIXED", "FIXED"]
-                                  },
-                                  "layoutGrow": 1,
-                                  "children": [
-                                    {
-                                      "id": "1:10712",
-                                      "name": "Label",
-                                      "type": "TEXT",
-                                      "x": 16.75,
-                                      "y": 6,
-                                      "width": 63,
-                                      "height": 16,
-                                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                                      "text": "Pin to node",
-                                      "font": ["Geist", 400, 12],
-                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-                                    }
-                                  ]
-                                },
-                                {
-                                  "id": "1:10713",
-                                  "name": "Seg",
-                                  "type": "FRAME",
-                                  "x": 205,
-                                  "y": 4,
-                                  "width": 96.5,
-                                  "height": 28,
-                                  "cornerRadius": 4,
-                                  "layout": {
-                                    "mode": "HORIZONTAL",
-                                    "gap": 0,
-                                    "padding": [0, 12, 0, 12],
-                                    "primary": "CENTER",
-                                    "counter": "CENTER",
-                                    "sizing": ["FIXED", "FIXED"]
-                                  },
-                                  "layoutGrow": 1,
-                                  "children": [
-                                    {
-                                      "id": "1:10714",
-                                      "name": "Label",
-                                      "type": "TEXT",
-                                      "x": 11.25,
-                                      "y": 6,
-                                      "width": 74,
-                                      "height": 16,
-                                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                                      "text": "GPU-enabled",
-                                      "font": ["Geist", 400, 12],
-                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-                                    }
-                                  ]
-                                }
-                              ]
+                              "variables": {
+                                "cornerRadius": "radius/xl",
+                                "fills/0/color": "field/background",
+                                "strokes/0/color": "field/border"
+                              },
+                              "texts": ["Default (ssd)"]
                             },
                             {
-                              "id": "1:10715",
                               "name": "Helper",
                               "type": "TEXT",
                               "x": 0,
                               "y": 62,
                               "width": 305.5,
-                              "height": 15,
+                              "height": 28,
                               "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                               "layoutAlignSelf": "STRETCH",
-                              "text": "Picks node with most free memory, tolerations or no taints.",
+                              "text": "Where the server’s data is kept. You cannot change it after the server is created.",
                               "font": ["Geist", 400, 11],
-                              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
-                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                              "variables": {"fills/0/color": "foreground/muted"}
                             }
                           ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "1:10706",
+                      "name": "NodePlacement",
+                      "type": "FRAME",
+                      "x": 321.5,
+                      "y": 0,
+                      "width": 305.5,
+                      "height": 77,
+                      "visible": false,
+                      "layout": {
+                        "mode": "VERTICAL",
+                        "gap": 4,
+                        "padding": [0, 0, 0, 0],
+                        "primary": "MIN",
+                        "counter": "MIN",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "children": [
+                        {
+                          "id": "1:10707",
+                          "name": "Label",
+                          "type": "TEXT",
+                          "x": 0,
+                          "y": 0,
+                          "width": 108,
+                          "height": 18,
+                          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                          "text": "Node placement",
+                          "font": ["Geist", 500, 14],
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        },
+                        {
+                          "id": "1:10708",
+                          "name": "Segmented",
+                          "type": "FRAME",
+                          "x": 0,
+                          "y": 22,
+                          "width": 305.5,
+                          "height": 36,
+                          "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 6,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 4,
+                            "padding": [4, 4, 4, 4],
+                            "primary": "MIN",
+                            "counter": "CENTER",
+                            "sizing": ["FIXED", "HUG"]
+                          },
+                          "layoutAlignSelf": "STRETCH",
+                          "variables": {"strokes/0/color": "border/border"},
+                          "children": [
+                            {
+                              "id": "1:10709",
+                              "name": "Seg",
+                              "type": "FRAME",
+                              "x": 4,
+                              "y": 4,
+                              "width": 96.5,
+                              "height": 28,
+                              "fills": [{"type": "SOLID", "color": "#2C1926"}],
+                              "cornerRadius": 4,
+                              "layout": {
+                                "mode": "HORIZONTAL",
+                                "gap": 0,
+                                "padding": [0, 12, 0, 12],
+                                "primary": "CENTER",
+                                "counter": "CENTER",
+                                "sizing": ["FIXED", "FIXED"]
+                              },
+                              "layoutGrow": 1,
+                              "variables": {"fills/0/color": "accent/soft"},
+                              "children": [
+                                {
+                                  "id": "1:10710",
+                                  "name": "Label",
+                                  "type": "TEXT",
+                                  "x": 34.75,
+                                  "y": 6,
+                                  "width": 27,
+                                  "height": 16,
+                                  "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                                  "text": "Auto",
+                                  "font": ["Geist", 500, 12],
+                                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "accent/accent"}
+                                }
+                              ]
+                            },
+                            {
+                              "id": "1:10711",
+                              "name": "Seg",
+                              "type": "FRAME",
+                              "x": 104.5,
+                              "y": 4,
+                              "width": 96.5,
+                              "height": 28,
+                              "cornerRadius": 4,
+                              "layout": {
+                                "mode": "HORIZONTAL",
+                                "gap": 0,
+                                "padding": [0, 12, 0, 12],
+                                "primary": "CENTER",
+                                "counter": "CENTER",
+                                "sizing": ["FIXED", "FIXED"]
+                              },
+                              "layoutGrow": 1,
+                              "children": [
+                                {
+                                  "id": "1:10712",
+                                  "name": "Label",
+                                  "type": "TEXT",
+                                  "x": 16.75,
+                                  "y": 6,
+                                  "width": 63,
+                                  "height": 16,
+                                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                  "text": "Pin to node",
+                                  "font": ["Geist", 400, 12],
+                                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                }
+                              ]
+                            },
+                            {
+                              "id": "1:10713",
+                              "name": "Seg",
+                              "type": "FRAME",
+                              "x": 205,
+                              "y": 4,
+                              "width": 96.5,
+                              "height": 28,
+                              "cornerRadius": 4,
+                              "layout": {
+                                "mode": "HORIZONTAL",
+                                "gap": 0,
+                                "padding": [0, 12, 0, 12],
+                                "primary": "CENTER",
+                                "counter": "CENTER",
+                                "sizing": ["FIXED", "FIXED"]
+                              },
+                              "layoutGrow": 1,
+                              "children": [
+                                {
+                                  "id": "1:10714",
+                                  "name": "Label",
+                                  "type": "TEXT",
+                                  "x": 11.25,
+                                  "y": 6,
+                                  "width": 74,
+                                  "height": 16,
+                                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                  "text": "GPU-enabled",
+                                  "font": ["Geist", 400, 12],
+                                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "id": "1:10715",
+                          "name": "Helper",
+                          "type": "TEXT",
+                          "x": 0,
+                          "y": 62,
+                          "width": 305.5,
+                          "height": 15,
+                          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "Picks node with most free memory, tolerations or no taints.",
+                          "font": ["Geist", 400, 11],
+                          "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                         }
                       ]
                     },
@@ -1318,7 +1393,7 @@
                       "name": "TemplateConfigSection",
                       "type": "FRAME",
                       "x": 0,
-                      "y": 688,
+                      "y": 701,
                       "width": 627,
                       "height": 1025,
                       "layout": {
@@ -1610,7 +1685,7 @@
                       "name": "Gameplane/Security Advanced",
                       "type": "INSTANCE",
                       "x": 0,
-                      "y": 1725,
+                      "y": 1738,
                       "width": 627,
                       "height": 119,
                       "component": "Gameplane/Security Advanced",
@@ -2062,7 +2137,7 @@
               "name": "Footer",
               "type": "INSTANCE",
               "x": 0,
-              "y": 2121,
+              "y": 2134,
               "width": 960,
               "height": 68,
               "component": "Gameplane/Wizard Modal Footer",

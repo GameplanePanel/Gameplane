@@ -6,7 +6,7 @@ No database change.
 
 | Field | Change | Rules |
 |---|---|---|
-| `spec.storage.storageClassName` | none (exists) | Absent = default. Through the API it cannot change after creation. |
+| `spec.storage.storageClassName` | none (exists) | Absent = default. A change after creation is accepted and moves nothing (OD-4). |
 | `status.storageClassName` | new, optional string | Class of the `<server>-data` PVC. Set from the live PVC on every reconcile; empty while the PVC does not exist or has no class. Never read back as input. |
 
 ## Which class a volume gets
@@ -15,8 +15,8 @@ Evaluated only when the PVC is created.
 
 | Order | Data PVC | Extra and mod PVCs |
 |---|---|---|
-| 1 | server `spec.storage.storageClassName` | server `spec.storage.storageClassName` |
-| 2 | template `spec.storage.storageClassName` | **class of the server's data PVC, when not empty (new)** |
+| 1 | server `spec.storage.storageClassName` | **class of the server's data PVC, when not empty (new)** |
+| 2 | template `spec.storage.storageClassName` | server `spec.storage.storageClassName` |
 | 3 | operator `--game-data-storage-class` | template `spec.storage.storageClassName` |
 | 4 | cluster default | operator `--game-data-storage-class`, then cluster default |
 

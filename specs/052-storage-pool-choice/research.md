@@ -35,9 +35,9 @@ Checked against `master` at `3a8c674`.
 
 ## R6. Changing the class later
 
-- **Decision**: the API refuses a changed or removed class on update. No CRD immutability rule.
+- **Decision**: a changed or removed class on update is accepted and moves nothing (OD-4). The dashboard does not offer it, and `status.storageClassName` shows the real storage. No CRD immutability rule.
 - **Rationale**: PVC class is immutable (`docs/install.md` says so already) and the reconciler only sets it at creation. A CEL rule would break GitOps manifests that already differ from the live volume, so kubectl keeps today's behaviour.
-- Found while reading: `setStorage` in `Resources.tsx` rebuilds `spec.storage` from three fields, so editing the size drops `extra` and `dataSource`. FR-010 fixes it, otherwise the size edit would also drop the class and be refused.
+- Found while reading: `setStorage` in `Resources.tsx` rebuilds `spec.storage` from three fields, so editing the size drops `extra` and `dataSource`. FR-010 fixes it, otherwise the size edit would also drop the class.
 
 ## R7. Moving existing servers
 

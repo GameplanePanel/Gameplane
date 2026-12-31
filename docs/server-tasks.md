@@ -112,6 +112,34 @@ them unavailable. Waking needs the owner's `power.wake` and a view of the
 stop setting. A manual stop prevents the wake. Transferring ownership
 invalidates the old links. See [Share links](security.md#share-links).
 
+## Choose the storage of a server
+
+In the New Server wizard, the **Configure** step has a **Storage class**
+dropdown with the storage classes of the chosen cluster, for example `ssd` and
+`hdd`. **Default** is preselected: the server then gets the class its template
+names, else the class set for the installation, else the cluster's default.
+Choosing a class needs `servers:write`.
+
+**Type a name** accepts a class that is not in the list. The server waits until
+that class exists. If the cluster does not give the list, the dropdown is a text
+box. For a registered cluster, see
+[the optional permission](gateway-install.md#remote-inventory-permissions).
+
+**Settings → Resources** shows the class the data is on. It cannot be changed
+there, because Kubernetes cannot move a volume to another class.
+
+### Move a server to other storage
+
+This needs a backup that is kept in a backup repository. A volume snapshot
+cannot be downloaded.
+
+1. Stop the server and create a backup.
+2. Open the finished backup and download it as `.tar.gz`.
+3. Create a new server with the same template and version, on the storage you want.
+4. On the new server's **Backups** tab, choose **Upload backup**, pick the file
+   and confirm the restore.
+5. Check the new server, then delete the old one.
+
 ## Clone a server
 
 Open the server's actions menu and select **Clone server**. Review the

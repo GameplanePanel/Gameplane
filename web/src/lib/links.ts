@@ -8,5 +8,8 @@
  */
 export const TELEMETRY_STATEMENT_URL = "https://gameplane.net/telemetry/";
 
+/** How to move a server's data to another storage class, linked from the server's Resources settings. */
+export const MOVE_STORAGE_GUIDE_URL = "https://gameplane.net/docs/cluster-storage/";
+
 /** Install guide on the project website, linked from the website demo's banner. */
 export const INSTALL_GUIDE_URL = "https://gameplane.net/docs/getting-started/";

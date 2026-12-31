@@ -9083,6 +9083,38 @@
     "defaultMessage": "Version",
     "description": "Server status card: label of the row showing the installed game version; a dash is shown when it is unknown"
   },
+  "web.components.server.storage_class_field.default_hint": {
+    "defaultMessage": "Used when you choose nothing",
+    "description": "New server: second line of the Default entry in the storage class dropdown"
+  },
+  "web.components.server.storage_class_field.hint": {
+    "defaultMessage": "Where the server’s data is kept. You cannot change it after the server is created.",
+    "description": "New server: hint under the storage class dropdown"
+  },
+  "web.components.server.storage_class_field.invalid": {
+    "defaultMessage": "Use lowercase letters, digits, dashes and dots.",
+    "description": "New server: error under the storage class text box when the typed name is not a valid Kubernetes name"
+  },
+  "web.components.server.storage_class_field.label": {
+    "defaultMessage": "Storage class",
+    "description": "New server: label of the dropdown that chooses which Kubernetes storage class holds the server's data"
+  },
+  "web.components.server.storage_class_field.loading": {
+    "defaultMessage": "Loading storage classes…",
+    "description": "New server: note under the storage class dropdown while the list is read from the cluster"
+  },
+  "web.components.server.storage_class_field.no_default": {
+    "defaultMessage": "This cluster has no default storage. The server will wait until you choose one or an administrator sets a default.",
+    "description": "New server: warning under the storage class when nothing is chosen and the cluster has no default storage class. The server can still be created"
+  },
+  "web.components.server.storage_class_field.not_in_cluster": {
+    "defaultMessage": "{name} is not in this cluster. The server will wait until that storage exists.",
+    "description": "New server: warning under the storage class when the cluster has no class with that name; {name} is the class name. The server can still be created"
+  },
+  "web.components.server.storage_class_field.unavailable": {
+    "defaultMessage": "The list of storage classes is not available. Type a name, or leave it empty for the default.",
+    "description": "New server: note under the storage class text box when the list could not be read from the cluster"
+  },
   "web.components.server.transfer_server_dialog.cancel": {
     "defaultMessage": "Cancel",
     "description": "Transfer server dialog: button that closes the dialog without transferring the server; keep it short"
@@ -9999,6 +10031,46 @@
     "defaultMessage": "• Player IP addresses and port numbers",
     "description": "Capture warning banner: first bullet in the list of what captures can contain, naming player IP addresses and port numbers; the bullet mark is part of the text"
   },
+  "web.components.ui.cluster_picker.action_for_field": {
+    "defaultMessage": "{action}: {field}",
+    "description": "Cluster dropdown: accessible name of a small button under a field; {action} is the button text and {field} the field name"
+  },
+  "web.components.ui.cluster_picker.back_to_the_list": {
+    "defaultMessage": "Back to the list",
+    "description": "Cluster dropdown: button under the text box that goes back to the dropdown"
+  },
+  "web.components.ui.cluster_picker.empty": {
+    "defaultMessage": "There is nothing to choose from in this cluster yet. You can type a name.",
+    "description": "Cluster dropdown: note under the text box shown when the cluster has no names for this field"
+  },
+  "web.components.ui.cluster_picker.loading": {
+    "defaultMessage": "Loading the list from the cluster…",
+    "description": "Cluster dropdown: note under a dropdown while its names are read from the cluster"
+  },
+  "web.components.ui.cluster_picker.not_found": {
+    "defaultMessage": "Not found in the cluster",
+    "description": "Cluster dropdown: second line of the saved name when the cluster no longer has it"
+  },
+  "web.components.ui.cluster_picker.partial": {
+    "defaultMessage": "Some names may be missing from this list. You can type a name.",
+    "description": "Cluster dropdown: note under the dropdown when the cluster has more names than are shown"
+  },
+  "web.components.ui.cluster_picker.retry": {
+    "defaultMessage": "Retry",
+    "description": "Cluster dropdown: button that reads the names from the cluster again"
+  },
+  "web.components.ui.cluster_picker.search": {
+    "defaultMessage": "Search {field}",
+    "description": "Cluster dropdown: accessible name and placeholder of the search box above a long list; {field} is the field name"
+  },
+  "web.components.ui.cluster_picker.type_a_name": {
+    "defaultMessage": "Type a name",
+    "description": "Cluster dropdown: last entry, which opens a text box to type a name that is not in the list"
+  },
+  "web.components.ui.cluster_picker.unavailable": {
+    "defaultMessage": "The list is not available. You can type a name.",
+    "description": "Cluster dropdown: note under the text box shown when the names could not be read from the cluster"
+  },
   "web.components.ui.confirm_admin_mapping_dialog.admin_fallback": {
     "defaultMessage": "Users who match no rule will get full admin access at their next sign-in. Review the fallback and any listed groups before continuing.",
     "description": "Confirm admin mapping dialog: warning when a provider grants administrator rights by default to users not matching a group rule."
@@ -10518,6 +10590,18 @@
   "web.lib.settings_merge.conflict": {
     "defaultMessage": "Server changed since you opened this page.",
     "description": "Error shown when saving server settings after the server was changed elsewhere"
+  },
+  "web.lib.storage_classes.cluster_default": {
+    "defaultMessage": "Cluster default",
+    "description": "Mark beside the storage class that the cluster uses when none is named"
+  },
+  "web.lib.storage_classes.default": {
+    "defaultMessage": "Default",
+    "description": "Storage class dropdown: entry for not choosing a storage class, when the name of the default is not known"
+  },
+  "web.lib.storage_classes.default_name": {
+    "defaultMessage": "Default ({name})",
+    "description": "Storage class dropdown: entry for not choosing a storage class; {name} is the class the server then gets"
   },
   "web.lib.theme_export.appearance_mode_values": {
     "defaultMessage": "invalid theme export: preferences.appearanceMode must be \"light\", \"dark\", or \"system\"",
@@ -13031,6 +13115,10 @@
     "defaultMessage": "Storage",
     "description": "Create server: review row label for the storage size"
   },
+  "web.routes.create_server.review_storage_value": {
+    "defaultMessage": "{size} · {storageClass}",
+    "description": "Create server: review value of the Storage row; {size} is the size, such as 20Gi, and {storageClass} the storage class or the word Default"
+  },
   "web.routes.create_server.review_template": {
     "defaultMessage": "Template",
     "description": "Create server: review section title and row label for the chosen game template"
@@ -13142,6 +13230,10 @@
   "web.routes.create_server.validation_pick_template": {
     "defaultMessage": "Pick a game template to continue",
     "description": "Create server: validation message shown when the template step has no template picked"
+  },
+  "web.routes.create_server.validation_storage_class": {
+    "defaultMessage": "Storage class must use lowercase letters, digits, dashes and dots",
+    "description": "Create server: validation message shown when the typed storage class name is not a valid Kubernetes name"
   },
   "web.routes.create_server.validation_storage_quantity": {
     "defaultMessage": "Storage must be a Kubernetes quantity (e.g. 50Gi)",
@@ -16907,17 +16999,13 @@
     "defaultMessage": "CPU",
     "description": "Resources: field label for the number of CPU cores reserved for the server; CPU is a technical term, usually left untranslated"
   },
-  "web.routes.tabs.settings.resources.fast_ssd": {
-    "defaultMessage": "fast-ssd",
-    "description": "Resources: example placeholder in the StorageClass box; an example class name, not a default"
+  "web.routes.tabs.settings.resources.how_to_move_a_server": {
+    "defaultMessage": "How to move a server",
+    "description": "Resources: link under the storage class that opens the guide about moving a server's data to other storage"
   },
   "web.routes.tabs.settings.resources.invalid_quantity_e_g_10gi": {
     "defaultMessage": "Invalid quantity (e.g. \"10Gi\").",
     "description": "Resources: validation error under the storage size box when the value is not a valid quantity such as 10Gi"
-  },
-  "web.routes.tabs.settings.resources.leave_blank_to_use_the_cluster_default": {
-    "defaultMessage": "Leave blank to use the cluster default.",
-    "description": "Resources: hint under the StorageClass field saying a blank value uses the cluster default storage class"
   },
   "web.routes.tabs.settings.resources.limit_the_most_cpu_this_server_can_use": {
     "defaultMessage": "Limit: the most CPU this server can use.",
@@ -16959,13 +17047,21 @@
     "defaultMessage": "Sets requests=limits to the same value.",
     "description": "Resources: hint under the memory field saying the request and limit are set to the same value"
   },
+  "web.routes.tabs.settings.resources.storage_class": {
+    "defaultMessage": "Storage class",
+    "description": "Resources: label of the read-only row that shows which Kubernetes storage class holds the server's data"
+  },
+  "web.routes.tabs.settings.resources.storage_class_hint": {
+    "defaultMessage": "The storage this server’s data is on. To move it, back up and restore onto a new server.",
+    "description": "Resources: hint under the read-only storage class saying that the data cannot be moved in place, only by restoring a backup onto a new server"
+  },
+  "web.routes.tabs.settings.resources.storage_not_created_yet": {
+    "defaultMessage": "Not created yet",
+    "description": "Resources: shown in place of the storage class while the server's storage does not exist yet"
+  },
   "web.routes.tabs.settings.resources.storage_size": {
     "defaultMessage": "Storage size",
     "description": "Resources: field label for the size of the server's persistent storage; the accessible name of its box is the same"
-  },
-  "web.routes.tabs.settings.resources.storageclass": {
-    "defaultMessage": "StorageClass",
-    "description": "Resources: field label for the optional storage class that provides the server's storage; the hint below says blank uses the cluster default"
   },
   "web.routes.tabs.settings.resources.when_a_node_runs_out_of_memory_servers": {
     "defaultMessage": "When a node runs out of memory, servers above their reservation are stopped first. Keep it close to real use.",

@@ -34,7 +34,7 @@ The operator can already place a server on a named StorageClass; the dashboard n
 
 | Principle | Status | How |
 |---|---|---|
-| I. E2E-tested delivery | Pass | An e2e test lists the classes, creates a server on the non-default one through the API and checks its PVC and status; changing the class afterwards is refused. Kind already has two classes (`standard` and `gameplane-e2e-install-default`). |
+| I. E2E-tested delivery | Pass | An e2e test lists the classes, creates a server on the non-default one through the API and checks its PVC and status. Kind already has two classes (`standard` and `gameplane-e2e-install-default`). |
 | II. Design-first UI | Pass | The wizard step and Settings → Resources are designed in `design.fig` and exported before React work. |
 | III. Language best practice | Pass | `%w`, codegen in the same commit, strict TS, no suppressions. |
 | IV. Spec-driven | Pass | Spec and plan here; `operator/specs.md`, `api/specs.md` and `web/specs.md` change with the code. |
@@ -73,7 +73,7 @@ operator/internal/controller/
 └── restore_volumesnapshot.go                      # source PVC's class on the restored server
 api/internal/handlers/
 ├── storage_classes.go                             # new: GET /storage-classes
-└── resources.go                                   # validateAndProtectGameServer: refuse a changed class
+└── resources.go                                   # unchanged (OD-4)
 api/internal/rbac/rbac.go                          # rule: GET storage-classes needs servers:write
 api/cmd/main.go                                    # mount, passing the install-time default
 web/src/
@@ -103,7 +103,7 @@ operator/specs.md, api/specs.md, web/specs.md, changelog/unreleased/
 |---|---|
 | PR #1237 rewrites the wizard and permissions | Isolated component and handler file; merge `master` in after it lands and re-check the permission |
 | Existing remote registrations cannot list classes | Text fallback; documented optional grant |
-| A client sends a PUT without the class | Refused rather than silently dropped; the dashboard keeps the field |
+| A client sends a PUT without the class, or with another one | Accepted, as before (OD-4); it moves nothing, and later volumes still follow the data volume. The dashboard keeps the field |
 
 ## Complexity Tracking
 

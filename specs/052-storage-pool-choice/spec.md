@@ -62,10 +62,10 @@ Same behaviour as the pickers of spec 053, where the maintainer chose that a nam
 - **FR-004**: The list MUST be readable by a user who may create servers in the selected cluster and namespace, without cluster inventory permission. It returns names, provisioner and default flag only.
 - **FR-005**: When the list cannot be read, the wizard MUST still create servers on the default and MUST show a text box for the name directly. When it can be read, the last entry of the dropdown MUST be "Type a name".
 - **FR-006**: The wizard MUST warn when a typed name is not in the list, without blocking creation. The operator reports a missing storage in the server's conditions, as today, and the server continues once the storage exists.
-- **FR-007**: All volumes of a server MUST use one storage. When a server has no explicit name, volumes created after its data volume follow the data volume, not the current default.
+- **FR-007**: All volumes of a server MUST use one storage. Volumes created after its data volume follow the data volume, not the current default and not a name edited later.
 - **FR-008**: A volume-snapshot restore MUST create the new server on the storage of the source server's data volume.
 - **FR-009**: The operator MUST report the storage of the data volume in the server's status.
-- **FR-010**: Settings → Resources MUST show that storage read-only, and the API MUST refuse to change the name on an existing server (OD-3). Editing the size MUST keep every other storage field.
+- **FR-010**: Settings → Resources MUST show that storage read-only, and nothing else in the dashboard may change it (OD-3). The API keeps accepting a changed name, which moves nothing (OD-4). Editing the size MUST keep every other storage field.
 - **FR-011**: The review step and the YAML preview MUST show the chosen storage.
 - **FR-012**: `docs/install.md` MUST explain the dropdown and the Helm default together, and how to move a server by hand: back it up, create a new server on the other storage, restore the backup onto it.
 

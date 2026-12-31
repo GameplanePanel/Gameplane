@@ -106,7 +106,7 @@ export function buildDemoHandlers(base: string): Handler[] {
           annotations: { ...input.metadata?.annotations, ...owner() },
         },
         spec: { templateRef: { name: "minecraft-java" }, ...input.spec },
-        status: { phase: "Running", startedAt: new Date().toISOString(), agent: { playersOnline: 0, playersMax: 20 } },
+        status: { phase: "Running", startedAt: new Date().toISOString(), storageClassName: input.spec?.storage?.storageClassName ?? "ssd", agent: { playersOnline: 0, playersMax: 20 } },
       });
       servers.push(created);
       return HttpResponse.json(created, { status: 201 });
@@ -136,7 +136,7 @@ export function buildDemoHandlers(base: string): Handler[] {
         const copy = makeServer({
           metadata: { namespace: server.metadata.namespace, name, uid: uid(), creationTimestamp: new Date().toISOString(), annotations: owner() },
           spec,
-          status: { phase: "Running", startedAt: new Date().toISOString(), agent: { playersOnline: 0 } },
+          status: { phase: "Running", startedAt: new Date().toISOString(), storageClassName: spec.storage?.storageClassName ?? "ssd", agent: { playersOnline: 0 } },
         });
         servers.push(copy);
         return HttpResponse.json(copy);

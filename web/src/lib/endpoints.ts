@@ -50,6 +50,7 @@ import type {
   SecuritySettingsResponse,
   ServerEvent,
   StatusReading,
+  StorageClassesResponse,
   ThemeCatalogDetail,
   ThemeCatalogResponse,
   ThemeInstallBody,
@@ -1024,6 +1025,11 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     get: (name: string, cluster?: string, signal?: AbortSignal) => api<GameTemplate>(`/templates/${name}`, { cluster, signal }),
   };
 
+  const StorageClasses = {
+    // The storage a new server can be placed on in this cluster (servers:write).
+    list: (ns?: string) => api<StorageClassesResponse>(withNS("/storage-classes", ns)),
+  };
+
   const Namespaces = {
     list: (cluster?: string, signal?: AbortSignal) => api<NamespacesResponse>("/namespaces", { cluster, signal }),
   };
@@ -1297,7 +1303,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     podStreamPath: (server: string, ns?: string, mode: "live" | "replay" = "replay") =>
       withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs/pod?from=${mode === "live" ? "end" : "start"}`, ns)),
   };
-  return { Servers, Templates, Namespaces, Cluster, Backups, Schedules, Restores, BackupDestinations, SecuritySettings, Players, Files, Logs, Captures: request.Captures, Shares: request.Shares };
+  return { Servers, Templates, Namespaces, StorageClasses, Cluster, Backups, Schedules, Restores, BackupDestinations, SecuritySettings, Players, Files, Logs, Captures: request.Captures, Shares: request.Shares };
 }
 
 /** Capture cluster/namespace once before starting any asynchronous operation. */

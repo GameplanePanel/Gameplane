@@ -171,6 +171,15 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 	if created.Spec.Storage == nil {
 		created.Spec.Storage = &gameplanev1alpha1.GameStorageSpec{}
 	}
+	// Keep the copy on the source's storage, even if the source took a default
+	// that has changed since.
+	class, err := dataVolumeStorageClass(ctx, r.apiReader(), &orig)
+	if err != nil {
+		return r.failOrRequeue(ctx, rs, err)
+	}
+	if class != "" {
+		created.Spec.Storage.StorageClassName = &class
+	}
 	created.Spec.Storage.DataSource = &gameplanev1alpha1.GameDataSource{
 		Kind: "VolumeSnapshot",
 		Name: rs.Status.SnapshotID,

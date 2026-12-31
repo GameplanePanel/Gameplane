@@ -86,7 +86,7 @@ at the bottom. The same events are on the server's **Events** tab.
 | --- | --- |
 | `FailedScheduling`, insufficient cpu or memory | No node has room for the requests. Lower the server's resources, free capacity or add a node. See [sizing](sizing.md). |
 | `FailedScheduling`, node selector or taint | A game worker policy is set and no labeled, tainted worker matches. See [management workers](production-placement.md#management-workers). |
-| `PVCProvisioningFailed`, or the PVC stays Pending | The StorageClass does not exist or cannot provision. `kubectl -n gameplane-games get pvc` and check `operator.gameDataStorage.storageClassName`. |
+| `PVCProvisioningFailed`, or the PVC stays Pending | The StorageClass does not exist or cannot provision. `kubectl -n gameplane-games get pvc` and check `operator.gameDataStorage.storageClassName` and the class typed when the server was created. Create that StorageClass. A new server without saved data can also be deleted and created on another one; if it has data, [move it](server-tasks.md#move-a-server-to-other-storage) instead. |
 | `exceeded quota` on the StatefulSet | The namespace quota is used up. See [tenant namespace quotas](production-placement.md#tenant-namespace-quotas). |
 | No Pod at all, and the server's `SecurityAllowed` condition is False | The template is refused under Restricted pod security (Hostport exposure, a root override that is not allowed, or, with `podSecurity.enforceRestricted=true`, no numeric user). See [pod security](security.md#pod-security) and [server security overrides](security.md#server-security-overrides). |
 | No Pod at all, `PortAllocation` condition is False | The port pool has no free port. See [port pools](networking.md#port-pools). |

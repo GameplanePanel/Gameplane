@@ -1159,7 +1159,7 @@
                               "x": 24,
                               "y": 564,
                               "width": 860,
-                              "height": 54,
+                              "height": 90,
                               "layout": {
                                 "mode": "HORIZONTAL",
                                 "gap": 16,
@@ -1177,7 +1177,7 @@
                                   "x": 0,
                                   "y": 0,
                                   "width": 200,
-                                  "height": 54,
+                                  "height": 90,
                                   "layout": {
                                     "mode": "VERTICAL",
                                     "gap": 4,
@@ -1193,10 +1193,10 @@
                                       "type": "TEXT",
                                       "x": 0,
                                       "y": 0,
-                                      "width": 86,
+                                      "width": 88,
                                       "height": 18,
                                       "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                                      "text": "StorageClass",
+                                      "text": "Storage class",
                                       "font": ["Geist", 400, 14],
                                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
                                     },
@@ -1207,44 +1207,56 @@
                                       "x": 0,
                                       "y": 22,
                                       "width": 200,
-                                      "height": 32,
+                                      "height": 48,
                                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                                      "text": "Leave blank to use the cluster default.",
+                                      "text": "The storage this server’s data is on. To move it, back up and restore onto a new server.",
                                       "font": ["Geist", 400, 12],
                                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                    },
+                                    {
+                                      "name": "DocsLink",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": 74,
+                                      "width": 122,
+                                      "height": 16,
+                                      "fills": [{"type": "SOLID", "color": "#FF8AC4"}],
+                                      "text": "How to move a server",
+                                      "font": ["Geist", 500, 12],
+                                      "variables": {"fills/0/color": "accent/soft-foreground"}
                                     }
                                   ]
                                 },
                                 {
-                                  "id": "1:10651",
-                                  "name": "Input",
-                                  "type": "INSTANCE",
+                                  "name": "Value",
+                                  "type": "FRAME",
                                   "x": 216,
                                   "y": 0,
                                   "width": 644,
                                   "height": 36,
-                                  "component": "Gameplane/Input",
-                                  "componentId": "1:706",
-                                  "fills": [{"type": "SOLID", "color": "#17151A"}],
-                                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
-                                  "strokeWeight": 1,
-                                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
-                                  "cornerRadius": 12,
                                   "layout": {
                                     "mode": "HORIZONTAL",
                                     "gap": 0,
-                                    "padding": [8, 12, 8, 12],
+                                    "padding": [0, 0, 0, 0],
                                     "primary": "MIN",
                                     "counter": "CENTER",
                                     "sizing": ["FIXED", "FIXED"]
                                   },
                                   "layoutGrow": 1,
-                                  "variables": {
-                                    "cornerRadius": "radius/xl",
-                                    "fills/0/color": "field/background",
-                                    "strokes/0/color": "field/border"
-                                  },
-                                  "texts": ["fast-ssd"]
+                                  "children": [
+                                    {
+                                      "name": "StorageClassValue",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": 9,
+                                      "width": 54,
+                                      "height": 18,
+                                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                      "text": "fast-ssd",
+                                      "font": ["Geist", 400, 14],
+                                      "variables": {"fills/0/color": "foreground/foreground"}
+                                    }
+                                  ]
                                 }
                               ]
                             }
