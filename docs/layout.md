@@ -108,6 +108,7 @@ makes.
 | `gameaction` | Library | flat root package | matches |
 | `gameproto` | Library | flat root package | matches |
 | `gameversion` | Library | flat root package | matches |
+| `modulenotes` | Library | flat root package | matches |
 | `netguard` | Library | flat root package | matches |
 | `telemetryschema` | Library | flat root package | matches |
 | `themepkg` | Library | flat root package | matches |

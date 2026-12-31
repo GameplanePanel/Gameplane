@@ -134,6 +134,7 @@ modules/<name>/
 ├── template.yaml   # GameTemplate manifest (metadata.name = module name)
 ├── module.yaml     # Module metadata (see schema below)
 ├── README.md       # rendered in the catalog detail drawer
+├── changelog.yaml  # release notes, shown before an update (see Release notes)
 └── icon.png        # optional, 256×256 recommended
 ```
 
@@ -156,10 +157,10 @@ GameplanePanel/module repo's own CI, not in this repo's `make check-specs`.
 
 ### Editor schemas
 
-Both YAML files carry a first-line `# yaml-language-server: $schema=…` modeline
+The YAML files carry a first-line `# yaml-language-server: $schema=…` modeline
 pointing at JSON Schemas under `modules/.schema/`, so editors (VS Code's
 `redhat.vscode-yaml`) validate and autocomplete them instead of guessing an
-unrelated schema. `module.schema.json` is hand-maintained; `gametemplate.schema.json`
+unrelated schema. `module.schema.json` and `changelog.schema.json` are hand-maintained; `gametemplate.schema.json`
 is **generated from the GameTemplate CRD** — after changing CRD spec fields,
 regenerate and commit it (in the submodule):
 
@@ -216,6 +217,58 @@ Field rules:
   reconcile with an `IncompatibleOperator` condition. The check is skipped
   for `dev`/unversioned operator builds.
 
+## Release notes (`changelog.yaml`)
+
+People who update a module see its release notes first. Write them in an
+optional `changelog.yaml` beside `module.yaml`, with one entry for each version,
+newest first:
+
+```yaml
+# yaml-language-server: $schema=../.schema/changelog.schema.json
+apiVersion: gameplane.local/module-changelog/v1
+releases:
+  - version: 2.0.0
+    date: 2026-12-25          # optional
+    important: true           # optional, false by default
+    notes: |
+      The world now lives on the server's storage. Copy it there **before**
+      you update, or it is lost:
+
+      ```sh
+      kubectl exec -n "$NS" "$SERVER-0" -c game -- cp -a /old/world/. /data/world/
+      ```
+  - version: 1.0.6
+    notes: Refreshed the game server image.
+```
+
+Keep the entries of earlier versions. Someone who skips five versions then
+finds all five notes in the newest bundle.
+
+**When to set `important: true`:** when the reader must do something before or
+after the update, can lose data, or loses something that worked. A new game
+version or a new setting is not important by itself. An important note should
+say what to do, whether to do it before or after the update, and what happens
+otherwise. If everything is important, people stop reading.
+
+**What the text can contain:** paragraphs, lists (`-` or `1.`), `**bold**`,
+`` `code` ``, fenced command blocks and `[text](https://…)` links. Anything else,
+HTML included, shows as typed. Write it for the person who runs the server, not
+for the person who reads the commits.
+
+**Limits:** 256 KiB for the file, 200 releases, 8 KiB for one note. Versions are
+full semantic versions, each appears once, and none is newer than the one in
+`module.yaml`.
+
+`gp-module validate` checks the file:
+
+| Rule | Level | When |
+| --- | --- | --- |
+| `release-note-missing` | warning | there is no file, or no entry for the current version |
+| `changelog-invalid` | error | the file breaks a rule above; the finding names the line |
+
+`gp-module init` writes a first entry. Older Gameplane versions ignore the file,
+so a module that has one still installs there.
+
 ## Bundle format (OCI artifact)
 
 A module bundle is a single OCI artifact:
@@ -225,6 +278,7 @@ A module bundle is a single OCI artifact:
 | `module.yaml`    | yes      | `application/vnd.gameplane.module.metadata.v1+yaml`     |
 | `template.yaml`  | yes      | `application/vnd.gameplane.module.template.v1+yaml`     |
 | `README.md`      | no       | `application/vnd.gameplane.module.readme.v1+md`         |
+| `changelog.yaml` | no       | `application/vnd.gameplane.module.changelog.v1+yaml`    |
 | `icon.png`       | no       | `image/png`                                           |
 | `locales/<tag>.json` | no   | `application/vnd.gameplane.module.locale.v1+json`       |
 
@@ -306,6 +360,7 @@ oras push \
   module.yaml:application/vnd.gameplane.module.metadata.v1+yaml \
   template.yaml:application/vnd.gameplane.module.template.v1+yaml \
   README.md:application/vnd.gameplane.module.readme.v1+md \
+  changelog.yaml:application/vnd.gameplane.module.changelog.v1+yaml \
   icon.png:image/png \
   locales/fr.json:application/vnd.gameplane.module.locale.v1+json
 ```
@@ -2414,7 +2469,7 @@ when opting modules into this field.
 ## Testing a new module locally
 
 ```sh
-# 1. write modules/<name>/{template.yaml,module.yaml,README.md}
+# 1. write modules/<name>/{template.yaml,module.yaml,README.md,changelog.yaml}
 # 2. push to the local kind registry
 modules/build.sh push --registry localhost:5001 --name <name>
 

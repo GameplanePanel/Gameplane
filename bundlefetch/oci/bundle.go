@@ -21,6 +21,8 @@ const (
 	MediaTypeReadme   = "application/vnd.gameplane.module.readme.v1+md"
 	MediaTypeIconPNG  = "image/png"
 	MediaTypeLocale   = "application/vnd.gameplane.module.locale.v1+json"
+	// MediaTypeChangelog types the module's release notes (spec 059).
+	MediaTypeChangelog = "application/vnd.gameplane.module.changelog.v1+yaml"
 
 	// AnnotationTitle is the OCI annotation that carries each layer's
 	// filename inside the bundle (e.g. "module.yaml"). Pull keys the
@@ -31,10 +33,11 @@ const (
 	// LayerNameMetadata, etc. duplicate the modsrc.File* canonical
 	// filenames at the OCI layer-annotation level (this package cannot
 	// import modsrc — modsrc wraps this client).
-	LayerNameMetadata = "module.yaml"
-	LayerNameTemplate = "template.yaml"
-	LayerNameReadme   = "README.md"
-	LayerNameIcon     = "icon.png"
+	LayerNameMetadata  = "module.yaml"
+	LayerNameTemplate  = "template.yaml"
+	LayerNameReadme    = "README.md"
+	LayerNameIcon      = "icon.png"
+	LayerNameChangelog = "changelog.yaml"
 )
 
 // Per-layer size caps for the non-locale layers. Pull checks the size the
@@ -46,13 +49,16 @@ const (
 	MaxTemplateLayerSize = 4 * 1024 * 1024
 	MaxReadmeLayerSize   = 1024 * 1024
 	MaxIconLayerSize     = 1024 * 1024
+	// MaxChangelogLayerSize bounds the release notes. A larger layer does not
+	// fail the pull: see OversizedChangelog.
+	MaxChangelogLayerSize = 256 * 1024
 
 	// MaxBundleSize bounds the declared size of every layer Pull reads, locale
 	// layers included. It is the sum of the per-layer caps plus
 	// MaxLocaleTotalSize, so a bundle within every individual cap and the
 	// locale budget always fits.
 	MaxBundleSize = MaxMetadataLayerSize + MaxTemplateLayerSize + MaxReadmeLayerSize +
-		MaxIconLayerSize + MaxLocaleTotalSize
+		MaxIconLayerSize + MaxChangelogLayerSize + MaxLocaleTotalSize
 )
 
 // layerSizeLimit returns the size cap of a known non-locale layer title.
@@ -66,9 +72,17 @@ func layerSizeLimit(title string) (int64, bool) {
 		return MaxReadmeLayerSize, true
 	case LayerNameIcon:
 		return MaxIconLayerSize, true
+	case LayerNameChangelog:
+		return MaxChangelogLayerSize, true
 	}
 	return 0, false
 }
+
+// OversizedChangelog is stored in Pull's title-keyed map in place of release
+// notes larger than MaxChangelogLayerSize. The blob is never read. The notes are
+// an extra, so their size must not block an install; the marker is not a valid
+// changelog, so the module's notes are reported as damaged instead of missing.
+var OversizedChangelog = []byte("gameplane:oversized-changelog")
 
 // Locale layers carry module translations. Each is titled
 // "locales/<tag>.json" and typed MediaTypeLocale.

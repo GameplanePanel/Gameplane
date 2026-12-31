@@ -2,7 +2,7 @@
 
 **Status:** Active Development  
 **Module / command:** `github.com/GameplanePanel/gameplane/gp-module`  
-**Dependencies:** `gopkg.in/yaml.v3`, `k8s.io/apimachinery`, in-repo `i18n`, `themepkg` and `gameversion` (Go 1.27+)
+**Dependencies:** `gopkg.in/yaml.v3`, `k8s.io/apimachinery`, in-repo `i18n`, `themepkg`, `gameversion` and `modulenotes` (Go 1.27+)
 
 ## Purpose
 
@@ -16,7 +16,7 @@
 
 ## Responsibilities
 
-- Generate valid `module.yaml`, `template.yaml`, `README.md`, and `icon.png` from archetype definitions.
+- Generate valid `module.yaml`, `template.yaml`, `README.md`, `changelog.yaml` (a first note for 1.0.0) and `icon.png` from archetype definitions.
 - Enforce Kubernetes DNS-1123 label naming standards: 1–63 characters, matching `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`.
 - Perform static preflight checks completely offline without network or cluster connectivity.
 - Parse YAML AST to report exact file and line numbers for all diagnostic findings.
@@ -28,6 +28,8 @@
 - Show the resolved security defaults, the ownership policy and the risky settings with their reasons in `preview` output. `internal/preview/security.go` (`buildSecurityPreview`) builds the block; `Result.Security` in `internal/preview/preview.go` carries it and `FormatHuman` prints it. With `fsGroup` set and no policy, the resolved ownership policy is `OnlyWhenWrong` (built-in default); a policy without `fsGroup` is flagged as having no effect.
 
 - Check the template's `spec.customVersion` (spec 050) offline: `validateCustomVersion` in `internal/validator/custom_version.go` runs the shared `gameversion.CheckRule` (anchored, portable pattern; unique loaders; increasing bounds with an open last range) under `custom-version-invalid` (error), requires every custom version image to be pinned by digest (`image-unpinned`, error), and warns under `custom-version-loader-unknown` about a loader that no `spec.versions` entry and no `capabilities.mods.loaders` key names. The shared `VersionEnvironmentAllowed` check rejects a `versionEnv` that also controls a password, provider credential, mod ID list or modpack. The resolver enforces the CRD limits on loader IDs, environment variable names and typed versions.
+
+- Check `changelog.yaml` (spec 059): `validateChangelog` in `internal/validator/changelog.go` runs the shared `modulenotes.Parse`. A damaged file is `changelog-invalid` (error, with the line), so is a list that is not newest first; no file or no note for the current version is `release-note-missing` (warning). `package` ships the file in the archive and as an OCI layer (`application/vnd.gameplane.module.changelog.v1+yaml`).
 
 ## Non-goals / boundaries
 
@@ -74,6 +76,7 @@ gp-module/
 │   │   ├── srv.go                # spec.srv checks (spec 046)
 │   │   ├── server_access.go      # server access declarations (spec 039)
 │   │   ├── report.go             # Diagnostic formatter and JSON reporter
+│   │   ├── changelog.go          # changelog.yaml checks (spec 059)
 │   │   ├── locales.go            # locales/<tag>.json validation (rule locale-invalid)
 │   │   └── validator_test.go     # Validator unit tests
 │   ├── i18n/

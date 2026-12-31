@@ -1,0 +1,8 @@
+# Coverage threshold gate for the shared modulenotes module: the module
+# changelog rules shared by the operator, the API and gp-module (spec 059).
+profile: coverage/unit.out
+github-action-output: false
+threshold:
+  file: 0
+  package: 0
+  total: 90

@@ -62,13 +62,13 @@ Annotations rather than status, because the panel must write "dismissed" and doe
 
 ## R6: Refusing an unconfirmed update
 
-**Decision**: the existing update route takes an optional confirmation and answers `409 Conflict` with a code and the full window content when it is missing or outdated.
+**Decision** (changed 2026-12-31, OD-4): a new route `POST /modules/{name}/update` takes an optional confirmation and answers `409 Conflict` with a code and the full window content when it is missing or outdated. The existing `PATCH /modules/{name}` never refuses for this reason.
 
-**Rationale**: requests without important notes stay exactly as they are. `409` is already how this handler reports "not in this state". The content in the answer lets a script or the mobile app show the notes with no second call (FR-013).
+**Rationale**: v1 may not start refusing what it accepted (`docs/api-versioning.md`). `409` is already how this handler reports "not in this state". The content in the answer lets a script or the mobile app show the notes with no second call (FR-013).
 
 The check needs only the catalog status: `importantVersions` between the installed and the requested version. It still works if the notes text cannot be read.
 
-**Alternatives considered**: a separate route for confirmed updates, which leaves the old one open; an admission webhook, which would also stop deliberate versions from Git (FR-018).
+**Alternatives considered**: a refusal on the existing route, which breaks v1; a v2 of the route, which protects scripts on v1 no better; an admission webhook, which would also stop deliberate versions from Git (FR-018).
 
 ## R7: Which servers restart
 

@@ -210,6 +210,7 @@ func ValidateFiles(dirName string, files map[string][]byte, opts ValidateOptions
 		}
 	}
 
+	findings = append(findings, validateChangelog(files)...)
 	findings = append(findings, validateLocales(files)...)
 	findings = append(findings, validateLocaleIDs(files)...)
 

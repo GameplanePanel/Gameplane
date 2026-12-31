@@ -1,0 +1,15 @@
+# System dependencies for modulenotes (spec 059). Language libraries stay in go.mod/package.json.
+
+component = "modulenotes"
+
+[[dep]]
+name = "go"
+kind = "toolchain"
+version = "go"
+reason = "Compiles and tests the modulenotes module (go.work)."
+
+[[dep]]
+name = "golangci-lint"
+kind = "cli"
+version = "golangci_lint"
+reason = "make lint-go runs golangci-lint in this module (GO_MODULES in Makefile)."

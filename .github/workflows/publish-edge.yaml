@@ -30,6 +30,7 @@ on:
       - "gameaction/**"
       - "gameproto/**"
       - "gameversion/**"
+      - "modulenotes/**"
       - "addon/**"
       - "telemetryschema/**"
       - "themepkg/**"
