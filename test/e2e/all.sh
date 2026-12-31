@@ -185,7 +185,8 @@ web_live() {
     bash e2e/install-chromium.sh
     npm run i18n:compile
     npm run i18n:manifest
-    CI=1 GAMEPLANE_E2E_TARGET=live VITE_I18N_FIXTURES=1 npm run test:e2e:live 2>&1 | tee "${OUT}/web-live.log"
+    CI=1 GAMEPLANE_E2E_TARGET=live VITE_I18N_FIXTURES=1 ../hack/with-panel.sh --context "kind-${CLUSTER}" \
+        npm run test:e2e:live 2>&1 | tee "${OUT}/web-live.log"
 }
 
 # The drill on the local images; deploy/kind/drill-values.yaml names their tag.

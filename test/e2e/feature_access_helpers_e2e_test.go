@@ -14,7 +14,10 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 const featureAccessSystemNS = "gameplane-system"
@@ -69,6 +72,23 @@ func featureAccessImage(t *testing.T, component string) string {
 		t.Fatalf("unexpected API image %q", image)
 	}
 	return image[:slash+1] + component + image[colon:]
+}
+
+// featureAccessCertificate issues a certificate from the install's CA and puts
+// it in a Secret of ns until the test ends.
+func featureAccessCertificate(t *testing.T, ns, name string, request pki.Request) {
+	t.Helper()
+	material, err := envInstance.issueCertificate(t.Context(), featureAccessSystemNS, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := envInstance.K8s.CoreV1().Secrets(ns)
+	if _, err := secrets.Create(t.Context(), &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name}, Data: map[string][]byte{
+		pki.CertFile: material.Cert, pki.KeyFile: material.Key, pki.CAFile: material.CA,
+	}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create Secret %s: %v", name, err)
+	}
+	t.Cleanup(func() { _ = secrets.Delete(context.WithoutCancel(t.Context()), name, metav1.DeleteOptions{}) })
 }
 
 // featureAccessReply is a response whose body is already read and closed.
