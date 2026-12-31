@@ -327,40 +327,7 @@ func TestRestoreUpload_CopyFailureLeavesServerStopped(t *testing.T) {
 	ns := newNamespace(t)
 	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
 	bootstrapUploadFixtures(t, ns)
-	ctx := context.Background()
-	if err := k8sClient.Create(ctx, buildUploadRestore(ns, "rs-copy", "")); err != nil {
-		t.Fatalf("create restore: %v", err)
-	}
-
-	eventually(t, func() (bool, string) {
-		_, err := getPodIfPresent(ns, "rs-copy-receive")
-		return err == nil, "waiting for receiver pod"
-	})
-	finishWorkerPod(t, ns, "rs-copy-receive", corev1.PodSucceeded, workerSummary(t, "gameplane", "minecraft", "primary"))
-	eventually(t, func() (bool, string) {
-		r := getRestore(t, ns, "rs-copy")
-		return r.Status.Phase == gameplanev1alpha1.RestorePhaseAwaitingConfirmation, describeRestoreStatus(r)
-	})
-
-	r := getRestore(t, ns, "rs-copy")
-	if warnings := r.Status.Upload.Warnings; len(warnings) != 1 || !strings.Contains(warnings[0], "archive has no build evidence") {
-		t.Fatalf("confirmation warnings for archive without runtime evidence = %q", warnings)
-	}
-	r.Spec.Upload.Confirmed = true
-	if err := k8sClient.Update(ctx, r); err != nil {
-		t.Fatalf("confirm restore: %v", err)
-	}
-
-	eventually(t, func() (bool, string) {
-		return getGameServer(t, ns, "smp").Spec.Suspend, "waiting for spec.suspend"
-	})
-	markGameServerPhase(t, ns, "smp", gameplanev1alpha1.GameServerPhaseSuspended)
-	createStoppedRestoreStatefulSet(t, ns, "smp")
-
-	eventually(t, func() (bool, string) {
-		_, err := getPodIfPresent(ns, "rs-copy-copy")
-		return err == nil, "waiting for copy pod"
-	})
+	uploadUntilCopyPod(t, ns, "rs-copy")
 	finishWorkerPod(t, ns, "rs-copy-copy", corev1.PodFailed, `{"error":"disk full","copiedVolumes":[]}`)
 
 	eventually(t, func() (bool, string) {
@@ -391,4 +358,43 @@ func getPodIfPresent(ns, name string) (*corev1.Pod, error) {
 		return nil, err
 	}
 	return &pod, nil
+}
+
+// uploadUntilCopyPod uploads, confirms and fences until the copy Pod of rsName exists.
+func uploadUntilCopyPod(t *testing.T, ns, rsName string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := k8sClient.Create(ctx, buildUploadRestore(ns, rsName, "")); err != nil {
+		t.Fatalf("create restore: %v", err)
+	}
+
+	eventually(t, func() (bool, string) {
+		_, err := getPodIfPresent(ns, rsName+"-receive")
+		return err == nil, "waiting for receiver pod"
+	})
+	finishWorkerPod(t, ns, rsName+"-receive", corev1.PodSucceeded, workerSummary(t, "gameplane", "minecraft", "primary"))
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, rsName)
+		return r.Status.Phase == gameplanev1alpha1.RestorePhaseAwaitingConfirmation, describeRestoreStatus(r)
+	})
+
+	r := getRestore(t, ns, rsName)
+	if warnings := r.Status.Upload.Warnings; len(warnings) != 1 || !strings.Contains(warnings[0], "archive has no build evidence") {
+		t.Fatalf("confirmation warnings for archive without runtime evidence = %q", warnings)
+	}
+	r.Spec.Upload.Confirmed = true
+	if err := k8sClient.Update(ctx, r); err != nil {
+		t.Fatalf("confirm restore: %v", err)
+	}
+
+	eventually(t, func() (bool, string) {
+		return getGameServer(t, ns, "smp").Spec.Suspend, "waiting for spec.suspend"
+	})
+	markGameServerPhase(t, ns, "smp", gameplanev1alpha1.GameServerPhaseSuspended)
+	createStoppedRestoreStatefulSet(t, ns, "smp")
+
+	eventually(t, func() (bool, string) {
+		_, err := getPodIfPresent(ns, rsName+"-copy")
+		return err == nil, "waiting for copy pod"
+	})
 }

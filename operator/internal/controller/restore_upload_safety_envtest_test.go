@@ -1,0 +1,161 @@
+//go:build envtest
+
+package controller
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
+)
+
+// requireUploadFailed waits for the Restore to fail with a message holding
+// every part, and checks the server stays stopped.
+func requireUploadFailed(t *testing.T, ns, rsName string, parts ...string) *gameplanev1alpha1.Restore {
+	t.Helper()
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, rsName)
+		if r.Status.Phase != gameplanev1alpha1.RestorePhaseFailed {
+			return false, describeRestoreStatus(r)
+		}
+		for _, p := range parts {
+			if !strings.Contains(r.Status.Message, p) {
+				return false, "message: " + r.Status.Message
+			}
+		}
+		return true, ""
+	})
+	if gs := getGameServer(t, ns, "smp"); !gs.Spec.Suspend {
+		t.Fatal("server was resumed after a failed copy")
+	}
+	return getRestore(t, ns, rsName)
+}
+
+// failRollbackPod ends a rollback worker Failed, finished three minutes ago so
+// the next attempt is due at once.
+func failRollbackPod(t *testing.T, ns, name string) {
+	t.Helper()
+	var pod corev1.Pod
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: name}, &pod); err != nil {
+		t.Fatalf("get pod %s: %v", name, err)
+	}
+	pod.Status.Phase = corev1.PodFailed
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+		Name: "worker",
+		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			ExitCode:   1,
+			Message:    `{"copiedVolumes":[],"error":"target mount: input/output error","safetyCopy":"rollback-failed","rollbackError":"target mount: input/output error","touchedVolumes":["primary"]}`,
+			FinishedAt: metav1.NewTime(time.Now().Add(-3 * time.Minute)),
+		}},
+	}}
+	if err := k8sClient.Status().Update(context.Background(), &pod); err != nil {
+		t.Fatalf("fail pod %s: %v", name, err)
+	}
+}
+
+func waitForPod(t *testing.T, ns, name string) {
+	t.Helper()
+	eventually(t, func() (bool, string) {
+		_, err := getPodIfPresent(ns, name)
+		return err == nil, "waiting for pod " + name
+	})
+}
+
+// A copy worker that put every volume back reports it; the restore fails with
+// that and the staging claim goes.
+func TestRestoreUpload_RolledBackCopyKeepsServerStopped(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	uploadUntilCopyPod(t, ns, "rs-back")
+	finishWorkerPod(t, ns, "rs-back-copy", corev1.PodFailed,
+		`{"copiedVolumes":[],"error":"volume \"primary\": disk full","safetyCopy":"rolled-back","restoredVolumes":["primary"]}`)
+
+	r := requireUploadFailed(t, ns, "rs-back", `copy failed: volume "primary": disk full`, "the server's data was put back as it was")
+	if sc := r.Status.Upload.SafetyCopy; sc == nil || sc.Phase != gameplanev1alpha1.SafetyCopyRolledBack || sc.RollbackAttempts != 0 {
+		t.Fatalf("safety copy status = %+v", sc)
+	}
+	requireNoStagingClaim(t, ns, "rs-back")
+}
+
+// A copy worker killed without a report is followed by a rollback worker.
+func TestRestoreUpload_KilledCopyIsRolledBack(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	uploadUntilCopyPod(t, ns, "rs-kill")
+	finishWorkerPod(t, ns, "rs-kill-copy", corev1.PodFailed, "")
+
+	waitForPod(t, ns, "rs-kill-rollback-1")
+	pod, err := getPodIfPresent(ns, "rs-kill-rollback-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(append(pod.Spec.Containers[0].Command, pod.Spec.Containers[0].Args...), " "), "rollback") {
+		t.Fatalf("rollback pod runs %v %v", pod.Spec.Containers[0].Command, pod.Spec.Containers[0].Args)
+	}
+	finishWorkerPod(t, ns, "rs-kill-rollback-1", corev1.PodSucceeded, `{"copiedVolumes":[],"safetyCopy":"rolled-back","restoredVolumes":["primary"]}`)
+
+	r := requireUploadFailed(t, ns, "rs-kill", "the server's data was put back as it was")
+	if sc := r.Status.Upload.SafetyCopy; sc == nil || sc.Phase != gameplanev1alpha1.SafetyCopyRolledBack || sc.RollbackAttempts != 1 {
+		t.Fatalf("safety copy status = %+v", sc)
+	}
+	requireNoStagingClaim(t, ns, "rs-kill")
+}
+
+// After three failed rollback workers the staging claim is kept, without its
+// owner, so neither the failure nor deleting the Restore removes it.
+func TestRestoreUpload_FailedRollbacksKeepStagingClaim(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	uploadUntilCopyPod(t, ns, "rs-keep")
+	finishWorkerPod(t, ns, "rs-keep-copy", corev1.PodFailed, "")
+	for _, name := range []string{"rs-keep-rollback-1", "rs-keep-rollback-2", "rs-keep-rollback-3"} {
+		waitForPod(t, ns, name)
+		failRollbackPod(t, ns, name)
+	}
+
+	r := requireUploadFailed(t, ns, "rs-keep", "failed 3 times", "input/output error", "volumes primary of smp may be partly replaced", "kept on claim rs-keep-staging until an administrator deletes it")
+	sc := r.Status.Upload.SafetyCopy
+	if sc == nil || sc.Phase != gameplanev1alpha1.SafetyCopyKept || sc.KeptClaimName != "rs-keep-staging" || sc.KeepUntil != nil || sc.RollbackAttempts != 3 {
+		t.Fatalf("safety copy status = %+v", sc)
+	}
+	var pvc corev1.PersistentVolumeClaim
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: "rs-keep-staging"}, &pvc); err != nil {
+		t.Fatalf("kept claim: %v", err)
+	}
+	if !pvc.DeletionTimestamp.IsZero() || len(pvc.OwnerReferences) != 0 || pvc.Labels[safetyCopyKeptLabel] != "true" ||
+		pvc.Annotations[recoveryPointRestoreNameAnnotation] != "rs-keep" || pvc.Annotations[recoveryPointRestoreUIDAnnotation] != string(r.UID) {
+		t.Fatalf("kept claim = %+v", pvc.ObjectMeta)
+	}
+}
+
+// A copy Pod deleted while it ran is followed by a rollback worker.
+func TestRestoreUpload_DeletedCopyPodIsRolledBack(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	uploadUntilCopyPod(t, ns, "rs-del")
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, "rs-del")
+		return safetyCopyPhase(r) == gameplanev1alpha1.SafetyCopyTaking, describeRestoreStatus(r)
+	})
+	pod, err := getPodIfPresent(ns, "rs-del-copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Delete(context.Background(), pod); err != nil {
+		t.Fatalf("delete copy pod: %v", err)
+	}
+	waitForPod(t, ns, "rs-del-rollback-1")
+	finishWorkerPod(t, ns, "rs-del-rollback-1", corev1.PodSucceeded, `{"copiedVolumes":[],"safetyCopy":"rolled-back","restoredVolumes":["primary"]}`)
+	requireUploadFailed(t, ns, "rs-del", "the server's data was put back as it was")
+	requireNoStagingClaim(t, ns, "rs-del")
+}

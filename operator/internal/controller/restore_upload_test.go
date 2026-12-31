@@ -53,7 +53,7 @@ func TestUploadStagingSize(t *testing.T) {
 		{"tiny archive floors at 1Gi", 1, 0, gi},
 		{"exact GiB stays", gi/2 + gi/2, 0, gi},
 		{"one byte over rounds up", gi, 1, 2 * gi},
-		{"archive plus target", 3 * gi, 2 * gi, 5 * gi},
+		{"archive plus twice the target (unpacked content and safety copy)", 3 * gi, 2 * gi, 7 * gi},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
