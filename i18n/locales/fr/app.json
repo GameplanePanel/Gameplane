@@ -13055,17 +13055,9 @@
     "defaultMessage": "CPU",
     "description": "Resources: field label for the number of CPU cores reserved for the server; CPU is a technical term, usually left untranslated"
   },
-  "web.routes.tabs.settings.resources.fast_ssd": {
-    "defaultMessage": "fast-ssd",
-    "description": "Resources: example placeholder in the StorageClass box; an example class name, not a default"
-  },
   "web.routes.tabs.settings.resources.invalid_quantity_e_g_10gi": {
     "defaultMessage": "Quantité non valide (par ex. \"10Gi\").",
     "description": "Resources: validation error under the storage size box when the value is not a valid quantity such as 10Gi"
-  },
-  "web.routes.tabs.settings.resources.leave_blank_to_use_the_cluster_default": {
-    "defaultMessage": "Laisser vide pour utiliser la valeur par défaut du cluster.",
-    "description": "Resources: hint under the StorageClass field saying a blank value uses the cluster default storage class"
   },
   "web.routes.tabs.settings.resources.limit_the_most_cpu_this_server_can_use": {
     "defaultMessage": "Limite : le maximum de CPU que ce serveur peut utiliser.",
@@ -13110,10 +13102,6 @@
   "web.routes.tabs.settings.resources.storage_size": {
     "defaultMessage": "Taille de stockage",
     "description": "Resources: field label for the size of the server's persistent storage; the accessible name of its box is the same"
-  },
-  "web.routes.tabs.settings.resources.storageclass": {
-    "defaultMessage": "StorageClass",
-    "description": "Resources: field label for the optional storage class that provides the server's storage; the hint below says blank uses the cluster default"
   },
   "web.routes.tabs.settings.resources.when_a_node_runs_out_of_memory_servers": {
     "defaultMessage": "Quand un nœud manque de mémoire, les serveurs au-delà de leur réservation sont arrêtés en premier. Gardez-la proche de la consommation réelle.",
