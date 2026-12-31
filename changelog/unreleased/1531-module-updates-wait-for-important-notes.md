@@ -8,3 +8,4 @@ from the command line, run
 the module keeps following afterwards. Modules with a fixed `spec.version` and
 modules without release notes behave as before. The metric
 `gameplane_modules_held` counts the modules that wait.
+[PR #1531](https://github.com/GameplanePanel/Gameplane/pull/1531)
