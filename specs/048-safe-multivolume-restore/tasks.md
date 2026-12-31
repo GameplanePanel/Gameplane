@@ -71,8 +71,8 @@
 
 ## Phase 5: User Story 3 — the user knows what is at stake (P2)
 
-- [ ] T021 [US3] Design pass in `design.fig` (OpenPencil only, rules 1-2; `pen-canvas-layout`, `pen-componentize`): upload dialog confirm note ("If the copy fails, the old data is put back and the server stays stopped."), failed screen "Old data put back", failed screen with kept claim and date; light, dark, mobile; run `hack/design/fig-export.ts`; send the export to valgul for approval
-- [ ] T022 [US3] After approval: replace `replaces_partial`, `failed_subtitle`, `failed_hint` with the new keys in `i18n/locales/en/app.json` and `web/src/components/backups/UploadBackupDialog.tsx`; show the kept claim and date from `status.upload.safetyCopy`; mirror the status type in `web/src/types.ts`
+- [X] T021 [US3] Design pass in `design.fig` (OpenPencil only, rules 1-2; `pen-canvas-layout`, `pen-componentize`): upload dialog confirm note ("If the copy fails, the old data is put back and the server stays stopped."), failed screen "Old data put back", failed screen with kept claim and date; light, dark, mobile; run `hack/design/fig-export.ts`; send the export to valgul for approval
+- [X] T022 [US3] After approval: replace `replaces_partial`, `failed_subtitle`, `failed_hint` with the new keys in `i18n/locales/en/app.json` and `web/src/components/backups/UploadBackupDialog.tsx`; show the kept claim and date from `status.upload.safetyCopy`; mirror the status type in `web/src/types.ts`
 - [ ] T023 [US3] Web unit tests (after sign-off) for the three texts; browser smoke test of the dialog at sonnet (rule 13)
 
 ---
