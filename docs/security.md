@@ -1646,6 +1646,14 @@ identity has no Secret or ConfigMap permissions in the release namespace.
 Module upload and translation ConfigMaps live beside the API-managed credentials.
 Admission denies persistent ServiceAccount token Secrets in protected namespaces. See the
 [native credential upgrade procedure](install.md#upgrading-native-api-credentials).
+
+A server's environment form lists the Secrets it can reference. The API returns
+names and key names only, never a value, and only for Secrets that belong to
+that server alone. The caller needs `servers:write` and the full view of the
+server, the same as for saving. Address pools and managed namespaces follow the
+same rule: whoever may change the field can read its list, nobody else, and no
+MCP token.
+
 Standalone panels store their labelled management credentials, including remote
 kubeconfigs, gateway keys, OIDC client secrets, notification credentials, and mod
 registry keys, as AES-GCM ciphertext in SQL. They use a persistent 32-byte key.

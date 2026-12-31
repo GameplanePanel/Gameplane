@@ -266,6 +266,40 @@ the `gameplane-security-settings` ConfigMap only. Register the cluster with
 `operator.controlPlaneNamespace` if you set one, otherwise to its release
 namespace, for example `gameplane-system`. It defaults to `gameplane`.
 
+### Address pool names
+
+The address pool field lists the pools of the server's cluster. On a remote
+cluster this grant is optional: without it the field stays a text box. Create
+these in the **remote cluster** and bind both to the registered identity. The
+Role goes in the namespace that holds the `gameplane-security-settings`
+ConfigMap, see [Remote security settings](#remote-security-settings).
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gameplane-central-address-manager
+  namespace: gameplane-system
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [gameplane-address-manager]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gameplane-central-address-pools
+rules:
+  # Keep the rule of the address manager this cluster uses.
+  - apiGroups: [metallb.io]
+    resources: [ipaddresspools]
+    verbs: [get, list]
+  - apiGroups: [cilium.io]
+    resources: [ciliumloadbalancerippools]
+    verbs: [get, list]
+```
+
 ### Optional OpenEBS thin-pool capacity
 
 Without an explicit pool reference, inventory reports node ephemeral-storage
