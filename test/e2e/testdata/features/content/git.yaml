@@ -1,0 +1,67 @@
+# A Git repository served over SSH. The test creates the Secret
+# e2e-content-git-keys and the ConfigMap e2e-content-git-bundle (the module
+# directory's files). Tag v1 holds version 0.1.0; master has moved on to 0.2.0.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-content-git
+  namespace: gameplane-system
+  labels: { app.kubernetes.io/name: e2e-content-git }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: e2e-content-git }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: e2e-content-git }
+    spec:
+      containers:
+        - name: git
+          image: alpine:3.22
+          command: ["sh", "-ec"]
+          args:
+            - |
+              apk add --no-cache openssh-server git
+              adduser -D git
+              echo git:unused | chpasswd
+              git config --global user.email e2e@example.invalid
+              git config --global user.name e2e
+              git config --global init.defaultBranch master
+              git init -q /tmp/work
+              mkdir /tmp/work/e2e-content-git
+              cp -L /bundle/* /tmp/work/e2e-content-git/
+              cd /tmp/work
+              git add . && git commit -qm v1 && git tag v1
+              sed -i 's/0\.1\.0/0.2.0/g' e2e-content-git/*
+              git commit -qam v2
+              git clone -q --bare /tmp/work /home/git/repo.git
+              mkdir -p /home/git/.ssh
+              cp /keys/id.pub /home/git/.ssh/authorized_keys
+              chmod 700 /home/git/.ssh
+              chown -R git:git /home/git
+              cp /keys/host_key /etc/ssh/ssh_host_ed25519_key
+              chmod 600 /etc/ssh/ssh_host_ed25519_key
+              exec /usr/sbin/sshd -D -e -h /etc/ssh/ssh_host_ed25519_key -o PasswordAuthentication=no
+          ports:
+            - { name: ssh, containerPort: 22 }
+          readinessProbe:
+            tcpSocket: { port: ssh }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: keys, mountPath: /keys }
+            - { name: bundle, mountPath: /bundle }
+      volumes:
+        - name: keys
+          secret: { secretName: e2e-content-git-keys }
+        - name: bundle
+          configMap: { name: e2e-content-git-bundle }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-content-git
+  namespace: gameplane-system
+spec:
+  selector: { app.kubernetes.io/name: e2e-content-git }
+  ports:
+    - { name: ssh, port: 22, targetPort: ssh }

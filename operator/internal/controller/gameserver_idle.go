@@ -41,6 +41,11 @@ const (
 	IdleWakeRequestedAnnotation = "gameplane.local/idle-wake-requested"
 	IdleWakeCompletedAnnotation = "gameplane.local/idle-wake-completed"
 
+	// idleLastWakeAnnotation holds the RFC3339 time of the last wake. It is
+	// written in the same patch that acknowledges the wake, so the time
+	// survives when the later status write of that reconcile fails.
+	idleLastWakeAnnotation = "gameplane.local/idle-last-wake"
+
 	// defaultIdleAfter matches the CRD default for spec.idle.afterMinutes and
 	// applies when the field is unset.
 	defaultIdleAfter = 30 * time.Minute
@@ -355,10 +360,9 @@ func (r *GameServerReconciler) reconcileIdle(
 			t := gs.Status.Idle.EmptySince.Time
 			in.emptySince = &t
 		}
-		if gs.Status.Idle.LastWakeTime != nil {
-			t := gs.Status.Idle.LastWakeTime.Time
-			in.lastWakeTime = &t
-		}
+	}
+	if t := lastIdleWake(gs); t != nil {
+		in.lastWakeTime = &t.Time
 	}
 	parked := gs.Annotations[wakeStartParkedAnnotation]
 	limited := r.WakeStartLimit > 0 && in.spec != nil && in.spec.Enabled && !in.suspended
@@ -395,9 +399,7 @@ func (r *GameServerReconciler) reconcileIdle(
 		if r.rootOverrideHeld(ctx, gs) {
 			rootHeld := &gameplanev1alpha1.IdleStatus{Asleep: true, AsleepSince: &metav1.Time{Time: *in.asleepSince},
 				Reason: "held: saved root overrides are not allowed in this cluster"}
-			if gs.Status.Idle != nil {
-				rootHeld.LastWakeTime = gs.Status.Idle.LastWakeTime.DeepCopy()
-			}
+			rootHeld.LastWakeTime = lastIdleWake(gs)
 			return idleAsleep, rootHeld, 0, out.err, nil
 		}
 		configured, err := gameStartupSignalConfigured(ctx, r.APIReader, gs)
@@ -490,10 +492,21 @@ func wakeQueueStatus(gs *gameplanev1alpha1.GameServer, reason string) *gameplane
 	if since := parseAnnotationTime(gs, IdleAsleepSinceAnnotation); since != nil {
 		s.AsleepSince = &metav1.Time{Time: *since}
 	}
-	if gs.Status.Idle != nil {
-		s.LastWakeTime = gs.Status.Idle.LastWakeTime.DeepCopy()
-	}
+	s.LastWakeTime = lastIdleWake(gs)
 	return s
+}
+
+// lastIdleWake returns the later of the wake time in status and the one
+// recorded with the wake's acknowledgment, or nil when there is neither.
+func lastIdleWake(gs *gameplanev1alpha1.GameServer) *metav1.Time {
+	var last *metav1.Time
+	if gs.Status.Idle != nil {
+		last = gs.Status.Idle.LastWakeTime.DeepCopy()
+	}
+	if t := parseAnnotationTime(gs, idleLastWakeAnnotation); t != nil && (last == nil || t.After(last.Time)) {
+		last = &metav1.Time{Time: *t}
+	}
+	return last
 }
 
 func clearWakeStartAnnotations(gs *gameplanev1alpha1.GameServer) {
@@ -541,6 +554,10 @@ func (r *GameServerReconciler) applyIdleTransition(
 		delete(gs.Annotations, stopRequestedAtAnnotation)
 		if tok := gs.Annotations[IdleWakeRequestedAnnotation]; tok != "" {
 			gs.Annotations[IdleWakeCompletedAnnotation] = tok
+		}
+		// Only a wake stamps now; clearing the marker for a manual stop does not.
+		if out.status != nil && out.status.LastWakeTime != nil && out.status.LastWakeTime.Time.Equal(now) {
+			gs.Annotations[idleLastWakeAnnotation] = now.Format(time.RFC3339)
 		}
 	}
 	if err := r.Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {

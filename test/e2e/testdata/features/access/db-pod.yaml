@@ -1,0 +1,26 @@
+# A shell beside the panel's SQLite volume, for the states no API can make.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-features-db
+  namespace: {{NS}}
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: db
+      image: python:3.14-alpine
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }
+      volumeMounts:
+        - { name: data, mountPath: /data }
+  volumes:
+    - name: data
+      persistentVolumeClaim: { claimName: gameplane-api-data }

@@ -87,6 +87,8 @@ spec:
           env:
             - name: GAMEPLANE_REF
               value: GAMEPLANE_COMMIT
+            - name: DB_SOAK_DURATION
+              value: 24h
             - name: DB_SOAK_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -112,6 +114,7 @@ spec:
               export SSL_CERT_FILE=/ca/ca.crt
               # The panel must run the image CI published for this commit.
               exec /tmp/db-soak --api=https://gameplane-api.gameplane-soak.svc --namespace=gameplane-soak \
+                --duration="$DB_SOAK_DURATION" \
                 --tool-commit="$GAMEPLANE_REF" \
                 --panel-image="ghcr.io/gameplanepanel/gameplane/api:sha-$(git rev-parse --short=7 HEAD)"
           resources:

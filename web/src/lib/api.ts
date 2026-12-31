@@ -768,7 +768,8 @@ export const revokeClusterSftpToken = (cluster: string, registrationVersion: str
 // ---------------------------------------------------------------------
 // DNS zones and hosted records (spec 046, contracts/rest-api.md). Admin only.
 // Each call acts on one cluster, passed as ?cluster= (never a central route).
-// The router has no /api/v1 prefix: the dev proxy strips /api (vite.config.ts).
+// The dashboard uses the addresses without a version, which mean v1 (the same
+// routes also answer under /api/v1).
 // ---------------------------------------------------------------------
 
 const dnsZonePath = (name: string) => `/dns/zones/${encodeURIComponent(name)}`;

@@ -116,7 +116,7 @@ Alert rules and scraping for an add-on's own parts live in that add-on (`service
 
 The main chart is 57,660 bytes under the embed limit.
 
-**Decision.** A script, `hack/check-chart-size.sh`, packages every chart and fails when the main chart is over **166,608 bytes** (the limit minus 30,000) or any add-on is over 196,608. It prints every size. It runs in CI's chart job and in `make lint`. The largest add-on, monitoring, is about 25,000 bytes.
+**Decision.** A script, `hack/check-chart-size.sh`, packages every chart and fails when the main chart is over **166,608 bytes** (the limit minus 30,000) or any add-on is over 196,608. It prints every size. It runs in CI's chart job and in `make lint`. (Changed on 2026-12-30: CI only reports, the release fails; see [the contract](contracts/size-budget.md).) The largest add-on, monitoring, is about 25,000 bytes.
 
 ## R9: Versions and publishing (FR-024 to FR-026)
 
