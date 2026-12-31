@@ -158,7 +158,7 @@ An author adds a note for each version, inside the module, and marks it importan
 - **FR-010**: With at least one important note, the update MUST require a separate, explicit confirmation. Without one, it MUST NOT.
 - **FR-011**: The window MUST list the servers that use the module and say which will restart, respecting what the reader may see.
 - **FR-012**: The version installed MUST be the one whose notes were shown.
-- **FR-013**: An update with important notes requested through the panel's programming interface without the confirmation MUST be refused, with an answer that contains those notes. Updates without important notes MUST keep working as today.
+- **FR-013**: The panel's programming interface MUST offer an update call that refuses an update with important notes when the confirmation is missing, with an answer that contains those notes. The panel MUST use only that call. The older update call MUST keep working as before for existing scripts, and its answer MUST contain the important notes that were passed over (OD-4).
 - **FR-014**: Missing or unreadable notes MUST be stated plainly and never shown as "no changes".
 
 **Following modules** *(OD-1)*
@@ -199,7 +199,7 @@ An author adds a note for each version, inside the module, and marks it importan
 
 ### Measurable Outcomes
 
-- **SC-001**: No version with an important note is installed from the panel, or by itself, without a recorded confirmation.
+- **SC-001**: No version with an important note is installed from the panel's pages, or by itself, without a recorded confirmation. Deliberate choices made outside those pages (files, `kubectl`, a script on the older update call) are not stopped.
 - **SC-002**: For an update that skips five versions, all five notes are visible in the window without leaving it.
 - **SC-003**: In a trial with the Project Zomboid update, at least 4 of 5 people who run servers can say what to do before updating, without help and within two minutes of clicking **Upgrade**.
 - **SC-004**: An update without important notes takes one more click than today, and no more.

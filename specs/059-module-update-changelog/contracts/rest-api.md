@@ -48,11 +48,15 @@ The same for a module that is not installed, up to the offered version of that s
 
 ## `PATCH /modules/{name}`
 
-Right: may update modules.
+Exactly as before this feature: it never refuses because of a note (OD-4). When the move passes over important notes, the answer gains `importantNotes`, a list of releases in the form of `GET …/update`.
+
+## `POST /modules/{name}/update`
+
+Right: may update modules. Answers `200` with the module, as `PATCH` does.
 
 | Body | Effect |
 |---|---|
-| `{"version": "1.1.0"}` | as today, when nothing needs a confirmation |
+| `{"version": "1.1.0"}` | installs 1.1.0 as a fixed version, when nothing needs a confirmation |
 | `{"version": "2.0.0", "confirm": {"version": "2.0.0", "notesFingerprint": "sha256:…"}}` | installs 2.0.0 as a fixed version |
 | `{"confirm": {"version": "2.0.0", "notesFingerprint": "sha256:…"}}` | following module only: sets `spec.acceptedVersion`, keeps following |
 
@@ -70,7 +74,7 @@ Refusals are `409` with the window content of `GET …/update` under `update`:
 
 - Moving to an older version or to the installed one needs no confirmation.
 - An absent `changelogState` does not refuse, so a new API with an older operator behaves as today.
-- An empty `version` still makes the module follow the newest; the operator then applies the hold.
+- A body with neither `version` nor `confirm` is refused with `400`. Making a module follow the newest stays with `PATCH` and an empty `version`; the operator then applies the hold.
 - With a confirmation, the audit entry `module.update_confirmed module=… source=… from=… to=… notes=…` is written before the change; if it cannot be written, the answer is `500` and nothing changes.
 
 ## `GET /modules/catalog`

@@ -33,3 +33,13 @@ Raised by the plan. Spec 039 rewrites the Modules page, the server page, the mod
 Affects only the start date and the first task, not the design.
 
 **Settled**: A, by the maintainer on 2026-12-25. No code before spec 039 is on `master`; the first task checks the plan's facts again on that code.
+
+## OD-4: How does the API refuse an unconfirmed update without breaking v1? (PICKED 2026-12-31: A, by the coordinating Claude session; the maintainer can still change it before the merge)
+
+The plan made the existing call `PATCH /modules/{name}` refuse an important update. Since 0.7.0 the API is versioned, and v1 may not start refusing a request that it accepted before ([API versioning](../../docs/api-versioning.md)).
+
+- A. The existing call stays exactly as it is, and its answer names the important notes that were passed over. A new v1 call, `POST /modules/{name}/update`, refuses without a confirmation. The dashboard uses only the new call. (Recommended: follows the versioning rule. A script that uses the old call can still install an important version unconfirmed.)
+- B. Give the route a v2 that refuses. Same effect for scripts on v1, but `/api/v2` would start with a single route.
+- C. Let the existing call refuse and record it as an allowed break of v1. Scripts are protected too, but the versioning rule is broken in its first release.
+
+Affects FR-013, SC-001, `contracts/rest-api.md` and tasks T015, T017 and T030.
