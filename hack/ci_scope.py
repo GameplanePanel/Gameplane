@@ -546,7 +546,7 @@ def e2e_outputs(root, paths, reason):
         return text + (f"; {cite(files)}" if files else "")
 
     run, why = {}, {}
-    for bucket in [*E2E_BUCKETS, "ratelimit", "multicluster", "upgrade", "upgrade-split", "capture-overhead"]:
+    for bucket in [*E2E_BUCKETS, "ratelimit", "multicluster", "upgrade", "upgrade-split", "upgrade-first-release", "capture-overhead"]:
         names = chosen(bucket)
         if names:
             why[bucket] = describe(names, len(buckets[bucket]))
@@ -562,7 +562,7 @@ def e2e_outputs(root, paths, reason):
         "e2e-run": run,
         "e2e-why": why,
         "e2e-multicluster": bool(chosen("multicluster")),
-        "e2e-upgrade": bool(chosen("upgrade") or chosen("upgrade-split")),
+        "e2e-upgrade": bool(chosen("upgrade") or chosen("upgrade-split") or chosen("upgrade-first-release")),
         "e2e-capture-overhead": bool(chosen("capture-overhead")),
         "e2e-web-live": bool(reason) or "*" in touched or bool(touched & WEB_LIVE_COMPONENTS),
         "bot-matrix": {"test": bots},
@@ -986,7 +986,8 @@ def summarize(env, paths, reason):
     e2e_row("e2e multicluster (amd64, arm64)", gate("e2e"), flag(e2e, "e2e-multicluster"),
             "multicluster", e2e_feed())
     e2e_row("e2e upgrade (amd64, arm64)", gate("e2e"), flag(e2e, "e2e-upgrade"),
-            "upgrade" if "upgrade" in e2e_why else "upgrade-split", e2e_feed())
+            next((b for b in ("upgrade", "upgrade-split") if b in e2e_why), "upgrade-first-release"),
+            e2e_feed())
     add("e2e postgres (amd64)", gate("e2e"), e2e_feed())
     for test in jlist(bots, "test"):
         e2e_row(f"e2e game bot / {test}", gate("e2e"), test in e2e_bots, test, e2e_feed())

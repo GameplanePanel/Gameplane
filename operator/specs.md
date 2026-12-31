@@ -30,7 +30,14 @@ interpolate staged values are copied to the data volume at the next Pod start.
 
 `--restricted-workloads` applies nonroot, no escalation, drop ALL and
 RuntimeDefault to game/config-init; incompatible numeric identities and Hostport exposure fail with
-the existing Ready/Failed condition before workload creation. Every game Pod
+the existing Ready/Failed condition before workload creation. With
+`--allow-image-default-user` (chart `podSecurity.enforceRestricted=auto`), a server
+whose effective `runAsUser` is unset is not refused: it runs as the image's default
+user with the legacy container settings, and its Pod carries
+`gameplane.local/workload-security: image-default` instead of `restricted`. A
+running workload keeps its profile, and the ids of its Restricted init containers,
+until it next starts from zero replicas. Turning the flag off replaces the Pod of
+such a server once it has a valid identity. Every game Pod
 disables token automount and projects token/CA/namespace only into agent.
 Token lifetime is 600–3600s (default 3600); shared PID remains for metrics.
 Use NodePort or LoadBalancer for Restricted workloads. Config-init creates
@@ -1076,6 +1083,7 @@ The root hold is decided in `security_settings.go`. The operator reads the Confi
 | `--capture-default-max-size-bytes` | int64 | `5368709120` | Default maximum file size (bytes) for a single capture when the request does not provide an explicit `maxSize`. 5 GiB default. |
 | `--capture-sidecar-image` | string | `ghcr.io/gameplanepanel/gameplane/capture-sidecar:dev` | Container image for the network capture sidecar injected when capture is enabled. |
 | `--restricted-workloads` | bool | `false` | Require compatible nonroot templates and render Restricted game workloads. |
+| `--allow-image-default-user` | bool | `false` | With `--restricted-workloads`, run a server that sets no run-as user as its image's default user instead of refusing it. |
 | `--agent-token-expiration-seconds` | int64 | `3600` (600 to 3600) | Lifetime of the projected agent token. |
 | `--remote-clusters` | bool | `true` | Watch registered clusters and their kubeconfig credentials. |
 | `--wake-start-limit` | int | `0` (0 to 128) | Concurrent idle cold starts across the fleet; 0 disables admission. |

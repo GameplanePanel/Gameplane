@@ -51,7 +51,7 @@ PY
 
 suites() {
     matrix | cut -d' ' -f1
-    printf '%s\n' multicluster games upgrade upgrade-split postgres capture-overhead web-live \
+    printf '%s\n' multicluster games upgrade upgrade-split upgrade-first-release postgres capture-overhead web-live \
         dr-drill compose helm-lint telemetry-default dev-loop
 }
 
@@ -121,6 +121,12 @@ upgrade() {
 upgrade_split() {
     GAMEPLANE_UPGRADE_FROM=0.7.0 GAMEPLANE_UPGRADE_ADDONS=1 deploy/kind/upgrade.sh up "${UPGRADE}-split" "${TAG}"
     GAMEPLANE_E2E_CLUSTER="${UPGRADE}-split" gotest upgrade-split 1 55m "$(regex upgrade-split)"
+}
+
+# From the first public release, with stops on the way.
+upgrade_first_release() {
+    GAMEPLANE_UPGRADE_FROM=0.2.0-beta.3 GAMEPLANE_UPGRADE_ADDONS=1 deploy/kind/upgrade.sh up "${UPGRADE}-first" "${TAG}"
+    GAMEPLANE_E2E_CLUSTER="${UPGRADE}-first" gotest upgrade-first-release 1 55m "$(regex upgrade-first-release)"
 }
 
 games() {
@@ -236,6 +242,7 @@ run() {
     games) games ;;
     upgrade) job "e2e upgrade" upgrade ;;
     upgrade-split) upgrade_split ;;
+    upgrade-first-release) upgrade_first_release ;;
     postgres) job "e2e postgres" postgres ;;
     capture-overhead)
         up
@@ -259,6 +266,7 @@ clusters_of() {
     postgres) echo "${POSTGRES} ${UPGRADE} ${POSTGRES_HA}" ;;
     upgrade) echo "${UPGRADE}" ;;
     upgrade-split) echo "${UPGRADE}-split" ;;
+    upgrade-first-release) echo "${UPGRADE}-first" ;;
     dr-drill) echo "gameplane-dr-old gameplane-dr-new" ;;
     dev-loop) echo gameplane-dev ;;
     compose | helm-lint | telemetry-default) ;;

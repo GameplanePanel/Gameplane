@@ -499,7 +499,11 @@ spec:
             - --module-configmap-namespace={{ include "gameplane.credentialsNamespace" . }}
             {{- end }}
             - --module-namespace={{ .Values.operator.moduleNamespace | default .Release.Namespace }}
-            - --restricted-workloads={{ .Values.podSecurity.enforceRestricted }}
+            {{- $podSecurityLevel := include "gameplane.podSecurityLevel" . }}
+            - --restricted-workloads={{ ne $podSecurityLevel "" }}
+            {{- if eq $podSecurityLevel "baseline" }}
+            - --allow-image-default-user
+            {{- end }}
             - --agent-token-expiration-seconds={{ .Values.operator.agentTokenExpirationSeconds | default 3600 }}
             {{- if and .Values.capture .Values.capture.enabled }}
             - --capture-enabled=true

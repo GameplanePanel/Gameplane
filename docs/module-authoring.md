@@ -1412,6 +1412,13 @@ tab's "Container output" source covers those.
 
 ### Security context
 
+A template that sets no user runs as its image's own default user. That is often
+root, so set a user whenever the image works with one: the game then runs under
+the Restricted profile. Set a positive `fsGroup` with it: a template that sets a
+user without one is refused on a default install. An install with `podSecurity.enforceRestricted=true`
+refuses templates without a positive `runAsUser` and `fsGroup`; see
+[pod security](security.md#pod-security).
+
 Some game images refuse to run as root or require a specific uid. Use
 `spec.security` in the template to set the module default for the pod and
 container security context:

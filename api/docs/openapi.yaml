@@ -3,6 +3,11 @@ openapi: 3.1.0
 info:
   title: Gameplane API
   version: 1.0.0
+# Both addresses are v1 (docs/api-versioning.md). A route with its own v2 is also listed as /api/v2/<route>.
+# The other paths with their own servers entry have no version.
+servers:
+  - url: /api/v1
+  - url: /
 # Signed-in routes take the browser session. A route that changes something also needs the CSRF
 # header. Routes that also take a personal token or an SFTP session list it themselves.
 security:
@@ -4642,6 +4647,87 @@ paths:
       responses:
         "204": { description: "Token revoked" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/admin/addons':
+    get:
+      tags: [Administration]
+      summary: List the add-ons and whether they are installed
+      description: Administrators only.
+      responses:
+        "200":
+          description: Every add-on, installed or not
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [panelVersion, addons]
+                properties:
+                  panelVersion: { type: string, description: "Version of the panel, without a leading v." }
+                  addons:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, chart, installed, version, state]
+                      properties:
+                        name: { type: string, description: "dns, sftp, mcp-server, audit-syslog-bridge, telemetry-receiver, monitoring or node-diagnostics." }
+                        chart: { type: string, description: "Name of the Helm chart." }
+                        installed: { type: boolean }
+                        version: { type: string, description: "Empty when the add-on is not installed or its record is unreadable." }
+                        state: { type: string, description: "ok, behind, ahead or unreadable, compared with the panel. Empty when the add-on is not installed." }
+                        installCommand: { type: string, description: "Only for an add-on that is not installed." }
+                        upgradeCommand: { type: string, description: "Only for an add-on that is behind the panel." }
+                        manager: { type: string, description: "argocd, flux or other, when something other than Helm manages the add-on." }
+                        action: { type: string, description: "What the caller can start now: install or upgrade." }
+                        run:
+                          type: object
+                          description: A run that is going on, or the last one when it failed.
+                          required: [action, state, requestedBy, startedAt]
+                          properties:
+                            action: { type: string, description: "install or upgrade." }
+                            state: { type: string, description: "running or failed." }
+                            requestedBy: { type: string }
+                            startedAt: { type: string, format: date-time }
+                            error: { type: string }
+                  install:
+                    type: object
+                    description: Absent while installing add-ons from the panel is turned off.
+                    required: [available, allowed, namespace]
+                    properties:
+                      available: { type: boolean, description: "False while the installer does not report." }
+                      allowed: { type: boolean, description: "True for the primary administrator only." }
+                      version: { type: string, description: "Version that an install or upgrade brings." }
+                      namespace: { type: string, description: "Where the add-ons are installed." }
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+        "403": { description: Not an administrator }
+  '/admin/addons/{name}/runs':
+    post:
+      tags: [Administration]
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      summary: Install or upgrade an add-on
+      description: Primary administrator only. The route exists only while installing add-ons from the panel is turned on (addonInstaller.enabled). The result is in the run field of GET /admin/addons.
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { type: string, enum: [install, upgrade] }
+                settings:
+                  type: object
+                  description: "Answers of the short form. Each add-on accepts only its own of these keys: providers, zoneServiceType, serviceType, publicAddress, collectorAddress, protocol, storageSize, prometheusNamespace, releaseLabel and storageClass."
+                  additionalProperties: { type: string }
+      responses:
+        "202": { description: Run asked for }
+        "400": { description: Invalid request or setting }
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+        "403": { description: Not the primary administrator }
+        "404": { description: "No such add-on, or installing from the panel is turned off" }
+        "409": { description: "A run is already going on, or the add-on cannot be changed this way now" }
+        "503": { description: The installer is not running }
   '/admin/audit':
     get:
       tags: [Administration]
@@ -5255,6 +5341,7 @@ paths:
         '204': { description: Session cleared }
         '503': { description: Session could not be revoked }
   '/auth/oidc/start':
+    servers: [{ url: / }]
     get:
       tags: [Sign-in]
       summary: Start single sign-on with the default provider
@@ -5264,6 +5351,7 @@ paths:
         '404': { description: Identity provider unavailable }
         '502': { description: Identity provider initialization failed }
   '/auth/oidc/{provider}/start':
+    servers: [{ url: / }]
     parameters:
       - { name: provider, in: path, required: true, schema: { type: string } }
     get:
@@ -5886,6 +5974,7 @@ paths:
         '400': { description: "Scope unavailable, hidden or unknown" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/healthz':
+    servers: [{ url: / }]
     get:
       tags: [Health]
       summary: Liveness probe
@@ -9384,6 +9473,7 @@ paths:
         '404': { description: Target is unavailable or hidden }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/shares/{token}':
+    servers: [{ url: / }]
     parameters:
       - { name: token, in: path, required: true, schema: { type: string } }
     get:
@@ -9431,6 +9521,7 @@ paths:
         '404':
           description: Link unavailable
   '/shares/{token}/start':
+    servers: [{ url: / }]
     parameters:
       - { name: token, in: path, required: true, schema: { type: string } }
     post:
@@ -9980,6 +10071,7 @@ paths:
                   defaultLanguage:
                     type: string
   /auth/oidc/callback:
+    servers: [{ url: / }]
     get:
       tags:
         - Sign-in
@@ -10011,6 +10103,7 @@ paths:
         "503":
           description: Sign-in unavailable
   /auth/oidc/{provider}/callback:
+    servers: [{ url: / }]
     parameters:
       - name: provider
         in: path
@@ -10048,6 +10141,7 @@ paths:
         "503":
           description: Sign-in unavailable
   /readyz:
+    servers: [{ url: / }]
     get:
       tags:
         - Health
@@ -10063,6 +10157,7 @@ paths:
         "503":
           description: Not ready
   /readyz/postgres-ha:
+    servers: [{ url: / }]
     get:
       tags:
         - Health
@@ -11330,6 +11425,7 @@ paths:
         "401":
           $ref: '#/components/responses/SignInRequired'
   /sftp/v1/login:
+    servers: [{ url: / }]
     post:
       tags:
         - SFTP service
@@ -11394,6 +11490,7 @@ paths:
         "503":
           description: Sign-in unavailable
   /sftp/v1/sessions/check:
+    servers: [{ url: / }]
     post:
       tags:
         - SFTP service
@@ -11432,6 +11529,7 @@ paths:
         "401":
           description: Wrong service token
   /sftp/v1/sessions/end:
+    servers: [{ url: / }]
     post:
       tags:
         - SFTP service
@@ -11459,6 +11557,7 @@ paths:
         "401":
           description: Wrong service token
   /sftp/v1/servers:
+    servers: [{ url: / }]
     get:
       tags:
         - SFTP service

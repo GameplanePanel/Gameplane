@@ -294,8 +294,13 @@ go through this list:
 | `operator.addressManager` | `metallb` or `cilium`, if servers should ask for an address from a pool. |
 
 These defaults are already right for production, so leave them alone:
-`podSecurity.enforceRestricted`, `networkPolicies.enabled`, and the signature
-checks for modules and themes.
+`networkPolicies.enabled`, and the signature checks for modules and themes.
+
+`podSecurity.enforceRestricted` is `auto` by default, so every official game
+starts, some of them as root inside their container. Set it to `true` when
+people you do not trust run game servers, and stop the games that set no user
+first if you change it later: Pods that already run are not deleted. See
+[pod security](security.md#pod-security).
 
 ## 5. Install
 

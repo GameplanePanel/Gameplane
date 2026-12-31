@@ -1391,6 +1391,7 @@
       "TestHelmInstall_CRDApplyHookRunsOnFreshInstall",
       "TestHelmInstall_AllCRDsPresent",
       "TestUpgrade_FromPreviousRelease",
+      "TestUpgrade_FromFirstRelease",
       "TestManagementPlacementAndDisruption",
       "TestFeatureContent_HelmDashboard/one_release_serves_the_dashboard_and_proxies_the_API"
     ]

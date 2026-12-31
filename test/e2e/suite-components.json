@@ -75,6 +75,7 @@
     { "tests": "^TestUpgrade_", "components": ["operator", "api", "agent"] },
     { "tests": "^TestUpgrade_SplitCharts$",
       "components": ["addon", "charts", "sftp", "dns", "audit-syslog-bridge", "mcp-server", "telemetry-receiver"] },
+    { "tests": "^TestUpgrade_FromFirstRelease$", "components": ["addon", "charts"] },
     { "tests": "^TestPanel_Postgres(ActiveActiveFailover|PointInTimeRecovery)$", "components": ["api", "operator", "agent"] },
     { "tests": "^TestTelemetry", "components": ["operator", "api", "telemetry-receiver", "telemetryschema"],
       "paths": ["test/e2e/telemetry_e2e_helpers_test.go", "test/e2e/telemetry_client_test.go", "test/e2e/telemetry_pow_e2e_test.go"] },

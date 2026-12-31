@@ -54,7 +54,7 @@ address, and pass it with `-f`.
 
 | Setting | Default | Hardened hosting |
 | --- | --- | --- |
-| `podSecurity.enforceRestricted` | `true` | keep `true` |
+| `podSecurity.enforceRestricted` | `auto` | `true`, so games that would run as their image's default user (often root) are refused |
 | `networkPolicies.enabled` | `true` | keep `true`, on a CNI that enforces NetworkPolicy |
 | `networkPolicies.strict` | `false` | `true`, with real `kubeletCIDRs` and `apiServerCIDRs` (fails closed without them) |
 | `networkPolicies.tenantIsolation` | `false` | `true` |

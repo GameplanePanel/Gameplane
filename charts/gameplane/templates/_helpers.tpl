@@ -413,3 +413,11 @@ No subPath: the kubelet only updates whole volumes.
   configMap: { name: gameplane-addon-{{ . }}, optional: true }
 {{- end -}}
 {{- end -}}
+
+{{- define "gameplane.podSecurityLevel" -}}
+{{- /* Pod Security level of the game namespaces: "restricted" (enforced),
+       "baseline" (auto: a game that sets no user runs as its image's default
+       user, which "restricted" would reject), or empty (off). */ -}}
+{{- $mode := toString .Values.podSecurity.enforceRestricted -}}
+{{- if eq $mode "true" -}}restricted{{- else if eq $mode "auto" -}}baseline{{- end -}}
+{{- end -}}

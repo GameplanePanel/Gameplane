@@ -36,8 +36,10 @@ cd "$(dirname "$0")"
 # Login tally (operator bucket): TestGameServer_SecurityOverrideAppliesOnRestart
 # does zero logins. TestAPI_SecurityOverride_PermissionAndRootRule adds one
 # e2e-admin login and one login as its own custom-role user (two logins).
+# TestAPI_VersionedAddresses adds one e2e-admin login (five in this bucket).
 bucket_operator() { cat <<'EOF'
 TestHelmInstall_AllPodsReady
+TestAPI_VersionedAddresses
 TestHelmInstall_OperatorSecretNamespaceBoundary
 TestHelmInstall_AllCRDsPresent
 TestHelmInstall_CRDApplyHookRunsOnFreshInstall
@@ -455,6 +457,11 @@ EOF
 # One admin login.
 bucket_upgrade_split() { printf '%s\n' TestUpgrade_SplitCharts; }
 
+# The same start from the first public release (v0.2.0-beta.3), with the two
+# stops the upgrade guides ask for on the way to the working tree: v0.6.5 and
+# v0.7.0. Set up like upgrade-split. Two logins per stop.
+bucket_upgrade_first_release() { printf '%s\n' TestUpgrade_FromFirstRelease; }
+
 # Runs alone after the normal PostgreSQL API buckets: upgrades the populated
 # release and stops/restores its database. No parallel tests may share it.
 bucket_postgres_availability() { cat <<'EOF'
@@ -508,6 +515,7 @@ EOF
 # Dedicated release: enables real PSA enforcement and privileged diagnostics.
 bucket_restricted_workloads() { cat <<'EOF'
 TestRestrictedWorkloads_NodeCaptureAndTokenRotation
+TestRestrictedWorkloads_ImageDefaultUser
 EOF
 }
 
@@ -827,7 +835,7 @@ EOF
 }
 
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single features-servers features-content features-network features-alerts features-access features-clusters features-storage
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split upgrade-first-release postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single features-servers features-content features-network features-alerts features-access features-clusters features-storage
 }
 
 list_bucket() {
@@ -844,6 +852,7 @@ list_bucket() {
 	multicluster) bucket_multicluster ;;
 	upgrade) bucket_upgrade ;;
 	upgrade-split) bucket_upgrade_split ;;
+	upgrade-first-release) bucket_upgrade_first_release ;;
 	postgres-availability) bucket_postgres_availability ;;
 	postgres-pitr) bucket_postgres_pitr ;;
 	postgres-upgrade) bucket_postgres_upgrade ;;

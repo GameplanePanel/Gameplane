@@ -45,6 +45,11 @@ env:
   # rejects that login, every docker.io pull (docker run, kind node images, builds)
   # fails, so point the Docker CLI at an empty config and pull anonymously.
   DOCKER_CONFIG: /tmp/gameplane-ci-docker-config
+  # A download from GitHub sometimes stops without an error, and the checkout then
+  # waits until the job's time limit. Give up after a minute below 1 kB/s, so that
+  # actions/checkout can try again.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 permissions:
   contents: read
@@ -208,6 +213,8 @@ jobs:
               - 'hack/chart_crd_descriptions.py'
               - 'hack/check-chart-size.sh'
               - 'hack/list-charts.sh'
+              - 'hack/package-addons.sh'
+              - 'hack/compress-charts.sh'
             # Compose builds only API, its local module dependencies, and web.
             # Deployment prose and unrelated Go/chart changes need no smoke VM.
             standalone:
@@ -883,6 +890,14 @@ jobs:
             sleep $((attempt * 30))
           done
           go mod download
+      - name: prove the API v1 check can fail
+        if: matrix.module == 'api'
+        run: ./hack/check-api-v1_test.sh
+      - name: API v1 is not broken
+        if: matrix.module == 'api'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./hack/check-api-v1.sh
       - name: lint (operator/api - envtest build tags)
         if: matrix.module == 'operator' || matrix.module == 'api'
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
@@ -1380,8 +1395,11 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      pull-requests: write # the chart size comment
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - run: helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh > /tmp/rendered.yaml
       - name: check source chart image selection
@@ -1394,8 +1412,28 @@ jobs:
           for chart in "${addons[@]}"; do
             helm dependency build "$chart"
           done
-      - name: packaged chart sizes stay under the embed limit
-        run: hack/check-chart-size.sh
+      # Reports only: a chart over a limit warns here and blocks the release
+      # (the `chart sizes` job of release.yaml), never a pull request.
+      - name: report chart sizes
+        run: |
+          hack/check-chart-size.sh --warn-only --markdown "$RUNNER_TEMP/chart-size.md"
+          cat "$RUNNER_TEMP/chart-size.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: post chart sizes on the pull request
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          body="$RUNNER_TEMP/chart-size.md"
+          existing=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" --paginate \
+            -q '.[] | select((.body // "") | startswith("<!-- gameplane-chart-size -->")) | .id' | tail -n1) || true
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$existing" -F "body=@$body" >/dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR_NUMBER/comments" -F "body=@$body" >/dev/null
+          fi || echo "::notice::could not post the PR comment (a fork PR has a read-only token); the job summary has the sizes"
       - name: add-on library chart renders
         run: python3 charts/tests/check_addon_lib.py
       - name: install record chart renders
@@ -2547,7 +2585,7 @@ jobs:
   # ghcr.io that the other kind jobs do not.
 
   e2e-upgrade:
-    name: e2e upgrade / ${{ matrix.arch }} (kind)${{ matrix.bucket == 'upgrade-split' && ' / add-ons' || '' }}
+    name: e2e upgrade / ${{ matrix.arch }} (kind)${{ matrix.bucket == 'upgrade-split' && ' / add-ons' || matrix.bucket == 'upgrade-first-release' && ' / first release' || '' }}
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true' && needs.changes.outputs.e2e-upgrade == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-upgrade')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -2560,7 +2598,8 @@ jobs:
         arch: [amd64]
         # upgrade-split starts from the last release whose main chart still
         # has the optional features, with all of them on (spec 058).
-        bucket: [upgrade, upgrade-split]
+        # upgrade-first-release starts from the first public release.
+        bucket: [upgrade, upgrade-split, upgrade-first-release]
     env:
       CLUSTER: gameplane-${{ matrix.bucket }}
       CTX: kind-gameplane-${{ matrix.bucket }}
@@ -2568,7 +2607,7 @@ jobs:
       # release that keeps API credentials in the release namespace, so the
       # credentials-namespace migration checks keep running. The arm64 jobs
       # exercise both the access cutover baseline and the previous release.
-      GAMEPLANE_UPGRADE_FROM: ${{ matrix.bucket == 'upgrade-split' && '0.7.0' || '0.3.0' }}
+      GAMEPLANE_UPGRADE_FROM: ${{ matrix.bucket == 'upgrade-split' && '0.7.0' || matrix.bucket == 'upgrade-first-release' && '0.2.0-beta.3' || '0.3.0' }}
     steps: &e2e-upgrade-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2592,7 +2631,7 @@ jobs:
         run: bash test/e2e/release-consumer-checks.sh
       - name: bring up cluster on the PREVIOUS release
         env:
-          GAMEPLANE_UPGRADE_ADDONS: ${{ matrix.bucket == 'upgrade-split' && '1' || '' }}
+          GAMEPLANE_UPGRADE_ADDONS: ${{ matrix.bucket != 'upgrade' && '1' || '' }}
         run: ./deploy/kind/upgrade.sh up "$CLUSTER" e2e
       - name: install Argo CD for the populated GitOps upgrade
         if: matrix.arch == 'amd64' && matrix.bucket == 'upgrade'
@@ -3667,7 +3706,7 @@ jobs:
                 if (drill && ['success', 'failure'].includes(drill.conclusion)) bucketSet.add(m[1]);
               }
               if (/^e2e multicluster \//.test(n)) bucketSet.add('multicluster');
-              if (/^e2e upgrade \//.test(n)) bucketSet.add(n.endsWith(' / add-ons') ? 'upgrade-split' : 'upgrade');
+              if (/^e2e upgrade \//.test(n)) bucketSet.add(n.endsWith(' / add-ons') ? 'upgrade-split' : n.endsWith(' / first release') ? 'upgrade-first-release' : 'upgrade');
               if (/^e2e postgres \//.test(n) && Array.isArray(j.steps)) {
                 const availability = j.steps.find((s) => s.name === 'run go e2e (PostgreSQL singleton upgrade and outage recovery)');
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');
