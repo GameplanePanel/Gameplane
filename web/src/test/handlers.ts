@@ -249,6 +249,13 @@ export const handlers = [
 
   // Namespaces (F-263): default single-namespace install so existing
   // /servers-only mocks keep behaving exactly as before the fan-out.
+  http.get("/storage-classes", () => HttpResponse.json({
+    available: true, defaultName: "ssd", defaultSource: "cluster",
+    items: [
+      { name: "hdd", provisioner: "local.csi.openebs.io", clusterDefault: false },
+      { name: "ssd", provisioner: "local.csi.openebs.io", clusterDefault: true },
+    ],
+  })),
   http.get("/namespaces", () => HttpResponse.json({ namespaces: ["gameplane-games"] })),
 
   // Servers

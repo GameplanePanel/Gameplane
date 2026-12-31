@@ -67,6 +67,13 @@ func (r *GameServerReconciler) reconcileStatus(
 		return 0, ssErr
 	}
 
+	// Informational only: a failed read keeps the last known class.
+	if class, err := dataVolumeStorageClass(ctx, r.Client, gs); err != nil {
+		log.FromContext(ctx).Error(err, "read the StorageClass of the data volume")
+	} else {
+		gs.Status.StorageClassName = class
+	}
+
 	var svc corev1.Service
 	svcErr := r.Get(ctx, types.NamespacedName{Name: gs.Name, Namespace: gs.Namespace}, &svc)
 	if svcErr != nil && !apierrors.IsNotFound(svcErr) {

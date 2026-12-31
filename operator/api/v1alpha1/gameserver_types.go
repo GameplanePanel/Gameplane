@@ -914,6 +914,11 @@ type GameServerStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
+	// StorageClassName is the StorageClass of the server's data volume, read
+	// from the volume claim itself. Empty until the claim exists.
+	// +optional
+	StorageClassName string `json:"storageClassName,omitempty"`
+
 	// Conditions carry detailed state transitions. Standard Ready,
 	// Progressing, and Healthy conditions are surfaced in the UI.
 	// +optional

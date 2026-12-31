@@ -17438,6 +17438,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/storage-classes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the storage a new server can be placed on
+         * @description Requires servers:write in the selected cluster and namespace. When the cluster does not allow the list, or does not answer in time, the answer is still 200, with available set to false.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Storage classes of the cluster, by name */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description False when the cluster refused or failed the read. */
+                            available: boolean;
+                            /** @description Class a server gets when neither it nor its template names one. Empty when there is none or it is not known. */
+                            defaultName: string;
+                            /** @description Where the default comes from. install is the panel's Helm value, cluster the cluster's own default, none means the cluster has no default, unknown means the panel cannot tell, for example on a registered cluster. More values can follow. */
+                            defaultSource: string;
+                            items: {
+                                name: string;
+                                provisioner: string;
+                                clusterDefault: boolean;
+                            }[];
+                        };
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                /** @description The caller may not create servers in this cluster and namespace */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kube-events": {
         parameters: {
             query?: never;

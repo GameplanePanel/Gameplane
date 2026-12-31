@@ -1,0 +1,2161 @@
+{
+  "file": "1881448367-312",
+  "name": "States/Storage class — New Server and Settings (Light)",
+  "type": "FRAME",
+  "x": 9520,
+  "y": 28099,
+  "width": 1120,
+  "height": 1932,
+  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 28,
+    "padding": [36, 36, 36, 36],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Title",
+      "type": "TEXT",
+      "x": 36,
+      "y": 36,
+      "width": 141,
+      "height": 29,
+      "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+      "text": "Storage class",
+      "font": ["Geist", 500, 22],
+      "variables": {"fills/0/color": "foreground/foreground"}
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 93,
+      "width": 1048,
+      "height": 367,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State List open",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 367,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "List open",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Storage class",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 299,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 90,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Storage class",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["Default (ssd)"]
+                },
+                {
+                  "name": "Gameplane/Picker List",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 237,
+                  "component": "Gameplane/Picker List",
+                  "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 12, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 0,
+                    "padding": [4, 4, 4, 4],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+                  "texts": [
+                    "Default (ssd)",
+                    "Used when you choose nothing",
+                    "hdd",
+                    "local.csi.openebs.io",
+                    "nfs-archive",
+                    "nfs.csi.k8s.io",
+                    "ssd",
+                    "local.csi.openebs.io",
+                    "Cluster default",
+                    "Type a name"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State A storage is chosen",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 144,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "A storage is chosen",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Storage class",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 76,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 90,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Storage class",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["hdd"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Where the server’s data is kept. You cannot change it after the server is created.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 488,
+      "width": 1048,
+      "height": 164,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State Type a name",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 164,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Type a name",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Storage class",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 96,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 90,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Storage class",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class name",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Input",
+                  "componentId": "1:706",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#DB2777"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "accent/accent"
+                  },
+                  "texts": ["cold-hdd"]
+                },
+                {
+                  "name": "Action",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 86,
+                  "height": 16,
+                  "fills": [{"type": "SOLID", "color": "#BE185D"}],
+                  "text": "Back to the list",
+                  "font": ["Geist", 500, 12],
+                  "variables": {"fills/0/color": "accent/soft-foreground"}
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 82,
+                  "width": 468,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#92400E"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "cold-hdd is not in this cluster. The server will wait until that storage exists.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "warning/soft-foreground"}
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State The cluster does not give the list",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 164,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The cluster does not give the list",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Storage class",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 96,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 90,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Storage class",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class name",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Input",
+                  "componentId": "1:706",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["Default"]
+                },
+                {
+                  "name": "Action",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 31,
+                  "height": 16,
+                  "fills": [{"type": "SOLID", "color": "#BE185D"}],
+                  "text": "Retry",
+                  "font": ["Geist", 500, 12],
+                  "variables": {"fills/0/color": "accent/soft-foreground"}
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 82,
+                  "width": 468,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "The list of storage classes is not available. Type a name, or leave it empty for the default.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 680,
+      "width": 1048,
+      "height": 158,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State The cluster has no default",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 158,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The cluster has no default",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Storage class",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 90,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 90,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Storage class",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["Default"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 28,
+                  "fills": [{"type": "SOLID", "color": "#92400E"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "This cluster has no default storage. The server will wait until you choose one or an administrator sets a default.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "warning/soft-foreground"}
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State Loading",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 144,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Loading",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Storage class",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 76,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 90,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Storage class",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "opacity": 0.5,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["Default"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Loading storage classes…",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 866,
+      "width": 1048,
+      "height": 246,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State Settings, before the storage is created",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 641,
+          "height": 158,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 601,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Settings, before the storage is created",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field StorageClass",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 601,
+              "height": 90,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 16,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "lbl",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 200,
+                  "height": 90,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "children": [
+                    {
+                      "name": "t",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 0,
+                      "width": 88,
+                      "height": 18,
+                      "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                      "text": "Storage class",
+                      "font": ["Geist", 400, 14],
+                      "variables": {"fills/0/color": "foreground/foreground"}
+                    },
+                    {
+                      "name": "h",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 22,
+                      "width": 200,
+                      "height": 48,
+                      "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "The storage this server’s data is on. To move it, back up and restore onto a new server.",
+                      "font": ["Geist", 400, 12],
+                      "variables": {"fills/0/color": "foreground/muted"}
+                    },
+                    {
+                      "name": "DocsLink",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 74,
+                      "width": 122,
+                      "height": 16,
+                      "fills": [{"type": "SOLID", "color": "#BE185D"}],
+                      "text": "How to move a server",
+                      "font": ["Geist", 500, 12],
+                      "variables": {"fills/0/color": "accent/soft-foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Value",
+                  "type": "FRAME",
+                  "x": 216,
+                  "y": 0,
+                  "width": 385,
+                  "height": 36,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "Text",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 9,
+                      "width": 99,
+                      "height": 18,
+                      "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                      "text": "Not created yet",
+                      "font": ["Geist", 400, 14],
+                      "variables": {"fills/0/color": "foreground/muted"}
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State Phone width",
+          "type": "FRAME",
+          "x": 673,
+          "y": 0,
+          "width": 375,
+          "height": 246,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 335,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Phone width",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Persistent storage",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 335,
+              "height": 76,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "children": [
+                {
+                  "name": "Text",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 120,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Persistent storage",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "CtrlRow",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 22,
+                  "width": 335,
+                  "height": 36,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 12,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "children": [
+                    {
+                      "name": "StorageValue",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 80,
+                      "height": 36,
+                      "component": "Gameplane/Input",
+                      "componentId": "1:706",
+                      "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                      "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [8, 12, 8, 12],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["20"]
+                    },
+                    {
+                      "name": "StorageUnit",
+                      "type": "INSTANCE",
+                      "x": 92,
+                      "y": 0,
+                      "width": 110,
+                      "height": 36,
+                      "component": "Select/Primary",
+                      "componentId": "1:1449",
+                      "layout": {
+                        "mode": "VERTICAL",
+                        "gap": 4,
+                        "padding": [0, 0, 0, 0],
+                        "primary": "MIN",
+                        "counter": "MIN",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "texts": ["GiB"]
+                    }
+                  ]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 335,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Mounted at /data (RWO PVC).",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            },
+            {
+              "name": "Field Storage class",
+              "type": "FRAME",
+              "x": 20,
+              "y": 136,
+              "width": 335,
+              "height": 90,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 90,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Storage class",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 335,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["Default (ssd)"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 335,
+                  "height": 28,
+                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Where the server’s data is kept. You cannot change it after the server is created.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Title",
+      "type": "TEXT",
+      "x": 36,
+      "y": 1140,
+      "width": 244,
+      "height": 29,
+      "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+      "text": "Every cluster dropdown",
+      "font": ["Geist", 500, 22],
+      "variables": {"fills/0/color": "foreground/foreground"}
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 1197,
+      "width": 1048,
+      "height": 355,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State More than 10 names: a search box",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 355,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "More than 10 names: a search box",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Storage class",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 287,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 90,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Storage class",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["hdd"]
+                },
+                {
+                  "name": "Picker menu",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 225,
+                  "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 12, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 0,
+                    "padding": [4, 4, 4, 4],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Search",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 4,
+                      "width": 460,
+                      "height": 36,
+                      "component": "Gameplane/Search Input",
+                      "componentId": "1:975",
+                      "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                      "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                      "strokeWeight": 1,
+                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 6,
+                        "padding": [0, 12, 0, 12],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {
+                        "cornerRadius": "radius/xl",
+                        "fills/0/color": "field/background",
+                        "strokes/0/color": "field/border"
+                      },
+                      "texts": ["hdd"]
+                    },
+                    {
+                      "name": "Option Default (ssd)",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 40,
+                      "width": 460,
+                      "height": 48,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["Default (ssd)", "Used when you choose nothing"]
+                    },
+                    {
+                      "name": "Option hdd",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 88,
+                      "width": 460,
+                      "height": 48,
+                      "component": "Gameplane/Picker Option",
+                      "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {"fills/0/color": "accent/soft"},
+                      "texts": ["hdd", "local.csi.openebs.io"]
+                    },
+                    {
+                      "name": "Option hdd-replicated",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 136,
+                      "width": 460,
+                      "height": 48,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["hdd-replicated", "driver.longhorn.io"]
+                    },
+                    {
+                      "name": "Divider",
+                      "type": "RECTANGLE",
+                      "x": 4,
+                      "y": 184,
+                      "width": 460,
+                      "height": 1,
+                      "fills": [{"type": "SOLID", "color": "#EFC3D6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {"fills/0/color": "separator/separator"}
+                    },
+                    {
+                      "name": "Option Type a name",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 185,
+                      "width": 460,
+                      "height": 36,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["Type a name"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State The saved name is gone",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 307,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The saved name is gone",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Address pool",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 239,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 87,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Address pool",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["games-old"]
+                },
+                {
+                  "name": "Picker menu",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 177,
+                  "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 12, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 0,
+                    "padding": [4, 4, 4, 4],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Option Let the address manager choose",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 4,
+                      "width": 460,
+                      "height": 36,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["Let the address manager choose"]
+                    },
+                    {
+                      "name": "Option games-old",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 40,
+                      "width": 460,
+                      "height": 48,
+                      "component": "Gameplane/Picker Option",
+                      "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {"fills/0/color": "accent/soft"},
+                      "texts": ["games-old", "Not found in the cluster"]
+                    },
+                    {
+                      "name": "Option games",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 88,
+                      "width": 460,
+                      "height": 48,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["games", "192.168.10.40-192.168.10.60"]
+                    },
+                    {
+                      "name": "Divider",
+                      "type": "RECTANGLE",
+                      "x": 4,
+                      "y": 136,
+                      "width": 460,
+                      "height": 1,
+                      "fills": [{"type": "SOLID", "color": "#EFC3D6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "variables": {"fills/0/color": "separator/separator"}
+                    },
+                    {
+                      "name": "Option Type a name",
+                      "type": "INSTANCE",
+                      "x": 4,
+                      "y": 137,
+                      "width": 460,
+                      "height": 36,
+                      "component": "Gameplane/Picker Option",
+                      "cornerRadius": 8,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [6, 10, 6, 10],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutAlignSelf": "STRETCH",
+                      "texts": ["Type a name"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 1580,
+      "width": 1048,
+      "height": 144,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State The cluster has none",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 144,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The cluster has none",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Secret",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 76,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 44,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Secret",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class name",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Input",
+                  "componentId": "1:706",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "MIN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["None"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "There is nothing to choose from in this cluster yet. You can type a name.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State The list may be incomplete",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 144,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The list may be incomplete",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Namespace",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 76,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 78,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Namespace",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["gameplane-games"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Some names may be missing from this list. You can type a name.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cells",
+      "type": "FRAME",
+      "x": 36,
+      "y": 1752,
+      "width": 1048,
+      "height": 144,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 32,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State Saving failed",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 508,
+          "height": 144,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Saving failed",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Address pool",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 76,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 87,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Address pool",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EF4444"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "danger/soft-foreground"
+                  },
+                  "texts": ["games"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#EF4444"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "The address pool was not saved. Try again.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "danger/soft-foreground"}
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "State Read only",
+          "type": "FRAME",
+          "x": 540,
+          "y": 0,
+          "width": 508,
+          "height": 144,
+          "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 12,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+          "children": [
+            {
+              "name": "Caption",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 468,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Read only",
+              "font": ["Geist", 400, 12],
+              "variables": {"fills/0/color": "foreground/muted"}
+            },
+            {
+              "name": "Field Address pool",
+              "type": "FRAME",
+              "x": 20,
+              "y": 48,
+              "width": 468,
+              "height": 76,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 87,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "text": "Address pool",
+                  "font": ["Geist", 500, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Storage class select",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 22,
+                  "width": 468,
+                  "height": 36,
+                  "opacity": 0.5,
+                  "component": "Gameplane/Select",
+                  "componentId": "1:311",
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                  "cornerRadius": 12,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [8, 12, 8, 12],
+                    "primary": "SPACE_BETWEEN",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {
+                    "cornerRadius": "radius/xl",
+                    "fills/0/color": "field/background",
+                    "strokes/0/color": "field/border"
+                  },
+                  "texts": ["games"]
+                },
+                {
+                  "name": "Helper",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 62,
+                  "width": 468,
+                  "height": 14,
+                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "You can see this setting but not change it.",
+                  "font": ["Geist", 400, 11],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

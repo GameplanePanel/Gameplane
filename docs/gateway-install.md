@@ -217,6 +217,10 @@ rules:
     verbs: [get]
 ```
 
+The **Storage class** dropdown of the New Server wizard needs one more, optional
+rule: `list` on `storageclasses` in `storage.k8s.io`. Without it the wizard shows
+a text box instead of the dropdown.
+
 Inventory does not require `watch`, namespace or StorageClass enumeration,
 Secret access, node proxy access, or cluster-admin. `/namespaces` uses the central
 API's configured game-namespace allowlist and the user's cluster/namespace grants;

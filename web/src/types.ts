@@ -445,6 +445,8 @@ export interface GameTemplate {
     customVersion?: CustomVersionRule;
     env?: EnvVar[];
     resources?: ResourceRequirements;
+    // Default storage of the game's servers. A server's own spec.storage wins.
+    storage?: GameServerStorage;
     // Ports the game listens on. wakeProtocol picks the wake sentinel's parser
     // for the port while the server sleeps; the CRD defaults it to "generic",
     // and "none" means the port never wakes the server.
@@ -610,6 +612,18 @@ export interface GameServerStorage {
   size?: string;
   storageClassName?: string;
   mountPath?: string;
+}
+
+// GET /storage-classes: the storage a new server can be placed on.
+export interface StorageClassesResponse {
+  // False when the cluster refused or failed the read.
+  available: boolean;
+  // Class a server gets when neither it nor its template names one; "" when
+  // there is none or it is not known.
+  defaultName: string;
+  // "install", "cluster", "none" or "unknown"; more can follow.
+  defaultSource: string;
+  items: { name: string; provisioner: string; clusterDefault: boolean }[];
 }
 
 // Idle auto-sleep configuration (GameServer.spec.idle). Named rather than
@@ -797,6 +811,8 @@ export interface GameServer {
   status?: {
     phase?: GameServerPhase;
     templateRevision?: { desired?: string; effective?: string; running?: string };
+    // StorageClass of the server's data volume; absent until the volume exists.
+    storageClassName?: string;
     endpoints?: GameServerEndpoint[];
     agent?: {
       lastHeartbeat?: string;

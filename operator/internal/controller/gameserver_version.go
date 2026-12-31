@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	"github.com/GameplanePanel/gameplane/gameversion"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -290,17 +289,15 @@ func (r *GameServerReconciler) reconcileModPVC(
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: modPVCNameFor(gs, tmpl, ver), Namespace: gs.Namespace},
 	}
-	err := r.reconcileServerChild(ctx, gs, pvc, func() error {
+	dataClass, err := dataVolumeStorageClass(ctx, r.Client, gs)
+	if err != nil {
+		return err
+	}
+	err = r.reconcileServerChild(ctx, gs, pvc, func() error {
 		if pvc.ResourceVersion == "" {
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 			pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: modVolumeDefaultSize}
-			if gs.Spec.Storage != nil && gs.Spec.Storage.StorageClassName != nil {
-				pvc.Spec.StorageClassName = gs.Spec.Storage.StorageClassName
-			} else if tmpl.Spec.Storage.StorageClassName != nil {
-				pvc.Spec.StorageClassName = tmpl.Spec.Storage.StorageClassName
-			} else if r.DefaultStorageClassName != "" {
-				pvc.Spec.StorageClassName = ptr.To(r.DefaultStorageClassName)
-			}
+			pvc.Spec.StorageClassName = r.newVolumeStorageClass(gs, tmpl, dataClass)
 		}
 		return nil
 	})

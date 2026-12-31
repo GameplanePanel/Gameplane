@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowLeft, ArrowRight, Check, ExternalLink, Loader2, Megaphone, X } from "lucide-react";
@@ -7,6 +7,8 @@ import { TextOption } from "@/components/ui/TextOption";
 import { GameIcon } from "@/components/ui/GameIcon";
 import { ResourceInput } from "@/components/ui/ResourceInput";
 import { StorageInput } from "@/components/ui/StorageInput";
+import { StorageClassField } from "@/components/server/StorageClassField";
+import { defaultStorageClassLabel, useStorageClasses, type StorageClassState } from "@/lib/storageClasses";
 import { PortOverridesEditor } from "@/components/server/PortOverridesEditor";
 import { ConfigFields } from "@/components/server/ConfigFields";
 import { SecurityAdvanced, securityIsValid } from "@/components/SecurityAdvanced";
@@ -26,6 +28,7 @@ import {
   defaultVersionId,
   isValidK8sName,
   isValidQuantity,
+  isValidStorageClassName,
   isValidVersion,
   maskPasswordConfig,
   validateConfig,
@@ -75,6 +78,8 @@ interface WizardState {
   cpuRequest: string;
   memoryRequest: string;
   storageSize: string;
+  // Name of the StorageClass; empty uses the default.
+  storageClass: string;
   nodePlacement: "auto" | "pin" | "gpu";
   expose: "ClusterIP" | "NodePort" | "LoadBalancer";
   hostname: string;
@@ -94,7 +99,7 @@ const initial: WizardState = {
   security: undefined,
   cpuLimit: "2", memoryLimit: "4Gi",
   reserveLess: false, cpuRequest: "2", memoryRequest: "4Gi",
-  storageSize: "20Gi", nodePlacement: "auto",
+  storageSize: "20Gi", storageClass: "", nodePlacement: "auto",
   expose: "NodePort", hostname: "", sourceRanges: "",
   portOverrides: [],
   addressPool: "",
@@ -143,7 +148,8 @@ function buildCreateBody(state: WizardState): ServerCreate {
       ? { customVersion: { version: state.customVersion.version.trim(), loader: state.customVersion.loader } }
       : state.version ? { version: state.version } : {}),
     config: state.config,
-    storage: { size: state.storageSize },
+    // No class at all when none is chosen, so the server follows the default.
+    storage: { size: state.storageSize, ...(state.storageClass ? { storageClassName: state.storageClass } : {}) },
     networking: {
       expose: state.expose,
       hostname: state.hostname || undefined,
@@ -216,6 +222,9 @@ function validateStep(
     }
     if (!isValidQuantity(state.storageSize)) {
       return { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_storage_quantity", defaultMessage: "Storage must be a Kubernetes quantity (e.g. 50Gi)", description: "Create server: validation message shown when the storage size is not a valid Kubernetes quantity" }) };
+    }
+    if (state.storageClass && !isValidStorageClassName(state.storageClass)) {
+      return { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_storage_class", defaultMessage: "Storage class must use lowercase letters, digits, dashes and dots", description: "Create server: validation message shown when the typed storage class name is not a valid Kubernetes name" }) };
     }
     if (
       !isValidQuantity(state.cpuLimit) ||
@@ -366,11 +375,13 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
     setPresetApplied(true);
     setStepIndex(0);
     setState({ ...state, template: null, version: "", config: {}, security: undefined, securityDraftValid: undefined });
-  } else if ((!canPlace && state.nodePlacement !== "auto") ||
+  } else if ((!canPlace && (state.nodePlacement !== "auto" || state.storageClass !== "")) ||
       Object.keys(state.security ?? {}).some(field => !securityFields.includes(field))) {
     const security = Object.fromEntries(Object.entries(state.security ?? {}).filter(([field]) => securityFields.includes(field)));
-    setState({ ...state, nodePlacement: canPlace ? state.nodePlacement : "auto", security, securityDraftValid: undefined });
+    setState({ ...state, nodePlacement: canPlace ? state.nodePlacement : "auto", storageClass: canPlace ? state.storageClass : "", security, securityDraftValid: undefined });
   }
+
+  const storageClasses = useStorageClasses(client, { cluster: clusterId, namespace }, canPlace);
 
   const steps = stepsFor(state.template);
   const currentKey: StepKey = steps[stepIndex] ?? "template";
@@ -428,13 +439,14 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
           <fieldset disabled={create.isPending} className="min-w-0">
             {currentKey === "template" && <PickTemplate templates={templates} state={state} setState={setState} gameCodes={gameCodes} byName={byName} templateText={templateText} />}
             {currentKey === "version" && <PickVersion state={state} setState={setState} cluster={clusterId} />}
-            {currentKey === "configure" && <Configure caps={caps} state={state} setState={setState} cluster={clusterId} canPlace={canPlace} securityFields={securityFields} />}
+            {currentKey === "configure" && <Configure caps={caps} state={state} setState={setState} cluster={clusterId} canPlace={canPlace} storageClasses={storageClasses} securityFields={securityFields} />}
             {currentKey === "network" && <Network state={state} setState={setState} />}
             {currentKey === "review" && (
               <Review
                 location={`${placement.cluster} / ${placement.namespace}`}
                 cluster={clusterId}
                 state={state}
+                storageClasses={canPlace ? storageClasses : undefined}
                 onEdit={(key) => {
                   const idx = steps.indexOf(key);
                   if (idx >= 0) setStepIndex(idx);
@@ -716,9 +728,9 @@ function PickVersion({ state, setState, cluster }: { state: WizardState; setStat
 /**
  * Configure step: server name and description, the template's config fields,
  * CPU and memory (capped at the largest node) with the optional reservation
- * below the limit, storage size and node placement.
+ * below the limit, storage size, storage class and node placement.
  */
-function Configure({ state, setState, caps, cluster, canPlace, securityFields }: { state: WizardState; setState: (s: WizardState) => void; caps: { maxCpu: number; maxMemGi: number }; cluster: string; canPlace: boolean; securityFields: string[] }) {
+function Configure({ state, setState, caps, cluster, canPlace, storageClasses, securityFields }: { state: WizardState; setState: (s: WizardState) => void; caps: { maxCpu: number; maxMemGi: number }; cluster: string; canPlace: boolean; storageClasses: StorageClassState; securityFields: string[] }) {
   const intl = useOptionalIntl();
   const text = useModuleText(state.template?.metadata.name, cluster);
   const fields = state.template?.spec.configSchema ?? [];
@@ -836,6 +848,7 @@ function Configure({ state, setState, caps, cluster, canPlace, securityFields }:
         </div>
       )}
 
+      <div className="grid gap-3 sm:grid-cols-2">
       <div className="space-y-1.5">
         <label className="block text-xs text-muted">{persistentStorageLabel}</label>
         <StorageInput
@@ -844,6 +857,13 @@ function Configure({ state, setState, caps, cluster, canPlace, securityFields }:
           onChange={(q) => setState({ ...state, storageSize: q })}
         />
         <span className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.mounted_at_data_rwo_pvc", defaultMessage: "Mounted at /data (RWO PVC).", description: "Create server: hint under the storage field saying the storage is mounted at /data as a RWO PVC; PVC is a technical term, usually left untranslated" })}</span>
+      </div>
+      {canPlace && <StorageClassField
+        value={state.storageClass}
+        onChange={(storageClass) => setState({ ...state, storageClass })}
+        templateClass={state.template?.spec.storage?.storageClassName}
+        choices={storageClasses}
+      />}
       </div>
 
       {canPlace && <div className="space-y-1.5">
@@ -1027,12 +1047,14 @@ const PLACEMENT_LABELS = defineMessages({
   gpu: { id: "web.routes.create_server.node_placement_gpu", defaultMessage: "GPU-enabled", description: "Create server: node placement option requiring a GPU-capable node" },
 });
 
+type ReviewRow = [string, ReactNode];
+
 /**
  * Review step: a read-only summary of every earlier step, with an Edit link
  * per section. Password-type config values are masked, and the reservation
  * rows appear only when the user reserves less than the limits.
  */
-function Review({ state, onEdit, location, cluster }: { state: WizardState; onEdit: (key: StepKey) => void; location: string; cluster: string }) {
+function Review({ state, onEdit, location, cluster, storageClasses }: { state: WizardState; storageClasses?: StorageClassState; onEdit: (key: StepKey) => void; location: string; cluster: string }) {
   const intl = useOptionalIntl();
   const text = useModuleText(state.template?.metadata.name, cluster);
   const hasVersions = (state.template?.spec.versions?.length ?? 0) > 0 || !!state.template?.spec.customVersion;
@@ -1041,10 +1063,10 @@ function Review({ state, onEdit, location, cluster }: { state: WizardState; onEd
     {
       key: "template",
       title: intl.formatMessage(REVIEW_LABELS.template),
-      rows: [[intl.formatMessage(REVIEW_LABELS.template), state.template ? text(moduleIds.templateDisplayName, state.template.spec.displayName) : empty]] as Array<[string, string]>,
+      rows: [[intl.formatMessage(REVIEW_LABELS.template), state.template ? text(moduleIds.templateDisplayName, state.template.spec.displayName) : empty]] as ReviewRow[],
     },
     ...(hasVersions
-      ? [{ key: "version", title: intl.formatMessage(REVIEW_LABELS.version), rows: [[intl.formatMessage(REVIEW_LABELS.version), state.customVersion ? customVersionLabel(intl, state.template?.spec.customVersion, { ...state.customVersion, version: state.customVersion.version.trim() }) : state.version || empty]] as Array<[string, string]> }]
+      ? [{ key: "version", title: intl.formatMessage(REVIEW_LABELS.version), rows: [[intl.formatMessage(REVIEW_LABELS.version), state.customVersion ? customVersionLabel(intl, state.template?.spec.customVersion, { ...state.customVersion, version: state.customVersion.version.trim() }) : state.version || empty]] as ReviewRow[] }]
       : []),
     {
       key: "configure",
@@ -1060,9 +1082,14 @@ function Review({ state, onEdit, location, cluster }: { state: WizardState; onEd
               [intl.formatMessage(REVIEW_LABELS.memory_reserved), state.memoryRequest],
             ]
           : []),
-        [intl.formatMessage(REVIEW_LABELS.storage), state.storageSize],
+        [intl.formatMessage(REVIEW_LABELS.storage), storageClasses
+          ? intl.formatMessage({ id: "web.routes.create_server.review_storage_value", defaultMessage: "{size} · {storageClass}", description: "Create server: review value of the Storage row; {size} is the size, such as 20Gi, and {storageClass} the storage class or the word Default" }, {
+              size: <span key="size">{state.storageSize}</span>,
+              storageClass: <span key="storageClass">{state.storageClass || defaultStorageClassLabel(intl, storageClasses, state.template?.spec.storage?.storageClassName)}</span>,
+            })
+          : state.storageSize],
         [intl.formatMessage(REVIEW_LABELS.placement), intl.formatMessage(PLACEMENT_LABELS[state.nodePlacement])],
-      ] as Array<[string, string]>,
+      ] as ReviewRow[],
     },
     {
       key: "network",
@@ -1081,9 +1108,9 @@ function Review({ state, onEdit, location, cluster }: { state: WizardState; onEd
         ...(state.expose === "LoadBalancer"
           ? [[intl.formatMessage(REVIEW_LABELS.ip_allow_list), parseSourceRanges(state.sourceRanges).join(", ") || intl.formatMessage(REVIEW_LABELS.all_sources)] as [string, string]]
           : []),
-      ] as Array<[string, string]>,
+      ] as ReviewRow[],
     },
-  ] as Array<{ key: StepKey; title: string; rows: Array<[string, string]> }>;
+  ] as Array<{ key: StepKey; title: string; rows: ReviewRow[] }>;
   return (
     <div className="space-y-4 text-sm">
       {sections.map((sec) => (
@@ -1142,7 +1169,7 @@ ${state.customVersion ? `  customVersion:\n    version: ${JSON.stringify(state.c
     cpu: ${state.cpuLimit}
     memory: ${state.memoryLimit}
     storage: ${state.storageSize}
-`
+${state.storageClass ? `    storageClassName: ${JSON.stringify(state.storageClass)}\n` : ""}`
     : intl.formatMessage({ id: "web.routes.create_server.yaml_pick_a_template", defaultMessage: "# Pick a template to preview the YAML.", description: "Create server: YAML preview comment shown until a template is picked" });
   return (
     <aside className="min-w-0 rounded-lg border border-border bg-surface/40 flex flex-col">

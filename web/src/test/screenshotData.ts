@@ -1662,6 +1662,7 @@ export function getScreenshotData() {
     servers: screenshotServers.map(server => ({
       ...server,
       metadata: { ...server.metadata, uid: server.metadata.uid ?? ["local", server.metadata.namespace, server.metadata.name].join("/") },
+      status: { ...server.status, storageClassName: server.spec.storage?.storageClassName ?? "ssd" },
     })),
     nodes: screenshotNodes,
     clusterView: screenshotClusterView,

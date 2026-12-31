@@ -430,6 +430,10 @@ var rules = []rule{
 	{method: "GET", segment: "pods", perm: "servers:read"},
 	{method: "GET", segment: "kube-events", perm: "servers:read"},
 
+	// Storage choices for a new server (spec 052). Only a full writer may name
+	// a storage class, so provision-only callers do not get the list.
+	{method: "GET", segment: "storage-classes", perm: "servers:write"},
+
 	// Cluster registration (multi-cluster): list/create/delete remote clusters
 	// (plural /clusters endpoint).
 	// Discovery filters each registration by the caller's grants. Namespace

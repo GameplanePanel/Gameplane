@@ -521,7 +521,11 @@ Top-level knobs (see `values.yaml` for the full list):
   If the named StorageClass doesn't exist, PVC provisioning fails and the
   GameServer enters Pending with a `PVCProvisioningFailed` condition (visible in
   the dashboard); no pod starts until resolved. Example:
-  `--set operator.gameDataStorage.storageClassName=fast-nvme`
+  `--set operator.gameDataStorage.storageClassName=fast-nvme`. Whoever creates a
+  server can pick another class in the **Storage class** dropdown of the New
+  Server wizard. Extra and mod volumes added later use the class of the server's
+  data volume, even after this value changed. See
+  [Choose the storage of a server](server-tasks.md#choose-the-storage-of-a-server).
 - `api.db.driver` — `sqlite` (default, production-tested) or `postgres` (experimental). With `postgres` and neither `api.db.existingSecret` nor a PostgreSQL `api.db.dsn`, the chart creates the database itself (`api.db.bundled.*`, see [Database](#database)). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The two `api (postgres)` CI jobs and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
 - `api.db.dsn` — connection string; SQLite default persists to a PVC
 - `api.db.existingSecret` and `api.db.secretKey` — name of a pre-provisioned Secret in the release namespace and the key holding the complete DSN (default key `dsn`). A Secret reference takes precedence over the literal DSN for both the API and `bootstrap-admin`. A missing Secret or key prevents the API container from starting.
