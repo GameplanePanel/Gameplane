@@ -3,11 +3,13 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -76,7 +78,7 @@ func heldUpdate(state modulenotes.State, important []string, floor, version, dig
 	return held
 }
 
-// heldByBundle checks the notes of a downloaded newest version. The catalog can
+// heldByBundle checks the notes of a downloaded followed version. The catalog can
 // be older than the bundle, or come from an operator that did not read notes.
 func heldByBundle(mod *gameplanev1alpha1.Module, bundle *modsrc.Bundle, version string) *gameplanev1alpha1.HeldModuleUpdate {
 	if !canHold(mod, version) || bundle.Changelog == nil {
@@ -143,11 +145,23 @@ func (r *ModuleReconciler) settleHeld(ctx context.Context, mod *gameplanev1alpha
 	return &tmpl, nil
 }
 
+// finishHeld records a waiting update and finishes the installed version's
+// pending texts. They need a download, so only while the source offers it.
+func (r *ModuleReconciler) finishHeld(ctx context.Context, mod *gameplanev1alpha1.Module, before *gameplanev1alpha1.ModuleStatus, installed *gameplanev1alpha1.GameTemplate, src *gameplanev1alpha1.ModuleSource, entry *gameplanev1alpha1.ModuleEntry) (ctrl.Result, error) {
+	if err := r.updateStatusIfChanged(ctx, mod, before); err != nil {
+		return ctrl.Result{}, err
+	}
+	if !slices.Contains(entry.Versions, mod.Status.AppliedVersion) {
+		return ctrl.Result{}, nil
+	}
+	return r.finishPendingLocales(ctx, mod, installed, src, entry.Reference), nil
+}
+
 // storeInstalledChangelog keeps the notes of the installed bundle, for the
 // module's history and the servers that use its template. Notes are an extra, so
-// a failure is logged and never fails the install: readers compare the digest
-// and fall back to the notes that the source offers.
-func (r *ModuleReconciler) storeInstalledChangelog(ctx context.Context, mod *gameplanev1alpha1.Module, tmpl *gameplanev1alpha1.GameTemplate, bundle *modsrc.Bundle, version string) {
+// the caller retries a failure and never fails the install: readers compare the
+// digest and fall back to the notes that the source offers.
+func (r *ModuleReconciler) storeInstalledChangelog(ctx context.Context, mod *gameplanev1alpha1.Module, tmpl *gameplanev1alpha1.GameTemplate, bundle *modsrc.Bundle, version string) error {
 	key := types.NamespacedName{Namespace: r.moduleConfigMapNamespace(), Name: modulenotes.InstalledName(tmpl.Name)}
 	var err error
 	if _, perr := modulenotes.Parse(bundle.Changelog, version); bundle.Changelog == nil || perr != nil {
@@ -158,7 +172,10 @@ func (r *ModuleReconciler) storeInstalledChangelog(ctx context.Context, mod *gam
 			source: mod.Spec.Source.Name, module: mod.Spec.Name, digest: bundle.Digest, text: bundle.Changelog,
 		})
 	}
-	if err != nil {
-		log.FromContext(ctx).Error(err, "release notes of the installed version not stored", "module", mod.Name, "foreign", errors.Is(err, errForeignChangelog))
+	if errors.Is(err, errForeignChangelog) {
+		// Trying again does not change that.
+		log.FromContext(ctx).Error(err, "release notes of the installed version not stored", "module", mod.Name)
+		return nil
 	}
+	return err
 }

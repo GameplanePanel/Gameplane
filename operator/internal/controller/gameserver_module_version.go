@@ -16,8 +16,8 @@ import (
 // to which its owner has seen the important release notes, as annotations.
 // Neither is an input of the game's workload, so a change restarts nothing.
 //
-// The version is not part of the template snapshot: the snapshot is identified
-// by a hash of its content, and one more field would restart every server.
+// The snapshot of a template carries the version beside its content: the content
+// is identified by a hash, and one more field in it would restart every server.
 func (r *GameServerReconciler) recordModuleVersion(ctx context.Context, gs *gameplanev1alpha1.GameServer, effective *gameplanev1alpha1.GameTemplate) error {
 	var installed gameplanev1alpha1.GameTemplate
 	err := r.Get(ctx, client.ObjectKey{Name: gs.Spec.TemplateRef.Name}, &installed)
@@ -54,8 +54,9 @@ func (r *GameServerReconciler) recordModuleVersion(ctx context.Context, gs *game
 }
 
 // serverModuleVersion is the module version behind the template that gs runs.
-// While gs waits for a newer template, that is the last version recorded. It is
-// empty when the template does not come from a module.
+// While gs waits for a newer template, that is the version kept with its snapshot
+// or, for a snapshot from before this feature, the last one recorded. It is empty
+// when the template does not come from a module.
 func serverModuleVersion(gs *gameplanev1alpha1.GameServer, effective, installed *gameplanev1alpha1.GameTemplate) (string, error) {
 	if installed.Labels[gameplanev1alpha1.LabelManagedBy] != gameplanev1alpha1.ManagedByModule {
 		return "", nil
@@ -69,6 +70,9 @@ func serverModuleVersion(gs *gameplanev1alpha1.GameServer, effective, installed 
 		return "", err
 	}
 	if v := installed.Labels[gameplanev1alpha1.LabelModuleVersion]; got == want && modulenotes.ValidVersion(v) {
+		return v, nil
+	}
+	if v := effective.Labels[gameplanev1alpha1.LabelModuleVersion]; modulenotes.ValidVersion(v) {
 		return v, nil
 	}
 	if v := gs.Annotations[gameplanev1alpha1.AnnotationServerModuleVersion]; v != "" {

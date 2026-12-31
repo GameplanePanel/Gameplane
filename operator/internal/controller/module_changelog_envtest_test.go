@@ -168,6 +168,27 @@ func TestModule_FollowingChecksTheDownloadedNotes(t *testing.T) {
 	eventually(t, func() (bool, string) { return moduleAt(t, name, "1.0.0", "2.0.0") })
 }
 
+// The version before an important one is checked in its bundle too.
+func TestModule_FollowingChecksTheNotesOfAnEarlierVersion(t *testing.T) {
+	ns := newNamespace(t)
+	fake := newFakeOCI()
+	startMgr(t, ns, withModuleReconcilerNamespace(fake, ns))
+	const ref = "local/test/mc"
+	fake.putBundle(ref, "1.0.0", fixtureBundle("mc", "1.0.0", "MC"))
+	fake.putBundle(ref, "1.1.0", notedBundle("mc", "1.1.0", note("1.1.0", true)))
+	fake.putBundle(ref, "2.0.0", notedBundle("mc", "2.0.0", note("2.0.0", true)))
+	source := uniqueName("modsrc")
+	entry := gameplanev1alpha1.ModuleEntry{Name: "mc", Reference: ref, Versions: []string{"1.0.0"}, LatestVersion: "1.0.0"}
+	createIndexedSource(t, source, "local/test", fake, []gameplanev1alpha1.ModuleEntry{entry})
+	name := createFollowing(t, source)
+	eventually(t, func() (bool, string) { return moduleAt(t, name, "1.0.0", "") })
+
+	entry.Versions, entry.LatestVersion = []string{"2.0.0", "1.1.0", "1.0.0"}, "2.0.0"
+	entry.ChangelogState, entry.ImportantVersions = "Available", []string{"2.0.0"}
+	offer(t, source, entry)
+	eventually(t, func() (bool, string) { return moduleAt(t, name, "1.0.0", "1.1.0") })
+}
+
 func TestModule_StoresInstalledNotes(t *testing.T) {
 	ns := newNamespace(t)
 	fake := newFakeOCI()

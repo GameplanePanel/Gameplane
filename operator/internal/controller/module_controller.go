@@ -139,13 +139,7 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 			return ctrl.Result{}, err
 		}
 		if tmpl != nil {
-			if err := r.updateStatusIfChanged(ctx, &mod, before); err != nil {
-				return ctrl.Result{}, err
-			}
-			if !slices.Contains(entry.Versions, desiredVersion) {
-				return ctrl.Result{}, nil
-			}
-			return r.finishPendingLocales(ctx, &mod, tmpl, src, entry.Reference), nil
+			return r.finishHeld(ctx, &mod, before, tmpl, src, entry)
 		}
 	}
 	if !slices.Contains(entry.Versions, desiredVersion) {
@@ -205,7 +199,7 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 	// The notes of a followed version are checked again in the bundle. Until then
 	// the Module does not show Pulling, so one that is held does not flicker.
-	checkNotes := desiredVersion == entry.LatestVersion && canHold(&mod, desiredVersion)
+	checkNotes := canHold(&mod, desiredVersion)
 	if !checkNotes {
 		if err := r.markPullingTransition(ctx, &mod, desiredVersion); err != nil {
 			return ctrl.Result{}, err
@@ -238,7 +232,7 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 				return r.markFailed(ctx, &mod, "UpdateHeld",
 					fmt.Errorf("version %s waits for a confirmation and the template of %s is gone", desiredVersion, mod.Status.AppliedVersion))
 			}
-			return ctrl.Result{}, r.updateStatusIfChanged(ctx, &mod, before)
+			return r.finishHeld(ctx, &mod, before, installed, src, entry)
 		}
 		if err := r.markPullingTransition(ctx, &mod, desiredVersion); err != nil {
 			return ctrl.Result{}, err
@@ -272,15 +266,13 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 			return ctrl.Result{}, err
 		}
 	}
-	// Translation problems never fail the install (FR-034). A failed
-	// ConfigMap write is retried a minute later.
+	// Translation and release note problems never fail the install (FR-034). A
+	// failed ConfigMap write is retried a minute later.
 	var localesRetry time.Duration
-	if err := r.applyLocales(ctx, tmpl, bundle); err != nil {
-		log.FromContext(ctx).Error(err, "module translations not stored; will retry", "module", mod.Name)
+	if err := r.applyTexts(ctx, &mod, tmpl, bundle, desiredVersion); err != nil {
+		log.FromContext(ctx).Error(err, "module texts not stored; will retry", "module", mod.Name)
 		localesRetry = retryLocalesAfter
 	}
-
-	r.storeInstalledChangelog(ctx, &mod, tmpl, bundle, desiredVersion)
 
 	// Update Status to Ready. Record the version being replaced as the
 	// rollback target before overwriting it (only when it actually changes).
@@ -331,7 +323,17 @@ func setModuleApplied(mod *gameplanev1alpha1.Module, version string) {
 	})
 }
 
-// finishPendingLocales publishes translations that an earlier pass could not
+// applyTexts stores the release notes and the translations of an installed
+// bundle. The translations come last: they clear the mark of a pending
+// publication, so a failure of either one is retried.
+func (r *ModuleReconciler) applyTexts(ctx context.Context, mod *gameplanev1alpha1.Module, tmpl *gameplanev1alpha1.GameTemplate, bundle *modsrc.Bundle, version string) error {
+	if err := r.storeInstalledChangelog(ctx, mod, tmpl, bundle, version); err != nil {
+		return err
+	}
+	return r.applyLocales(ctx, tmpl, bundle)
+}
+
+// finishPendingLocales publishes translations and release notes that an earlier pass could not
 // store, and asks for another try when it fails again.
 func (r *ModuleReconciler) finishPendingLocales(ctx context.Context, mod *gameplanev1alpha1.Module, tmpl *gameplanev1alpha1.GameTemplate, src *gameplanev1alpha1.ModuleSource, reference string) ctrl.Result {
 	if tmpl.Annotations[localesPendingAnnotation] == "" {
@@ -381,7 +383,7 @@ func (r *ModuleReconciler) retryReadyLocales(ctx context.Context, mod *gameplane
 	if err := r.refreshLocaleTemplate(ctx, tmpl); err != nil {
 		return err
 	}
-	return r.applyLocales(ctx, tmpl, bundle)
+	return r.applyTexts(ctx, mod, tmpl, bundle, mod.Status.AppliedVersion)
 }
 
 func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1alpha1.Module, bundle *modsrc.Bundle, version, sourceName string, verified bool) (*gameplanev1alpha1.GameTemplate, error) {
@@ -421,7 +423,7 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 		desired.Annotations = map[string]string{}
 	}
 	desired.Annotations[gameplanev1alpha1.LabelModuleDigest] = bundle.Digest
-	if len(bundle.Locales) > 0 || len(bundle.OversizedLocales) > 0 {
+	if len(bundle.Locales) > 0 || len(bundle.OversizedLocales) > 0 || bundle.Changelog != nil {
 		desired.Annotations[localesPendingAnnotation] = bundle.Digest
 	}
 	if verified {

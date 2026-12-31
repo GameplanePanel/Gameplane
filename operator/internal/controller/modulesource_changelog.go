@@ -88,13 +88,15 @@ func (r *ModuleSourceReconciler) storeChangelogs(ctx context.Context, src *gamep
 }
 
 // changelogCurrent reports whether the result of the previous index still holds.
-// A failed signature check is always repeated: the signature can arrive later.
+// A failed signature check and unusable notes are always looked at again: the
+// signature can arrive later, and a read error or a ConfigMap that is in the way
+// can be gone.
 func (r *ModuleSourceReconciler) changelogCurrent(ctx context.Context, src *gameplanev1alpha1.ModuleSource, old, e *gameplanev1alpha1.ModuleEntry) bool {
 	if e.Digest == "" || old.Digest != e.Digest || old.LatestVersion != e.LatestVersion {
 		return false
 	}
 	switch modulenotes.State(old.ChangelogState) {
-	case modulenotes.StateNone, modulenotes.StateInvalid:
+	case modulenotes.StateNone:
 		return true
 	case modulenotes.StateAvailable:
 		var cm corev1.ConfigMap
@@ -110,7 +112,11 @@ func (r *ModuleSourceReconciler) changelogCurrent(ctx context.Context, src *game
 func (r *ModuleSourceReconciler) storeChangelog(ctx context.Context, src *gameplanev1alpha1.ModuleSource, e *gameplanev1alpha1.ModuleEntry, text []byte, unverified bool) (modulenotes.State, []string, error) {
 	key := r.changelogKey(src, e.Name)
 	drop := func(state modulenotes.State) (modulenotes.State, []string, error) {
-		return state, nil, deleteChangelog(ctx, r.Client, key, src, "ModuleSource")
+		if err := deleteChangelog(ctx, r.Client, key, src, "ModuleSource"); err != nil {
+			// A settled state would keep the next index from trying again.
+			return modulenotes.StateUnknown, nil, err
+		}
+		return state, nil, nil
 	}
 	if text == nil {
 		return drop(modulenotes.StateNone)
