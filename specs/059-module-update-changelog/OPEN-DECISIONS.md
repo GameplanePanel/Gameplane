@@ -1,6 +1,6 @@
 # Open decisions: Changelog when updating a module (spec 059)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-3 are settled. OD-4 is built as picked by the coordinating Claude session and waits for the maintainer's word.
 
 ## OD-1: What happens to modules that update by themselves? (SETTLED: A, maintainer 2026-12-25)
 
