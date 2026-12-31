@@ -290,7 +290,8 @@ func TestRestoreUpload_VanishedRollbackWorkerWaitsTheRetryDelay(t *testing.T) {
 }
 
 // A rollback worker that finds no journal reports that nothing was touched:
-// the Restore fails saying no volume changed, not that data was put back.
+// the Restore fails saying no volume changed, not that data was put back, and
+// the server is started again (FR-002).
 func TestRestoreUpload_RollbackWithNothingToUndo(t *testing.T) {
 	ns := newNamespace(t)
 	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
@@ -299,7 +300,19 @@ func TestRestoreUpload_RollbackWithNothingToUndo(t *testing.T) {
 	finishWorkerPod(t, ns, "rs-none-copy", corev1.PodFailed, "")
 	waitForPod(t, ns, "rs-none-rollback-1")
 	finishWorkerPod(t, ns, "rs-none-rollback-1", corev1.PodSucceeded, `{"copiedVolumes":[],"safetyCopy":"removed"}`)
-	r := requireUploadFailed(t, ns, "rs-none", "copy failed before any volume of smp changed")
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, "rs-none")
+		return r.Status.Phase == gameplanev1alpha1.RestorePhaseFailed, describeRestoreStatus(r)
+	})
+	r := getRestore(t, ns, "rs-none")
+	if !strings.Contains(r.Status.Message, "copy failed before any volume of smp changed") || !strings.Contains(r.Status.Message, "the server is started again") {
+		t.Fatalf("message = %q", r.Status.Message)
+	}
+	markServerStatefulSetObserved(t, ns, "smp")
+	eventually(t, func() (bool, string) {
+		gs := getGameServer(t, ns, "smp")
+		return !gs.Spec.Suspend, "server still stopped"
+	})
 	if strings.Contains(r.Status.Message, "put back") {
 		t.Fatalf("message claims data was put back: %s", r.Status.Message)
 	}

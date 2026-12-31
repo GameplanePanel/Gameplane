@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -254,5 +255,48 @@ func TestSetSafetyCopyVolumesHoldsSixVolumes(t *testing.T) {
 	setSafetyCopyVolumes(sc, names, gameplanev1alpha1.SafetyCopyVolumeReplacing)
 	if len(sc.Volumes) != 6 || sc.Volumes[5].Name != "loader" {
 		t.Fatalf("volumes = %+v", sc.Volumes)
+	}
+}
+
+// A failed restore starts the server again only when no volume changed
+// (spec 048 FR-002).
+func TestFailedUnchanged(t *testing.T) {
+	vol := func(state gameplanev1alpha1.SafetyCopyVolumeState) gameplanev1alpha1.SafetyCopyVolume {
+		return gameplanev1alpha1.SafetyCopyVolume{Name: "data", State: state}
+	}
+	for _, tc := range []struct {
+		name  string
+		phase gameplanev1alpha1.RestorePhase
+		sc    *gameplanev1alpha1.RestoreSafetyCopyStatus
+		want  bool
+	}{
+		{"no safety copy", gameplanev1alpha1.RestorePhaseFailed, nil, false},
+		{"removed, nothing saved", gameplanev1alpha1.RestorePhaseFailed, &gameplanev1alpha1.RestoreSafetyCopyStatus{Phase: gameplanev1alpha1.SafetyCopyRemoved}, true},
+		{"removed, only saved", gameplanev1alpha1.RestorePhaseFailed, &gameplanev1alpha1.RestoreSafetyCopyStatus{Phase: gameplanev1alpha1.SafetyCopyRemoved, Volumes: []gameplanev1alpha1.SafetyCopyVolume{vol(gameplanev1alpha1.SafetyCopyVolumeSaving), vol(gameplanev1alpha1.SafetyCopyVolumeSaved)}}, true},
+		{"removed after a success", gameplanev1alpha1.RestorePhaseSucceeded, &gameplanev1alpha1.RestoreSafetyCopyStatus{Phase: gameplanev1alpha1.SafetyCopyRemoved}, false},
+		{"a volume replaced", gameplanev1alpha1.RestorePhaseFailed, &gameplanev1alpha1.RestoreSafetyCopyStatus{Phase: gameplanev1alpha1.SafetyCopyRemoved, Volumes: []gameplanev1alpha1.SafetyCopyVolume{vol(gameplanev1alpha1.SafetyCopyVolumeReplaced)}}, false},
+		{"a volume put back", gameplanev1alpha1.RestorePhaseFailed, &gameplanev1alpha1.RestoreSafetyCopyStatus{Phase: gameplanev1alpha1.SafetyCopyRemoved, Volumes: []gameplanev1alpha1.SafetyCopyVolume{vol(gameplanev1alpha1.SafetyCopyVolumeRestored)}}, false},
+		{"rolled back", gameplanev1alpha1.RestorePhaseFailed, &gameplanev1alpha1.RestoreSafetyCopyStatus{Phase: gameplanev1alpha1.SafetyCopyRolledBack}, false},
+		{"kept", gameplanev1alpha1.RestorePhaseFailed, &gameplanev1alpha1.RestoreSafetyCopyStatus{Phase: gameplanev1alpha1.SafetyCopyKept}, false},
+		{"lost", gameplanev1alpha1.RestorePhaseFailed, &gameplanev1alpha1.RestoreSafetyCopyStatus{Phase: gameplanev1alpha1.SafetyCopyLost}, false},
+	} {
+		rs := &gameplanev1alpha1.Restore{Status: gameplanev1alpha1.RestoreStatus{Phase: tc.phase, Upload: &gameplanev1alpha1.RestoreUploadStatus{SafetyCopy: tc.sc}}}
+		if got := failedUnchanged(rs); got != tc.want {
+			t.Errorf("%s: failedUnchanged = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A safety copy whose staging claim is gone is reported Lost, not Kept.
+func TestKeepForFailureWithoutClaimIsLost(t *testing.T) {
+	rs := &gameplanev1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Name: "rs", Namespace: "ns", UID: "uid-1"}}
+	safetyCopy(rs).Phase = gameplanev1alpha1.SafetyCopyTaking
+	r := &RestoreReconciler{Client: rpcClient(t)}
+	text, err := r.keepForFailure(context.Background(), rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if safetyCopyPhase(rs) != gameplanev1alpha1.SafetyCopyLost || !strings.Contains(text, "may be partly replaced") {
+		t.Fatalf("phase %q, text %q", safetyCopyPhase(rs), text)
 	}
 }
