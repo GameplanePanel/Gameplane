@@ -32,6 +32,19 @@ spec:
               after that. Check the logs of the gameplane-pki Pod and the
               ConfigMap gameplane-pki-status.
             runbook_url: {{ $docs }}#gameplanecertificateexpiring
+        - alert: GameplaneServerCertificateExpiring
+          # The operator renews these, not the issuer.
+          expr: max by (server_namespace, server, role) (gameplane_pki_server_certificate_not_after_seconds) - time() < 14 * 86400
+          for: 1h
+          labels: { severity: critical }
+          annotations:
+            summary: A certificate of game server {{`{{ $labels.server }}`}} is not being renewed
+            description: >-
+              The {{`{{ $labels.role }}`}} certificate of
+              {{`{{ $labels.server_namespace }}`}}/{{`{{ $labels.server }}`}} ends in
+              {{`{{ $value | humanizeDuration }}`}}. The panel cannot reach that
+              part of the server after that. Check the logs of the operator.
+            runbook_url: {{ $docs }}#gameplaneservercertificateexpiring
         - alert: GameplaneCAExpiring
           expr: max(gameplane_pki_ca_not_after_seconds) - time() < 180 * 86400
           for: 1h

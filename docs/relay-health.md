@@ -86,8 +86,9 @@ Gameplane keeps reporting assigned addresses, but Playit's relay `/readyz` retur
 reports `AwaitingAddress`. Its Kubernetes readiness probe uses `/healthz`, so a
 running wrapper can become Pod Ready while its connection evidence remains
 unknown. The child keeps running and forwarding when it can, and Kubernetes does
-not restart it solely for this unknown connection state. The JSON status distinguishes known assignment from
-unknown connection. This is a deliberate limitation of the pinned provider,
+not restart it solely for this unknown connection state. The relay's metrics
+`gameplane_tunnel_endpoint_assigned` and `gameplane_tunnel_connection_known` tell
+the two apart. This is a deliberate limitation of the pinned provider,
 not a claim that every Playit tunnel is disconnected.
 
 Positive Playit readiness requires a future provider interface that exposes

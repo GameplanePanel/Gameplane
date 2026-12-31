@@ -21,6 +21,19 @@ tests:
       exp_alerts:
       - exp_labels: {severity: warning}
         exp_annotations: {summary: The certificate authority of Gameplane ends within 180 days, description: 'It ends in 178d 22h 40m 0s, and every certificate of this install with it. Replace it before then, see docs/security.md.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanecaexpiring'}
+  # The certificates of a game server: 13 days for the agent, 15 for the relay.
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_pki_server_certificate_not_after_seconds{server_namespace="gameplane-games",server="arena",role="agent",pod="operator-0"}', values: 1123200x90}
+    - {series: 'gameplane_pki_server_certificate_not_after_seconds{server_namespace="gameplane-games",server="arena",role="agent",pod="operator-1"}', values: 1123200x90}
+    - {series: 'gameplane_pki_server_certificate_not_after_seconds{server_namespace="gameplane-games",server="arena",role="tunnel",pod="operator-0"}', values: 1296000x90}
+    alert_rule_test:
+    - {eval_time: 30m, alertname: GameplaneServerCertificateExpiring, exp_alerts: []}
+    - eval_time: 80m
+      alertname: GameplaneServerCertificateExpiring
+      exp_alerts:
+      - exp_labels: {server_namespace: gameplane-games, server: arena, role: agent, severity: critical}
+        exp_annotations: {summary: A certificate of game server arena is not being renewed, description: 'The agent certificate of gameplane-games/arena ends in 12d 22h 40m 0s. The panel cannot reach that part of the server after that. Check the logs of the operator.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneservercertificateexpiring'}
   # A caller that keeps trying, and one wrong click.
   - interval: 1m
     input_series:

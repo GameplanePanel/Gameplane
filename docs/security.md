@@ -538,8 +538,10 @@ When `networkPolicies.enabled=true` (default) the chart applies:
 - `allow-prometheus-to-agent` — opt-in (rendered only by the monitoring add-on
   when its `serviceMonitors.scrapeNamespaceSelector` is set) policy allowing Prometheus
   pods in the selected namespace to reach the agent's metrics port
-  (TCP 9090), which then asks for the monitoring certificate. The per-server probe policy opens it only for a game that uses
-  that probe port. A shared `probePorts` entry for 9090 or the legacy all-port
+  (TCP 9090), which then asks for the monitoring certificate. A server that has
+  run since before the upgrade to these certificates still serves plain metrics
+  there until its next restart. The per-server probe policy opens it only for a
+  game that uses that probe port. A shared `probePorts` entry for 9090 or the legacy all-port
   kubelet allowance can also open this port, not what is behind the certificate.
 - `allow-game-public-egress` — (enabled by default, gated by
   `networkPolicies.gameEgress.enabled`) allows game pods to reach the public
@@ -575,7 +577,7 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   games whose template has not opted into sentinel isolation.
 - `allow-prometheus-to-tunnel`: rendered with the same setting as
   `allow-prometheus-to-agent`; lets Prometheus reach a tunnel pod's metrics on
-  TCP 8091.
+  TCP 9092, which asks for the monitoring certificate too.
 
 **Note:** `default-deny-egress` applies to all pods in the games namespace
 (`podSelector: {}`), while `allow-agent-to-apiserver` and
@@ -2030,6 +2032,8 @@ front end route to, so `/metrics` on the dashboard host answers 404.
 Every metrics port of Gameplane (operator, API, agent, relay, SFTP endpoint, DNS
 hub, telemetry receiver) speaks TLS 1.3 and lets in one caller: the certificate
 that names the part `monitoring`. No other part has that certificate, and no other
-port accepts it, so a stolen one shows metrics and nothing else. It is in the Secret
+port accepts it, so a stolen one shows metrics and nothing else. The one
+exception is a game server that has run since before the upgrade: its old agent
+serves plain metrics until the server restarts. The certificate is in the Secret
 `gameplane-pki-monitoring`, and exists only when an add-on with a scrape target, or
 [your own part list](monitoring.md#encrypted-scrapes), asks for it.
