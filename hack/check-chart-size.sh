@@ -49,7 +49,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-for tool in helm python3; do
+for tool in helm python3 go; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
     echo "check-chart-size: ${tool} is not installed" >&2
     exit 2
@@ -117,6 +117,8 @@ for chart_file in "${charts_dir}"/*/Chart.yaml "${charts_dir}"/gameplane/charts/
     echo "check-chart-size: helm package wrote no file for ${name}" >&2
     exit 2
   fi
+  # What the release publishes is the shrunk package.
+  GOWORK=off go run "${root}/hack/shrink-chart/main.go" "${package}" >/dev/null
   size=$(wc -c <"${package}" | tr -d '[:space:]')
   release=$(release_size "${name}" "${package}")
   total=$((total + size))

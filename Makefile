@@ -302,7 +302,7 @@ check-old-chart-settings: ## Verify no doc names a setting that moved to an add-
 	hack/check-old-chart-settings.sh
 
 .PHONY: check-chart-size
-check-chart-size: ## Verify no chart is too big to install, as the release does (spec 058; needs helm)
+check-chart-size: ## Verify no chart is too big to install, as the release does (spec 058; needs helm and go)
 	hack/check-chart-size.sh
 
 .PHONY: check-coverage-gaps

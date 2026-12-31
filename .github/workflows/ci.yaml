@@ -207,6 +207,8 @@ jobs:
               - 'hack/chart_crd_descriptions.py'
               - 'hack/check-chart-size.sh'
               - 'hack/list-charts.sh'
+              - 'hack/package-addons.sh'
+              - 'hack/shrink-chart/**'
             # Compose builds only API, its local module dependencies, and web.
             # Deployment prose and unrelated Go/chart changes need no smoke VM.
             standalone:
@@ -1383,6 +1385,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
       - run: helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh > /tmp/rendered.yaml
       - name: check source chart image selection
         run: python3 charts/tests/check_source_chart.py
@@ -1394,6 +1400,10 @@ jobs:
           for chart in "${addons[@]}"; do
             helm dependency build "$chart"
           done
+      # The release publishes shrunk packages; the size report below shrinks
+      # every chart the same way.
+      - name: test the package shrinker
+        run: GOWORK=off go test ./hack/shrink-chart/main.go ./hack/shrink-chart/main_test.go
       # Reports only: a chart over a limit warns here and blocks the release
       # (the `chart sizes` job of release.yaml), never a pull request.
       - name: report chart sizes
