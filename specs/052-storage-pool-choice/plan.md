@@ -103,7 +103,7 @@ operator/specs.md, api/specs.md, web/specs.md, changelog/unreleased/
 |---|---|
 | PR #1237 rewrites the wizard and permissions | Isolated component and handler file; merge `master` in after it lands and re-check the permission |
 | Existing remote registrations cannot list classes | Text fallback; documented optional grant |
-| A client sends a PUT without the class | Refused rather than silently dropped; the dashboard keeps the field |
+| A client sends a PUT without the class, or with another one | Accepted, as before (OD-4); it moves nothing, and later volumes still follow the data volume. The dashboard keeps the field |
 
 ## Complexity Tracking
 

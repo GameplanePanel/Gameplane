@@ -119,7 +119,8 @@ func TestGameServerStorage_LaterVolumesFollowData(t *testing.T) {
 }
 
 // TestGameServerStorage_StatusFollowsVolumeNotSpec: editing the class of an
-// existing server moves nothing, so status keeps naming the volume's class.
+// existing server moves nothing, so status keeps naming the volume's class, and
+// a volume added from then on still lands next to the data.
 func TestGameServerStorage_StatusFollowsVolumeNotSpec(t *testing.T) {
 	ns := newNamespace(t)
 	startMgr(t, ns, withGameServerReconcilerStorageClass(t, ns, "install-default"))
@@ -138,10 +139,14 @@ func TestGameServerStorage_StatusFollowsVolumeNotSpec(t *testing.T) {
 	})
 
 	if err := retryUpdateGameServer(t, ns, "smp", func(gs *gameplanev1alpha1.GameServer) {
-		gs.Spec.Storage = &gameplanev1alpha1.GameStorageSpec{StorageClassName: ptr.To("other")}
+		gs.Spec.Storage = &gameplanev1alpha1.GameStorageSpec{
+			StorageClassName: ptr.To("other"),
+			Extra:            []gameplanev1alpha1.ExtraVolumeSpec{{Name: "worlds", MountPath: "/worlds", Size: resource.MustParse("1Gi")}},
+		}
 	}); err != nil {
 		t.Fatalf("change the class: %v", err)
 	}
+	waitPVCClass(t, ns, "smp-extra-worlds", "install-default")
 	consistently(t, defaultEventuallyInterval*5, func() (bool, string) {
 		got := getGameServer(t, ns, "smp").Status.StorageClassName
 		return got == "install-default", "status.storageClassName = " + got

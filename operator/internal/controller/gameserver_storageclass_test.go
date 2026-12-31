@@ -15,8 +15,9 @@ func TestNewVolumeStorageClass(t *testing.T) {
 		server, data, template, installed string
 		want                              *string
 	}{
-		{name: "the server's own class wins", server: "own", data: "data", template: "tmpl", installed: "install", want: ptr.To("own")},
-		{name: "a later volume follows the data volume", data: "data", template: "tmpl", installed: "install", want: ptr.To("data")},
+		{name: "a later volume follows the data volume, whatever the server names now", server: "own", data: "data", template: "tmpl", installed: "install", want: ptr.To("data")},
+		{name: "the server's own class comes before the template", server: "own", template: "tmpl", installed: "install", want: ptr.To("own")},
+		{name: "a later volume follows the data volume before a changed default", data: "data", template: "tmpl", installed: "install", want: ptr.To("data")},
 		{name: "the template comes before the install default", template: "tmpl", installed: "install", want: ptr.To("tmpl")},
 		{name: "the install default", installed: "install", want: ptr.To("install")},
 		{name: "nothing set leaves the cluster default"},

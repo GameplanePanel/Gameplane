@@ -326,6 +326,8 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
   const me = useMe(10_000);
   const actor = me.isSuccess ? me.data : undefined;
   const canPlace = can(actor, "servers:write", namespace, clusterId);
+  // A failed refresh of the user's permissions takes nothing away; only an answer does.
+  const mayNotPlace = me.isSuccess && !canPlace;
   const canSeeNodes = ["cluster:read", "cluster:nodes:read"].some(key => can(actor, key, "*", clusterId));
   const securityFields = can(actor, "servers:security", namespace, clusterId)
     ? placement.securityFields ?? [] : [];
@@ -377,10 +379,10 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
     setPresetApplied(true);
     setStepIndex(0);
     setState({ ...state, template: null, version: "", config: {}, security: undefined, securityDraftValid: undefined });
-  } else if ((!canPlace && (state.nodePlacement !== "auto" || state.storageClass !== "")) ||
+  } else if ((!canPlace && state.nodePlacement !== "auto") || (mayNotPlace && state.storageClass !== "") ||
       Object.keys(state.security ?? {}).some(field => !securityFields.includes(field))) {
     const security = Object.fromEntries(Object.entries(state.security ?? {}).filter(([field]) => securityFields.includes(field)));
-    setState({ ...state, nodePlacement: canPlace ? state.nodePlacement : "auto", storageClass: canPlace ? state.storageClass : "", security, securityDraftValid: undefined });
+    setState({ ...state, nodePlacement: canPlace ? state.nodePlacement : "auto", storageClass: mayNotPlace ? "" : state.storageClass, security, securityDraftValid: undefined });
   }
 
   const storageClasses = useStorageClasses(client, { cluster: clusterId, namespace }, canPlace);
@@ -449,7 +451,7 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
                 location={`${placement.cluster} / ${placement.namespace}`}
                 cluster={clusterId}
                 state={state}
-                storageClasses={canPlace ? storageClasses : undefined}
+                storageClasses={canPlace || state.storageClass ? storageClasses : undefined}
                 onEdit={(key) => {
                   const idx = steps.indexOf(key);
                   if (idx >= 0) setStepIndex(idx);
@@ -1182,7 +1184,8 @@ spec:
 ${state.customVersion ? `  customVersion:\n    version: ${JSON.stringify(state.customVersion.version.trim())}\n    loader: ${state.customVersion.loader}\n` : state.version ? `  version: ${JSON.stringify(state.version)}\n` : ""}  resources:
     cpu: ${state.cpuLimit}
     memory: ${state.memoryLimit}
-    storage: ${state.storageSize}
+  storage:
+    size: ${state.storageSize}
 ${state.storageClass ? `    storageClassName: ${JSON.stringify(state.storageClass)}\n` : ""}`
     : intl.formatMessage({ id: "web.routes.create_server.yaml_pick_a_template", defaultMessage: "# Pick a template to preview the YAML.", description: "Create server: YAML preview comment shown until a template is picked" });
   return (

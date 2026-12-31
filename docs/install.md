@@ -524,7 +524,7 @@ Top-level knobs (see `values.yaml` for the full list):
   `--set operator.gameDataStorage.storageClassName=fast-nvme`. Whoever creates a
   server can pick another class in the **Storage class** dropdown of the New
   Server wizard. Extra and mod volumes added later use the class of the server's
-  data volume, even after this value changed. See
+  data volume, even after this value or the server's own class changed. See
   [Choose the storage of a server](server-tasks.md#choose-the-storage-of-a-server).
 - `api.db.driver` — `sqlite` (default, production-tested) or `postgres` (experimental). With `postgres` and neither `api.db.existingSecret` nor a PostgreSQL `api.db.dsn`, the chart creates the database itself (`api.db.bundled.*`, see [Database](#database)). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The two `api (postgres)` CI jobs and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
 - `api.db.dsn` — connection string; SQLite default persists to a PVC

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { makeClient } from "@/test/render";
 import { CLUSTER_CHOICE_WAIT_MS, useClusterChoices, type ClusterChoiceList } from "./useClusterChoices";
@@ -33,6 +33,19 @@ describe("useClusterChoices", () => {
     const { result } = setup(queryFn);
     await settle();
     expect(result.current.status).toBe(status);
+  });
+
+  it("also gives up when the browser says it is offline", async () => {
+    onlineManager.setOnline(false);
+    try {
+      const { result } = setup((signal) => new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      }));
+      await settle(CLUSTER_CHOICE_WAIT_MS + 1);
+      expect(result.current.status).toBe("unavailable");
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it("gives up after five seconds, ignores the late answer, and reads again on retry", async () => {

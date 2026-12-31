@@ -27,7 +27,7 @@ export function useStorageClasses(client: ResourceClient, scope: { cluster: stri
 
 /** The class a server gets when none is chosen; "" when it is not known. */
 export function defaultStorageClass(state: StorageClassState, templateClass?: string): string {
-  return templateClass || (state.data?.available ? state.data.defaultName : "");
+  return templateClass || (state.data?.defaultName ?? "");
 }
 
 /** Text of the "no choice" entry, with the name of the default when it is known. */

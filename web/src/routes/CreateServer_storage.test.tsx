@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { QueryClient } from "@tanstack/react-query";
 import { makeUser } from "@/test/factories";
-import { renderWithQuery } from "@/test/render";
+import { makeClient, renderWithQuery } from "@/test/render";
 import type { GameTemplate, StorageClassesResponse, User } from "@/types";
 
 const navigate = vi.fn();
@@ -32,8 +33,8 @@ const classes: StorageClassesResponse = {
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
 /** Opens the wizard on its Configure step with a valid server name. */
-async function configure({ list = () => json(classes), templateClass, user = makeUser(), clusters = ["local"] }: {
-  list?: (url: string) => Promise<Response>; templateClass?: string; user?: User; clusters?: string[];
+async function configure({ list = () => json(classes), templateClass, user = makeUser(), me = () => json(user), clusters = ["local"], client = makeClient() }: {
+  list?: (url: string) => Promise<Response>; templateClass?: string; user?: User; me?: () => Promise<Response>; clusters?: string[]; client?: QueryClient;
 } = {}) {
   const template: GameTemplate = {
     metadata: { name: "minecraft-java" },
@@ -41,12 +42,12 @@ async function configure({ list = () => json(classes), templateClass, user = mak
   };
   fetchMock.mockImplementation((url: string, init?: { method?: string }) => {
     if (url.includes("/storage-classes")) return list(url);
-    if (url.includes("/users/me")) return json(user);
+    if (url.includes("/users/me")) return me();
     if (init?.method === "POST") return json({ metadata: { name: "mc", namespace: "gameplane-games", uid: "new" } }, 201);
     if (url.includes("/fleet/placements")) return json({ items: clusters.map((cluster) => ({ cluster, namespace: "gameplane-games", templatesLimited: false, templates: [template] })), partial: false, issues: [], totalReturned: clusters.length });
     return json({ nodes: [] });
   });
-  renderWithQuery(<CreateServerWizard />);
+  renderWithQuery(<CreateServerWizard />, { client });
   await openConfigure();
   return userEvent.setup();
 }
@@ -83,7 +84,7 @@ describe("CreateServerWizard storage class", () => {
     await user.click(await dropdown());
     expect(screen.getByRole("option", { name: /ssd.*Cluster default/ })).toBeInTheDocument();
     await user.click(screen.getByRole("option", { name: /hdd/ }));
-    expect(screen.getByText(/storageClassName: "hdd"/)).toBeInTheDocument();
+    expect(screen.getByText(/ {2}storage:\n {4}size: 20Gi\n {4}storageClassName: "hdd"/, { normalizer: (text) => text })).toBeInTheDocument();
     fireEvent.click(next());
     fireEvent.click(screen.getByRole("button", { name: /Continue to Review/i }));
     expect(screen.getByText("hdd")).toBeInTheDocument();
@@ -127,6 +128,28 @@ describe("CreateServerWizard storage class", () => {
     expect(await textBox()).toHaveAttribute("placeholder", "Default");
     expect(screen.getByRole("button", { name: "Retry: Storage class" })).toBeInTheDocument();
     expect(await create()).toEqual({ size: "20Gi" });
+  });
+
+  it("names the installation's default even when the cluster refuses the list", async () => {
+    await configure({ list: () => json({ available: false, defaultName: "games", defaultSource: "install", items: [] }) });
+    expect(await textBox()).toHaveAttribute("placeholder", "Default (games)");
+  });
+
+  it("keeps the choice when the user's permissions cannot be refreshed for a moment", async () => {
+    const client = makeClient();
+    client.setQueryDefaults(["me"], { retryDelay: 0 });
+    let down = false;
+    const user = await configure({ client, me: () => down ? json({}, 500) : json(makeUser()) });
+    await waitFor(async () => expect(await dropdown()).toBeEnabled());
+    await user.click(await dropdown());
+    await user.click(screen.getByRole("option", { name: /hdd/ }));
+    down = true;
+    await act(() => client.refetchQueries({ queryKey: ["me"] }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Storage class/ })).not.toBeInTheDocument());
+    down = false;
+    await act(() => client.refetchQueries({ queryKey: ["me"] }));
+    await waitFor(async () => expect(await dropdown()).toHaveTextContent("hdd"));
+    expect(await create()).toEqual({ size: "20Gi", storageClassName: "hdd" });
   });
 
   it("asks the chosen cluster and forgets the choice when the cluster changes", async () => {
