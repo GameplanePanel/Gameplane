@@ -80,8 +80,8 @@
 
 ## Phase 6: E2E, docs and polish
 
-- [ ] T024 E2E in the `backup-archives` bucket (after sign-off): two-volume server whose second volume does not fit → both volumes unchanged; copy Pod deleted mid-copy → volume unchanged (research R8); register in `test/e2e/buckets.sh`
-  - Copy-Pod case drafted as `TestBackupArchives_UploadRestoreRollsBack` (two-volume server), waiting for valgul's test sign-off. The "does not fit" case is open: kind's local-path volumes share one host disk with no size limit.
+- [X] T024 E2E in the `backup-archives` bucket (after sign-off): ~~two-volume server whose second volume does not fit → both volumes unchanged~~ (withdrawn); copy Pod deleted mid-copy → volume unchanged (research R8); register in `test/e2e/buckets.sh`
+  - `TestBackupArchives_UploadRestoreRollsBack` (two-volume server) deletes the copy Pod partway and checks both volumes. The "does not fit" case is withdrawn (valgul, 2026-12-31 decision card): kind's local-path volumes share one host disk with no size limit, and `TestSafeCopyPutsBackEveryVolumeWhenALaterOneFails` (agent) covers a later volume failing.
 - [X] T025 [P] Update spec 041: FR-014 text and a note under OD-7 that spec 048 changes its "partly replaced" consequence (`specs/041-downloadable-backup-archives/` or its `done_` folder)
 - [X] T026 [P] Update `agent/specs.md` (copy and rollback modes, journal), `operator/specs.md` (upload restore flow, kept claim, cleanup) and `docs/operator-operations.md` (staging size, kept claim, how to recover from it)
 - [ ] T027 [P] Website restore docs page: staging size and what happens on a failed copy (website PR + pointer bump)

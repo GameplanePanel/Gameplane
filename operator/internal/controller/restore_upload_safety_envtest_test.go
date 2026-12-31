@@ -4,11 +4,13 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -158,4 +160,44 @@ func TestRestoreUpload_DeletedCopyPodIsRolledBack(t *testing.T) {
 	finishWorkerPod(t, ns, "rs-del-rollback-1", corev1.PodSucceeded, `{"copiedVolumes":[],"safetyCopy":"rolled-back","restoredVolumes":["primary"]}`)
 	requireUploadFailed(t, ns, "rs-del", "the server's data was put back as it was")
 	requireNoStagingClaim(t, ns, "rs-del")
+}
+
+// Deleting a Restore while its copy runs keeps the Restore and its copy Pod
+// until the copy ends (spec 048, T031): a failed copy is put back first, then
+// the Restore and its staging claim go.
+func TestRestoreUpload_DeletedRestoreFinishesTheCopy(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	uploadUntilCopyPod(t, ns, "rs-gone")
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, "rs-gone")
+		return safetyCopyPhase(r) == gameplanev1alpha1.SafetyCopyTaking, describeRestoreStatus(r)
+	})
+	if err := k8sClient.Delete(context.Background(), getRestore(t, ns, "rs-gone")); err != nil {
+		t.Fatalf("delete restore: %v", err)
+	}
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, "rs-gone")
+		return !r.DeletionTimestamp.IsZero(), "waiting for the deletion to be recorded"
+	})
+	// Two poll intervals: the reconciler sees the deletion at least once.
+	time.Sleep(2 * uploadPollInterval)
+	if _, err := getPodIfPresent(ns, "rs-gone-copy"); err != nil {
+		t.Fatalf("copy pod went while it ran: %v", err)
+	}
+	if r := getRestore(t, ns, "rs-gone"); safetyCopyPhase(r) != gameplanev1alpha1.SafetyCopyTaking {
+		t.Fatalf("restore left the copy: %s", describeRestoreStatus(r))
+	}
+	finishWorkerPod(t, ns, "rs-gone-copy", corev1.PodFailed,
+		`{"copiedVolumes":[],"error":"volume \"primary\": disk full","safetyCopy":"rolled-back","restoredVolumes":["primary"]}`)
+	eventually(t, func() (bool, string) {
+		var r gameplanev1alpha1.Restore
+		err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: "rs-gone"}, &r)
+		if apierrors.IsNotFound(err) {
+			return true, ""
+		}
+		return false, fmt.Sprintf("restore still there: %v %s", err, describeRestoreStatus(&r))
+	})
+	requireNoStagingClaim(t, ns, "rs-gone")
 }
