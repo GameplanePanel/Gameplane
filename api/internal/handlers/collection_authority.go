@@ -131,7 +131,7 @@ func (c *collectionRead) confirm(ctx context.Context) *collectionRead {
 	}
 	live, err := c.rt.Registry.ResolveWorkloadScope(ctx, c.id.Cluster, c.id.Namespace)
 	if err != nil {
-		c.unconfirmed = !confirmedGone(err)
+		c.unconfirmed = !confirmedGone(err, c.id.Cluster)
 		return nil
 	}
 	if live != c.id || !c.id.Verified() {

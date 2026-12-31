@@ -42,9 +42,14 @@ func (h fleetHandler) findMissingGrants(ctx context.Context, u *auth.User, clust
 			return id.Cluster == c.id && (c.registration == "" || id.RegistrationUID == c.registration)
 		})
 		for _, ns := range namespaces {
-			if visible(stored, c.id, ns) && !visible(u, c.id, ns) && len(candidates) < fleetMaxScopes {
-				candidates = append(candidates, candidate{c.id, ns})
+			if !visible(stored, c.id, ns) || visible(u, c.id, ns) {
+				continue
 			}
+			// Beyond the limit nothing more is looked up, so coverage is unknown.
+			if len(candidates) == fleetMaxScopes {
+				return true
+			}
+			candidates = append(candidates, candidate{c.id, ns})
 		}
 	}
 	var missing atomic.Bool
@@ -87,9 +92,18 @@ func withStoredGrants(u *auth.User, grants []auth.WorkloadGrants, match func(sco
 }
 
 // confirmedGone tells a removed namespace or registration from a cluster that
-// did not answer.
-func confirmedGone(err error) bool {
-	return errors.Is(err, kube.ErrWorkloadNamespaceAbsent) || errors.Is(err, scope.ErrForbiddenCluster) || apierrors.IsNotFound(err)
+// did not answer. A 404 that doesn't name the registration can come from a
+// gateway in front of the cluster, so it proves nothing.
+func confirmedGone(err error, cluster string) bool {
+	if errors.Is(err, kube.ErrWorkloadNamespaceAbsent) || errors.Is(err, scope.ErrForbiddenCluster) {
+		return true
+	}
+	var status apierrors.APIStatus
+	if !apierrors.IsNotFound(err) || !errors.As(err, &status) {
+		return false
+	}
+	details := status.Status().Details
+	return details != nil && details.Group == kube.GVRCluster.Group && details.Kind == kube.GVRCluster.Resource && details.Name == cluster
 }
 
 // lost reports a scope that was verified first but could not be confirmed
