@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,6 +47,9 @@ func featureServersModsGame(t *testing.T, admin *APIClient, providers []any, all
 	return name
 }
 
+// errFeatureServersQuota: the registry says this address used up its requests.
+var errFeatureServersQuota = errors.New("no requests left for this address")
+
 // featureServersUpstream asks a public registry directly, so that its outage
 // is not reported as a product failure.
 func featureServersUpstream(t *testing.T, address string) error {
@@ -66,6 +70,11 @@ func featureServersUpstream(t *testing.T, address string) error {
 		return fmt.Errorf("read registry answer: %w", err)
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
+		// GitHub allows 60 requests an hour per address without a login, and
+		// CI runners share addresses.
+		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return fmt.Errorf("registry answered %s: %w", resp.Status, errFeatureServersQuota)
+		}
 		return fmt.Errorf("registry answered %s", resp.Status)
 	}
 	return nil
@@ -88,7 +97,11 @@ func featureServersRegistry(t *testing.T, cli *APIClient, method, path string, b
 			}
 			continue
 		}
-		if err := featureServersUpstream(t, upstream); err != nil {
+		err := featureServersUpstream(t, upstream)
+		if errors.Is(err, errFeatureServersQuota) {
+			t.Skipf("SKIPPED, not tested in this run: %s: %v (panel answered %d %s)", upstream, err, status, data)
+		}
+		if err != nil {
 			t.Fatalf("REGISTRY DOWN, not a product failure: %s: %v (panel answered %d %s)", upstream, err, status, data)
 		}
 		t.Fatalf("PRODUCT FAILURE: %s %s answered %d %s while %s is up", method, path, status, data, upstream)
