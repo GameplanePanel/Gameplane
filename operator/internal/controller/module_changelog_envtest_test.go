@@ -222,6 +222,35 @@ func TestModule_StoresInstalledNotes(t *testing.T) {
 	})
 }
 
+// The notes of the installed version stay readable when the source is gone.
+func TestModule_KeepsInstalledNotesWithoutSource(t *testing.T) {
+	ns := newNamespace(t)
+	fake := newFakeOCI()
+	startMgr(t, ns, withModuleReconcilerNamespace(fake, ns))
+	const ref = "local/test/mc"
+	fake.putBundle(ref, "1.0.0", notedBundle("mc", "1.0.0", note("1.0.0", false)))
+	source := uniqueName("modsrc")
+	src := createIndexedSource(t, source, "local/test", fake, []gameplanev1alpha1.ModuleEntry{{
+		Name: "mc", Reference: ref, Versions: []string{"1.0.0"}, LatestVersion: "1.0.0", Digest: "sha256:mc-1.0.0", ChangelogState: "Available",
+	}})
+	name := createFollowing(t, source)
+	eventually(t, func() (bool, string) { return moduleAt(t, name, "1.0.0", "") })
+
+	if err := k8sClient.Delete(context.Background(), src); err != nil {
+		t.Fatalf("delete source: %v", err)
+	}
+	// The changed spec makes the operator look for the source again.
+	editModule(t, name, func(spec *gameplanev1alpha1.ModuleSpec) { spec.AcceptedVersion = "1.0.0" })
+	eventually(t, func() (bool, string) {
+		got := getModule(t, name)
+		return got.Status.Phase == gameplanev1alpha1.ModulePhaseFailed, fmt.Sprintf("phase=%s", got.Status.Phase)
+	})
+	var cm corev1.ConfigMap
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: modulenotes.InstalledName(name)}, &cm); err != nil {
+		t.Errorf("stored notes without the source: %v", err)
+	}
+}
+
 func TestModuleSource_StoresOfferedNotes(t *testing.T) {
 	ns := newNamespace(t)
 	fake := newFakeOCI()

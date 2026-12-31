@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -155,6 +157,17 @@ func (r *ModuleReconciler) finishHeld(ctx context.Context, mod *gameplanev1alpha
 		return ctrl.Result{}, nil
 	}
 	return r.finishPendingLocales(ctx, mod, installed, src, entry.Reference), nil
+}
+
+// hasInstalledChangelog reports whether notes are stored for tmpl. A failed read
+// counts as yes: the caller then asks for one more pass.
+func (r *ModuleReconciler) hasInstalledChangelog(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate) bool {
+	var cm corev1.ConfigMap
+	err := r.Get(ctx, types.NamespacedName{Namespace: r.moduleConfigMapNamespace(), Name: modulenotes.InstalledName(tmpl.Name)}, &cm)
+	if err != nil {
+		return !apierrors.IsNotFound(err)
+	}
+	return hasSoleController(&cm, tmpl, "GameTemplate")
 }
 
 // storeInstalledChangelog keeps the notes of the installed bundle, for the

@@ -203,6 +203,9 @@ const (
 	// AnnotationServerModuleVersion is the module version the server's
 	// admitted template came from.
 	AnnotationServerModuleVersion = "gameplane.local/module-version"
+	// AnnotationServerModuleRevision is the content hash of the admitted
+	// template that AnnotationServerModuleVersion was recorded for.
+	AnnotationServerModuleRevision = "gameplane.local/module-version-revision"
 	// AnnotationServerNotesSeen is the module version up to which the notes
 	// are settled for the server.
 	AnnotationServerNotesSeen = "gameplane.local/module-notes-seen"

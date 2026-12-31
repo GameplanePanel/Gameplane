@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,6 +38,11 @@ type moduleOffer struct {
 	source *unstructured.Unstructured
 	row    map[string]any
 	SourceRef
+}
+
+// offers reports whether the source offers version now.
+func (o *moduleOffer) offers(version string) bool {
+	return o != nil && (version == o.LatestVersion || slices.Contains(o.Versions, version))
 }
 
 func (o *moduleOffer) state() modulenotes.State {

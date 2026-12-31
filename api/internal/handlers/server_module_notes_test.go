@@ -12,6 +12,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/modulenotes"
 )
 
 const serverNotesPath = "/servers/duel/module-notes"
@@ -54,6 +55,9 @@ func TestServerModuleNotes(t *testing.T) {
 		{name: "offered, not installed", applied: "1.0.0", runs: "1.0.0", seen: "1.0.0", ahead: []string{"2.0.0"}},
 		{name: "installed, server waits", applied: "2.1.0", runs: "1.0.0", seen: "1.0.0", ahead: []string{"2.0.0"}},
 		{name: "server runs it", applied: "2.1.0", runs: "2.1.0", seen: "1.0.0", done: []string{"2.0.0"}},
+		{name: "module went back, server waits", applied: "1.0.0", runs: "2.1.0", seen: "1.0.0", done: []string{"2.0.0"}, change: func(f *notesFixture) {
+			f.installed = storedNotes(modulenotes.InstalledName("arena"), "sha256:old", installedNotesText, "GameTemplate", f.template)
+		}},
 		{name: "dismissed", applied: "2.1.0", runs: "2.1.0", seen: "2.1.0"},
 		{name: "past the important note", applied: "2.0.0", runs: "2.0.0", seen: "2.0.0"},
 		{name: "nothing recorded yet", applied: "1.0.0"},

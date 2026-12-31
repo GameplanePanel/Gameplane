@@ -118,7 +118,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 **Independent test**: quickstart 5.
 
-- [ ] T037 [US4] In `operator/internal/controller/module_changelog.go` store the installed notes as `<template>-changelog` when a version is applied, and remove them when that version has no file; envtests in new `module_changelog_store_envtest_test.go`, one with the source gone
+- [x] T037 [US4] In `operator/internal/controller/module_changelog.go` store the installed notes as `<template>-changelog` when a version is applied, and remove them when that version has no file; envtests in `module_changelog_envtest_test.go`, one with the source gone
 - [x] T038 [US4] Add `GET /modules/{name}/changelog` and `GET /modules/catalog/{module}/changelog` to `api/internal/handlers/module_changelog.go`; tests in new `module_history_test.go` (source unreachable, several sources without `source`, no file)
 - [ ] T039 [US4] Build `web/src/components/modules/ChangelogDialog.tsx` and link it from `ModuleCard.tsx` for installed and offered modules; tests in `ChangelogDialog.test.tsx`
 
@@ -134,7 +134,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 - [x] T040 [US5] Add the rules `release-note-missing` (warning) and `changelog-invalid` (error, with the line) to `gp-module/internal/validator/{report,rules}.go`; tests in new `gp-module/internal/validator/changelog_test.go`
 - [x] T041 [P] [US5] Write a first note in new modules in `gp-module/internal/scaffold/scaffold.go`; test in new `scaffold_changelog_test.go`
-- [ ] T042 [P] [US5] Write the JSON schema of the file by hand in the module repository's `.schema/changelog.schema.json`, beside `module.schema.json`, which is hand-maintained too (`make module-schema` only generates the template schema)
+- [x] T042 [P] [US5] Write the JSON schema of the file by hand in the module repository's `.schema/changelog.schema.json`, beside `module.schema.json`, which is hand-maintained too (`make module-schema` only generates the template schema)
 - [x] T043 [P] [US5] Explain notes in `docs/module-authoring.md`: the file, the limits, when to mark one important, and what a good important note says (FR-007)
 - [x] T044 [US5] Keep the file on upload and refuse a damaged one in `api/internal/handlers/module_upload.go`; accept `changelogYaml` in `api/internal/handlers/modules_builder.go`; tests in new `module_upload_changelog_test.go` and `modules_builder_changelog_test.go`
 - [ ] T045 [US5] Add the note field with its important mark to `web/src/components/modules/BuildModuleDialog.tsx`; tests in new `BuildModuleDialog_changelog.test.tsx`
@@ -152,9 +152,9 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 ## Phase 9: Polish and checks across stories
 
-- [ ] T050 E2E tests in new `test/e2e/module_notes_e2e_test.go`: refusal then confirmation through the API; a following module that takes 1.1.0, waits at 2.0.0 and goes on after `acceptedVersion`; the server notice before, after and dismissed; a module gaining a `changelog.yaml` without a version change restarts nothing (R9). `t.Parallel()`, own names, `ociPushMu` around pushes
-- [ ] T051 Register the bucket `module-notes` in `test/e2e/buckets.sh` with its count of admin logins, in every list of `.github/workflows/ci.yaml` that names the buckets, in `test/e2e/suite-components.json`, `Makefile` and `AGENTS.md`
-- [ ] T052 [P] Document the wait and `acceptedVersion` for people who manage modules from files in `docs/flux.md` (which `docs/argocd.md` then links) and `docs/template-rollouts.md`, with the server notice and the API refusal
+- [x] T050 E2E tests in new `test/e2e/api_module_notes_e2e_test.go`: refusal then confirmation through the API; a following module that takes 1.1.0, waits at 2.0.0 and goes on after `acceptedVersion`; the server notice before, after and dismissed; a module gaining a `changelog.yaml` without a version change restarts nothing (R9). `t.Parallel()`, own names, `ociPushMu` around pushes
+- [x] T051 Register the test in the bucket `themes` of `test/e2e/buckets.sh`, which has admin logins to spare, and in `test/e2e/suite-components.json`; a bucket of its own would cost one more CI runner on every full run
+- [x] T052 [P] Document the wait and `acceptedVersion` for people who manage modules from files in `docs/flux.md` (which `docs/argocd.md` then links) and `docs/template-rollouts.md`, with the server notice and the API refusal
 - [ ] T053 [P] Update `operator/specs.md`, `api/specs.md`, `web/specs.md`, `gp-module/specs.md`, `bundlefetch/specs.md` and `test/e2e/specs.md`, each in the pull request that changes the behaviour, and add one `changelog/unreleased/` file to each of pull requests 1, 2, 3, 5 and 6
 - [ ] T054 Browser check of all new screens against the design on a disposable cluster: phone width, keyboard only, screen reader names, dark and light, French, an installed theme
 - [ ] T055 Check old and new together (quickstart 7): a module with the file on v0.6.4, a module without it on the new version, a new API with an older operator on a second cluster

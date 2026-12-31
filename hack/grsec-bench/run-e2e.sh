@@ -32,7 +32,7 @@ spec() {
     recovery) echo 1 20m default kindnet ;;
     standalone) echo 1 30m default kindnet ;;
     sftp) echo 1 20m default kindnet ;;
-    themes) echo 1 20m default kindnet ;;
+    themes) echo 1 35m default kindnet ;;
     dns) echo 4 30m default kindnet ;;
     bundled-db) echo 1 100m bundled-db kindnet ;;
     bundled-db-single) echo 1 30m default kindnet ;;

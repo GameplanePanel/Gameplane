@@ -30,7 +30,7 @@ flowchart LR
 
 **Storage**: one ConfigMap per offered module and one per installed module, in the module namespace; new fields on Module and ModuleSource; two annotations per GameServer. No database migration.
 
-**Testing**: unit tests (parser, range rules, API handlers), envtest (index, hold, confirm, server baseline), vitest (window, history, notice, note renderer), and a new e2e bucket `module-notes`. Changes to existing tests need the maintainer's sign-off first.
+**Testing**: unit tests (parser, range rules, API handlers), envtest (index, hold, confirm, server baseline), vitest (window, history, notice, note renderer), and an e2e test in the bucket `themes`. Changes to existing tests need the maintainer's sign-off first.
 
 **Target Platform**: Kubernetes, single-node k3s and multi-node alike; the standalone panel manages modules of its registered clusters through the same routes.
 
@@ -48,7 +48,7 @@ flowchart LR
 
 | Principle | Result | How |
 |---|---|---|
-| I. E2E-tested delivery | Pass | Bucket `module-notes` covers the refusal, the confirmation, the hold and the server notice on a real cluster. No game module is added, so no join test. |
+| I. E2E-tested delivery | Pass | The e2e test `TestAPI_ModuleReleaseNotes` covers the refusal, the confirmation, the hold and the server notice on a real cluster. No game module is added, so no join test. |
 | II. Design first | Pass | Window, waiting card, history, server notice and phone layout are drawn in `design.fig` and exported before React work (PR 4 before PR 5). |
 | III. Language practice | Pass | `%w` errors, no suppressions; CRD edits ship with `make generate && make manifests`. |
 | IV. Spec-driven | Pass | `specs.md` of each touched module changes in the same PR; the new Go module gets its own. |

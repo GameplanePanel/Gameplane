@@ -91,8 +91,42 @@ func TestServerModuleVersionOfSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := serverModuleVersion(gs, effective, tmpl); err != nil || got != "2.0.0" {
+	if got, _, err := serverModuleVersion(gs, effective, tmpl); err != nil || got != "2.0.0" {
 		t.Errorf("got %q, %v; want the version of the snapshot", got, err)
+	}
+}
+
+// A version that changes nothing in the template keeps the snapshot and its older
+// label. The recorded version stays when the next one changes the content.
+func TestServerModuleVersionAfterUnchangedContent(t *testing.T) {
+	r, gs, tmpl := revisionFixture(t)
+	publish := func(version, image string) {
+		t.Helper()
+		tmpl.Labels = map[string]string{gameplanev1alpha1.LabelManagedBy: gameplanev1alpha1.ManagedByModule, gameplanev1alpha1.LabelModuleVersion: version}
+		tmpl.Spec.Image = image
+		if err := r.Update(t.Context(), tmpl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("1.0.0", "example.invalid/game:old")
+	revision, err := r.saveTemplateSnapshot(t.Context(), gs, tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	effective, err := loadTemplateSnapshot(t.Context(), r.Client, gs, revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ version, image string }{
+		{"1.1.0", "example.invalid/game:old"}, {"2.0.0", "example.invalid/game:new"},
+	} {
+		publish(step.version, step.image)
+		if err := r.recordModuleVersion(t.Context(), gs, effective); err != nil {
+			t.Fatal(err)
+		}
+		if gs.Annotations[runs] != "1.1.0" {
+			t.Errorf("module at %s: the server runs %q, want 1.1.0", step.version, gs.Annotations[runs])
+		}
 	}
 }
 
@@ -103,7 +137,7 @@ func TestServerModuleVersionWithoutRecord(t *testing.T) {
 	for version, want := range map[string]string{"1.4.0": "1.4.0", "old": ""} {
 		effective := &gameplanev1alpha1.GameTemplate{}
 		effective.Spec.Version = version
-		got, err := serverModuleVersion(&gameplanev1alpha1.GameServer{}, effective, installed)
+		got, _, err := serverModuleVersion(&gameplanev1alpha1.GameServer{}, effective, installed)
 		if err != nil || got != want {
 			t.Errorf("template version %q: got %q, %v; want %q", version, got, err, want)
 		}

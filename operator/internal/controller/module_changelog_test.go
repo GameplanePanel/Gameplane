@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -149,6 +150,10 @@ func TestInstalledNotesAreStoredAfterAFailure(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "mc", UID: "module-uid", Generation: 1, Finalizers: []string{gameplanev1alpha1.ModuleFinalizer}},
 		Spec:       gameplanev1alpha1.ModuleSpec{Source: corev1.LocalObjectReference{Name: src.Name}, Name: "mc"},
 	}
+	bundle := &modsrc.Bundle{
+		Digest: digest, Changelog: []byte(offeredNotes),
+		TemplateYAML: []byte("spec:\n  displayName: MC\n  game: mc\n  version: 2.0.0\n  image: ghcr.io/test/mc:2.0.0\n"),
+	}
 	broken := true
 	s := scrapeScheme(t)
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(src, mod).WithStatusSubresource(mod, &gameplanev1alpha1.GameTemplate{}).
@@ -160,19 +165,22 @@ func TestInstalledNotesAreStoredAfterAFailure(t *testing.T) {
 				obj.SetUID("uid-of-" + types.UID(obj.GetName()))
 			}
 			return c.Create(ctx, obj, opts...)
+		}, Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, ok := obj.(*corev1.ConfigMap); ok && broken {
+				return errors.New("server is down")
+			}
+			return c.Delete(ctx, obj, opts...)
 		}}).Build()
 	r := &ModuleReconciler{
 		Client: cl, Scheme: s, Namespace: "gp",
 		NewFetcher: func(context.Context, *gameplanev1alpha1.ModuleSource) (modsrc.Fetcher, error) {
-			return settleFetcher{bundle: &modsrc.Bundle{
-				Digest: digest, Changelog: []byte(offeredNotes),
-				TemplateYAML: []byte("spec:\n  displayName: MC\n  game: mc\n  version: 2.0.0\n  image: ghcr.io/test/mc:2.0.0\n"),
-			}}, nil
+			return settleFetcher{bundle: bundle}, nil
 		},
 		NewVerifier: func(context.Context, *gameplanev1alpha1.ModuleSource) (verify.Verifier, error) {
 			return verify.Nop{}, nil
 		},
 	}
+	version := "2.0.0"
 	reconcile := func() ctrl.Result {
 		t.Helper()
 		res, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(mod)})
@@ -183,7 +191,7 @@ func TestInstalledNotesAreStoredAfterAFailure(t *testing.T) {
 		if err := cl.Get(t.Context(), client.ObjectKeyFromObject(mod), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Status.Phase != gameplanev1alpha1.ModulePhaseReady || got.Status.AppliedVersion != "2.0.0" {
+		if got.Status.Phase != gameplanev1alpha1.ModulePhaseReady || got.Status.AppliedVersion != version {
 			t.Fatalf("status = %+v", got.Status)
 		}
 		return res
@@ -198,5 +206,26 @@ func TestInstalledNotesAreStoredAfterAFailure(t *testing.T) {
 	var cm corev1.ConfigMap
 	if err := cl.Get(t.Context(), types.NamespacedName{Namespace: "gp", Name: modulenotes.InstalledName("mc")}, &cm); err != nil || cm.Data[modulenotes.FileName] != offeredNotes {
 		t.Errorf("stored notes = %v, %v", cm.Data, err)
+	}
+
+	// The next bundle ships no notes. Removing the old ones is retried too.
+	version, broken = "2.0.1", true
+	bundle = &modsrc.Bundle{Digest: "sha256:next", TemplateYAML: bundle.TemplateYAML}
+	if err := cl.Get(t.Context(), client.ObjectKeyFromObject(src), src); err != nil {
+		t.Fatal(err)
+	}
+	src.Status.Modules[0].Versions, src.Status.Modules[0].LatestVersion, src.Status.Modules[0].Digest = []string{version}, version, bundle.Digest
+	if err := cl.Update(t.Context(), src); err != nil {
+		t.Fatal(err)
+	}
+	if res := reconcile(); res.RequeueAfter != retryLocalesAfter {
+		t.Errorf("requeue after %s, want a retry of the removal", res.RequeueAfter)
+	}
+	broken = false
+	if res := reconcile(); res.RequeueAfter != 0 {
+		t.Errorf("requeue after %s once the notes are removed", res.RequeueAfter)
+	}
+	if err := cl.Get(t.Context(), client.ObjectKeyFromObject(&cm), &cm); !apierrors.IsNotFound(err) {
+		t.Errorf("old notes: %v", err)
 	}
 }

@@ -105,6 +105,12 @@ func (h serverNotesHandler) notice(ctx context.Context, k *kube.Client, b access
 	if err != nil {
 		return out, err
 	}
+	taken := installed
+	if modulenotes.Compare(runs, out.InstalledVersion) > 0 && offered.state == modulenotes.StateAvailable {
+		// The module went back and the server did not: only the offered notes
+		// still reach the version that it runs.
+		taken = offered
+	}
 	floor, ceiling, ahead := seen, out.OfferedVersion, offered
 	if modulenotes.Compare(runs, floor) > 0 {
 		floor = runs
@@ -112,9 +118,9 @@ func (h serverNotesHandler) notice(ctx context.Context, k *kube.Client, b access
 	if modulenotes.Compare(out.InstalledVersion, ceiling) >= 0 {
 		ceiling, ahead = out.InstalledVersion, installed
 	}
-	out.Done = append(out.Done, modulenotes.Important(installed.log.Between(seen, runs))...)
+	out.Done = append(out.Done, modulenotes.Important(taken.log.Between(seen, runs))...)
 	out.Ahead = append(out.Ahead, modulenotes.Important(ahead.log.Between(floor, ceiling))...)
-	out.NotesUnreadable = modulenotes.Compare(runs, seen) > 0 && installed.unreadable() ||
+	out.NotesUnreadable = modulenotes.Compare(runs, seen) > 0 && taken.unreadable() ||
 		modulenotes.Compare(ceiling, floor) > 0 && ahead.unreadable()
 	return out, nil
 }

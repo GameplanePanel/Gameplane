@@ -134,6 +134,37 @@ and operation annotations. A snapshot pins template contents, including image
 references; use immutable image digests to prevent a mutable image tag changing
 its registry content independently.
 
+## Important release notes
+
+A module can ship release notes and mark one as important: you must act, or you
+can lose data or something that worked. Such an update needs a confirmation.
+
+- **A Module without `spec.version`** installs ordinary updates by itself and
+  stops at the newest version before the important note. `status.heldUpdate`
+  names the version that waits, and the `UpdateHeld` condition gives the reason.
+  Unreadable notes stop it too, because they may be important.
+- **To go on**, open the update on the **Modules** page, read the notes and
+  confirm them. From files, set the version that you accept. The Module keeps
+  following newer versions afterwards:
+
+  ```yaml
+  spec:
+    acceptedVersion: 2.0.0
+  ```
+
+- **A Module with `spec.version`** is never stopped. The version you write is the
+  decision.
+- **The page of each server** that uses the module shows the important notes, with
+  the version the server runs. A server with the `OnRequest` policy keeps its old
+  version after the Module moved, so its notice stays until you request the new
+  revision. After the update it stays until someone who may change the
+  server dismisses it.
+
+Scripts that call the API: `POST /modules/{name}/update` refuses an update over an
+important note with `409` and answers with the notes. Send the update again with
+`confirm`. `PATCH /modules/{name}` works as before and does not refuse. See
+[the API description](../api/docs/openapi.yaml).
+
 ## Pinning and rollback
 
 Set `Module.spec.version` to a known version to prevent tracking the catalog's

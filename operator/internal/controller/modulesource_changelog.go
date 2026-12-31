@@ -113,8 +113,11 @@ func (r *ModuleSourceReconciler) storeChangelog(ctx context.Context, src *gamepl
 	key := r.changelogKey(src, e.Name)
 	drop := func(state modulenotes.State) (modulenotes.State, []string, error) {
 		if err := deleteChangelog(ctx, r.Client, key, src, "ModuleSource"); err != nil {
-			// A settled state would keep the next index from trying again.
-			return modulenotes.StateUnknown, nil, err
+			if state == modulenotes.StateNone {
+				// It is final and would keep the next index from trying again.
+				state = modulenotes.StateUnknown
+			}
+			return state, nil, err
 		}
 		return state, nil, nil
 	}

@@ -1765,7 +1765,7 @@ components:
           description: Newest version offered by the source this copy was installed from. Omitted when nothing newer is offered.
         updateImportant:
           type: boolean
-          description: Important release notes lie between the installed version and updateVersion.
+          description: The way to updateVersion still needs a confirmation, because of an important release note that nobody confirmed or because the notes cannot be read. False once the version is confirmed, even before it is installed.
         heldUpdate:
           type: object
           description: Update that waits for a confirmation. Omitted when none waits.
