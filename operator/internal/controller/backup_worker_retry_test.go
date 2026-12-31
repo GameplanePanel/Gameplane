@@ -220,3 +220,33 @@ func TestBackupWorkerClaimReadFailureRequeuesWithoutAborting(t *testing.T) {
 		t.Fatalf("transient claim read permanently aborted copy: %+v", after)
 	}
 }
+
+func TestBackupWorkerTemplateReadFailureRequeuesWithoutAborting(t *testing.T) {
+	b := guardBackup("template-read")
+	b.Spec.Quiesce = false
+	r, _ := guardFixtureWorkers(t, false, b)
+	readFailure := apierrors.NewServiceUnavailable("template read unavailable")
+	r.APIReader = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if _, template := obj.(*gameplanev1alpha1.GameTemplate); template {
+			// The gate is written just before the capture template is resolved.
+			gate := client.ObjectKey{Namespace: b.Namespace, Name: backupStartConfigMapName(b)}
+			if err := c.Get(ctx, gate, &corev1.ConfigMap{}); err == nil {
+				return readFailure
+			}
+		}
+		return c.Get(ctx, key, obj, opts...)
+	}})
+	var err error
+	for range 4 {
+		if _, err = r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(b)}); err != nil {
+			break
+		}
+	}
+	if !errors.Is(err, readFailure) {
+		t.Fatalf("template read failure was not returned for retry: %v", err)
+	}
+	after := guardGetBackup(t, r, b.Name)
+	if after.Status.Phase == gameplanev1alpha1.BackupPhaseFailed || after.Annotations[backupCopyAbortAnnotation] != "" {
+		t.Fatalf("transient template read permanently aborted copy: %+v", after)
+	}
+}

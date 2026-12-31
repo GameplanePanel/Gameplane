@@ -340,6 +340,9 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		// through authorization/completion even if the template disappears.
 		tmpl, _, err := volumeWorkerTemplate(ctx, r.backupAPIReader(), bound)
 		if err != nil {
+			if transientReadError(err) {
+				return ctrl.Result{}, err
+			}
 			return r.abortResticCopy(ctx, b, "cannot resolve capture template: "+err.Error())
 		}
 		// The backup mounts the data volume as the server last set it up (spec 030, FR-011).
