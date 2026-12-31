@@ -47,7 +47,7 @@ func TestMainValidModesNotImplemented(t *testing.T) {
 	} {
 		t.Setenv(name, "")
 	}
-	for _, mode := range []string{"export", "receive", "copy"} {
+	for _, mode := range []string{"export", "receive", "copy", "rollback"} {
 		t.Run(mode, func(t *testing.T) {
 			term := filepath.Join(t.TempDir(), "term")
 			var buf bytes.Buffer

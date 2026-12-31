@@ -17,7 +17,7 @@ func TestUploadCopyPodAbsoluteLinks(t *testing.T) {
 	}
 	r := RestoreReconciler{AgentImage: "agent:test"}
 	for kind, want := range map[string]bool{"gameplane": true, "plain": false} {
-		pod := r.buildUploadCopyPod(topFolderRestore(kind, "", nil), "copy", target, kind, nil, nil)
+		pod := r.buildUploadCopyPod(topFolderRestore(kind, "", nil), target, kind, nil, nil)
 		got, ok := copyPodEnv(pod, "ARCHIVE_COPY_ABSOLUTE_LINKS")
 		if ok != want || (want && got != "true") {
 			t.Errorf("%s: ARCHIVE_COPY_ABSOLUTE_LINKS = %q (set %v), want set %v", kind, got, ok, want)

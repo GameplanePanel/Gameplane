@@ -1174,9 +1174,9 @@ func (r *RestoreReconciler) buildUploadReceiverPod(
 // claim read-write, for the safety copy (spec 048), and each copied target
 // volume under /targets/<logicalName>.
 func (r *RestoreReconciler) buildUploadCopyPod(
-	rs *gameplanev1alpha1.Restore, name string, target uploadTarget, kind string, sel *corev1.NodeSelector, fsGroup *int64,
+	rs *gameplanev1alpha1.Restore, target uploadTarget, kind string, sel *corev1.NodeSelector, fsGroup *int64,
 ) *corev1.Pod {
-	return r.buildUploadWorkerPod(rs, name, uploadCopyMode, target, kind, sel, fsGroup)
+	return r.buildUploadWorkerPod(rs, uploadObjectName(rs, uploadCopySuffix), uploadCopyMode, target, kind, sel, fsGroup)
 }
 
 // buildUploadWorkerPod returns a copy or rollback worker Pod (spec 048): both

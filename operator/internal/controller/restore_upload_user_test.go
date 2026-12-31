@@ -87,7 +87,7 @@ func TestUploadCopyRunAs(t *testing.T) {
 				t.Fatalf("reason = %q, refused want %v", reason, tc.refused)
 			}
 			fsGroup := int64(2000)
-			pod := r.buildUploadCopyPod(rs, "copy", target, "plain", nil, &fsGroup)
+			pod := r.buildUploadCopyPod(rs, target, "plain", nil, &fsGroup)
 			runAs.apply(&pod.Spec)
 			sc := pod.Spec.SecurityContext
 			if *sc.RunAsUser != tc.wantUser || *sc.FSGroup != fsGroup {

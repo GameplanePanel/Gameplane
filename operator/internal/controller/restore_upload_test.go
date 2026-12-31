@@ -282,7 +282,7 @@ func TestUploadWorkerPlacementOnBoundVolume(t *testing.T) {
 			if state == "bound" {
 				want = policy.boundRecoveryTolerations()
 			}
-			for _, pod := range []*corev1.Pod{r.buildUploadReceiverPod(rs, "receive", "staging", target, sel), r.buildUploadCopyPod(rs, "copy", target, "gameplane", sel, nil)} {
+			for _, pod := range []*corev1.Pod{r.buildUploadReceiverPod(rs, "receive", "staging", target, sel), r.buildUploadCopyPod(rs, target, "gameplane", sel, nil)} {
 				if !slices.Equal(pod.Spec.Tolerations, want) || !reflect.DeepEqual(pod.Spec.Affinity, nodeAffinityFor(sel)) || len(pod.Spec.NodeSelector) != 0 {
 					t.Errorf("%s placement = %v, %v, %v", pod.Name, pod.Spec.Tolerations, pod.Spec.Affinity, pod.Spec.NodeSelector)
 				}
