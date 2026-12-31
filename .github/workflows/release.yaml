@@ -26,6 +26,27 @@ jobs:
       - name: refuse a chart that is too big to install
         run: hack/check-chart-size.sh
 
+  # A tag on a pull request's branch only has that request's partial CI run. The
+  # report below must describe the whole suite, so start it now, next to the
+  # image builds, unless a full run of exactly these files exists. No job needs
+  # this one: when the start fails, the release goes on and the report says that
+  # its CI run is partial.
+  full-ci:
+    name: start full CI if this commit has none
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write # starts ci.yaml on the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: start a full CI run on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 hack/release_report.py --start-ci "$GITHUB_REF_NAME"
+
   images:
     name: build & push images
     needs: chart-size

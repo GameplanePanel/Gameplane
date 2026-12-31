@@ -233,7 +233,7 @@ justification comments:
   `e2e-postgres` at 150 and `e2e-capture-overhead` at 45; `api (postgres)` runs at 40. E2E suites on kind clusters are inherently slow; the
   budgets are measured from prior runs.
 - **release.yaml**: the `images` job runs at 45 minutes.
-- **release-report.yaml**: the `report` job runs at 80 minutes, up to 60 of them waiting for the commit's CI.
+- **release-report.yaml**: the `report` job runs at 270 minutes, up to 240 of them waiting for the commit's full CI run.
 - **go-component.yaml**: the component `e2e-images` job runs at 45 minutes and its e2e jobs at 60 minutes or their matrix value.
 - **publish-edge.yaml**: the `images` job runs at 35 minutes (measured 31-minute
   historical max for full image build and push across all components).
@@ -566,6 +566,8 @@ flowchart TD
     T["Tag v* pushed"] --> SZ["chart sizes: refuse a chart too big to install"]
     SZ --> IM["images: one leg per component (15)"]
     SZ --> MO["modules: push and sign official bundles"]
+    T --> FC["full-ci: start a full CI run if these files have none"]
+    FC -. "waits for the run" .-> R
     IM --> P["Push image by digest"]
     P --> S["Trivy scan, then cosign sign (keyed)"]
     S --> V["Verify signature; check signing/cosign.pub matches the key"]
@@ -604,12 +606,18 @@ relative links do not resolve on the release page.
 
 Every release carries `qualification-report.md` and the same evidence as
 `qualification-report.json`, and its notes end with a short table from it. The
-report says what CI tested for the tagged commit, with which versions, and
-what has no passing result: jobs that failed or never finished, end-to-end tests
-that did not run, the oldest supported Kubernetes version, the upgrade
-from the previous release. `hack/release_report.py` reads all of it from the
-jobs and logs of GitHub Actions. Never edit the report. To close a gap, make CI
-test it.
+report opens with the verdict, then lists what did not pass, what was not tested,
+and every job by area with its test counts and coverage.
+`hack/release_report.py` reads all of it from the jobs and logs of GitHub Actions.
+In the JSON file, `results` holds the short answer and the keys after it hold the
+evidence. Never edit the report. To close a gap, make CI test it.
+
+The report describes a full CI run, not the partial one of a pull request. It takes
+the newest full run of the tagged commit, or of another commit with exactly the same
+files, such as the merge commit of the tagged branch. When there is none, or it was
+cancelled, the `full-ci` job of the release starts one on the tag. The release page
+then appears only after that run, about an hour later and up to four hours when CI is
+busy. The images and charts do not wait for it.
 
 The report describes the release and does not block it: red CI is
 published as red. Releases are immutable, so a published report cannot be
@@ -627,8 +635,9 @@ corrected later. To get a complete one:
    `gh workflow run scalability.yaml --ref master`. On `master` it also opens a pull
    request with its numbers. Both also run by themselves once a month.
 2. Tag once CI has passed on that commit. If CI still runs, the release waits up
-   to 60 minutes for it, then reports it as not finished. A later push to `master`
-   cancels the CI run of the tagged commit, and the report then says so.
+   to four hours for it, then reports it as not finished. Other workflows, such as
+   a stability run, get at most one hour. When a later push to `master` cancels the
+   CI run after the tag, the report says so.
 
 Signing is **mandatory and fail-closed**: if `COSIGN_PRIVATE_KEY` is not
 configured, the release job fails before anything is pushed. A one-time key
