@@ -114,16 +114,18 @@ all of them are trusted, and the one that belongs to `ca.key` signs.
 2. Put the key of the new CA into `ca.key`. Leave both certificates in `ca.crt`.
 3. Remove the certificate of the old CA from `ca.crt`.
 
-After each step wait until the issuer has seen the change, and then until all
-parts follow. If the first command runs into its time limit, the change has not
-arrived in the cluster: do not go on to the next step.
+For each step, start these two commands before you change the Secret, while
+`settled` is `true`. The first ends when the issuer has seen the change, the
+second when all parts follow. If the first runs into its time limit, no change
+arrived while it ran: look at your Secret in the cluster before you go on.
 
 ```sh
 kubectl -n gameplane-system wait --for=jsonpath='{.data.settled}'=false configmap/gameplane-pki-status --timeout=20m
 kubectl -n gameplane-system wait --for=jsonpath='{.data.settled}'=true configmap/gameplane-pki-status --timeout=20m
 ```
 
-With Argo CD or Flux each step is one commit to wherever your Secret comes from.
+With Argo CD or Flux each step is one commit to wherever your Secret comes from,
+and the commands start before the commit.
 Changing `pki.caSecretRef.name` to another Secret works too, but it skips the
 steps: calls between parts fail for up to two minutes, until every Pod has its
 new files. When your CA has already ended, there is nothing left to keep working:
