@@ -41,11 +41,18 @@ var tlsPorts = map[string]map[int][]tlsPort{
 		80:   {{port: 443}, {port: 8443, certificate: "gameplane-pki-web"}},
 		8000: {{port: 8444}, {port: 8443, certificate: "gameplane-pki-web"}},
 	},
+	"gameplane-web": {
+		80: {{port: 443}},
+	},
 	"gameplane-telemetry-receiver": {
 		8080: {{port: 8443, certificate: "gameplane-pki-api"}},
 		8081: {{port: 8444}},
 	},
 	"gameplane-audit-syslog-bridge": {
+		8514: {{port: 8515, certificate: "gameplane-pki-api"}},
+	},
+	// The bridge that TestFeatureAccess_Syslog runs itself.
+	"e2e-features-tls-bridge": {
 		8514: {{port: 8515, certificate: "gameplane-pki-api"}},
 	},
 }
