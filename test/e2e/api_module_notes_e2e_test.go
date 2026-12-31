@@ -240,6 +240,7 @@ func notesCall(t *testing.T, c *APIClient, method, path string, body any, want i
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != want {
 		t.Fatalf("%s %s: status %d, want %d: %s", method, path, resp.StatusCode, want, data)
 	}
