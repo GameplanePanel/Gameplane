@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Input, Switch } from "@heroui/react";
+import { Switch } from "@heroui/react";
 import type { ResourceRequirements } from "@/types";
 import { isValidQuantity } from "@/lib/validation";
 import { cpuQuantityCores, memQuantityBytes } from "@/lib/quantity";
 import { ResourceInput } from "@/components/ui/ResourceInput";
 import { StorageInput } from "@/components/ui/StorageInput";
+import { MOVE_STORAGE_GUIDE_URL } from "@/lib/links";
 import { Field } from "./Field";
 import type { SectionProps } from "./types";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -13,7 +14,7 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 /**
  * Server settings, Resources section: the CPU and memory given to the server,
  * with an optional reservation below the limit (Burstable QoS), plus its
- * storage size and StorageClass.
+ * storage size and, read-only, the storage class its data is on.
  */
 export function ResourcesSection({ draft, onChange }: SectionProps) {
   const intl = useOptionalIntl();
@@ -29,17 +30,14 @@ export function ResourcesSection({ draft, onChange }: SectionProps) {
 
   const storage = draft.spec.storage ?? {};
 
-  const setStorage = (next: typeof storage) => {
-    const cleaned: typeof storage = {};
-    if (next.size) cleaned.size = next.size;
-    if (next.storageClassName) cleaned.storageClassName = next.storageClassName;
-    if (next.mountPath) cleaned.mountPath = next.mountPath;
+  // Only the size is edited here; whatever else the server has stays as saved.
+  const setStorageSize = (size: string) => {
+    const next = { ...storage };
+    if (size) next.size = size;
+    else delete next.size;
     onChange({
       ...draft,
-      spec: {
-        ...draft.spec,
-        storage: Object.keys(cleaned).length ? cleaned : undefined,
-      },
+      spec: { ...draft.spec, storage: Object.keys(next).length ? next : undefined },
     });
   };
 
@@ -231,7 +229,7 @@ export function ResourcesSection({ draft, onChange }: SectionProps) {
         <StorageInput
           label={storageSizeLabel}
           value={storage.size ?? ""}
-          onChange={(q) => setStorage({ ...storage, size: q || undefined })}
+          onChange={setStorageSize}
           invalid={!sizeValid}
         />
         {!sizeValid && (
@@ -239,16 +237,20 @@ export function ResourcesSection({ draft, onChange }: SectionProps) {
         )}
       </Field>
 
-      <Field label={intl.formatMessage({ id: "web.routes.tabs.settings.resources.storageclass", defaultMessage: "StorageClass", description: "Resources: field label for the optional storage class that provides the server's storage; the hint below says blank uses the cluster default" })} hint={intl.formatMessage({ id: "web.routes.tabs.settings.resources.leave_blank_to_use_the_cluster_default", defaultMessage: "Leave blank to use the cluster default.", description: "Resources: hint under the StorageClass field saying a blank value uses the cluster default storage class" })}>
-        <Input
-          type="text"
-          value={storage.storageClassName ?? ""}
-          onChange={(e) =>
-            setStorage({ ...storage, storageClassName: e.target.value || undefined })
-          }
-          placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.resources.fast_ssd", defaultMessage: "fast-ssd", description: "Resources: example placeholder in the StorageClass box; an example class name, not a default" })}
-          aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.resources.storageclass", defaultMessage: "StorageClass", description: "Resources: field label for the optional storage class that provides the server's storage; the hint below says blank uses the cluster default" })}
-        />
+      <Field
+        label={intl.formatMessage({ id: "web.routes.tabs.settings.resources.storage_class", defaultMessage: "Storage class", description: "Resources: label of the read-only row that shows which Kubernetes storage class holds the server's data" })}
+        hint={
+          <>
+            <div>{intl.formatMessage({ id: "web.routes.tabs.settings.resources.storage_class_hint", defaultMessage: "The storage this server’s data is on. To move it, back up and restore onto a new server.", description: "Resources: hint under the read-only storage class saying that the data cannot be moved in place, only by restoring a backup onto a new server" })}</div>
+            <a href={MOVE_STORAGE_GUIDE_URL} target="_blank" rel="noreferrer" className="text-primary hover:underline">{intl.formatMessage({ id: "web.routes.tabs.settings.resources.how_to_move_a_server", defaultMessage: "How to move a server", description: "Resources: link under the storage class that opens the guide about moving a server's data to other storage" })}</a>
+          </>
+        }
+      >
+        <div className="pt-2 text-sm" data-testid="storage-class">
+          {draft.status?.storageClassName
+            ? <span className="break-all text-fg">{draft.status.storageClassName}</span>
+            : <span className="text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.resources.storage_not_created_yet", defaultMessage: "Not created yet", description: "Resources: shown in place of the storage class while the server's storage does not exist yet" })}</span>}
+        </div>
       </Field>
     </div>
   );
