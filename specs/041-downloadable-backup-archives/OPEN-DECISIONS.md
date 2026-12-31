@@ -64,6 +64,8 @@ Follows from OD-5 B: an upload goes straight into the server, but FR-011 and FR-
 - A failure during the final copy (for example the node dies) can leave the server's data partly replaced. The restore then ends Failed with that said plainly, the server stays stopped, and the temporary volume is deleted. The dashboard says this before the restore starts.
 - The temporary volume is always deleted when the restore ends, on success and on failure.
 
+**Changed by spec 048 (safe multi-volume restore):** the copy worker now copies every server volume onto the temporary volume before it replaces any, and puts the old data back when the copy fails, so a failed copy no longer leaves the server half-overwritten. Only when putting the data back fails 3 times is the temporary volume kept (for the spec 049 keep window) instead of deleted. See `specs/048-safe-multivolume-restore/`.
+
 ## OD-8: What happens to absolute symbolic links in an uploaded archive? (SETTLED: valgul 2026-12-25)
 
 A downloaded archive keeps every symbolic link of the server's volume as it is, but the upload check (FR-011) refused every absolute link. A server with one such link could not be restored from its own download, which SC-004 promises.

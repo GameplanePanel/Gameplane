@@ -12,7 +12,7 @@ The operator starts the worker (agent image, `buildArchiveWorkerPod`) with these
 | `ARCHIVE_COPY_VOLUMES` | copy, rollback | Comma-separated logical names, in copy order (unchanged). |
 | `ARCHIVE_STAGING_DIR` | copy, rollback | Default `/staging` (unchanged). |
 | `ARCHIVE_COPY_DROP_TOP_FOLDER`, `ARCHIVE_COPY_ABSOLUTE_LINKS`, `ARCHIVE_SOURCE_GAME_BUILD` | copy | Unchanged. |
-| `ARCHIVE_COPY_SAFETY` | copy | `true`: take the safety copy (steps 2-6). Set by every operator that has spec 048. Unset: today's copy, `safetyCopy: "not-taken"`. A set value with a read-only `/staging` is refused before any change. |
+| `ARCHIVE_COPY_SAFETY` | copy | `true`: take the safety copy (steps 2-6). Set by every operator that has spec 048. Unset: today's copy, and the `safetyCopy` key is left out, which the operator reads as `not-taken`. A set value with a read-only `/staging` is refused before any change. |
 
 `rollback` reads only the journal and the safety copies; it never reads `/staging/unpacked`.
 
@@ -54,4 +54,4 @@ Written as temp file + `fsync` + `rename` + directory `fsync`. Unknown `version`
 }
 ```
 
-`copiedVolumes` and `error` keep their meaning. Older operators ignore the new keys; a newer operator reading an old worker's message (no `safetyCopy`) treats it as "not taken" and fails the restore with today's message.
+`copiedVolumes` and `error` keep their meaning. `removed` means no old data needs keeping: either every target was replaced, or the run failed before it changed any target (refused staging mount, preflight, no room, unreadable entry); the operator then says nothing changed. `rollbackError` is set with `rollback-failed`, which a copy run also reports when its journal cannot be read (whether a target changed is unknown, so the old data is kept). The `rollback` mode reports `removed` when there is no journal. Older operators ignore the new keys; a newer operator reading an old worker's message (no `safetyCopy`) treats it as "not taken" and fails the restore with today's message.

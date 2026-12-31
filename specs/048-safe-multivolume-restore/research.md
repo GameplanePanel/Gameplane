@@ -1,6 +1,6 @@
 # Research: 048 safe multi-volume restore
 
-Planned against master `44cb5c030` (2026-12-25). Code facts are from that commit.
+Planned against master `44cb5c030` (2026-12-25). Code facts are from that commit. Re-checked on master `391a914c` (2026-12-31, after specs 039 and 058 merged, T001): the agent archive worker is unchanged; in `restore_upload.go` the copy Pod's `PodFailed` branch moved to ~line 834, `buildUploadCopyPod` to ~1190 (read-only staging mount at ~1199), the staging size call to `ensureUploadReceiver` ~990, and child objects are now created and deleted through `ensureArchiveChild`/`deleteArchiveChild` (`archive_worker_ownership.go`), which only touch objects this Restore solely controls; the dialog keys `failed_subtitle`, `failed_hint` and `replaces_partial` are unchanged. The open spec 057 stack touches `restore_upload.go` (certificate install only), `operator/cmd/main.go`, `agent/specs.md` and `operator/specs.md` lightly; 048 is built on master.
 
 ## Where things stand on master
 
