@@ -613,10 +613,14 @@ EOF
 
 # themes (spec 043): theme marketplace against the in-cluster test registry.
 # Its own cluster, so the theme pushes and cosign Jobs never wait on module
-# tests. Login tally: TestAPI_ThemeMarketplaceLifecycle = 3 (e2e-admin, user A,
-# user B), bucket total 3 of the ~7 ceiling. amd64 only, like sftp.
+# tests. TestAPI_ModuleReleaseNotes (spec 059) shares it: a cluster of its own
+# would cost one more runner, and api-mods is at its login ceiling. Login tally:
+# TestAPI_ThemeMarketplaceLifecycle = 3 (e2e-admin, user A, user B),
+# TestAPI_ModuleReleaseNotes = 1, bucket total 4 of the ~7 ceiling. amd64 only,
+# like sftp.
 bucket_themes() { cat <<'EOF'
 TestAPI_ThemeMarketplaceLifecycle
+TestAPI_ModuleReleaseNotes
 EOF
 }
 

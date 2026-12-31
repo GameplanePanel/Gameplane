@@ -73,6 +73,10 @@ cmp gameplane-1.yaml gameplane-2.yaml
 
 The chart fails the profile render if either kind is missing. Supplying a capability flag locally does not install that API on the destination. See the [Argo CD Helm source parameters](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/) and [Helm hook mapping](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-hooks).
 
+A Module without `spec.version` waits before a version with important release
+notes. Set `spec.acceptedVersion` in Git to let it go on, see
+[Modules with important release notes](flux.md#modules-with-important-release-notes).
+
 ## Adopting a populated installation
 
 1. Back up the database and game data. Record the API and game claim UIDs, the current CA public certificate fingerprint, and each Gameplane CRD’s UID and `status.storedVersions`. Verify each stored version appears in the target CRD’s `spec.versions`. A removed stored version needs a storage-version migration first.

@@ -2208,7 +2208,7 @@ jobs:
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: themes
             parallel: 1
-            test_timeout: 20m # theme pushes and cosign signing, source verify, install, update, disable and delete (spec 043)
+            test_timeout: 35m # theme pushes and cosign signing, source verify, install, update, disable and delete (spec 043); module updates that wait for a confirmation (spec 059)
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: dns
             parallel: 4 # the record-manager drill, the Minecraft SRV join and up to three provider tests share one fixture

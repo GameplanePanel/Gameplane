@@ -131,6 +131,15 @@ Never roll back a panel binary across the access boundary. Use the
 
 Roll the operator back only together with its CRDs. From 0.5.0 an older operator cannot update scheduled Backups under the newer Backup CRD, and its retention selects Backups by schedule label alone. Read [Scheduled backup retention and provenance](operator-operations.md#scheduled-backup-retention-and-provenance) before such a rollback.
 
+## Modules with important release notes
+
+A Module without `spec.version` waits before a version whose release notes are
+marked as important. Read the notes on the **Modules** page, then set
+`spec.acceptedVersion` in the file that Flux applies. Confirming in the dashboard
+sets the same field on the cluster. If your file has another value, Flux puts
+that one back, which never undoes an update that is already installed. See
+[Important release notes](template-rollouts.md#important-release-notes).
+
 ## Add-ons
 
 Each [add-on](addons.md) is one `OCIRepository` and one `HelmRelease` in the namespace of the `gameplane` release. `releaseName` must be the chart name, and `dependsOn` gives the order:
