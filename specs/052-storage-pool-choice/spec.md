@@ -65,7 +65,7 @@ Same behaviour as the pickers of spec 053, where the maintainer chose that a nam
 - **FR-007**: All volumes of a server MUST use one storage. When a server has no explicit name, volumes created after its data volume follow the data volume, not the current default.
 - **FR-008**: A volume-snapshot restore MUST create the new server on the storage of the source server's data volume.
 - **FR-009**: The operator MUST report the storage of the data volume in the server's status.
-- **FR-010**: Settings → Resources MUST show that storage read-only, and the API MUST refuse to change the name on an existing server (OD-3). Editing the size MUST keep every other storage field.
+- **FR-010**: Settings → Resources MUST show that storage read-only, and nothing else in the dashboard may change it (OD-3). The API keeps accepting a changed name, which moves nothing (OD-4). Editing the size MUST keep every other storage field.
 - **FR-011**: The review step and the YAML preview MUST show the chosen storage.
 - **FR-012**: `docs/install.md` MUST explain the dropdown and the Helm default together, and how to move a server by hand: back it up, create a new server on the other storage, restore the backup onto it.
 

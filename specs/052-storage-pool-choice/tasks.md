@@ -60,8 +60,8 @@
 
 - [x] T018 [US2] Set `status.storageClassName` from the live data PVC in `reconcileStatus` (`operator/internal/controller/gameserver_status.go`) using the T002 helper; keep the previous value on a read error without failing the reconcile.
 - [x] T019 [P] [US2] Envtest in `operator/internal/controller/gameserver_status_envtest_test.go`: status follows the PVC, not the spec, when they differ; empty before the PVC exists. **Sign-off card before push.**
-- [ ] T020 [US2] `validateAndProtectGameServer` in `api/internal/handlers/resources.go`: on update, refuse a `spec.storage.storageClassName` that is changed, added or removed compared with the live server, with the message `server.storage.class_immutable`. Add the message to `api/internal/messages/entries_server.go`.
-- [ ] T021 [P] [US2] Tests in a new `api/internal/handlers/storage_class_update_test.go`: changed, added and removed are 400; unchanged with a new size passes; creation with any name passes. **Sign-off card before push.**
+- [x] T020 [US2] **Withdrawn (OD-4, 2026-12-31): the API keeps accepting the change.** ~~`validateAndProtectGameServer` in `api/internal/handlers/resources.go`: on update, refuse a `spec.storage.storageClassName` that is changed, added or removed compared with the live server, with the message `server.storage.class_immutable`. Add the message to `api/internal/messages/entries_server.go`.~~
+- [x] T021 [P] [US2] **Withdrawn (OD-4, 2026-12-31): the API keeps accepting the change.** ~~Tests in a new `api/internal/handlers/storage_class_update_test.go`: changed, added and removed are 400; unchanged with a new size passes; creation with any name passes.~~
 - [x] T022 [US2] `web/src/routes/tabs/settings/Resources.tsx`: replace the text field with a read-only row showing `status.storageClassName` ("Not created yet" when empty) and the hint with the docs link; make `setStorage` keep `storageClassName`, `mountPath`, `extra` and `dataSource` when the size changes or is cleared. Add the status field to `web/src/types.ts`.
 - [x] T023 [US2] `web/src/routes/tabs/settings/Resources.test.tsx`: replace the three tests named in OD-3 with: the row shows the status value; there is no editable StorageClass field; a size edit keeps the class. Only those three are signed off. A new test that `extra` and `dataSource` survive a size edit needs a **sign-off card before push**.
 
@@ -79,7 +79,7 @@
 
 ## Phase 6: Polish and cross-cutting
 
-- [x] T027 E2E `test/e2e/api_storage_class_e2e_test.go`, `TestAPI_StorageClassChoice`: list the classes and find `standard` and `gameplane-e2e-install-default`, the latter as the default with source `install`; create a server on `standard` through the API; its data PVC and `status.storageClassName` are `standard`; a PUT that changes the class is 400. `t.Parallel()`, unique names, one admin login. Register it in `bucket_operator` in `test/e2e/buckets.sh` and update that bucket's login tally. **Sign-off card before push.**
+- [x] T027 E2E `test/e2e/api_storage_class_e2e_test.go`, `TestAPI_StorageClassChoice`: list the classes and find `standard` and `gameplane-e2e-install-default`, the latter as the default with source `install`; create a server on `standard` through the API; its data PVC and `status.storageClassName` are `standard`. (The check that a PUT is refused is withdrawn with T020, OD-4.) `t.Parallel()`, unique names, one admin login. Register it in `bucket_operator` in `test/e2e/buckets.sh` and update that bucket's login tally. **Sign-off card before push.**
 - [x] T028 Run `make i18n-sync` and the dashboard extraction (`cd web && npm run i18n:extract`) so `i18n/locales/en/app.json` has every new string and the API message.
 - [x] T029 [P] Docs: `docs/install.md` (the dropdown next to the Helm default; moving a server by hand with backup and restore); `docs/gateway-install.md` (optional `list` on `storageclasses` in `storage.k8s.io`, and correct the sentence saying StorageClass enumeration is not required); `docs/troubleshooting.md` (`PVCProvisioningFailed` for a typed name).
 - [x] T030 [P] `operator/specs.md` (class order, restore, status field), `api/specs.md` (route and update refusal), `web/specs.md` (wizard field, read-only row).
@@ -91,15 +91,15 @@
 
 - T001 → everything. T002 → T003, T018. T004 → T018, T022. T005 (approved) → T015, T016, T022, T024.
 - US1: T006 → T007 → T008, T009; T003 → T011; T010 → T012; T013 → T015 → T016 → T017; T014 → T016.
-- US2 needs only Phase 2: T018 → T019; T020 → T021; T022 → T023. T022 must ship with T020: without it, clearing the size would drop the class and be refused.
+- US2 needs only Phase 2: T018 → T019; T022 → T023.
 - US3 extends the US1 component: T015 → T024 → T025 → T026.
-- T027 needs T007, T018 and T020. T028 needs all strings (T020, T022, T024, T025). T032 is last before review.
+- T027 needs T007 and T018. T028 needs all strings (T022, T024, T025). T032 is last before review.
 
 ## Parallel examples
 
-- After Phase 2: the API route (T006, T007), the restore change (T010) and the Settings and status work (T018, T020) touch different files.
+- After Phase 2: the API route (T006, T007), the restore change (T010) and the Settings and status work (T018) touch different files.
 - US1 tests: T008, T009, T011 and T012 together once their code exists.
-- US2: T019 and T021 together.
+- US2: T019 alone.
 - Polish: T029, T030 and T031 together.
 - Not parallel: T014, T016 and T025 (same file); T015 and T024 (same file).
 

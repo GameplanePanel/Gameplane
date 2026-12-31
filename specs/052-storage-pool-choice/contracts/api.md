@@ -34,4 +34,4 @@ Unchanged. `spec.storage.storageClassName` is accepted as given; a class that do
 
 ## `PUT /servers/{name}` (OD-3)
 
-A `spec.storage.storageClassName` that differs from the live object, including added or removed, is refused: 400 `server.storage.class_immutable`. Every other storage field behaves as today.
+A `spec.storage.storageClassName` that differs from the live object, including added or removed, is accepted as today and moves nothing (OD-4). `status.storageClassName` keeps naming the real storage.
