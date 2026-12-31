@@ -117,6 +117,8 @@ for chart_file in "${charts_dir}"/*/Chart.yaml "${charts_dir}"/gameplane/charts/
     echo "check-chart-size: helm package wrote no file for ${name}" >&2
     exit 2
   fi
+  # What the release publishes is the recompressed package.
+  "${root}/hack/compress-charts.sh" "${package}"
   size=$(wc -c <"${package}" | tr -d '[:space:]')
   release=$(release_size "${name}" "${package}")
   total=$((total + size))

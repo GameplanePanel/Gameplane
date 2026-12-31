@@ -300,6 +300,8 @@ jobs:
           mapfile -t addons < <(hack/list-charts.sh)
           for chart in "${addons[@]}"; do helm dependency build "$chart"; done
           helm package charts/gameplane charts/gameplane/charts/gameplane-crds "${addons[@]}" -d dist
+          # Before anything reads, pushes or signs the packages.
+          hack/compress-charts.sh dist/*.tgz
       - name: check packaged chart image defaults
         run: python3 charts/tests/check_source_chart.py --release-chart "dist/gameplane-${GITHUB_REF_NAME#v}.tgz" --release-version "${GITHUB_REF_NAME#v}"
       # The chart is a published artifact like the images, so it must be signed

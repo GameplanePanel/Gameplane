@@ -11,6 +11,8 @@ The package warning is the limit minus the 30,000 bytes of SC-001, about 85%. Th
 
 `hack/check-chart-size.sh` packages each chart as the release does and prints its sizes, the share of each limit used and its state: ok, close or too big.
 
+Every published package goes through `hack/compress-charts.sh` after `helm package`. It applies the strongest gzip level and changes nothing inside the archive. The size check and the add-on installer image do the same, so the size reported here is the size that is published.
+
 - **Pull requests** run it with `--warn-only` in the `chart render` job, which posts the table as a comment. A size never fails a pull request.
 - **The release** runs it without that flag in its first job, `chart sizes`. A chart over a limit fails the release before any image, chart or module bundle is published. A chart that is only close does not.
 

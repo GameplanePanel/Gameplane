@@ -207,6 +207,8 @@ jobs:
               - 'hack/chart_crd_descriptions.py'
               - 'hack/check-chart-size.sh'
               - 'hack/list-charts.sh'
+              - 'hack/package-addons.sh'
+              - 'hack/compress-charts.sh'
             # Compose builds only API, its local module dependencies, and web.
             # Deployment prose and unrelated Go/chart changes need no smoke VM.
             standalone:
