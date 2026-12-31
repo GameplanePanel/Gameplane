@@ -14,6 +14,7 @@
 import { http, HttpResponse, passthrough } from "msw";
 import { setupWorker } from "msw/browser";
 import { handlers, buildScreenshotHandlers, buildSsoOnlyHandlers } from "./handlers";
+import { sampleClusterChoices } from "./clusterChoiceHandlers";
 import { makeBackup, makeConfig, makeFileEntry, makeServer, makeTemplate, makeUser } from "./factories";
 import type { TelemetryInfo, TelemetryPreview } from "@/lib/api";
 
@@ -26,7 +27,7 @@ function getHandlerSet(): Parameters<typeof setupWorker>[0][] {
     if (typeof window !== "undefined") {
       const dataset = window.localStorage.getItem("gameplane-e2e-dataset");
       if (dataset === "screenshots") {
-        return buildScreenshotHandlers();
+        return [...sampleClusterChoices, ...buildScreenshotHandlers()];
       }
       if (dataset === "scoped-actions") {
         return buildScreenshotHandlers(undefined, { scopedActions: true });

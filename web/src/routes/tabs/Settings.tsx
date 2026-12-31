@@ -1,3 +1,4 @@
+import { useServerAddressPools, useServerSecrets } from "@/lib/clusterChoices";
 import { useResourceClient, useResourceAccess, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { controlledTemplate } from "@/lib/contentConfig";
 import { useEffect, useMemo, useRef, useState, Suspense, lazy } from "react";
@@ -183,6 +184,9 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
     current && raw ? controlledTemplate(current, false) : current, [current, raw, schemaChanged]);
   const controls = useFullSettingsControls(resourceTarget, selected, baseline, draft, raw ? template : undefined);
   const capture = useCaptureSettings(resourceTarget, selected === "capture", baseline, draft);
+  const poolChoices = useServerAddressPools(resourceClient, resourceTarget, !!draft && selected === "networking");
+  const secrets = useServerSecrets(resourceClient, resourceTarget,
+    raw && selected === "env" && !controls.envLocked && !controls.restrictedEnv);
   const policy = useInlineBackupPolicy(resourceTarget, selected === "backups", baseline, draft);
   const moduleText = useModuleText(draft?.spec.templateRef.name, resourceTarget.cluster);
 
@@ -405,9 +409,9 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
           {section === "config" && raw && <GameConfigSection draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} storedConfig={baseline?.spec.config} locked={controls.locked} removalOnly={controls.removalOnly} onValidityChange={validityCallbacks.config} />}
           {section === "resources"  && <ResourcesSection  draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "networking" && <NetworkingSection draft={draft} onChange={onChangeDraft} template={template}
-            tunnelControls={controls.tunnel} storedTunnel={baseline?.spec.networking?.tunnel}
+            poolChoices={poolChoices} tunnelControls={controls.tunnel} storedTunnel={baseline?.spec.networking?.tunnel}
             onValidityChange={validityCallbacks.networking} />}
-          {section === "env" && raw && <EnvVarsSection locked={controls.envLocked} aliases={controls.aliases}
+          {section === "env" && raw && <EnvVarsSection secrets={secrets} locked={controls.envLocked} aliases={controls.aliases}
             credentials={controls.credentials} reserved={controls.reserved} stored={baseline?.spec.env}
             restricted={controls.restrictedEnv} draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "lifecycle"  && <LifecycleSection  draft={draft} onChange={onChangeDraft} template={template} />}

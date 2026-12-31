@@ -82,6 +82,8 @@ var infrastructureRoutes = map[string]infrastructureDuty{
 	"PUT /templates/{}":                    {"templates:edit", "templates:write"},
 	"DELETE /templates/{}":                 {"templates:delete", "templates:write"},
 	"POST /servers":                        {"servers:create", "servers:write"},
+	// The address pools a new server can ask for: whoever may create it.
+	"GET /address-pools": {"servers:create", "servers:write"},
 }
 
 func attributeInfrastructure(req *http.Request, rt *access.Runtime) {

@@ -126,6 +126,10 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 		return []access.Request{{Action: "events.view", Operation: op}}, "dispatch"
 	case method == http.MethodPost && tail == ":clone":
 		return nil, "typed"
+	case method == http.MethodGet && tail == "/address-pools":
+		return nil, "typed"
+	case method == http.MethodGet && tail == "/secrets":
+		return nil, "full-write"
 	case (method == http.MethodGet || method == http.MethodPost) && (tail == ":shares" || tail == ":shares/"):
 		return nil, "personal-share"
 	case (method == http.MethodPatch || method == http.MethodDelete) && strings.HasPrefix(tail, "/shares/"):

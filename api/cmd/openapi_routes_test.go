@@ -41,6 +41,7 @@ var openAPIMountCalls = []string{
 	"handlers.MountAccessBlocks",
 	"handlers.MountAccessReview",
 	"handlers.MountAddonsWithInstaller",
+	"handlers.MountAddressPools",
 	"handlers.MountAudit",
 	"handlers.MountAuditedRoles",
 	"handlers.MountAuthProviderSecrets",
@@ -57,6 +58,7 @@ var openAPIMountCalls = []string{
 	"handlers.MountInstallation",
 	"handlers.MountInstalledThemes",
 	"handlers.MountLifecycleWithContent",
+	"handlers.MountManagedNamespaces",
 	"handlers.MountMemberOptions",
 	"handlers.MountModIDsWithRegistry",
 	"handlers.MountModUpdatesWithRegistry",
@@ -77,6 +79,7 @@ var openAPIMountCalls = []string{
 	"handlers.MountServerCapabilities",
 	"handlers.MountServerMembers",
 	"handlers.MountServerRoles",
+	"handlers.MountServerSecrets",
 	"handlers.MountServerSettingsWithContent",
 	"handlers.MountShareLinks",
 	"handlers.MountStorageClasses",
@@ -122,6 +125,9 @@ func mountOpenAPIRoutes(r chi.Router) {
 		handlers.MountServerSettingsWithContent(p, reg, auditor, nil, handlers.RegistryOptions{Home: k8s, ControlNS: openAPIControlNS})
 		handlers.MountFleet(p, reg, store)
 		handlers.MountNamespaces(p, reg)
+		handlers.MountAddressPools(p, reg)
+		handlers.MountServerSecrets(p, reg)
+		handlers.MountManagedNamespaces(p)
 		handlers.MountPodEvents(p, reg)
 		handlers.MountPods(p, reg, openAPIControlNS)
 		handlers.MountStorageClasses(p, reg, "")

@@ -1,6 +1,6 @@
 # Research: Cluster pickers with live data
 
-Read against `master` at `3a8c674`. Nothing here was run; code facts come from reading, upstream facts from the linked sources.
+Read against `master` at `3a8c674`; R11 lists what changed when the build started on `391a914cb`. Nothing here was run; code facts come from reading, upstream facts from the linked sources.
 
 ## R1. How the panel knows which address manager a cluster runs
 
@@ -91,3 +91,14 @@ These tests type into a box that becomes a dropdown. None is removed; each keeps
 
 - **Spec 039 (PR #1237)** rewrites the wizard, Networking and user access. The new API handlers are separate files and the picker is a separate component, so only the call sites move. After 039 lands, the permission checks follow its rules, and the Secret list also applies the exclusions its save check adds.
 - **Spec 052 (PR #1344)** keeps `GET /storage-classes` and its own field wrapper, and renders it with `ClusterPicker`.
+
+## R11. What spec 039 changed (2026-12-31, `391a914cb`)
+
+R1 to R3, R6 and R7 still hold. The rest is replaced where this section differs.
+
+- **Fields**: field 3 is gone from the wizard, field 6 has its own dropdown (`KnownResourceField`), and `ScopedSettings.tsx` shows the address pool as a plain text box to people who may change only some fields.
+- **Routes** (replaces R4 and R5): permissions are now per server and per field, so one route per form is the simplest match. A list route takes the permission of the save it serves: `POST /servers`, `settings.networking.edit` on `addressPool`, `PUT /servers/{name}` with a changed environment, and the general settings section. The reason R4 gave against a path under `/servers/{name}` no longer applies, because that path now checks `servers:write` without an owner fallback. `/managed-namespaces` with two permissions is not needed since only field 7 uses it.
+- **Secrets**: the save check also refuses backup destinations, tunnel, RCON and service credentials. `serverCredentialUse.permits` is now shared by the save check and the list.
+- **Permissions** (R8): the API already reads ConfigMaps in the credentials namespace, so only the pool rule is new.
+- **Existing tests** (replaces R9): the settings page reads the lists and passes them to the Networking and Environment sections, and a section without a list shows the text box of today. So only `CreateServer.test.tsx` (three lines) and `Settings_gameconfig.test.tsx` (one line) need an edit: they wait for the box to appear. No assertion changes. The maintainer signs the exact lines off with T011.
+- **Chart tests** live in `charts/tests/check_*.py`.

@@ -6,6 +6,8 @@
 
 ## Summary
 
+> 2026-12-31: re-checked against `master` after spec 039. The fields, routes and files that changed are in [research.md](research.md) R11, which wins over this page.
+
 Seven text boxes become dropdowns filled from the cluster, with typing always possible. Three small API reads supply the names: address pools, the Secrets a server may use with their key names, and the namespaces Gameplane manages. One shared dashboard component, `ClusterPicker`, handles every field and its fallback. The chart publishes which address manager each cluster runs, because today only the operator knows.
 
 ## Technical Context

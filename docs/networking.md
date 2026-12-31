@@ -239,14 +239,18 @@ spec:
     # address: 203.0.113.50        # Optional: request a specific address
 ```
 
-The pool and address names come from your address manager's own configuration. For MetalLB, use the name of an `IPAddressPool` resource; for Cilium, use the name you gave to a CiliumLoadBalancerIPPool.
+The pool and address names come from your address manager's own configuration. For MetalLB, use the name of an `IPAddressPool` resource; for Cilium, use the `gameplane.local/lb-pool` value the pool's `serviceSelector` matches.
 
 ### Via Dashboard
 
 1. Create or edit a server.
 2. Set **Expose mode** to `LoadBalancer`.
-3. Under **Networking**, fill in **Address pool** (pool name) and/or **Address** (specific IP).
+3. Under **Networking**, pick an **Address pool** and/or fill in **Address** (specific IP).
 4. Save.
+
+The **Address pool** dropdown lists the pools of the server's cluster with their address ranges. For Cilium it lists the `gameplane.local/lb-pool` values the pools match, and leaves out disabled pools. **Type a name** is always the last entry. When the cluster cannot be read, or has no pool, the field is a text box.
+
+The panel finds out which address manager a cluster uses from the ConfigMap `gameplane-address-manager`, which the chart writes from `operator.addressManager`. On a remote cluster, reading it and the pools needs an [optional grant](gateway-install.md#address-pool-names).
 
 The dashboard translates these to the CRD fields; the operator then applies them to the Service.
 

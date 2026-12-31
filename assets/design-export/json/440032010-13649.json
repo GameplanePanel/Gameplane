@@ -349,24 +349,53 @@
                                   ]
                                 },
                                 {
-                                  "name": "select",
-                                  "type": "INSTANCE",
+                                  "name": "ctrl",
+                                  "type": "FRAME",
                                   "x": 216,
                                   "y": 0,
                                   "width": 644,
                                   "height": 36,
-                                  "component": "Select/Primary",
-                                  "componentId": "1:1449",
                                   "layout": {
                                     "mode": "VERTICAL",
-                                    "gap": 4,
+                                    "gap": 0,
                                     "padding": [0, 0, 0, 0],
                                     "primary": "MIN",
                                     "counter": "MIN",
                                     "sizing": ["HUG", "FIXED"]
                                   },
                                   "layoutGrow": 1,
-                                  "texts": ["LoadBalancer"]
+                                  "children": [
+                                    {
+                                      "name": "Expose select",
+                                      "type": "INSTANCE",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 644,
+                                      "height": 36,
+                                      "component": "Gameplane/Select",
+                                      "componentId": "1:311",
+                                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                      "strokeWeight": 1,
+                                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                                      "cornerRadius": 12,
+                                      "layout": {
+                                        "mode": "HORIZONTAL",
+                                        "gap": 0,
+                                        "padding": [8, 12, 8, 12],
+                                        "primary": "SPACE_BETWEEN",
+                                        "counter": "CENTER",
+                                        "sizing": ["FIXED", "FIXED"]
+                                      },
+                                      "layoutAlignSelf": "STRETCH",
+                                      "variables": {
+                                        "cornerRadius": "radius/xl",
+                                        "fills/0/color": "field/background",
+                                        "strokes/0/color": "field/border"
+                                      },
+                                      "texts": ["LoadBalancer"]
+                                    }
+                                  ]
                                 }
                               ]
                             },
@@ -844,7 +873,7 @@
                                       "type": "INSTANCE",
                                       "x": 0,
                                       "y": 0,
-                                      "width": 86,
+                                      "width": 116,
                                       "height": 32,
                                       "component": "Gameplane/Button/Small/Ghost",
                                       "componentId": "1:1124",
@@ -857,7 +886,7 @@
                                         "counter": "CENTER",
                                         "sizing": ["HUG", "HUG"]
                                       },
-                                      "texts": ["Discard"]
+                                      "texts": ["Add override"]
                                     }
                                   ]
                                 }
@@ -1102,7 +1131,7 @@
                               "x": 24,
                               "y": 858,
                               "width": 860,
-                              "height": 86,
+                              "height": 70,
                               "layout": {
                                 "mode": "HORIZONTAL",
                                 "gap": 16,
@@ -1119,7 +1148,7 @@
                                   "x": 0,
                                   "y": 0,
                                   "width": 200,
-                                  "height": 86,
+                                  "height": 70,
                                   "layout": {
                                     "mode": "VERTICAL",
                                     "gap": 4,
@@ -1147,43 +1176,62 @@
                                       "x": 0,
                                       "y": 22,
                                       "width": 200,
-                                      "height": 64,
+                                      "height": 48,
                                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                                      "text": "Name of a load-balancer address pool configured by your cluster admin. Leave blank to let the address manager choose.",
+                                      "text": "Load-balancer address pool set up by your cluster admin. Without one, the address manager chooses.",
                                       "font": ["Geist", 400, 12],
                                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                                     }
                                   ]
                                 },
                                 {
-                                  "name": "Input",
-                                  "type": "INSTANCE",
+                                  "name": "ctrl",
+                                  "type": "FRAME",
                                   "x": 216,
                                   "y": 0,
                                   "width": 644,
                                   "height": 36,
-                                  "component": "Gameplane/Input",
-                                  "componentId": "1:706",
-                                  "fills": [{"type": "SOLID", "color": "#17151A"}],
-                                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
-                                  "strokeWeight": 1,
-                                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
-                                  "cornerRadius": 12,
                                   "layout": {
-                                    "mode": "HORIZONTAL",
+                                    "mode": "VERTICAL",
                                     "gap": 0,
-                                    "padding": [8, 12, 8, 12],
+                                    "padding": [0, 0, 0, 0],
                                     "primary": "MIN",
-                                    "counter": "CENTER",
-                                    "sizing": ["FIXED", "FIXED"]
+                                    "counter": "MIN",
+                                    "sizing": ["HUG", "FIXED"]
                                   },
                                   "layoutGrow": 1,
-                                  "variables": {
-                                    "cornerRadius": "radius/xl",
-                                    "fills/0/color": "field/background",
-                                    "strokes/0/color": "field/border"
-                                  },
-                                  "texts": ["pool-us-west"]
+                                  "children": [
+                                    {
+                                      "name": "Address pool picker",
+                                      "type": "INSTANCE",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 644,
+                                      "height": 36,
+                                      "component": "Gameplane/Select",
+                                      "componentId": "1:311",
+                                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                      "strokeWeight": 1,
+                                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                                      "cornerRadius": 12,
+                                      "layout": {
+                                        "mode": "HORIZONTAL",
+                                        "gap": 0,
+                                        "padding": [8, 12, 8, 12],
+                                        "primary": "SPACE_BETWEEN",
+                                        "counter": "CENTER",
+                                        "sizing": ["FIXED", "FIXED"]
+                                      },
+                                      "layoutAlignSelf": "STRETCH",
+                                      "variables": {
+                                        "cornerRadius": "radius/xl",
+                                        "fills/0/color": "field/background",
+                                        "strokes/0/color": "field/border"
+                                      },
+                                      "texts": ["pool-us-west"]
+                                    }
+                                  ]
                                 }
                               ]
                             },
@@ -1191,7 +1239,7 @@
                               "name": "Field Requested Address",
                               "type": "FRAME",
                               "x": 24,
-                              "y": 964,
+                              "y": 948,
                               "width": 860,
                               "height": 102,
                               "layout": {
@@ -1282,7 +1330,7 @@
                               "name": "Field Address Status",
                               "type": "FRAME",
                               "x": 24,
-                              "y": 1086,
+                              "y": 1070,
                               "width": 860,
                               "height": 102,
                               "layout": {

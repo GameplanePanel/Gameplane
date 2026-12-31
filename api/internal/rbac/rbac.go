@@ -388,6 +388,9 @@ var rules = []rule{
 	// never fires for these because the explicit read rule matches first.
 	{method: "GET", segment: "servers", perm: "servers:read"},
 	{segment: "servers", perm: "servers:write"},
+	// Checked by InfrastructureRoute with the permission of POST /servers. This
+	// rule keeps the catch-all below from opening the route to every user.
+	{method: "GET", segment: "address-pools", perm: "servers:write"},
 	{method: "GET", segment: "templates", perm: "templates:read"},
 	{segment: "templates", perm: "templates:write"},
 	{method: "GET", segment: "backups", perm: "backups:read"},

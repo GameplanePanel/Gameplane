@@ -48,4 +48,4 @@ Rules:
 - Saved value in `items`: selected. Not in `items`: kept and shown, marked "not found" only in the List and Empty states, and never while `partial` is true.
 - Typing, Empty, Unavailable and Not applied accept exactly what the field accepts today.
 - Once the text box is shown because of time or failure, a late answer does not replace it. Retry, or opening the form again, does.
-- Changing cluster or namespace clears the value and restarts from Loading. Changing the Secret clears a key the new Secret does not have, only when its keys are known.
+- Changing the cluster in the wizard clears the value and restarts from Loading. Changing the Secret clears a key the new Secret does not have, only when its keys are known.

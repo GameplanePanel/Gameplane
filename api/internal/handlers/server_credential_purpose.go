@@ -7,6 +7,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -75,6 +76,13 @@ func serviceCredential(name, typ string, labels map[string]string) bool {
 func (u serverCredentialUse) available(owner, name string, forTunnel bool) bool {
 	return name != "" && !u.reserved[name] && !sa.ServerCredentialReserved(owner, name) &&
 		(forTunnel && !u.environment[name] || !forTunnel && !u.tunnel[name])
+}
+
+// permits checks a new reference to this Secret, for the save check and for
+// the list a user picks from.
+func (u serverCredentialUse) permits(sec metav1.Object, typ, owner string, forTunnel bool) bool {
+	return !sa.HasRCONGrant(sec.GetAnnotations()) && !serviceCredential(sec.GetName(), typ, sec.GetLabels()) &&
+		u.available(owner, sec.GetName(), forTunnel)
 }
 
 // Use only the template already verified by the server resolver. Earlier

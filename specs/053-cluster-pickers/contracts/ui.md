@@ -17,13 +17,11 @@ Designed in `design.fig` first, for desktop and mobile widths, then exported. Th
 
 | # | Field | Source | "No choice" entry | Notes |
 |---|---|---|---|---|
-| 1, 2 | Address pool | `/address-pools` | "Let the address manager choose" | `manager: none`: text box with the existing "saved but not applied" message |
-| 3 | Tunnel, existing Secret | none in the wizard | "None" | empty state: a new server has no Secret yet |
-| 4 | Secret name | `/server-secrets` | none | one request per server, shared by all rows |
+| 1, 2, 2b | Address pool | wizard: `/address-pools`; settings: `/servers/{name}/address-pools` | "Let the address manager choose" | `manager: none`: text box with the existing "saved but not applied" message |
+| 4 | Secret name | `/servers/{name}/secrets` | none | one request per server, shared by all rows; a row whose saved reference is kept as it is stays disabled and is never marked not found |
 | 5 | Secret key | `keys` of the Secret in field 4 | none | text box when the Secret is typed or not in the list |
-| 6 | Grant namespace | `/managed-namespaces` | none | an "All namespaces" entry replaces the button and is offered only when that button is enabled today; typing `*` keeps today's error |
-| 7 | Default namespace | `/managed-namespaces` | none | |
+| 7 | Default namespace | `/admin/config/general/namespaces` | none | read-only without manage access, as today: no request is made |
 
 - Opening and saving without touching the field sends the same request body as today.
-- In the wizard and the grant form, changing the cluster clears the value.
-- Demo mode answers all three reads with sample names.
+- In the wizard, changing the cluster clears the value.
+- Demo mode answers all four reads with sample names.

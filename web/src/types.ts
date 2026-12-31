@@ -1,6 +1,8 @@
 // Minimal TypeScript surface mirroring the Gameplane CRDs. Kept lean —
 // we use `unknown` for nested structures the UI doesn't yet render.
 
+import type { components } from "@/api/types";
+
 export interface ObjectMeta {
   name: string;
   uid?: string;
@@ -625,6 +627,10 @@ export interface StorageClassesResponse {
   defaultSource: string;
   items: { name: string; provisioner: string; clusterDefault: boolean }[];
 }
+
+// Answers that fill a dropdown from a cluster (spec 053).
+export type ClusterChoices = components["schemas"]["ClusterChoices"];
+export type AddressPoolChoices = components["schemas"]["AddressPoolChoices"];
 
 // Idle auto-sleep configuration (GameServer.spec.idle). Named rather than
 // inlined so the settings form can pass a whole draft around without

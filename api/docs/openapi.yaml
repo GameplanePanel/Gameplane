@@ -172,6 +172,28 @@ components:
       schema: { type: string }
       description: "Optional HTTP byte range for an authorized regular file."
   schemas:
+    ClusterChoice:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: "The value to save." }
+        hint: { type: string, description: "Address ranges of a pool." }
+        keys: { type: array, items: { type: string }, description: "Key names of a Secret." }
+    ClusterChoices:
+      type: object
+      required: [available, partial, items]
+      properties:
+        available: { type: boolean, description: "False when the cluster's list could not be read. The name can still be typed." }
+        partial: { type: boolean, description: "True when the list was cut at 1000 names." }
+        items: { type: array, items: { "$ref": "#/components/schemas/ClusterChoice" } }
+    AddressPoolChoices:
+      type: object
+      required: [manager, available, partial, items]
+      properties:
+        manager: { type: string, enum: [metallb, cilium, none, unknown], description: "Address manager the cluster's operator is set up for." }
+        available: { type: boolean, description: "False when the cluster's list could not be read. The name can still be typed." }
+        partial: { type: boolean, description: "True when the list was cut at 1000 names." }
+        items: { type: array, items: { "$ref": "#/components/schemas/ClusterChoice" } }
     NetworkCapture:
       type: object
       required: [captureId, uid, phase, serverName, createdAt]
@@ -4246,6 +4268,56 @@ paths:
                 items: { "$ref": "#/components/schemas/ServerActivity" }
         "404": { description: "Target is unavailable or hidden" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/servers/{name}/address-pools':
+    parameters:
+      - { "$ref": "#/components/parameters/ServerUID" }
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      tags: [Servers]
+      security: [{ sessionCookie: [] }]
+      summary: "List the address pools this server can use"
+      description: "Needs the permission to change this server's addressPool setting. The answer is a snapshot; saving a name that is not listed stays possible."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Pools of the cluster's address manager"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/AddressPoolChoices" }
+        "403": { description: "The address pool setting is not editable for this caller" }
+        "404": { description: "Target is unavailable or hidden" }
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/servers/{name}/secrets':
+    parameters:
+      - { "$ref": "#/components/parameters/ServerUID" }
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      tags: [Servers]
+      security: [{ sessionCookie: [] }]
+      summary: "List the Secrets an environment variable of this server can use"
+      description: "Lists Secrets owned only by this server, with their key names and never a value. Needs servers:write and full view of the server."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Names and key names of the server's Secrets"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/ClusterChoices" }
+        "403": { description: "Changing the environment is not permitted" }
+        "404": { description: "Target is unavailable or hidden" }
+        "401": { "$ref": "#/components/responses/SignInRequired" }
   '/servers/{name}/pods':
     parameters:
       - { "$ref": "#/components/parameters/ServerUID" }
@@ -4940,6 +5012,20 @@ paths:
                     additionalProperties: true
         '400': { description: Invalid legacy role }
         '403': { description: Protected authentication settings }
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/admin/config/general/namespaces':
+    get:
+      tags: [Administration]
+      security: [{ sessionCookie: [] }]
+      summary: List the namespaces the panel manages
+      description: Choices for the default namespace. Needs the permission to change the general section.
+      responses:
+        "200":
+          description: "Every managed games namespace"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/ClusterChoices" }
+        "403": { description: "The general section is not editable for this caller" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/admin/config/{section}':
     parameters:
@@ -6610,6 +6696,23 @@ paths:
                 additionalProperties:
                   type: string
                 description: Text of each message id.
+        "401": { "$ref": "#/components/responses/SignInRequired" }
+  '/address-pools':
+    get:
+      tags: [Servers]
+      security: [{ sessionCookie: [] }]
+      summary: "List the address pools a new server can use"
+      description: "Needs the permission to create a server in this namespace. The answer is a snapshot; saving a name that is not listed stays possible."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Pools of the cluster's address manager"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/AddressPoolChoices" }
+        "403": { description: "Creating a server here is not permitted" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/namespaces':
     parameters:

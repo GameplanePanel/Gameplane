@@ -1,0 +1,18 @@
+{{- /*
+Address manager of this cluster (operator.addressManager), for the panel API:
+it tells which pools the address pool dropdown lists. Next to
+gameplane-security-settings, one per cluster. Rendered from the values on
+every upgrade; nothing else writes it. An older --reuse-values release can
+miss both values, so each has the operator's own default.
+*/}}
+{{- if eq (include "gameplane.operatorEnabled" .) "true" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-address-manager
+  namespace: {{ include "gameplane.operatorClusterCredentialsNamespace" . }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+data:
+  manager: {{ .Values.operator.addressManager | default "none" | quote }}
+  metalLBNamespace: {{ .Values.operator.metalLBNamespace | default "metallb-system" | quote }}
+{{- end }}

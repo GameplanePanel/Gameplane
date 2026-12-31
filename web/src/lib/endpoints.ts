@@ -3,6 +3,8 @@ import { sessionFetch, sessionBody } from "@/lib/browserSession";
 import type { KeyedRegistryProvider } from "@/lib/config";
 import type { paths } from "@/api/types";
 import type {
+  AddressPoolChoices,
+  ClusterChoices,
   Enrollment,
   AuditEvent,
   AuditVerifyResult,
@@ -839,6 +841,9 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
   const api = request.api;
   const withCluster = (path: string, cluster?: string) => request.url(cluster ? withClusterParam(path, cluster) : path);
   const Servers = {
+    // Names the settings form offers for this server (needs the matching edit right).
+    addressPools: (name: string, ns?: string) => api<AddressPoolChoices>(withNS(`/servers/${encodeURIComponent(name)}/address-pools`, ns)),
+    secrets: (name: string, ns?: string) => api<ClusterChoices>(withNS(`/servers/${encodeURIComponent(name)}/secrets`, ns)),
     effectiveTemplate: (name: string, ns?: string) => api<GameTemplate>(withNS(`/servers/${name}/template`, ns)),
     // A bare list() call defaults to the server's default namespace scope
     // (scope.DefaultNamespace) exactly as before (F-263); pass ns to target
@@ -1028,6 +1033,11 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
   const StorageClasses = {
     // The storage a new server can be placed on in this cluster (servers:write).
     list: (ns?: string) => api<StorageClassesResponse>(withNS("/storage-classes", ns)),
+  };
+
+  const AddressPools = {
+    // The load balancer pools a new server can ask for (servers:write).
+    list: (ns?: string) => api<AddressPoolChoices>(withNS("/address-pools", ns)),
   };
 
   const Namespaces = {
@@ -1303,7 +1313,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     podStreamPath: (server: string, ns?: string, mode: "live" | "replay" = "replay") =>
       withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs/pod?from=${mode === "live" ? "end" : "start"}`, ns)),
   };
-  return { Servers, Templates, Namespaces, StorageClasses, Cluster, Backups, Schedules, Restores, BackupDestinations, SecuritySettings, Players, Files, Logs, Captures: request.Captures, Shares: request.Shares };
+  return { Servers, Templates, Namespaces, AddressPools, StorageClasses, Cluster, Backups, Schedules, Restores, BackupDestinations, SecuritySettings, Players, Files, Logs, Captures: request.Captures, Shares: request.Shares };
 }
 
 /** Capture cluster/namespace once before starting any asynchronous operation. */

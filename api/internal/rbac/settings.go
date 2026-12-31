@@ -88,6 +88,10 @@ func settingsRoute(u *auth.User, r *http.Request) (matched, allowed bool) {
 		if len(p) == 3 && method == "PUT" {
 			return true, SectionAllowed(u, p[2], "manage")
 		}
+		// Choices for the default namespace: whoever may change it.
+		if len(p) == 4 && p[2] == "general" && p[3] == "namespaces" && method == "GET" {
+			return true, SectionAllowed(u, "general", "manage")
+		}
 		if len(p) == 5 && p[2] == "auth" && p[3] == "role-mappings" && method == "DELETE" {
 			return true, SectionAllowed(u, "auth", "manage")
 		}

@@ -111,6 +111,7 @@ describe("SettingsTab game configuration section", () => {
     renderTab(<SettingsTab gs={gs()} name="mc-survival" />);
     fireEvent.click(await screen.findByRole("tab",{name:"Environment"}));
     fireEvent.click(screen.getByRole("button",{name:"Add from secret"}));
+    await screen.findByPlaceholderText("secret-name");
     const change = (label:string, value:string) => fireEvent.change(screen.getByLabelText(label),{target:{value}});
     change("Variable name","NORMAL");
     change("Secret key","auth");
