@@ -540,6 +540,54 @@ describe("ModsTab", () => {
     expect(installs.map((i) => i.replaces)).toEqual(["sodium-0.6.9.jar", "lithium-0.12.jar"]);
   });
 
+  it("keeps Update all running when a refreshed mod list drops a finished update", async () => {
+    const installs: string[] = [];
+    let sodiumUpdated = false;
+    let finishFirst!: (res: Response) => void;
+    const firstInstall = new Promise<Response>((done) => { finishFirst = done; });
+    const operatorRole = {
+      id: 1, username: "u", displayName: "U", email: "", role: "operator",
+      permissions: { "*": ["servers:read", "servers:write"] },
+    };
+    const lithiumUpdate = {
+      ...sodiumUpdate,
+      name: "lithium-0.12.jar",
+      projectId: "lithium",
+      projectName: "Lithium",
+      file: { filename: "lithium-0.13.jar", downloadUrl: "https://cdn.modrinth.com/lithium.jar" },
+    };
+    const lithiumMod: InstalledMod = { name: "lithium-0.12.jar", size: 1024, meta: { ...managedSodium.meta!, projectId: "lithium" } };
+    const sodiumMod: InstalledMod = { ...managedSodium, meta: { ...managedSodium.meta!, versionId: "v-new", versionNumber: "0.6.13" } };
+    fetchMock.mockImplementation((url: string, opts?: { method?: string; body?: string }) => {
+      if (url.endsWith("/users/me")) return Promise.resolve(jsonRes(operatorRole));
+      if (url.includes("/mods/updates"))
+        return Promise.resolve(jsonRes({ checkedAt: new Date().toISOString(), updates: [sodiumUpdate, lithiumUpdate] }));
+      if (url.includes("/mods/install")) {
+        const body = JSON.parse(opts?.body ?? "{}") as { replaces?: string };
+        installs.push(body.replaces ?? "");
+        if (body.replaces === "sodium-0.6.9.jar") return firstInstall;
+        return Promise.resolve(jsonRes({ name: "lithium-0.13.jar", size: 10 }));
+      }
+      if (url.includes("/mods")) return Promise.resolve(jsonRes(sodiumUpdated ? [sodiumMod, lithiumMod] : [managedSodium, lithiumMod]));
+      return Promise.resolve(jsonRes({}));
+    });
+    const { client } = renderWithQuery(<ModsTab name="s1" tmpl={tmpl(withBrowse)} />);
+
+    const check = await screen.findByRole("button", { name: /check updates/i });
+    await waitFor(() => expect(check).not.toBeDisabled());
+    fireEvent.click(check);
+    fireEvent.click(await screen.findByRole("button", { name: /update all \(2\)/i }));
+    await waitFor(() => expect(installs).toEqual(["sodium-0.6.9.jar"]));
+
+    // The refreshed list reports the first mod as updated while its install is still running.
+    sodiumUpdated = true;
+    await act(async () => { await client.refetchQueries({ predicate: (query) => query.queryKey.includes("mods") }); });
+    // Finish only after the tab has rendered the new list, so the run is checked against it.
+    expect(await screen.findByText(/1 update available/)).toBeInTheDocument();
+    await act(async () => { finishFirst(jsonRes({ name: "sodium-0.6.13.jar", size: 10 })); });
+    await waitFor(() => expect(installs).toEqual(["sodium-0.6.9.jar", "lithium-0.12.jar"]));
+  });
+
   it("uploads a local file from the Upload mode", async () => {
     const uploads: unknown[] = [];
     route({ mods: [], onUpload: (b) => uploads.push(b) });

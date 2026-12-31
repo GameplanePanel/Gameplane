@@ -640,6 +640,32 @@ describe("ShareLinksSection", () => {
     });
   });
 
+  it("does not show a failed revoke when the dialog opens for another link", async () => {
+    const user = userEvent.setup();
+    listedLinks = [mockLinks[0], { ...mockLinks[0], id: "link-4" }];
+    server.use(
+      http.delete("/servers/:name/shares/:id", () =>
+        HttpResponse.json({ error: "Permission denied" }, { status: 403 }),
+      ),
+    );
+    render(<ShareLinksSection name="mc-survival" />, { wrapper: Wrapper });
+    const revokeButtons = await waitFor(() =>
+      screen.getAllByRole("button", { name: "Revoke" }),
+    );
+    await user.click(revokeButtons[0]);
+    await user.click(await screen.findByRole("button", { name: "Revoke link" }));
+    expect(await screen.findByText("Permission denied")).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "Cancel" })[0]);
+    await waitFor(() => {
+      expect(screen.queryByText("Revoke this share link?")).not.toBeInTheDocument();
+    });
+    await user.click(screen.getAllByRole("button", { name: "Revoke" })[1]);
+    await waitFor(() => {
+      expect(screen.getByText("Revoke this share link?")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Permission denied")).not.toBeInTheDocument();
+  });
+
   // Multi-cluster tests
   it("accepts namespace prop", () => {
     render(<ShareLinksSection name="mc-survival" ns="custom-ns" />, { wrapper: Wrapper });

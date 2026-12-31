@@ -501,6 +501,42 @@ describe("BackupsTab upload backup", () => {
     expect(FakeXHR.instances[0].aborted).toBe(true);
   });
 
+  it("keeps an upload in flight through a temporary failure to list restores", async () => {
+    const { client: queryClient } = renderTab();
+    const { u, dialog } = await openDialog();
+    await pick(u, "world.zip");
+    await u.click(within(dialog).getByRole("button", { name: /^next$/i }));
+    const xhr = FakeXHR.instances[0];
+    server.use(http.get("/restores", () => new HttpResponse("busy", { status: 503 })));
+    const restoresKey = ["resource", "local", "games", "collection", "restores"];
+    void queryClient.invalidateQueries({ queryKey: restoresKey });
+    await waitFor(() => expect(
+      queryClient.getQueryCache().findAll({ queryKey: restoresKey }).some(q => q.state.status === "error"),
+    ).toBe(true), { timeout: 15000 });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(xhr.aborted).toBe(false);
+  }, 20000);
+
+  it("keeps a running restore on screen when one status read fails", async () => {
+    current = uploadRestoreOf({ phase: "Running" });
+    let failing = false;
+    let polls = 0;
+    server.use(http.get("/restores/restore-up-1", () => {
+      polls++;
+      if (failing) return new HttpResponse("busy", { status: 503 });
+      return HttpResponse.json(current);
+    }));
+    renderTab();
+    const { dialog } = await sendFile();
+    expect(await within(dialog).findByText("Restore running")).toBeInTheDocument();
+    failing = true;
+    const before = polls;
+    await waitFor(() => expect(polls).toBeGreaterThanOrEqual(before + 2), { timeout: 10000 });
+    expect(within(dialog).getByText("The server is stopped. Keep this window open until the restore finishes.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Nothing was changed")).not.toBeInTheDocument();
+  }, 15000);
+
   describe("closing an accepted upload", () => {
     let deleted: string[];
     beforeEach(() => {

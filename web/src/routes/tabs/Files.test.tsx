@@ -1295,6 +1295,25 @@ describe("FilesTab", () => {
     expect(uploadInput.value).toBe("");
   });
 
+  it("shows the uploaded content when an upload replaces a clean open file", async () => {
+    let reads = 0;
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    FakeXHR.instances = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith("/servers/mc-survival/files/list")) return jsonRes(ROOT_ENTRIES);
+      if (url.startsWith("/servers/mc-survival/files/read")) return textRes(++reads === 1 ? "old" : "new");
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    renderWithQuery(<FilesTab name="mc-survival" path="/server.properties" />);
+    await waitFor(() => expect((screen.getByTestId("monaco") as HTMLTextAreaElement).value).toBe("old"));
+    const uploadInput = screen.getByTestId("files-upload-input") as HTMLInputElement;
+    const file = new File(["new"], "server.properties", { type: "text/plain" });
+    fireEvent.change(uploadInput, { target: { files: { 0: file, length: 1 } as unknown as FileList } });
+    await waitFor(() => expect(FakeXHR.instances).toHaveLength(1));
+    act(() => FakeXHR.instances[0].finish(204));
+    await waitFor(() => expect((screen.getByTestId("monaco") as HTMLTextAreaElement).value).toBe("new"));
+  });
+
   it("keeps a later route selection when creation completes and follows mobile history", async () => {
     const creation = deferredResponse();
     const target = { cluster: "local", name: "mc-survival", uid: "first" };

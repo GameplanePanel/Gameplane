@@ -192,6 +192,8 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const serverContent = loadedFile?.saved ?? null;
   const editorValue = loadedFile?.text ?? "";
   const [loadError, setLoadError] = useState<{ origin: FileView; error: Error } | null>(null);
+  // Bumped when an upload replaces a clean open draft, so the read effect loads the new content.
+  const [rereads, setRereads] = useState(0);
   const forbidden = intl.formatMessage({id:"server.forbidden",defaultMessage:"forbidden",description:"API error when the caller, or the API\u0027s service identity in Kubernetes, is not allowed to perform the operation."});
   function fileError(error: unknown) {
     if (!projected) return error instanceof Error ? error.message : String(error);
@@ -286,7 +288,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
         if (!controller.signal.aborted) setLoadError({ origin: view, error: err });
       }).finally(release);
     return () => { controller.abort(); release(); };
-  }, [selectedPath, mayRead, name, ns, resourceTarget, drafts, view]);
+  }, [selectedPath, mayRead, name, ns, resourceTarget, drafts, view, rereads]);
 
   function changeLocation(next: string) {
     if (!mounted.current) return;
@@ -463,6 +465,10 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
         settle({ status: "done", loaded: next.file.size });
         void qc.invalidateQueries({ queryKey: ["fleet"] });
         void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "files", name, next.dir, ns) });
+        // The upload replaces the file on the server. A clean open editor would keep the old text and save it back over the upload.
+        const uploaded = joinPath(next.dir, next.file.name);
+        const draft = drafts.get(uploaded);
+        if (draft && draft.text === draft.saved && drafts.discard(uploaded)) setRereads((count) => count + 1);
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") {

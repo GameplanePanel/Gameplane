@@ -387,6 +387,39 @@ describe("BuildModuleDialog", () => {
     expect(screen.queryByText("Container Image")).not.toBeInTheDocument();
   });
 
+  it("keeps hand edits to the module YAML when Back then Next leaves the inputs unchanged", async () => {
+    const user = userEvent.setup();
+    let scaffoldCalls = 0;
+    server.use(
+      http.post("/modules/builder/scaffold", () => {
+        scaffoldCalls++;
+        return HttpResponse.json(mockScaffoldResponse);
+      }),
+      http.post("/modules/builder/validate", () => HttpResponse.json(mockValidateResponse)),
+      http.post("/modules/builder/preview", () => HttpResponse.json(mockPreviewResponse)),
+    );
+
+    renderWithQuery(
+      <BuildModuleDialog open onOpenChange={() => undefined} sources={["uploads"]} />
+    );
+
+    await user.type(screen.getByPlaceholderText("e.g. cs2-match"), "my-game");
+    await user.click(screen.getByRole("button", { name: /Continue to Container & Ports/i }));
+    await screen.findByText("Container Image");
+    await user.click(screen.getByRole("button", { name: /Continue to Review & Export/i }));
+    await screen.findByText("Memory Simulation");
+
+    await user.type(screen.getByRole("textbox", { name: "Module definition source" }), "# hand edit");
+    await user.click(screen.getByRole("button", { name: /Back/i }));
+    await screen.findByText("Container Image");
+    await user.click(screen.getByRole("button", { name: /Continue to Review & Export/i }));
+    await screen.findByText("Memory Simulation");
+
+    expect(scaffoldCalls).toBe(1);
+    const source = screen.getByRole("textbox", { name: "Module definition source" }) as HTMLTextAreaElement;
+    expect(source.value).toContain("# hand edit");
+  });
+
   it("shows validation errors in step 2 when required fields are missing", async () => {
     const user = userEvent.setup();
     server.use(

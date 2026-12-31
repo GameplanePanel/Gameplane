@@ -744,6 +744,60 @@ describe("EditUserModal", () => {
   });
 });
 
+describe("EditUserModal stale save error", () => {
+  it("does not show a previous user's failed save in the next user's edit dialog", async () => {
+    const user = userEvent.setup();
+    const bob = { ...ALICE, id: 3, username: "bob", displayName: "Bob" };
+    list.mockResolvedValue([ME, ALICE, bob]);
+    update.mockRejectedValueOnce(new APIError(400, "Update rejected by test"));
+    const { client } = renderPage();
+    await user.click(await screen.findByLabelText("Actions for alice"));
+    await user.click(await screen.findByText("Edit user"));
+    const displayInput = await screen.findByDisplayValue("Alice");
+    await user.clear(displayInput);
+    await user.type(displayInput, "Alice Updated");
+    await user.click(screen.getByRole("button", { name: /Save changes/i }));
+    expect(await screen.findByText("Update rejected by test")).toBeVisible();
+
+    // The refetch changes alice's role, so the page closes her dialog without a reset.
+    list.mockResolvedValue([ME, { ...ALICE, role: "viewer" }, bob]);
+    await act(async () => { await client.invalidateQueries({ queryKey: ["users"] }); });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(await screen.findByLabelText("Actions for bob"));
+    await user.click(await screen.findByText("Edit user"));
+    const bobDialog = await screen.findByRole("dialog");
+    expect(within(bobDialog).getByDisplayValue("Bob")).toBeInTheDocument();
+    expect(screen.queryByText("Update rejected by test")).toBeNull();
+    expect(within(bobDialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("does not show a previous user's failed return to SSO in the next user's confirmation", async () => {
+    const user = userEvent.setup();
+    const carol = { ...ALICE, id: 4, username: "carol", displayName: "Carol", provider: "oidc", roleSource: "manual" as const };
+    const dave = { ...carol, id: 5, username: "dave", displayName: "Dave" };
+    list.mockResolvedValue([ME, carol, dave]);
+    update.mockRejectedValueOnce(new APIError(400, "Return rejected by test"));
+    const { client } = renderPage();
+    await user.click(await screen.findByLabelText("Actions for carol"));
+    await user.click(await screen.findByRole("menuitem", { name: /Return to SSO control/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Return to SSO control" }));
+    expect(await screen.findByText("Return rejected by test")).toBeVisible();
+
+    // The refetch changes carol's role, so the page closes the confirmation without a reset.
+    list.mockResolvedValue([ME, { ...carol, role: "viewer" }, dave]);
+    await act(async () => { await client.invalidateQueries({ queryKey: ["users"] }); });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    await user.click(await screen.findByLabelText("Actions for dave"));
+    await user.click(await screen.findByRole("menuitem", { name: /Return to SSO control/ }));
+    const daveDialog = await screen.findByRole("alertdialog");
+    expect(screen.queryByText("Return rejected by test")).toBeNull();
+    expect(within(daveDialog).queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("ResetPasswordModal", () => {
   it.each(["earlier error", "late error", "late success"])(
     "isolates a withdrawn target's %s and password from the next account", async (outcome) => {

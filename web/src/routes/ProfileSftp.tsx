@@ -118,7 +118,7 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
               <KeysCard
                 keys={data.keys}
                 onAdd={() => setAddingKey(true)}
-                onRemove={setRemovingKey}
+                onRemove={(key) => { removeKey.reset(); setRemovingKey(key); }}
               />
               {disclosure.unconfirmed && (
                 <p role="alert" className="text-sm text-danger">
@@ -128,7 +128,7 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
               <PasswordCard
                 password={data.password}
                 onGenerate={() => setGenerating(true)}
-                onRevoke={() => setRevoking(data.password)}
+                onRevoke={() => { revoke.reset(); setRevoking(data.password); }}
               />
             </>
           )}
@@ -158,7 +158,10 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
         open={removingKey !== null}
         onOpenChange={(o) => !o && setRemovingKey(null)}
         title={intl.formatMessage({ id: "web.routes.profile_sftp.remove_key_question", defaultMessage: "Remove SSH key?", description: "SFTP page: title of the confirm dialog that removes a key" })}
-        description={intl.formatMessage({ id: "web.routes.profile_sftp.remove_key_description", defaultMessage: "Open SFTP sessions that use this key end within one minute. You can add it again later.", description: "SFTP page: explains what removing an SSH key does" })}
+        description={<>
+          {intl.formatMessage({ id: "web.routes.profile_sftp.remove_key_description", defaultMessage: "Open SFTP sessions that use this key end within one minute. You can add it again later.", description: "SFTP page: explains what removing an SSH key does" })}
+          {removeKey.error && <span role="alert" className="mt-2 block text-danger">{errorTextIntl(intl, removeKey.error)}</span>}
+        </>}
         confirmLabel={intl.formatMessage({ id: "web.routes.profile_sftp.remove", defaultMessage: "Remove", description: "SFTP page: button that removes an SSH key or revokes the password; keep it short" })}
         destructive
         busy={removeKey.isPending}
@@ -186,7 +189,10 @@ function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?
         open={revoking !== null}
         onOpenChange={(o) => !o && setRevoking(null)}
         title={intl.formatMessage({ id: "web.routes.profile_sftp.revoke_password_question", defaultMessage: "Revoke SFTP password?", description: "SFTP page: title of the confirm dialog that revokes the password" })}
-        description={intl.formatMessage({ id: "web.routes.profile_sftp.revoke_password_description", defaultMessage: "The password stops working at once and cannot be used again. Open SFTP sessions that use it end within one minute.", description: "SFTP page: explains what revoking the password does" })}
+        description={<>
+          {intl.formatMessage({ id: "web.routes.profile_sftp.revoke_password_description", defaultMessage: "The password stops working at once and cannot be used again. Open SFTP sessions that use it end within one minute.", description: "SFTP page: explains what revoking the password does" })}
+          {revoke.error && <span role="alert" className="mt-2 block text-danger">{errorTextIntl(intl, revoke.error)}</span>}
+        </>}
         confirmLabel={intl.formatMessage({ id: "web.routes.profile_sftp.revoke", defaultMessage: "Revoke", description: "SFTP page: button that revokes the SFTP password; keep it short" })}
         destructive
         busy={revoke.isPending}

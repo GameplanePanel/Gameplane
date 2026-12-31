@@ -22,6 +22,7 @@ import { APIError, confirmRestore, uploadRestore } from "@/lib/api";
 import { can, useMe } from "@/lib/auth";
 import { archiveFormatFromName } from "@/lib/backupArchives";
 import { errorTextIntl } from "@/lib/errors";
+import { transientReadFailure } from "@/lib/queryClient";
 import {hasServerAction, useResourceAccess, useResourceClient, useResourceTarget, type ResourceTarget } from "@/lib/resourceTarget";
 import { formatBytes } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -107,7 +108,9 @@ export function UploadBackupDialog({ serverName, stagedRestore, canStage, target
     retry: false,
     refetchInterval: (query) => (ACTIVE_RESTORE_PHASES.has(query.state.data?.status?.phase) ? UPLOAD_POLL_MS : false),
   });
-  const item = receipt.isSuccess ? receipt.data : undefined;
+  // A transient poll failure keeps the last restore we read, so a running restore is not reported as untouched.
+  const stale = !!receipt.data && !!receipt.error && transientReadFailure(receipt.error);
+  const item = receipt.isSuccess || stale ? receipt.data : undefined;
   const restore = item && item.metadata.name === restoreName && item.metadata.uid === restoreUid &&
     item.metadata.namespace === resourceTarget.namespace && item.accessTarget?.uid === resourceTarget.uid &&
     item.accessTarget?.name === serverName && item.spec?.serverRef?.name === serverName && item.spec.upload ? item : undefined;
@@ -251,7 +254,7 @@ export function UploadBackupDialog({ serverName, stagedRestore, canStage, target
     footer = <Button variant="ghost" onPress={close}>{cancelLabel}</Button>;
   } else if (upload.kind === "sent" || stagedRestore) {
     const serverLabel = restore?.spec?.serverRef?.name ?? serverName;
-    if (!restoreUid || restoreError || (receipt.isSuccess && !restore)) {
+    if (!restoreUid || (restoreError && !stale) || ((receipt.isSuccess || stale) && !restore)) {
       outcome({
         title: uploadTitle,
         subtitle: nothingChanged,

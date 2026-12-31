@@ -13,6 +13,7 @@ import {restoreTargets} from "@/components/backups/fleetRecovery";
 import { backupReady, boundBackup, isDownloadableBackup, isSnapshotBackup, sameBackup, restoreSourceName } from "@/lib/backupArchives";
 import {useManualBackup} from "@/components/backups/useManualBackup";
 import { backupReadOptions, isAuthorizationError, useBackupAccessKey } from "@/lib/backupReadOptions";
+import { transientReadFailure } from "@/lib/queryClient";
 import { formatBytes, formatRelative, formatRelativeFuture, parseQuantityToBytes } from "@/lib/utils";
 import { ErrorBanner } from "@/components/backups/ErrorBanner";
 import { ScheduleForm } from "@/components/backups/ScheduleForm";
@@ -100,7 +101,9 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
   }
 
   const requests:Record<string, ActionRequest> = {};
-  if (canReadRestores && !restoresError && can("restores.upload")) requests.upload = {
+  // A transient read failure must not abort an upload that is already in flight.
+  const restoresLost = !!restoresError && !transientReadFailure(restoresError);
+  if (canReadRestores && !restoresLost && can("restores.upload")) requests.upload = {
     ...httpAction("restores.upload","POST /restores:upload"),resource:{name,uid:resourceTarget.uid!},
   };
   for (const b of serverBackups) {
@@ -128,7 +131,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
   // Stage eligibility can be withdrawn by this very upload. Keep the
   // accepted receipt mounted, but abort a POST on loss of access or target.
   if (uploading && !requests.upload) setUploading(false);
-  if (stagedRestore && (!canReadRestores || restoresError || !can("restores.applyExisting") ||
+  if (stagedRestore && (!canReadRestores || restoresLost || !can("restores.applyExisting") ||
     (restores && !serverRestores.some(r => reviewable(r) && r.metadata.uid === stagedRestore.uid && r.metadata.name === stagedRestore.name)))) {
     setStagedRestore(undefined);
   }

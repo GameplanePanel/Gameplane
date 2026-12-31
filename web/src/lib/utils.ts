@@ -113,6 +113,8 @@ export function parseQuantityToBytes(s?: string): number {
   if (!m) return 0;
   const n = parseFloat(m[1]);
   if (Number.isNaN(n)) return 0;
+  // Kubernetes milli: the canonical form of a fractional binary quantity ("1.1Gi" -> "1181116006400m").
+  if (m[2] === "m") return n / 1000;
   let unit = m[2].toUpperCase();
   if (unit.endsWith("B")) unit = unit.slice(0, -1); // GiB->GI, GB->G, B->""
   if (unit === "") return n;
