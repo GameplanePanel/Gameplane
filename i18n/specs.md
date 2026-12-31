@@ -41,7 +41,7 @@ i18n/
 ├── pack/               # pack.go (types, parse, marshal, hash, tags), validate.go, completeness.go, review.go (.review.json), stamp.go
 ├── modlocale/          # ids.go: module id derivation (Derive, ValidID) shared by gp-module, i18n-check --module and the operator
 ├── catalog/            # catalog.go: Load, Default, lookup chain, listing
-├── cmd/i18n-check/     # main.go: CLI, app mode and module mode (--module: en.json must equal the ids derived from template.yaml + module.yaml; --stamp is app-mode only)
+├── cmd/i18n-check/     # main.go: CLI and app mode, server.go: server ids, report.go: findings, manifest and summary, module.go: module mode (--module: en.json must equal the ids derived from template.yaml + module.yaml; --stamp is app-mode only)
 ├── testdata/defective/ # one fixture per finding code (SC-007)
 ├── .testcoverage.yml   # 90% coverage gate
 └── go.mod

@@ -47,7 +47,8 @@ telemetry-receiver/
 ├── dashboard.go        # dashboard listener: login, sessions, views JSON, metrics, static files
 ├── versionlabel.go     # version label budget (at most 128 labels, bounded pending set)
 ├── versionorder.go     # semver ordering of version changes between reports
-├── views.go            # dashboard view model (BuildViews)
+├── views.go            # dashboard view model (BuildViews), basic and fleet views
+├── views_extended.go   # views of extended reports: installs, version trend, environment
 ├── charts.go, charts_ext.go  # inline SVG chart rendering
 ├── web/                # embedded HTML templates and static CSS/icon
 ├── *_test.go           # unit tests

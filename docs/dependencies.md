@@ -372,8 +372,8 @@ handshake. Direct deps from `sentinel/go.mod` (excluding the local
 
 | Dependency | Version | Why |
 |---|---|---|
-| `k8s.io/apimachinery` | v0.37.4 | `main.go` — typed/unstructured plumbing for reading the target `GameServer`'s status and idle/wake fields | <!-- doc-versions: dependency -->
-| `k8s.io/client-go` | v0.37.4 | `main.go` — in-cluster client used to read `GameServer` status and patch it to trigger a wake | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.4 | `waker.go` — typed/unstructured plumbing for reading the target `GameServer`'s status and idle/wake fields | <!-- doc-versions: dependency -->
+| `k8s.io/client-go` | v0.37.4 | `waker.go` — in-cluster client used to read `GameServer` status and patch it to trigger a wake | <!-- doc-versions: dependency -->
 
 ### capture-sidecar
 

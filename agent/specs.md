@@ -272,7 +272,7 @@ Common flags: `--uid` (required; the worker serves only paths carrying its own U
 
 **Manifest** (`manifest.go`): `gameplane-backup.json` with `formatVersion` 1. Reading is capped at `maxManifestBytes`. A `formatVersion` above 1 fails with `ErrNewerFormat` ("made by a newer Gameplane"), so the upload is refused.
 
-**Unpack safety rules** (`unpack.go`, applied to tar.gz and zip alike; SC-005):
+**Unpack safety rules** (`unpack.go` and `unpack_extract.go`, applied to tar.gz and zip alike; SC-005):
 
 - Refused with an error that names the entry: absolute names, names containing `..`, symlinks whose target escapes the unpacked root (absolute or out-of-tree `..` chains; for absolute targets see the next rule), hard links to anything outside the archive, device files and FIFOs, content above `ARCHIVE_MAX_UNPACKED_BYTES`, and more entries than the staging volume has inodes (the cap is the staging filesystem's total inode count; a filesystem reporting none gets no cap). A hard link to a file extracted earlier counts against the cap again, because the copy is made on restore.
 - An archive with a Gameplane manifest keeps symlinks with an absolute target as they are, inside a volume folder only (`volumes` and `volumes/<name>` can never be such links): the export copies the links of the server's volume unchanged. A plain archive with one is refused. The operator passes the same choice to the copy worker as `ARCHIVE_COPY_ABSOLUTE_LINKS=true`. The manifest is not signed, so a hand-made archive can carry one; safety does not rest on it. Neither worker follows a link, and the agent resolves every link of a data volume inside the data root.
