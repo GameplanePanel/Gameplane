@@ -130,6 +130,9 @@ there, because Kubernetes cannot move a volume to another class.
 
 ### Move a server to other storage
 
+This needs a backup that is kept in a backup repository. A volume snapshot
+cannot be downloaded.
+
 1. Stop the server and create a backup.
 2. Open the finished backup and download it as `.tar.gz`.
 3. Create a new server with the same template and version, on the storage you want.

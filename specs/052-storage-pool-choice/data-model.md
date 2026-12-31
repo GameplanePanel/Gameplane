@@ -15,8 +15,8 @@ Evaluated only when the PVC is created.
 
 | Order | Data PVC | Extra and mod PVCs |
 |---|---|---|
-| 1 | server `spec.storage.storageClassName` | server `spec.storage.storageClassName` |
-| 2 | template `spec.storage.storageClassName` | **class of the server's data PVC, when not empty (new)** |
+| 1 | server `spec.storage.storageClassName` | **class of the server's data PVC, when not empty (new)** |
+| 2 | template `spec.storage.storageClassName` | server `spec.storage.storageClassName` |
 | 3 | operator `--game-data-storage-class` | template `spec.storage.storageClassName` |
 | 4 | cluster default | operator `--game-data-storage-class`, then cluster default |
 
