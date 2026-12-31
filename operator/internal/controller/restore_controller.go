@@ -279,6 +279,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ 
 		}
 	}
 	if changed, err := r.preflightRecovery(ctx, &rs, &src, &gs); err != nil {
+		if transientReadError(err) {
+			return ctrl.Result{}, err
+		}
 		return r.fail(ctx, &rs, err.Error())
 	} else if changed {
 		return ctrl.Result{RequeueAfter: reconcileRetryInterval}, nil
@@ -372,10 +375,16 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ 
 			return r.fail(ctx, &rs, "source backup has no restic repository")
 		}
 		if _, err := r.preflightRecovery(ctx, &rs, &src, &gs); err != nil {
+			if transientReadError(err) {
+				return ctrl.Result{}, err
+			}
 			return r.fail(ctx, &rs, err.Error())
 		}
 		if rs.Status.RecoveryPlan != nil {
 			if err := r.recoveryRestoreWritersDrained(ctx, &rs, &gs); err != nil {
+				if transientReadError(err) {
+					return ctrl.Result{}, err
+				}
 				return r.fail(ctx, &rs, err.Error())
 			}
 		}
@@ -413,6 +422,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ 
 			return ctrl.Result{}, err
 		}
 		if err := r.prepareRecoveryRestorePod(ctx, &rs, &job.Spec.Template.Spec); err != nil {
+			if transientReadError(err) {
+				return ctrl.Result{}, err
+			}
 			return r.fail(ctx, &rs, err.Error())
 		}
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
@@ -440,6 +452,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ 
 	}
 
 	if ready, err := r.authorizeRecoveryRestore(ctx, &rs, &src, &gs, job); err != nil {
+		if transientReadError(err) {
+			return ctrl.Result{}, err
+		}
 		return r.fail(ctx, &rs, err.Error())
 	} else if !ready {
 		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil

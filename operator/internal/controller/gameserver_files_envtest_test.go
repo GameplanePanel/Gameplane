@@ -362,3 +362,61 @@ func TestGameServerFiles_AsleepServerNotWoken(t *testing.T) {
 		return true, ""
 	})
 }
+
+// TestGameServerFiles_VersionChangeReplacesFilesPod checks that a file-only pod
+// is rebuilt on the mod volume of the version the stopped server now selects.
+func TestGameServerFiles_VersionChangeReplacesFilesPod(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withFilesReconciler(t, ns, time.Hour))
+
+	tmpl := buildVersionedTemplate(uniqueName("minecraft"))
+	if err := k8sClient.Create(context.Background(), tmpl); err != nil {
+		t.Fatalf("create template: %v", err)
+	}
+	deleteCleanup(t, tmpl)
+
+	gs := buildGameServer(ns, "fver", tmpl.Name)
+	gs.Spec.Suspend = true
+	gs.Spec.Version = "1.21.4-paper"
+	gs.Annotations = map[string]string{FilesRequestedAtAnnotation: time.Now().UTC().Format(time.RFC3339)}
+	if err := k8sClient.Create(context.Background(), gs); err != nil {
+		t.Fatalf("create gameserver: %v", err)
+	}
+
+	modClaim := func(pod *corev1.Pod) string {
+		for _, v := range pod.Spec.Volumes {
+			if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName != "fver-data" {
+				return v.PersistentVolumeClaim.ClaimName
+			}
+		}
+		return ""
+	}
+	eventually(t, func() (bool, string) {
+		pod, ok := filesPodFor(t, ns, "fver")
+		if !ok {
+			return false, "files pod not created"
+		}
+		got := modClaim(pod)
+		return got == "fver-mods-1-21-4-paper", "files pod mounts " + got
+	})
+
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var cur gameplanev1alpha1.GameServer
+		if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: "fver"}, &cur); err != nil {
+			return err
+		}
+		cur.Spec.Version = "1.21.4-forge"
+		return k8sClient.Update(context.Background(), &cur)
+	}); err != nil {
+		t.Fatalf("switch version: %v", err)
+	}
+
+	eventually(t, func() (bool, string) {
+		pod, ok := filesPodFor(t, ns, "fver")
+		if !ok {
+			return false, "files pod removed and not yet recreated"
+		}
+		got := modClaim(pod)
+		return got == "fver-mods-1-21-4-forge", "files pod still mounts " + got
+	})
+}

@@ -931,6 +931,8 @@ writing or revising a module:
   `envName` changes the exported variable, not this Secret key.
   Admission rejects invalid keys. The reconciler also checks keys from
   previously admitted template revisions before creating resources.
+  The field that sets `rcon.passwordEnv` is an exception: changing it always
+  rolls the Pod, so the game and the agent keep the same password.
   A rendered file may interpolate the same field. The config init
   container copies that file at the next Pod start. A container restart within
   the same Pod refreshes its environment and keeps its existing files.

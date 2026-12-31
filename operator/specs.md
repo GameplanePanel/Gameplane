@@ -25,6 +25,8 @@ every value, including an unset field. The reconciler stages the resolved
 values in the GameServer's owned config Secret. The restart hash still covers
 ordinary config values and the paths and source of rendered files. Files that
 interpolate staged values are copied to the data volume at the next Pod start.
+The field that sets `rcon.passwordEnv` is never staged. Changing it rolls the
+Pod, because the agent reads the RCON Secret live.
 
 ### Restricted workloads and node capture (#714)
 

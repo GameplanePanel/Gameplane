@@ -258,3 +258,87 @@ func TestGameServer_ModpackRemovalOfAdoptedUnpinnedPack(t *testing.T) {
 		t.Fatalf("status.modpack = %+v, want applied nil", st)
 	}
 }
+
+// TestGameServer_ModpackRemovalWipeStaysOnItsVolume: after a removal empties the
+// forge mods volume, a version change onto another loader's mods volume must not
+// wipe it, and switching back targets the removal's own volume again.
+func TestGameServer_ModpackRemovalWipeStaysOnItsVolume(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withGameServerReconciler(t, ns))
+	startPackServer(t, ns, "pack")
+
+	removePack(t, ns, "pack", `{"requestId":"r1","backupFirst":false}`)
+	// ModpackReady is still True from the install, so wait for the removal to
+	// render and be consumed before changing the version.
+	eventually(t, func() (bool, string) {
+		return wipeInitOf(t, ns, "pack") != nil, "no wipe init step yet"
+	})
+	modpackReadyIs(t, ns, "pack", "True")
+	annotationGone(t, ns, "pack", gameplanev1alpha1.ModpackRemoveAnnotation)
+	forgeVol := modVolumeName("1.21.4-forge")
+	paperVol := modVolumeName("1.21.4-paper")
+	if wipe := wipeInitOf(t, ns, "pack"); wipe == nil || wipe.VolumeMounts[0].Name != forgeVol {
+		t.Fatalf("wipe init = %+v, want the forge mods volume %s", wipe, forgeVol)
+	}
+
+	switchVersion := func(version, vol string) {
+		t.Helper()
+		mutateGameServer(t, ns, "pack", func(g *gameplanev1alpha1.GameServer) { g.Spec.Version = version })
+		eventually(t, func() (bool, string) {
+			game := containerByName(ssOf(t, ns, "pack").Spec.Template.Spec.Containers, gameContainerName)
+			if mountPathOf(game, vol) == "" {
+				return false, "game container does not mount " + vol + " yet"
+			}
+			return true, ""
+		})
+	}
+
+	switchVersion("1.21.4-paper", paperVol)
+	if wipe := wipeInitOf(t, ns, "pack"); wipe != nil {
+		t.Fatalf("wipe init still rendered after switching to the paper version, mounts %+v", wipe.VolumeMounts)
+	}
+
+	switchVersion("1.21.4-forge", forgeVol)
+	if wipe := wipeInitOf(t, ns, "pack"); wipe == nil || wipe.VolumeMounts[0].Name != forgeVol {
+		t.Fatalf("wipe init = %+v after switching back, want the forge mods volume %s", wipe, forgeVol)
+	}
+}
+
+// TestGameServer_CancelledInstallKeepsMods: a backup-first install that is
+// cancelled on a server without a pack must not empty the mods volume.
+func TestGameServer_CancelledInstallKeepsMods(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withGameServerReconciler(t, ns))
+	seedBackupDestination(t, ns, "dest")
+	startPackServer(t, ns, "pack")
+	removePack(t, ns, "pack", `{"requestId":"r1","backupFirst":false}`)
+	eventually(t, func() (bool, string) {
+		return wipeInitOf(t, ns, "pack") != nil, "no wipe init step yet"
+	})
+	annotationGone(t, ns, "pack", gameplanev1alpha1.ModpackRemoveAnnotation)
+
+	mutateGameServer(t, ns, "pack", func(g *gameplanev1alpha1.GameServer) {
+		g.Spec.Modpack = modpackSpecOf("curseforge", "all-the-mods-10", "200")
+		g.Spec.Modpack.BackupFirst = true
+		g.Spec.Modpack.RequestID = "req-1"
+	})
+	waitModpackPhase(t, ns, "pack", gameplanev1alpha1.ModpackPhaseBackingUp)
+	mutateGameServer(t, ns, "pack", func(g *gameplanev1alpha1.GameServer) { g.Spec.Modpack = nil })
+	waitModpackPhase(t, ns, "pack", gameplanev1alpha1.ModpackPhaseApplied)
+	// An unrelated edit proves that the pod template was rendered after the cancellation.
+	mutateGameServer(t, ns, "pack", func(g *gameplanev1alpha1.GameServer) {
+		g.Spec.Env = append(g.Spec.Env, corev1.EnvVar{Name: "AFTER_CANCEL", Value: "1"})
+	})
+	eventually(t, func() (bool, string) {
+		game := containerByName(ssOf(t, ns, "pack").Spec.Template.Spec.Containers, gameContainerName)
+		for _, e := range game.Env {
+			if e.Name == "AFTER_CANCEL" {
+				return true, ""
+			}
+		}
+		return false, "pod template not rendered after the cancellation yet"
+	})
+	if wipe := wipeInitOf(t, ns, "pack"); wipe != nil {
+		t.Fatalf("cancelled install renders a wipe init: %+v", wipe)
+	}
+}

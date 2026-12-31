@@ -246,6 +246,32 @@ func TestNetworkCapture_PendingToRunningToCompleted(t *testing.T) {
 	}
 }
 
+// TestNetworkCapture_NoGamePodFailsInsteadOfWaiting: a capture on a stopped
+// server (no game pod) fails at once rather than staying Pending until a later
+// start creates the pod and the sidecar is injected into it.
+func TestNetworkCapture_NoGamePodFailsInsteadOfWaiting(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withNetworkCaptureReconciler(&StubSidecarClient{}))
+
+	if err := k8sClient.Create(context.Background(), buildCaptureGameServer(ns, "stopped-server")); err != nil {
+		t.Fatalf("create gameserver: %v", err)
+	}
+	if err := k8sClient.Create(context.Background(), buildNetworkCapture(ns, "cap-stopped", "stopped-server", "tcp port 25565")); err != nil {
+		t.Fatalf("create network capture: %v", err)
+	}
+
+	eventually(t, func() (bool, string) {
+		nc := getNetworkCapture(t, ns, "cap-stopped")
+		if nc.Status.Phase != gameplanev1alpha1.CapturePhaseFailed {
+			return false, fmt.Sprintf("phase = %s, want Failed", nc.Status.Phase)
+		}
+		if want := "target game Pod does not exist; start the server before capturing"; nc.Status.Message != want {
+			return false, fmt.Sprintf("message = %q, want %q", nc.Status.Message, want)
+		}
+		return true, ""
+	})
+}
+
 func TestNetworkCapture_ConcurrencyRejection(t *testing.T) {
 	ns := newNamespace(t)
 
