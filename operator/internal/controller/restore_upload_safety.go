@@ -371,8 +371,8 @@ func (r *RestoreReconciler) uploadWorkerPod(
 		}
 		return nil, "", err
 	}
-	if err := archiveChildReady(&staging, rs, "Restore"); err != nil {
-		return nil, err.Error(), nil
+	if reason := archiveChildNotReadyReason(&staging, rs, "Restore"); reason != "" {
+		return nil, reason, nil
 	}
 	runAs, reason, err := r.uploadCopyRunAs(ctx, rs, target)
 	if err != nil || reason != "" {

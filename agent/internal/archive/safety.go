@@ -181,27 +181,24 @@ func (s *safetyStore) writeJournal(j *journal) error {
 	if err != nil {
 		return fmt.Errorf("write safety journal: %w", err)
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("write safety journal: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("sync safety journal: %w", err)
-	}
-	if err := f.Close(); err != nil {
+	_, werr := f.Write(data)
+	if err := errors.Join(werr, f.Sync(), f.Close()); err != nil {
 		return fmt.Errorf("write safety journal: %w", err)
 	}
 	if err := s.root.Rename(tmp, journalPath); err != nil {
 		return fmt.Errorf("write safety journal: %w", err)
 	}
-	d, err := s.root.Open(safetyDir)
-	if err != nil {
-		return fmt.Errorf("sync safety folder: %w", err)
+	return syncOpened(s.root, safetyDir, func(d *os.File) error { return d.Sync() }, "sync safety folder")
+}
+
+// syncOpened opens name in root, runs sync on it and closes it.
+func syncOpened(root *os.Root, name string, sync func(*os.File) error, what string) error {
+	d, err := root.Open(name)
+	if err == nil {
+		err = errors.Join(sync(d), d.Close())
 	}
-	defer func() { _ = d.Close() }()
-	if err := d.Sync(); err != nil {
-		return fmt.Errorf("sync safety folder: %w", err)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	return nil
 }
@@ -210,15 +207,7 @@ func (s *safetyStore) writeJournal(j *journal) error {
 // (syncfs), so a journal state recorded afterwards never claims data the
 // page cache still holds.
 func syncFilesystem(root *os.Root) error {
-	d, err := root.Open(".")
-	if err != nil {
-		return fmt.Errorf("sync filesystem: %w", err)
-	}
-	defer func() { _ = d.Close() }()
-	if err := unix.Syncfs(int(d.Fd())); err != nil {
-		return fmt.Errorf("sync filesystem: %w", err)
-	}
-	return nil
+	return syncOpened(root, ".", func(d *os.File) error { return unix.Syncfs(int(d.Fd())) }, "sync filesystem")
 }
 
 // makeDirsWritable gives every directory under name in root mode 0700, so
@@ -451,12 +440,12 @@ func safeCopy(cfg copyConfig, unpacked, targets string) copyResult {
 		}
 	}
 	// The safety copy must be on disk before any target is cleared.
-	if err := syncFilesystem(s.root); err != nil {
-		s.discard()
-		return fail(err)
+	err = syncFilesystem(s.root)
+	if err == nil {
+		j.Run = runCopying
+		err = s.writeJournal(j)
 	}
-	j.Run = runCopying
-	if err := s.writeJournal(j); err != nil {
+	if err != nil {
 		s.discard()
 		return fail(err)
 	}
