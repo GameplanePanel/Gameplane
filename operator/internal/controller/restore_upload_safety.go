@@ -217,8 +217,7 @@ func (r *RestoreReconciler) uploadCopyFailed(ctx context.Context, rs *gameplanev
 		}
 		return r.failUpload(ctx, rs, msg)
 	case ok && out.SafetyCopy == workerSafetyRemoved:
-		safetyCopy(rs).Phase = gameplanev1alpha1.SafetyCopyRemoved
-		return r.failUpload(ctx, rs, fmt.Sprintf("copy failed before any volume of %s changed: %s; the server stays stopped", gs.Name, out.Error))
+		return r.failUnchanged(ctx, rs, out.Error, gs.Name)
 	case ok && out.SafetyCopy == workerSafetyRolledBack:
 		return r.finishRollback(ctx, rs, out.RestoredVolumes, out.Error, gs.Name)
 	}
@@ -396,13 +395,31 @@ func (r *RestoreReconciler) recordRollbackFailed(ctx context.Context, rs *gamepl
 }
 
 // failUnchanged fails a restore whose copy stopped before any target volume
-// changed: the staging claim goes with the other upload objects.
+// changed: the staging claim goes with the other upload objects, and cleanup
+// starts the server again (FR-002, see failedUnchanged).
 func (r *RestoreReconciler) failUnchanged(ctx context.Context, rs *gameplanev1alpha1.Restore, cause, server string) (ctrl.Result, error) {
 	safetyCopy(rs).Phase = gameplanev1alpha1.SafetyCopyRemoved
 	if cause == "" {
 		cause = "the copy of " + server + " was cut off"
 	}
-	return r.failUpload(ctx, rs, fmt.Sprintf("copy failed before any volume of %s changed: %s; the server stays stopped", server, cause))
+	return r.failUpload(ctx, rs, fmt.Sprintf("copy failed before any volume of %s changed: %s; the server is started again", server, cause))
+}
+
+// failedUnchanged reports whether a failed upload restore ended before any of
+// the server's volumes changed: its safety copy was removed and no volume was
+// replaced or put back. Cleanup then starts the server again (FR-002).
+func failedUnchanged(rs *gameplanev1alpha1.Restore) bool {
+	if rs.Status.Phase != gameplanev1alpha1.RestorePhaseFailed || safetyCopyPhase(rs) != gameplanev1alpha1.SafetyCopyRemoved {
+		return false
+	}
+	for _, v := range rs.Status.Upload.SafetyCopy.Volumes {
+		switch v.State {
+		case gameplanev1alpha1.SafetyCopyVolumeSaving, gameplanev1alpha1.SafetyCopyVolumeSaved:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // copyFailureDetail returns the copy Pod's error, or "" when it is gone or
@@ -530,8 +547,10 @@ func (r *RestoreReconciler) keepSafetyCopy(ctx context.Context, rs *gameplanev1a
 		return ctrl.Result{}, err
 	}
 	if name == "" {
-		sc.Phase = gameplanev1alpha1.SafetyCopyRemoved
-		return r.failUpload(ctx, rs, fmt.Sprintf("putting the old data of %s back failed: %s; the staging claim with the old data is gone; the server stays stopped", server, sc.LastRollbackError))
+		sc.Phase = gameplanev1alpha1.SafetyCopyLost
+		msg := fmt.Sprintf("putting the old data of %s back failed: %s; the staging claim with the old data is gone, so the server's data may be partly replaced; the server stays stopped", server, sc.LastRollbackError)
+		r.recordEvent(rs, corev1.EventTypeWarning, "SafetyCopyLost", msg)
+		return r.failUpload(ctx, rs, msg)
 	}
 	sc.Phase = gameplanev1alpha1.SafetyCopyKept
 	sc.KeptClaimName = name
@@ -653,10 +672,16 @@ func safetyCopyInUse(rs *gameplanev1alpha1.Restore) bool {
 // reason while its safety copy is in use, and returns the text that says so.
 func (r *RestoreReconciler) keepForFailure(ctx context.Context, rs *gameplanev1alpha1.Restore) (string, error) {
 	name, keepUntil, err := r.keepStagingClaim(ctx, rs)
-	if err != nil || name == "" {
+	if err != nil {
 		return "", err
 	}
 	sc := safetyCopy(rs)
+	if name == "" {
+		sc.Phase = gameplanev1alpha1.SafetyCopyLost
+		text := "; the staging claim with the old data is gone, so the server's volumes may be partly replaced"
+		r.recordEvent(rs, corev1.EventTypeWarning, "SafetyCopyLost", "the restore failed during the copy"+text)
+		return text, nil
+	}
 	sc.Phase = gameplanev1alpha1.SafetyCopyKept
 	sc.KeptClaimName = name
 	sc.KeepUntil = keepUntil

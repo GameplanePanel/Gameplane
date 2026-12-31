@@ -6,7 +6,7 @@ New optional field `status.upload.safetyCopy` (`RestoreSafetyCopyStatus`). Absen
 
 | Field | Type | Meaning |
 |---|---|---|
-| `phase` | enum `Taking`, `Copying`, `RollingBack`, `RolledBack`, `Kept`, `Removed` | Where the safety copy is. `Removed` after a successful restore or a roll-back. |
+| `phase` | enum `Taking`, `Copying`, `RollingBack`, `RolledBack`, `Kept`, `Lost`, `Removed` | Where the safety copy is. `Removed` after a successful restore or a copy that failed before any volume changed (the server is then started again, FR-002). `Lost` when putting the old data back failed and the staging claim holding it is gone. |
 | `volumes` | `[]SafetyCopyVolume` (max 5) | One entry per target volume. |
 | `volumes[].name` | string | Logical volume name (`primary`, extra volume names). |
 | `volumes[].state` | enum `Saving`, `Saved`, `Replacing`, `Replaced`, `Restoring`, `Restored` | Mirror of the worker journal (research R2). |

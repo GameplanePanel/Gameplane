@@ -617,6 +617,7 @@ spec:
                         - RollingBack
                         - RolledBack
                         - Kept
+                        - Lost
                         - Removed
                         type: string
                       rollbackAttempts:

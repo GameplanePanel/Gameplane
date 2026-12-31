@@ -347,9 +347,11 @@ func (r *RestoreReconciler) cleanupRestore(ctx context.Context, rs *gameplanev1a
 			if success && gs.Annotations[annoRestoreCreatedBy] == rs.Name {
 				delete(gs.Annotations, restoreSnapshotAnnotation)
 			}
-			// Partial or canceled restores stay suspended for investigation.
+			// Partial or canceled restores stay suspended for investigation;
+			// an upload restore that failed before any volume changed starts
+			// the server again (spec 048 FR-002).
 			if !success || rs.Status.RecoveryPlan == nil {
-				gs.Spec.Suspend = !success
+				gs.Spec.Suspend = !success && !(rs.DeletionTimestamp.IsZero() && failedUnchanged(rs))
 			}
 			if err := r.Update(ctx, &gs); err != nil {
 				return ctrl.Result{}, err

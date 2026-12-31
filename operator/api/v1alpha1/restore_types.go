@@ -299,7 +299,7 @@ func init() {
 }
 
 // RestoreSafetyCopyPhase is where the safety copy of an upload restore is.
-// +kubebuilder:validation:Enum=Taking;Copying;RollingBack;RolledBack;Kept;Removed
+// +kubebuilder:validation:Enum=Taking;Copying;RollingBack;RolledBack;Kept;Lost;Removed
 type RestoreSafetyCopyPhase string
 
 // Safety copy phases: Taking while the copy Pod runs (safety copy and
@@ -312,6 +312,9 @@ const (
 	SafetyCopyRollingBack RestoreSafetyCopyPhase = "RollingBack"
 	SafetyCopyRolledBack  RestoreSafetyCopyPhase = "RolledBack"
 	SafetyCopyKept        RestoreSafetyCopyPhase = "Kept"
+	// SafetyCopyLost: putting the old data back failed and the staging
+	// claim that held it is gone, so the data may be partly replaced.
+	SafetyCopyLost RestoreSafetyCopyPhase = "Lost"
 	SafetyCopyRemoved     RestoreSafetyCopyPhase = "Removed"
 )
 
