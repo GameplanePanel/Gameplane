@@ -61,7 +61,7 @@ func (r *NetworkCaptureReconciler) useNodeCapture(ctx context.Context, nc *gamep
 	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: nc.Namespace, Name: gs.Name + "-0"}, &pod); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	return pod.Annotations[workloadSecurityLabel] == "restricted", nil
+	return pod.Annotations[workloadSecurityLabel] != "", nil
 }
 
 func nodeGameContainerID(pod *corev1.Pod) (string, error) {

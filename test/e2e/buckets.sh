@@ -510,6 +510,7 @@ EOF
 # Dedicated release: enables real PSA enforcement and privileged diagnostics.
 bucket_restricted_workloads() { cat <<'EOF'
 TestRestrictedWorkloads_NodeCaptureAndTokenRotation
+TestRestrictedWorkloads_ImageDefaultUser
 EOF
 }
 

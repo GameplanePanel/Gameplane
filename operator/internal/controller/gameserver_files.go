@@ -373,7 +373,7 @@ func (r *GameServerReconciler) buildFilesPod(
 	if r.RestrictedWorkloads {
 		sec.RunAsNonRoot = ptrTo(true)
 		sec.SeccompProfile = &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}
-		pod.Annotations = map[string]string{workloadSecurityLabel: "restricted"}
+		pod.Annotations = map[string]string{workloadSecurityLabel: workloadProfileRestricted}
 	}
 	if err := controllerutil.SetControllerReference(gs, pod, r.Scheme); err != nil {
 		return nil, fmt.Errorf("set files pod owner: %w", err)

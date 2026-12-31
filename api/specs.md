@@ -450,8 +450,11 @@ client must match the original operation. An unbound handler cannot discover
 a capture or contact a worker. The file route checks the server and capture
 UIDs on both local and paired sites, then revalidates access before sending
 headers. Use the dedicated enable, disable and audited node actions to change
-capture state. Server Settings accepts retention edits only with the live
-workload capture-management permission and server write access.
+capture state. A game Pod with any `gameplane.local/workload-security` annotation
+(`restricted` or `image-default`) uses the node backend, so its captures need
+the node diagnostic permission and not the in-Pod one. Server Settings accepts
+retention edits only with the live workload capture-management permission and
+server write access.
 
 Start, stop, list and detail responses include the immutable NetworkCapture
 `uid` alongside `captureId`. The API reports an empty operator phase as

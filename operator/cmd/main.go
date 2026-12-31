@@ -167,6 +167,7 @@ func main() {
 		portPoolTemplateFlags            cidrListFlag
 		gameDataStorageClass             string
 		captureEnabled                   bool
+		allowImageDefaultUser            bool
 		restrictedWorkloads              bool
 		agentTokenExpirationSeconds      int64
 		captureDefaultRetention          int64
@@ -249,6 +250,8 @@ func main() {
 	flag.StringVar(&tunnelPlayitImage, "tunnel-playit-image", controller.DefaultTunnelPlayitImage,
 		"Image for the Playit tunnel relay pod that routes players through a Playit tunnel. "+
 			"Point at a private registry mirror for air-gapped installs.")
+	flag.BoolVar(&allowImageDefaultUser, "allow-image-default-user", false,
+		"With --restricted-workloads, run a game whose template and server set no run-as user as its image's default user, which may be root, instead of refusing it")
 	flag.BoolVar(&restrictedWorkloads, "restricted-workloads", false, "Require compatible nonroot templates and render Restricted game workloads")
 	flag.Int64Var(&agentTokenExpirationSeconds, "agent-token-expiration-seconds", 3600, "Projected agent token lifetime (600-3600 seconds)")
 	flag.BoolVar(&captureEnabled, "capture-enabled", false,
@@ -646,6 +649,7 @@ func main() {
 		ProbeIngressFromCIDRs:       probeIngressFromCIDR,
 		CaptureEnabled:              captureEnabled,
 		RestrictedWorkloads:         restrictedWorkloads,
+		AllowImageDefaultUser:       allowImageDefaultUser,
 		GameWorkloadPolicy:          gameWorkloadPolicy,
 		AuxiliaryWorkerPool:         auxiliaryPool,
 		AgentTokenExpirationSeconds: agentTokenExpirationSeconds,
