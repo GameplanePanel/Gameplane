@@ -44,9 +44,11 @@ def check_main():
     objects = render()
     both = (True, True)
     assert parts(objects) == {
-        "api": (*both, names("gameplane-api")), "web": (*both, names("gameplane-web")), "operator": (*both, names("gameplane-operator")),
+        "api": (*both, names("gameplane-api")), "web": (*both, [*names("gameplane-web"), "localhost"]), "operator": (*both, names("gameplane-operator")),
     }
-    assert set(parts(render({"web": {"enabled": False}}))) == {"api", "operator"}
+    # Without the web front end people port-forward to the API instead.
+    assert parts(render({"web": {"enabled": False}})) == {
+        "api": (*both, [*names("gameplane-api"), "localhost"]), "operator": (*both, names("gameplane-operator"))}
     one(objects, "Deployment", "gameplane-pki")
     assert one(objects, "RoleBinding", "gameplane-pki")["subjects"] == [
         {"kind": "ServiceAccount", "name": "gameplane-pki", "namespace": SYSTEM}]

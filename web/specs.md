@@ -50,7 +50,9 @@ These are CRD/API contracts; no new rollout controls or visual flow are defined.
 
 **API-only:** The dashboard never speaks directly to the operator or agent. All reads/writes flow through the Kubernetes API server and the REST/WebSocket API gateway (`api/`).
 
-**Internal readiness:** Dashboard nginx returns 404 for `/readyz` and everything under it (`/readyz/postgres-ha`), also under a version such as `/api/v1`, including query strings and normalized paths, before SPA routing or API proxying. Kubelet probes reach the API directly; public traffic cannot consume its database readiness slot. The nginx proxy smoke test checks rejection against a live upstream and confirms ordinary proxying still works.
+**Internal readiness:** Dashboard nginx returns 404 for `/readyz` and everything under it (`/readyz/postgres-ha`), also under a version such as `/api/v1`, including query strings and normalized paths, before SPA routing or API proxying. The API serves readiness on its health port only, which nginx never calls, so public traffic cannot consume its database readiness slot. The nginx proxy smoke test checks rejection against a live upstream and confirms ordinary proxying still works.
+
+**Encrypted links (spec 057):** nginx listens on 8443 with the web front end's certificate and calls the API on 8443 with the same certificate; it verifies the API's certificate and name against the install's authority. The files come from `${PKI_DIR}`; `docker-entrypoint.d/30-cert-reload.sh` waits for them at the start and reloads nginx when they change. Port 8081 is the only plain one: it answers `GET /healthz` for the kubelet and nothing else. `make web-dev` reads the authority from the cluster (`hack/with-panel.sh`) and proxies to the panel over HTTPS.
 
 **Versioned addresses:** everything under `/api/` goes to the API, whatever the `Accept` header. `/servers/{name}/files/stream` and `/restores:upload` under any version get the same upload limits as the addresses without a version. The dashboard itself uses the addresses without a version.
 
@@ -572,7 +574,7 @@ src/
   __tests__/                # Cross-cutting tests; other *.test.tsx files sit beside their source
 e2e/
   [*.spec.ts]               # Playwright tests in e2e/specs/ (mock mode and live mode)
-  globalSetup.ts            # Live mode: spawn kubectl port-forward, bootstrap admin, save auth state
+  globalSetup.ts            # Live mode: spawn kubectl port-forward (HTTPS), bootstrap admin, save auth state
   globalTeardown.ts         # Live mode: kill port-forward
   .auth/storage.json        # Session + CSRF cookies persisted for live-mode tests
 

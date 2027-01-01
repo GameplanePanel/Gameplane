@@ -87,12 +87,26 @@ The full contract is `specs/done_022-default-telemetry-dashboard/contracts/recei
 
 The session cookie is `gp_telemetry_session` (`HttpOnly; Secure; SameSite=Strict; Path=/`, 12 hours); its key derives from `DASHBOARD_TOKEN`, so replacing the token invalidates every session. Every dashboard response carries a strict `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 
+### Beside a panel (`PKI_DIR`)
+
+The add-on chart runs the receiver with a certificate of the install (spec 057). Everything above keeps its routes, checks and answers; the listeners change:
+
+| Listener | Default | Who gets in |
+|---|---|---|
+| Ingest (`LISTEN_ADDR`) | `:8443` | mTLS, the panel's API only (role `api`), checked in the handshake. A refused caller is logged by the name in its certificate and counted in `gameplane_tls_refused_callers_total{reason}` |
+| Dashboard (`DASHBOARD_LISTEN_ADDR`) | `:8444` | HTTPS without a client certificate; the dashboard with its token, and `/v1/summary` when `PUBLIC_SUMMARY=true`. Started when either is on |
+| Health (`HEALTH_ADDR`) | `:8081` | plain, for the kubelet: `GET /healthz` and `/readyz` answer `ok`, nothing else is served |
+
+The receiver does not start without a usable certificate, and takes a renewed one over without a restart. A provider's receiver leaves `PKI_DIR` empty and stands behind the provider's TLS proxy.
+
 ### Configuration (environment variables)
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LISTEN_ADDR` | `:8080` | Public listener |
-| `DASHBOARD_LISTEN_ADDR` | `:8081` | Dashboard listener |
+| `PKI_DIR` | *(empty)* | Folder with `tls.crt`, `tls.key` and `ca.crt`. Set beside a panel only |
+| `HEALTH_ADDR` | `:8081` | Health listener, with `PKI_DIR` only |
+| `LISTEN_ADDR` | `:8080`, with `PKI_DIR` `:8443` | Public listener |
+| `DASHBOARD_LISTEN_ADDR` | `:8081`, with `PKI_DIR` `:8444` | Dashboard listener |
 | `DASHBOARD_TOKEN` | *(empty)* | Dashboard credential. Empty means no dashboard listener. When set it must be at least 32 characters or the receiver exits at startup |
 | `AUTH_TOKEN` | *(empty)* | When set, `/ingest` requires an exactly-matching `Authorization` header (constant-time compare) |
 | `DATA_DIR` | *(empty)* | SQLite directory. Empty means in-memory (a warning is logged and everything is lost on restart) |

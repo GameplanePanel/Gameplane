@@ -87,8 +87,8 @@ export default defineConfig({
       // proxy at the kubectl port-forward globalSetup spawns.
       GAMEPLANE_API_URL:
         target === "live"
-          ? (process.env.GAMEPLANE_API_URL ?? "http://localhost:18080")
-          : "http://localhost:8000",
+          ? (process.env.GAMEPLANE_API_URL ?? "https://localhost:18080")
+          : "https://localhost:8443",
     },
   },
   projects: pseudo

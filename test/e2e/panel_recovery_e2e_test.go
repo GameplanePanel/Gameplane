@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"log/slog"
+
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -27,6 +29,9 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/GameplanePanel/gameplane/pki"
+	"github.com/GameplanePanel/gameplane/pki/issuer"
 )
 
 //go:embed testdata/recovery/maintenance.py
@@ -103,15 +108,16 @@ func TestPanel_OfflineRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "panel", Namespace: f.ns}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "recovery-panel"}, PublishNotReadyAddresses: true, Ports: []corev1.ServicePort{{Port: 8000, TargetPort: intstr.FromInt32(8000)}}}}
+	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "panel", Namespace: f.ns}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "recovery-panel"}, PublishNotReadyAddresses: true, Ports: []corev1.ServicePort{{Port: 8081, TargetPort: intstr.FromInt32(8081)}}}}
 	if _, err := e.K8s.CoreV1().Services(f.ns).Create(ctx, service, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	f.issueCertificates()
 	f.startAPI("initial", "original-key", true)
 	pod := f.waitPodReady("initial")
 	f.node = pod.Spec.NodeName
 	f.startMaintenance(false)
-	probeURL := "http://panel." + f.ns + ".svc:8000/healthz"
+	probeURL := "http://panel." + f.ns + ".svc:8081/healthz"
 	// Positive control: a blocked or misrouted Service must not make the later
 	// no-HTTP negative case appear to pass.
 	e.Eventually(t, 30*time.Second, func() (bool, string) {
@@ -423,11 +429,48 @@ func recoverySecurity() (*corev1.PodSecurityContext, *corev1.SecurityContext) {
 	return &corev1.PodSecurityContext{RunAsUser: &uid, RunAsGroup: &uid, FSGroup: &uid, RunAsNonRoot: &yes, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}, &corev1.SecurityContext{AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: &yes, Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}}
 }
 
+// issueCertificates stands in for the install's issuer: this fixture runs the
+// API on its own, without the chart.
+func (f *recoveryFixture) issueCertificates() {
+	f.t.Helper()
+	dir := f.t.TempDir()
+	parts := []issuer.Part{
+		{Role: pki.RoleAPI, DNSNames: []string{"gameplane-api"}, Serves: true, Calls: true},
+		{Role: pki.RoleWeb, DNSNames: []string{"localhost"}, Serves: true, Calls: true},
+	}
+	store, err := issuer.NewFileStore(dir, parts, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	loop, err := issuer.New(issuer.Config{Store: store, Namespace: f.ns, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := loop.Pass(f.t.Context()); err != nil {
+		f.t.Fatal(err)
+	}
+	for _, part := range parts {
+		name, data := part.SecretName(), map[string][]byte{}
+		for _, file := range []string{"tls.crt", "tls.key", "ca.crt"} {
+			if data[file], err = os.ReadFile(filepath.Join(dir, name, file)); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+		if _, err := envInstance.K8s.CoreV1().Secrets(f.ns).Create(f.t.Context(), &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name}, Data: data}, metav1.CreateOptions{}); err != nil {
+			f.t.Fatal(err)
+		}
+		bundle := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: installCA}, Data: map[string]string{"ca.crt": string(data["ca.crt"])}}
+		if _, err := envInstance.K8s.CoreV1().ConfigMaps(f.ns).Create(f.t.Context(), bundle, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+			f.t.Fatal(err)
+		}
+	}
+}
+
 func (f *recoveryFixture) startAPI(name, key string, bootstrap bool) {
 	f.t.Helper()
 	psc, sc := recoverySecurity()
 	no, mode := false, int32(0o440)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: f.ns, Labels: map[string]string{"app": "recovery-panel"}}, Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &no, SecurityContext: psc, Containers: []corev1.Container{{Name: "api", Image: f.image, ImagePullPolicy: corev1.PullIfNotPresent, Command: []string{"/api"}, Args: []string{"--standalone", "--panel-key-file=/keys/panel.key", "--panel-key-provisioned", "--db-driver=sqlite", "--db-dsn=file:/data/gameplane.db?_pragma=journal_mode(WAL)", "--remote-allowed-cidrs=" + f.allowedCIDR}, SecurityContext: sc, VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/data"}, {Name: "key", MountPath: "/keys", ReadOnly: true}}, ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromInt32(8000)}}, PeriodSeconds: 1}, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("128Mi")}, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")}}}}, Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data"}}}, {Name: "key", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: key, DefaultMode: &mode}}}}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: f.ns, Labels: map[string]string{"app": "recovery-panel", "app.kubernetes.io/name": "gameplane-api"}}, Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &no, SecurityContext: psc, Containers: []corev1.Container{{Name: "api", Image: f.image, ImagePullPolicy: corev1.PullIfNotPresent, Command: []string{"/api"}, Args: []string{"--standalone", "--panel-key-file=/keys/panel.key", "--panel-key-provisioned", "--pki-dir=/pki", "--db-driver=sqlite", "--db-dsn=file:/data/gameplane.db?_pragma=journal_mode(WAL)", "--remote-allowed-cidrs=" + f.allowedCIDR}, SecurityContext: sc, Ports: []corev1.ContainerPort{{Name: "mtls", ContainerPort: 8443}, {Name: "health", ContainerPort: 8081}}, VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/data"}, {Name: "key", MountPath: "/keys", ReadOnly: true}, {Name: "pki", MountPath: "/pki", ReadOnly: true}}, ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromInt32(8081)}}, PeriodSeconds: 1}, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("128Mi")}, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")}}}}, Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data"}}}, {Name: "key", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: key, DefaultMode: &mode}}}, {Name: "pki", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "gameplane-pki-api", DefaultMode: &mode}}}}}}
 	if bootstrap {
 		pod.Spec.InitContainers = []corev1.Container{{Name: "bootstrap", Image: f.image, ImagePullPolicy: corev1.PullIfNotPresent, Command: []string{"/api", "bootstrap-admin", "--username", "admin"}, SecurityContext: sc, Env: []corev1.EnvVar{{Name: "GAMEPLANE_DB_DSN", Value: "file:/data/gameplane.db?_pragma=journal_mode(WAL)"}, {Name: "GAMEPLANE_ADMIN_PASSWORD", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "bootstrap"}, Key: "password"}}}}, VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/data"}}}}
 	}

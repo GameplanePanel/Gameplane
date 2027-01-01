@@ -512,9 +512,7 @@ func bundledDBBootstrapImage(pod corev1.Pod) string {
 func waitBundledDBSessionWrites(t *testing.T) {
 	t.Helper()
 	ctx := t.Context()
-	port, stop := envInstance.PortForward(t, bundledDBNamespace, "svc/gameplane-api", 80)
-	defer stop()
-	probe := &APIClient{BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port), HTTP: &http.Client{Timeout: 5 * time.Second}}
+	probe := envInstance.APIHealthClient(t, bundledDBNamespace, "deploy/gameplane-api")
 	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
 		api, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
 		if err != nil {

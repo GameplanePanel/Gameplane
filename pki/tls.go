@@ -122,12 +122,14 @@ func hasIdentity(config *tls.Config) bool {
 }
 
 // BrowserTLSConfig returns the configuration of a port people reach through
-// an Ingress controller: HTTPS without a client certificate (OD-3).
+// an Ingress controller: HTTPS without a client certificate (OD-3). It takes
+// TLS 1.2 too, which some controllers in use still speak at most.
 func BrowserTLSConfig(src Source) (*tls.Config, error) {
 	if err := Check(src); err != nil {
 		return nil, err
 	}
 	config := serverConfig()
+	config.MinVersion = tls.VersionTLS12
 	config.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		current, err := load(src)
 		if err != nil {

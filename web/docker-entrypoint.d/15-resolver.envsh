@@ -1,6 +1,7 @@
 # Sourced by the nginx image entrypoint (files ending .envsh are sourced,
 # before 20-envsubst-on-templates.sh runs), so the export below is visible to
-# envsubst and lands as ${NGINX_RESOLVER} in nginx.conf.template.
+# envsubst and lands as ${NGINX_RESOLVER} in nginx.conf.template. The same goes
+# for the API's address below.
 #
 # The DNS server to hand nginx's `resolver` directive is the cluster DNS the
 # pod already uses — the first nameserver in /etc/resolv.conf (CoreDNS/kube-dns
@@ -10,3 +11,19 @@
 # in-cluster).
 NGINX_RESOLVER="$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf 2>/dev/null)"
 export NGINX_RESOLVER="${NGINX_RESOLVER:-10.96.0.10}"
+
+# API_UPSTREAM is the API's address, https://<name>:<port>. nginx needs the
+# address and the name to verify apart. There is no plain way to the API, so
+# any other form stops the container here instead of failing each request.
+case "$API_UPSTREAM" in
+  https://*) ;;
+  *) echo "API_UPSTREAM must be an https address, got: ${API_UPSTREAM:-nothing}" >&2; exit 1 ;;
+esac
+API_SERVER="${API_UPSTREAM#https://}"
+API_SERVER="${API_SERVER%%/*}"
+case "$API_SERVER" in
+  *:*) ;;
+  *) API_SERVER="$API_SERVER:443" ;;
+esac
+export API_SERVER
+export API_NAME="${API_SERVER%:*}"

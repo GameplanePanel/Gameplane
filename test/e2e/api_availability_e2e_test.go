@@ -90,7 +90,8 @@ func TestUpgrade_PostgresAvailability(t *testing.T) {
 	defer stop()
 	// Reuse the pre-upgrade cookie and CSRF token; do not log in again.
 	client := &APIClient{BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port), HTTP: admin.HTTP, CSRF: admin.CSRF}
-	assertAPIStatus(t, client, "/readyz", http.StatusOK)
+	health := envInstance.APIHealthClient(t, ns, "pod/"+pod.Name)
+	assertAPIStatus(t, health, "/readyz", http.StatusOK)
 	assertAPIStatus(t, client, "/users/me", http.StatusOK)
 	resp, body, err := client.Patch("/users/"+userID, map[string]string{"displayName": "after singleton upgrade"})
 	if err == nil {
@@ -136,11 +137,11 @@ func TestUpgrade_PostgresAvailability(t *testing.T) {
 		t.Fatal(err)
 	}
 	envInstance.Eventually(t, 45*time.Second, func() (bool, string) {
-		resp, body, err := client.DoContext(ctx, http.MethodGet, "/readyz", nil)
+		resp, body, err := health.DoContext(ctx, http.MethodGet, "/readyz", nil)
 		if err == nil {
 			_ = resp.Body.Close()
 		}
-		return err == nil && resp.StatusCode == http.StatusServiceUnavailable && string(body) == "not ready\n", fmt.Sprintf("readiness: %v %s", err, body)
+		return err == nil && resp.StatusCode == http.StatusServiceUnavailable && string(body) == "not ok", fmt.Sprintf("readiness: %v %s", err, body)
 	})
 	assertAPIStatus(t, client, "/healthz", http.StatusOK)
 	body = assertAPIStatus(t, client, "/users/me", http.StatusServiceUnavailable)
@@ -174,7 +175,7 @@ func TestUpgrade_PostgresAvailability(t *testing.T) {
 	}
 	restore()
 	envInstance.Eventually(t, 90*time.Second, func() (bool, string) {
-		resp, body, err := client.DoContext(ctx, http.MethodGet, "/readyz", nil)
+		resp, body, err := health.DoContext(ctx, http.MethodGet, "/readyz", nil)
 		if err == nil {
 			_ = resp.Body.Close()
 		}

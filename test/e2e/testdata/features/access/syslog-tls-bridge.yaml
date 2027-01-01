@@ -22,7 +22,9 @@ spec:
         - name: bridge
           image: "{{IMAGE}}"
           env:
-            - { name: LISTEN_ADDR, value: ":8514" }
+            - { name: LISTEN_ADDR, value: ":8515" }
+            - { name: HEALTH_ADDR, value: ":8081" }
+            - { name: PKI_DIR, value: /pki }
             - { name: SYSLOG_ADDR, value: "e2e-features-syslog.gameplane-system.svc:6514" }
             - { name: SYSLOG_NETWORK, value: tcp }
             - { name: SYSLOG_TLS, value: "true" }
@@ -33,15 +35,18 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
-          ports: [{ containerPort: 8514 }]
+          ports: [{ containerPort: 8515 }, { containerPort: 8081 }]
           readinessProbe:
-            httpGet: { path: /healthz, port: 8514 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 2
           volumeMounts:
             - { name: ca, mountPath: /ca, readOnly: true }
+            - { name: pki, mountPath: /pki, readOnly: true }
       volumes:
         - name: ca
           configMap: { name: gameplane-e2e-trusted-ca }
+        - name: pki
+          secret: { secretName: e2e-features-tls-bridge }
 ---
 apiVersion: v1
 kind: Service
@@ -50,4 +55,4 @@ metadata:
   namespace: gameplane-system
 spec:
   selector: { app.kubernetes.io/name: e2e-features-tls-bridge }
-  ports: [{ port: 8514, targetPort: 8514 }]
+  ports: [{ port: 8515, targetPort: 8515 }]

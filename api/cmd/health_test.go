@@ -34,7 +34,7 @@ func TestHealthRoutesDatabaseUnavailable(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	check("/readyz", http.StatusServiceUnavailable, "not ready\n")
+	check("/readyz", http.StatusServiceUnavailable, "not ok")
 	check("/healthz", http.StatusOK, "ok")
 }
 

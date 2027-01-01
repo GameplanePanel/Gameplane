@@ -14,6 +14,8 @@ is adopted and the panel finds the Service where it was.
 {{- $dashboardToken := $dashboard.tokenSecretRef | default dict }}
 {{- $pepper := $r.pepperSecretRef | default dict }}
 {{- $publicSummary := $r.publicSummary | default dict }}
+{{- /* What people open: the dashboard and the public summary share a port. */}}
+{{- $browser := or $dashboardToken.name $publicSummary.enabled }}
 {{- if and $persistenceEnabled (gt (int $r.replicas) 1) }}
 {{- fail "replicas must be 1 while persistence.enabled is true: the SQLite store has a single writer" }}
 {{- end }}
@@ -100,7 +102,12 @@ spec:
           image: {{ include "gameplane-lib.image" (list . "telemetry-receiver") }}
           imagePullPolicy: {{ include "gameplane-lib.imagePullPolicy" . }}
           env:
-            - { name: LISTEN_ADDR, value: ":8080" }
+            # mTLS for the API only, HTTPS for the dashboard, and the kubelet's
+            # own port.
+            - { name: PKI_DIR, value: /etc/gameplane/pki }
+            - { name: LISTEN_ADDR, value: ":8443" }
+            - { name: DASHBOARD_LISTEN_ADDR, value: ":8444" }
+            - { name: HEALTH_ADDR, value: ":8081" }
             - { name: DATA_DIR, value: "/data" }
             - name: PUBLIC_SUMMARY
               value: {{ ($publicSummary.enabled | default false) | quote }}
@@ -152,12 +159,13 @@ spec:
                   key:  {{ $auth.key | default "token" }}
             {{- end }}
           ports:
-            - { name: http, containerPort: 8080 }
-            {{- if $dashboardToken.name }}
-            - { name: dashboard, containerPort: 8081 }
+            - { name: mtls, containerPort: 8443 }
+            - { name: health, containerPort: 8081 }
+            {{- if $browser }}
+            - { name: dashboard, containerPort: 8444 }
             {{- end }}
-          livenessProbe:  { httpGet: { path: /healthz, port: http }, initialDelaySeconds: 5 }
-          readinessProbe: { httpGet: { path: /healthz, port: http }, initialDelaySeconds: 2 }
+          livenessProbe:  { httpGet: { path: /healthz, port: health }, initialDelaySeconds: 5 }
+          readinessProbe: { httpGet: { path: /healthz, port: health }, initialDelaySeconds: 2 }
           resources: {{ toYaml $r.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -165,7 +173,11 @@ spec:
             capabilities: { drop: [ALL] }
           volumeMounts:
             - { name: data, mountPath: /data }
+            - { name: pki, mountPath: /etc/gameplane/pki, readOnly: true }
       volumes:
+        # The Pod waits until the main release's issuer has made it.
+        - name: pki
+          secret: { secretName: gameplane-pki-telemetry-receiver }
         - name: data
           {{- if $persistenceEnabled }}
           persistentVolumeClaim:
@@ -189,10 +201,12 @@ metadata:
 spec:
   selector: { app.kubernetes.io/name: gameplane-telemetry-receiver }
   ports:
-    - { name: http, port: 8080, targetPort: http }
-    {{- if $dashboardToken.name }}
-    - { name: dashboard, port: 8081, targetPort: dashboard }
+    - { name: mtls, port: 8443, targetPort: mtls }
+    {{- if $browser }}
+    - { name: dashboard, port: 8444, targetPort: dashboard }
     {{- end }}
+    # For Pods from before spec 057 while an upgrade replaces them.
+    - { name: http, port: 8080, targetPort: http }
 {{- /* Network rules follow the main install (contracts/charts.md rule 6). */}}
 {{- if $install.networkPolicies }}
 ---
@@ -214,26 +228,34 @@ spec:
               app.kubernetes.io/name: gameplane-api
       ports:
         - protocol: TCP
-          port: 8080
+          port: 8443
+    # Health checks of the node.
+    - from:
+        {{- include "gameplane-lib.kubeletPeers" . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8081
     {{- /*
-      Port 8080 (/ingest) admits only the API pod. /metrics lives on the
-      dashboard listener (8081) behind Bearer auth, so the dashboard port is
+      Port 8443 (/ingest) admits only the API pod. /metrics lives on the
+      dashboard listener (8444) behind Bearer auth, so the dashboard port is
       opened only when a dashboard token is named: first to the operator's
       dashboard.ingressFrom peers, then (F-217) to the Prometheus namespace
       named via serviceMonitor.scrapeNamespaceSelector. With no peers
       configured, port-forward still works.
     */}}
-    {{- if $dashboardToken.name }}
+    {{- if $browser }}
     {{- with $dashboard.ingressFrom }}
     - from: {{- toYaml . | nindent 8 }}
       ports:
         - protocol: TCP
-          port: 8081
+          port: 8444
     {{- end }}
+    {{- end }}
+    {{- if $dashboardToken.name }}
     {{- $monitor := $r.serviceMonitor | default dict }}
     {{- with $monitor.scrapeNamespaceSelector }}
     {{- if $monitor.enabled }}
-    {{- include "gameplane-lib.scrapeIngress" (dict "selector" . "port" 8081) | nindent 4 }}
+    {{- include "gameplane-lib.scrapeIngress" (dict "selector" . "port" 8444) | nindent 4 }}
     {{- end }}
     {{- end }}
     {{- end }}
@@ -241,7 +263,7 @@ spec:
 {{- $monitor := $r.serviceMonitor | default dict }}
 {{- /*
   F-217: the receiver serves /metrics only on its dashboard listener (port
-  8081, Bearer auth with the dashboard token), so the ServiceMonitor needs
+  8444, Bearer auth with the dashboard token), so the ServiceMonitor needs
   dashboard.tokenSecretRef.name: without a token Prometheus would hold a
   permanently-down target (NOTES.txt warns).
 */}}
@@ -264,6 +286,10 @@ spec:
     - port: dashboard
       interval: 30s
       path: /metrics
+      scheme: https
+      tlsConfig:
+        ca: { configMap: { name: gameplane-ca-bundle, key: ca.crt } }
+        serverName: gameplane-telemetry-receiver.{{ .Release.Namespace }}.svc
       bearerTokenSecret:
         name: {{ $dashboardToken.name }}
         key: {{ $dashboardToken.key | default "token" }}
@@ -300,4 +326,4 @@ spec:
 {{- include "gameplane-lib.podDisruptionBudget" . }}
 ---
 {{ include "gameplane-lib.presence" (dict "root" . "name" "telemetry-receiver" "data" (dict
-     "ingestURL" (printf "http://gameplane-telemetry-receiver.%s.svc:8080/ingest" .Release.Namespace))) }}
+     "ingestURL" (printf "https://gameplane-telemetry-receiver.%s.svc:8443/ingest" .Release.Namespace))) }}

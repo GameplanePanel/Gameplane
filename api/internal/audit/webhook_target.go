@@ -2,6 +2,7 @@ package audit
 
 import (
 	"errors"
+	"net/http"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
@@ -57,3 +58,6 @@ func (s *WebhookSink) expected() bool {
 	target := s.target()
 	return target.URL != "" || target.Waiting
 }
+
+// UseTransport sets how the sink connects. Call it before Start.
+func (s *WebhookSink) UseTransport(transport http.RoundTripper) { s.client.Transport = transport }

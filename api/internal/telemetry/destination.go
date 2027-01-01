@@ -56,9 +56,9 @@ func resolveDestination(disabled bool, endpoint string, bundled bool, defaultEnd
 		return Destination{Kind: KindBundled, URL: endpoint, Host: hostOf(endpoint)}, nil
 	case endpoint != "":
 		// A custom endpoint may carry an ingest token, so it must be https
-		// (docs/security.md "URLs that carry credentials"). Only the chart's
-		// bundled in-cluster receiver above is exempt until the internal
-		// links get TLS.
+		// (docs/security.md "URLs that carry credentials"). The chart's
+		// bundled in-cluster receiver above is called over mTLS and refused
+		// otherwise (Config.Bundled).
 		if err := netguard.RequireHTTPS(endpoint); err != nil {
 			return Destination{}, fmt.Errorf("telemetry endpoint %q must be an https URL: %w", endpoint, err)
 		}
@@ -81,20 +81,26 @@ func resolveDestination(disabled bool, endpoint string, bundled bool, defaultEnd
 // receiver add-on of this install (spec 058) while one is installed and the
 // operator named no endpoint: base is what ResolveDestination chose at
 // startup, and only its default kind gives way. ingestURL returns the address
-// in the add-on's presence record, or "" when there is none; it is called on
-// every use, so the add-on takes effect without a restart.
+// in the add-on's presence record, or "" when no add-on is installed; it is
+// called on every use, so the add-on takes effect without a restart.
 //
 // The record is a ConfigMap, not a setting of this process, so its address is
 // trusted only when it is the receiver's own Service in namespace: nothing
-// else may get reports, or the ingest token, over plain http.
+// else may get reports or the ingest token. The address must be https, which
+// it is not in the record of an add-on from before the move to mTLS. With any
+// other record reports wait: whoever installed a receiver of their own must
+// not find their reports at the project default.
 func Follow(base Destination, namespace string, ingestURL func() string) func() Destination {
 	return func() Destination {
 		if base.Kind != KindDefault && base.Kind != KindNone {
 			return base
 		}
 		endpoint := strings.TrimSpace(ingestURL())
-		if !receiverServiceURL(endpoint, namespace) {
+		if endpoint == "" {
 			return base
+		}
+		if !receiverServiceURL(endpoint, namespace) {
+			return Destination{Kind: KindNone}
 		}
 		return Destination{Kind: KindBundled, URL: endpoint, Host: hostOf(endpoint)}
 	}
@@ -103,11 +109,11 @@ func Follow(base Destination, namespace string, ingestURL func() string) func() 
 // ReceiverService is the Service name of the telemetry receiver add-on.
 const ReceiverService = "gameplane-telemetry-receiver"
 
-// receiverServiceURL reports whether raw is a plain-http URL to the receiver
+// receiverServiceURL reports whether raw is the https URL of the receiver
 // add-on's Service in namespace.
 func receiverServiceURL(raw, namespace string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "http" && u.User == nil && namespace != "" &&
+	return err == nil && u.Scheme == "https" && u.User == nil && namespace != "" &&
 		u.Hostname() == ReceiverService+"."+namespace+".svc"
 }
 

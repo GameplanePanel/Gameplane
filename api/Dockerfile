@@ -46,6 +46,6 @@ COPY --from=build /out/api /api
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=build --chown=65532:65532 /out/keys /keys
 USER 65532:65532
-EXPOSE 8000
+EXPOSE 8443 8081
 VOLUME ["/data"]
 ENTRYPOINT ["/api"]

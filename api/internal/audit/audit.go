@@ -176,9 +176,8 @@ func keepPOST(req *http.Request, via []*http.Request) error {
 // RequireHTTPS refuses a webhook URL that is not https and makes every
 // delivery, redirect hops included, https only (docs/security.md "URLs that
 // carry credentials"): the URL may come with an Authorization header and
-// every event is sent to it. The chart's bundled syslog bridge is the only
-// sink that skips this call, an in-cluster link until the internal links get
-// TLS.
+// every event is sent to it. The syslog bridge add-on is the only
+// receiver that skips this call: its sink connects over mTLS (UseTransport).
 func (s *WebhookSink) RequireHTTPS() error {
 	if err := netguard.RequireHTTPS(s.url); err != nil {
 		return fmt.Errorf("audit webhook url must be https: %w", err)

@@ -76,6 +76,9 @@ type Config struct {
 	Deps Deps
 	// Client is the HTTP client; nil means one with a 15s timeout.
 	Client *http.Client
+	// Bundled connects to the receiver add-on of this install, over mTLS. It
+	// is used only when Client is nil. Nil means plain https without a certificate.
+	Bundled http.RoundTripper
 	// Now returns the current time; nil means time.Now. Tests set it.
 	Now func() time.Time
 	// Rand returns a uniform value in [0, n); nil means math/rand/v2.
@@ -91,7 +94,7 @@ type Reporter struct {
 	deps     Deps
 	store    *db.Store
 	client   *http.Client
-	// inCluster talks to the receiver add-on, the one plain-http destination.
+	// inCluster talks to the receiver add-on, with the API's certificate.
 	inCluster *http.Client
 	now       func() time.Time
 	rnd       func(int64) int64
@@ -109,10 +112,13 @@ func New(cfg Config) *Reporter {
 	if cfg.Client == nil {
 		// Custom and default endpoints are https (ResolveDestination); keep
 		// redirect hops https too, so the ingest token never goes out in
-		// clear. Only the receiver add-on of this install is exempt, and it
-		// gets a client of its own.
+		// clear. The receiver add-on of this install gets a client of its
+		// own: it is called over mTLS and answers to nobody else.
 		cfg.Client = &http.Client{Timeout: 15 * time.Second, Transport: netguard.HTTPSOnly(nil)}
-		inCluster = &http.Client{Timeout: 15 * time.Second}
+		inCluster = &http.Client{Timeout: 15 * time.Second, Transport: cfg.Bundled}
+		if cfg.Bundled == nil {
+			inCluster.Transport = netguard.HTTPSOnly(nil)
+		}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

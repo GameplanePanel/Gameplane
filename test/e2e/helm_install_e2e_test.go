@@ -191,10 +191,9 @@ func TestHelmInstall_APILogsClean(t *testing.T) {
 }
 
 // TestHelmInstall_APIHealthz — proves the API service answers
-// /healthz over the cluster network. Runs `curl -fsS` from a
-// transient pod in gameplane-system; -f makes curl exit non-zero on
-// non-2xx so we can assert on the kubectl exit code instead of
-// parsing kubectl-and-pod-mixed stdout.
+// /healthz over the cluster network, on HTTPS with a certificate of the
+// install's CA. Runs `curl -fsS` from a transient pod in gameplane-system; -f
+// makes curl exit non-zero on non-2xx, so the pod's phase is the verdict.
 //
 // The probe pod uses curlimages/curl, which is the only external
 // (non-Gameplane) image this suite pulls. First-run cost is the image
@@ -207,18 +206,46 @@ func TestHelmInstall_APIHealthz(t *testing.T) {
 		// Random suffix so an Eventually retry doesn't collide with a
 		// not-yet-cleaned-up pod from the previous tick.
 		name := fmt.Sprintf("healthz-probe-%d", time.Now().UnixNano())
-		out, err := envInstance.Kubectl(
-			t.Context(),
-			"run", "-n", "gameplane-system",
-			"--rm", "--restart=Never", "--attach",
-			"--image=curlimages/curl:8.10.1",
-			name,
-			"--",
-			"curl", "-fsS", "--max-time", "5",
-			"http://gameplane-api/healthz",
-		)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		out, err := curlProbeOutput(ctx, name, "curl -fsS --max-time 5 --cacert /ca/ca.crt https://gameplane-api/healthz")
 		if err != nil {
 			return false, fmt.Sprintf("api healthz probe failed: %v\n%s", err, out)
+		}
+		return true, ""
+	})
+}
+
+// plainProbeScript asks the API's ports without encryption, and its mTLS port
+// without a certificate. It prints one line per question.
+const plainProbeScript = `ask() {
+  name=$1; shift
+  code=$(curl -s -o /tmp/body -w '%{http_code}' --max-time 5 "$@") || code=refused
+  echo "$name=$code"
+}
+ask plain-mtls http://gameplane-api:8443/healthz
+ask plain-ingress http://gameplane-api:443/healthz
+ask no-certificate --cacert /ca/ca.crt https://gameplane-api:8443/healthz
+ask encrypted --cacert /ca/ca.crt https://gameplane-api/healthz`
+
+// TestHelmInstall_PlainHTTPRefused checks spec 057 on the API's Service: no
+// port passes a plain request on, and the port for Gameplane's own parts
+// turns a caller without a certificate away. No login.
+func TestHelmInstall_PlainHTTPRefused(t *testing.T) {
+	t.Parallel()
+
+	envInstance.Eventually(t, 90*time.Second, func() (bool, string) {
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		defer cancel()
+		out, err := curlProbeOutput(ctx, fmt.Sprintf("e2e-plain-probe-%d", time.Now().UnixNano()), plainProbeScript)
+		if err != nil {
+			return false, fmt.Sprintf("plain probe pod failed: %v\n%s", err, out)
+		}
+		// Go's TLS server answers a plain request with 400 before any handler.
+		for _, want := range []string{"plain-mtls=400", "plain-ingress=400", "no-certificate=refused", "encrypted=200"} {
+			if !strings.Contains(out, want+"\n") {
+				return false, "want " + want + ":\n" + out
+			}
 		}
 		return true, ""
 	})
@@ -227,7 +254,7 @@ func TestHelmInstall_APIHealthz(t *testing.T) {
 // metricsProbeScript runs in a transient curl pod. It prints the public
 // API port's status code for /metrics, flags a Prometheus body there, and
 // reports whether the dedicated metrics port serves Prometheus text.
-const metricsProbeScript = `code=$(curl -sS -o /tmp/public-metrics -w '%{http_code}' --max-time 5 http://gameplane-api/metrics) || exit 1
+const metricsProbeScript = `code=$(curl -sS -o /tmp/public-metrics -w '%{http_code}' --max-time 5 --cacert /ca/ca.crt https://gameplane-api/metrics) || exit 1
 echo "public-status=$code"
 if grep -q '^# HELP' /tmp/public-metrics; then echo "public-body=metrics"; fi
 if curl -fsS -o /tmp/dedicated-metrics --max-time 5 http://gameplane-api:9090/metrics; then
@@ -242,12 +269,13 @@ exit 0`
 
 // Read completed Pod logs instead of attaching after its command has started.
 // A fast probe can print its verdict before kubectl run establishes the stream.
-func metricsProbeOutput(ctx context.Context, name string) (string, error) {
+func curlProbeOutput(ctx context.Context, name, script string) (string, error) {
 	const ns = "gameplane-system"
 	noToken := false
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: corev1.PodSpec{
 		RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &noToken,
-		Containers: []corev1.Container{{Name: "probe", Image: "curlimages/curl:8.10.1", Command: []string{"sh", "-c", metricsProbeScript}}},
+		Containers: []corev1.Container{{Name: "probe", Image: "curlimages/curl:8.10.1", Command: []string{"sh", "-c", script}, VolumeMounts: []corev1.VolumeMount{{Name: "ca", MountPath: "/ca", ReadOnly: true}}}},
+		Volumes:    []corev1.Volume{{Name: "ca", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: installCA}}}}},
 	}}
 	pods := envInstance.K8s.CoreV1().Pods(ns)
 	if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
@@ -267,14 +295,14 @@ func metricsProbeOutput(ctx context.Context, name string) (string, error) {
 		phase = current.Status.Phase
 		return phase == corev1.PodSucceeded || phase == corev1.PodFailed, nil
 	}); err != nil {
-		return "", fmt.Errorf("wait for metrics probe (phase %s): %w", phase, err)
+		return "", fmt.Errorf("wait for probe (phase %s): %w", phase, err)
 	}
 	out, err := pods.GetLogs(name, &corev1.PodLogOptions{Container: "probe"}).DoRaw(ctx)
 	if err != nil {
-		return "", fmt.Errorf("read metrics probe logs: %w", err)
+		return "", fmt.Errorf("read probe logs: %w", err)
 	}
 	if phase != corev1.PodSucceeded {
-		return string(out), fmt.Errorf("metrics probe pod finished in phase %s", phase)
+		return string(out), fmt.Errorf("probe pod finished in phase %s", phase)
 	}
 	return string(out), nil
 }
@@ -294,7 +322,7 @@ func TestHelmInstall_MetricsNotOnPublicPort(t *testing.T) {
 		name := fmt.Sprintf("metrics-probe-%d", time.Now().UnixNano())
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		o, err := metricsProbeOutput(ctx, name)
+		o, err := curlProbeOutput(ctx, name, metricsProbeScript)
 		if err != nil {
 			return false, fmt.Sprintf("metrics probe pod failed: %v\n%s", err, o)
 		}
