@@ -11,6 +11,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -18,6 +19,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func recoveryFixture(t *testing.T) (client.Client, *v1.GameServer, *v1.Backup, *v1.Restore) {
@@ -1227,5 +1229,32 @@ func TestRestoreFailurePreservesExactWorkerDiagnosticsBeforeCleanup(t *testing.T
 	}
 	if rs.Status.Phase != v1.RestorePhaseFailed || rs.Status.Message != message {
 		t.Fatalf("cleanup lost persisted worker failure: %+v", rs.Status)
+	}
+}
+
+func TestRecoveryRestoreTransientPreflightReadRequeues(t *testing.T) {
+	c, _, _, rs := recoveryFixture(t)
+	readFailure := apierrors.NewServiceUnavailable("claim list unavailable")
+	r := &RestoreReconciler{Client: c, Scheme: c.Scheme(), APIReader: interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+		if _, claims := list.(*corev1.PersistentVolumeClaimList); claims {
+			return readFailure
+		}
+		return cl.List(ctx, list, opts...)
+	}})}
+	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(rs)}); !errors.Is(err, readFailure) {
+		t.Fatalf("transient preflight read was not returned for retry: %v", err)
+	}
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(rs), rs); err != nil {
+		t.Fatal(err)
+	}
+	if rs.Status.Phase == v1.RestorePhaseFailed {
+		t.Fatalf("transient preflight read permanently failed restore: %+v", rs.Status)
+	}
+	var jobs batchv1.JobList
+	if err := c.List(t.Context(), &jobs); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Fatal("transient preflight read created a restore job")
 	}
 }

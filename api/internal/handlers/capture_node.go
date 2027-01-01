@@ -12,6 +12,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/go-chi/chi/v5"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -79,7 +80,17 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 	}
 	_, err = k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Patch(req.Context(), name, types.MergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
-		if h.auditWriteOrFail(w, req, req.Method, req.URL.Path, name, "node_diagnostics_update_failed", http.StatusInternalServerError) {
+		// Audit the status the client receives, so a conflict is not logged as a server error.
+		status := http.StatusInternalServerError
+		switch {
+		case apierrors.IsConflict(err):
+			status = http.StatusConflict
+		case apierrors.IsNotFound(err):
+			status = http.StatusNotFound
+		case apierrors.IsForbidden(err):
+			status = http.StatusForbidden
+		}
+		if h.auditWriteOrFail(w, req, req.Method, req.URL.Path, name, "node_diagnostics_update_failed", status) {
 			httperr.Write(w, req, err)
 		}
 		return

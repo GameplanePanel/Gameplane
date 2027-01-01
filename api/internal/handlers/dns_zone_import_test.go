@@ -711,3 +711,14 @@ func TestImportZoneRouteRefusesACNAMEOnAServerName(t *testing.T) {
 		t.Fatalf("admin set = %v, %v, want none after a refused import", set, err)
 	}
 }
+
+// A line the lexer rejects must not hand its indented followers to the owner before it.
+func TestParseZoneFileRejectedOwnerDoesNotLendItsName(t *testing.T) {
+	res := parseZoneFile("www IN A 192.0.2.1\nmail IN TXT \"unterminated\n     IN A 192.0.2.5\n", "example.com", 300)
+	if len(res.records) != 1 || res.records[0].Name != "www.example.com" || !slices.Equal(res.records[0].Values, []string{"192.0.2.1"}) {
+		t.Fatalf("records = %+v, want only www A 192.0.2.1", res.records)
+	}
+	if reasons := rejectedReasons(res); len(reasons) != 2 || reasons[1] != "no owner name to inherit" {
+		t.Fatalf("rejected = %v", reasons)
+	}
+}

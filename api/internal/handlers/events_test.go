@@ -105,3 +105,48 @@ func TestEventsRequireScopeAndStreamMiddlewareInOrder(t *testing.T) {
 		}
 	}
 }
+
+// A closed watch on one kind must end the stream so the client reconnects,
+// instead of leaving that kind unwatched until the other watches finish.
+func TestEvents_EndsStreamWhenOneWatchCloses(t *testing.T) {
+	k, rows := eventObjects()
+	type opened struct {
+		resource string
+		fw       *watch.FakeWatcher
+	}
+	watches := make(chan opened, 16)
+	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependWatchReactor("*", func(a ktesting.Action) (bool, watch.Interface, error) {
+		res := a.GetResource().Resource
+		fw := watch.NewFakeWithChanSize(1, false)
+		if row := rows[res]; row != nil {
+			fw.Add(row.DeepCopy())
+		}
+		watches <- opened{res, fw}
+		return true, fw, nil
+	})
+	r := eventFixture(t, clusterTestRegistry(k), testAdminUser())
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- do(t, r, "GET", "/events", nil) }()
+
+	servers := kube.GVRs["servers"].Resource
+	fakes := map[string]*watch.FakeWatcher{}
+	deadline := time.After(10 * time.Second)
+	for fakes[servers] == nil || len(fakes) < 2 {
+		select {
+		case w := <-watches:
+			fakes[w.resource] = w.fw
+		case <-deadline:
+			t.Fatalf("watches opened: %d, want servers and at least one other kind", len(fakes))
+		}
+	}
+	fakes[servers].Stop()
+
+	select {
+	case w := <-done:
+		if w.Code != http.StatusOK {
+			t.Fatalf("stream returned HTTP %d", w.Code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("stream stayed open after the servers watch closed")
+	}
+}

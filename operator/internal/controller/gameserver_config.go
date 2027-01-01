@@ -121,6 +121,11 @@ func materializeConfig(
 	fileFieldSet := false
 	for _, f := range schema {
 		values[f.Name] = ""
+		// The agent reads <gs>-rcon live, so a deferred RCON password would leave
+		// the game on the old one: roll the Pod for it instead (f is a copy).
+		if rc := resolveRCON(gs, tmpl); f.Target != "file" && !rc.external && rc.passwordEnv != "" && rc.passwordEnv == configEnvName(f) {
+			f.ApplyOnRestart = false
+		}
 		if f.ApplyOnRestart {
 			if f.Target == "file" {
 				return nil, fmt.Errorf("config field %q: applyOnRestart requires an environment field", f.Name)

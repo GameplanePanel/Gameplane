@@ -464,10 +464,15 @@ function RevokeDialog({
     onSuccess: () => onOpenChange(false),
     onSettled: refresh,
   });
+  // Closing clears a failed revoke, so the next link opens without its error.
+  const closeDialog = (next: boolean) => {
+    if (!next) revoke.reset();
+    onOpenChange(next);
+  };
 
   return (
     <AlertDialogBackdrop
-      isOpen={open} onOpenChange={onOpenChange}
+      isOpen={open} onOpenChange={closeDialog}
       isDismissable={!revoke.isPending} isKeyboardDismissDisabled={revoke.isPending}
     >
       <AlertDialogContainer>
@@ -497,7 +502,7 @@ function RevokeDialog({
               variant="ghost"
               size="sm"
               isDisabled={revoke.isPending}
-              onPress={() => onOpenChange(false)}
+              onPress={() => closeDialog(false)}
             >{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.cancel", defaultMessage: "Cancel", description: "Button that closes the share link dialog without changing anything" })}</Button>
             <Button
               size="sm"

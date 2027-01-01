@@ -3542,5 +3542,21 @@
     "width": 1160,
     "height": 281,
     "hash": "0969f6356c07936eb49688ce97a6ac6e77d9edfdc7c17a0988411c41458264b4"
+  },
+  {
+    "file": "219191009-1",
+    "figId": "219191009:1",
+    "name": "Gameplane/Dialog/Revoke SFTP password (Failed)",
+    "width": 440,
+    "height": 189,
+    "hash": "4636da612bd40c6bc2e72b71e12723f5488d92175b3cc0f69539533f245a1766"
+  },
+  {
+    "file": "219191009-17",
+    "figId": "219191009:17",
+    "name": "Gameplane/Dialog/Remove SSH key (Failed)",
+    "width": 440,
+    "height": 189,
+    "hash": "fe5f631be617073817c65744fc6bd138b2ddad3da4aa7df5a8f803b8640c5b89"
   }
 ]

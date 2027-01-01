@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -57,7 +60,7 @@ func CredentialFromSecret(ctx context.Context, cli client.Client, ns string, sec
 		return nil, fmt.Errorf("parse dockerconfigjson in %s/%s: %w", ns, secretRef.Name, err)
 	}
 	return func(_ context.Context, registry string) (auth.Credential, error) {
-		entry, ok := cfg.Auths[registry]
+		entry, ok := lookupAuth(cfg.Auths, registry)
 		if !ok {
 			return auth.EmptyCredential, nil
 		}
@@ -75,6 +78,36 @@ func CredentialFromSecret(ctx context.Context, cli client.Client, ns string, sec
 		}
 		return cred, nil
 	}, nil
+}
+
+// registryKey drops the scheme and path of an auths key or dial host, folds its
+// case, and maps the Docker Hub hosts to docker.io, so "https://index.docker.io/v1/"
+// and "registry-1.docker.io" match the same registry.
+func registryKey(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if _, rest, ok := strings.Cut(s, "://"); ok {
+		s = rest
+	}
+	host, _, _ := strings.Cut(s, "/")
+	if host == "index.docker.io" || host == "registry-1.docker.io" {
+		return "docker.io"
+	}
+	return host
+}
+
+// lookupAuth finds the auths entry for a registry host. When several keys name
+// the same registry, the lexically first key wins so the choice is deterministic.
+func lookupAuth(auths map[string]dockerAuthEntry, registry string) (dockerAuthEntry, bool) {
+	if e, ok := auths[registry]; ok {
+		return e, true
+	}
+	want := registryKey(registry)
+	for _, k := range slices.Sorted(maps.Keys(auths)) {
+		if registryKey(k) == want {
+			return auths[k], true
+		}
+	}
+	return dockerAuthEntry{}, false
 }
 
 func parseBasicAuth(b64 string) (user, pass string, err error) {

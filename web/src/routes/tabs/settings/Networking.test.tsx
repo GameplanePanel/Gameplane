@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { renderWithQuery } from "@/test/render";
 
@@ -33,6 +34,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 import { NetworkingSection } from "./Networking";
 import { makeServer } from "@/test/factories";
+import type { GameServer } from "@/types";
 
 const baseDraft = makeServer();
 
@@ -667,5 +669,24 @@ describe("NetworkingSection", () => {
         ),
       ).toBeInTheDocument();
     });
+  });
+});
+
+describe("NetworkingSection allow-list typing", () => {
+  function StatefulSection({ initial }: { initial: GameServer }) {
+    const [draft, setDraft] = useState(initial);
+    return <NetworkingSection draft={draft} onChange={setDraft} />;
+  }
+
+  it("keeps a newline typed between two CIDRs in the allow-list", async () => {
+    const user = userEvent.setup();
+    const lb = {
+      ...baseDraft,
+      spec: { ...baseDraft.spec, networking: { expose: "LoadBalancer" as const } },
+    };
+    renderWithQuery(<StatefulSection initial={lb} />);
+    const box = screen.getByLabelText("LoadBalancer IP allow-list");
+    await user.type(box, "203.0.113.0/24{Enter}10.0.0.0/8");
+    expect(box).toHaveValue("203.0.113.0/24\n10.0.0.0/8");
   });
 });

@@ -3170,6 +3170,11 @@ spec:
                     - project
                     - provider
                     type: object
+                  wipeVolume:
+                    description: |-
+                      WipeVolume is the mods volume the last removal empties, or "none" when
+                      there is nothing to empty. Empty when unknown.
+                    type: string
                 type: object
               observedGeneration:
                 format: int64

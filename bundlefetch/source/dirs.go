@@ -143,7 +143,11 @@ func ContentDigest(fsys fs.FS, dir string) (string, error) {
 		if d.IsDir() {
 			return nil
 		}
-		rel := p[len(dir):]
+		// Paths walked from "." have no "./" prefix, so nothing is cut from them.
+		rel := "/" + p
+		if dir != "." {
+			rel = p[len(dir):]
+		}
 		_, _ = io.WriteString(h, rel)
 		_, _ = h.Write([]byte{0})
 		data, err := fs.ReadFile(fsys, p)

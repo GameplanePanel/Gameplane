@@ -351,3 +351,32 @@ func TestGatewayDownloadCancellation(t *testing.T) {
 		}
 	}
 }
+
+// A worker can hold its first byte while restic waits for the repository lock.
+// The export must still stream once the worker answers.
+func TestBackupExportWaitsForWorkerHeaders(t *testing.T) {
+	h, cert := newFixture(t)
+	target := backupExportFixture(t, h, "Ready", "exp-svc", "same-name")
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(200 * time.Millisecond):
+			_, _ = io.WriteString(w, "archive-bytes")
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+	fixtureTransport := workerTransport(t, upstream)
+	h.transport = func(files TLSFiles) (*http.Transport, error) {
+		tr, err := fixtureTransport(files)
+		if err == nil {
+			// A header deadline shorter than the worker's first byte.
+			tr.ResponseHeaderTimeout = 50 * time.Millisecond
+		}
+		return tr, err
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, request(t, cert, http.MethodGet, backupExportPathFor(t, target)))
+	if rr.Code != http.StatusOK || rr.Body.String() != "archive-bytes" {
+		t.Fatalf("status=%d body=%q", rr.Code, rr.Body.String())
+	}
+}

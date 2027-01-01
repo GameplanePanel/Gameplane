@@ -499,6 +499,28 @@ func TestDirsContentDigest(t *testing.T) {
 		}
 	})
 
+	t.Run("root directory matches a subdirectory and DigestFiles", func(t *testing.T) {
+		t.Parallel()
+		want, err := ContentDigest(base, "mod")
+		if err != nil {
+			t.Fatalf("ContentDigest: %v", err)
+		}
+		root := fstest.MapFS{
+			"module.yaml":   dirsTestFile("name: a"),
+			"sub/data.json": dirsTestFile("{}"),
+		}
+		got, err := ContentDigest(root, ".")
+		if err != nil {
+			t.Fatalf("ContentDigest: %v", err)
+		}
+		if got != want {
+			t.Errorf("root digest = %q, want the subdirectory digest %q", got, want)
+		}
+		if files := DigestFiles(map[string][]byte{"module.yaml": []byte("name: a"), "sub/data.json": []byte("{}")}); got != files {
+			t.Errorf("root digest = %q, want the DigestFiles digest %q", got, files)
+		}
+	})
+
 	t.Run("content and name changes change the digest", func(t *testing.T) {
 		t.Parallel()
 		want, err := ContentDigest(base, "mod")

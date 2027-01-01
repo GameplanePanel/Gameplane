@@ -259,6 +259,40 @@ func TestGitAuth(t *testing.T) {
 	})
 }
 
+// TestGitAuth_SSHUserFromURL: the user in an ssh URL authenticates the clone,
+// and a username key in the secret still overrides it.
+func TestGitAuth_SSHUserFromURL(t *testing.T) {
+	ctx := context.Background()
+	const ns = "gameplane-system"
+	key, knownHosts := testSSHKey(t)
+	cases := []struct {
+		name, url, want string
+		extra           map[string][]byte
+	}{
+		{"ssh URL user", "ssh://deploy@git.example.com/org/repo.git", "deploy", nil},
+		{"scp-like URL user", "deploy@git.example.com:org/repo.git", "deploy", nil},
+		{"URL without a user", "ssh://git.example.com/org/repo.git", "git", nil},
+		{"secret username wins", "ssh://deploy@git.example.com/org/repo.git", "ops", map[string][]byte{"username": []byte("ops")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := map[string][]byte{"ssh-privatekey": key, "known_hosts": knownHosts}
+			for k, v := range tc.extra {
+				data[k] = v
+			}
+			c := fake.NewClientBuilder().WithObjects(gitSecret("creds", tc.url, data)).Build()
+			a, err := gitAuth(ctx, c, ns, &corev1.LocalObjectReference{Name: "creds"}, tc.url)
+			if err != nil {
+				t.Fatalf("err: %v", err)
+			}
+			keys, ok := a.(*gitssh.PublicKeys)
+			if !ok || keys.User != tc.want {
+				t.Fatalf("a = %#v, want user %q", a, tc.want)
+			}
+		})
+	}
+}
+
 func TestGitRejectsAuthenticatedRepositoryRedirect(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/approved/info/refs" {

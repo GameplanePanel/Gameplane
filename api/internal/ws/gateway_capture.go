@@ -99,7 +99,7 @@ func (c *CaptureGatewayClient) BackupExportDownload(ctx context.Context, target 
 	if err != nil {
 		return nil, fmt.Errorf("build gateway backup export path: %w", err)
 	}
-	return c.send(ctx, target.Target, path, http.MethodGet, headers, "backup export")
+	return c.send(ctx, target.Target, path, http.MethodGet, headers, "backup export", true)
 }
 
 func (c *CaptureGatewayClient) request(ctx context.Context, target gatewayprotocol.CaptureTarget, method string, headers http.Header) (*http.Response, error) {
@@ -107,12 +107,13 @@ func (c *CaptureGatewayClient) request(ctx context.Context, target gatewayprotoc
 	if err != nil {
 		return nil, fmt.Errorf("build gateway capture path: %w", err)
 	}
-	return c.send(ctx, target.Target, path, method, headers, "capture")
+	return c.send(ctx, target.Target, path, method, headers, "capture", false)
 }
 
 // send issues one request for an already built gateway path to the server
-// identified by t. label names the operation in error messages.
-func (c *CaptureGatewayClient) send(ctx context.Context, t gatewayprotocol.Target, path, method string, headers http.Header, label string) (*http.Response, error) {
+// identified by t. label names the operation in error messages. awaitWorker
+// lets the gateway hold its headers while a worker waits on a repository lock.
+func (c *CaptureGatewayClient) send(ctx context.Context, t gatewayprotocol.Target, path, method string, headers http.Header, label string, awaitWorker bool) (*http.Response, error) {
 	_, transport, err := c.resolver.resolve(ctx, t.Cluster, agentTarget{name: t.Name, namespace: t.Namespace})
 	if err != nil {
 		return nil, fmt.Errorf("resolve gateway %s target: %w", label, err)
@@ -129,6 +130,12 @@ func (c *CaptureGatewayClient) send(ctx context.Context, t gatewayprotocol.Targe
 	for _, name := range []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since"} {
 		if value := headers.Get(name); value != "" {
 			req.Header.Set(name, value)
+		}
+	}
+	if awaitWorker {
+		// The transport belongs to this one operation.
+		if base, ok := transport.http.Transport.(*http.Transport); ok {
+			base.ResponseHeaderTimeout = 0
 		}
 	}
 	resp, err := transport.http.Do(req)

@@ -316,4 +316,14 @@ describe("NetworkingSection tunnel configuration", () => {
       remotePorts:[{name:"game",remotePort:25565}],
     }));
   });
+
+  it("keeps a comma typed between two Tailscale tags until the next tag is typed", async () => {
+    const {user,save,settings} = await openNetworking({provider:"tailscale",enabled:false},true);
+    const tags = screen.getByPlaceholderText("tag:server, tag:minecraft");
+    await user.type(tags, "tag:a, tag:b");
+    expect(tags).toHaveValue("tag:a, tag:b");
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await waitFor(() => expect(settings[0]?.spec.networking?.tunnel?.tailscale?.tags).toEqual(["tag:a","tag:b"]));
+  });
 });

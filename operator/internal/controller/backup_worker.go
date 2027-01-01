@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"sync"
 	"time"
@@ -29,6 +30,16 @@ const (
 	backupStartTokenKey              = "start"
 	backupWorkerProtocolAnnotation   = "backup.gameplane.local/worker-protocol"
 )
+
+// transientReadError reports an API or transport failure that a later pass can clear.
+// Such failures requeue rather than abort a copy that may still be healthy.
+func transientReadError(err error) bool {
+	var netErr net.Error
+	return apierrors.IsServiceUnavailable(err) || apierrors.IsTooManyRequests(err) || apierrors.IsTimeout(err) ||
+		apierrors.IsServerTimeout(err) || apierrors.IsInternalError(err) || apierrors.IsConflict(err) ||
+		apierrors.IsUnexpectedServerError(err) || errors.As(err, &netErr) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
 
 // The waiting worker never reads source files until the operator authorizes
 // this exact Backup/pod/source generation. Repository preparation takes a
@@ -303,9 +314,15 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 			}
 		}
 		if err := r.recordBackupManifest(ctx, b, bound); err != nil {
+			if transientReadError(err) {
+				return ctrl.Result{}, err
+			}
 			return r.abortResticCopy(ctx, b, err.Error())
 		}
 		if err := r.validateBackupRecoveryLayout(ctx, b, bound); err != nil {
+			if transientReadError(err) {
+				return ctrl.Result{}, err
+			}
 			return r.abortResticCopy(ctx, b, err.Error())
 		}
 	}
@@ -340,6 +357,9 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		// through authorization/completion even if the template disappears.
 		tmpl, _, err := volumeWorkerTemplate(ctx, r.backupAPIReader(), bound)
 		if err != nil {
+			if transientReadError(err) {
+				return ctrl.Result{}, err
+			}
 			return r.abortResticCopy(ctx, b, "cannot resolve capture template: "+err.Error())
 		}
 		// The backup mounts the data volume as the server last set it up (spec 030, FR-011).
@@ -475,13 +495,22 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		}
 	}
 	if err := r.validateBackupRecoveryLayout(ctx, b, bound); err != nil {
+		if transientReadError(err) {
+			return ctrl.Result{}, err
+		}
 		return r.abortResticCopy(ctx, b, err.Error())
 	}
 	if b.Spec.VolumePolicy == "all-data" {
 		if err := validateMountedRecoveryClaims(ctx, r.backupAPIReader(), bound, b.Status.CaptureManifest.Volumes); err != nil {
+			if transientReadError(err) {
+				return ctrl.Result{}, err
+			}
 			return r.abortResticCopy(ctx, b, err.Error())
 		}
 	} else if err := verifyPrimaryCaptureClaim(ctx, r.backupAPIReader(), bound, b); err != nil {
+		if transientReadError(err) {
+			return ctrl.Result{}, err
+		}
 		return r.abortResticCopy(ctx, b, err.Error())
 	}
 	token := fmt.Sprintf("v1 %s %s %s %d\n", b.UID, worker.UID, backupWorkerSourceID(b), deadline.Unix())

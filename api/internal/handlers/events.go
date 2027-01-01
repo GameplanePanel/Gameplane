@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -123,6 +124,9 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 						return
 					case ev, ok := <-watcher.ResultChan():
 						if !ok {
+							// End the whole stream so the client reconnects instead of
+							// losing this kind. The delay lets queued frames drain.
+							time.AfterFunc(2*time.Second, cancel)
 							return
 						}
 						if ev.Type != watch.Added && ev.Type != watch.Modified && ev.Type != watch.Deleted {

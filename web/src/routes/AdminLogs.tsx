@@ -150,6 +150,8 @@ function ClusterSystemLogs() {
       setText("");
       setPod("");
       setFailure(undefined);
+      // A follow reconnect replays the tail from the server, so its first chunk replaces the text instead of appending to it.
+      let replace = false;
       for (;;) {
         try {
           await streamSystemLogs({
@@ -160,7 +162,11 @@ function ClusterSystemLogs() {
               currentPod = p;
               setPod(p);
             },
-            onChunk: (chunk) => setText((prev) => capBuffer(prev + chunk)),
+            onChunk: (chunk) => {
+              const reset = replace;
+              replace = false;
+              setText((prev) => capBuffer(reset ? chunk : prev + chunk));
+            },
           });
         } catch (err) {
           failed(ctrl, err);
@@ -169,6 +175,7 @@ function ClusterSystemLogs() {
         // A non-follow fetch is one-shot. The server caps follow streams at
         // ~50s, so a clean end while following just means "reconnect".
         if (!follow || ctrl.signal.aborted) return;
+        replace = true;
         // Abortable sleep: abort must also resolve the promise, or this
         // async frame stays suspended forever after an unmount/param change.
         await new Promise<void>((resolve) => {
@@ -295,15 +302,19 @@ function ClusterSystemLogs() {
           <div className="px-4 py-3">
             {text.split("\n").map((line, idx) => {
               if (!line) return null;
+              // The API streams pods with Kubernetes timestamps, which carry an offset when the node is not on UTC.
+              const prefixed = /^(\d{4}-\d\d-\d\dT\S+(?:Z|[+-]\d\d:\d\d)) (.*)$/.exec(line);
               let timestamp = "";
               let level = "";
               let message = line;
               let parsed: Record<string, unknown> = {};
 
               try {
-                const entry: unknown = JSON.parse(line);
+                const entry: unknown = JSON.parse(prefixed ? prefixed[2] : line);
                 if (entry && typeof entry === "object" && !Array.isArray(entry)) {
                   parsed = entry as Record<string, unknown>;
+                  // The prefix is shown in the time column, so the message must not repeat it.
+                  if (prefixed) [, timestamp, message] = prefixed;
                 }
                 if (parsed.ts) timestamp = String(parsed.ts);
                 else if (parsed.time) timestamp = String(parsed.time);

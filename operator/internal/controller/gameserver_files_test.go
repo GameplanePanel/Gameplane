@@ -175,6 +175,70 @@ func TestBuildConfigInitContainer_ReusesSharedFilesWithoutOwnership(t *testing.T
 	}
 }
 
+// TestBuildConfigInitContainer_CopiesDotConfigFiles: a configFiles path that starts
+// with a dot is copied, the kubelet's ..data entry is not, and a staging folder
+// holding only dot entries still succeeds.
+func TestBuildConfigInitContainer_CopiesDotConfigFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("config-init runs in Linux containers")
+	}
+	dir := t.TempDir()
+	staging, data := filepath.Join(dir, "staging"), filepath.Join(dir, "data")
+	for _, path := range []string{filepath.Join(staging, ".config"), filepath.Join(staging, "..data"), data} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(staging, ".env"), []byte("A=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, ".config", "a.cfg"), []byte("b=2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "..data", "kubelet"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &gameplanev1alpha1.GameTemplate{}
+	tmpl.Spec.ConfigFiles = []gameplanev1alpha1.ConfigFile{{Path: ".env"}, {Path: ".config/a.cfg"}}
+	tmpl.Spec.Security = &gameplanev1alpha1.GameSecuritySpec{FSGroup: ptrTo(int64(os.Getgid()))}
+	tmpl.Spec.Storage.MountPath = data
+	c := buildConfigInitContainer("", tmpl)
+
+	run := func(stagingDir string) ([]byte, error) {
+		script := strings.ReplaceAll(c.Args[0], configFilesStagingPath, "'"+stagingDir+"'")
+		return exec.CommandContext(t.Context(), "/bin/sh", "-c", script).CombinedOutput()
+	}
+	if out, err := run(staging); err != nil {
+		t.Fatalf("bootstrap: %v %s", err, out)
+	}
+	if got, err := os.ReadFile(filepath.Join(data, ".env")); err != nil || string(got) != "A=1" {
+		t.Fatalf("dot file not copied: %q %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(data, ".config", "a.cfg")); err != nil || string(got) != "b=2" {
+		t.Fatalf("dot folder not copied: %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "..data")); err == nil {
+		t.Fatal("kubelet ..data entry copied into the data volume")
+	}
+	if info, err := os.Stat(filepath.Join(data, ".env")); err != nil || info.Mode().Perm()&0o020 == 0 {
+		t.Fatalf("dot file not made group-writable: %v %v", info, err)
+	}
+
+	onlyDot := filepath.Join(dir, "only-dot")
+	if err := os.MkdirAll(onlyDot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(onlyDot, ".env"), []byte("C=3"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(onlyDot); err != nil {
+		t.Fatalf("staging with only dot entries failed: %v %s", err, out)
+	}
+	if got, err := os.ReadFile(filepath.Join(data, ".env")); err != nil || string(got) != "C=3" {
+		t.Fatalf("dot file from the dot-only staging not copied: %q %v", got, err)
+	}
+}
+
 func TestBuildConfigInitContainer_NoChmodWithoutFSGroup(t *testing.T) {
 	// Test 1: no Security block at all
 	tmpl1 := &gameplanev1alpha1.GameTemplate{}

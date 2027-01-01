@@ -398,6 +398,10 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 			Namespace: nc.Namespace,
 			Name:      fmt.Sprintf("%s-0", gs.Name),
 		}, &pod); err != nil {
+			// A stopped server has no pod; failing now stops the capture from waiting and starting on a later start.
+			if apierrors.IsNotFound(err) {
+				return r.fail(ctx, &nc, "target game Pod does not exist; start the server before capturing")
+			}
 			return ctrl.Result{}, fmt.Errorf("get game pod for ephemeral container injection: %w", err)
 		}
 		owned, err := capturePodOwnedBy(ctx, r.nodeReader(), &gs, &pod)

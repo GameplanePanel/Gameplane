@@ -127,9 +127,14 @@ function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history
     const mode = history ? "replay" : "live";
     const file = subscription.stream === "file";
     const path = file ? Logs.fileStreamPath(name, ns, mode) : Logs.podStreamPath(name, ns, mode);
+    // A replay socket that reconnects starts again from the beginning of the log.
+    let replaying = false;
     const sock = openWS(path, {
       onOpen: () => update(state => ({ ...state, connected: true })),
-      onClose: () => update(state => ({ ...state, connected: false })),
+      onClose: () => {
+        replaying = history;
+        update(state => ({ ...state, connected: false }));
+      },
       onStatus: (status, info) => {
         if (status === "open") {
           update(state => ({ ...state, streamFailed: false }));
@@ -140,8 +145,12 @@ function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history
       },
       onMessage: (data) => {
         if (typeof data !== "string") return;
+        const replace = replaying;
+        replaying = false;
+        // Each frame ends with one newline. Drop only that terminator so it does not add an empty row.
+        const body = data.indexOf("\n") === data.length - 1 ? data.replace(/\r?\n$/, "") : data;
         update(state => {
-          const next = state.lines.concat(data.split(/\r?\n/));
+          const next = (replace ? [] : state.lines).concat(body.split(/\r?\n/));
           return { ...state, lines: next.length > MAX_LINES ? next.slice(-MAX_LINES) : next };
         });
       },

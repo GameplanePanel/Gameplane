@@ -111,3 +111,17 @@ func TestOCICredentialFuncMatchesRegistryHost(t *testing.T) {
 		t.Fatalf("Secret without a docker config gave a credential")
 	}
 }
+
+// oras-go asks the credential function for the dial host, which is
+// registry-1.docker.io for a docker.io source.
+func TestOCICredentialFuncMatchesDockerHubDialHost(t *testing.T) {
+	cfg := `{"auths":{"docker.io":{"auth":"` + base64.StdEncoding.EncodeToString([]byte("robot:pw")) + `"}}}`
+	creds, err := ociCredentialFunc(map[string][]byte{corev1.DockerConfigJsonKey: []byte(cfg)}, "docker.io")
+	if err != nil {
+		t.Fatalf("ociCredentialFunc: %v", err)
+	}
+	got, err := creds(context.Background(), "registry-1.docker.io")
+	if err != nil || got.Username != "robot" || got.Password != "pw" {
+		t.Fatalf("registry-1.docker.io credential = %+v, %v", got, err)
+	}
+}

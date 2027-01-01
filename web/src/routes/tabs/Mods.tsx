@@ -113,7 +113,11 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
   const updateAllowed = useServerActionDecisions(resourceTarget, updateRequests);
   const canUpdateAll = updateByName.size > 0 && [...updateByName.keys()].every(id => updateAllowed("update:" + id));
   const running = useRef<AbortController | null>(null);
-  useEffect(() => () => running.current?.abort(), [resourceTarget, canUpdateAll]);
+  // A refreshed list can drop finished items and briefly reset the decision for the rest. Only a changed
+  // target, a lost update permission or unmount cancels the run.
+  useEffect(() => () => running.current?.abort(), [resourceTarget]);
+  const mayUpdate = can("update");
+  useEffect(() => { if (!mayUpdate) running.current?.abort(); }, [mayUpdate]);
 
   // Install stays on the browse page (so you can add several); the banner
   // reports each result and the installed list refreshes underneath.

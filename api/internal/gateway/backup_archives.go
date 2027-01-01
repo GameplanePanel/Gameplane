@@ -113,6 +113,9 @@ func (h *handler) serveBackupExport(w http.ResponseWriter, req *http.Request, ta
 		return
 	}
 	defer transport.CloseIdleConnections()
+	// restic can wait for the repository lock before the first byte. ctx
+	// still ends the request on client disconnect or peer expiry.
+	transport.ResponseHeaderTimeout = 0
 	upstreamURL := archiveWorkerURL(export.Status.ServiceName, target.Namespace, "export", target.ExportUID)
 	resp, err := workerconn.Do(ctx, transport.RoundTrip, func(rctx context.Context, _ io.Reader) (*http.Request, error) {
 		return http.NewRequestWithContext(rctx, http.MethodGet, upstreamURL, nil)

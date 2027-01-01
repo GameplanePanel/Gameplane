@@ -143,6 +143,8 @@ export function BuildModuleDialog({
   const [targetSource, setTargetSource] = useState(sources[0] ?? "");
   const [targetUID, setTargetUID] = useState(sourceUIDs?.get(targetSource));
   const validationSeqRef = useRef(0);
+  // Inputs the current YAML buffers were scaffolded from; Back then Next keeps hand edits.
+  const [scaffoldedInputs, setScaffoldedInputs] = useState("");
 
   const nameInputId = useId();
   const displayNameInputId = useId();
@@ -170,6 +172,7 @@ export function BuildModuleDialog({
       setModuleYaml("");
       setTemplateYaml("");
       setReadmeMd("");
+      setScaffoldedInputs("");
       setSimMemory("8Gi");
       setValidationResult(null);
       setPreviewResult(null);
@@ -252,6 +255,11 @@ export function BuildModuleDialog({
 
   async function goToStep3() {
     if (blocked || busy) return;
+    const inputs = JSON.stringify([cluster, name, displayName, archetype, image, ports, categories, summary, storageSize, storageMountPath]);
+    if (inputs === scaffoldedInputs && moduleYaml) {
+      setStep(3);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -285,6 +293,7 @@ export function BuildModuleDialog({
         setValidationResult(valRes);
         setPreviewResult(prevRes);
       }
+      setScaffoldedInputs(inputs);
       setStep(3);
     } catch (err) {
       setError(err instanceof APIError ? err.body || err.message : (err as Error).message);

@@ -188,6 +188,11 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		return
 	}
 	scopeID, err := resolveReviewedScope(req.Context(), resolver, body.Cluster, body.Namespace)
+	offline := errors.Is(err, errWorkloadUnreachable) && body.Operation == "revoke" && actor.IsPrimaryAdmin()
+	if offline {
+		// Removal only: the stored identity is enough, so an unreachable cluster must not block it.
+		scopeID, err = h.storedBindingScope(req.Context(), subject, body.RoleName, body.Cluster, body.Namespace)
+	}
 	if err != nil {
 		workloadError(w, req, err)
 		return
@@ -220,7 +225,7 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		workloadError(w, req, err)
 		return
 	}
-	if !a.mayBind(scopeID, "bindings:"+body.Operation) || body.ReplaceRole != "" && !a.mayBind(scopeID, "bindings:revoke") || actor.ID == subject && !a.user.IsPrimaryAdmin() {
+	if offline && !a.user.IsPrimaryAdmin() || !a.mayBind(scopeID, "bindings:"+body.Operation) || body.ReplaceRole != "" && !a.mayBind(scopeID, "bindings:revoke") || actor.ID == subject && !a.user.IsPrimaryAdmin() {
 		workloadError(w, req, errScopeDenied)
 		return
 	}
@@ -284,6 +289,20 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		return
 	}
 	writeJSONCreated(w, bindingDTO{RoleName: body.RoleName, Namespace: scopeID.Namespace, Cluster: scopeID.Cluster, Kind: "workload", RegistrationUID: scopeID.RegistrationUID, NamespaceUID: scopeID.NamespaceUID})
+}
+
+// storedBindingScope reads the identity recorded with an existing workload binding, for removals while the cluster is unreachable.
+func (h *userHandler) storedBindingScope(ctx context.Context, subject int64, role, cluster, namespace string) (scope.WorkloadIdentity, error) {
+	id := scope.WorkloadIdentity{Cluster: cluster, Namespace: namespace}
+	err := h.db.DB.QueryRowContext(ctx, `SELECT registration_uid,namespace_uid FROM user_role_bindings WHERE user_id=? AND role_name=? AND cluster=? AND namespace=? AND binding_kind='workload'`,
+		subject, role, cluster, namespace).Scan(&id.RegistrationUID, &id.NamespaceUID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return id, errScopeRoleMissing
+	}
+	if err != nil {
+		return id, fmt.Errorf("read stored binding scope: %w", err)
+	}
+	return id, nil
 }
 
 type bindingChange struct {

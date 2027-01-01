@@ -381,6 +381,27 @@ func (r *GameServerReconciler) buildFilesPod(
 	return pod, nil
 }
 
+// filesPodMountsActiveVolumes reports whether the pod mounts the server's data
+// claim and the mod claim of its current version. A pod with no data claim is
+// malformed, so it is replaced as well.
+func filesPodMountsActiveVolumes(pod *corev1.Pod, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion) bool {
+	want, got, hasData := "", "", false
+	if v := modVolume(gs, tmpl, ver); v != nil {
+		want = v.PersistentVolumeClaim.ClaimName
+	}
+	for _, v := range pod.Spec.Volumes {
+		if v.PersistentVolumeClaim == nil {
+			continue
+		}
+		if v.PersistentVolumeClaim.ClaimName == gs.Name+"-data" {
+			hasData = true
+			continue
+		}
+		got = v.PersistentVolumeClaim.ClaimName
+	}
+	return hasData && want == got
+}
+
 // reconcileFilesPod keeps the file-only pod in step with the server. It exists
 // only while the server has no replicas, a file operation is still inside the
 // idle timeout, and no lifecycle owner holds the volumes. It is created only
@@ -416,7 +437,8 @@ func (r *GameServerReconciler) reconcileFilesPod(
 		if pod.DeletionTimestamp != nil {
 			return filesPodGoneRequeue, nil
 		}
-		if pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+		// Pod volumes are immutable, so a pod built for another version must be replaced.
+		if pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded || !filesPodMountsActiveVolumes(pod, gs, tmpl, ver) {
 			if err := r.deleteIfControlledBy(ctx, gs, pod); err != nil {
 				return 0, fmt.Errorf("delete finished files pod: %w", err)
 			}

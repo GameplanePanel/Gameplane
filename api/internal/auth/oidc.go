@@ -3,7 +3,9 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -912,7 +915,7 @@ func createLinkedUser(ctx context.Context, tx *sql.Tx, issuer string, p oidcProf
 	// Find a username that doesn't collide with an existing local user.
 	// Suffix with a short piece of the OIDC subject on conflict — keeps
 	// the username recognizable while guaranteeing uniqueness.
-	username, err := pickUniqueUsername(ctx, tx, p.baseUsername(), p.Sub)
+	username, err := pickUniqueUsername(ctx, tx, p.baseUsername(), p.Sub, 0)
 	if err != nil {
 		return nil, fmt.Errorf("pick username: %w", err)
 	}
@@ -1128,26 +1131,40 @@ func (o *OIDC) syncSSORole(ctx context.Context, tx *sql.Tx, userID int64, newRol
 	return out, nil
 }
 
-// pickUniqueUsername returns base if no existing user has that username,
-// otherwise returns base with a short suffix derived from sub. Uses the
-// transaction so the check and the caller's INSERT see a consistent view.
-func pickUniqueUsername(ctx context.Context, tx *sql.Tx, base, sub string) (string, error) {
-	var existing int64
-	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE username = ?`, base).Scan(&existing)
-	if err != nil {
-		return "", err
+// pickUniqueUsername returns the first free name of base and its suffixed forms; self (0 when creating) is not counted.
+// Subjects often share a long prefix, so later suffixes come from a hash of sub; tx keeps the check and the write consistent.
+func pickUniqueUsername(ctx context.Context, tx *sql.Tx, base, sub string, self int64) (string, error) {
+	sum := sha256.Sum256([]byte(sub))
+	digest := hex.EncodeToString(sum[:])
+	candidates := []string{
+		base,
+		base + "+" + subPrefix(sub, 8),
+		base + "+" + digest[:8],
+		base + "+" + digest[:16],
+		base + "+" + digest,
 	}
-	if existing == 0 {
-		return base, nil
+	for _, name := range candidates {
+		var taken int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE username = ? AND id <> ?`, name, self).Scan(&taken); err != nil {
+			return "", err
+		}
+		if taken == 0 {
+			return name, nil
+		}
 	}
-	// Use the first 8 chars of sub as the tiebreaker. OIDC subs are
-	// opaque but usually long; 8 chars is enough to disambiguate in
-	// practice without exposing the whole subject identifier.
-	suffix := sub
-	if len(suffix) > 8 {
-		suffix = suffix[:8]
+	return "", errors.New("no free username for this subject")
+}
+
+// subPrefix returns at most n bytes of sub, shortened to a rune boundary.
+func subPrefix(sub string, n int) string {
+	if len(sub) <= n {
+		return sub
 	}
-	return base + "+" + suffix, nil
+	cut := n
+	for cut > 0 && !utf8.RuneStart(sub[cut]) {
+		cut--
+	}
+	return sub[:cut]
 }
 
 // oidcProfile holds the identity claims Gameplane reads from the ID token
@@ -1277,7 +1294,7 @@ func refreshProfile(ctx context.Context, tx *sql.Tx, u *User, issuer string, p o
 		}
 	}()
 	if renaming {
-		newUsername, err = pickUniqueUsername(ctx, tx, p.baseUsername(), p.Sub)
+		newUsername, err = pickUniqueUsername(ctx, tx, p.baseUsername(), p.Sub, u.ID)
 		if err != nil {
 			return fmt.Errorf("pick username: %w", err)
 		}

@@ -456,6 +456,32 @@ func TestWakeWindowDue_FiresAtMostOncePerSleep(t *testing.T) {
 	}
 }
 
+// TestWakeWindowDue_NeverFiringWindowIsNotDue: a cron that never matches must not
+// wake a sleeping server, while a real window next to it still counts.
+func TestWakeWindowDue_NeverFiringWindowIsNotDue(t *testing.T) {
+	t.Parallel()
+
+	asleep := baseTime
+	due, next, err := wakeWindowDue([]string{"0 0 30 2 *"}, asleep, asleep.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if due {
+		t.Fatal("due = true for a window that never fires")
+	}
+	if !next.IsZero() {
+		t.Errorf("next = %v, want zero when no window fires", next)
+	}
+
+	due, _, err = wakeWindowDue([]string{"0 0 30 2 *", "0 9 * * *"}, baseTime.Add(-30*time.Minute), baseTime.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !due {
+		t.Fatal("due = false; the 09:00 window passed during the sleep")
+	}
+}
+
 func TestIdleDecide_DefaultsToThirtyMinutesWhenUnset(t *testing.T) {
 	t.Parallel()
 

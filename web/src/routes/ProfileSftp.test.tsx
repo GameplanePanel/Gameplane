@@ -347,6 +347,32 @@ describe("ProfileSftpPage", () => {
     await waitFor(() => expect(removedId).toBe("7"));
   });
 
+  it("shows why removing a key failed and keeps the dialog open", async () => {
+    mockSftpSelf(selfBody());
+    server.use(
+      http.delete("/users/me/sftp/keys/:id", () => new HttpResponse(null, { status: 500 })),
+    );
+    renderWithQuery(<ProfileSftpPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /Remove/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("shows why revoking the password failed and keeps the dialog open", async () => {
+    mockSftpSelf(selfBody());
+    server.use(
+      http.delete("/users/me/sftp/password", () => new HttpResponse(null, { status: 500 })),
+    );
+    renderWithQuery(<ProfileSftpPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /Revoke/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
   it("shows the SFTP username row with the Default tag and builds the forms from loginName", async () => {
     mockSftpSelf(selfBody({ loginName: "Alice Smith".replace(" ", "_") }));
     renderWithQuery(<ProfileSftpPage />);

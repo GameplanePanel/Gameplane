@@ -575,7 +575,8 @@ function describeAudit(intl: ReturnType<typeof useOptionalIntl>, e: AuditEvent):
   if (e.path.includes(":start")) return intl.formatMessage({ id: "web.routes.dashboard.audit_started", defaultMessage: "{actor} started{target}", description: "Dashboard: activity line for a server start; {actor} is the username, {target} is the audited object preceded by a space, or empty" }, { actor, target });
   if (e.path.includes(":stop")) return intl.formatMessage({ id: "web.routes.dashboard.audit_stopped", defaultMessage: "{actor} stopped{target}", description: "Dashboard: activity line for a server stop; {actor} is the username, {target} is the audited object preceded by a space, or empty" }, { actor, target });
   if (e.path.includes(":restart")) return intl.formatMessage({ id: "web.routes.dashboard.audit_restarted", defaultMessage: "{actor} restarted{target}", description: "Dashboard: activity line for a server restart; {actor} is the username, {target} is the audited object preceded by a space, or empty" }, { actor, target });
-  if (e.path.includes("/backups")) return intl.formatMessage({ id: "web.routes.dashboard.audit_backed_up", defaultMessage: "{actor} backed up{target}", description: "Dashboard: activity line for a backup; {actor} is the username, {target} is the audited object preceded by a space, or empty" }, { actor, target });
+  // Only creating a backup is "backed up"; deletes and downloads of backups are audited on the same path.
+  if (e.path.includes("/backups") && e.method === "POST") return intl.formatMessage({ id: "web.routes.dashboard.audit_backed_up", defaultMessage: "{actor} backed up{target}", description: "Dashboard: activity line for a backup; {actor} is the username, {target} is the audited object preceded by a space, or empty" }, { actor, target });
   if (e.path.includes("/users")) return intl.formatMessage({ id: "web.routes.dashboard.audit_updated_user", defaultMessage: "{actor} updated a user{target}", description: "Dashboard: activity line for a user change; {actor} is the username, {target} is the audited object preceded by a space, or empty" }, { actor, target });
   const verb =
     e.method === "DELETE"
@@ -592,7 +593,7 @@ function actionIcon(e: AuditEvent): { icon: LucideIcon; accent: string } {
   if (e.path.includes(":start")) return { icon: Play, accent: "text-success" };
   if (e.path.includes(":stop")) return { icon: Square, accent: "text-muted" };
   if (e.path.includes(":restart")) return { icon: RotateCw, accent: "text-warning" };
-  if (e.path.includes("/backups")) return { icon: Archive, accent: "text-violet" };
+  if (e.path.includes("/backups") && e.method === "POST") return { icon: Archive, accent: "text-violet" };
   if (e.path.includes("/users")) return { icon: UserPlus, accent: "text-primary" };
   if (e.method === "DELETE") return { icon: Trash2, accent: "text-danger" };
   if (e.method === "POST") return { icon: Plus, accent: "text-success" };
