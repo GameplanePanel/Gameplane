@@ -5,7 +5,7 @@
   "x": 1640,
   "y": 114509,
   "width": 1440,
-  "height": 1077,
+  "height": 1097,
   "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
   "layout": {
     "mode": "HORIZONTAL",
@@ -24,7 +24,7 @@
       "x": 0,
       "y": 0,
       "width": 260,
-      "height": 1077,
+      "height": 1097,
       "component": "Gameplane/App Sidebar",
       "componentId": "1:234",
       "fills": [{"type": "SOLID", "color": "#F8DDE9"}],
@@ -66,7 +66,7 @@
       "x": 260,
       "y": 0,
       "width": 1180,
-      "height": 1077,
+      "height": 1097,
       "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
       "layout": {
         "mode": "VERTICAL",
@@ -364,7 +364,7 @@
           "x": 0,
           "y": 64,
           "width": 1180,
-          "height": 1013,
+          "height": 1033,
           "layout": {
             "mode": "VERTICAL",
             "gap": 24,
@@ -404,7 +404,7 @@
               "x": 24,
               "y": 101,
               "width": 1132,
-              "height": 888,
+              "height": 908,
               "layout": {
                 "mode": "HORIZONTAL",
                 "gap": 24,
@@ -457,7 +457,7 @@
                   "x": 244,
                   "y": 0,
                   "width": 888,
-                  "height": 888,
+                  "height": 908,
                   "layout": {
                     "mode": "VERTICAL",
                     "gap": 16,
@@ -474,7 +474,7 @@
                       "x": 0,
                       "y": 0,
                       "width": 888,
-                      "height": 888,
+                      "height": 908,
                       "component": "Gameplane/Add-ons Panel",
                       "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
                       "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
@@ -493,6 +493,8 @@
                       "texts": [
                         "Add-ons",
                         "Optional parts of Gameplane. Each one is a Helm chart of its own that you install next to the panel, in the same namespace.",
+                        "To install add-ons from this page, set addonInstaller.enabled in the main chart. It adds a Pod with rights close to cluster admin.",
+                        "How to turn it on",
                         "DNS",
                         "Publishes server addresses as DNS records, through a provider or a hosted zone.",
                         "0.8.0",

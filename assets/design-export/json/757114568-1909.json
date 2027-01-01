@@ -457,7 +457,7 @@
                   "x": 244,
                   "y": 0,
                   "width": 888,
-                  "height": 644,
+                  "height": 664,
                   "layout": {
                     "mode": "VERTICAL",
                     "gap": 16,
@@ -474,7 +474,7 @@
                       "x": 0,
                       "y": 0,
                       "width": 888,
-                      "height": 644,
+                      "height": 664,
                       "component": "Gameplane/Add-ons Panel",
                       "fills": [{"type": "SOLID", "color": "#1C1A20"}],
                       "strokes": [{"type": "SOLID", "color": "#2C2932"}],
@@ -493,6 +493,8 @@
                       "texts": [
                         "Add-ons",
                         "Optional parts of Gameplane. Each one is a Helm chart of its own that you install next to the panel, in the same namespace.",
+                        "To install add-ons from this page, set addonInstaller.enabled in the main chart. It adds a Pod with rights close to cluster admin.",
+                        "How to turn it on",
                         "DNS",
                         "Publishes server addresses as DNS records, through a provider or a hosted zone.",
                         "0.8.0",
