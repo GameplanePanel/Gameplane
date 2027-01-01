@@ -14,6 +14,10 @@ replace github.com/GameplanePanel/gameplane/gp-module => ../gp-module
 
 replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
 
+// modulenotes reads module changelogs (spec 059); an in-repo module (no
+// published version) resolved locally.
+replace github.com/GameplanePanel/gameplane/modulenotes => ../modulenotes
+
 replace github.com/GameplanePanel/gameplane/i18n => ../i18n
 
 replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg

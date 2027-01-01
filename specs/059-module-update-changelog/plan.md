@@ -6,7 +6,7 @@
 
 ## Summary
 
-A module gains one optional file, `changelog.yaml`, with a note per version. Each version carries the full history, so the newest bundle is enough to show everything a reader skipped. The operator reads the file when it indexes a source and when it installs a module, and keeps both copies in the cluster. It also holds modules that follow the newest version before an important note. The API builds the update window from those copies and refuses an unconfirmed important update. The dashboard shows the window, the module's history and a notice on each server concerned.
+A module gains one optional file, `changelog.yaml`, with a note per version. Each version carries the full history, so the newest bundle is enough to show everything a reader skipped. The operator reads the file when it indexes a source and when it installs a module, and keeps both copies in the cluster. It also holds modules that follow the newest version before an important note. The API builds the update window from those copies and offers an update call that refuses an unconfirmed important update. The dashboard shows the window, the module's history and a notice on each server concerned.
 
 ```mermaid
 flowchart LR
@@ -184,7 +184,7 @@ GitHub stacked pull requests, each green by itself. Mergeable only as a stack.
 | 7 | e2e bucket, remaining docs | |
 | module repo | Notes for all modules, `validate.py`, `build.sh`, `--pin` | After PR 1 merges, with its commit as `GAMEPLANE_REF`; then the `modules` pointer bump |
 
-PR 2 and the module repository change must be in the same Gameplane release, or the hold has nothing to act on. PRs 1, 2, 3, 5 and 6 each add a file to `changelog/unreleased/`. PR 3's says that scripts updating a module through the API get a refusal when an important note is not confirmed.
+PR 2 and the module repository change must be in the same Gameplane release, or the hold has nothing to act on. PRs 1, 2, 3, 5 and 6 each add a file to `changelog/unreleased/`. PR 3's describes the new update call and says that scripts on the existing one keep working.
 
 ### Spec 039 (OD-3)
 

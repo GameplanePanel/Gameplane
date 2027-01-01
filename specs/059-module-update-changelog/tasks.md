@@ -23,7 +23,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 - [ ] T001 After #1237 merges, check every path, function and fact named in `specs/059-module-update-changelog/plan.md`, `research.md` and `contracts/` against fresh `origin/master`, and correct them. At least: `gp-module/internal` moved to `gp-module/pkg`; the new permission for reading modules, updating modules, seeing and changing a server, written into `contracts/rest-api.md`; the catalog and its rows (R10); the routes and pages that spec 039 rewrote
 - [ ] T002 Write the implementation brief (AGENTS.md rule 18) to `/mnt/project-files/notes/059/brief.md`: exact files, functions and before/after shapes per pull request; list every existing test that must change and ask for sign-off on one card
-- [ ] T003 Create the Go module `modulenotes/` (`go.mod`, `.testcoverage.yml` at 90, `system-deps.toml`, `specs.md`) and register it wherever `gameversion` is listed: `go.work`, `Makefile` (`GO_MODULES`), `.github/workflows/{ci,publish-edge,race-weekly}.yaml`, `.github/dependabot.yml`, `hack/auto_label.py`, `.coderabbit.yaml`, `operator/Dockerfile`, `api/Dockerfile`, `README.md`, `AGENTS.md`, `docs/layout.md`; run `make devcontainers`
+- [x] T003 Create the Go module `modulenotes/` (`go.mod`, `.testcoverage.yml` at 90, `system-deps.toml`, `specs.md`) and register it wherever `gameversion` is listed: `go.work`, `Makefile` (`GO_MODULES`), `.github/workflows/{ci,publish-edge,race-weekly}.yaml`, `.github/dependabot.yml`, `hack/auto_label.py`, `.coderabbit.yaml`, `operator/Dockerfile`, `api/Dockerfile`, `README.md`, `AGENTS.md`, `docs/layout.md`; run `make devcontainers`
 
 ---
 
@@ -31,12 +31,12 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 **Purpose**: a module can carry notes, and the operator stores the offered ones.
 
-- [ ] T004 Implement `Parse` in `modulenotes/changelog.go`: strict keys and `apiVersion`, all rules and limits of `contracts/changelog-file.md`, errors that name the line or version; releases not newest first are sorted and reported separately so `gp-module` can refuse them
-- [ ] T005 Implement `Between`, `Important`, `Missing` and `Fingerprint` in `modulenotes/ranges.go` (data-model "Module history"); versions compare by semantic precedence, build metadata ignored
-- [ ] T006 [P] Unit tests in `modulenotes/changelog_test.go` and `modulenotes/ranges_test.go`: each limit at and just over its value, repeated versions, prereleases, a skipped version, an empty range, a fingerprint that changes with the text, the version or the important mark
-- [ ] T007 [P] In `bundlefetch/oci/bundle.go` add the layer title `changelog.yaml`, its media type and the 256 KiB cap; an oversized layer becomes a marker, as for translations, and never fails the pull; tests in new `bundlefetch/oci/changelog_test.go`
+- [x] T004 Implement `Parse` in `modulenotes/changelog.go`: strict keys and `apiVersion`, all rules and limits of `contracts/changelog-file.md`, errors that name the line or version; releases not newest first are sorted and reported separately so `gp-module` can refuse them
+- [x] T005 Implement `Between`, `Important`, `Missing` and `Fingerprint` in `modulenotes/ranges.go` (data-model "Module history"); versions compare by semantic precedence, build metadata ignored
+- [x] T006 [P] Unit tests in `modulenotes/changelog_test.go` and `modulenotes/ranges_test.go`: each limit at and just over its value, repeated versions, prereleases, a skipped version, an empty range, a fingerprint that changes with the text, the version or the important mark
+- [x] T007 [P] In `bundlefetch/oci/bundle.go` add the layer title `changelog.yaml`, its media type and the 256 KiB cap; an oversized layer becomes a marker, as for translations, and never fails the pull; tests in new `bundlefetch/oci/changelog_test.go`
 - [ ] T008 Add `Changelog` to `Bundle` in `operator/internal/modsrc/bundle.go` and read the file in `operator/internal/modsrc/{dir,upload}.go`, so OCI, Git, HTTP, local and uploaded sources all carry it (FR-003); tests in new `operator/internal/modsrc/bundle_changelog_test.go`, one per kind of source and one oversized file
-- [ ] T009 Include `changelog.yaml` in the archive and in the registry push in `gp-module/internal/packager/packager.go`; tests in new `gp-module/internal/packager/changelog_test.go`
+- [x] T009 Include `changelog.yaml` in the archive and in the registry push in `gp-module/internal/packager/packager.go`; tests in new `gp-module/internal/packager/changelog_test.go`
 - [ ] T010 Add `homepage`, `changelogState` and `importantVersions` (at most 50) to the catalog entry in `operator/api/v1alpha1/modulesource_types.go` (data-model); run `make generate && make manifests`, commit all generated files together, and check that the packaged chart stays under its size limit
 - [ ] T011 Add the optional interface that returns the bundles read during an index in `operator/internal/modsrc/fetcher.go` and implement it in the five fetchers; `Fetcher` itself does not change, and a fetcher without it falls back to `Pull` (R3)
 - [ ] T012 In new `operator/internal/controller/modulesource_changelog.go` store the offered notes per `contracts/cluster-objects.md`: only when the digest changed, after the signature check when the source has a signature rule (`Unverified` and no text when it fails, FR-026), ConfigMap before status, never over a ConfigMap Gameplane does not own, and remove the ConfigMaps of modules that left the catalog; call it from `modulesource_controller.go`
@@ -57,9 +57,9 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 - [ ] T014 [US1] In `api/internal/handlers/modules.go` give the catalog one row per installed copy and add `changelogState`, `updateVersion` (from the copy's own source), `updateImportant` and `heldUpdate` (R10, contract `GET /modules/catalog`); no extra cluster read
 - [ ] T015 [US1] Build the update window in new `api/internal/handlers/module_changelog.go`: notes between installed and offered, missing versions, state, fingerprint, `requiresConfirmation`, `https` homepage; stored text whose digest differs from the status counts as unreadable; mount `GET /modules/{name}/update`
 - [ ] T016 [US1] Add the servers of the window in `api/internal/handlers/module_changelog.go`: `restarts`, `next-start` or `waits` from the server's state and rollout policy (R7), names only for servers the reader may see, the rest counted
-- [ ] T017 [US1] In `PATCH /modules/{name}` (`api/internal/handlers/modules.go`) accept `confirm`, refuse with `409` and the window content as in the contract, and set the fixed version to the one confirmed (FR-012, FR-013); requests without an important or unreadable note stay exactly as today
+- [ ] T017 [US1] Add `POST /modules/{name}/update` (OD-4): accept `confirm`, refuse with `409` and the window content as in the contract, and set the fixed version to the one confirmed (FR-012, FR-013). `PATCH /modules/{name}` keeps its behaviour and only gains `importantNotes` in its answer
 - [ ] T018 [US1] Add the event `module.update_confirmed` and its target in new `api/internal/audit/modules.go`; write it before the change and stop the update when it cannot be written (FR-024)
-- [ ] T019 [P] [US1] API tests in new `api/internal/handlers/module_changelog_test.go` and `api/internal/audit/modules_test.go`: each state, two copies of one module, two sources offering it, hidden servers, missing and outdated confirmation, moving to an older or the same version, a script with only `version`, failed audit write, the rights of each route
+- [ ] T019 [P] [US1] API tests in new `api/internal/handlers/module_changelog_test.go` and `api/internal/audit/modules_test.go`: each state, two copies of one module, two sources offering it, hidden servers, missing and outdated confirmation, moving to an older or the same version, a script on `PATCH` that is never refused, failed audit write, the rights of each route
 
 ### Dashboard
 
@@ -84,7 +84,7 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 - [ ] T027 [US2] Use it in `operator/internal/controller/module_controller.go`: a held module stays `Ready` on its version, records `heldUpdate`, does not flicker to `Pulling` and is not downloaded again while the held digest is the same; check the notes of the downloaded bundle too, so a source that changed after its index cannot slip through
 - [ ] T028 [US2] Envtests in new `operator/internal/controller/module_changelog_envtest_test.go`: the five scenarios of the story, `acceptedVersion` below, at and above the held version, a fixed version set while held, damaged notes, a deleted offered version, two copies with separate holds
 - [ ] T029 [P] [US2] Add the gauge `gameplane_modules_held` in `operator/internal/controller/metrics_fleet.go` and describe it in `docs/monitoring.md`; test in new `metrics_modules_held_test.go`
-- [ ] T030 [US2] In `api/internal/handlers/modules.go` accept `confirm` without `version` for a following module: set `spec.acceptedVersion`, leave `spec.version` empty (FR-017), same refusals and audit entry; tests in new `api/internal/handlers/module_confirm_following_test.go`
+- [ ] T030 [US2] In `POST /modules/{name}/update` accept `confirm` without `version` for a following module: set `spec.acceptedVersion`, leave `spec.version` empty (FR-017), same refusals and audit entry; tests in new `api/internal/handlers/module_confirm_following_test.go`
 - [ ] T031 [US2] Show the waiting state, its version and reason on `web/src/components/modules/ModuleCard.tsx`, and open the update window with **Review update**; tests in new `ModuleCard_held.test.tsx`
 
 **Checkpoint**: quickstart 3 passes.
@@ -132,10 +132,10 @@ Tasks are grouped by story. The pull requests cut across the stories, so build i
 
 **Independent test**: quickstart 6.
 
-- [ ] T040 [US5] Add the rules `release-note-missing` (warning) and `changelog-invalid` (error, with the line) to `gp-module/internal/validator/{report,rules}.go`; tests in new `gp-module/internal/validator/changelog_test.go`
-- [ ] T041 [P] [US5] Write a first note in new modules in `gp-module/internal/scaffold/scaffold.go`; test in new `scaffold_changelog_test.go`
-- [ ] T042 [P] [US5] Generate the JSON schema of the file in `hack/gen-module-schema.py` (`make module-schema`), for the module repository's `.schema/changelog.schema.json`
-- [ ] T043 [P] [US5] Explain notes in `docs/module-authoring.md`: the file, the limits, when to mark one important, and what a good important note says (FR-007)
+- [x] T040 [US5] Add the rules `release-note-missing` (warning) and `changelog-invalid` (error, with the line) to `gp-module/internal/validator/{report,rules}.go`; tests in new `gp-module/internal/validator/changelog_test.go`
+- [x] T041 [P] [US5] Write a first note in new modules in `gp-module/internal/scaffold/scaffold.go`; test in new `scaffold_changelog_test.go`
+- [ ] T042 [P] [US5] Write the JSON schema of the file by hand in the module repository's `.schema/changelog.schema.json`, beside `module.schema.json`, which is hand-maintained too (`make module-schema` only generates the template schema)
+- [x] T043 [P] [US5] Explain notes in `docs/module-authoring.md`: the file, the limits, when to mark one important, and what a good important note says (FR-007)
 - [ ] T044 [US5] Keep the file on upload and refuse a damaged one in `api/internal/handlers/module_upload.go`; accept `changelogYaml` in `api/internal/handlers/modules_builder.go`; tests in new `module_upload_changelog_test.go` and `modules_builder_changelog_test.go`
 - [ ] T045 [US5] Add the note field with its important mark to `web/src/components/modules/BuildModuleDialog.tsx`; tests in new `BuildModuleDialog_changelog.test.tsx`
 
@@ -170,7 +170,7 @@ One GitHub stack, mergeable only as a stack. Build in this order.
 
 | PR | Tasks | Needs |
 |---|---|---|
-| 1 Notes file and author tools | T003 to T007, T009, T040 to T043 | T001, T002 |
+| 1 Notes file and author tools | T003 to T007, T009, T040, T041, T043 | T001, T002 |
 | 2 Operator | T008, T010 to T013, T025 to T029, T033, T034, T037 | PR 1 |
 | 3 API | T014 to T019, T030, T035, T038, T044 | PR 2 |
 | 4 Design | T032 | T001; can be drawn while 1 to 3 are built |
@@ -192,7 +192,7 @@ If a story is started alone:
 
 ## Parallel examples
 
-- **PR 1**: T007, T041, T042 and T043 touch separate folders once T004 and T005 exist.
+- **PR 1**: T007, T041 and T043 touch separate folders once T004 and T005 exist.
 - **PR 2**: T012 (source), T026 (hold) and T033 (server) are separate files after T010 and T025. T027 and T037 share files with T026 and follow it.
 - **PR 3**: T035 and T044 run beside T014 to T018, which share `modules.go` and `module_changelog.go`.
 - **PR 5**: T021 first; then T022, T039 and T045 are separate files. T023 and T031 both edit `ModuleCard.tsx`, one after the other.

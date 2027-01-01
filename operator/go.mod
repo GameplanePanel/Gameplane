@@ -6,6 +6,10 @@ go 1.27.3
 // in-repo module (no published version) resolved locally.
 replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
 
+// modulenotes reads module changelogs (spec 059); an in-repo module (no
+// published version) resolved locally.
+replace github.com/GameplanePanel/gameplane/modulenotes => ../modulenotes
+
 // addon is the in-repo contract of the add-on presence records (spec 058).
 replace github.com/GameplanePanel/gameplane/addon => ../addon
 
@@ -38,6 +42,7 @@ require (
 	dario.cat/mergo v1.0.2 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20250102033503-faa5f7b0171c // indirect
+	github.com/GameplanePanel/gameplane/modulenotes v0.0.0 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/ProtonMail/go-crypto v1.5.2 // indirect

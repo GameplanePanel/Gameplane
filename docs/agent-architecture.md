@@ -19,6 +19,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | **Gameproto** | `gameproto/specs.md` | Wire-protocol parsing (Minecraft/Terraria) to safely handle ping handshakes without corrupting game server connections. |
 | **Addon** | `addon/specs.md` | Add-on presence records (spec 058): the seven add-on names, record keys, decoder, version states and the reader of mounted records, and the contract of runs from the panel (short form, request, result); shared by the API, the operator and the add-on installer (`operator/cmd/addon-installer`, `operator/internal/addoninstall`). |
 | **Gameversion** | `gameversion/specs.md` | Custom game version resolver (spec 050): checks a typed version against a template's `customVersion` rule, picks its image range and names its mod volume; shared by operator, API and gp-module. |
+| **Modulenotes** | `modulenotes/specs.md` | Reads a module's `changelog.yaml` (spec 059): strict checks and limits, the notes between two versions, which are important, the fingerprint a confirmation names; shared by operator, API and gp-module. |
 
 ## Feature Add-ons & Sidecars
 

@@ -203,6 +203,20 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: "gomod"
+    directory: "/modulenotes"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "03:00"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    open-pull-requests-limit: 5
+    groups:
+      modulenotes-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "gomod"
     directory: "/bundlefetch"
     schedule:
       interval: "weekly"

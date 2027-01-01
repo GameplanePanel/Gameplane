@@ -28,8 +28,8 @@ Push only 1.0.0 first. Refresh the source after each push: `kubectl annotate mod
 
 ## 2. The API refuses too (US1)
 
-On a second copy at 1.0.0, send `PATCH /modules/<name>` with `{"version":"2.0.0"}`.
-**Expected**: `409`, `module_update_confirmation_required`, with the notes. The same call with `1.1.0` works.
+On a second copy at 1.0.0, send `POST /modules/<name>/update` with `{"version":"2.0.0"}`.
+**Expected**: `409`, `module_update_confirmation_required`, with the notes. The same call with `1.1.0` works. The older `PATCH /modules/<name>` with `{"version":"2.0.0"}` still installs it, and its answer has the notes under `importantNotes`.
 
 ## 3. A module that follows waits (US2)
 
