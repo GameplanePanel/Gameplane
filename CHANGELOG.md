@@ -68,8 +68,9 @@ experimental.
     before you upgrade. The new default is `auto`.
   - **With `--reuse-values`,** add `--set podSecurity.enforceRestricted=auto`
     to get the new behaviour.
-  - **Game namespaces you manage yourself:** label them `baseline` instead of
-    `restricted`.
+  - **Game namespaces you manage yourself:** with the new default `auto`, label
+    them `baseline` instead of `restricted`. With
+    `podSecurity.enforceRestricted=true`, keep the `restricted` label.
   - **Before you change a running install from `auto` to `true`,** stop the
     games that set no user.
 - **Check TXT records you imported from a zone file.** They were stored with
@@ -100,10 +101,11 @@ experimental.
   [the security notes](https://github.com/GameplanePanel/Gameplane/blob/v0.7.1/docs/security.md#installing-add-ons-from-the-panel-optional),
   then set `addonInstaller.enabled=true`. Each run is in the audit log
   (PR #1457).
-- **The HTTP API has versions:** every route also answers under `/api/v1`. The
-  addresses without a version keep working and mean v1, so scripts and apps
+- **The HTTP API has versions:** the panel's routes also answer under `/api/v1`.
+  The addresses without a version keep working and mean v1, so scripts and apps
   need no change. From now on v1 only gains things, and a breaking change gives
-  that route its own v2. See
+  that route its own v2. A few addresses, such as health checks, share links
+  and single sign-on, never get a version. The full list is in
   [API versioning](https://github.com/GameplanePanel/Gameplane/blob/v0.7.1/docs/api-versioning.md)
   (PR #1510).
 - **An alert when the telemetry receiver is down,**
