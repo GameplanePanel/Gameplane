@@ -34,6 +34,11 @@ const schedulerTick = 30 * time.Second
 // refreshTimeout bounds one scheduled refresh of one source.
 const refreshTimeout = 2 * time.Minute
 
+// storeTimeout bounds one catalog or sync status write. Those writes do not use
+// the refresh's own deadline, so a refresh that runs out of time still keeps the
+// themes it finished and records its result.
+const storeTimeout = 10 * time.Second
+
 // ruleSignature is the problem rule reported when a package fails its
 // signature policy. It is not a themepkg rule because themepkg validates the
 // package content only.
@@ -98,15 +103,20 @@ type keyless struct {
 	Identity string `json:"identity"`
 }
 
-// indexResult is what one pass over a source produced.
+// saveFunc stores the catalog row of one new or changed theme.
+type saveFunc func(db.ThemeCatalogEntry) error
+
+// indexResult is what one pass over a source produced. The catalog rows
+// themselves are stored through a saveFunc while the pass runs.
 type indexResult struct {
-	// entries are the catalog rows to upsert: new or changed themes only.
-	entries []db.ThemeCatalogEntry
 	// keep lists every theme name the source still offers. Catalog rows of
 	// other names are deleted; rows of kept names that failed to index stay.
 	keep []string
 	// failures are per-theme messages, without credentials.
 	failures []string
+	// unchecked counts the themes the pass did not finish because its context
+	// ended. Zero means a complete pass.
+	unchecked int
 }
 
 // Refresh re-indexes the source with the given name now, regardless of its
@@ -197,7 +207,10 @@ func effectiveInterval(seconds int) time.Duration {
 
 // refresh indexes one source and writes its catalog and sync status. With
 // recheck set, every theme is re-verified even when its digest is unchanged.
-// A source-level failure keeps the existing catalog and returns the error.
+// Each theme is stored as soon as it is checked. A refresh that reaches its
+// deadline keeps those themes, records that it ran out of time and returns an
+// error, so the source waits for its next interval and then goes on with the
+// rest. A source-level failure keeps the existing catalog and returns the error.
 func (s *Service) refresh(ctx context.Context, src db.ThemeSource, recheck bool) error {
 	unlock := s.lockSource(src.ID)
 	defer unlock()
@@ -235,23 +248,38 @@ func (s *Service) refresh(ctx context.Context, src db.ThemeSource, recheck bool)
 		known[e.Name] = e.Digest
 	}
 
-	res, err := s.index(ctx, src, known, recheck)
+	indexedAt := now.UTC().Format(time.RFC3339)
+	save := func(e db.ThemeCatalogEntry) error {
+		e.SourceID = src.ID
+		e.IndexedAt = indexedAt
+		wctx, cancel := storeContext(ctx)
+		defer cancel()
+		return s.store.UpsertThemeCatalogEntry(wctx, e)
+	}
+	res, err := s.index(ctx, src, known, recheck, save)
+	if err == nil && res.unchecked > 0 {
+		err = fmt.Errorf("the sync ran out of time with %d themes left to check; the next sync continues with them", res.unchecked)
+		if len(res.failures) > 0 {
+			err = fmt.Errorf("%w; %s", err, strings.Join(res.failures, "; "))
+		}
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// The panel is stopping or lost its leader role. That says nothing about
+		// the source, so its last result stays and the next leader refreshes it.
+		return fmt.Errorf("refresh theme source %q: %w", src.Name, ctx.Err())
+	}
 	if err != nil {
 		msg := redact(err.Error())
-		if serr := s.store.SetThemeSourceSync(ctx, src.ID, now, &msg); serr != nil {
+		wctx, cancel := storeContext(ctx)
+		defer cancel()
+		if serr := s.store.SetThemeSourceSync(wctx, src.ID, now, &msg); serr != nil {
 			s.logger.ErrorContext(ctx, "record theme source failure", "source", src.Name, "error", serr)
 		}
 		return fmt.Errorf("refresh theme source %q: %w", src.Name, err)
 	}
 
-	indexedAt := now.UTC().Format(time.RFC3339)
-	for _, e := range res.entries {
-		e.SourceID = src.ID
-		e.IndexedAt = indexedAt
-		if err := s.store.UpsertThemeCatalogEntry(ctx, e); err != nil {
-			return fmt.Errorf("refresh theme source %q: %w", src.Name, err)
-		}
-	}
+	ctx, cancel := storeContext(ctx)
+	defer cancel()
 	if err := s.store.DeleteThemeCatalogEntriesNotIn(ctx, src.ID, res.keep); err != nil {
 		return fmt.Errorf("refresh theme source %q: %w", src.Name, err)
 	}
@@ -266,9 +294,16 @@ func (s *Service) refresh(ctx context.Context, src db.ThemeSource, recheck bool)
 	return nil
 }
 
-// index dispatches on the source type. A returned error is a source-level
-// failure; per-theme failures are collected in the result.
-func (s *Service) index(ctx context.Context, src db.ThemeSource, known map[string]string, recheck bool) (indexResult, error) {
+// storeContext is the context of a write that must outlive the refresh's own
+// deadline: it keeps ctx's values, drops its cancellation and has storeTimeout.
+func storeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+}
+
+// index dispatches on the source type and stores every new or changed theme
+// with save. A returned error is a source-level failure; per-theme failures are
+// collected in the result.
+func (s *Service) index(ctx context.Context, src db.ThemeSource, known map[string]string, recheck bool, save saveFunc) (indexResult, error) {
 	var sp sourceSpec
 	if err := json.Unmarshal([]byte(src.Spec), &sp); err != nil {
 		return indexResult{}, fmt.Errorf("decode source settings: %w", err)
@@ -278,19 +313,21 @@ func (s *Service) index(ctx context.Context, src db.ThemeSource, known map[strin
 		return indexResult{}, err
 	}
 	if src.Type == "oci" {
-		return s.indexOCI(ctx, src, sp, cred, known, recheck)
+		return s.indexOCI(ctx, src, sp, cred, known, recheck, save)
 	}
 	loader, err := s.treeLoader(src.Type, sp, cred)
 	if err != nil {
 		return indexResult{}, err
 	}
-	return s.indexTree(ctx, loader, sp.Allow, known, recheck)
+	return s.indexTree(ctx, loader, sp.Allow, known, recheck, save)
 }
 
 // indexOCI lists the configured themes of an OCI source, pulls the latest
-// version of each and indexes it. A theme whose pull fails keeps its catalog
-// row and adds a failure. When every theme fails, the source fails.
-func (s *Service) indexOCI(ctx context.Context, src db.ThemeSource, sp sourceSpec, cred map[string][]byte, known map[string]string, recheck bool) (indexResult, error) {
+// version of each and indexes it. A theme whose digest is already known is not
+// downloaded. A theme whose pull fails keeps its catalog row and adds a failure.
+// When every theme fails, the source fails. When ctx ends, the theme in hand and
+// the ones after it are left unchecked.
+func (s *Service) indexOCI(ctx context.Context, src db.ThemeSource, sp sourceSpec, cred map[string][]byte, known map[string]string, recheck bool, save saveFunc) (indexResult, error) {
 	if sp.OCI == nil || sp.OCI.URL == "" {
 		return indexResult{}, errors.New("oci source has no url")
 	}
@@ -307,39 +344,74 @@ func (s *Service) indexOCI(ctx context.Context, src db.ThemeSource, sp sourceSpe
 		return indexResult{}, err
 	}
 
-	var out indexResult
+	out := indexResult{keep: append([]string(nil), sp.OCI.Themes...)}
+	checked := 0
 	for _, name := range sp.OCI.Themes {
-		out.keep = append(out.keep, name)
-		ref := source.OCIRef(sp.OCI.URL, name)
-		tags, err := source.ListVersions(ctx, cli, ref)
+		have := known[name]
+		if recheck {
+			have = ""
+		}
+		t, changed, err := pullLatest(ctx, cli, sp.OCI.URL, name, have)
+		if ctx.Err() != nil {
+			break
+		}
 		if err != nil {
 			out.failures = append(out.failures, fmt.Sprintf("theme %s: %v", name, err))
-			continue
 		}
-		source.SortVersionsDesc(tags)
-		version, ok := latestVersion(tags)
-		if !ok {
-			out.failures = append(out.failures, fmt.Sprintf("theme %s: no semver version", name))
-			continue
+		if changed {
+			entry, err := s.buildEntry(ctx, name, t.version, t.tags, t.digest, t.files, verifier, source.OCIRef(sp.OCI.URL, name))
+			if err != nil {
+				return indexResult{}, err
+			}
+			// The signature check may have failed only because time ran out, so
+			// this entry's status cannot be trusted.
+			if ctx.Err() != nil {
+				break
+			}
+			if err := save(entry); err != nil {
+				return indexResult{}, err
+			}
 		}
-		digest, files, err := source.PullFiles(ctx, cli, sp.OCI.URL, name, version)
-		if err != nil {
-			out.failures = append(out.failures, fmt.Sprintf("theme %s: %v", name, err))
-			continue
-		}
-		if !recheck && known[name] == digest {
-			continue
-		}
-		entry, err := s.buildEntry(ctx, name, version, tags, digest, files, verifier, ref)
-		if err != nil {
-			return indexResult{}, err
-		}
-		out.entries = append(out.entries, entry)
+		checked++
 	}
+	out.unchecked = len(sp.OCI.Themes) - checked
 	if len(sp.OCI.Themes) > 0 && len(out.failures) == len(sp.OCI.Themes) {
 		return indexResult{}, fmt.Errorf("every theme failed: %s", strings.Join(out.failures, "; "))
 	}
 	return out, nil
+}
+
+// ociTheme is the latest version of one theme as its registry serves it.
+type ociTheme struct {
+	version string
+	tags    []string // every version, newest first
+	digest  string
+	files   map[string][]byte
+}
+
+// pullLatest downloads the latest version of the theme name under the registry
+// prefix. changed is false, and nothing is returned, when that version still has
+// the digest have. An empty have always downloads.
+func pullLatest(ctx context.Context, cli source.OCIClient, prefix, name, have string) (t ociTheme, changed bool, err error) {
+	ref := source.OCIRef(prefix, name)
+	t.tags, err = source.ListVersions(ctx, cli, ref)
+	if err != nil {
+		return ociTheme{}, false, err
+	}
+	source.SortVersionsDesc(t.tags)
+	version, ok := latestVersion(t.tags)
+	if !ok {
+		return ociTheme{}, false, errors.New("no semver version")
+	}
+	if have != "" && source.ResolveDigest(ctx, cli, ref, version) == have {
+		return ociTheme{}, false, nil
+	}
+	t.version = version
+	t.digest, t.files, err = source.PullFiles(ctx, cli, prefix, name, version)
+	if err != nil {
+		return ociTheme{}, false, err
+	}
+	return t, t.digest != have, nil
 }
 
 // latestVersion picks the newest release from semver tags: the highest version
@@ -403,7 +475,7 @@ func (s *Service) treeLoader(typ string, sp sourceSpec, cred map[string][]byte) 
 // indexTree indexes a git, http or local source. Every directory holding a
 // theme.yaml is one theme, named after the directory. Each theme has one
 // version, the one in its manifest.
-func (s *Service) indexTree(ctx context.Context, loader source.Loader, allow []string, known map[string]string, recheck bool) (indexResult, error) {
+func (s *Service) indexTree(ctx context.Context, loader source.Loader, allow []string, known map[string]string, recheck bool, save saveFunc) (indexResult, error) {
 	fsys, _, err := loader(ctx)
 	if err != nil {
 		return indexResult{}, fmt.Errorf("fetch source: %w", err)
@@ -444,7 +516,9 @@ func (s *Service) indexTree(ctx context.Context, loader source.Loader, allow []s
 		if err != nil {
 			return indexResult{}, err
 		}
-		out.entries = append(out.entries, entry)
+		if err := save(entry); err != nil {
+			return indexResult{}, err
+		}
 	}
 	return out, nil
 }
