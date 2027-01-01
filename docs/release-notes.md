@@ -6,7 +6,7 @@ The first release with add-on charts needs a manual step if you used one of thos
 
 # Encrypted connections between Gameplane's parts
 
-Version 0.7.2 gives each install one certificate authority and encrypts every connection between Gameplane's own parts with mTLS. `helm upgrade` moves an install by itself and game servers move while they run. Check this list before you upgrade:
+Version 0.8.0 gives each install one certificate authority and encrypts every connection between Gameplane's own parts with mTLS. `helm upgrade` moves an install by itself and game servers move while they run. Check this list before you upgrade:
 
 | Your install | What to do |
 |---|---|
