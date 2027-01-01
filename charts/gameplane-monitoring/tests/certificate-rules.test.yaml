@@ -20,7 +20,7 @@ tests:
       alertname: GameplaneCAExpiring
       exp_alerts:
       - exp_labels: {severity: warning}
-        exp_annotations: {summary: The certificate authority of Gameplane ends within 180 days, description: 'It ends in 178d 22h 40m 0s, and every certificate of this install with it. Replace it before then, see docs/security.md.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanecaexpiring'}
+        exp_annotations: {summary: The certificate authority of Gameplane ends within 180 days, description: 'It ends in 178d 22h 40m 0s, and every certificate of this install with it. Replace it before then, see docs/certificates.md.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanecaexpiring'}
   # The certificates of a game server: 13 days for the agent, 15 for the relay.
   - interval: 1m
     input_series:

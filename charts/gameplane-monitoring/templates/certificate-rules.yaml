@@ -54,7 +54,7 @@ spec:
             description: >-
               It ends in {{`{{ $value | humanizeDuration }}`}}, and every
               certificate of this install with it. Replace it before then, see
-              docs/security.md.
+              docs/certificates.md.
             runbook_url: {{ $docs }}#gameplanecaexpiring
         - alert: GameplaneCallersRefused
           # One refused scrape or a wrong click is not worth a page; a part

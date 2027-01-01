@@ -35,6 +35,7 @@ import (
 	"github.com/GameplanePanel/gameplane/operator/internal/secretscope"
 	"github.com/GameplanePanel/gameplane/pki"
 	"github.com/GameplanePanel/gameplane/pki/issuer"
+	"github.com/GameplanePanel/gameplane/pki/kubestore"
 )
 
 var scheme = runtime.NewScheme()
@@ -625,7 +626,14 @@ func main() {
 			Reader:    pkiSecrets,
 			Namespace: cmp.Or(pkiCASecretNamespace, pkiNamespace), Name: cmp.Or(pkiCASecret, issuer.CASecret),
 			Lifetime: pkiLifetime, RenewBefore: pkiRenewBefore,
+			Namespaces: strings.Split(gameNamespaces, ","),
 		}
+		pkiClient, err := kubernetes.NewForConfigAndClient(mgr.GetConfig(), mgr.GetHTTPClient())
+		if err != nil {
+			setupLog.Error(err, "unable to build the client for certificate reports")
+			os.Exit(1)
+		}
+		installCertificates.Publisher = kubestore.New(pkiClient, pkiNamespace)
 	}
 
 	// Read once before anything reconciles: a server must not look as if the DNS
@@ -853,7 +861,7 @@ func main() {
 			controller.NewPartCertificateCollector(mgr.GetAPIReader(), pkiNamespace),
 			controller.NewServerCertificateCollector(mgr.GetClient()),
 		)
-		if err := setupLegacyReport(mgr, pkiNamespace, agentCASecretNamespace, agentCASecretName); err != nil {
+		if err := setupLegacyReport(mgr, pkiNamespace, agentCASecretNamespace, agentCASecretName, strings.Split(gameNamespaces, ",")); err != nil {
 			setupLog.Error(err, "unable to set up the report on old certificates")
 			os.Exit(1)
 		}

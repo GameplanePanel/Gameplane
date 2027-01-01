@@ -21,6 +21,9 @@ const (
 	// publishInterval refreshes the public objects even when nothing changed.
 	publishInterval = time.Hour
 	passTimeout     = time.Minute
+	// defaultSettleTime is what a changed Secret gets to reach the running
+	// Pods. The kubelet needs up to two minutes.
+	defaultSettleTime = 5 * time.Minute
 	// minRenewBefore leaves time for a pass, for the kubelet to update the
 	// files of the Pods, which takes up to two minutes, and for some failures.
 	minRenewBefore = 10 * time.Minute
@@ -38,7 +41,10 @@ type Config struct {
 	Lifetime            time.Duration
 	RenewBefore         time.Duration
 	Interval            time.Duration
-	Log                 *slog.Logger
+	// SettleTime is how long every certificate must have followed a change of
+	// the CA before the next step of a replacement.
+	SettleTime time.Duration
+	Log        *slog.Logger
 	// Now replaces the clock in tests.
 	Now func() time.Time
 }
@@ -54,6 +60,18 @@ type Issuer struct {
 	lastError     string
 	lastPublished map[string]map[string]string
 	publishedAt   time.Time
+
+	// followed is the CA generation all certificates follow, since when.
+	followed      string
+	followedSince time.Time
+
+	// progress is what the last pass that read the CA said about a
+	// replacement, or the pass of an issuer before this one.
+	progress   replacement
+	remembered bool
+	// unpublished is the CA that progress belongs to until its bundle and
+	// that progress are published.
+	unpublished *pki.CA
 
 	mu       sync.Mutex
 	snapshot Snapshot
@@ -90,6 +108,9 @@ func New(cfg Config) (*Issuer, error) {
 	if cfg.Interval == 0 {
 		cfg.Interval = defaultInterval
 	}
+	if cfg.SettleTime == 0 {
+		cfg.SettleTime = defaultSettleTime
+	}
 	if cfg.SuppliedCANamespace == "" {
 		cfg.SuppliedCANamespace = cfg.Namespace
 	}
@@ -99,7 +120,7 @@ func New(cfg Config) (*Issuer, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Issuer{cfg: cfg}, nil
+	return &Issuer{cfg: cfg, progress: replacement{unknown: true}}, nil
 }
 
 // CheckLifetimes reports whether a lifetime and a renewal time fit together.
@@ -158,9 +179,17 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, passTimeout)
 	defer cancel()
 
+	i.remember(ctx)
 	ca, err := i.authority(ctx)
+	if err != nil && !i.remembered {
+		// Neither the CA nor the last status can be read. What is published may
+		// be the step of a replacement, so it stays until one of them can.
+		return err
+	}
 	if err != nil {
-		return errors.Join(err, i.publish(ctx, nil, err))
+		// What an earlier pass saw but could not publish goes out now, the
+		// bundle before the step.
+		return errors.Join(err, i.publish(ctx, i.unpublished, i.progress, err))
 	}
 	lists, err := i.cfg.Store.PartLists(ctx)
 	if err != nil {
@@ -194,7 +223,46 @@ func (i *Issuer) Pass(ctx context.Context) error {
 	i.mu.Unlock()
 
 	err = errors.Join(problems...)
-	return errors.Join(err, i.publish(ctx, ca, err))
+	operator := slices.ContainsFunc(parts, func(p Part) bool { return p.Role == pki.RoleOperator })
+	progress, replaceErr := i.replace(ctx, ca, err == nil, operator)
+	if progress.changed != nil {
+		// Whoever copies the bundle in the step that the status names must find
+		// what belongs to that step.
+		ca = progress.changed
+		i.mu.Lock()
+		i.snapshot.CAFingerprint, i.snapshot.CANotAfter = ca.Fingerprint(), ca.NotAfter()
+		i.mu.Unlock()
+	}
+	// What this pass saw is newer than any status.
+	i.progress, i.remembered, i.unpublished = progress, true, ca
+	err = errors.Join(err, replaceErr)
+	return errors.Join(err, i.publish(ctx, ca, progress, err))
+}
+
+// remember takes over what the issuer before this one published. A restart
+// while the CA cannot be read must neither end a replacement in the status nor
+// drop the ends of the certificates.
+func (i *Issuer) remember(ctx context.Context) {
+	if i.remembered {
+		return
+	}
+	status, err := i.cfg.Store.Published(ctx, Status)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return // The next pass asks again.
+	}
+	i.remembered = true
+	if phase := status["phase"]; phase == PhaseCurrent || phase == PhaseRotating {
+		i.progress = replacement{step: status["replacementStep"]}
+	}
+	seen, ok, err := ParseStatus(status)
+	if err != nil {
+		i.cfg.Log.Warn("cannot read the last status", "error", err)
+	}
+	if ok {
+		i.mu.Lock()
+		i.snapshot = seen
+		i.mu.Unlock()
+	}
 }
 
 // authority returns the install CA, creating it on a new install.
@@ -233,7 +301,9 @@ func (i *Issuer) createAuthority(ctx context.Context) (*pki.CA, error) {
 		Annotations: map[string]string{ManagedByKey: ManagedByValue},
 	}
 	if i.lastCA != nil {
+		// With the step of a replacement that was running.
 		secret.Data = i.lastCA.Data
+		maps.Copy(secret.Annotations, i.lastCA.Annotations)
 	} else {
 		_, certPEM, keyPEM, err := pki.NewCA(CASecret, i.cfg.Now())
 		if err != nil {
@@ -339,8 +409,9 @@ func (i *Issuer) removeUnlisted(ctx context.Context, parts []Part) error {
 
 // publish writes the public CA and the status, when they changed or an hour
 // passed. ca is nil when there is none to use.
-func (i *Issuer) publish(ctx context.Context, ca *pki.CA, problem error) error {
+func (i *Issuer) publish(ctx context.Context, ca *pki.CA, progress replacement, problem error) error {
 	status := map[string]string{"installCAFingerprint": "", "problem": ""}
+	maps.Copy(status, progress.status())
 	maps.Copy(status, i.Snapshot().status())
 	if problem != nil {
 		status["problem"] = strings.ReplaceAll(problem.Error(), "\n", "; ")
@@ -353,9 +424,15 @@ func (i *Issuer) publish(ctx context.Context, ca *pki.CA, problem error) error {
 	now := i.cfg.Now()
 	due := now.Sub(i.publishedAt) >= publishInterval
 	if !due && maps.EqualFunc(objects, i.lastPublished, maps.Equal[map[string]string, map[string]string]) {
+		i.unpublished = nil
 		return nil
 	}
-	for name, data := range objects {
+	// The bundle goes first: the status says when it can be copied.
+	for _, name := range []string{CABundle, Status} {
+		data, ok := objects[name]
+		if !ok {
+			continue
+		}
 		written := maps.Clone(data)
 		if name == Status {
 			written["observedAt"] = now.UTC().Format(time.RFC3339)
@@ -364,6 +441,6 @@ func (i *Issuer) publish(ctx context.Context, ca *pki.CA, problem error) error {
 			return fmt.Errorf("publish %s: %w", name, err)
 		}
 	}
-	i.lastPublished, i.publishedAt = objects, now
+	i.lastPublished, i.publishedAt, i.unpublished = objects, now, nil
 	return nil
 }

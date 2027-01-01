@@ -34,4 +34,6 @@ type Store interface {
 	DeleteSecret(ctx context.Context, secret *Secret) error
 	// Publish writes a public object, creating it when missing.
 	Publish(ctx context.Context, name string, data map[string]string) error
+	// Published reads a public object another part wrote.
+	Published(ctx context.Context, name string) (map[string]string, error)
 }

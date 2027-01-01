@@ -375,7 +375,7 @@ fires on healthy certificates: silence it.
 
 The certificate authority of the install has less than 180 days left. When it ends,
 no part of Gameplane trusts another one.
-Replace it in good time, see [security.md](security.md#api--agent) for what hangs on it.
+Replace it in good time: [Replace the CA](certificates.md#replace-the-ca) has the steps.
 
 ### GameplaneCallersRefused
 

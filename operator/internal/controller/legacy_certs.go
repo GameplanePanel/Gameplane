@@ -100,6 +100,8 @@ type LegacyReporter struct {
 	Namespace string
 	// CANamespace and CAName name the agent CA of an older release.
 	CANamespace, CAName string
+	// Namespaces are those of the managed game servers. Empty means all.
+	Namespaces []string
 
 	lastError string
 	written   map[string]string
@@ -179,6 +181,9 @@ func (r *LegacyReporter) read(ctx context.Context) (*legacyState, error) {
 	}
 	for i := range servers.Items {
 		gs := &servers.Items[i]
+		if !manages(r.Namespaces, gs.Namespace) {
+			continue
+		}
 		var sec corev1.Secret
 		key := types.NamespacedName{Namespace: gs.Namespace, Name: agentTLSSecretName(gs)}
 		if err := r.Reader.Get(ctx, key, &sec); apierrors.IsNotFound(err) {

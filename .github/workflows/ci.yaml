@@ -256,6 +256,9 @@ jobs:
             # turns it on. Master pushes always run it.
             kindsmoke:
               - 'deploy/kind/**'
+              - 'charts/gameplane/templates/ingress.yaml'
+              - 'test/e2e/ingress-https.sh'
+              - 'test/e2e/fixtures/ingress-backend.yaml'
             gamecoverage:
               - 'modules'
               - 'modules/**'
@@ -376,6 +379,12 @@ jobs:
               - 'FEATURES.md'
               - 'hack/check-links.sh'
               - 'hack/check-old-chart-settings.sh'
+              # Go changes start this job through `lint`, charts run the check in `chart render`.
+              - 'hack/check-internal-tls.sh'
+              - 'hack/test_check_internal_tls.py'
+              - 'test/e2e/fixtures/wire-tap.py'
+              - 'web/nginx.conf.template'
+              - 'deploy/standalone/compose.yaml'
               - 'hack/check-doc-versions.sh'
               - 'hack/test-check-doc-versions.sh'
               - 'hack/testdata/check-doc-versions/**'
@@ -717,6 +726,10 @@ jobs:
         run: make check-links
       - name: check old chart settings
         run: make check-old-chart-settings
+      - name: check that no internal connection is plain HTTP
+        run: make check-internal-tls
+      - name: test the plain connection check
+        run: make test-check-internal-tls
       - name: check documentation versions
         run: make check-doc-versions
       - name: test documentation version checker
@@ -1436,6 +1449,8 @@ jobs:
           else
             gh api --method POST "repos/$REPO/issues/$PR_NUMBER/comments" -F "body=@$body" >/dev/null
           fi || echo "::notice::could not post the PR comment (a fork PR has a read-only token); the job summary has the sizes"
+      - name: no chart names a plain HTTP address
+        run: hack/check-internal-tls.sh
       - name: add-on library chart renders
         run: python3 charts/tests/check_addon_lib.py
       - name: install record chart renders
@@ -2143,8 +2158,8 @@ jobs:
         # wide; the api buckets stay within the login limiter's budget).
         # The arm64 job below uses the same steps/settings except for the
         # wake-hostport, network-isolation, management-placement,
-        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns, addons, bundled-db and features-* buckets, which run once on amd64.
-        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, addons, bundled-db, bundled-db-single, features-servers, features-content, features-network, features-alerts, features-access, features-clusters, features-storage]
+        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes, dns, addons, bundled-db, internal-tls and features-* buckets, which run once on amd64.
+        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns, addons, bundled-db, bundled-db-single, internal-tls, features-servers, features-content, features-network, features-alerts, features-access, features-clusters, features-storage]
         arch: [amd64]
         include:
           - bucket: monitoring
@@ -2240,6 +2255,10 @@ jobs:
             parallel: 1
             test_timeout: 30m # one copy, a drain and three copies of the bundled database on the cluster's only node (spec 055)
             job_timeout: 60 # Boots a kind cluster, installs the chart and CloudNativePG, runs the bucket's suite.
+          - bucket: internal-tls
+            parallel: 1
+            test_timeout: 35m # every certificate on every port, a recording of the traffic, and an 11-minute replacement of the install CA (spec 057)
+            job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: features-servers
             parallel: 3
             test_timeout: 50m # mod and modpack installs from the public registries, console protocols, clones
@@ -3096,9 +3115,9 @@ jobs:
   # was previously only caught by a developer running `make dev-up` (#521).
   #
   # Gated on `kindsmoke` (deploy/kind/** or a full-scope run), not the
-  # broad `e2e` gate: a Go/chart/test-tree change doesn't touch the pinned
-  # manifest or the cluster config this job exercises, so it stays out of
-  # every other PR's critical path.
+  # broad `e2e` gate: apart from the chart's Ingress, a Go/chart/test-tree change
+  # doesn't touch what this job exercises, so it stays out of every other PR's
+  # critical path.
   e2e-kind-ingress-smoke:
     name: ingress-nginx smoke (kind)
     needs: [changes]
@@ -3150,12 +3169,15 @@ jobs:
         run: |
           kubectl --context "$CTX" rollout status --namespace ingress-nginx \
             deployment/ingress-nginx-controller --timeout=180s
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: the chart's Ingress reaches the dashboard over HTTPS
+        run: test/e2e/ingress-https.sh "$CTX"
       - name: dump cluster state on failure (e2e-kind-ingress-smoke)
         if: failure()
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "ingress-nginx"
+          namespaces: "ingress-nginx,gameplane-system"
           include-operator-logs: "false"
           include-api-logs: "false"
       - name: delete kind cluster
@@ -3538,7 +3560,7 @@ jobs:
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
               'api-postgres': (n) => n.startsWith('api (postgres) / '),
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
-              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|features-[a-z]+) \//.test(n) && n.includes('/ amd64 '),
+              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|internal-tls|features-[a-z]+) \//.test(n) && n.includes('/ amd64 '),
               'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|bundled-db-single) \//.test(n) && n.includes('/ arm64 '),
               'e2e-multicluster': (n) => n.startsWith('e2e multicluster /') && n.includes('/ amd64 '),
               'e2e-multicluster-arm64': (n) => n.startsWith('e2e multicluster /') && n.includes('/ arm64 '),
@@ -3694,8 +3716,8 @@ jobs:
             const bucketSet = new Set();
             for (const j of apiJobs) {
               const n = j.name || '';
-              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|features-[a-z]+) \//);
-              const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes', 'bundled-db', 'bundled-db-single'].includes(m[1]) || m && m[1].startsWith('features-');
+              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|addons|bundled-db|bundled-db-single|internal-tls|features-[a-z]+) \//);
+              const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes', 'bundled-db', 'bundled-db-single', 'internal-tls'].includes(m[1]) || m && m[1].startsWith('features-');
               if (m && !executionGated) bucketSet.add(m[1]);
               // Partial selection can complete these legs without running
               // their drills. Count completed execution, including failure.

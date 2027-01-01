@@ -69,21 +69,26 @@ Preflight Job `gameplane-pki-preflight`, before anything changes:
 |---|---|
 | `gameplane-pki-legacy` missing, or `phase` is `unknown`, and an old authority Secret present | Fail: "upgrade to <transition release> first" |
 | `legacyDependents` not empty | Fail, listing them and the step: restart the server, or remove the pinned agent image |
-| `phase` of `gameplane-pki-status` is `rotating` | Fail: finish the CA replacement first |
+| `phase` of `gameplane-pki-status` is `rotating` or `unknown`, or `ca.crt` of a supplied CA holds more than one certificate | Fail: finish the CA replacement first. A supplied CA has no `phase` of its own, its owner takes the steps |
 | none of the above | Pass |
 
 Then the chart removes the old Secrets, the old Service port entries and the old values. The operator issues from the install CA for every server, including those that were stopped during the whole transition (FR-023), and receivers no longer contain the code path for an old authority.
 
 ## CA replacement on a running install (FR-030)
 
-The admin starts it with one documented command that annotates `gameplane-ca`. With a supplied CA, the admin first adds the new CA to the Secret under the key `next`.
+The admin starts it with one documented command that sets the annotation `gameplane.local/replace-ca=start` on `gameplane-ca`. The annotation then holds the step.
 
-| Phase | What the issuer does | Wait before the next phase |
+| Step | What the issuer does | Wait before the next step |
 |---|---|---|
-| 1. Trust both | Writes both CAs into `ca.crt` of every Secret. Certificates unchanged | Until every managed Secret is updated, then 5 minutes for the files to reach the Pods |
-| 2. Reissue | Issues every certificate from the new CA | same |
-| 3. Drop | Removes the old CA from every `ca.crt`, and its key from `gameplane-ca` | none |
+| `trust-both` | Adds a new CA to `ca.crt` of `gameplane-ca` and keeps its key as `next.key`. Every certificate is written again from the old CA with both CAs as trust | Until every certificate follows, those of game servers included, then 5 minutes for the files to reach the Pods |
+| `reissue` | Makes the new key `ca.key`, which drops the old key. Every certificate is issued from the new CA | same |
+| `finish` | Removes the old CA from `ca.crt`, and so from every Secret | Until every certificate follows, those of game servers included |
+| none | Removes the annotation. Only now `phase` is `current` again | none |
 
-`phase` of `gameplane-pki-status` is `rotating` throughout. No Pod restarts. Stopping in any phase leaves a working install, and the command can be run again.
+`phase` of `gameplane-pki-status` is `rotating` throughout and `replacementStep` names the step. While the CA cannot be read it keeps the last known value, or is `unknown` when there is none; with the status unreadable too, nothing is written. The bundle is written before the status, so in the step that the status names it holds the CAs of that step. When the bundle cannot be written, the status keeps the step before. A CA that has already ended goes from the start straight to `reissue`, because nothing can follow it any more. No Pod restarts. Stopping in any step leaves a working install, and the command can be run again.
+
+The issuer has no rights in the namespaces of game servers. The operator writes into the ConfigMap `gameplane-pki-servers` which generation of the CA all servers follow, and wakes the reconcile of those that do not. The issuer goes on without this ConfigMap only when the part lists name no operator. A server whose configuration is refused still gets its certificates.
+
+A supplied CA is never written, so that its source in Git stays right. Its owner takes the same steps in the Secret and waits for `settled: "true"` in `gameplane-pki-status` between them. This replaces the key `next` of the first plan.
 
 Replacing one part's certificate (FR-030, FR-031): delete its Secret. The issuer restores it with a new key within seconds. The old certificate stays valid until it expires, at most 90 days; an admin who needs it refused at once replaces the CA.

@@ -21,6 +21,8 @@
     { "tests": "^TestGameServer_HostportWakeStableEndpoint$", "components": ["operator", "api", "agent", "sentinel", "gameproto"] },
     { "tests": "^(TestPanel_OfflineRecovery|TestAPIClient_DoContextResponseBody|TestAPIClient_ExtractIntField)$", "components": ["operator", "api", "agent"],
       "paths": ["test/e2e/testdata/recovery/"] },
+    { "tests": "^TestInternalTLS_InUse$", "components": ["operator", "api", "agent", "pki", "sftp", "audit-syslog-bridge", "telemetry-receiver"],
+      "paths": ["test/e2e/fixtures/tls-callers.py", "test/e2e/fixtures/wire-tap.py"] },
     { "tests": "^TestStandalone_HelmPanelLifecycle$", "components": ["operator", "api", "agent", "pki"] },
     { "tests": "^TestStandalone_ThemeSourceInstall$", "components": ["api", "bundlefetch", "themepkg", "netguard"],
       "paths": ["test/e2e/fixtures/theme-oras-push-job.yaml"] },

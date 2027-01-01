@@ -109,7 +109,7 @@ any more. docs/upgrades/split-charts.md names them and the new ones.
 {{- end }}
 {{- if $addons }}
 
-These add-ons are at another version than this chart. They keep running; bring
-them to the same version with:
+These add-ons are at another version than this chart and may not work until they
+are at the same one. Bring them there with:
 {{ join "\n" ($addons | sortAlpha) }}
 {{- end }}

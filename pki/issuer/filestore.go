@@ -107,6 +107,11 @@ func (f *FileStore) Publish(_ context.Context, name string, data map[string]stri
 	return f.write(name, content)
 }
 
+// Published finds nothing: a panel on Docker Compose has no other writer.
+func (f *FileStore) Published(_ context.Context, name string) (map[string]string, error) {
+	return nil, fmt.Errorf("%s: %w", name, ErrNotFound)
+}
+
 func (f *FileStore) write(name string, data map[string][]byte) error {
 	folder := filepath.Join(f.dir, name)
 	owner, owned := f.owners[name]

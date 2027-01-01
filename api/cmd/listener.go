@@ -101,8 +101,9 @@ func onIngressPort(ctx context.Context) bool {
 // newIngressServer builds the listener for an install without the web front
 // end, whose Ingress controller calls the API directly: HTTPS with the API's
 // certificate, without a client certificate (OD-3 of spec 057). It serves what
-// the web front end would pass on, which is every route of the API. The health
-// and metrics listeners are not reachable through it.
+// the web front end would pass on, which is every route of the API: the SFTP
+// endpoint of a remote cluster signs users in through this address too. The
+// health and metrics listeners are not reachable through it.
 func newIngressServer(addr, pkiDir string, handler http.Handler) (*http.Server, error) {
 	config, err := pki.BrowserTLSConfig(pki.DirSource(pkiDir))
 	if err != nil {

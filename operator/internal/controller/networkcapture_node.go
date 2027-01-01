@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -331,7 +332,9 @@ func (r *NetworkCaptureReconciler) nodeCertificateAuthority(ctx context.Context,
 			certPEM, keyPEM, err := signAgentServerCert(cert, key, pod)
 			return pki.Material{Cert: certPEM, Key: keyPEM, CA: ca.Data["ca.crt"]}, err
 		},
-		current: func(sec *corev1.Secret) bool { return sec.Annotations[caFingerprintAnnotation] == fingerprint },
+		current: func(sec *corev1.Secret) bool {
+			return sec.Annotations[caFingerprintAnnotation] == fingerprint && bytes.Equal(sec.Data["ca.crt"], ca.Data["ca.crt"])
+		},
 	}, nil
 }
 

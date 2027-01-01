@@ -4,7 +4,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -46,6 +48,9 @@ func (r Role) Known() bool {
 	_, ok := perServer[r]
 	return ok
 }
+
+// Roles returns every role of this version in alphabetical order.
+func Roles() []Role { return slices.Sorted(maps.Keys(perServer)) }
 
 // PerServer reports whether a certificate of this role names a game server.
 func (r Role) PerServer() bool { return perServer[r] }
