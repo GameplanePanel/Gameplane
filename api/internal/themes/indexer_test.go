@@ -628,9 +628,8 @@ func (d deadlineOCI) ListTags(ctx context.Context, ref string) ([]string, error)
 func TestRefreshBudgetExpiryIsRecorded(t *testing.T) {
 	for name, tc := range map[string]struct {
 		spec, within string
-		wantErr      bool
 	}{
-		"before any theme": {spec: ociSpecOne, wantErr: true},
+		"before any theme": {spec: ociSpecOne},
 		"after one theme": {
 			spec:   `{"oci":{"url":"registry.test/themes","themes":["deep-ocean","slow"]}}`,
 			within: deepOceanRepo,
@@ -641,14 +640,13 @@ func TestRefreshBudgetExpiryIsRecorded(t *testing.T) {
 			h.oci.publish(deepOceanRepo, "1.2.0", "sha256:ok", goodFiles(t))
 			h.addSource("oci-src", "oci", tc.spec, nil)
 
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
+			ctx := newEndableContext(t, context.DeadlineExceeded)
 			h.svc = New(Deps{
 				Store:     h.store,
 				Clock:     h.clock.Now,
 				LocalRoot: h.localRoot,
 				OCI: func(oci.CredentialFunc, bool) source.OCIClient {
-					return deadlineOCI{h.oci, cancel, tc.within}
+					return deadlineOCI{h.oci, ctx.end, tc.within}
 				},
 				Verifier: func(context.Context, string, bool) (verify.Verifier, error) {
 					return h.verifier, nil
@@ -656,9 +654,8 @@ func TestRefreshBudgetExpiryIsRecorded(t *testing.T) {
 			})
 			t.Cleanup(h.svc.WaitIdle)
 
-			err := h.svc.refresh(ctx, h.source("oci-src"), false)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("refresh error = %v, want error %v", err, tc.wantErr)
+			if err := h.svc.refresh(ctx, h.source("oci-src"), false); err == nil {
+				t.Fatal("a refresh that ran out of time reported success")
 			}
 			src := h.source("oci-src")
 			if src.LastError == nil {

@@ -65,7 +65,8 @@ commit_of() {
     printf '%s\n' "$sha"
     return 0
   fi
-  git fetch --quiet --no-tags --depth=1 origin "$ref" >/dev/null 2>&1 \
+  # The remote knows the branch as "master", not as "origin/master".
+  git fetch --quiet --no-tags --depth=1 origin "${ref#origin/}" >/dev/null 2>&1 \
     || die "could not fetch ${ref} from origin"
   sha="$(git rev-parse --verify --quiet 'FETCH_HEAD^{commit}')" \
     || die "fetched ${ref} is not a commit"
