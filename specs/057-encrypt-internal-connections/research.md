@@ -66,7 +66,7 @@ Two facts shape the transition.
 - An agent, capture sidecar or other per-server part stays entirely on the old authority until the operator has seen that it checks callers. The agent says so in its answer to the identity call the operator already makes (`GET /v2/pods/{uid}/identity`, new field `callerCheck`). Then the operator replaces that server's Secret in one step: certificate from the install CA, trust in the install CA only. The agent picks it up without a restart (R6).
 - Callers hold both: the API, the operator, the gateway and the DNS hub mount their new certificate and the old client certificate, trust both authorities, and present the one the server asks for. A TLS server names the authorities it accepts in the handshake, and Go gives that list to `GetClientCertificate`. No per-server bookkeeping is needed in the callers.
 - A new receiver accepts a certificate of an old authority only on a connection that is valid today and only under the old name (`gameplane-api-client` on agents, `gameplane-dns-hub` on DNS managers). The links this feature adds trust the install CA alone (FR-022a).
-- The operator writes what still depends on an old authority into the ConfigMap `gameplane-pki-status` and exports it as a metric (FR-022b).
+- The operator writes what still depends on an old authority into the ConfigMap `gameplane-pki-legacy` and exports it as a metric (FR-022b).
 - A server that is stopped or asleep keeps its old Secret during the transition. The closing release issues from the install CA for every server without asking, because by then no supported agent lacks the check.
 
 **Consequence.** An agent image pinned to a release older than the transition release (`operator.agentImage`, or `spec.agent.image` in a GameTemplate) keeps working during the transition and is refused by the closing release. The preflight of R10 lists such servers.
@@ -108,7 +108,7 @@ With one API replica (the default, `Recreate`) there is a gap while the API rest
 
 ## R10: The closing release and its guard (FR-022c)
 
-**Decision.** The closing chart has a hook Job `gameplane-pki-preflight` (`pre-upgrade` for Helm, `PreSync` for Argo CD) that reads `gameplane-pki-status` and fails, before anything changes, when:
+**Decision.** The closing chart has a hook Job `gameplane-pki-preflight` (`pre-upgrade` for Helm, `PreSync` for Argo CD) that reads `gameplane-pki-legacy` and `gameplane-pki-status` and fails, before anything changes, when:
 
 - the status object does not exist while an old authority Secret does (the transition release was skipped), or
 - any part is still listed as depending on an old authority.

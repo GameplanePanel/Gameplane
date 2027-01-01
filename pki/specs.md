@@ -44,6 +44,7 @@ pki/
 - Names, Secret layout and lifetimes: `specs/057-encrypt-internal-connections/contracts/identities.md`.
 - Part lists: ConfigMaps labelled `gameplane.local/pki-parts: "true"`, key `parts.json`. The Secret name follows from the role (`gameplane-pki-<role>[-<provider>]`), so a list cannot point the issuer elsewhere. No list, or one that does not parse, removes nothing.
 - `gameplane-ca` holds the CA and its key; `gameplane-ca-bundle` its public part; `gameplane-pki-status` the last result (`installCAFingerprint`, `installCANotAfter`, `certificates` with role and end of each, `problem`, `observedAt`), written on a change and once an hour.
+- `gameplane-pki-legacy` is written by the operator, not by the issuer: the state of an upgrade as `phase` (`install-only`, `transition`, `unknown` when it could not be read), `legacyAuthorities`, `legacyDependents` (`namespace/server/role`, one per line, at most 200) and `legacyDependentsTotal`.
 - A new role or DNS provider needs its Secret name in the Role `gameplane-pki` (`charts/gameplane/templates/pki.yaml`); `charts/tests/check_pki.py` compares the two.
 - `FileStore` writes each Secret as a folder with kubelet-style generations and gives it to the container user that reads it, which needs a process running as root.
 

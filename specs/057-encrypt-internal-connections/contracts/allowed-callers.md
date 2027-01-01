@@ -31,8 +31,8 @@ A caller of a per-server part must also be in the same cluster's install CA, whi
 
 | Routes | Allowed roles |
 |---|---|
-| `/v2/pods/…`, `/lifecycle/…` | `operator` |
-| `/v1/targets/…` | `gateway` |
+| `/quiesce`, `/unquiesce`, `/lifecycle/…`, `/v1/pods/…`, `/v2/pods/…` | `operator` |
+| `/v1/targets/…` | `api`, `gateway` (the API uses them for a directly registered cluster) |
 | every other route (console, logs, files, players, mods, actions, status) | `api` |
 
 A role that passes the port check and calls a route of another group gets `403` with a fixed body.
@@ -56,7 +56,7 @@ The capture sidecar's routes are used by both the operator and the API on the sa
 |---|---|
 | Agent, capture sidecar, archive worker that still hold a Secret of the old agent CA | any certificate of the old agent CA, as today |
 | Agent and the others after their move to the install CA | nothing from an old authority |
-| DNS manager | a certificate of the old DNS CA with the common name `gameplane-dns-hub` |
+| DNS manager | nothing from the old DNS CA: the add-on replaces the hub and the managers together |
 | Every port this feature adds or changes to TLS | nothing from an old authority (FR-022a) |
 
 ## Test matrix (FR-038)

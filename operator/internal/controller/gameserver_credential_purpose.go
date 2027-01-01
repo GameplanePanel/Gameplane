@@ -32,7 +32,7 @@ func serviceSecret(sec *corev1.Secret) bool {
 func (r *GameServerReconciler) generatedSecretAllowed(gs *gp.GameServer, sec *corev1.Secret) bool {
 	if gs.UID == "" || gs.Name == "" || gs.Namespace == "" || gs.DeletionTimestamp != nil ||
 		sec.Namespace != gs.Namespace || sec.DeletionTimestamp != nil ||
-		sec.Namespace == r.AgentCASecretNamespace && sec.Name == r.AgentCASecretName ||
+		sec.Namespace == r.AgentCASecretNamespace && sec.Name == r.AgentCASecretName || r.InstallCertificates.holds(sec) ||
 		gs.Spec.BackupPolicy != nil && gs.Spec.BackupPolicy.RepoRef.Name == sec.Name ||
 		credentialForTunnel(gs, sec.Name) || usedInEnv(gs.Spec.Env, sec.Name) || sa.HasRCONGrant(sec.Annotations) {
 		return false
@@ -44,7 +44,7 @@ func (r *GameServerReconciler) generatedSecretAllowed(gs *gp.GameServer, sec *co
 	labels := sec.Labels
 	kind := corev1.SecretTypeOpaque
 	switch sec.Name {
-	case agentTLSSecretName(gs):
+	case agentTLSSecretName(gs), captureTLSSecretName(gs):
 		kind = corev1.SecretTypeTLS
 	case curseforgeKeySecretName(gs):
 		if existing && labels[curseforgeKeyCopyLabel] != "true" {

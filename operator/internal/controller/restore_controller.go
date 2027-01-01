@@ -70,6 +70,8 @@ type RestoreReconciler struct {
 	// signs the receiver's TLS certificate.
 	AgentCASecretName      string
 	AgentCASecretNamespace string
+	// InstallCertificates replaces that CA where it is set.
+	InstallCertificates *InstallCertificates
 	// RepositoryGate keeps two Jobs from preparing one repository at once. It
 	// must be the instance the BackupReconciler uses; nil disables the wait.
 	RepositoryGate *RepositoryGate

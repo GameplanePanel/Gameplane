@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -48,6 +49,12 @@ type Server struct {
 	// OnRefused is told about every refused caller, to log and count it. It
 	// may be nil and must not block.
 	OnRefused func(*RefusedError)
+	// AllowLegacy is for the parts that were served by an old authority before
+	// the install CA existed, in the transition release only. While the part's
+	// own certificate carries no identity it accepts every certificate of its
+	// authority, as before the upgrade. Once it holds a certificate of the
+	// install CA, the field has no effect.
+	AllowLegacy bool
 }
 
 // TLSConfig returns the configuration of a port that needs a client
@@ -57,8 +64,13 @@ func (s Server) TLSConfig() (*tls.Config, error) {
 	if err := Check(s.Source); err != nil {
 		return nil, err
 	}
-	allowed := slices.Clone(s.Allowed)
+	s.Allowed = slices.Clone(s.Allowed)
 	base := serverConfig()
+	if s.AllowLegacy {
+		// This is only the floor for reading the greeting; the configuration
+		// chosen below sets the version that is negotiated.
+		base.MinVersion = tls.VersionTLS12
+	}
 	base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
 		current, err := load(s.Source)
 		if err != nil {
@@ -66,24 +78,47 @@ func (s Server) TLSConfig() (*tls.Config, error) {
 		}
 		config := serverConfig()
 		config.Certificates = []tls.Certificate{current.cert}
-		// The callers' authorities are announced so that a caller with two
-		// certificates can choose. The certificate itself is verified below
-		// and not by crypto/tls, which gives no way to count a refusal.
 		config.ClientCAs = current.pool
-		config.ClientAuth = tls.RequestClientCert
-		config.VerifyConnection = func(state tls.ConnectionState) error {
-			refused := admit(state.PeerCertificates, current.pool, allowed)
-			if refused == nil {
-				return nil
-			}
-			if s.OnRefused != nil {
-				s.OnRefused(refused)
-			}
-			return refused
+		if s.AllowLegacy {
+			config.MinVersion = tls.VersionTLS12
 		}
+		s.Guard(config)
 		return config, nil
 	}
 	return base, nil
+}
+
+// Guard adds the check of the caller to a configuration that already holds the
+// part's certificate and the callers' authorities. Source is not used.
+func (s Server) Guard(config *tls.Config) {
+	if s.AllowLegacy && !hasIdentity(config) {
+		config.ClientAuth = tls.RequireAndVerifyClientCert
+		return
+	}
+	config.MinVersion = max(config.MinVersion, tls.VersionTLS13)
+	// The callers' authorities are announced so that a caller with two
+	// certificates can choose. The certificate itself is verified below
+	// and not by crypto/tls, which gives no way to count a refusal.
+	config.ClientAuth = tls.RequestClientCert
+	roots := config.ClientCAs
+	config.VerifyConnection = func(state tls.ConnectionState) error {
+		refused := admit(state.PeerCertificates, roots, s.Allowed)
+		if refused == nil {
+			return nil
+		}
+		if s.OnRefused != nil {
+			s.OnRefused(refused)
+		}
+		return refused
+	}
+}
+
+func hasIdentity(config *tls.Config) bool {
+	if len(config.Certificates) == 0 {
+		return false
+	}
+	_, err := IdentityOf(config.Certificates[0].Leaf)
+	return err == nil
 }
 
 // BrowserTLSConfig returns the configuration of a port people reach through
@@ -174,6 +209,12 @@ func (e Expect) check(state tls.ConnectionState) error {
 type Client struct {
 	Source Source
 	Expect Expect
+	// Legacy is the certificate and authority from before the install CA, for
+	// callers of parts that may still be served by the old authority. It is
+	// nil on every other link. See legacy.go.
+	Legacy Source
+	// DialTimeout bounds connecting and the handshake. Zero is 10 seconds.
+	DialTimeout time.Duration
 }
 
 // TLSConfig returns the configuration for one new connection to serverName.
@@ -184,22 +225,32 @@ func (c Client) TLSConfig(serverName string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{
+	config := &tls.Config{
 		MinVersion:       tls.VersionTLS13,
 		ServerName:       serverName,
 		RootCAs:          current.pool,
 		Certificates:     []tls.Certificate{current.cert},
 		VerifyConnection: c.Expect.check,
-	}, nil
+	}
+	if c.Legacy != nil {
+		if err := c.acceptLegacy(config, current); err != nil {
+			return nil, err
+		}
+	}
+	return config, nil
 }
 
 // Transport returns an HTTP transport that uses the current certificate for
 // every new connection. The caller may change its limits before the first use.
 func (c Client) Transport() *http.Transport {
+	return dialingTransport(func(ctx context.Context, network, address string) (net.Conn, error) {
+		return c.dial(ctx, network, address, "h2", "http/1.1")
+	})
+}
+
+func dialingTransport(dial func(ctx context.Context, network, address string) (net.Conn, error)) *http.Transport {
 	return &http.Transport{
-		DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return c.dial(ctx, network, address, "h2", "http/1.1")
-		},
+		DialTLSContext: dial,
 		// A transport with its own dialer speaks HTTP/2 only when told to.
 		ForceAttemptHTTP2:     true,
 		IdleConnTimeout:       90 * time.Second,
@@ -223,7 +274,7 @@ func (c Client) dial(ctx context.Context, network, address string, protocols ...
 		return nil, err
 	}
 	config.NextProtos = protocols
-	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}, Config: config}
+	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: cmp.Or(c.DialTimeout, 10*time.Second), KeepAlive: 30 * time.Second}, Config: config}
 	conn, err := dialer.DialContext(ctx, network, address)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", address, err)

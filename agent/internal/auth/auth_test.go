@@ -25,34 +25,8 @@ func TestNew(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if a.mode != "mtls" || a.token != nil {
-			t.Fatalf("got mode=%q token=%v", a.mode, a.token)
-		}
-	})
-
-	t.Run("token mode reads and trims token file", func(t *testing.T) {
-		path := writeFile(t, "  secret-tok\n")
-		a, err := New(Config{TokenFile: path})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if a.mode != "token" || string(a.token) != "secret-tok" {
-			t.Fatalf("got mode=%q token=%q", a.mode, string(a.token))
-		}
-	})
-
-	t.Run("missing token file errors", func(t *testing.T) {
-		_, err := New(Config{TokenFile: filepath.Join(t.TempDir(), "missing")})
-		if err == nil || !strings.Contains(err.Error(), "read token file") {
-			t.Fatalf("got %v", err)
-		}
-	})
-
-	t.Run("empty token file errors", func(t *testing.T) {
-		path := writeFile(t, "   \n\t\n")
-		_, err := New(Config{TokenFile: path})
-		if err == nil || !strings.Contains(err.Error(), "empty") {
-			t.Fatalf("got %v", err)
+		if a.Collector() == nil {
+			t.Fatal("no count of refused callers")
 		}
 	})
 
@@ -65,7 +39,7 @@ func TestNew(t *testing.T) {
 }
 
 func TestMiddleware_MTLS(t *testing.T) {
-	a := &Authenticator{mode: "mtls"}
+	a := &Authenticator{}
 	next := okHandler()
 
 	t.Run("plain HTTP rejected", func(t *testing.T) {
@@ -96,53 +70,6 @@ func TestMiddleware_MTLS(t *testing.T) {
 			t.Fatalf("want 200, got %d (body=%q)", rr.Code, rr.Body.String())
 		}
 	})
-}
-
-func TestMiddleware_Token(t *testing.T) {
-	a := &Authenticator{mode: "token", token: []byte("s3cret")}
-	next := okHandler()
-
-	cases := []struct {
-		name   string
-		header string
-		want   int
-	}{
-		{"no header", "", http.StatusUnauthorized},
-		{"non-bearer scheme", "Basic abc", http.StatusUnauthorized},
-		{"bearer prefix only", "Bearer ", http.StatusUnauthorized},
-		{"wrong token", "Bearer nope", http.StatusUnauthorized},
-		{"correct token", "Bearer s3cret", http.StatusOK},
-		{"correct token with surrounding space", "Bearer   s3cret  ", http.StatusOK},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			rr := httptest.NewRecorder()
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-			if tc.header != "" {
-				req.Header.Set("Authorization", tc.header)
-			}
-			a.Middleware(next).ServeHTTP(rr, req)
-			if rr.Code != tc.want {
-				t.Fatalf("want %d, got %d", tc.want, rr.Code)
-			}
-		})
-	}
-}
-
-func TestBearer(t *testing.T) {
-	cases := map[string]string{
-		"":               "",
-		"Bearer":         "",
-		"Basic xyz":      "",
-		"Bearer abc":     "abc",
-		"Bearer   abc  ": "abc",
-		"Bearer\tabc":    "",
-	}
-	for in, want := range cases {
-		if got := bearer(in); got != want {
-			t.Errorf("bearer(%q) = %q, want %q", in, got, want)
-		}
-	}
 }
 
 func TestServerTLS(t *testing.T) {

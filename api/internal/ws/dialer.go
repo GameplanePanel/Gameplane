@@ -60,6 +60,10 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	p := &proxy{k: k, transport: transport, stdin: k, playerNames: names, maxUploadBytes: defaultMaxUploadBytes}
 	if len(gatewayOptions) > 0 {
 		opts := gatewayOptions[0]
+		if opts.Caller != nil {
+			transport = directTransport(opts.Caller.Transport(), 0)
+			p.transport = transport
+		}
 		p.files = opts.Files
 		p.resolveContent = opts.ResolveContent
 		if opts.MaxUploadBytes > 0 {
