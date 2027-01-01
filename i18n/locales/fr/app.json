@@ -17828,6 +17828,14 @@
     "defaultMessage": "Exécutez les commandes avec Helm sur une machine qui a accès au cluster. Cette liste se met à jour d’elle-même, au plus tard deux minutes après un changement.",
     "description": "Add-ons: note under the list saying where to run the shown commands and when the list changes"
   },
+  "web.components.addons.addon_list.installer_guide": {
+    "defaultMessage": "Comment l’activer",
+    "description": "Add-ons: link after the line about installing from this page; opens the guide in a new tab; keep it short"
+  },
+  "web.components.addons.addon_list.installer_hint": {
+    "defaultMessage": "Pour installer des modules complémentaires depuis cette page, définissez {setting} dans le chart principal. Cela ajoute un Pod dont les droits sont proches de ceux d’un administrateur du cluster.",
+    "description": "Add-ons: line under the title for the main admin while installing from the panel is off; setting is the name of a Helm setting (chart, Pod and cluster admin are technical terms)"
+  },
   "web.components.addons.addon_list.load_failed": {
     "defaultMessage": "Impossible de charger les modules complémentaires.",
     "description": "Add-ons: error shown with a retry button when the list cannot be loaded"

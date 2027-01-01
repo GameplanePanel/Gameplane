@@ -36,7 +36,7 @@ The add-on reads the rest from the main install: image registry, tag and pull se
 
 ## Install from the panel
 
-The main admin can also install and upgrade add-ons in **Admin settings, Add-ons**. This is off by default. Turn it on in the main chart:
+The main admin can also install and upgrade add-ons in **Admin settings, Add-ons**. This is off by default, and the page then shows the main admin a line that links here. Turn it on in the main chart:
 
 ```sh
 helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \

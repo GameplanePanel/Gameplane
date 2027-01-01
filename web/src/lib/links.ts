@@ -10,3 +10,6 @@ export const TELEMETRY_STATEMENT_URL = "https://gameplane.net/telemetry/";
 
 /** Install guide on the project website, linked from the website demo's banner. */
 export const INSTALL_GUIDE_URL = "https://gameplane.net/docs/getting-started/";
+
+/** How to let the main admin install add-ons in the dashboard; it states what rights that gives. */
+export const ADDON_INSTALLER_GUIDE_URL = "https://github.com/GameplanePanel/Gameplane/blob/master/docs/addons.md#install-from-the-panel";

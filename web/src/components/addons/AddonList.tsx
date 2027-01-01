@@ -3,7 +3,8 @@
 // add-ons with their version and state, and gives the Helm command for the
 // ones that are missing or behind. When installing from the panel is on, the
 // main admin also gets the buttons that do the same (User Story 6; designs
-// "Add-ons (Install from the panel)").
+// "Add-ons (Install from the panel)"). While it is off, a line under the title
+// tells the main admin that it exists (layer "panelHint").
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Chip } from "@heroui/react";
@@ -11,8 +12,11 @@ import { Copy, Info } from "lucide-react";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { Addons } from "@/lib/api";
+import { can, useMe } from "@/lib/auth";
 import { useFormat, useOptionalIntl } from "@/lib/i18n/format";
+import { ADDON_INSTALLER_GUIDE_URL } from "@/lib/links";
 import { useMediaQuery } from "@/lib/media";
+import { useInstallation } from "@/lib/useInstallation";
 import type { AddonAction, AddonEntry, AddonInstall, AddonName } from "@/types";
 import { AddonRunDialog } from "./AddonRunDialog";
 import { addonMessages as M, addonRunMessages as R, addonRunText, addonText } from "./messages";
@@ -56,6 +60,7 @@ export function AddonList() {
         <div className="space-y-1">
           <h2 className="text-xl font-semibold">{intl.formatMessage(M.title)}</h2>
           <p className="text-sm text-muted">{intl.formatMessage(M.description)}</p>
+          {!install && <InstallerHint />}
         </div>
         <ul className="space-y-4">
           {addons.map((entry) => (
@@ -72,6 +77,7 @@ export function AddonList() {
       <Card.Header className="space-y-2 px-5 py-5">
         <h2 className="text-base font-medium">{intl.formatMessage(M.title)}</h2>
         <p className="text-xs text-muted">{intl.formatMessage(M.description)}</p>
+        {!install && <InstallerHint />}
       </Card.Header>
       <Card.Content className="gap-0 p-0">
         <ul className="divide-y divide-border border-y border-border">
@@ -81,6 +87,23 @@ export function AddonList() {
         {runDialog}
       </Card.Content>
     </Card>
+  );
+}
+
+// Only the main admin can use the installer, and a standalone panel cannot have
+// one: the chart refuses the setting there.
+function InstallerHint() {
+  const intl = useOptionalIntl();
+  const me = useMe();
+  const installation = useInstallation();
+  if (!can(me.data, "*") || installation.data?.standalone !== false) return null;
+  return (
+    <p className="flex flex-wrap gap-x-1.5 gap-y-0.5 text-xs text-muted" data-testid="addon-installer-hint">
+      <span>{intl.formatMessage(M.installerHint, { setting: "addonInstaller.enabled" })}</span>
+      <a href={ADDON_INSTALLER_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-accent-soft-foreground underline-offset-2 hover:underline">
+        {intl.formatMessage(M.installerGuide)}
+      </a>
+    </p>
   );
 }
 

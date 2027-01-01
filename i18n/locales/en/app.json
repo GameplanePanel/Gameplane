@@ -4847,6 +4847,14 @@
     "defaultMessage": "Installed",
     "description": "Add-on badge: installed, at the version of the panel"
   },
+  "web.components.addons.addon_list.installer_guide": {
+    "defaultMessage": "How to turn it on",
+    "description": "Add-ons: link after the line about installing from this page; opens the guide in a new tab; keep it short"
+  },
+  "web.components.addons.addon_list.installer_hint": {
+    "defaultMessage": "To install add-ons from this page, set {setting} in the main chart. It adds a Pod with rights close to cluster admin.",
+    "description": "Add-ons: line under the title for the main admin while installing from the panel is off; setting is the name of a Helm setting (chart, Pod and cluster admin are technical terms)"
+  },
   "web.components.addons.addon_list.load_failed": {
     "defaultMessage": "Could not load the add-ons.",
     "description": "Add-ons: error shown with a retry button when the list cannot be loaded"
