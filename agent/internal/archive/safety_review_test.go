@@ -70,6 +70,10 @@ func TestCopyServerTreeKeepsPipesAndLeavesOutSockets(t *testing.T) {
 	if err := unix.Mkfifo(filepath.Join(src, "console"), 0o620); err != nil {
 		t.Fatal(err)
 	}
+	// Mkfifo applies the umask; set the mode the copy must keep.
+	if err := os.Chmod(filepath.Join(src, "console"), 0o620); err != nil {
+		t.Fatal(err)
+	}
 	if err := unix.Mknod(filepath.Join(src, "game.sock"), unix.S_IFSOCK|0o600, 0); err != nil {
 		t.Fatal(err)
 	}

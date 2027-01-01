@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -196,9 +195,15 @@ func TestRollbackModeSkipsRestoredVolumes(t *testing.T) {
 
 // A safety copy holding an entry the copy refuses fails the roll-back.
 func TestRollbackModeReportsUncopyableSafetyCopy(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
 	staging, targets := t.TempDir(), t.TempDir()
 	savedVolume(t, staging, "primary")
-	if err := syscall.Mkfifo(filepath.Join(staging, "safety", "volumes", "primary", "zz-pipe"), 0o600); err != nil {
+	// Named pipes are copied since the CodeRabbit fixes; an unreadable file
+	// still cannot be.
+	unreadable := filepath.Join(staging, "safety", "volumes", "primary", "zz-locked")
+	if err := os.WriteFile(unreadable, []byte("x"), 0o000); err != nil {
 		t.Fatal(err)
 	}
 	partialTarget(t, targets, "primary", "partial.txt")
