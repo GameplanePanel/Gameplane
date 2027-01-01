@@ -29,7 +29,7 @@ def check_default(chart):
     objects = render(chart)
     assert names(objects, "ServiceMonitor") == ["gameplane-api", "gameplane-operator"]
     assert names(objects, "PodMonitor") == ["gameplane-agent", "gameplane-tunnel"]
-    assert names(objects, "PrometheusRule") == ["gameplane-operator", "gameplane-platform", "gameplane-workloads"]
+    assert names(objects, "PrometheusRule") == ["gameplane-certificates", "gameplane-operator", "gameplane-platform", "gameplane-workloads"]
     assert names(objects, "ConfigMap") == [
         "gameplane-addon-monitoring", "gameplane-api-dashboard", "gameplane-fleet-dashboards", "gameplane-operator-dashboard",
         "gameplane-pki-parts-monitoring",
@@ -53,9 +53,10 @@ def check_game_namespaces(chart):
     namespaces = ["gameplane-games", "more-games"]
     for monitor in ("gameplane-agent", "gameplane-tunnel"):
         pods = one(objects, "PodMonitor", monitor)
-        assert pods["metadata"]["namespace"] == "gameplane-games"
+        # Beside the Secret with the certificate Prometheus presents.
+        assert pods["metadata"]["namespace"] == "gameplane-system"
         assert pods["spec"]["namespaceSelector"] == {"matchNames": namespaces}
-    for name, app, port in (("allow-prometheus-to-agent", "gameplane-game", 9090), ("allow-prometheus-to-tunnel", "gameplane-tunnel", 8091)):
+    for name, app, port in (("allow-prometheus-to-agent", "gameplane-game", 9090), ("allow-prometheus-to-tunnel", "gameplane-tunnel", 9092)):
         policies = [obj for obj in objects if obj["kind"] == "NetworkPolicy" and obj["metadata"]["name"] == name]
         assert [policy["metadata"]["namespace"] for policy in policies] == namespaces, policies
         for policy in policies:

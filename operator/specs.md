@@ -98,7 +98,7 @@ finalizer until those references are gone. These explicit waits use
 Existing restore fence-write requeues and writer-drain polling remain unchanged,
 and every resumed restore pass still verifies the workload fence and live writers.
 
-- Preserve explicit optional numeric performance declarations in template capabilities passed to the agent; CRD validation restricts signal/unit pairs and finite decimal thresholds. Tunnel containers name their existing 8091 listener `relay-metrics` for PodMonitor discovery; health, resources and provider identity policies remain unchanged.
+- Preserve explicit optional numeric performance declarations in template capabilities passed to the agent; CRD validation restricts signal/unit pairs and finite decimal thresholds. Tunnel containers name port 8091 `health` (plain, `ok` or `not ok` only) and port 9092 `metrics-tls`, which the PodMonitor discovers. The operator issues `<server>-tunnel-tls` for it, mounts it at `/etc/gameplane/pki` and deletes it with the tunnel.
 
 - **Relay health:** frp identities use GameServer UID without changing advertised port names. frp/Playit Deployments use one replica, Recreate, a wrapper startup probe and a provider readiness probe on TCP 8091. `TunnelReady` requires the current observed generation and updated/ready replicas with the new probe; legacy unprobed Pods cannot report success. Playit v1.0.10's cached IPC assignment cannot confirm a relay connection, so it reports unknown/not ready rather than optimistic success. Preserve `TunnelResources` defaults and override removal. See `docs/relay-health.md` for health bounds, migration and the provider limitation.
 
@@ -143,7 +143,7 @@ These refusals are workload rejections too (Ready/Failed with the reason, a
 suspended server still scales down; `gameserver_workload_guards.go`):
 
 - **Sidecar ports** (`validateSidecarPorts`): a template may not advertise TCP
-  8090 (agent mTLS control), 9090 (agent plain-HTTP metrics) or 9091 (capture
+  8090 (agent mTLS control), 9090 (agent mTLS metrics) or 9091 (capture
   sidecar). The sidecars share the game pod's network namespace, so an
   advertised one would publish the sidecar on the game Service, Hostport or
   tunnel. UDP and unadvertised ports are unaffected. A held rollout to such a
@@ -1007,6 +1007,7 @@ and defers new power operations until the old UID disappears.
 
 - **agent_certs.go:** Per-GameServer server cert from the agent CA of a release before spec 057, for servers that have not moved to the install CA (see install_certs.go). The `<gs>-agent-tls` Secret is reused only when the GameServer controls it, its cert is fresh, covers the expected SANs, carries the current CA fingerprint annotation, is signed by the current agent CA, holds a `tls.key` that is the cert's own private key (the pair the agent loads), and holds a `ca.crt` equal to the current CA. A Secret this GameServer does not control is never reused or overwritten: the reconcile fails, a Warning event `AgentTLSSecretNotOwned` is emitted (no Secret contents), and the Secret is left untouched until it is deleted or renamed. Any other owned Secret that fails these checks is reissued.
 - **install_certs.go:** certificates of a server's own parts from the install CA (`InstallCertificates`, spec 057): `<gs>-agent-tls` and `<gs>-capture-tls`, ECDSA, 90 days, one identity each (part, namespace, server), and the certificates of archive workers and diagnostic capture Pods. A new server starts on the install CA. A server whose agent certificate comes from the old agent CA stays on it (agent_certs.go) until the running agent answers `Gameplane-Caller-Check: true` on `/v2/pods/{uid}/identity`; then one update replaces certificate, key and `ca.crt`. Without the old CA Secret it moves at once. The ownership rule of agent_certs.go applies.
+- **servercerts.go:** collector for `gameplane_pki_server_certificate_not_after_seconds{server_namespace,server,role}`, read on each scrape from the cached Secrets of each GameServer (roles `agent`, `capture`, `tunnel`). A Secret the GameServer does not control is left out.
 - **partcerts.go:** collector for `gameplane_pki_certificate_not_after_seconds{role,secret}` and `gameplane_pki_ca_not_after_seconds`, read on each scrape from the ConfigMap `gameplane-pki-status` of the certificate issuer. The issuer (`pki/issuer`) runs in the Pod `gameplane-pki`, because it may create Secrets in the release namespace and the operator must not. Absent until its first pass.
 - **legacy_certs.go:** `LegacyReporter` runs on the leader and writes every 15 seconds, when something changed, what still depends on the agent CA of an older release into the ConfigMap `gameplane-pki-legacy`, and counts it in `gameplane_pki_legacy_dependents{role}`.
 - **agent_rbac.go:** Create per-GameServer ServiceAccount + Role for the agent sidecar (used to verify token).
@@ -1039,7 +1040,7 @@ The root hold is decided in `security_settings.go`. The operator reads the Confi
 
 | Flag | Type | Default | Purpose |
 |------|------|---------|---------|
-| `--metrics-bind-address` | string | `:8080` | Prometheus metrics endpoint address. |
+| `--metrics-bind-address` | string | `:8080` | Prometheus metrics endpoint address, mTLS for the role `monitoring` only. Without `--pki-namespace` (local runs) the endpoint is off. |
 | `--health-probe-bind-address` | string | `:8081` | Liveness/readiness probes address. |
 | `--leader-elect` | bool | `false` | Enable leader election (multi-replica deployments). |
 | `--agent-image` | string | `ghcr.io/gameplanepanel/gameplane/agent:dev` | Container image for injected agent sidecar. |

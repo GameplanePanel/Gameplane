@@ -44,7 +44,7 @@ serviceTokenSecret must hold the token created there.
 {{- /* The API seeds the same Secret in local mode (presence record). Remote mode always names its own, checked above. */}}
 {{- $tokenSecret := include "gameplane-sftp.tokenSecret" . }}
 {{- $apiURL := ternary (printf "https://gameplane-api.%s.svc:8443" .Release.Namespace) $sftp.apiURL $local }}
-{{- /* /metrics has no authentication: it listens on the pod address only when a ServiceMonitor scrapes it, and never on the public SFTP Service. */}}
+{{- /* /metrics listens only when a ServiceMonitor scrapes it, for the monitoring certificate, and never on the public SFTP Service. */}}
 {{- $monitor := $sftp.serviceMonitor | default dict }}
 {{- $metrics := $monitor.enabled }}
 {{- /* Generated once: lookup returns the live Secret on install and upgrade; offline renders regenerate it. */}}
@@ -127,6 +127,7 @@ spec:
             - { name: GAMEPLANE_SFTP_DEFAULT_NAMESPACE, value: {{ splitList "," $install.gamesNamespaces | first | quote }} }
             {{- if $metrics }}
             - { name: GAMEPLANE_SFTP_METRICS_ADDR, value: ":9102" }
+            - { name: GAMEPLANE_SFTP_METRICS_PKI_DIR, value: /etc/gameplane/pki }
             {{- else }}
             - { name: GAMEPLANE_SFTP_METRICS_ADDR, value: "" }
             {{- end }}
@@ -145,7 +146,7 @@ spec:
           volumeMounts:
             - { name: host-key, mountPath: /etc/gameplane/sftp/hostkeys, readOnly: true }
             - { name: service-token, mountPath: /etc/gameplane/sftp-token, readOnly: true }
-            {{- if $local }}
+            {{- if or $local $metrics }}
             - { name: pki, mountPath: /etc/gameplane/pki, readOnly: true }
             {{- end }}
             {{- if $sftp.apiCASecret }}
@@ -162,7 +163,7 @@ spec:
             secretName: {{ $tokenSecret | quote }}
             items:
               - { key: token, path: token }
-        {{- if $local }}
+        {{- if or $local $metrics }}
         # The Pod waits until the main release's issuer has made it.
         - name: pki
           secret: { secretName: gameplane-pki-sftp }
@@ -229,7 +230,11 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-sftp-metrics }
   endpoints:
-    - { port: metrics, interval: 30s, path: /metrics, relabelings: [{ targetLabel: gameplane_component, replacement: sftp }] }
+    - port: metrics
+      interval: 30s
+      path: /metrics
+      {{- include "gameplane-lib.scrapeTLS" (dict "serverName" (printf "gameplane-sftp-metrics.%s.svc" .Release.Namespace)) | nindent 6 }}
+      relabelings: [{ targetLabel: gameplane_component, replacement: sftp }]
 {{- end }}
 {{- if $install.networkPolicies }}
 ---

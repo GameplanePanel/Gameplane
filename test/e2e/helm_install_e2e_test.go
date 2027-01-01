@@ -26,6 +26,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 )
 
@@ -251,13 +252,19 @@ func TestHelmInstall_PlainHTTPRefused(t *testing.T) {
 	})
 }
 
+// probeCertificate is the Secret with a monitoring certificate that a probe
+// Pod mounts, when its test created one.
+const probeCertificate = "e2e-metrics-probe"
+
 // metricsProbeScript runs in a transient curl pod. It prints the public
 // API port's status code for /metrics, flags a Prometheus body there, and
-// reports whether the dedicated metrics port serves Prometheus text.
+// reports whether the dedicated metrics port serves Prometheus text to the
+// monitoring certificate, and to nobody without one.
 const metricsProbeScript = `code=$(curl -sS -o /tmp/public-metrics -w '%{http_code}' --max-time 5 --cacert /ca/ca.crt https://gameplane-api/metrics) || exit 1
 echo "public-status=$code"
 if grep -q '^# HELP' /tmp/public-metrics; then echo "public-body=metrics"; fi
-if curl -fsS -o /tmp/dedicated-metrics --max-time 5 http://gameplane-api:9090/metrics; then
+if curl -sS -o /dev/null --max-time 5 --cacert /ca/ca.crt https://gameplane-api:9090/metrics; then echo "without-certificate=answered"; fi
+if curl -fsS -o /tmp/dedicated-metrics --max-time 5 --cacert /ca/ca.crt --cert /monitoring/tls.crt --key /monitoring/tls.key https://gameplane-api:9090/metrics; then
   if grep -q '^# HELP go_goroutines' /tmp/dedicated-metrics; then
     echo "metrics-port=ok"
   else
@@ -274,8 +281,13 @@ func curlProbeOutput(ctx context.Context, name, script string) (string, error) {
 	noToken := false
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: corev1.PodSpec{
 		RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &noToken,
-		Containers: []corev1.Container{{Name: "probe", Image: "curlimages/curl:8.10.1", Command: []string{"sh", "-c", script}, VolumeMounts: []corev1.VolumeMount{{Name: "ca", MountPath: "/ca", ReadOnly: true}}}},
-		Volumes:    []corev1.Volume{{Name: "ca", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: installCA}}}}},
+		Containers: []corev1.Container{{Name: "probe", Image: "curlimages/curl:8.10.1", Command: []string{"sh", "-c", script}, VolumeMounts: []corev1.VolumeMount{
+			{Name: "ca", MountPath: "/ca", ReadOnly: true}, {Name: "monitoring", MountPath: "/monitoring", ReadOnly: true},
+		}}},
+		Volumes: []corev1.Volume{
+			{Name: "ca", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: installCA}}}},
+			{Name: "monitoring", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: probeCertificate, Optional: ptr.To(true)}}},
+		},
 	}}
 	pods := envInstance.K8s.CoreV1().Pods(ns)
 	if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
@@ -314,6 +326,7 @@ func curlProbeOutput(ctx context.Context, name, script string) (string, error) {
 // TestHelmInstall_APIHealthz.
 func TestHelmInstall_MetricsNotOnPublicPort(t *testing.T) {
 	t.Parallel()
+	createMonitoringSecret(t, "gameplane-system", probeCertificate, nil)
 
 	var out string
 	envInstance.Eventually(t, 90*time.Second, func() (bool, string) {
@@ -341,6 +354,9 @@ func TestHelmInstall_MetricsNotOnPublicPort(t *testing.T) {
 	}
 	if strings.Contains(out, "public-body=metrics") {
 		t.Fatalf("the API's public port served /metrics:\n%s", out)
+	}
+	if strings.Contains(out, "without-certificate=answered") {
+		t.Fatalf("the API's metrics port answered a caller without a certificate:\n%s", out)
 	}
 }
 

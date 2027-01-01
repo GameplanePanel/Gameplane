@@ -1,1 +1,5 @@
-{{ include "gameplane-lib.pkiParts" (dict "root" . "name" "sftp" "parts" (list (dict "role" "sftp" "service" "gameplane-sftp-metrics" "calls" true))) }}
+{{- $parts := list (dict "role" "sftp" "service" "gameplane-sftp-metrics" "calls" true) }}
+{{- if (.Values.serviceMonitor | default dict).enabled }}
+{{- $parts = append $parts (dict "role" "monitoring" "calls" true) }}
+{{- end }}
+{{ include "gameplane-lib.pkiParts" (dict "root" . "name" "sftp" "parts" $parts) }}

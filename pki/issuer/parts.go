@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/GameplanePanel/gameplane/pki"
@@ -115,7 +116,7 @@ func parseParts(lists map[string][]byte) ([]Part, error) {
 	if len(lists) == 0 {
 		return nil, errNoParts
 	}
-	byName := map[string]Part{}
+	byName, listedBy := map[string]Part{}, map[string]string{}
 	var problems []error
 	for _, source := range slices.Sorted(maps.Keys(lists)) {
 		decoder := json.NewDecoder(bytes.NewReader(lists[source]))
@@ -130,11 +131,14 @@ func parseParts(lists map[string][]byte) ([]Part, error) {
 				problems = append(problems, fmt.Errorf("part list %s: %w", source, err))
 				continue
 			}
-			if _, twice := byName[part.SecretName()]; twice {
-				problems = append(problems, fmt.Errorf("part list %s: %s is listed twice", source, part.SecretName()))
+			// Every add-on with metrics of its own lists the monitoring
+			// certificate, so the same entry may come from several lists.
+			name := part.SecretName()
+			if other, twice := byName[name]; twice && (listedBy[name] == source || !reflect.DeepEqual(other, part)) {
+				problems = append(problems, fmt.Errorf("part list %s: %s is listed twice", source, name))
 				continue
 			}
-			byName[part.SecretName()] = part
+			byName[name], listedBy[name] = part, source
 		}
 	}
 	merged := make([]Part, 0, len(byName))

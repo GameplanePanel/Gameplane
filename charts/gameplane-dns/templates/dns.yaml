@@ -166,8 +166,8 @@ spec:
       {{- end }}
 {{- if $metrics }}
 ---
-# In-cluster scrape target for the hub's HTTPS metrics. The certificate is signed
-# by the install CA and names this Service.
+# In-cluster scrape target for the hub's metrics, which need the monitoring
+# certificate.
 apiVersion: v1
 kind: Service
 metadata:
@@ -199,11 +199,7 @@ spec:
     - port: metrics
       interval: 30s
       path: /metrics
-      scheme: https
-      tlsConfig:
-        serverName: gameplane-dns-hub
-        ca:
-          secret: { name: gameplane-pki-dns-hub, key: ca.crt }
+      {{- include "gameplane-lib.scrapeTLS" (dict "serverName" "gameplane-dns-hub") | nindent 6 }}
       relabelings:
         - { targetLabel: gameplane_component, replacement: dns-hub }
 {{- end }}

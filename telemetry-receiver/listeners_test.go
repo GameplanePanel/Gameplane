@@ -94,8 +94,8 @@ func TestPartIngestTakesReportsFromTheAPIOnly(t *testing.T) {
 	ca := installCA(t)
 	s := newServer(config{pkiDir: partFolder(t, ca, pki.RoleTelemetryReceiver)})
 	addresses := start(t, s)
-	if len(addresses) != 2 {
-		t.Fatalf("listeners %v, want ingest and health only", addresses)
+	if len(addresses) != 3 {
+		t.Fatalf("listeners %v, want ingest, metrics and health only", addresses)
 	}
 	post := func(client *http.Client, scheme string) (int, error) {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, scheme+"://"+addresses["ingest"]+"/ingest",
@@ -133,6 +133,27 @@ func TestPartIngestTakesReportsFromTheAPIOnly(t *testing.T) {
 	}
 }
 
+func TestPartMetricsNeedTheMonitoringCertificate(t *testing.T) {
+	ca := installCA(t)
+	addresses := start(t, newServer(config{pkiDir: partFolder(t, ca, pki.RoleTelemetryReceiver)}))
+	as := func(role pki.Role) *http.Client {
+		return &http.Client{Timeout: 5 * time.Second, Transport: pki.Client{
+			Source: pki.DirSource(partFolder(t, ca, role)), Expect: pki.Expect{Role: pki.RoleTelemetryReceiver},
+		}.Transport()}
+	}
+	base := "https://" + addresses["metrics"]
+	status, body, err := get(t, as(pki.RoleMonitoring), base+"/metrics")
+	if err != nil || status != http.StatusOK || !strings.Contains(body, "gameplane_telemetry_") {
+		t.Fatalf("a scrape: %d, %v\n%s", status, err, body)
+	}
+	if status, _, err := get(t, as(pki.RoleMonitoring), base+"/login"); err != nil || status != http.StatusNotFound {
+		t.Errorf("another path: %d, %v, want 404", status, err)
+	}
+	if _, _, err := get(t, as(pki.RoleAPI), base+"/metrics"); err == nil {
+		t.Error("the API's certificate was let in")
+	}
+}
+
 func TestPartDashboardIsHTTPSWithItsToken(t *testing.T) {
 	ca := installCA(t)
 	folder := partFolder(t, ca, pki.RoleTelemetryReceiver)
@@ -156,7 +177,7 @@ func TestPartDashboardIsHTTPSWithItsToken(t *testing.T) {
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: trusted},
 	}}
 	base := "https://" + addresses["dashboard"]
-	for path, want := range map[string]int{"/login": http.StatusOK, "/v1/summary": http.StatusOK, "/api/v1/views": http.StatusUnauthorized, "/metrics": http.StatusUnauthorized} {
+	for path, want := range map[string]int{"/login": http.StatusOK, "/v1/summary": http.StatusOK, "/api/v1/views": http.StatusUnauthorized, "/metrics": http.StatusNotFound} {
 		if status, _, err := get(t, browser, base+path); err != nil || status != want {
 			t.Errorf("%s: %d, %v, want %d", path, status, err, want)
 		}
@@ -217,8 +238,8 @@ func TestPartNeedsItsCertificate(t *testing.T) {
 func TestPartConfiguration(t *testing.T) {
 	t.Setenv("PKI_DIR", "/pki")
 	cfg := loadConfig()
-	if cfg.listen != ":8443" || cfg.dashboardListen != ":8444" || cfg.healthListen != ":8081" {
-		t.Errorf("addresses %q, %q, %q", cfg.listen, cfg.dashboardListen, cfg.healthListen)
+	if cfg.listen != ":8443" || cfg.dashboardListen != ":8444" || cfg.healthListen != ":8081" || cfg.metricsListen != ":9090" {
+		t.Errorf("addresses %q, %q, %q, %q", cfg.listen, cfg.dashboardListen, cfg.healthListen, cfg.metricsListen)
 	}
 	if err := cfg.validateListeners(); err != nil {
 		t.Error(err)

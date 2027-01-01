@@ -647,8 +647,8 @@ data-handling statement, state the values you configured.
 
 ## Scrape `/metrics` with the token
 
-Metrics are on the dashboard listener only and need the dashboard token as
-a Bearer token. Existing series keep their names; new ones:
+Metrics of a provider's receiver are on the dashboard listener only and need
+the dashboard token as a Bearer token. Existing series keep their names; new ones:
 `gameplane_telemetry_duplicates_total`,
 `gameplane_telemetry_rate_limited_total{route}` (`ingest`, `login`,
 `summary`, `challenge`),
@@ -672,12 +672,12 @@ scrape_configs:
       - targets: ["telemetry-receiver.internal:8081"]
 ```
 
-With the `gameplane-telemetry-receiver` add-on chart and Prometheus Operator,
-`serviceMonitor.enabled=true` renders a `ServiceMonitor` for the `dashboard` port with the token Secret
-as `bearerTokenSecret`, but only when
-`dashboard.tokenSecretRef.name` is set. Without a
-token, the chart renders no `ServiceMonitor` and prints a warning in the
-install notes. Check manually with:
+With the `gameplane-telemetry-receiver` add-on chart the receiver stands beside
+a panel and serves `/metrics` on port 9090 instead, for the
+[monitoring certificate](monitoring.md#encrypted-scrapes) and without the token.
+`serviceMonitor.enabled=true` renders a `ServiceMonitor` for that port.
+
+Check a provider's receiver by hand with:
 
 ```sh
 curl -H "Authorization: Bearer $DASHBOARD_TOKEN" http://localhost:8081/metrics

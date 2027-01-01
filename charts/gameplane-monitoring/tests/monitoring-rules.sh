@@ -34,6 +34,11 @@ chmod 755 "$scratch"
 chmod 644 "$scratch/rules.yaml" "$scratch/tests.yaml"
 docker run --rm --volume "$scratch:/work:ro" --workdir /work --entrypoint /bin/promtool \
   prom/prometheus:v3.13.4 test rules tests.yaml
+# The alerts on certificates are in the same rules (spec 057).
+cp charts/gameplane-monitoring/tests/certificate-rules.test.yaml "$scratch/certificate-tests.yaml"
+chmod 644 "$scratch/certificate-tests.yaml"
+docker run --rm --volume "$scratch:/work:ro" --workdir /work --entrypoint /bin/promtool \
+  prom/prometheus:v3.13.4 test rules certificate-tests.yaml
 
 # Control-plane alerts, rendered with every optional component enabled. SFTP
 # and DNS bring the rules of their own targets.

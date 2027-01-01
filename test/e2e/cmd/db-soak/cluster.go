@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 const (
@@ -189,7 +192,7 @@ func (d database) confirming(ctx context.Context, client *http.Client) (int, err
 	if len(pods) != 1 || pods[0].Status.PodIP == "" {
 		return 0, fmt.Errorf("%d main copies with an address, want 1", len(pods))
 	}
-	page, err := metricsPage(ctx, client, pods[0].Status.PodIP, 9187)
+	page, err := metricsPage(ctx, client, "http", pods[0].Status.PodIP, 9187)
 	if err != nil {
 		return 0, err
 	}
@@ -390,9 +393,29 @@ func (c *restartCounter) replaced() (gone, added int) {
 	return len(c.gone), len(c.added)
 }
 
-// metricsPage opens the metrics page of one Pod.
-func metricsPage(ctx context.Context, client *http.Client, address string, port int) (io.ReadCloser, error) {
-	target := "http://" + net.JoinHostPort(address, strconv.Itoa(port)) + "/metrics"
+// apiMetrics returns a client for the metrics port of the API, which lets in
+// only the monitoring certificate. Each Pod is dialed by its own address, and
+// its certificate is checked by the name of the Service.
+func apiMetrics(pkiDir, namespace string) *http.Client {
+	caller := pki.Client{Source: pki.DirSource(pkiDir), Expect: pki.Expect{Role: pki.RoleAPI}}
+	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			// Built again for every connection: the certificate is renewed
+			// during a long run.
+			config, err := caller.TLSConfig("gameplane-api." + namespace + ".svc")
+			if err != nil {
+				return nil, fmt.Errorf("use the monitoring certificate: %w", err)
+			}
+			dialer := tls.Dialer{Config: config}
+			return dialer.DialContext(ctx, network, address)
+		},
+	}}
+}
+
+// metricsPage opens the metrics page of one Pod. The database, which is not a
+// part of Gameplane, serves its own over plain HTTP.
+func metricsPage(ctx context.Context, client *http.Client, scheme, address string, port int) (io.ReadCloser, error) {
+	target := scheme + "://" + net.JoinHostPort(address, strconv.Itoa(port)) + "/metrics"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build the metrics request: %w", err)
@@ -411,7 +434,7 @@ func metricsPage(ctx context.Context, client *http.Client, address string, port 
 // poolConnections reads how many database connections one API Pod holds open,
 // from the connection pool numbers on its metrics port.
 func poolConnections(ctx context.Context, client *http.Client, address string, port int) (int, error) {
-	page, err := metricsPage(ctx, client, address, port)
+	page, err := metricsPage(ctx, client, "https", address, port)
 	if err != nil {
 		return 0, err
 	}

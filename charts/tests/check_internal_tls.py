@@ -6,16 +6,17 @@ protection; the health ports are the only plain ones.
 """
 import json
 
+import yaml
+
 from check_addon_lib import base, built, main_values, render as render_addon
 from check_gateway import one, render
 
-# Part -> {port name: number}. "metrics" is still plain until the metrics part
-# of the spec is built.
+# Part -> {port name: number}.
 PORTS = {
     "gameplane-api": {"mtls": 8443, "health": 8081, "ingress": 8444, "metrics": 9090},
     "gameplane-web": {"https": 8443, "health": 8081},
     "gameplane-audit-syslog-bridge": {"mtls": 8515, "health": 8081},
-    "gameplane-telemetry-receiver": {"mtls": 8443, "health": 8081, "dashboard": 8444},
+    "gameplane-telemetry-receiver": {"mtls": 8443, "health": 8081, "dashboard": 8444, "metrics": 9090},
 }
 # Service entries of the release before, for its Pods while an upgrade replaces
 # them. No new Pod has a port of that name.
@@ -23,6 +24,7 @@ OLD_ENTRIES = {
     "gameplane-api": 80, "gameplane-web": 80,
     "gameplane-audit-syslog-bridge": 8514, "gameplane-telemetry-receiver": 8080,
 }
+NAMESPACE = "gameplane-system"
 NGINX = "nginx.ingress.kubernetes.io/backend-protocol"
 
 
@@ -77,6 +79,48 @@ def check_ingress(values, service):
     return objects
 
 
+def check_monitors(objects, want):
+    """Every scrape target is read over TLS with the monitoring certificate."""
+    found = {}
+    for obj in objects:
+        if obj["kind"] not in ("ServiceMonitor", "PodMonitor"):
+            continue
+        # The certificate's Secret is looked up in the namespace of the monitor.
+        assert obj["metadata"]["namespace"] == NAMESPACE, obj["metadata"]
+        for endpoint in obj["spec"].get("endpoints") or obj["spec"]["podMetricsEndpoints"]:
+            assert endpoint["scheme"] == "https" and "bearerTokenSecret" not in endpoint, endpoint
+            config = dict(endpoint["tlsConfig"])
+            found[obj["metadata"]["name"]] = (endpoint["port"], config.pop("serverName"))
+            secret = "gameplane-pki-monitoring"
+            assert config == {
+                "ca": {"secret": {"name": secret, "key": "ca.crt"}}, "cert": {"secret": {"name": secret, "key": "tls.crt"}},
+                "keySecret": {"name": secret, "key": "tls.key"},
+            }, config
+    assert found == want, found
+
+
+def check_metrics():
+    monitoring = {"serviceMonitors": {"externallyManagedPolicy": True}}
+    monitored = {"serviceMonitor": {"enabled": True}}
+    cases = {
+        "gameplane-monitoring": (monitoring, {
+            "gameplane-operator": ("metrics", f"gameplane-operator.{NAMESPACE}.svc"),
+            "gameplane-api": ("metrics", f"gameplane-api.{NAMESPACE}.svc"),
+            "gameplane-agent": ("metrics-tls", "agent.metrics.gameplane.internal"),
+            "gameplane-tunnel": ("metrics-tls", "tunnel.metrics.gameplane.internal"),
+        }),
+        "gameplane-sftp": (monitored, {"gameplane-sftp": ("metrics", f"gameplane-sftp-metrics.{NAMESPACE}.svc")}),
+        "gameplane-dns": (monitored, {"gameplane-dns-hub": ("metrics", "gameplane-dns-hub")}),
+        "gameplane-telemetry-receiver": (monitored, {
+            "gameplane-telemetry-receiver": ("metrics", f"gameplane-telemetry-receiver.{NAMESPACE}.svc"),
+        }),
+    }
+    for name, (values, want) in cases.items():
+        with built(name) as chart:
+            lint = yaml.safe_load((chart / "ci" / "lint-values.yaml").read_text(encoding="utf-8"))
+            check_monitors(render_addon(chart, {**lint, **values}, release=name), want)
+
+
 def check_main():
     objects = check_ingress({}, "gameplane-web")
     assert "https" not in check_part(objects, "gameplane-api"), "browsers reach the API through the web front end only"
@@ -115,6 +159,7 @@ def check_addons():
 def main():
     check_main()
     check_addons()
+    check_metrics()
     print("internal TLS chart checks passed")
 
 

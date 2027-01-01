@@ -60,7 +60,7 @@ func connect(cfg config) (*cluster, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dynamic client: %w", err)
 	}
-	return &cluster{kube: kube, dyn: dyn, namespace: cfg.namespace}, nil
+	return &cluster{kube: kube, dyn: dyn, rest: rc, namespace: cfg.namespace, monitoring: monitoringClient{namespace: cfg.systemNamespace}}, nil
 }
 
 func run(ctx context.Context, args []string) error {

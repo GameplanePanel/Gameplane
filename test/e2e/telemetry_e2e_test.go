@@ -21,7 +21,7 @@ const (
 	telemetryAdminUser = "telemetryadmin"
 	telemetryAdminPass = "telemetry-admin-pw-1"
 	// telemetryDashSecret holds the receiver's dashboard token; the chart
-	// mounts it as DASHBOARD_TOKEN and serves /metrics on port 8081 behind it
+	// mounts it as DASHBOARD_TOKEN and asks for it on its dashboard port
 	// (spec 022 Q8, T067).
 	telemetryDashSecret = "telemetry-dashboard"
 	// telemetryDashToken is at least 32 characters: the receiver refuses to
@@ -59,16 +59,18 @@ func TestTelemetryLifecycle(t *testing.T) {
 	helmUpgradeTelemetry(ctx, t)
 	envInstance.BootstrapAdmin(t, telemetryAdminUser, telemetryAdminPass)
 
-	// The receiver's dashboard port carries /metrics. It is not restarted
-	// again, so one port-forward serves the whole test.
-	metricsPort, stopMetrics := detachedPortForward(ctx, t, "gameplane-system", "svc/gameplane-telemetry-receiver", 8081)
+	// The receiver has one port for its dashboard and one for /metrics. It is
+	// not restarted again, so one port-forward each serves the whole test.
+	dashboardPort, stopDashboard := detachedPortForward(ctx, t, "gameplane-system", "svc/gameplane-telemetry-receiver", 8081)
+	defer stopDashboard()
+	metricsPort, stopMetrics := detachedPortForward(ctx, t, "gameplane-system", "svc/gameplane-telemetry-receiver", 9090)
 	defer stopMetrics()
 	reports := func() float64 { return receiverReportsTotal(ctx, t, metricsPort) }
 	// arrivals counts every report the receiver accepted: new ones (reports_total)
 	// plus same-day duplicates of an already counted extended install ID, which the
 	// receiver acknowledges with 204 but does not add to reports_total.
 	arrivals := func() float64 {
-		return reports() + receiverMetric(ctx, t, metricsPort, telemetryDashToken, metricDuplicates, "")
+		return reports() + receiverMetric(ctx, t, metricsPort, "", metricDuplicates, "")
 	}
 
 	// The bucket's one admin login. Logging in does not show the notice:
@@ -77,15 +79,15 @@ func TestTelemetryLifecycle(t *testing.T) {
 	defer func() { cli.Close() }() // cli is replaced after API pod restarts
 
 	// The receiver's public port takes the test client's reports and serves
-	// the public summary; the dashboard port (above) serves /metrics and the
-	// views, so every figure below comes from the receiver itself.
+	// the public summary; the dashboard and metrics ports (above) serve
+	// the views and /metrics, so every figure below comes from the receiver.
 	ingestPort, stopIngest := detachedPortForward(ctx, t, "gameplane-system", "svc/gameplane-telemetry-receiver", 8080)
 	defer stopIngest()
 	tc := newTelemetryTestClient(t, ingestPort)
-	rx := receiverScrape{port: metricsPort, token: telemetryDashToken}
+	rx := receiverScrape{port: metricsPort}
 	// The login page is captured while the receiver is still empty: a later
 	// unauthenticated response must be identical to it (FR-023, SC-011).
-	loginBaseline := dashboardLoginPage(ctx, t, metricsPort)
+	loginBaseline := dashboardLoginPage(ctx, t, dashboardPort)
 
 	t.Run("notice_pending_on_fresh_install", func(t *testing.T) {
 		status, body, err := tlDo(ctx, cli, http.MethodGet, "/admin/telemetry/notice", nil)
@@ -278,7 +280,7 @@ func TestTelemetryLifecycle(t *testing.T) {
 		if v.InstallID == nil {
 			t.Fatal("no install id: extended must be on")
 		}
-		asOf, viewsBefore := dashboardViews(ctx, t, metricsPort)
+		asOf, viewsBefore := dashboardViews(ctx, t, dashboardPort)
 		refusedBase := rx.get(ctx, t, metricRefused, `reason="id_claimed"`)
 
 		status, code := tc.send(ctx, t, tc.report(t, *v.InstallID, "e2e-forged", 7, time.Now()))
@@ -291,7 +293,7 @@ func TestTelemetryLifecycle(t *testing.T) {
 		if got := rx.get(ctx, t, metricReports, `version="e2e-forged"`); got != 0 {
 			t.Fatalf("the refused report was counted: %v", got)
 		}
-		requireViewsUnchanged(ctx, t, metricsPort, asOf, viewsBefore)
+		requireViewsUnchanged(ctx, t, dashboardPort, asOf, viewsBefore)
 	})
 
 	t.Run("unsigned_tampered_replayed_get_403", func(t *testing.T) {
@@ -305,7 +307,7 @@ func TestTelemetryLifecycle(t *testing.T) {
 		if accepted != 1 {
 			t.Fatalf("accepted reports with the test version = %v, want 1", accepted)
 		}
-		asOf, viewsBefore := dashboardViews(ctx, t, metricsPort)
+		asOf, viewsBefore := dashboardViews(ctx, t, dashboardPort)
 		badBase := rx.get(ctx, t, metricRefused, `reason="bad_signature"`)
 		replayBase := rx.get(ctx, t, metricRefused, `reason="replay"`)
 
@@ -337,7 +339,7 @@ func TestTelemetryLifecycle(t *testing.T) {
 		if got := rx.get(ctx, t, metricReports, `version="e2e-signed"`); got != accepted {
 			t.Fatalf("reports with the test version = %v, want %v: a refused report was counted (SC-014)", got, accepted)
 		}
-		requireViewsUnchanged(ctx, t, metricsPort, asOf, viewsBefore)
+		requireViewsUnchanged(ctx, t, dashboardPort, asOf, viewsBefore)
 	})
 
 	t.Run("claimed_id_rotates_and_recovers", func(t *testing.T) {
@@ -372,29 +374,31 @@ func TestTelemetryLifecycle(t *testing.T) {
 	// ---- US4: the private dashboard ----------------------------------------
 
 	t.Run("dashboard_refuses_unauthenticated", func(t *testing.T) {
-		resp, body := dashboardRequest(ctx, t, metricsPort, http.MethodGet, "/", nil, nil)
+		resp, body := dashboardRequest(ctx, t, dashboardPort, http.MethodGet, "/", nil, nil)
 		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
 			t.Fatalf("GET / = %d to %q, want 303 to /login", resp.StatusCode, resp.Header.Get("Location"))
 		}
 		if strings.ContainsAny(string(body), "0123456789") {
 			t.Fatalf("the redirect body contains digits: %q", body)
 		}
-		resp, body = dashboardRequest(ctx, t, metricsPort, http.MethodGet, "/login", nil, nil)
+		resp, body = dashboardRequest(ctx, t, dashboardPort, http.MethodGet, "/login", nil, nil)
 		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, loginBaseline) {
 			t.Fatalf("GET /login = %d, want 200 and the page captured from the empty receiver (no figures)", resp.StatusCode)
 		}
-		for _, path := range []string{"/api/v1/views", "/metrics"} {
-			resp, body = dashboardRequest(ctx, t, metricsPort, http.MethodGet, path, nil, nil)
-			if resp.StatusCode != http.StatusUnauthorized || strings.TrimSpace(string(body)) != `{"error":"unauthorized"}` {
-				t.Fatalf("GET %s without credentials = %d %q, want 401 and the fixed body", path, resp.StatusCode, body)
-			}
+		resp, body = dashboardRequest(ctx, t, dashboardPort, http.MethodGet, "/api/v1/views", nil, nil)
+		if resp.StatusCode != http.StatusUnauthorized || strings.TrimSpace(string(body)) != `{"error":"unauthorized"}` {
+			t.Fatalf("GET /api/v1/views without credentials = %d %q, want 401 and the fixed body", resp.StatusCode, body)
+		}
+		// Metrics have a port of their own, which asks for a certificate.
+		if resp, _ = dashboardRequest(ctx, t, dashboardPort, http.MethodGet, "/metrics", nil, nil); resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("GET /metrics on the dashboard port = %d, want 404", resp.StatusCode)
 		}
 	})
 
 	t.Run("dashboard_shows_reports", func(t *testing.T) {
-		cookie := dashboardLogin(ctx, t, metricsPort, telemetryDashToken)
+		cookie := dashboardLogin(ctx, t, dashboardPort, telemetryDashToken)
 		before := time.Now().UTC().Format("2006-01-02")
-		resp, body := dashboardRequest(ctx, t, metricsPort, http.MethodGet, "/api/v1/views", map[string]string{"Cookie": cookie}, nil)
+		resp, body := dashboardRequest(ctx, t, dashboardPort, http.MethodGet, "/api/v1/views", map[string]string{"Cookie": cookie}, nil)
 		after := time.Now().UTC().Format("2006-01-02")
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET /api/v1/views with the session = %d: %s", resp.StatusCode, body)
@@ -418,11 +422,11 @@ func TestTelemetryLifecycle(t *testing.T) {
 		}
 		// The page itself renders for a signed-in browser, and the Bearer
 		// token reads the same JSON.
-		if resp, _ := dashboardRequest(ctx, t, metricsPort, http.MethodGet, "/", map[string]string{"Cookie": cookie}, nil); resp.StatusCode != http.StatusOK {
+		if resp, _ := dashboardRequest(ctx, t, dashboardPort, http.MethodGet, "/", map[string]string{"Cookie": cookie}, nil); resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET / with the session = %d, want 200", resp.StatusCode)
 		}
 		bearer := map[string]string{"Authorization": "Bearer " + telemetryDashToken}
-		if resp, _ := dashboardRequest(ctx, t, metricsPort, http.MethodGet, "/api/v1/views", bearer, nil); resp.StatusCode != http.StatusOK {
+		if resp, _ := dashboardRequest(ctx, t, dashboardPort, http.MethodGet, "/api/v1/views", bearer, nil); resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET /api/v1/views with the Bearer token = %d, want 200", resp.StatusCode)
 		}
 		// Same-day reports are not in the views, so the earlier reports are
@@ -564,9 +568,9 @@ func TestTelemetryLifecycle(t *testing.T) {
 			"INGEST_POW=true", "INGEST_POW_MIN_BITS=8", "INGEST_POW_TARGET_PER_MIN=60", "INGEST_CLAIM_POW_BITS=8")
 		ingestPort, stopIngest := detachedPortForward(ctx, t, "gameplane-system", "svc/"+name, 8080)
 		defer stopIngest()
-		metricsPort, stopMetrics := detachedPortForward(ctx, t, "gameplane-system", "svc/"+name, 8081)
+		dashboardPort, stopMetrics := detachedPortForward(ctx, t, "gameplane-system", "svc/"+name, 8081)
 		defer stopMetrics()
-		powRx := receiverScrape{port: metricsPort, token: telemetryDashToken}
+		powRx := receiverScrape{port: dashboardPort, token: telemetryDashToken}
 		pc := newTelemetryTestClient(t, ingestPort)
 		const version = "e2e-pow"
 		versionLabel := `version="` + version + `"`
@@ -593,7 +597,7 @@ func TestTelemetryLifecycle(t *testing.T) {
 		}
 
 		// The same solution again: 428 pow_invalid, and nothing changes.
-		asOf, viewsBefore := dashboardViews(ctx, t, metricsPort)
+		asOf, viewsBefore := dashboardViews(ctx, t, dashboardPort)
 		again, againSig := pc.sign(t, pc.report(t, id, version, 3, time.Now().Add(2*time.Second)))
 		if status, code := pc.postPoW(ctx, t, again, againSig, solved); status != http.StatusPreconditionRequired || code != "pow_invalid" {
 			t.Fatalf("report with a used solution = %d %q, want 428 pow_invalid", status, code)
@@ -604,7 +608,7 @@ func TestTelemetryLifecycle(t *testing.T) {
 		if got := powRx.get(ctx, t, metricReports, versionLabel); got != 1 {
 			t.Fatalf("%s{%s} = %v after the refusals, want it unchanged at 1", metricReports, versionLabel, got)
 		}
-		requireViewsUnchanged(ctx, t, metricsPort, asOf, viewsBefore)
+		requireViewsUnchanged(ctx, t, dashboardPort, asOf, viewsBefore)
 	})
 
 	t.Run("old_receiver_gets_basic", func(t *testing.T) {
@@ -700,8 +704,8 @@ func postNoticeAction(ctx context.Context, t *testing.T, cli *APIClient, action 
 }
 
 // receiverReportsTotal sums gameplane_telemetry_reports_total over every
-// version label, read from the receiver's dashboard port with the dashboard
-// token. It fails the test when /metrics is unreachable.
+// version label, read from the receiver's metrics port. It fails the test when
+// /metrics is unreachable.
 func receiverReportsTotal(ctx context.Context, t *testing.T, port int) float64 {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -709,7 +713,6 @@ func receiverReportsTotal(ctx context.Context, t *testing.T, port int) float64 {
 	if err != nil {
 		t.Fatalf("new metrics request: %v", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+telemetryDashToken)
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
 		t.Fatalf("GET receiver /metrics: %v", err)

@@ -51,10 +51,11 @@ def check_default(chart):
     # A configured pull policy does not apply to the moving edge tag.
     never = one(render(chart, image={"registry": "registry.example/gameplane", "pullPolicy": "Never"}), "Deployment", NAME)
     assert never["spec"]["template"]["spec"]["containers"][0]["imagePullPolicy"] == "Always", never
-    assert receiver["ports"] == [{"name": "mtls", "containerPort": 8443}, {"name": "health", "containerPort": 8081}]
+    assert receiver["ports"] == [{"name": "mtls", "containerPort": 8443}, {"name": "health", "containerPort": 8081}, {"name": "metrics", "containerPort": 9090}]
     env = {item["name"]: item.get("value") for item in receiver["env"]}
     assert env == {
         "PKI_DIR": "/etc/gameplane/pki", "LISTEN_ADDR": ":8443", "DASHBOARD_LISTEN_ADDR": ":8444", "HEALTH_ADDR": ":8081",
+        "METRICS_ADDR": ":9090",
         "DATA_DIR": "/data", "PUBLIC_SUMMARY": "false", "RETENTION_DAYS": "730",
         "ACTIVITY_EXPIRY_DAYS": "90", "INGEST_SOURCE_DAILY_LIMIT": "20", "INGEST_POW": "false",
         "INGEST_POW_TARGET_PER_MIN": "60", "INGEST_POW_MIN_BITS": "0", "INGEST_POW_MAX_BITS": "22",
@@ -65,8 +66,11 @@ def check_default(chart):
 
     service = one(objects, "Service", NAME)["spec"]
     assert service["selector"] == {"app.kubernetes.io/name": NAME}
-    # The second port reaches only Pods from before spec 057, during an upgrade.
-    assert service["ports"] == [{"name": "mtls", "port": 8443, "targetPort": "mtls"}, {"name": "http", "port": 8080, "targetPort": "http"}]
+    # The last port reaches only Pods from before spec 057, during an upgrade.
+    assert service["ports"] == [
+        {"name": "mtls", "port": 8443, "targetPort": "mtls"}, {"name": "metrics", "port": 9090, "targetPort": "metrics"},
+        {"name": "http", "port": 8080, "targetPort": "http"},
+    ]
 
     # Only the API may post reports; the node reaches the health check only.
     policy = one(objects, "NetworkPolicy", NAME)["spec"]
@@ -118,7 +122,8 @@ def check_network_rules(chart):
                        serviceMonitor={"enabled": True, "scrapeNamespaceSelector": selector})
     ingress = one(monitored, "NetworkPolicy", NAME)["spec"]["ingress"]
     dashboard = {"ports": [{"protocol": "TCP", "port": 8444}]}
-    assert ingress[2:] == [{"from": peers, **dashboard}, {"from": [{"namespaceSelector": selector}], **dashboard}], ingress
+    metrics = {"ports": [{"protocol": "TCP", "port": 9090}]}
+    assert ingress[2:] == [{"from": peers, **dashboard}, {"from": [{"namespaceSelector": selector}], **metrics}], ingress
     # The alert reads that target, so it comes only with the monitor.
     monitor = {"enabled": True, "scrapeNamespaceSelector": selector}
     alerting = render(chart, **TOKEN, serviceMonitor=monitor, prometheusRule={"enabled": True, "labels": {"release": "prom"}})
@@ -126,11 +131,12 @@ def check_network_rules(chart):
     assert rule["metadata"]["labels"]["release"] == "prom"
     assert [r["alert"] for r in rule["spec"]["groups"][0]["rules"]] == ["GameplaneTelemetryReceiverDown"], rule
     for quiet in (render(chart, **TOKEN, serviceMonitor=monitor), render(chart, **TOKEN, prometheusRule={"enabled": True}),
-                  render(chart, serviceMonitor=monitor, prometheusRule={"enabled": True})):
+                  render(chart, prometheusRule={"enabled": True})):
         assert "PrometheusRule" not in [obj["kind"] for obj in quiet], kinds(quiet)
-    # Without a dashboard token there is no dashboard listener to open.
+    # Without a dashboard token there is no dashboard listener to open; the
+    # metrics port needs none.
     closed = render(chart, dashboard={"ingressFrom": peers}, serviceMonitor={"enabled": True, "scrapeNamespaceSelector": selector})
-    assert len(one(closed, "NetworkPolicy", NAME)["spec"]["ingress"]) == 2
+    assert one(closed, "NetworkPolicy", NAME)["spec"]["ingress"][2:] == [{"from": [{"namespaceSelector": selector}], **metrics}]
 
 
 def check_settings(chart):
@@ -161,11 +167,11 @@ def check_settings(chart):
     assert monitor["metadata"]["labels"]["release"] == "prom"
     assert monitor["spec"]["selector"] == {"matchLabels": {"app.kubernetes.io/name": NAME}}
     endpoint = monitor["spec"]["endpoints"][0]
-    assert endpoint["scheme"] == "https" and endpoint["tlsConfig"]["ca"] == {"configMap": {"name": "gameplane-ca-bundle", "key": "ca.crt"}}
-    assert endpoint["port"] == "dashboard" and endpoint["bearerTokenSecret"] == {"name": "receiver-dashboard", "key": "token"}
+    assert endpoint["scheme"] == "https" and endpoint["tlsConfig"]["cert"] == {"secret": {"name": "gameplane-pki-monitoring", "key": "tls.crt"}}
+    assert endpoint["port"] == "metrics" and "bearerTokenSecret" not in endpoint
     assert endpoint["relabelings"] == [{"targetLabel": "gameplane_component", "replacement": "telemetry-receiver"}]
-    # No token, no scrape target that would stay down.
-    assert "ServiceMonitor" not in [obj["kind"] for obj in render(chart, serviceMonitor={"enabled": True})]
+    # The metrics port does not depend on the dashboard token.
+    assert "ServiceMonitor" in [obj["kind"] for obj in render(chart, serviceMonitor={"enabled": True})]
 
     budget = one(objects, "PodDisruptionBudget", NAME)["spec"]
     assert budget == {"maxUnavailable": 1, "selector": {"matchLabels": {

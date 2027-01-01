@@ -19,9 +19,9 @@ The numbers in the "after" column were checked against the container ports of `c
 | Telemetry receiver metrics | on the dashboard port | `metrics` 9090, mTLS | |
 | Telemetry receiver health | on the ingest port | `health` 8081, plain, status only | |
 | Operator metrics | `metrics` 8080, plain | `metrics` 8080, mTLS | health stays on 8081 |
-| Agent metrics | `metrics` 9090, plain | `metrics` 9090, mTLS | |
+| Agent metrics | `metrics` 9090, plain | `metrics-tls` 9090, mTLS | a new name, so that Prometheus never tries TLS on a Pod from before |
 | SFTP endpoint metrics | 9102, plain | 9102, mTLS | probes already use the SSH port |
-| Tunnel | 8091, plain, health and metrics | `health` 8091 plain status only; `metrics` 9092, mTLS | |
+| Tunnel | 8091, plain, health and metrics | `health` 8091 plain status only; `metrics-tls` 9092, mTLS | `/status` is gone, its state is in the metrics |
 | DNS hub metrics | 8443, HTTPS, no client certificate | 8443, mTLS | |
 
 ## Listeners that keep their port

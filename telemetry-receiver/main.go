@@ -94,6 +94,9 @@ type config struct {
 	pkiDir string
 	// healthListen is the kubelet's port; used with pkiDir only.
 	healthListen string
+	// metricsListen serves /metrics to the monitoring certificate; used with
+	// pkiDir only.
+	metricsListen string
 
 	// dashboardListen is the dashboard listener address; the listener only
 	// starts when dashboardToken is set.
@@ -142,6 +145,7 @@ func loadConfig() config {
 	cfg := config{
 		pkiDir:          pkiDir,
 		healthListen:    envOr("HEALTH_ADDR", defaultHealthListen),
+		metricsListen:   envOr("METRICS_ADDR", defaultMetricsListen),
 		listen:          envOr("LISTEN_ADDR", listen),
 		authToken:       envOr("AUTH_TOKEN", ""),
 		dashboardListen: envOr("DASHBOARD_LISTEN_ADDR", dashboardListen),

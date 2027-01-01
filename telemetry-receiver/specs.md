@@ -21,7 +21,7 @@ Optional collector for the usage telemetry that Gameplane installs report daily.
 - **Dashboard**: server-rendered HTML with inline SVG charts and no JavaScript, behind one operator token; the same view model is served as JSON at `/api/v1/views`. Every range ends on today (UTC), which is still in progress
 - **Public summary (optional)**: `GET /v1/summary` returns five counts when `PUBLIC_SUMMARY=true`
 - **Version sanitization**: invalid syntax is bucketed as `"invalid"`. At most 128 distinct strings matching `^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$` hold a label at a time; once all 128 are taken, a new version is counted under `"other"` and waits in a pending set (at most 1,024 versions, least reported dropped first) until it has more reports than the least reported label, which it then replaces (that label's series is deleted). Junk versions reported once or twice therefore cannot lock real releases out. The two bucket names are reserved, for at most 130 series. Restart resets the budget with the counters.
-- **Metrics**: Prometheus series on the dashboard listener only, behind the token
+- **Metrics**: Prometheus series on the dashboard listener only, behind the token; beside a panel on a listener of their own, behind the monitoring certificate
 - **Lifecycle**: an hourly job finalizes completed UTC days, expires activity records and deletes daily aggregates older than `RETENTION_DAYS`
 - **Structured logging**: logs each accepted report via `log/slog` with version/servers/templates fields (and `extended`); source addresses are never logged
 - **Request timeouts**: whole request read is time-bounded (15 s read timeout, 10 s header timeout)
@@ -89,12 +89,13 @@ The session cookie is `gp_telemetry_session` (`HttpOnly; Secure; SameSite=Strict
 
 ### Beside a panel (`PKI_DIR`)
 
-The add-on chart runs the receiver with a certificate of the install (spec 057). Everything above keeps its routes, checks and answers; the listeners change:
+The add-on chart runs the receiver with a certificate of the install (spec 057). Everything above but `/metrics` keeps its routes, checks and answers; the listeners change:
 
 | Listener | Default | Who gets in |
 |---|---|---|
 | Ingest (`LISTEN_ADDR`) | `:8443` | mTLS, the panel's API only (role `api`), checked in the handshake. A refused caller is logged by the name in its certificate and counted in `gameplane_tls_refused_callers_total{reason}` |
-| Dashboard (`DASHBOARD_LISTEN_ADDR`) | `:8444` | HTTPS without a client certificate; the dashboard with its token, and `/v1/summary` when `PUBLIC_SUMMARY=true`. Started when either is on |
+| Dashboard (`DASHBOARD_LISTEN_ADDR`) | `:8444` | HTTPS without a client certificate; the dashboard with its token, and `/v1/summary` when `PUBLIC_SUMMARY=true`. Started when either is on. `/metrics` answers `404` here |
+| Metrics (`METRICS_ADDR`) | `:9090` | mTLS, the certificate of Prometheus only (role `monitoring`): `GET /metrics`, without the token |
 | Health (`HEALTH_ADDR`) | `:8081` | plain, for the kubelet: `GET /healthz` and `/readyz` answer `ok`, nothing else is served |
 
 The receiver does not start without a usable certificate, and takes a renewed one over without a restart. A provider's receiver leaves `PKI_DIR` empty and stands behind the provider's TLS proxy.
@@ -105,6 +106,7 @@ The receiver does not start without a usable certificate, and takes a renewed on
 |---|---|---|
 | `PKI_DIR` | *(empty)* | Folder with `tls.crt`, `tls.key` and `ca.crt`. Set beside a panel only |
 | `HEALTH_ADDR` | `:8081` | Health listener, with `PKI_DIR` only |
+| `METRICS_ADDR` | `:9090` | Metrics listener, with `PKI_DIR` only |
 | `LISTEN_ADDR` | `:8080`, with `PKI_DIR` `:8443` | Public listener |
 | `DASHBOARD_LISTEN_ADDR` | `:8081`, with `PKI_DIR` `:8444` | Dashboard listener |
 | `DASHBOARD_TOKEN` | *(empty)* | Dashboard credential. Empty means no dashboard listener. When set it must be at least 32 characters or the receiver exits at startup |
@@ -135,7 +137,7 @@ Verification (before the body is read): header present and well formed, MAC vali
 
 New-install claims (`INGEST_CLAIM_POW_BITS`, default 20, on even when `INGEST_POW` is off): an extended report whose install ID has no activity record must carry a verified solution of at least that many bits. Otherwise it is refused `428 pow_claim`, nothing is stored, and its source prefix is marked in memory for 15 minutes (at most 100,000 marks). While marked, `/v1/challenge` serves that source (even with `INGEST_POW` off, where it is otherwise `404`) with at least the claim difficulty; the reporter's existing 428 retry fetches it, solves it and resends. An accepted claim clears the mark. Known installs never solve anything for it.
 
-### Prometheus metrics (dashboard listener, Bearer token)
+### Prometheus metrics (dashboard listener, Bearer token; beside a panel `METRICS_ADDR`)
 
 ```
 gameplane_telemetry_reports_total{version="0.3.0"}      # counter, by version label
