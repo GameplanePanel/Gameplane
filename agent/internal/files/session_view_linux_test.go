@@ -45,7 +45,7 @@ func TestEditViewAnswersFailures(t *testing.T) {
 		} {
 			t.Run(view.name+" "+id, func(t *testing.T) {
 				rr := httptest.NewRecorder()
-				view.handle(rr, httptest.NewRequest(http.MethodGet, "/files/edit?path=/world.dat&id="+id+view.query, nil))
+				view.handle(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/files/edit?path=/world.dat&id="+id+view.query, nil))
 				if rr.Code != want {
 					t.Fatalf("status = %d, want %d; body=%s", rr.Code, want, rr.Body)
 				}

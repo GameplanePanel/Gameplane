@@ -28,7 +28,7 @@ func TestCaptureServerUnreadableIsAuditedAndAnswered(t *testing.T) {
 			store := newTestStore(t)
 			h := &captureHandler{auditor: audit.New(store)}
 			rr := httptest.NewRecorder()
-			h.captureServerUnreadable(rr, httptest.NewRequest(http.MethodPost, path, nil), path, "alpha", tc.err)
+			h.captureServerUnreadable(rr, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil), path, "alpha", tc.err)
 			if rr.Code != tc.status {
 				t.Fatalf("status = %d, want %d; body=%s", rr.Code, tc.status, rr.Body)
 			}
