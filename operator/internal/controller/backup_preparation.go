@@ -51,7 +51,7 @@ func (r *BackupReconciler) waitForBackupSource(ctx context.Context, b *gameplane
 	if time.Now().Before(deadline) {
 		return false, nil
 	}
-	return false, fmt.Errorf("%w at %s: %s", errBackupSourceStartupTimeout, deadline.UTC().Format(time.RFC3339), reason)
+	return false, fmt.Errorf("%w at %s: %s", errBackupSourceStartupTimeout, deadline.UTC().Format(time.RFC3339), reason+r.missingDataVolume(ctx, b))
 }
 
 type podAgentQuiescer interface {

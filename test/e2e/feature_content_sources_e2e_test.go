@@ -7,6 +7,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -231,5 +233,50 @@ func TestFeatureContent_UnreachableSourceModule(t *testing.T) {
 		if !slices.Contains([]string{"Pending", "Failed"}, got) {
 			t.Errorf("Module phase=%q, want Pending or Failed", got)
 		}
+	})
+}
+
+// TestFeatureContent_TemplateInUse deletes a template that a server uses, both
+// directly and through the API, then again once the server is gone.
+func TestFeatureContent_TemplateInUse(t *testing.T) {
+	t.Parallel()
+	const ns = "gameplane-games"
+	suffix := time.Now().UnixNano()
+	name, gs := fmt.Sprintf("e2e-content-used-%d", suffix), fmt.Sprintf("e2e-content-used-gs-%d", suffix%1_000_000)
+	templates := envInstance.Dyn.Resource(gameTemplateGVR)
+	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
+	featureContentCreate(t, templates, newBusyboxTemplate(name).Object)
+	featureContentCreate(t, servers, featureContentObject("GameServer", ns, gs, map[string]any{
+		"templateRef": map[string]any{"name": name},
+	}))
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		tmpl, err := templates.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		used, _, _ := unstructured.NestedInt64(tmpl.Object, "status", "inUseCount")
+		return used == 1, fmt.Sprintf("inUseCount=%d", used)
+	})
+
+	const why = "is still used by 1 game server(s)"
+	if err := templates.Delete(t.Context(), name, metav1.DeleteOptions{}); !templateInUse(err) || !strings.Contains(err.Error(), why) {
+		t.Fatalf("delete a template in use: %v, want a refusal", err)
+	}
+	resp, body, err := featureAdmin(t).Delete("/templates/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), why) {
+		t.Fatalf("DELETE /templates/%s: status=%d body=%s, want 422 with the reason", name, resp.StatusCode, body)
+	}
+	if tmpl, err := templates.Get(t.Context(), name, metav1.GetOptions{}); err != nil || tmpl.GetDeletionTimestamp() != nil {
+		t.Fatalf("the refused template is going away: %v", err)
+	}
+
+	featureContentDelete(t, servers, gs)
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		err := templates.Delete(t.Context(), name, metav1.DeleteOptions{})
+		return err == nil, fmt.Sprintf("delete the unused template: %v", err)
 	})
 }

@@ -147,6 +147,16 @@ type fleetFilter struct {
 	limit     int
 }
 
+func (f fleetFilter) namespaces(all []string) []string {
+	if f.namespace == "" {
+		return all
+	}
+	if slices.Contains(all, f.namespace) {
+		return []string{f.namespace}
+	}
+	return nil
+}
+
 func parseFleetFilter(req *http.Request) (fleetFilter, error) {
 	q, err := url.ParseQuery(req.URL.RawQuery)
 	if err != nil {
@@ -321,6 +331,9 @@ type fleetScopeResult struct {
 	issue      *fleetIssue
 	partial    bool
 	incomplete map[string]bool
+	// unverified: the caller may read this scope, but its cluster did not
+	// confirm its identity, so none of its rows can be returned.
+	unverified bool
 }
 
 func (h fleetHandler) resources(kind string) http.HandlerFunc {
@@ -348,6 +361,9 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 				scopes = append(scopes, fleetScope{cluster: c, namespace: ns, granted: granted})
 			}
 		}
+		missing := h.missingGrants(ctx, u, clusters, f.namespaces(namespaces), func(u *auth.User, cl, ns string) bool {
+			return fleetCollectionVisible(u, kind, cl, ns)
+		})
 		// Spend bounded work on explicit grants before ownership-only scans.
 		sort.SliceStable(scopes, func(i, j int) bool { return scopes[i].granted && !scopes[j].granted })
 		if len(scopes) > fleetMaxScopes {
@@ -365,8 +381,16 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		for i := range results {
 			reads[i] = results[i].read
 		}
+		unread := missing()
 		actors := out.currentFleetCollections(ctx, verificationCtx, policyCtx, reads)
+		if unread {
+			out.reportUnverified()
+		}
 		for i := range results {
+			// Rows the caller can see count as well as a grant: both prove access.
+			if results[i].unverified || results[i].read.lost() && (scopes[i].granted || len(results[i].items) > 0) {
+				out.reportUnverified()
+			}
 			results[i].refresh(actors[results[i].read], kind)
 		}
 		for i, result := range results {
@@ -433,13 +457,16 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 	rt := h.runtime(ctx)
 	if rt == nil || u != auth.UserFromContext(ctx) || !workloadClientReady(s.cluster.k) ||
 		kind != "servers" && serverpolicy.RecoveryKind(kind) == "" {
+		out.unverified = s.granted
 		return fail("unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 	defer cancel()
-	out.read = beginCollection(ctx, rt, s.cluster.k, s.cluster.id, s.namespace)
+	var absent bool
+	out.read, absent = verifyTypedCollection(ctx, rt, s.cluster.k, s.cluster.id, s.namespace)
 	if !s.cluster.matches(out.read) {
 		out.read = nil
+		out.unverified = s.granted && !absent
 		return fail("unavailable")
 	}
 	var refs []serverpolicy.InventoryRef
@@ -626,17 +653,21 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		out.Issues = append(out.Issues, fleetIssue{Code: "limit", Message: "Inventory scope limit reached; narrow the cluster filter"})
 	}
 	type result struct {
-		read     *collectionRead
-		verified bool
-		item     any
-		issue    *fleetIssue
+		read       *collectionRead
+		verified   bool
+		unverified bool // The cluster did not confirm its identity.
+		item       any
+		issue      *fleetIssue
 	}
+	missing := h.missingGrants(ctx, u, clusters, []string{"*"}, func(u *auth.User, cl, _ string) bool {
+		return u.InventoryOn(cl).Allows("/fleet/inventory")
+	})
 	results := make([]result, len(allowed))
 	fleetParallel(len(allowed), func(i int) {
 		c := allowed[i]
 		results[i].read = beginTypedCollection(ctx, rt, c.k, c.id, "*")
 		if !c.matches(results[i].read) {
-			results[i].read = nil
+			results[i].read, results[i].unverified = nil, true
 			return
 		}
 		policy := u.InventoryOn(c.id)
@@ -666,13 +697,20 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 	for i := range results {
 		reads[i] = results[i].read
 	}
+	unread := missing()
 	actors := out.currentFleetCollections(ctx, verificationCtx, policyCtx, reads)
+	if unread {
+		out.reportUnverified()
+	}
 	for i := range results {
 		cl := allowed[i].id
 		live := actors[results[i].read]
 		results[i].verified = live != nil && live.InventoryOn(cl) == u.InventoryOn(cl)
 	}
 	for i, r := range results {
+		if r.unverified || r.read.lost() {
+			out.reportUnverified()
+		}
 		if !r.verified {
 			continue
 		}
@@ -882,7 +920,11 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 		selections []*placementSelection
 		templates  []unstructured.Unstructured
 		code       string
+		unverified bool // The cluster did not confirm one of its scopes.
 	}
+	missing := h.missingGrants(ctx, u, clusters, f.namespaces(scope.AllowedNamespaces), func(u *auth.User, cl, ns string) bool {
+		return rbac.InfrastructureAllowed(u, cl, ns, "servers:create", "servers:write")
+	})
 	results := make([]templatesResult, len(allowed))
 	var budget atomic.Int64
 	budget.Store(fleetMaxScan)
@@ -890,12 +932,16 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 		c := allowed[i].cluster
 		read := beginCollection(ctx, h.runtime(ctx), c.k, c.id, "*")
 		if !c.matches(read) {
+			results[i].unverified = true
 			return
 		}
 		results[i].templates, results[i].code = h.readTemplates(ctx, read, &budget)
 		for _, ns := range allowed[i].namespaces {
-			if selection := beginPlacement(ctx, read, ns); selection != nil {
+			selection, absent := beginPlacement(ctx, read, ns)
+			if selection != nil {
 				results[i].selections = append(results[i].selections, selection)
+			} else if !absent {
+				results[i].unverified = true
 			}
 		}
 	})
@@ -905,11 +951,21 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 			reads = append(reads, selection.read)
 		}
 	}
+	unread := missing()
 	actors := out.currentFleetCollections(ctx, verificationCtx, policyCtx, reads)
+	if unread {
+		out.reportUnverified()
+	}
 	remaining := fleetMaxItems
 	for i, placement := range allowed {
 		result := results[i]
+		if result.unverified {
+			out.reportUnverified()
+		}
 		for _, selection := range result.selections {
+			if selection.read.lost() {
+				out.reportUnverified()
+			}
 			ns := selection.read.id.Namespace
 			item := selection.project(actors[selection.read], result.templates)
 			if item.Cluster == "" {
