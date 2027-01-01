@@ -20,7 +20,7 @@ An ARM image is also built but not live tested.
 [Install docs on GitHub](https://github.com/GameplanePanel/Gameplane#installation) or
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace gameplane-system --create-namespace \
   --set ingress.host=gameplane.your-domain.test
   # --set ingress.tls=false # if you do not want TLS, If on it require a cert manager annotation or a pre-created TLS cert

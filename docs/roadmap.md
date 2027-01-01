@@ -2,7 +2,7 @@
 
 ## Current release
 
-- **Version:** `v0.7.0` (pre-v1), released 2026-12-30. See the [changelog](../CHANGELOG.md).
+- **Version:** `v0.7.1` (pre-v1), released 2027-01-02. See the [changelog](../CHANGELOG.md).
 - **What works today:** see [`README.md`](../README.md) and [`architecture.md`](architecture.md).
 - **Status:** The CRDs, operator, API, agent and dashboard work end to end and are being stabilized for v1. The project is not yet recommended for unattended production.
 
@@ -16,7 +16,6 @@ contains it.
 
 - **Tested capacity figures:** a 100-game tier under worker loss, cold starts and backup load ([#975](https://github.com/GameplanePanel/Gameplane/issues/975)), and packet loss and latency on relay routes ([#976](https://github.com/GameplanePanel/Gameplane/issues/976)). Until they are done, [the sizing guide](sizing.md) gives defaults and a method, not a tested number of servers. How the panel itself copes with many servers is measured on the [scalability page](scalability.md).
 - **PostgreSQL by default for new installs** ([spec 055](../specs/055-ha-postgres-default/spec.md)): the chart can already create the panel database with CloudNativePG ([PR #1393](https://github.com/GameplanePanel/Gameplane/pull/1393)), back it up every day ([PR #1395](https://github.com/GameplanePanel/Gameplane/pull/1395)) and keep its PostgreSQL version until you ask ([PR #1396](https://github.com/GameplanePanel/Gameplane/pull/1396)). This is opt-in and experimental since v0.6.5. Making it the default for new installs, while existing SQLite installs stay as they are, is still to do. <!-- doc-versions: historical -->
-- **Split the Helm chart** ([spec 058](../specs/058-split-helm-chart/spec.md)): optional features such as monitoring, DNS, SFTP and the telemetry receiver move into add-on charts of their own, so the main chart stays under the size limit of a k3s `HelmChart` object. The pull requests are in review, starting with [PR #1437](https://github.com/GameplanePanel/Gameplane/pull/1437).
 - **Encrypt every internal connection** ([spec 057](../specs/057-encrypt-internal-connections/spec.md)): every connection between two Gameplane parts uses mutual TLS, each part has its own certificate from one certificate authority, and each receiver lets in only the callers it expects. The pull requests are in review, starting with [PR #1455](https://github.com/GameplanePanel/Gameplane/pull/1455).
 - **Code cleanup for v1** ([spec 028](../specs/028-split-big-packages/spec.md)): splitting the largest packages and files, with no change in behaviour. The tooling is merged; the moves have not started.
 
@@ -174,6 +173,16 @@ Total: 35 modules.
 ---
 
 ## Shipped releases
+
+### Shipped in v0.7.1 (2027-01-02) <!-- doc-versions: historical -->
+
+- [Add-on charts](addons.md): DNS, SFTP, monitoring, the telemetry receiver, the MCP server, the syslog bridge and node diagnostics are installed next to the main chart. A Helm or Flux upgrade [moves them by itself](upgrades/split-charts.md).
+- An Add-ons page in the admin settings, with optional install and upgrade from the panel.
+- A default install no longer refuses 20 of the 35 official games.
+- The HTTP API has [versions](api-versioning.md), starting with v1.
+- Clearer messages for failed modules, backups and unreachable clusters.
+
+Full list: [changelog](../CHANGELOG.md).
 
 ### Shipped in v0.7.0 (2026-12-30) <!-- doc-versions: historical -->
 

@@ -3,7 +3,7 @@
 image:
   registry: ghcr.io/gameplanepanel/gameplane
 main:
-  version: 0.7.0
+  version: 0.7.1
   gamesNamespaces: gameplane-games
   controlPlaneNamespace: gameplane-system-credentials
   networkPolicies: true

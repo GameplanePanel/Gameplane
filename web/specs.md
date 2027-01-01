@@ -1,6 +1,6 @@
 # web — Specification
 
-**Status:** pre-v1 (v0.7.0)  
+**Status:** pre-v1 (v0.7.1)  
 **Module / package:** @gameplane/web  
 **Build:** Vite 8.4 + React 19.3 + TypeScript 7.1 (strict)
 
@@ -582,7 +582,7 @@ vitest.config.ts            # Coverage gates (lines 92 / functions 76 / branches
 playwright.config.ts        # Mock + live test modes, serial execution (login state is shared)
 eslint.config.js            # JavaScript, React Hooks and FormatJS rules
 .oxlintrc.json              # React and TypeScript rules, including type-aware promise checks
-package.json                # @gameplane/web v0.7.0; dev: vite, npm scripts for build/test/lint
+package.json                # @gameplane/web v0.7.1; dev: vite, npm scripts for build/test/lint
 ```
 
 ## Access management (spec 039)

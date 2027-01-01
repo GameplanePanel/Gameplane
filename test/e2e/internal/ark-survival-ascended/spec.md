@@ -22,7 +22,7 @@ The probe needs RCON, which this image leaves off and the test does not turn on.
 
 A successful run is the only event that licenses updating `Last Verified` to the current date.
 
-**Status:** pre-v1 (v0.7.0)  
+**Status:** pre-v1 (v0.7.1)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/ark-survival-ascended`  
 **Dependencies:** stdlib and `protocol/joindepth`; the test pins mschnitzer/asa-linux-server:1.5.1
 
