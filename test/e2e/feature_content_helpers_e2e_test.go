@@ -137,7 +137,13 @@ func featureContentCreate(t *testing.T, resources dynamic.ResourceInterface, obj
 func featureContentDelete(t *testing.T, resources dynamic.ResourceInterface, name string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 3*time.Minute)
 	defer cancel()
-	if err := resources.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+	err := resources.Delete(ctx, name, metav1.DeleteOptions{})
+	// The operator counts a deleted server out a moment later.
+	for templateInUse(err) && ctx.Err() == nil {
+		time.Sleep(time.Second)
+		err = resources.Delete(ctx, name, metav1.DeleteOptions{})
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
 		t.Errorf("delete %s: %v", name, err)
 		return
 	}

@@ -294,6 +294,20 @@ export function CreateServerWizard() {
   if (placements.isPending) return <LoadingCard message={intl.formatMessage({ id: "web.routes.create_server.finding_available_locations", defaultMessage: "Finding available clusters…", description: "Create server: loading text shown while the list of server clusters is being fetched" })} />;
   const failed = placements.error && <ErrorCard title={intl.formatMessage({ id: "web.routes.create_server.locations_unavailable", defaultMessage: "Clusters unavailable", description: "Create server: title of the error card shown when the list of authorized server clusters fails to load" })} message={intl.formatMessage({ id: "web.routes.create_server.unable_to_load_authorized_server", defaultMessage: "Unable to load authorized server clusters.", description: "Create server: message under the clusters error title, saying the authorized server clusters could not be loaded" })} onRetry={() => void placements.refetch()} />;
   if (failed && !placement) return failed;
+  // The API leaves out a cluster without a game template but still names its scope.
+  // Once a cluster is chosen, only that one counts, even if the address names none.
+  const withoutTemplates = placements.data?.partial === false && placements.data.scopes?.some((s) => selected
+    ? JSON.stringify([s.cluster, s.namespace]) === selected
+    : (!search.cluster || s.cluster === search.cluster) && (!search.ns || s.namespace === search.ns));
+  if (!placement && withoutTemplates) return (
+    <Alert role="status" status="accent" className="flex items-start gap-3">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Title>{intl.formatMessage({ id: "web.routes.create_server.no_game_templates_title", defaultMessage: "No game templates", description: "Create server: title of the notice shown when the cluster has no game template the user can create a server from" })}</Alert.Title>
+        <Alert.Description>{intl.formatMessage({ id: "web.routes.create_server.no_game_templates_body", defaultMessage: "This cluster has no game template that you can use. Install a game on the Modules page, or ask an administrator.", description: "Create server: explanation under the no-game-templates title; Modules is the name of a page of the dashboard" })}</Alert.Description>
+      </Alert.Content>
+    </Alert>
+  );
   if (!placement) return <ErrorCard title={intl.formatMessage({ id: "web.routes.create_server.no_available_location", defaultMessage: "No available cluster", description: "Create server: title of the error card shown when no cluster is available to create a server in" })} message={intl.formatMessage({ id: "web.routes.create_server.the_selected_location_is_unavailable_or", defaultMessage: "The selected cluster is unavailable or no reachable cluster permits creation. Restore its access or return to the server list to choose an available cluster.", description: "Create server: explanation under the no-cluster title; tells the user to restore access to the cluster or go back to the server list" })} />;
   return <PlacedServerWizard key={key(placement)} placement={placement} choices={choices} onPlacementChange={setSelected} partial={placements.data?.partial === true} failure={failed} />;
 }

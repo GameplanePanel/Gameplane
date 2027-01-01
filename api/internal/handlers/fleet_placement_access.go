@@ -19,18 +19,19 @@ type placementSelection struct {
 	ids, fields map[string]bool
 }
 
-func beginPlacement(ctx context.Context, cluster *collectionRead, ns string) *placementSelection {
+// The second result reports a namespace that is confirmed missing.
+func beginPlacement(ctx context.Context, cluster *collectionRead, ns string) (selected *placementSelection, absent bool) {
 	rt := access.RuntimeFrom(ctx)
 	caller := auth.UserFromContext(ctx)
-	if cluster == nil || !accessRuntimeReady(rt) || rt != cluster.rt || caller == nil || !cluster.pin.Current(rt.Registry, cluster.id.Cluster) {
-		return nil
+	if cluster == nil || !accessRuntimeReady(rt) || rt != cluster.rt || caller == nil || !cluster.pin.Current(rt.Registry, cluster.id.Cluster) || cluster.k.Dynamic == nil {
+		return nil, false
 	}
 	cl := cluster.id.Cluster
-	read := beginCollection(ctx, rt, cluster.k, cl, ns)
+	read, absent := verifyTypedCollection(ctx, rt, cluster.k, cl, ns)
 	if read == nil || read.id.RegistrationUID != cluster.id.RegistrationUID || !cluster.pin.Current(rt.Registry, cl) {
-		return nil
+		return nil, absent
 	}
-	selected := &placementSelection{read: read}
+	selected = &placementSelection{read: read}
 	read.allow = func(ctx context.Context, actor scopeActor, q db.Reader) bool {
 		eligible := func(key string) bool { return caller.Can(key, true, cl, ns) && actor.can(read.id, key) }
 		if !eligible("servers:create") && !eligible("servers:write") {
@@ -48,7 +49,7 @@ func beginPlacement(ctx context.Context, cluster *collectionRead, ns string) *pl
 		}
 		return err == nil
 	}
-	return selected
+	return selected, false
 }
 
 func (p *placementSelection) project(u *auth.User, templates []unstructured.Unstructured) fleetPlacement {

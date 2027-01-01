@@ -30,6 +30,9 @@ type Client struct {
 	credentials CredentialFunc
 	insecure    bool
 	httpClient  *http.Client
+	// authCache keeps registry tokens between requests. Without it every request
+	// is refused once and fetches a new token.
+	authCache auth.Cache
 	// artifactType is the manifest artifactType Pull accepts. Empty manifests
 	// are always accepted. Defaults to ArtifactType (module bundles).
 	artifactType string
@@ -80,6 +83,7 @@ func New(credentials CredentialFunc, insecure bool) *Client {
 		credentials:  credentials,
 		insecure:     insecure,
 		artifactType: ArtifactType,
+		authCache:    auth.NewCache(),
 	}
 	// Registry dials go through the same guard as the git and http module
 	// sources: cloud-metadata, link-local and other reserved addresses are
@@ -102,6 +106,7 @@ func (c *Client) repo(ref string) (*remote.Repository, error) {
 	r.PlainHTTP = c.insecure
 	authClient := &auth.Client{
 		Client: c.httpClient,
+		Cache:  c.authCache,
 		Header: http.Header{"User-Agent": []string{"gameplane-operator/oci"}},
 	}
 	if c.credentials != nil {
@@ -138,6 +143,20 @@ func (c *Client) ListTags(ctx context.Context, ref string) ([]string, error) {
 		return semver.Compare("v"+versions[i], "v"+versions[j]) > 0
 	})
 	return versions, nil
+}
+
+// Resolve returns the manifest digest of ref:reference without downloading the
+// artifact.
+func (c *Client) Resolve(ctx context.Context, ref, reference string) (string, error) {
+	r, err := c.repo(ref)
+	if err != nil {
+		return "", err
+	}
+	desc, err := r.Resolve(ctx, reference)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s@%s: %w", ref, reference, err)
+	}
+	return desc.Digest.String(), nil
 }
 
 // Pull fetches the artifact at ref (which must include a tag or

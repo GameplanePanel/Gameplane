@@ -132,7 +132,7 @@ func TestFeatureServers_SettingsConfig(t *testing.T) {
 			var body []byte
 			envInstance.Eventually(t, time.Minute, func() (bool, string) {
 				status, body = save(field, value)
-				return status != http.StatusConflict, string(body)
+				return status != http.StatusConflict && status != http.StatusNotFound, fmt.Sprintf("%d %s", status, body)
 			})
 			if status != http.StatusBadRequest && status != http.StatusForbidden {
 				t.Errorf("save %s=%s: %d %s, want a refusal", field, value, status, body)

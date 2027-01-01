@@ -380,9 +380,6 @@
       "TestRestore_RejectsMissingBackup",
       "TestRestore_FailsOnMissingSnapshot",
       "TestFeatureContent_HelmOptions/a_backup_of_a_missing_data_volume_fails"
-    ],
-    "open": [
-      "a failure message that names the missing volume: Gameplane does not do this: the Backup fails on the preparation deadline or source-workload message (operator/internal/controller/backup_worker.go)"
     ]
   },
   "Restore a restic snapshot into an existing server": {
@@ -445,10 +442,8 @@
   "Install modules and block deleting ones a server uses": {
     "go": [
       "TestModuleSourceAndModule/ModuleMaterializesGameTemplate",
-      "TestModule_FinalizerBlocksWhileTemplateInUse"
-    ],
-    "open": [
-      "deleting a GameTemplate that a server uses is blocked: Gameplane does not do this: GameTemplate has no finalizer, only Module has (operator/internal/controller/module_controller.go); a deleted module-managed template is recreated (module_controller.go)"
+      "TestModule_FinalizerBlocksWhileTemplateInUse",
+      "TestFeatureContent_TemplateInUse"
     ]
   },
   "Reject unsafe or unreachable module sources": {
@@ -812,10 +807,10 @@
     "go": [
       "TestFeatureClusters_FleetAcrossSites/combined_totals_list_same-named_objects_of_every_site",
       "TestFeatureClusters_FleetAcrossSites/location_filter_narrows_servers_backups_and_schedules",
-      "TestFeatureClusters_FleetAcrossSites/a_site_that_cannot_be_listed_labels_the_totals_partial"
+      "TestFeatureClusters_FleetAcrossSites/a_site_that_cannot_be_listed_labels_the_totals_partial",
+      "TestFeatureClusters_FleetAcrossSites/a_site_that_cannot_be_identified_labels_the_totals_partial_without_its_name"
     ],
     "open": [
-      "An unreachable site labels totals partial: Gameplane does not do this: api/internal/handlers/fleet_visibility.go drops the issue when the site identity cannot be read",
       "dashboard totals across sites and partial-total labels: needs a second cluster"
     ]
   },
