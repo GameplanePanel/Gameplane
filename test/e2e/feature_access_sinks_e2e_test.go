@@ -303,7 +303,9 @@ func featureAccessS3Limits(t *testing.T, anon *APIClient, marker string) {
 	dnsScale(t, s3aStore, 0)
 	// A store that is still stopping can take an event and lose it with its data.
 	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
-		pods, err := envInstance.K8s.CoreV1().Pods(featureAccessSystemNS).List(t.Context(),
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		pods, err := envInstance.K8s.CoreV1().Pods(featureAccessSystemNS).List(ctx,
 			metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=" + s3aStore})
 		if err != nil {
 			return false, err.Error()
