@@ -186,12 +186,6 @@ type policyChange struct {
 	batch               *policyBatch
 }
 
-// PreviewRole resolves all existing sources and their prerequisites with the
-// prospective role grants, without changing assignments or writing to SQL.
-func PreviewRole(ctx context.Context, q db.Reader, userID int64, target Target, role *db.LiveServerRole) (Snapshot, error) {
-	return loadPolicy(ctx, q, userID, target, policyChange{role: role})
-}
-
 // LoadInventoryIn evaluates multiple UIDs for a single actor in one caller-
 // supplied repeatable-read transaction. Fetch ordered inputs in bounded groups
 // but resolve each UID's roles, template, history and Blocks independently.

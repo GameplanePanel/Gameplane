@@ -14,7 +14,6 @@ import { type ResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { assignmentVersion, expandGrantSelectors, type Grant, groupGrants } from "@/lib/serverAccess";
 import type { Change, Decision } from "./DecisionChanges";
 import { MemberDecisionSummary } from "./MemberDecisionSummary";
-export { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 import { GrantList } from "./GrantEditor";
 import { EditorFooter } from "./EditorFooter";
 import { accessMessages as m } from "./accessMessages";

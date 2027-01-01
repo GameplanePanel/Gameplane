@@ -180,16 +180,12 @@ func (n *Notifier) fanOut(ctx context.Context, e Event) {
 	}
 }
 
-// DeliverTest sends a synthetic event to the named persisted sink,
+// DeliverTestWhen sends a synthetic event to the named persisted sink,
 // synchronously and without retry, so the caller can report the real
 // outcome. It returns ErrUnknownSink or ErrSinkNotConfigured for the two
-// misconfiguration cases the handler distinguishes.
-func (n *Notifier) DeliverTest(ctx context.Context, sinkName string) error {
-	return n.DeliverTestWhen(ctx, sinkName, nil)
-}
-
-// DeliverTestWhen repeats the recipient and authorization checks after
-// loading the credential, immediately before sending the synthetic event.
+// misconfiguration cases the handler distinguishes. It repeats the recipient
+// and authorization checks after loading the credential, immediately before
+// sending the synthetic event.
 func (n *Notifier) DeliverTestWhen(ctx context.Context, sinkName string, authorize func(context.Context) error) error {
 	sinks, err := n.loadSinks(ctx)
 	if err != nil {

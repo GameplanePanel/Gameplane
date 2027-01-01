@@ -72,6 +72,41 @@ func WithScheme(scheme string) RESTOption {
 	}
 }
 
+// newJSONCommand builds the POST request of a console command. label names the
+// adapter in errors.
+func newJSONCommand(ctx context.Context, label, url string, payload map[string]string) (*http.Request, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("%s json marshal: %w", label, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return req, nil
+}
+
+// commandEnvelope holds the answer fields that the REST consoles share.
+type commandEnvelope struct {
+	Output  string `json:"output"`
+	Result  string `json:"result"`
+	Message string `json:"message"`
+	Data    any    `json:"data"`
+}
+
+// text returns the first field that holds the command's output, or "". extra
+// is an adapter's own field, read after the shared ones and before data.
+func (e commandEnvelope) text(extra string) string {
+	for _, field := range []string{e.Output, e.Result, e.Message, extra} {
+		if field != "" {
+			return field
+		}
+	}
+	text, _ := e.Data.(string)
+	return text
+}
+
 // TxAdminAdapter adapts the generic REST client to FiveM txAdmin's HTTP API.
 type TxAdminAdapter struct {
 	CustomPath string
@@ -93,16 +128,10 @@ func (a *TxAdminAdapter) BuildRequest(ctx context.Context, baseURL, cmd, credent
 		"parameter": cmd,
 		"command":   cmd,
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("txadmin json marshal: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	req, err := newJSONCommand(ctx, "txadmin", url, payload)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
 	if credential != "" {
 		req.Header.Set("X-TxAdmin-Token", credential)
 		req.Header.Set("Authorization", "Bearer "+credential)
@@ -117,24 +146,12 @@ func (a *TxAdminAdapter) ParseResponse(resp *http.Response, body []byte) (string
 	}
 
 	var envelope struct {
-		Status  string `json:"status"`
-		Output  string `json:"output"`
-		Result  string `json:"result"`
-		Message string `json:"message"`
-		Data    any    `json:"data"`
+		commandEnvelope
+		Status string `json:"status"`
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil {
-		if envelope.Output != "" {
-			return envelope.Output, nil
-		}
-		if envelope.Result != "" {
-			return envelope.Result, nil
-		}
-		if envelope.Message != "" {
-			return envelope.Message, nil
-		}
-		if str, ok := envelope.Data.(string); ok && str != "" {
-			return str, nil
+		if text := envelope.text(""); text != "" {
+			return text, nil
 		}
 	}
 	return strings.TrimSpace(string(body)), nil
@@ -159,16 +176,10 @@ func (a *FarmingSimulatorAdapter) BuildRequest(ctx context.Context, baseURL, cmd
 	payload := map[string]string{
 		"command": cmd,
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("farming simulator json marshal: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	req, err := newJSONCommand(ctx, "farming simulator", url, payload)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
 	if credential != "" {
 		creds := credential
 		if !strings.Contains(creds, ":") {
@@ -185,24 +196,10 @@ func (a *FarmingSimulatorAdapter) ParseResponse(resp *http.Response, body []byte
 		return "", nil
 	}
 
-	var envelope struct {
-		Output  string `json:"output"`
-		Result  string `json:"result"`
-		Message string `json:"message"`
-		Data    any    `json:"data"`
-	}
+	var envelope commandEnvelope
 	if err := json.Unmarshal(body, &envelope); err == nil {
-		if envelope.Output != "" {
-			return envelope.Output, nil
-		}
-		if envelope.Result != "" {
-			return envelope.Result, nil
-		}
-		if envelope.Message != "" {
-			return envelope.Message, nil
-		}
-		if str, ok := envelope.Data.(string); ok && str != "" {
-			return str, nil
+		if text := envelope.text(""); text != "" {
+			return text, nil
 		}
 	}
 	return strings.TrimSpace(string(body)), nil
@@ -227,16 +224,10 @@ func (a *DefaultRESTAdapter) BuildRequest(ctx context.Context, baseURL, cmd, cre
 	payload := map[string]string{
 		"command": cmd,
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("generic rest json marshal: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	req, err := newJSONCommand(ctx, "generic rest", url, payload)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
 	if credential != "" {
 		if strings.Contains(credential, ":") {
 			req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(credential)))
@@ -255,27 +246,12 @@ func (a *DefaultRESTAdapter) ParseResponse(resp *http.Response, body []byte) (st
 	}
 
 	var envelope struct {
-		Output        string `json:"output"`
-		Result        string `json:"result"`
-		Message       string `json:"message"`
+		commandEnvelope
 		CommandResult string `json:"commandResult"`
-		Data          any    `json:"data"`
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil {
-		if envelope.Output != "" {
-			return envelope.Output, nil
-		}
-		if envelope.Result != "" {
-			return envelope.Result, nil
-		}
-		if envelope.Message != "" {
-			return envelope.Message, nil
-		}
-		if envelope.CommandResult != "" {
-			return envelope.CommandResult, nil
-		}
-		if str, ok := envelope.Data.(string); ok && str != "" {
-			return str, nil
+		if text := envelope.text(envelope.CommandResult); text != "" {
+			return text, nil
 		}
 	}
 	return strings.TrimSpace(string(body)), nil

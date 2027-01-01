@@ -120,8 +120,12 @@ func upsertConfigTx(ctx context.Context, tx *sql.Tx, key, value string) error {
 // GetTelemetryState reads the singleton row. NULL columns come back as the
 // empty string. A missing row (Migrate not run) wraps sql.ErrNoRows.
 func (s *Store) GetTelemetryState(ctx context.Context) (TelemetryState, error) {
+	return readTelemetryState(ctx, s.DB)
+}
+
+func readTelemetryState(ctx context.Context, q Reader) (TelemetryState, error) {
 	var st TelemetryState
-	err := s.DB.QueryRowContext(ctx,
+	err := q.QueryRowContext(ctx,
 		`SELECT consent_source, COALESCE(install_id, ''), COALESCE(notice_shown_at, ''),
 		        COALESCE(next_due_at, ''), COALESCE(last_attempt_at, ''), COALESCE(last_success_at, ''),
 		        last_outcome, consecutive_failures, COALESCE(ext_unsupported_until, ''),
