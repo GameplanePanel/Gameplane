@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -42,23 +43,15 @@ func (h *handler) editRead(w http.ResponseWriter, req *http.Request) {
 		h.editFail(w, err)
 		return
 	}
-	length = min(length, maxEditRead)
-	e, err := h.volume().edits.get(req.URL.Query().Get("id"), key)
-	if err != nil {
-		h.editFail(w, err)
-		return
-	}
-	e.rw.RLock()
-	if e.done {
-		e.rw.RUnlock()
-		h.editFail(w, errSessionClosed)
-		return
-	}
-	buf := make([]byte, length)
-	n, rerr := e.tmp.ReadAt(buf, off)
-	e.rw.RUnlock()
-	if rerr != nil && !errors.Is(rerr, io.EOF) {
-		h.editFail(w, fmt.Errorf("read: %w", rerr))
+	buf := make([]byte, min(length, maxEditRead))
+	n := 0
+	if !h.editView(w, req, key, func(tmp *os.File) error {
+		var rerr error
+		if n, rerr = tmp.ReadAt(buf, off); rerr != nil && !errors.Is(rerr, io.EOF) {
+			return fmt.Errorf("read: %w", rerr)
+		}
+		return nil
+	}) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -74,24 +67,41 @@ func (h *handler) editStat(w http.ResponseWriter, req *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	var size int64
+	if !h.editView(w, req, key, func(tmp *os.File) error {
+		fi, err := tmp.Stat()
+		if err != nil {
+			return fmt.Errorf("stat: %w", err)
+		}
+		size = fi.Size()
+		return nil
+	}) {
+		return
+	}
+	httpjson.Write(w, http.StatusOK, map[string]int64{"size": size})
+}
+
+// editView runs fn on the copy of the session named by the request, for a
+// request that changes nothing: views of one session may run at the same time.
+// It answers a failure itself and returns false.
+func (h *handler) editView(w http.ResponseWriter, req *http.Request, key string, fn func(tmp *os.File) error) bool {
 	e, err := h.volume().edits.get(req.URL.Query().Get("id"), key)
 	if err != nil {
 		h.editFail(w, err)
-		return
+		return false
 	}
 	e.rw.RLock()
 	if e.done {
-		e.rw.RUnlock()
-		h.editFail(w, errSessionClosed)
-		return
+		err = errSessionClosed
+	} else {
+		err = fn(e.tmp)
 	}
-	fi, err := e.tmp.Stat()
 	e.rw.RUnlock()
 	if err != nil {
-		h.editFail(w, fmt.Errorf("stat: %w", err))
-		return
+		h.editFail(w, err)
+		return false
 	}
-	httpjson.Write(w, http.StatusOK, map[string]int64{"size": fi.Size()})
+	return true
 }
 
 func (h *handler) editTruncate(w http.ResponseWriter, req *http.Request) {
