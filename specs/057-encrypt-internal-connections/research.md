@@ -117,7 +117,7 @@ The message names the parts and the step. A hook is used, and not a `lookup` in 
 
 ## R11: Ingress controller to web (OD-3)
 
-**Decision.** nginx in the web Pod serves HTTPS on 8443 with a certificate of the install CA and asks for no client certificate. The chart's Ingress objects point at the new port and set `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`. The documentation gives the equivalent for Traefik and for a Gateway API controller, how to make the controller verify web's certificate (the CA is published in a ConfigMap), and a client certificate for the controller as an optional step.
+**Decision.** nginx in the web Pod serves HTTPS on 8443 with a certificate of the install CA and asks for no client certificate. The chart's Ingress objects point at the new port and set `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`. The documentation gives the equivalent for Traefik and for a Gateway API controller, and how to make the controller verify web's certificate (the CA is published in a ConfigMap).
 
 With `web.enabled=false` the API opens a second port, HTTPS without client certificate, that serves the routes web would pass on and is the Ingress backend. The mTLS port is unchanged.
 

@@ -1,38 +1,38 @@
 [submodule "modules"]
 	path = modules
 	url = https://github.com/GameplanePanel/module.git
-	branch = master
+	branch = release/0.8
 [submodule "website"]
 	path = website
 	url = https://github.com/GameplanePanel/website.git
-	branch = master
+	branch = release/0.8
 [submodule "mcp-server"]
 	path = mcp-server
 	url = https://github.com/GameplanePanel/mcp.git
-	branch = master
+	branch = release/0.8
 	component = true
 [submodule "audit-syslog-bridge"]
 	path = audit-syslog-bridge
 	url = https://github.com/GameplanePanel/audit-syslog-bridge.git
-	branch = master
+	branch = release/0.8
 	component = true
 [submodule "tunnel"]
 	path = tunnel
 	url = https://github.com/GameplanePanel/tunnel.git
-	branch = master
+	branch = release/0.8
 	component = true
 [submodule "capture-sidecar"]
 	path = capture-sidecar
 	url = https://github.com/GameplanePanel/capture-sidecar.git
-	branch = master
+	branch = release/0.8
 	component = true
 [submodule "sftp"]
 	path = sftp
 	url = https://github.com/GameplanePanel/sftp.git
-	branch = master
+	branch = release/0.8
 	component = true
 [submodule "dns"]
 	path = dns
 	url = https://github.com/GameplanePanel/dns.git
-	branch = master
+	branch = release/0.8
 	component = true

@@ -243,7 +243,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 **Ingress** (OD-3)
 
 - **FR-035**: The web part MUST serve HTTPS only, with a certificate of the install CA, and MUST NOT require a certificate from its caller. The chart's Ingress MUST reach it over HTTPS with ingress-nginx without any value from the admin.
-- **FR-035a**: The documentation MUST give the setting for the other common Ingress controllers (at least Traefik and a Gateway API controller), how the controller can verify web's certificate, and, as optional hardening, how to give the controller a client certificate. The upgrade notes MUST tell users of other controllers what to set before upgrading.
+- **FR-035a**: The documentation MUST give the setting for the other common Ingress controllers (at least Traefik and a Gateway API controller) and how the controller can verify web's certificate. The upgrade notes MUST tell users of other controllers what to set before upgrading.
 - **FR-035b**: With `web.enabled=false`, the API's port for the Ingress controller MUST follow FR-035 and MUST serve only the routes that the web front end would pass on: those of a browser, and those the SFTP endpoint of a remote cluster calls through the public address.
 
 **Proof**
