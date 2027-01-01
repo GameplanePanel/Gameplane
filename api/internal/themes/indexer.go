@@ -115,7 +115,7 @@ type indexResult struct {
 	// failures are per-theme messages, without credentials.
 	failures []string
 	// unchecked counts the themes the pass did not finish because its context
-	// ended. keep may then be incomplete. Zero means a complete pass.
+	// ended. Zero means a complete pass.
 	unchecked int
 }
 
@@ -344,58 +344,74 @@ func (s *Service) indexOCI(ctx context.Context, src db.ThemeSource, sp sourceSpe
 		return indexResult{}, err
 	}
 
-	var out indexResult
-	for i, name := range sp.OCI.Themes {
-		out.keep = append(out.keep, name)
-		ref := source.OCIRef(sp.OCI.URL, name)
-		tags, err := source.ListVersions(ctx, cli, ref)
+	out := indexResult{keep: append([]string(nil), sp.OCI.Themes...)}
+	checked := 0
+	for _, name := range sp.OCI.Themes {
+		have := known[name]
+		if recheck {
+			have = ""
+		}
+		t, changed, err := pullLatest(ctx, cli, sp.OCI.URL, name, have)
 		if ctx.Err() != nil {
-			out.unchecked = len(sp.OCI.Themes) - i
-			return out, nil
+			break
 		}
 		if err != nil {
 			out.failures = append(out.failures, fmt.Sprintf("theme %s: %v", name, err))
-			continue
 		}
-		source.SortVersionsDesc(tags)
-		version, ok := latestVersion(tags)
-		if !ok {
-			out.failures = append(out.failures, fmt.Sprintf("theme %s: no semver version", name))
-			continue
-		}
-		if !recheck && known[name] != "" && source.ResolveDigest(ctx, cli, ref, version) == known[name] {
-			continue
-		}
-		digest, files, err := source.PullFiles(ctx, cli, sp.OCI.URL, name, version)
-		if ctx.Err() != nil {
-			out.unchecked = len(sp.OCI.Themes) - i
-			return out, nil
-		}
-		if err != nil {
-			out.failures = append(out.failures, fmt.Sprintf("theme %s: %v", name, err))
-			continue
-		}
-		if !recheck && known[name] == digest {
-			continue
-		}
-		entry, err := s.buildEntry(ctx, name, version, tags, digest, files, verifier, ref)
-		if err != nil {
-			return indexResult{}, err
-		}
-		if ctx.Err() != nil {
+		if changed {
+			entry, err := s.buildEntry(ctx, name, t.version, t.tags, t.digest, t.files, verifier, source.OCIRef(sp.OCI.URL, name))
+			if err != nil {
+				return indexResult{}, err
+			}
 			// The signature check may have failed only because time ran out, so
 			// this entry's status cannot be trusted.
-			out.unchecked = len(sp.OCI.Themes) - i
-			return out, nil
+			if ctx.Err() != nil {
+				break
+			}
+			if err := save(entry); err != nil {
+				return indexResult{}, err
+			}
 		}
-		if err := save(entry); err != nil {
-			return indexResult{}, err
-		}
+		checked++
 	}
+	out.unchecked = len(sp.OCI.Themes) - checked
 	if len(sp.OCI.Themes) > 0 && len(out.failures) == len(sp.OCI.Themes) {
 		return indexResult{}, fmt.Errorf("every theme failed: %s", strings.Join(out.failures, "; "))
 	}
 	return out, nil
+}
+
+// ociTheme is the latest version of one theme as its registry serves it.
+type ociTheme struct {
+	version string
+	tags    []string // every version, newest first
+	digest  string
+	files   map[string][]byte
+}
+
+// pullLatest downloads the latest version of the theme name under the registry
+// prefix. changed is false, and nothing is returned, when that version still has
+// the digest have. An empty have always downloads.
+func pullLatest(ctx context.Context, cli source.OCIClient, prefix, name, have string) (t ociTheme, changed bool, err error) {
+	ref := source.OCIRef(prefix, name)
+	t.tags, err = source.ListVersions(ctx, cli, ref)
+	if err != nil {
+		return ociTheme{}, false, err
+	}
+	source.SortVersionsDesc(t.tags)
+	version, ok := latestVersion(t.tags)
+	if !ok {
+		return ociTheme{}, false, errors.New("no semver version")
+	}
+	if have != "" && source.ResolveDigest(ctx, cli, ref, version) == have {
+		return ociTheme{}, false, nil
+	}
+	t.version = version
+	t.digest, t.files, err = source.PullFiles(ctx, cli, prefix, name, version)
+	if err != nil {
+		return ociTheme{}, false, err
+	}
+	return t, t.digest != have, nil
 }
 
 // latestVersion picks the newest release from semver tags: the highest version
