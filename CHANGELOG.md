@@ -135,6 +135,13 @@ experimental.
     has no storage names that volume.
   - Combined lists of servers, backups and schedules are marked as partial when
     a cluster you may read does not answer.
+- **Theme sources finish syncing on slow connections:** a sync that took longer
+  than two minutes saved nothing and started again at once, so the theme
+  catalog was never updated. Each theme is now saved as soon as it is checked,
+  and a sync that runs out of time continues with the rest at the next one.
+  Verified themes that did not change are no longer downloaded again from an
+  OCI registry, and registry logins are reused, for module sources too
+  (PR #1556).
 - **Imported TXT records work:** the import of a zone file removes the quotes,
   decodes escapes and joins long values that are split into several strings
   (PR #1509).
