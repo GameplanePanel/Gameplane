@@ -23,7 +23,8 @@ def kinds(objects):
 def check_default(chart):
     objects = render(chart)
     assert kinds(objects) == [
-        ("ConfigMap", "gameplane-addon-telemetry-receiver"), ("Deployment", NAME), ("NetworkPolicy", NAME),
+        ("ConfigMap", "gameplane-addon-telemetry-receiver"), ("ConfigMap", "gameplane-pki-parts-telemetry-receiver"),
+        ("Deployment", NAME), ("NetworkPolicy", NAME),
         ("PersistentVolumeClaim", f"{NAME}-data"), ("Service", NAME),
     ], kinds(objects)
     assert all(obj["metadata"]["namespace"] == "gameplane-system" for obj in objects)

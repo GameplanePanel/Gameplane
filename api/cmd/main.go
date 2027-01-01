@@ -94,6 +94,15 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "pki":
+			if err := runPKI(ctx, args[1:]); err != nil {
+				if errors.Is(err, flag.ErrHelp) {
+					return
+				}
+				logger.Error("pki", "err", err)
+				os.Exit(1)
+			}
+			return
 		case "bootstrap-admin":
 			if err := bootstrapAdmin(ctx, args[1:], os.Stdin, os.Stderr); err != nil {
 				logger.Error("bootstrap-admin", "err", err)

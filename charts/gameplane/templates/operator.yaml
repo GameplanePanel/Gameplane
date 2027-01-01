@@ -486,6 +486,7 @@ spec:
             - --agent-client-cert=/etc/gameplane/agent-client/tls.crt
             - --agent-client-key=/etc/gameplane/agent-client/tls.key
             - --agent-ca-secret-name={{ .Values.api.agentMTLS.caSecretRef.name }}
+            - --pki-namespace={{ .Release.Namespace }}
             - --game-namespaces={{ join "," $gameNamespaces }}
             {{- with .Values.operator.wakeStartLimit }}
             - {{ printf "--wake-start-limit=%v" . | quote }}

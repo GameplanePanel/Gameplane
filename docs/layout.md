@@ -105,6 +105,7 @@ makes.
 | `gp-module` | CLI tool | `cmd/gp-module/` + `internal/<concern>/` | matches; `pkg/` holds the 6 packages `api` and `test/e2e` import; the operator and agent use some of them |
 | `i18n` | Library + CLI | flat root package + `cmd/i18n-check/` | matches (see §3) |
 | `addon` | Library | flat root package | matches |
+| `pki` | Library | flat root package + `issuer/`, `kubestore/` | matches; the root and `issuer` stay free of Kubernetes imports |
 | `gameaction` | Library | flat root package | matches |
 | `gameproto` | Library | flat root package | matches |
 | `gameversion` | Library | flat root package | matches |

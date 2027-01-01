@@ -12,7 +12,7 @@ import (
 func CredentialReserved(name, typ string, labels map[string]string, extraNames ...string) bool {
 	switch name {
 	case "gameplane-sftp-host-key", "gameplane-sftp-service-token", "gameplane-agent-ca", "gameplane-agent-client",
-		"gameplane-tls", "gameplane-audit-syslog-bridge-token", "gameplane-dns-hub-tls":
+		"gameplane-tls", "gameplane-audit-syslog-bridge-token", "gameplane-dns-hub-tls", "gameplane-ca":
 		return true
 	}
 	if typ != "kubernetes.io/basic-auth" && (strings.HasPrefix(typ, "kubernetes.io/") || strings.HasPrefix(typ, "bootstrap.kubernetes.io/")) {

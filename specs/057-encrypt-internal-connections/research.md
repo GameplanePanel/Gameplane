@@ -1,6 +1,6 @@
 # Research: Encrypt every internal connection (spec 057)
 
-Checked on master `1e142bf` (v0.6.4) by reading the code, the chart and the split repositories. Nothing here was run on a cluster. What still has to be measured is listed in [R14](#r14-not-measured-yet) and is the first work of the implementation.
+Checked on master `1e142bf` (v0.6.4) by reading the code, the chart and the split repositories. What was measured since, and what still has to be, is in [R14](#r14-measured-and-not-measured-yet). Spec 058 moved the optional parts into add-on charts after this was written.
 
 ## R1: Who issues certificates
 
@@ -8,12 +8,14 @@ Checked on master `1e142bf` (v0.6.4) by reading the code, the chart and the spli
 
 **Decision.** Certificates are issued while the install runs, never by the chart.
 
-- The operator issues every certificate of its cluster: the per-server ones as today, and one per control-plane part, from a list the chart writes into a ConfigMap.
-- A chart without an operator (the standalone panel) runs the same issuing loop as a small Deployment `gameplane-pki`, from the API image with its own ServiceAccount.
+- The operator issues the per-server certificates, as today.
+- A small Deployment `gameplane-pki`, from the API image with its own ServiceAccount, issues one certificate per control-plane part, from a list the chart writes into a ConfigMap.
 - The Docker Compose panel runs the same code as a `pki` service that writes files to a volume.
 - The code lives in one new Go module, `pki/`, used by the operator and the API binary.
 
-**Why.** It satisfies FR-011, FR-024, FR-028 and FR-031 with one mechanism, removes the Argo CD and DNS restrictions above, and adds no Pod to a normal install (SC-007). The operator must hold the CA key anyway to sign per-server certificates at the rate the scalability tests need.
+_Changed in the build (2026-12-26)._ The first plan ran the loop for the control-plane parts in the operator, to add no Pod. Creating Secrets cannot be limited to names in Kubernetes, and an account that may create and read Secrets in the release namespace can get a token of any ServiceAccount there. `TestHelmInstall_OperatorSecretNamespaceBoundary` refuses that right for the operator, so the loop has a Pod and an account of its own. It writes the ends of the certificates into `gameplane-pki-status`, and the operator turns them into metrics.
+
+**Why.** It satisfies FR-011, FR-024, FR-028 and FR-031 with one mechanism, removes the Argo CD and DNS restrictions above, and adds one small Pod to an install (54 MiB, R14). The operator must hold the CA key anyway to sign per-server certificates at the rate the scalability tests need.
 
 **Alternatives.** cert-manager: refused by the spec's assumption of no new dependency. A hook Job plus a CronJob: cannot serve the expiry metrics of FR-029 or bring a deleted Secret back at once. One issuer Pod that also signs per-server certificates: puts a network hop or a watch delay into every server creation.
 
@@ -97,7 +99,7 @@ With one API replica (the default, `Recreate`) there is a gap while the API rest
 
 **Decision.**
 
-- Every metrics port serves mTLS and accepts only the role `monitoring`. The operator issues `gameplane-monitoring-tls` in the release namespace, and the chart's `ServiceMonitor` objects use it (`scheme: https` with `tlsConfig`). Per-server certificates carry one fixed extra DNS name per role, so that one scrape setting verifies every agent.
+- Every metrics port serves mTLS and accepts only the role `monitoring`. The operator issues `gameplane-pki-monitoring` in the release namespace, and the chart's `ServiceMonitor` objects use it (`scheme: https` with `tlsConfig`). Per-server certificates carry one fixed extra DNS name per role, so that one scrape setting verifies every agent.
 - The operator and the DNS hub use controller-runtime's metrics server, which takes a TLS configuration: both get the same caller check.
 - Health checks move to a port that serves only that. Each answers `200` or `503` with the body `ok` or `not ok`, to `GET` only, on fixed paths. The API's readiness detail (today a JSON body) stays in the logs and metrics.
 - The tunnel serves health and metrics on one port today (8091); they are separated.
@@ -133,18 +135,28 @@ The telemetry receiver's dashboard follows the same rule: HTTPS, its token as to
 
 **Decision.** Both go through the web Service over HTTPS and verify it with the CA from the cluster. That is the path real users take, and it needs no test-only certificate or switch in the product (FR-003). Tests that must call the API as a specific part mount that part's Secret in a helper Pod. Changing the shared helper touches most API tests in one place; the change to existing tests needs the maintainer's sign-off first.
 
-## R14: Not measured yet
+## R14: Measured, and not measured yet
 
-Each is a task before the code that depends on it.
+Measured on 2026-12-26 with the issuer of PR 1, on a one-node kind cluster (Kubernetes 1.34, 4 cores), web disabled and the CRDs applied beforehand:
+
+| Question | Result |
+|---|---|
+| From `helm install` to every certificate of the main chart | 3 seconds, 1 second after the operator Pod started. No install hook is needed |
+| Deleted certificate and deleted CA, together | Back within 14 seconds, with the same CA |
+| Certificate changed by hand | Repaired within 15 seconds |
+| Changed Secret to a running Pod (kind) | 68 seconds after the change, repair included. k3s not measured |
+| Memory of `gameplane-pki` | 54 MiB resident for the API binary running only the issuing loop, most of it the program itself |
+| Packaged main chart | 138,903 bytes of the 166,608 allowed (Helm 4) |
+
+Still open, each a task before the code that depends on it:
 
 | Question | Why it matters |
 |---|---|
-| Time from `helm install` to all Pods ready when Pods wait for Secrets the operator creates | Install time, `helm install --wait`. A Pod whose Secret is missing retries the mount with a growing delay. |
+| Time from `helm install` to all Pods ready when Pods wait for their Secret | Nothing mounts one before PR 2. A Pod whose Secret is missing retries the mount with a growing delay. |
 | Cost of mTLS between web and API with kept-alive connections | SC-007 (5%). |
-| Memory of the issuing loop in the operator, and of `gameplane-pki` | SC-007 (30 MiB). |
-| Time for a changed Secret to reach a running Pod on k3s and kind | The waits in the CA replacement, SC-008. |
+| Memory the issuing loop adds to the operator | SC-007 (30 MiB). |
+| Time for a changed Secret to reach a running Pod on k3s | The waits in the CA replacement, SC-008. |
 | Dashboard gap during the transition upgrade | SC-005. |
-| Packaged chart size | About 12 kB were left before Helm's limit in December 2026, and spec 055 uses part of it. |
 
 ## R15: Smaller findings
 

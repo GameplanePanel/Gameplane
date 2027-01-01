@@ -1,6 +1,6 @@
 # Contract: ports
 
-Numbers in the "after" column are proposals; the first task checks each is free in its container. Names matter more than numbers: a Service entry that targets a named port reaches only the Pods that define that name, which is what keeps old and new Pods apart during a rollout ([research R8](../research.md#r8-mixed-versions-during-a-rollout-user-story-3)).
+The numbers in the "after" column were checked against the container ports of `charts/gameplane` and the add-on charts on 2026-12-26: each is free in its container once the part has moved. Names matter more than numbers: a Service entry that targets a named port reaches only the Pods that define that name, which is what keeps old and new Pods apart during a rollout ([research R8](../research.md#r8-mixed-versions-during-a-rollout-user-story-3)).
 
 ## Listeners that change
 

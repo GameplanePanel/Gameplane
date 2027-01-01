@@ -32,6 +32,7 @@ def check_default(chart):
     assert names(objects, "PrometheusRule") == ["gameplane-operator", "gameplane-platform", "gameplane-workloads"]
     assert names(objects, "ConfigMap") == [
         "gameplane-addon-monitoring", "gameplane-api-dashboard", "gameplane-fleet-dashboards", "gameplane-operator-dashboard",
+        "gameplane-pki-parts-monitoring",
     ]
     assert names(objects, "Service") == ["gameplane-operator"]
     record = one(objects, "ConfigMap", "gameplane-addon-monitoring")["data"]
@@ -78,7 +79,9 @@ def check_scrape_selector(chart):
 def check_switches(chart):
     monitors = render(chart, rules={"enabled": False}, dashboards={"enabled": False},
                       serviceMonitors={**NAMED, "labels": {"release": "prom"}})
-    assert not names(monitors, "PrometheusRule") and names(monitors, "ConfigMap") == ["gameplane-addon-monitoring"]
+    assert not names(monitors, "PrometheusRule") and names(monitors, "ConfigMap") == [
+        "gameplane-addon-monitoring", "gameplane-pki-parts-monitoring",
+    ]
     assert all(obj["metadata"]["labels"]["release"] == "prom" for obj in monitors if obj["kind"] in ("ServiceMonitor", "PodMonitor"))
     rules = render(chart, serviceMonitors={"enabled": False}, rules={"labels": {"release": "prom"}})
     assert not names(rules, "ServiceMonitor", "PodMonitor", "NetworkPolicy", "Service")
