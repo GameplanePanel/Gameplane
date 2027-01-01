@@ -350,7 +350,7 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 
 		// Concurrency lock: exactly one Pending/Running capture may exist per
 		// GameServer at a time, and this reconciler is the sole authority for
-		// that invariant — api/internal/handlers/capture.go's own check
+		// that invariant — api/internal/handlers/capture_start.go's own check
 		// (hasActiveCapture) is a best-effort fast path only, since two
 		// concurrent create requests can both pass it before either CR
 		// exists. Enforce the lock by determining the earliest-created

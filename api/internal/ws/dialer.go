@@ -619,6 +619,13 @@ func forceAttachment(h http.Header) {
 	h.Set("Content-Disposition", "attachment")
 }
 
+// CopyResponseHeaders copies an agent's response headers to a browser response
+// without those in responseHeaderDenylist. Other packages that proxy an agent
+// use it, so there is one list.
+func CopyResponseHeaders(dst, src http.Header) {
+	copyResponseHeaders(dst, src)
+}
+
 func copyResponseHeaders(dst, src http.Header) {
 	for k, v := range src {
 		if responseHeaderDenylist[http.CanonicalHeaderKey(k)] {

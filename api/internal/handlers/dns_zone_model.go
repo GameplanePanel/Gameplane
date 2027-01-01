@@ -1,6 +1,6 @@
 // DNS zone model (spec 046): validation of zone create and patch bodies, the
 // provider credentials Secrets, and the zone response view. The HTTP handlers
-// live in dns_zones.go.
+// live in dns_zones.go and dns_zones_write.go.
 
 package handlers
 
