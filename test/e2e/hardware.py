@@ -10,6 +10,7 @@ most come from CI runs on 4 CPUs, the others are guesses.
   make test-hardware RUN=all
   make test-hardware PLAN=1                 only show the plan
   make test-hardware RESUME=<folder>        the same choice again, without what passed
+                                            with the same code, machine and settings
 
 By default everything runs on kind clusters on this machine. A cluster that
 exists is named by REMOTE_KUBECONFIG and REMOTE_CONTEXT (deploy/kind/target.sh)
@@ -17,6 +18,7 @@ and must be a disposable one. This file only plans: the tests are the scripts
 all.sh, run.sh, cmd/scale-bench/run.sh and cmd/db-soak/run.sh.
 """
 import argparse
+import hashlib
 import heapq
 import json
 import os
@@ -88,6 +90,7 @@ class Capacity:
     amd64: bool = True
     nodes: list = field(default_factory=list)  # free (CPU, GiB) of each node of a named cluster
     notes: list = field(default_factory=list)
+    target: str = ""  # which machine or cluster this is, and its size
 
 
 @dataclass
@@ -104,6 +107,7 @@ class Job:
     fixed: bool = False  # lasts as long as asked, also on a slow machine
     alone: bool = False  # measures speed, so nothing may run beside it
     cleanup: list = field(default_factory=list)  # after a stop: the command could not do it
+    tested: dict = field(default_factory=dict)  # what a result of this job is about
 
 
 # ---- what is free ----
@@ -154,6 +158,7 @@ def local_capacity():
     return Capacity(
         cpu=cpus, mem=usable(mem), disk=usable(disk), clusters=clusters, notes=notes,
         amd64=info.get("Architecture") in ("x86_64", "amd64"),
+        target=f"{info.get('Name')} {info.get('ID', '')}: {info['NCPU']} CPUs, {total:.0f} GiB, {info.get('Architecture')}",
         where=f"this machine: {cpus} of {info['NCPU']} CPUs, {mem:.0f} of {total:.0f} GiB memory "
               f"and {disk:.0f} GiB disk are free")
 
@@ -190,7 +195,7 @@ def remote_capacity(kubeconfig, context):
     kubectl = ["kubectl", "--kubeconfig", kubeconfig, "--context", context]
     nodes = json.loads(output(*kubectl, "get", "nodes", "-o", "json"))["items"]
     pods = json.loads(output(*kubectl, "get", "pods", "--all-namespaces", "-o", "json"))["items"]
-    free, disk, notes, amd64 = [], 0, [], True
+    free, disk, notes, amd64, target = [], 0, [], True, []
     for node in nodes:
         name = node["metadata"]["name"]
         ready = any(c["type"] == "Ready" and c["status"] == "True" for c in node["status"]["conditions"])
@@ -199,6 +204,9 @@ def remote_capacity(kubeconfig, context):
         if closed or not ready or node["metadata"].get("labels", {}).get("type") == "kwok":
             continue
         amd64 = amd64 and node["status"]["nodeInfo"]["architecture"] == "amd64"
+        size = node["status"]["allocatable"]
+        target.append(f"{name} {node['metadata'].get('uid', '')}: {quantity(size['cpu']):g} CPUs, "
+                      f"{quantity(size['memory']) / GIB:.0f} GiB")
         mine = [p for p in pods if p["spec"].get("nodeName") == name
                 and p["status"].get("phase") not in ("Succeeded", "Failed")]
         cpu = quantity(node["status"]["allocatable"]["cpu"]) - sum(requests(p, "cpu") for p in mine)
@@ -216,7 +224,7 @@ def remote_capacity(kubeconfig, context):
     notes.append("disk is counted on the nodes; storage on a server of its own is not seen")
     return Capacity(
         cpu=sum(c for c, _ in free), mem=sum(m for _, m in free), disk=usable(disk),
-        nodes=free, notes=notes, amd64=amd64,
+        nodes=free, notes=notes, amd64=amd64, target="; ".join(sorted(target)),
         where=f"cluster {context}: {len(free)} nodes with {sum(c for c, _ in free):.0f} CPUs, "
               f"{sum(m for _, m in free):.0f} GiB memory and {disk:.0f} GiB disk free")
 
@@ -501,6 +509,69 @@ def choose(text):
     return chosen
 
 
+# ---- what a result is worth ----
+
+def file_hash(path):
+    return hashlib.sha256(path.read_bytes()).digest() if os.path.isfile(path) else b""
+
+
+def inherited():
+    """A hash of the settings the tests read from the environment, and of the files they name.
+
+    Only a hash, because some of them are account tokens."""
+    settings = hashlib.sha256()
+    for name, value in sorted(os.environ.items()):
+        if name.startswith(("GAMEPLANE_", "SCALE_BENCH_", "DB_SOAK_", "DR_", "JOIN_")):
+            settings.update(f"{name}={value}\0".encode("utf-8", "surrogateescape") + file_hash(REPO / value))
+    return settings.hexdigest()
+
+
+def checkout():
+    """The commit, and a hash of what differs from it."""
+    def git(*command, folder=REPO):
+        return subprocess.run(["git", "-C", str(folder), *command], capture_output=True, check=True).stdout
+
+    def names(*command, folder=REPO):
+        return [os.fsdecode(name) for name in git("ls-files", "-z", *command, folder=folder).split(b"\0") if name]
+    commit = git("rev-parse", "HEAD").decode().strip()
+    changes = hashlib.sha256(git("diff", "HEAD", "--binary", "--no-ext-diff", "--submodule=diff"))
+    # The diff has no new files, neither here nor in a submodule (mode 160000).
+    submodules = [REPO / entry.split("\t", 1)[1] for entry in names("--stage") if entry.startswith("160000 ")]
+    for folder in [REPO, *(path for path in submodules if (path / ".git").exists())]:
+        for name in names("--others", "--exclude-standard", folder=folder):
+            path = folder / name
+            changes.update(os.fsencode(path.relative_to(REPO)) + b"\0" + file_hash(path))
+    clean = changes.digest() == hashlib.sha256().digest()
+    return commit if clean else f"{commit} with changes {changes.hexdigest()[:12]}"
+
+
+def describe(jobs, code, target):
+    """Write on each job what its result will be about."""
+    settings = inherited()
+    for job in jobs:
+        job.tested = {"code": code, "target": target, "command": job.command, "env": job.env,
+                      "inherited": settings}
+
+
+def still_valid(results, jobs, code, target):
+    """The earlier results that speak of this code, this machine and these settings."""
+    now = {job.name: job.tested for job in jobs}
+    valid = {}
+    for name, result in results.items():
+        tested = result.get("tested", {})
+        if tested.get("code") != code:
+            reason = "the code changed"
+        elif tested.get("target") != target:
+            reason = "the machine or cluster changed"
+        elif tested != now.get(name, tested):
+            reason = "the settings changed"
+        else:
+            valid[name] = result
+            continue
+        print(f"The earlier result of {name} does not count: {reason}.")
+    return valid
+
+
 # ---- run it ----
 
 def start(job, number, out):
@@ -571,7 +642,7 @@ def run(jobs, capacity, out, results, watch_memory):
                 del running[pid]
                 state = "too long" if late else "passed" if process.returncode == 0 else "failed"
                 results[job.name] = {"group": job.group, "result": state, "minutes": round(minutes, 1),
-                                     "estimate": round(job.minutes, 1), "logs": str(folder)}
+                                     "estimate": round(job.minutes, 1), "logs": str(folder), "tested": job.tested}
                 save(out, results)
                 note(f"{state}: {job.name} after {clock(minutes)}" + ("" if state == "passed" else f" ({folder})"))
     finally:
@@ -631,7 +702,7 @@ def parse(argv):
     parser.add_argument("--database", default="24h", help="length of the database test, 45m at least (default 24h)")
     parser.add_argument("--steps", default="", help="server counts of the scale test, such as 10,50,100")
     parser.add_argument("--commit", default="", help="commit of master for the database test")
-    parser.add_argument("--resume", metavar="FOLDER", help="folder of an earlier run: skip what passed there")
+    parser.add_argument("--resume", metavar="FOLDER", help="folder of an earlier run: skip what passed there with the same code, machine and settings")
     args = parser.parse_args(argv)
     if args.steps and not re.fullmatch(r"\d+(,\d+)*", args.steps):
         parser.error("--steps must look like 10,50,100")
@@ -653,9 +724,11 @@ def main(argv):
     jobs, left_out = catalog(capacity, args)
     out = Path(args.resume).resolve() if args.resume else (
         REPO / "tmp/hardware-tests" / datetime.now().strftime("%Y%m%d-%H%M%S"))
-    results, groups = {}, None
+    results, groups, code = {}, None, checkout()
+    describe(jobs, code, capacity.target)
     if args.resume:
-        results = json.loads((out / "results.json").read_text(encoding="utf-8"))
+        results = still_valid(json.loads((out / "results.json").read_text(encoding="utf-8")),
+                              jobs, code, capacity.target)
         groups = json.loads((out / "choice.json").read_text(encoding="utf-8"))
         jobs = [job for job in jobs if results.get(job.name, {}).get("result") != "passed"]
     show_plan(jobs, left_out, capacity)
@@ -670,7 +743,7 @@ def main(argv):
     chosen = [job for job in jobs if job.group in (groups or GROUPS)]
     if not chosen:
         print("\nNothing to run.")
-        return 0 if args.resume else 1
+        return 0 if results and all(r["result"] == "passed" for r in results.values()) else 1
     show_time(chosen, capacity)
     if args.plan or groups is None:
         print("\nStart it with: make test-hardware RUN=all")
