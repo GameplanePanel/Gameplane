@@ -62,6 +62,8 @@ type Changelog struct {
 type Error struct {
 	Line int
 	Msg  string
+	// Cause is the YAML library's error, or nil.
+	Cause error
 }
 
 func (e *Error) Error() string {
@@ -70,6 +72,9 @@ func (e *Error) Error() string {
 	}
 	return FileName + ": " + e.Msg
 }
+
+// Unwrap returns the YAML library's error, if there is one.
+func (e *Error) Unwrap() error { return e.Cause }
 
 func errAt(line int, format string, args ...any) error {
 	return &Error{Line: line, Msg: fmt.Sprintf(format, args...)}
@@ -160,7 +165,7 @@ func syntaxError(err error) error {
 		line, _ = strconv.Atoi(m[1])
 		msg = msg[len(m[0]):]
 	}
-	return errAt(line, "%s", msg)
+	return &Error{Line: line, Msg: msg, Cause: err}
 }
 
 // mapping returns the values of a mapping node by key. Keys outside allowed and
@@ -227,11 +232,12 @@ func release(n *yaml.Node) (Release, error) {
 	if err != nil {
 		return rel, err
 	}
-	if len(notes) > MaxNoteSize {
-		return rel, errAt(fields["notes"].Line, "the notes of %s are %d bytes, over the limit of %d", rel.Version, len(notes), MaxNoteSize)
-	}
+	// The limit counts the text alone: a YAML block adds a line break at its end.
 	if rel.Notes = strings.TrimSpace(notes); rel.Notes == "" {
 		return rel, errAt(fields["notes"].Line, "the notes of %s are empty", rel.Version)
+	}
+	if len(rel.Notes) > MaxNoteSize {
+		return rel, errAt(fields["notes"].Line, "the notes of %s are %d bytes, over the limit of %d", rel.Version, len(rel.Notes), MaxNoteSize)
 	}
 	return rel, nil
 }

@@ -2,10 +2,13 @@ package modsrc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"sort"
 
+	"github.com/GameplanePanel/gameplane/bundlefetch/oci"
 	"github.com/GameplanePanel/gameplane/bundlefetch/source"
 	"github.com/GameplanePanel/gameplane/i18n/pack"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -37,13 +40,20 @@ type dirModule struct {
 }
 
 func (f *fsFetcher) Index(ctx context.Context) ([]gameplanev1alpha1.ModuleEntry, []string, error) {
+	entries, _, warnings, err := f.IndexChangelogs(ctx)
+	return entries, warnings, err
+}
+
+func (f *fsFetcher) IndexChangelogs(ctx context.Context) ([]gameplanev1alpha1.ModuleEntry, map[string][]byte, []string, error) {
 	mods, warnings, err := f.scan(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	changelogs := make(map[string][]byte, len(mods))
 	entries := make([]gameplanev1alpha1.ModuleEntry, 0, len(mods))
 	for _, m := range mods {
 		meta := m.bundle.Metadata
+		changelogs[meta.Name] = m.bundle.Changelog
 		entries = append(entries, gameplanev1alpha1.ModuleEntry{
 			Name:          meta.Name,
 			DisplayName:   meta.DisplayName,
@@ -51,6 +61,7 @@ func (f *fsFetcher) Index(ctx context.Context) ([]gameplanev1alpha1.ModuleEntry,
 			Game:          meta.Game,
 			Categories:    meta.Categories,
 			Icon:          meta.Icon,
+			Homepage:      meta.Homepage,
 			Reference:     f.reference(m.dir),
 			Versions:      []string{meta.Version},
 			LatestVersion: meta.Version,
@@ -58,7 +69,7 @@ func (f *fsFetcher) Index(ctx context.Context) ([]gameplanev1alpha1.ModuleEntry,
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
-	return entries, warnings, nil
+	return entries, changelogs, warnings, nil
 }
 
 func (f *fsFetcher) Pull(ctx context.Context, name, version string) (*Bundle, error) {
@@ -130,6 +141,16 @@ func bundleFromDir(fsys fs.FS, dir, digest string) (*Bundle, error) {
 		[]string{FileMetadata, FileTemplate, FileReadme, FileIcon}, pack.ReviewFile)
 	if err != nil {
 		return nil, err
+	}
+	// Capped: the other files of a directory are bounded by its source, but notes
+	// over the limit must be reported and not end up in the cluster.
+	name := path.Join(dir, FileChangelog)
+	if _, err := fs.Stat(fsys, name); !errors.Is(err, fs.ErrNotExist) {
+		log, err := readFileCapped(fsys, name, oci.MaxChangelogLayerSize)
+		if err != nil {
+			log = oci.OversizedChangelog
+		}
+		files[FileChangelog] = log
 	}
 	return FromFiles(digest, files)
 }

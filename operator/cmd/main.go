@@ -815,6 +815,7 @@ func main() {
 		controller.NewGameServerIdleCollector(mgr.GetClient()),
 		controller.NewBackupCollector(mgr.GetClient()),
 		controller.NewGameServerPhaseCollector(mgr.GetClient()),
+		controller.NewModulesHeldCollector(mgr.GetClient()),
 		controller.NewRestoreCollector(mgr.GetClient()),
 		controller.NewRestoreFailureCollector(mgr.GetClient()),
 		controller.NewBackupScheduleCollector(mgr.GetClient()),

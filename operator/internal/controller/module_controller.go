@@ -121,12 +121,32 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 			fmt.Errorf("source %q has not yet indexed module %q", src.Name, mod.Spec.Name))
 	}
 	desiredVersion := mod.Spec.Version
+	var held *gameplanev1alpha1.HeldModuleUpdate
 	if desiredVersion == "" {
-		desiredVersion = entry.LatestVersion
+		desiredVersion, held = followVersion(&mod, entry)
 	}
 	if desiredVersion == "" {
 		return r.markPending(ctx, &mod, "NoVersionAvailable",
 			fmt.Errorf("source %q has no available versions for module %q", src.Name, mod.Spec.Name))
+	}
+	before := mod.Status.DeepCopy()
+	setHeldUpdate(&mod, held)
+	if held != nil && desiredVersion == mod.Status.AppliedVersion {
+		// Checked before the catalog: a source that offers one version no longer
+		// offers the installed one while a newer one waits.
+		tmpl, err := r.settleHeld(ctx, &mod, src)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if tmpl != nil {
+			if err := r.updateStatusIfChanged(ctx, &mod, before); err != nil {
+				return ctrl.Result{}, err
+			}
+			if !slices.Contains(entry.Versions, desiredVersion) {
+				return ctrl.Result{}, nil
+			}
+			return r.finishPendingLocales(ctx, &mod, tmpl, src, entry.Reference), nil
+		}
 	}
 	if !slices.Contains(entry.Versions, desiredVersion) {
 		return r.markFailed(ctx, &mod, "VersionUnavailable",
@@ -163,13 +183,12 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		err := r.apiReader().Get(ctx, types.NamespacedName{Name: mod.Status.AppliedTemplate}, &tmpl)
 		proof := tmpl.Annotations[provenance.ProofAnnotation]
 		if err == nil && ownedBy(&tmpl, &mod) && tmpl.DeletionTimestamp == nil && proof != provenance.PendingProof && (src.Spec.Verify == nil || proof != "") {
-			if tmpl.Annotations[localesPendingAnnotation] != "" {
-				if err := r.retryReadyLocales(ctx, &mod, &tmpl, src, entry.Reference); err != nil {
-					log.FromContext(ctx).Error(err, "unable to refresh module translations", "module", mod.Name)
-					return ctrl.Result{RequeueAfter: retryLocalesAfter}, nil
-				}
+			// An update that waited can be withdrawn, or another one can wait
+			// behind the version that is installed now.
+			if err := r.updateStatusIfChanged(ctx, &mod, before); err != nil {
+				return ctrl.Result{}, err
 			}
-			return ctrl.Result{}, nil
+			return r.finishPendingLocales(ctx, &mod, &tmpl, src, entry.Reference), nil
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
@@ -184,8 +203,13 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return r.markFailed(ctx, &mod, "SourceConfig", err)
 	}
 
-	if err := r.markPullingTransition(ctx, &mod, desiredVersion); err != nil {
-		return ctrl.Result{}, err
+	// The notes of a followed version are checked again in the bundle. Until then
+	// the Module does not show Pulling, so one that is held does not flicker.
+	checkNotes := desiredVersion == entry.LatestVersion && canHold(&mod, desiredVersion)
+	if !checkNotes {
+		if err := r.markPullingTransition(ctx, &mod, desiredVersion); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	bundle, err := fetcher.Pull(ctx, mod.Spec.Name, desiredVersion)
 	if err != nil {
@@ -201,6 +225,24 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 	if err := verifier.Verify(ctx, entry.Reference, bundle.Digest); err != nil {
 		return r.markFailed(ctx, &mod, "SignatureInvalid", err)
+	}
+
+	if checkNotes {
+		if late := heldByBundle(&mod, bundle, desiredVersion); late != nil {
+			setHeldUpdate(&mod, late)
+			installed, err := r.settleHeld(ctx, &mod, src)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if installed == nil {
+				return r.markFailed(ctx, &mod, "UpdateHeld",
+					fmt.Errorf("version %s waits for a confirmation and the template of %s is gone", desiredVersion, mod.Status.AppliedVersion))
+			}
+			return ctrl.Result{}, r.updateStatusIfChanged(ctx, &mod, before)
+		}
+		if err := r.markPullingTransition(ctx, &mod, desiredVersion); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	// Honor a content pin: refuse a bundle whose digest doesn't match the
@@ -238,6 +280,8 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		localesRetry = retryLocalesAfter
 	}
 
+	r.storeInstalledChangelog(ctx, &mod, tmpl, bundle, desiredVersion)
+
 	// Update Status to Ready. Record the version being replaced as the
 	// rollback target before overwriting it (only when it actually changes).
 	if mod.Status.AppliedVersion != "" && mod.Status.AppliedVersion != desiredVersion {
@@ -263,11 +307,20 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 	mod.Status.LastError = ""
 	mod.Status.ObservedGeneration = mod.Generation
+	setModuleApplied(&mod, desiredVersion)
+	if err := r.Status().Update(ctx, &mod); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: localesRetry}, nil
+}
+
+// setModuleApplied sets the conditions of a Module whose template is current.
+func setModuleApplied(mod *gameplanev1alpha1.Module, version string) {
 	mod.Status.Conditions = upsertCondition(mod.Status.Conditions, metav1.Condition{
 		Type:               gameplanev1alpha1.ModuleConditionReady,
 		Status:             metav1.ConditionTrue,
 		Reason:             "Applied",
-		Message:            fmt.Sprintf("GameTemplate %q at %s", mod.Name, desiredVersion),
+		Message:            fmt.Sprintf("GameTemplate %q at %s", mod.Name, version),
 		ObservedGeneration: mod.Generation,
 	})
 	mod.Status.Conditions = upsertCondition(mod.Status.Conditions, metav1.Condition{
@@ -276,10 +329,19 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		Reason:             "Applied",
 		ObservedGeneration: mod.Generation,
 	})
-	if err := r.Status().Update(ctx, &mod); err != nil {
-		return ctrl.Result{}, err
+}
+
+// finishPendingLocales publishes translations that an earlier pass could not
+// store, and asks for another try when it fails again.
+func (r *ModuleReconciler) finishPendingLocales(ctx context.Context, mod *gameplanev1alpha1.Module, tmpl *gameplanev1alpha1.GameTemplate, src *gameplanev1alpha1.ModuleSource, reference string) ctrl.Result {
+	if tmpl.Annotations[localesPendingAnnotation] == "" {
+		return ctrl.Result{}
 	}
-	return ctrl.Result{RequeueAfter: localesRetry}, nil
+	if err := r.retryReadyLocales(ctx, mod, tmpl, src, reference); err != nil {
+		log.FromContext(ctx).Error(err, "unable to refresh module translations", "module", mod.Name)
+		return ctrl.Result{RequeueAfter: retryLocalesAfter}
+	}
+	return ctrl.Result{}
 }
 
 // A locale retry cannot change the installed version, republish the

@@ -294,6 +294,28 @@ type ModuleEntry struct {
 	// +optional
 	LatestVersion string `json:"latestVersion,omitempty"`
 
+	// Homepage is the module's own page from module.yaml.
+	// +optional
+	Homepage string `json:"homepage,omitempty"`
+
+	// ChangelogState tells whether the release notes of LatestVersion can be
+	// read. Empty until this operator has indexed them.
+	//
+	//   - None:       the module ships no notes
+	//   - Available:  the notes are stored in the cluster
+	//   - Invalid:    the notes are damaged or too large
+	//   - Unverified: the bundle failed the source's signature check
+	// +kubebuilder:validation:Enum=None;Available;Invalid;Unverified
+	// +optional
+	ChangelogState string `json:"changelogState,omitempty"`
+
+	// ImportantVersions lists the versions up to LatestVersion whose release
+	// note is marked important, newest first. A full list may have been cut:
+	// an update that starts below its last entry then counts as important.
+	// +kubebuilder:validation:MaxItems=50
+	// +optional
+	ImportantVersions []string `json:"importantVersions,omitempty"`
+
 	// Digest identifies the exact content backing LatestVersion: the
 	// OCI manifest digest, "git:<commit sha>", or a sha256 content hash
 	// over the module directory. Lets installs detect content drift

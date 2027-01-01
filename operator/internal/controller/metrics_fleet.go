@@ -125,6 +125,36 @@ func NewClusterCollector(reader client.Reader) prometheus.Collector {
 	}
 }
 
+var modulesHeldDesc = prometheus.NewDesc(
+	"gameplane_modules_held",
+	"Number of Modules with an update that waits for a confirmation of its release notes.",
+	nil, nil,
+)
+
+type modulesHeldCollector struct{ reader client.Reader }
+
+// NewModulesHeldCollector counts Modules with a held update.
+func NewModulesHeldCollector(reader client.Reader) prometheus.Collector {
+	return &modulesHeldCollector{reader: reader}
+}
+
+func (c *modulesHeldCollector) Describe(ch chan<- *prometheus.Desc) { ch <- modulesHeldDesc }
+
+func (c *modulesHeldCollector) Collect(ch chan<- prometheus.Metric) {
+	var list gameplanev1alpha1.ModuleList
+	if err := c.reader.List(context.Background(), &list); err != nil {
+		ctrllog.Log.WithName("metrics").V(1).Info("held modules metric: list failed", "error", err)
+		return
+	}
+	held := 0
+	for i := range list.Items {
+		if list.Items[i].Status.HeldUpdate != nil {
+			held++
+		}
+	}
+	ch <- prometheus.MustNewConstMetric(modulesHeldDesc, prometheus.GaugeValue, float64(held))
+}
+
 var gameServerPhaseDesc = prometheus.NewDesc(
 	"gameplane_gameserver_phase",
 	"Current lifecycle phase of each GameServer; always 1.",
