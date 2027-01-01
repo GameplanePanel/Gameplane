@@ -502,7 +502,9 @@ guesses for the big games.
   Everything there shares one Gameplane, so only the games and the database test
   run side by side.
 - Logs, `results.json` and `report.md` are in `tmp/hardware-tests/`. A failed test
-  does not stop the others. `RESUME=<folder>` runs what has not passed yet.
+  does not stop the others. `RESUME=<folder>` skips what has passed there.
+  A result only counts for the same code, the same machine or cluster and the same
+  settings. If one of them changed, the test runs again and the plan says why.
 - Ctrl+C stops the tests and removes their clusters.
 
 ### Test clusters
