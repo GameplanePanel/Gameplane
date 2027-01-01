@@ -24,7 +24,7 @@
   $$\text{mib} = \lfloor \text{bytes} \times \text{percent} / 100 / (1024 \times 1024) \rfloor \implies \text{"<mib>M"}$$
 - Export valid OCI artifact bundles matching Gameplane's canonical media types and annotations.
 - Provide Go library functions under `pkg/` (backed by `internal/`) reusable by `api/` for web dashboard integration. The operator also uses `pkg/serveraccess` and `pkg/validator`, and the agent `pkg/serveraccess`.
-- Check the template's `spec.security` offline. `validateSecurityRisky` and `validateSecurityOwnershipCheck` in `internal/validator/rules.go` run from `validator.go` next to `validateConfigSchemaRules`. A `risky` member must be one of `runAsUser`, `runAsGroup`, `fsGroup` or `volumeOwnershipCheck` (error otherwise), a `risky` reason may be at most 200 characters (`maxSecurityRiskReasonLength`, error), and `volumeOwnershipCheck` without `fsGroup` is a warning. All three report under `RuleTemplateSchemaViolation`.
+- Check the template's `spec.security` offline. `validateSecurityRisky` and `validateSecurityOwnershipCheck` in `internal/validator/rules_security.go` run from `validator.go` next to `validateConfigSchemaRules`. A `risky` member must be one of `runAsUser`, `runAsGroup`, `fsGroup` or `volumeOwnershipCheck` (error otherwise), a `risky` reason may be at most 200 characters (`maxSecurityRiskReasonLength`, error), and `volumeOwnershipCheck` without `fsGroup` is a warning. All three report under `RuleTemplateSchemaViolation`.
 - Show the resolved security defaults, the ownership policy and the risky settings with their reasons in `preview` output. `internal/preview/security.go` (`buildSecurityPreview`) builds the block; `Result.Security` in `internal/preview/preview.go` carries it and `FormatHuman` prints it. With `fsGroup` set and no policy, the resolved ownership policy is `OnlyWhenWrong` (built-in default); a policy without `fsGroup` is flagged as having no effect.
 
 - Check the template's `spec.customVersion` (spec 050) offline: `validateCustomVersion` in `internal/validator/custom_version.go` runs the shared `gameversion.CheckRule` (anchored, portable pattern; unique loaders; increasing bounds with an open last range) under `custom-version-invalid` (error), requires every custom version image to be pinned by digest (`image-unpinned`, error), and warns under `custom-version-loader-unknown` about a loader that no `spec.versions` entry and no `capabilities.mods.loaders` key names. The shared `VersionEnvironmentAllowed` check rejects a `versionEnv` that also controls a password, provider credential, mod ID list or modpack. The resolver enforces the CRD limits on loader IDs, environment variable names and typed versions.
@@ -68,7 +68,9 @@ gp-module/
 │   │   └── scaffold_test.go      # Scaffolding unit tests
 │   ├── validator/
 │   │   ├── validator.go          # Core offline validator orchestrator
-│   │   ├── rules.go              # Lint rules implementation
+│   │   ├── rules.go              # Lint rules: names, categories, images, ports, assets
+│   │   ├── rules_config.go       # Lint rules of spec.configSchema
+│   │   ├── rules_security.go     # Lint rules of spec.security
 │   │   ├── schema.go             # Schema conformance verification
 │   │   ├── custom_version.go     # spec.customVersion checks (spec 050)
 │   │   ├── srv.go                # spec.srv checks (spec 046)
