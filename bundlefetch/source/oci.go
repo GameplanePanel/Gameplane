@@ -19,6 +19,28 @@ type OCIClient interface {
 	Pull(ctx context.Context, ref, reference string) (string, map[string][]byte, error)
 }
 
+// DigestResolver is the optional part of an OCIClient that looks up the manifest
+// digest of a version without downloading the bundle. *oci.Client has it.
+type DigestResolver interface {
+	Resolve(ctx context.Context, ref, reference string) (string, error)
+}
+
+// ResolveDigest returns the manifest digest of ref:version without downloading
+// the bundle, so a caller can skip a bundle it already has. It returns "" when
+// the client cannot resolve digests or the lookup fails; the caller then pulls
+// the bundle, which reports the error.
+func ResolveDigest(ctx context.Context, cli OCIClient, ref, version string) string {
+	r, ok := cli.(DigestResolver)
+	if !ok {
+		return ""
+	}
+	digest, err := r.Resolve(ctx, ref, version)
+	if err != nil {
+		return ""
+	}
+	return digest
+}
+
 // OCIRef joins a registry prefix and a module name into a repository reference.
 // OCI sources never auto-discover: registries cannot be enumerated portably, so
 // the caller lists the names.
