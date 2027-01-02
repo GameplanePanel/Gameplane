@@ -1271,6 +1271,9 @@ components:
               namespace: { type: string }
               code: { type: string }
               message: { type: string }
+          description: >-
+            A cluster the caller may read that cannot be verified sets partial and adds an unavailable
+            issue with an empty cluster name.
         totalReturned: { type: integer, minimum: 0 }
         scopes:
           type: array
@@ -2719,12 +2722,22 @@ paths:
               - read
               - write
               - delete
+        - name: listed
+          in: query
+          description: >-
+            For SFTP sessions only, with the value 1 and no intent. A permitted request answers 204 without
+            reading the file, for an entry the caller got from a recent listing.
+          schema:
+            type: string
+            enum:
+              - "1"
       responses:
         "200":
           description: "Entry metadata with a confined server-relative path"
           content:
             "application/json":
               schema: { "$ref": "#/components/schemas/FileEntry" }
+        "204": { description: "Permitted, when listed is 1" }
         "404": { description: "Target is unavailable or hidden" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/servers/{name}/files/create':
@@ -3767,6 +3780,7 @@ paths:
       tags: [Users and roles]
       security: [{ sessionCookie: [], csrfHeader: [] }]
       summary: "Delete an unused scoped role"
+      description: "The primary administrator can also delete a role whose declared namespace was replaced by a new one of the same name."
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
         - { "$ref": "#/components/parameters/WorkloadNamespace" }
@@ -4352,6 +4366,10 @@ paths:
           content:
             "application/json":
               schema: { "$ref": "#/components/schemas/ScopeImpact" }
+        "400": { description: "Invalid request, or the role cannot be assigned at this scope" }
+        "403": { description: "The assignment exceeds the caller's delegation authority" }
+        "404": { description: "User or role not found" }
+        "409": { description: "Policy or identity changed" }
         "503":
           description: "Workload identity unavailable for verification"
           content:
@@ -4430,6 +4448,8 @@ paths:
       responses:
         "204": { description: "Token revoked" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+        "403": { description: "Missing permission" }
+        "404": { description: "Token or user not found" }
   '/users/{id}/profile':
     parameters:
       -
@@ -4632,7 +4652,11 @@ paths:
                     type: "object"
                     properties:
                       token: { type: "string" }
+        "400": { description: "Invalid name or lifetime" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+        "403": { description: "Needs a browser session" }
+        "409": { description: "A token with this name already exists" }
+        "422": { description: "Token limit reached" }
   '/users/me/mcp-tokens/{id}':
     parameters:
       -
@@ -4647,6 +4671,8 @@ paths:
       responses:
         "204": { description: "Token revoked" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+        "403": { description: "Needs a browser session" }
+        "404": { description: "Token not found" }
   '/admin/addons':
     get:
       tags: [Administration]
@@ -5964,7 +5990,8 @@ paths:
       description: >-
         Requires visible server access or permission to watch an applicable collection.
         servers:inventory alone grants HTTP inventory only. Events are filtered by the live workload
-        identities and permissions. Access changes can close an active stream.
+        identities and permissions. Access changes can close an active stream. The stream also ends when
+        one of its watches ends, so reconnect.
       responses:
         '200':
           description: Authorized server-sent events
@@ -6047,8 +6074,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Module'
+        "400": { description: "Invalid request" }
         "401":
           $ref: '#/components/responses/SignInRequired'
+        "403": { description: "Missing permission" }
+        "404": { description: "Module source not found" }
+        "409": { description: "The source or an installed module changed, or the name is taken" }
   '/modules/builder/archetypes':
     get:
       tags: [Modules]
@@ -6525,6 +6556,10 @@ paths:
                     type: string
                   dryRun:
                     type: boolean
+        "400": { description: "Invalid bundle or source" }
+        "403": { description: "Missing permission" }
+        "404": { description: "Source not found" }
+        "409": { description: "The source is not an active upload source" }
         "413":
           description: The bundle is over 900 KiB
         "401":
@@ -6541,8 +6576,12 @@ paths:
       responses:
         "204":
           description: Removed
+        "400": { description: "Invalid module name or source" }
         "401":
           $ref: '#/components/responses/SignInRequired'
+        "403": { description: "Missing permission" }
+        "404": { description: "No such upload" }
+        "409": { description: "The source is not an active upload source, or the upload does not match the module" }
   '/modules/{name}':
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -6556,6 +6595,9 @@ paths:
           description: Uninstalled
         "401":
           $ref: '#/components/responses/SignInRequired'
+        "403": { description: "Missing permission" }
+        "404": { description: "Module not found" }
+        "409": { description: "A server still uses the module, or it changed" }
     get:
       tags: [Modules]
       security: [{ sessionCookie: [] }, { personalToken: [] }]
@@ -6591,6 +6633,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Module'
+        '403': { description: "Missing permission" }
+        '404': { description: "Module not found" }
+        '409': { description: "The module changed or cannot be identified" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
   '/modules/{name}/locales/{tag}':
     parameters:
@@ -8996,6 +9041,8 @@ paths:
                     type: boolean
         '403': { description: Requires cluster administrator authority and applicable capture duties }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+        '404': { description: "Target is unavailable or hidden" }
+        '409': { description: "The server is terminating or changed during the update" }
   '/servers/{name}:capture-node-disable':
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -9020,6 +9067,8 @@ paths:
                     type: boolean
         '403': { description: Requires cluster administrator authority and applicable capture duties }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+        '404': { description: "Target is unavailable or hidden" }
+        '409': { description: "The server is terminating or changed during the update" }
   '/servers/{name}:capture-file':
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -9838,7 +9887,10 @@ paths:
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '204': { description: Account deleted }
+        '400': { description: "The caller is the account, or it is the last one that can manage users" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+        '403': { description: "Missing permission" }
+        '404': { description: "User not found" }
     patch:
       tags: [Users and roles]
       security: [{ sessionCookie: [], csrfHeader: [] }]
@@ -9902,8 +9954,12 @@ paths:
           content:
             "application/json":
               schema: { type: "object", additionalProperties: true }
+        "400": { description: "Invalid request, or the role cannot be assigned at this scope" }
+        "403": { description: "The assignment exceeds the caller's delegation authority" }
+        "404": { description: "User or role not found" }
         "409": { description: "Policy or identity changed since preview" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+        "503": { description: "The cluster cannot be reached to verify the scope" }
   '/users/{id}/bindings/{role}/{namespace}':
     parameters:
       -
@@ -9925,6 +9981,7 @@ paths:
       tags: [Users and roles]
       security: [{ sessionCookie: [], csrfHeader: [] }]
       summary: "Revoke a reviewed scoped assignment"
+      description: "While the cluster cannot be reached, only the primary administrator can revoke."
       parameters:
         -
           name: "cluster"
@@ -9944,8 +10001,12 @@ paths:
             enum: ["workload"]
       responses:
         "204": { description: "Binding revoked" }
+        "400": { description: "Invalid request" }
+        "403": { description: "The revocation exceeds the caller's delegation authority" }
+        "404": { description: "User, role or binding not found" }
         "409": { description: "Policy or identity changed since preview" }
         "401": { "$ref": "#/components/responses/SignInRequired" }
+        "503": { description: "The cluster cannot be reached to verify the scope" }
   '/users/{id}/reset-password':
     parameters:
       - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
@@ -11372,6 +11433,9 @@ paths:
       tags:
         - DNS
       summary: Import a zone file into a hosted zone
+      description: >-
+        TXT strings are stored without their quotes, with backslash escapes decoded, and the strings of one
+        record are joined. A line whose data cannot be stored is listed in rejected.
       security:
         - sessionCookie: []
           csrfHeader: []
@@ -11417,7 +11481,7 @@ paths:
         "404":
           description: No such zone
         "409":
-          description: The zone is not hosted here
+          description: The zone is not hosted here, already has records, or an imported record collides with a server's record
         "413":
           description: The file is over 1 MiB
         "422":

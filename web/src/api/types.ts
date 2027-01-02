@@ -29,6 +29,8 @@ export interface paths {
                     follow?: boolean;
                     /** @description For SFTP sessions only. Checks this access and returns fewer fields. */
                     intent?: "read" | "write" | "delete";
+                    /** @description For SFTP sessions only, with the value 1 and no intent. A permitted request answers 204 without reading the file, for an entry the caller got from a recent listing. */
+                    listed?: "1";
                 };
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
@@ -49,6 +51,13 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["FileEntry"];
                     };
+                };
+                /** @description Permitted, when listed is 1 */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 401: components["responses"]["SignInRequired"];
                 /** @description Target is unavailable or hidden */
@@ -2320,7 +2329,10 @@ export interface paths {
             };
         };
         post?: never;
-        /** Delete an unused scoped role */
+        /**
+         * Delete an unused scoped role
+         * @description The primary administrator can also delete a role whose declared namespace was replaced by a new one of the same name.
+         */
         delete: {
             parameters: {
                 query: {
@@ -3746,7 +3758,35 @@ export interface paths {
                         "application/json": components["schemas"]["ScopeImpact"];
                     };
                 };
+                /** @description Invalid request, or the role cannot be assigned at this scope */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["SignInRequired"];
+                /** @description The assignment exceeds the caller's delegation authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description User or role not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Workload identity unavailable for verification */
                 503: {
                     headers: {
@@ -3946,6 +3986,20 @@ export interface paths {
                     content?: never;
                 };
                 401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Token or user not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         options?: never;
@@ -4421,7 +4475,35 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Invalid name or lifetime */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["SignInRequired"];
+                /** @description Needs a browser session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A token with this name already exists */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Token limit reached */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;
@@ -4462,6 +4544,20 @@ export interface paths {
                     content?: never;
                 };
                 401: components["responses"]["SignInRequired"];
+                /** @description Needs a browser session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Token not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         options?: never;
@@ -7463,7 +7559,7 @@ export interface paths {
         };
         /**
          * Stream events from a visible workload scope
-         * @description Requires visible server access or permission to watch an applicable collection. servers:inventory alone grants HTTP inventory only. Events are filtered by the live workload identities and permissions. Access changes can close an active stream.
+         * @description Requires visible server access or permission to watch an applicable collection. servers:inventory alone grants HTTP inventory only. Events are filtered by the live workload identities and permissions. Access changes can close an active stream. The stream also ends when one of its watches ends, so reconnect.
          */
         get: {
             parameters: {
@@ -7617,7 +7713,35 @@ export interface paths {
                         "application/json": components["schemas"]["Module"];
                     };
                 };
+                /** @description Invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Module source not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The source or an installed module changed, or the name is taken */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;
@@ -8209,7 +8333,35 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Invalid bundle or source */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Source not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The source is not an active upload source */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description The bundle is over 900 KiB */
                 413: {
                     headers: {
@@ -8264,7 +8416,35 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Invalid module name or source */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such upload */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The source is not an active upload source, or the upload does not match the module */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         options?: never;
@@ -8336,6 +8516,27 @@ export interface paths {
                     content?: never;
                 };
                 401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Module not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A server still uses the module, or it changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         options?: never;
@@ -8371,6 +8572,27 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Module not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The module changed or cannot be identified */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         trace?: never;
@@ -14128,6 +14350,20 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server is terminating or changed during the update */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;
@@ -14189,6 +14425,20 @@ export interface paths {
                 401: components["responses"]["SignInRequired"];
                 /** @description Requires cluster administrator authority and applicable capture duties */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server is terminating or changed during the update */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -16204,7 +16454,28 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The caller is the account, or it is the last one that can manage users */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["SignInRequired"];
+                /** @description Missing permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description User not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         options?: never;
@@ -16332,9 +16603,37 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Invalid request, or the role cannot be assigned at this scope */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["SignInRequired"];
+                /** @description The assignment exceeds the caller's delegation authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description User or role not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Policy or identity changed since preview */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The cluster cannot be reached to verify the scope */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -16362,7 +16661,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke a reviewed scoped assignment */
+        /**
+         * Revoke a reviewed scoped assignment
+         * @description While the cluster cannot be reached, only the primary administrator can revoke.
+         */
         delete: {
             parameters: {
                 query: {
@@ -16387,9 +16689,37 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["SignInRequired"];
+                /** @description The revocation exceeds the caller's delegation authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description User, role or binding not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Policy or identity changed since preview */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The cluster cannot be reached to verify the scope */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -19006,7 +19336,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import a zone file into a hosted zone */
+        /**
+         * Import a zone file into a hosted zone
+         * @description TXT strings are stored without their quotes, with backslash escapes decoded, and the strings of one record are joined. A line whose data cannot be stored is listed in rejected.
+         */
         post: {
             parameters: {
                 query?: {
@@ -19057,7 +19390,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description The zone is not hosted here */
+                /** @description The zone is not hosted here, already has records, or an imported record collides with a server's record */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -20145,6 +20478,7 @@ export interface components {
         FleetResult: {
             items: Record<string, never>[];
             partial: boolean;
+            /** @description A cluster the caller may read that cannot be verified sets partial and adds an unavailable issue with an empty cluster name. */
             issues: {
                 cluster: string;
                 namespace?: string;
