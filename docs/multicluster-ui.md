@@ -3,8 +3,7 @@
 One central login manages independent registered clusters. A cluster contains
 nodes and game servers; registering another cluster is separate from adding a
 node. Dashboard, Servers, Backups and Search combine authorized resources across
-clusters. See [Unified dashboard and server management](unified-dashboard.md)
-for filtering and server navigation.
+clusters. See [Servers, backups and search across clusters](#servers-backups-and-search-across-clusters).
 
 ## Registered clusters
 
@@ -28,6 +27,54 @@ Users with `cluster:manage` can register a target through **Register cluster**.
 Registration grants no workload access by itself. See
 [standalone setup](standalone-panel.md) or [combined installation](install.md) and
 [remote agent access](multicluster-agent-gateway.md) for gateway credentials.
+
+## Servers, backups and search across clusters
+
+The dashboard, server list, backups and search show what you may see in every
+registered cluster, without choosing a cluster first. The clusters stay
+independent: each keeps its own Kubernetes API, operator and storage, and nothing
+is scheduled, moved or retried across clusters.
+
+- **Filters:** Servers and Backups have a **Filter** button with an optional
+  cluster choice next to the other filters. Choices apply when you select
+  **Apply**. A cluster filter changes the list, not a server you already opened.
+- **Same names:** two servers with the same name in different clusters or
+  namespaces stay separate rows. Every action goes to the cluster and namespace of
+  its own row.
+- **Links:** a server link carries the cluster and namespace, so it opens the same
+  server in another tab or browser. An old link without a cluster means the local
+  cluster. An error never opens a server of another cluster instead.
+- **New servers:** you choose the cluster and namespace when you create the
+  server. With one possible placement it is chosen for you. Changing the placement
+  resets the form.
+- **Missing data:** when a cluster doesn't answer, or a list is cut at its limit,
+  the page says that the data is partial. Totals count only what was read, and an
+  unavailable metric is shown as unknown, never as zero.
+
+### How combined lists are read
+
+Each cluster and namespace is read on its own, so one unavailable cluster gives
+partial data instead of an error for the whole list. A filter sends a narrower
+request to the API. Counts, filter choices and errors never reveal a server or a
+cluster you may not see.
+
+```mermaid
+flowchart TD
+    req["GET /fleet/servers with optional cluster and namespace filters"] --> cand["Discover local, default and registered clusters"]
+    cand --> scopes["Build cluster and namespace scopes the user can read"]
+    scopes --> cap{"More than 128 scopes?"}
+    cap -- "Yes" --> trim["Keep granted scopes first and mark partial"]
+    cap -- "No" --> fan
+    trim --> fan["Read scopes with 4 workers, 5 s timeout each"]
+    fan --> merge["Merge and sort by cluster, namespace and name"]
+    merge --> lim{"More than the limit of 2000 items?"}
+    lim -- "Yes" --> cut["Truncate and mark partial"]
+    lim -- "No" --> out
+    cut --> out["Return items, scopes, issues and partial flag"]
+```
+
+The response format and all limits are in the
+[API specification](../api/specs.md).
 
 ## Node inventory
 

@@ -15,7 +15,7 @@ The diagram and direct-agent examples below describe the combined installation.
 ```mermaid
 flowchart TB
   browser["Browser<br/>web/ (React, TanStack Router/Query,<br/>xterm.js, Monaco, Tailwind)"]
-  subgraph panel["gameplane namespace"]
+  subgraph panel["gameplane-system namespace"]
     web["gameplane-web<br/>nginx: SPA + reverse proxy"]
     api["API (api/)<br/>REST + WebSocket + SSE gateway<br/>local + OIDC auth, RBAC, audit log<br/>SQLite or PostgreSQL [experimental]"]
     operator["Operator (operator/)<br/>controller-runtime reconcilers"]
@@ -576,7 +576,7 @@ flowchart LR
   authorized scopes by default, with optional cluster and namespace filters.
   Each returned resource retains its target identity and permissions; partial
   results report unavailable or truncated scopes. See the
-  [unified dashboard](unified-dashboard.md) for the collection contract.
+  [cluster administration guide](multicluster-ui.md#how-combined-lists-are-read) for the collection contract.
 
 **Interactive connections:**
 
