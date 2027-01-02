@@ -174,19 +174,19 @@ the sign-ins at the start of the run, because hashing a password takes about
 64 MiB. It is not a cost per server.
 
 <!-- monthly-run:start -->
-Last run: 2026-12-25, commit `44cb5c03`, Kubernetes v1.37.0, 4 CPUs and 16 GB memory ([run](https://github.com/GameplanePanel/Gameplane/actions/runs/51813573151)).
+Last run: 2027-01-02, commit `dd51784c`, Kubernetes v1.37.0, 4 CPUs and 16 GB memory ([run](https://github.com/GameplanePanel/Gameplane/actions/runs/53268928028)).
 
 | Servers | Workers busy, of 8 | Operator CPU / memory | One new server to `Running`, median | Operator restart until caught up |
 | --- | --- | --- | --- | --- |
-| 10 | 0.02 | 0.01 / 83 MiB | 21 s | 19 s |
-| 50 | 0.16 | 0.03 / 90 MiB | 21 s | 19 s |
-| 100 | 0.34 | 0.07 / 98 MiB | 21 s | 22 s |
+| 10 | 0.03 | 0.01 / 87 MiB | 21 s | 20 s |
+| 50 | 0.16 | 0.04 / 92 MiB | 21 s | 22 s |
+| 100 | 0.35 | 0.06 / 100 MiB | 21 s | 21 s |
 
 | Servers | Server list, p50 / p95 | One server's page, p50 / p95 | API CPU / memory |
 | --- | --- | --- | --- |
-| 10 | 9 / 14 ms | 4 / 4 ms | 0.01 / 260 MiB |
-| 50 | 30 / 40 ms | 4 / 4 ms | 0.04 / 93 MiB |
-| 100 | 88 / 156 ms | 4 / 6 ms | 0.09 / 102 MiB |
+| 10 | 33 / 39 ms | 19 / 21 ms | 0.05 / 205 MiB |
+| 50 | 194 / 405 ms | 21 / 69 ms | 0.18 / 102 MiB |
+| 100 | 444 / 1122 ms | 80 / 268 ms | 0.32 / 115 MiB |
 <!-- monthly-run:end -->
 
 ## How it was measured
