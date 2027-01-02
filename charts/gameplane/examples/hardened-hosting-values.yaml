@@ -34,6 +34,11 @@ api:
   # the API choose the address used for rate limits and audit records.
   # Replace with your ingress controller's pod or node range.
   trustedProxies: "10.42.0.0/16"
+  db:
+    # Empty keeps the database an install already has. A new install gets the
+    # bundled PostgreSQL database, 3 copies; install CloudNativePG first
+    # (docs/install.md#database). Write sqlite or postgres here once you know.
+    driver: ""
   telemetry:
     # Hard off for privacy-sensitive hosting: nothing is ever sent, whatever
     # the dashboard switches say. Remove this block to keep anonymous usage

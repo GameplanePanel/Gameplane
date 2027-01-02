@@ -36,6 +36,8 @@ spec:
   values: {}
 ```
 
+Install [CloudNativePG](install.md#bundled-postgresql-database) first: it runs the panel's PostgreSQL database, the default of a new install. For SQLite set `values.api.db.driver: sqlite`.
+
 Leave `crds.autoApply.enabled` at its default. The hook Job pulls `crds.autoApply.image` on every install and upgrade, so an air-gapped cluster mirrors that image.
 
 `spec.install.crds` and `spec.upgrade.crds` have no effect on this chart from 0.5.0: it carries no `crds/` directory.
@@ -105,6 +107,10 @@ Helm never deletes CRDs that come from a `crds/` directory, so removing the `gam
 Preserve the installed database driver, storage, connection Secret and key,
 TLS settings and any bundled PostgreSQL version in the workload HelmRelease.
 The empty `values: {}` example above is for a new installation.
+Flux installs through Helm and sees the cluster, so an existing SQLite install
+that names no driver stays on SQLite. Write `api.db.driver: sqlite` down anyway.
+Do it for certain before you [go back to an older chart](install.md#going-back-to-an-older-chart)
+or restore on a new cluster.
 
 For the first upgrade to per-server access, including from v0.6.2 to v0.6.5,
 follow the [fenced cutover](upgrades/per-server-access.md). Use two separately

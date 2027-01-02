@@ -210,6 +210,8 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 		"accessResetCheckpoint": checkpoint,
 		"resources":             map[string]any{"limits": map[string]any{"memory": "1Gi"}},
 		"agentMTLS":             trust,
+		// Argo CD cannot see that this install keeps its data in SQLite.
+		"db": map[string]any{"driver": ""},
 	}
 	values := map[string]any{
 		"image":               map[string]any{"registry": "gameplane-test", "tag": envInstance.Tag},
@@ -224,7 +226,9 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 	}
 	helm := map[string]any{"releaseName": "gameplane", "skipCrds": true, "valueFiles": []any{"examples/argocd-values.yaml"}, "valuesObject": values}
 	app(workload, "charts/gameplane", helm)
-	syncArgo(t, workload, revision, "adopt", false, nil)
+	refuseArgoWithoutDatabase(t, workload, revision)
+	apiValues["db"] = map[string]any{"driver": "sqlite"} // kept for every later sync
+	syncArgo(t, workload, revision, "adopt", false, values)
 	checkWorld(issuer, issuer, clientCert, firstCA.Data["ca.crt"])
 	checkArgoWaker(t, ns, game)
 	// The monitoring add-on is a second Application (spec 058). Argo CD renders
@@ -357,6 +361,50 @@ func checkArgoReceiver(t *testing.T, volume types.UID) {
 	}
 	if owner := claim.Annotations["argocd.argoproj.io/tracking-id"]; !strings.HasPrefix(owner, receiverRelease+":") {
 		t.Fatalf("volume is tracked as %q, want by the Application of the add-on", owner)
+	}
+}
+
+// refuseArgoWithoutDatabase syncs the workload while api.db.driver is empty.
+// The render stops and names the setting, and the panel that runs on SQLite is
+// left alone (spec 055 FR-014).
+func refuseArgoWithoutDatabase(t *testing.T, name, revision string) {
+	t.Helper()
+	const system, step = "gameplane-system", "no-database"
+	before, err := envInstance.K8s.AppsV1().Deployments(system).Get(t.Context(), "gameplane-api", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apps := envInstance.Dyn.Resource(argoAppGVR).Namespace("argocd")
+	marker := []any{map[string]any{"name": "fixture-step", "value": step}}
+	raw, err := json.Marshal(map[string]any{"operation": map[string]any{
+		"info": marker,
+		"sync": map[string]any{"revision": revision, "prune": false, "syncOptions": argoSyncOptions},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apps.Patch(t.Context(), name, types.MergePatchType, raw, metav1.PatchOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
+		app, err := apps.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		info, _, _ := unstructured.NestedSlice(app.Object, "status", "operationState", "operation", "info")
+		phase, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "phase")
+		msg, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "message")
+		if !reflect.DeepEqual(info, marker) || phase == "" || phase == "Running" {
+			return false, "waiting for " + step + ": " + phase + ": " + msg
+		}
+		if phase == "Succeeded" || !strings.Contains(msg, "Set api.db.driver to sqlite") {
+			t.Fatalf("sync without a database: %s: %s", phase, msg)
+		}
+		return true, ""
+	})
+	after, err := envInstance.K8s.AppsV1().Deployments(system).Get(t.Context(), "gameplane-api", metav1.GetOptions{})
+	if err != nil || after.UID != before.UID || after.Generation != before.Generation || after.Status.ReadyReplicas != 1 {
+		t.Fatalf("the refused sync touched the running panel: %v", err)
 	}
 }
 

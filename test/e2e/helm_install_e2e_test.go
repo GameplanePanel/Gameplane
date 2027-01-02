@@ -451,6 +451,7 @@ func TestHelmInstall_BringYourOwnMTLSCA(t *testing.T) {
 		"-n", "gameplane-system",
 		"--set-string", "image.tag="+envInstance.Tag,
 		"--set-string", "api.accessResetCheckpoint=fresh",
+		"--set", "api.db.driver=sqlite",
 		"--set", "api.agentMTLS.caSecretRef.name=my-custom-ca",
 		"--set", "api.agentMTLS.clientCertRef.name=my-custom-client",
 	).CombinedOutput()
@@ -600,6 +601,7 @@ func runHelmTemplate(ctx context.Context, t *testing.T, chartPath, ns string, ex
 		"--kube-context", envInstance.Context,
 		"-n", ns,
 		"--set-string", "image.tag=" + envInstance.Tag,
+		"--set", "api.db.driver=sqlite",
 		"-s", "templates/mtls.yaml",
 		"--dry-run=server",
 		"--is-upgrade",

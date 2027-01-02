@@ -132,7 +132,7 @@ These also help everyone who runs their own PostgreSQL today.
 - [X] T045 [P] Password recovery on PostgreSQL (FR-031): move the database setup of `api/cmd/bootstrap_test.go` to `api/internal/db/dbtest`, as #1365 did elsewhere. Existing test, sign-off first.
 - [X] T046 [P] Key rotation on PostgreSQL (FR-031): the new file `api/cmd/panel_key_postgres_test.go` for `rotate-panel-key`, and a rotation with a registered cluster in `test/e2e/standalone_bundled_db_e2e_test.go`.
 - [X] T047 24-hour run (FR-030): `.github/workflows/database-soak.yaml`, started by hand, and `test/e2e/bundled_db_soak_e2e_test.go`, unbucketed with the reason in `buckets.sh`. Steady logins and writes, the main copy killed every 30 minutes; compare confirmed writes, failed requests per hour and open connections. A GitHub-hosted job ends after 6 hours, so either split the run into stages that keep the database, or run it once on a cluster the maintainer names. Decide with the maintainer before writing it. **Decided 2026-12-24:** the maintainer chose one real 24 hours on the test cluster. So the run is the tool `test/e2e/cmd/db-soak` with its Job in `test/e2e/cmd/db-soak/job.yaml`, built and started inside the cluster, in place of a workflow and an end-to-end test file; it has no bucket.
-- [ ] T048 Run T047 for 24 hours on the head that will become the default. Write the result into `specs/055-ha-postgres-default/research.md` as R13 and into `docs/stability.md`. A failure is fixed and the whole run repeated. A first run passed on 2026-12-26 at `1d2af960b` (R13), but the daily backup failed during it. The maintainer decided on 2026-12-27 to repeat the run before the default changes, with the chart of PR 6 on the `master` it goes onto.
+- [ ] T048 Run T047 for 24 hours on the head that will become the default. Write the result into `specs/055-ha-postgres-default/research.md` as R13 and into `docs/stability.md`. A failure is fixed and the whole run repeated. A first run passed on 2026-12-26 at `1d2af960b` (R13), but the daily backup failed during it. The maintainer decided on 2026-12-27 to repeat the run before the default changes, with the chart of PR 6 on the `master` it goes onto. A run on the 0.7.0 code passed on 2026-12-30, backup included (R13). It had no spec 057, no spec 058 and no new default, so it is not that repeat.
 
 **Checkpoint**: FR-028, FR-030 and FR-031 have passed. Pull request 6 may start.
 
@@ -144,25 +144,25 @@ These also help everyone who runs their own PostgreSQL today.
 
 **Independent test**: quickstart 6.
 
-- [ ] T049 [US2] `charts/gameplane/templates/_database.tpl`: rows 4 to 10 of `contracts/database-choice.md` in that order, with their messages. A lookup that is refused for missing rights stops the render; it must never count as "nothing there".
-- [ ] T050 [US2] `charts/gameplane/values.yaml` and `values.schema.json`: `api.db.driver` and `api.db.dsn` empty. The SQLite path moves into the helper.
-- [ ] T051 [US2] `charts/gameplane/templates/NOTES.txt`: say when SQLite was kept because its volume exists, and which value makes that explicit.
-- [ ] T052 [US2] Write the database into every offline render: the `helm lint` and `helm template` steps in `.github/workflows/ci.yaml`, `charts/tests/check_*.py`, `charts/gameplane/tests/*.sh`, `test/e2e/helm_install_e2e_test.go`, `management_placement_e2e_test.go` and `game_worker_pool_e2e_test.go`. Existing tests: one card with the full list, and only this value is added.
-- [ ] T053 [US2] `charts/gameplane/examples/argocd-values.yaml`, `standalone-panel-values.yaml` and `hardened-hosting-values.yaml`: name the database, with a comment for existing installs (FR-015).
-- [ ] T054 [P] [US2] Extend `charts/tests/check_database.py`: row 5 for combined, standalone and Argo CD values, row 4, and that no message leaks a connection string.
-- [ ] T055 [US2] `test/e2e/upgrade_sqlite_default_e2e_test.go`: install the last published release with defaults, fill in users, roles, settings, sessions and audit entries, then upgrade with each of the four values flags. Compare all of it, and check that no `Cluster` exists (FR-013, FR-029, SC-004).
-- [ ] T056 [US2] In the same file: applying an offline render with `driver: sqlite` keeps the data; without a driver the render stops and the old panel still answers.
-- [ ] T057 [US2] `test/e2e/database_choice_e2e_test.go`: rows 6 to 10 on a live cluster, a kept SQLite volume after uninstall, an own PostgreSQL that stays (FR-016), an installer without the right to read volumes. Rows 1, 3, 8 and 10 for a standalone panel too.
-- [ ] T058 [P] [US2] `test/e2e/argocd_upgrade_e2e_test.go`: the workload Application names SQLite; one sync without it fails and leaves the panel running. Existing test, sign-off first.
-- [ ] T059 [P] [US2] `Makefile` and `deploy/kind/up.sh`: `make dev-up` installs CloudNativePG through `cnpg.sh` and uses 1 copy.
+- [X] T049 [US2] `charts/gameplane/templates/_database.tpl`: rows 4 to 10 of `contracts/database-choice.md` in that order, with their messages. A lookup that is refused for missing rights stops the render; it must never count as "nothing there".
+- [X] T050 [US2] `charts/gameplane/values.yaml` and `values.schema.json`: `api.db.driver` and `api.db.dsn` empty. The SQLite path moves into the helper.
+- [X] T051 [US2] `charts/gameplane/templates/NOTES.txt`: say when SQLite was kept because its volume exists, and which value makes that explicit.
+- [X] T052 [US2] Write the database into every offline render: the `helm lint` and `helm template` steps in `.github/workflows/ci.yaml`, `charts/tests/check_*.py`, `charts/gameplane/tests/*.sh`, `test/e2e/helm_install_e2e_test.go`, `management_placement_e2e_test.go` and `game_worker_pool_e2e_test.go`. Existing tests: one card with the full list, and only this value is added.
+- [X] T053 [US2] `charts/gameplane/examples/argocd-values.yaml`, `standalone-panel-values.yaml` and `hardened-hosting-values.yaml`: leave the driver empty, with a comment on what to write (FR-015). They named `postgres` at first; that would have started a SQLite install that takes the file on an empty database.
+- [X] T054 [P] [US2] Extend `charts/tests/check_database.py`: row 5 for combined, standalone and Argo CD values, row 4, and that no message leaks a connection string.
+- [X] T055 [US2] `test/e2e/upgrade_sqlite_default_e2e_test.go`: install the last published release with defaults, fill in users, roles, settings, sessions and audit entries, then upgrade with each of the four values flags. Compare all of it, and check that no `Cluster` exists (FR-013, FR-029, SC-004).
+- [X] T056 [US2] In the same file: applying an offline render with `driver: sqlite` keeps the data; without a driver the render stops and the old panel still answers.
+- [X] T057 [US2] `test/e2e/database_choice_e2e_test.go`: rows 6 to 10 on a live cluster, a kept SQLite volume after uninstall, an own PostgreSQL that stays (FR-016), an installer without the right to read volumes. Rows 1, 3, 8 and 10 for a standalone panel too.
+- [X] T058 [P] [US2] `test/e2e/argocd_upgrade_e2e_test.go`: the workload Application names SQLite; one sync without it fails and leaves the panel running. Existing test, sign-off first.
+- [X] T059 [P] [US2] `Makefile` and `deploy/kind/up.sh`: `make dev-up` installs CloudNativePG through `cnpg.sh` and uses 1 copy.
 
 ## Phase 8: US4 and US5 guides, and the end of "experimental"
 
-- [ ] T060 [P] [US4] `docs/homelab.md`: install CloudNativePG, set 1 copy, say that one copy depends on backups, new memory and disk figures. Follow the guide word for word on a fresh k3s (FR-020). `docs/sizing.md` gets the measured figures.
-- [ ] T061 [P] [US5] `docs/install.md`, `docs/production.md` and `docs/standalone-panel.md`: the new default first, then SQLite and an own server as choices with the same steps as today; Docker Compose stays on SQLite; an existing SQLite panel cannot be moved yet (FR-019, FR-026).
-- [ ] T062 [P] [US5] `test/e2e/database_choice_e2e_test.go`: a cluster without CloudNativePG, once with SQLite and once with an own server, both install (SC-007). `deploy/standalone` Compose starts on SQLite as before.
-- [ ] T063 [US2] Upgrade notes: `docs/argocd.md`, `docs/flux.md`, `docs/release-notes.md` and `docs/install.md` tell which value to write down before upgrading, and what to set before rolling back to an older chart. `changelog/unreleased/<PR>-postgres-default.md` starts with `Breaking:` for Argo CD and `helm template` users.
-- [ ] T064 Remove "experimental" from PostgreSQL in `README.md`, `docs/architecture.md`, `docs/install.md`, `docs/production.md`, `docs/standalone-panel.md` and `FEATURES.md`, only with T048 passed. `api.postgresHA` keeps its own label. `docs/roadmap.md` belongs to the roadmap thread: send it the change. `FEATURES.md` titles must match the website (`hack/check-features-sync.sh`).
+- [X] T060 [P] [US4] `docs/homelab.md`: install CloudNativePG, set 1 copy, say that one copy depends on backups, new memory and disk figures. Follow the guide word for word on a fresh k3s (FR-020). `docs/sizing.md` gets the measured figures. Walked on 2026-12-27 on k3s v1.34.3 in a container, with images of this branch and chart 0.30.0 of CloudNativePG.
+- [X] T061 [P] [US5] `docs/install.md`, `docs/production.md` and `docs/standalone-panel.md`: the new default first, then SQLite and an own server as choices with the same steps as today; Docker Compose stays on SQLite; an existing SQLite panel cannot be moved yet (FR-019, FR-026).
+- [X] T062 [P] [US5] `test/e2e/database_choice_e2e_test.go`: a cluster without CloudNativePG, once with SQLite and once with an own server, both install (SC-007). `deploy/standalone` Compose starts on SQLite as before.
+- [X] T063 [US2] Upgrade notes: `docs/argocd.md`, `docs/flux.md`, `docs/release-notes.md` and `docs/install.md` tell which value to write down before upgrading, and what to set before rolling back to an older chart. `changelog/unreleased/<PR>-postgres-default.md` starts with `Breaking:` for Argo CD and `helm template` users.
+- [X] T064 Remove "experimental" from PostgreSQL in `README.md`, `docs/architecture.md`, `docs/install.md`, `docs/production.md`, `docs/standalone-panel.md` and `FEATURES.md`, only with T048 passed. `api.postgresHA` keeps its own label. `docs/roadmap.md` belongs to the roadmap thread: send it the change. `FEATURES.md` titles must match the website (`hack/check-features-sync.sh`). The row in `FEATURES.md` still says experimental and off: it changes with the website pointer (T065), because the check compares both.
 
 **Checkpoint**: a new install gets PostgreSQL with 3 copies, an old one stays as it is.
 
@@ -170,7 +170,7 @@ These also help everyone who runs their own PostgreSQL today.
 
 ## Phase 9: After the merges
 
-- [ ] T065 Website pull request in `GameplanePanel/website`: installation, homelab, production and Argo CD pages, feature list. Then the `website` pointer in Gameplane.
+- [ ] T065 Website pull request in `GameplanePanel/website`: installation, homelab, production and Argo CD pages, feature list. Then the `website` pointer in Gameplane. In the same pull request the PostgreSQL row of `FEATURES.md` becomes `beta` and `on`.
 - [ ] T066 Walk `quickstart.md` once on a cluster with the merged `master`, and write what differed into `specs/055-ha-postgres-default/research.md`.
 - [ ] T067 When every task is done or withdrawn and all pull requests are merged: `git mv specs/055-ha-postgres-default specs/done_055-ha-postgres-default` with its references in one commit.
 

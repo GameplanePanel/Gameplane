@@ -263,7 +263,7 @@ chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
 | `sigs.k8s.io/yaml` | v1.6.0 | `internal/handlers/module_upload.go` — parses `module.yaml` metadata and `template.yaml` from uploaded module bundles | direct-runtime |
 | `github.com/minio/minio-go/v7` | v7.4.1 | `internal/audit/s3.go` — S3-compatible client (`minio.New`, `PutObject`) backing the S3 audit-log sink | direct-runtime |
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/metrics.go` (`promhttp` handler at `/metrics` on the separate metrics listener); `promauto` counters in `internal/notify/notify.go`, `internal/audit/s3.go`, `internal/audit/audit.go` | direct-runtime |
-| `modernc.org/sqlite` | v1.64.0 | `internal/db/db.go` — blank-imported to register the `"sqlite"` `database/sql` driver, the default persistence backend | direct-runtime |
+| `modernc.org/sqlite` | v1.64.0 | `internal/db/db.go` — blank-imported to register the `"sqlite"` `database/sql` driver, the database of installs that run on SQLite | direct-runtime |
 | `github.com/jackc/pgx/v5` | v5.14.1 | `internal/db/db_postgres.go` (behind `//go:build postgres`) — wraps the `pgx/v5/stdlib` connector (rebinding `?` placeholders to `$n`) when built with `-tags postgres`; the alternative persistence backend | direct-runtime (opt-in build tag) |
 | `golang.org/x/mod` | v0.44.0 | `internal/handlers/semver.go` — `semver.Compare` orders module versions for the version-switch/update-detection UI | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/sync` | v0.25.0 | `internal/registry/registry.go` — `singleflight.Group` collapses concurrent DB + live-Secret registry-credential lookups into one in-flight call | direct-runtime | <!-- doc-versions: dependency -->
@@ -565,12 +565,11 @@ The Helm chart itself (`charts/gameplane/Chart.yaml`) declares no chart dependen
   dependency surface — the same reasoning that keeps `netguard`,
   `gameaction`, `audit-syslog-bridge`, and `telemetry-receiver` this lean.
 - **Persistence drivers.** The release API image includes pgx and modernc SQLite.
-  SQLite is the default at runtime. The PostgreSQL kind lane exercises the same
+  The chart gives a new install PostgreSQL; the binary on its own, and with it Docker Compose, starts on SQLite. The PostgreSQL kind lane exercises the same
   API build used by the SQLite lane. Custom Go builds may omit the `postgres`
   tag to produce a SQLite-only binary.
 - **CloudNativePG is installed by the administrator, not by the chart.** The
-  bundled panel database (`api.db.driver=postgres` without a connection of
-  your own) is a `postgresql.cnpg.io/v1` `Cluster` the chart renders. It needs
+  bundled panel database (the default of a new install) is a `postgresql.cnpg.io/v1` `Cluster` the chart renders. It needs
   CloudNativePG 1.30 or newer in the cluster, and no Go module depends on it.
   `deploy/kind/cnpg.sh` is the one place that pins the version CI installs,
   CloudNativePG 1.31.0 through the cloudnative-pg chart 0.30.0, and

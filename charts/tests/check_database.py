@@ -7,10 +7,13 @@ import subprocess
 import tempfile
 import time
 
+import yaml
+
 from check_addon_lib import beside, built
 from check_gateway import CHART, one, render
 
 CNPG = ("postgresql.cnpg.io/v1", "postgresql.cnpg.io/v1/DatabaseRole")
+ADMISSION = tuple(f"admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy{kind}" for kind in ("", "Binding"))
 BUNDLED = {"api": {"db": {"driver": "postgres"}}}
 STANDALONE = {"api": {"standalone": True}, "operator": {"enabled": False}}
 
@@ -63,6 +66,37 @@ def check_other_databases_get_no_cluster():
     assert env(container, "GAMEPLANE_DB_DSN")["value"] == "postgres://panel@db.example/panel"
     _, container = api_container(render({}))
     assert "--db-driver=sqlite" in container["args"]
+
+
+def check_offline_render_needs_a_choice():
+    """A render that cannot see the cluster stops until api.db.driver is set (OD-7)."""
+    unset = {"api": {"db": {"driver": ""}}}
+    argo = {"argoCD": {"enabled": True}, "crds": {"autoApply": {"enabled": False}}}
+    for base in ({}, STANDALONE, argo):
+        for upgrade in (False, True):
+            render(merged(base, unset), upgrade=upgrade, api_versions=CNPG + ADMISSION, failure="Set api.db.driver to sqlite")
+    # A gateway install has no panel database, so it needs no choice.
+    render({"api": {"enabled": False}})
+
+    # A connection without a kind stops too, and the message never repeats it.
+    secret = "do-not-print-this"
+    for connection in ({"existingSecret": "own-db"}, {"dsn": f"postgres://panel:{secret}@db.example/panel"}):
+        with tempfile.TemporaryDirectory() as directory:
+            values = pathlib.Path(directory) / "values.yaml"
+            values.write_text(yaml.safe_dump({"api": {"accessResetCheckpoint": "fresh", "db": {"driver": "", **connection}}}), encoding="utf-8")
+            result = subprocess.run(["helm", "template", "gameplane", str(CHART), "--set-string", "image.tag=dev", "--values", str(values)],
+                                    capture_output=True, text=True, check=False)
+        assert result.returncode != 0 and "Set api.db.driver to postgres" in result.stderr, result.stderr
+        assert secret not in result.stdout + result.stderr, "the refusal prints the connection string"
+
+
+def check_example_values():
+    """The example values name no database, so an install on SQLite that takes one never lands on an empty database."""
+    for name in ("argocd", "standalone-panel", "hardened-hosting"):
+        values = yaml.safe_load((CHART / "examples" / f"{name}-values.yaml").read_text(encoding="utf-8"))
+        assert values["api"]["db"] == {"driver": ""}, name
+        render(values, api_versions=CNPG + ADMISSION, failure="Set api.db.driver to sqlite")
+        assert one(render(merged(values, BUNDLED), api_versions=CNPG + ADMISSION), "Cluster", "gameplane-db")
 
 
 def check_bundled_database(base):
@@ -606,6 +640,8 @@ def check_backup_scripts():
 
 def main():
     check_other_databases_get_no_cluster()
+    check_offline_render_needs_a_choice()
+    check_example_values()
     check_bundled_database({})
     check_bundled_database(STANDALONE)
     check_copies()

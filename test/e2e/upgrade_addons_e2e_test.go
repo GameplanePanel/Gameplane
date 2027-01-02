@@ -157,7 +157,7 @@ func (p *splitPanel) install(chart string) {
 		_ = envInstance.K8s.CoreV1().Namespaces().Delete(ctx, p.namespace, metav1.DeleteOptions{})
 	})
 	if out, err := p.helm("install", p.release, chart, "--create-namespace",
-		"--set", "image.registry=gameplane-test,image.tag="+p.tag+",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
+		"--set", "image.registry=gameplane-test,image.tag="+p.tag+",operator.enabled=false,api.standalone=true,api.db.driver=sqlite,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
 		"--wait", "--timeout", "5m"); err != nil {
 		t.Fatalf("install release %s: %v\n%s", p.release, err, out)
 	}

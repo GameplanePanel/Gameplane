@@ -89,6 +89,7 @@ up() {
         --set image.registry="${REGISTRY}" --set image.tag="${TAG}" \
         --set image.pullPolicy=IfNotPresent \
         --set web.enabled=false --set ingress.enabled=false \
+        --set api.db.driver=sqlite \
         --set defaultModuleSource.enabled=false \
         ${values[@]+"${values[@]}"} --wait --timeout 5m
 

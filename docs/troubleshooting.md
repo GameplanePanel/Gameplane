@@ -53,7 +53,7 @@ Games keep running while the panel is down.
 
 ### Bundled PostgreSQL database
 
-With `api.db.driver=postgres` and no connection of your own, the panel's
+On a new install without a connection of your own, the panel's
 database is the CloudNativePG `Cluster` `gameplane-db` in the release
 namespace ([Database](install.md#database)). Start with
 `kubectl -n gameplane-system get clusters.postgresql.cnpg.io gameplane-db` and

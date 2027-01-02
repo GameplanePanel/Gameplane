@@ -430,6 +430,7 @@ def main():
     render({"operator": {"enabled": False}, "api": {"enabled": False, "standalone": True}}, failure="api.standalone requires api.enabled=true")
     render({"operator": {"enabled": False}, "api": {"standalone": True, "replicas": 2}}, failure="api requires api.replicas=1")
     example = yaml.safe_load((Path(__file__).parents[1] / "gameplane/examples/standalone-panel-values.yaml").read_text())
+    example["api"]["db"] = {"driver": "sqlite"}  # the example leaves the choice open
     for upgrade in (False, True):
         objects = render(example, include_crds=True, upgrade=upgrade)
         assert_crds(objects, set())

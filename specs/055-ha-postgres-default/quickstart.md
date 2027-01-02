@@ -67,7 +67,7 @@ Install with `--set api.db.bundled.postgresVersion=17`, then upgrade with `18`. 
 ## 8. One copy, standalone, other databases
 
 - `--set api.db.bundled.instances=1`: 1 of 1, and `kubectl drain` is not blocked by a disruption budget. Setting 3 later adds two copies.
-- `-f examples/standalone-panel-values.yaml`: same result as step 2.
+- `-f examples/standalone-panel-values.yaml`, which leaves the driver empty: same result as step 2.
 - `--set api.db.driver=sqlite`, and an own PostgreSQL through `existingSecret`, on a cluster without CloudNativePG: both install.
 
 ## 9. After 90 days, in a minute

@@ -1,6 +1,6 @@
 # Argo CD delivery of a native Gameplane installation
 
-Use the chart’s Argo CD values for a combined API and operator installation. The render holds no certificate or key: the Pod `gameplane-pki` and the operator issue them in the cluster. The profile requires discovery of the GA admission policy and binding APIs. It also gives the games Namespace and chart-managed SQLite claim explicit Argo CD retention annotations.
+Use the chart’s Argo CD values for a combined API and operator installation. The render holds no certificate or key: the Pod `gameplane-pki` and the operator issue them in the cluster. The profile requires discovery of the GA admission policy and binding APIs. It also gives the games Namespace and chart-managed SQLite claim, if there is one, explicit Argo CD retention annotations.
 
 ## One owner for each resource
 
@@ -14,6 +14,20 @@ Pin both Applications to the same Gameplane release, or the same Git commit. Syn
 From 0.5.0 the workload chart carries no `crds/` directory, so `skipCrds` has nothing to skip there. It still matters for 0.4.x and earlier, where the chart bundled the CRDs, and it is harmless afterwards.
 
 Deleting a CRD deletes every object of its kind, and a GameServer owns its data volumes. This is why the CRD Application never prunes.
+
+## Name the database
+
+Argo CD renders the chart without seeing the cluster, so the chart cannot tell a new install from one that already has data. The sync stops until `api.db.driver` is set, and the running panel is not touched.
+
+| Install | `spec.source.helm.valuesObject.api.db` |
+| --- | --- |
+| Already runs on SQLite (every install that never set a driver) | `driver: sqlite`, in the same commit that raises the chart version or before it |
+| Already runs on a PostgreSQL server of your own | `driver: postgres` with your `existingSecret`, as today |
+| New | `driver: postgres`. Sync [CloudNativePG](install.md#bundled-postgresql-database) first |
+
+`examples/argocd-values.yaml` leaves the driver empty, so the choice is always yours. Do not set `postgres` on an install that runs on SQLite: the panel would start on a new, empty database. The SQLite volume would stay, and `driver: sqlite` would bring the panel back.
+
+Before you return to a chart before v0.7.2, make sure the driver is still written down: [Going back to an older chart](install.md#going-back-to-an-older-chart).
 
 ## Upgrades and rollback
 
@@ -57,13 +71,13 @@ Do not let Argo CD manage the [DNS add-on](dns.md) `gameplane-dns`: it renders t
 
 Carry the installation's `nativeRBAC` settings, additional game namespaces, and credentials namespace into the workload Application. For a single-cluster panel where GitOps owns catalogs, configure the reduced Kubernetes permissions described in the [native RBAC guide](native-rbac.md).
 
-Argo CD ordinarily passes the destination cluster’s API capabilities to Helm. Verify that both `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` and `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding` are served and that admission is enabled. For an offline comparison, set `registry`, `tag` and `checkpoint` to the values from the workload Application and pass the discovered capabilities and destination Kubernetes version. This example assumes both kinds on Kubernetes 1.34 and an API outside maintenance.
+Argo CD ordinarily passes the destination cluster’s API capabilities to Helm. Verify that both `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` and `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding` are served and that admission is enabled. For an offline comparison, set `registry`, `tag`, `checkpoint` and `driver` to the values from the workload Application and pass the discovered capabilities and destination Kubernetes version. This example assumes both kinds on Kubernetes 1.34 and an API outside maintenance.
 
 ```sh
 for run in 1 2; do
   helm template gameplane charts/gameplane -n gameplane-system \
     --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
-    --set-string "api.accessResetCheckpoint=$checkpoint" \
+    --set-string "api.accessResetCheckpoint=$checkpoint" --set "api.db.driver=$driver" \
     -f charts/gameplane/examples/argocd-values.yaml --kube-version 1.34.0 \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding \
@@ -79,7 +93,7 @@ The chart fails the profile render if either kind is missing. Supplying a capabi
 1. Back up the database and game data. Record the API and game claim UIDs, the current CA public certificate fingerprint, and each Gameplane CRD’s UID and `status.storedVersions`. Verify each stored version appears in the target CRD’s `spec.versions`. A removed stored version needs a storage-version migration first.
 2. Keep the Secrets `gameplane-agent-ca` and `gameplane-agent-client` (or the ones `api.agentMTLS` names). Servers that have not moved to the new CA need them, and the operator moves each server by itself once its agent runs the new image. If the prior delivery owner made them, disable that owner first so it cannot delete them.
 3. Check both Deployments’ live update strategy before handoff. Offline rendering cannot detect an old server-defaulted `spec.strategy.rollingUpdate`. When the desired strategy is `Recreate`, migrate the live Deployment through the existing Helm upgrade path or a controlled merge patch that sets `type: Recreate` and `rollingUpdate: null` together.
-4. Sync with pruning disabled. Keep the SQLite claim name and size from the populated release. After the first sync, verify the live games Namespace and the live API PVC both carry `argocd.argoproj.io/sync-options: Prune=false,Delete=false`. If switching to `api.storage.existingClaim`, verify retention on the **old live claim before** the sync that removes its manifest. Point the API at that same populated PVC, or migrate and verify the data separately first.
+4. Sync with pruning disabled. On SQLite, keep the claim name and size from the populated release and set `api.db.driver: sqlite`. After the first sync, verify the live games Namespace and the live API PVC both carry `argocd.argoproj.io/sync-options: Prune=false,Delete=false`. If switching to `api.storage.existingClaim`, verify retention on the **old live claim before** the sync that removes its manifest. Point the API at that same populated PVC, or migrate and verify the data separately first.
 5. Review the workload prune preview. Compare the UIDs and CA fingerprint from step 1, log in with a pre-upgrade account, read a persisted game marker and make an authenticated call to the running game’s agent. On a wake-enabled test GameServer, impersonate its waker ServiceAccount for server-side dry-run patches. Its wake annotation should succeed and a spec mutation should be denied by the wake policy. Verify the policy and binding names and denial reason.
 6. Enable workload pruning after reviewing the retained objects. Argo CD may report retained resources as OutOfSync. `Prune=false` preserves an object removed from Git during sync. `Delete=false` preserves it on Application deletion. Helm’s `helm.sh/resource-policy: keep` maps to deletion protection in Argo CD. Deleting a containing namespace can still remove its claims. See [Argo CD sync options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 

@@ -102,6 +102,7 @@ func TestManagementPlacementAndDisruption(t *testing.T) {
 	}
 	rendered, err := exec.CommandContext(t.Context(), "helm", "template", ns, chart, "--namespace", ns, "--values", valuesPath,
 		"--set-string", "api.accessResetCheckpoint=fresh",
+		"--set", "api.db.driver=sqlite",
 		"--show-only", "templates/web.yaml", "--show-only", "templates/poddisruptionbudgets.yaml").CombinedOutput()
 	if err != nil {
 		t.Fatalf("render placement chart: %v: %s", err, rendered)

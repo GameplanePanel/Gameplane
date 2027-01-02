@@ -24,7 +24,11 @@ def render(values=None, failure=None, upgrade=False, namespace="gameplane-system
         # Offline fixtures have no previous API or populated database.
         api = fixture_values.get("api", {})
         if api.get("enabled") is not False and not api.get("accessMaintenance"):
-            fixture_values["api"] = {"accessResetCheckpoint": "fresh", **api}
+            fixture_values["api"] = api = {"accessResetCheckpoint": "fresh", **api}
+        # An offline render must name the database (spec 055). Pass driver "" to
+        # render without one.
+        if api.get("enabled") is not False:
+            fixture_values["api"] = {**api, "db": {"driver": "sqlite", **api.get("db", {})}}
         values_path.write_text(yaml.safe_dump(fixture_values), encoding="utf-8")
         result = subprocess.run(
             ["helm", "template", release, str(chart), "--namespace", namespace, "--values", str(values_path)]

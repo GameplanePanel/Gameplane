@@ -5,6 +5,11 @@ operator:
 api:
   enabled: true
   standalone: true
+  db:
+    # Empty keeps the database a panel already has. A new panel gets the
+    # bundled PostgreSQL database; install CloudNativePG first
+    # (docs/install.md#database). Write sqlite or postgres here once you know.
+    driver: ""
 crds:
   autoApply:
     enabled: false

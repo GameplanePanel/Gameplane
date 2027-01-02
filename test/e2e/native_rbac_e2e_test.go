@@ -221,7 +221,7 @@ func checkStandaloneNativeGrants(t *testing.T, games, game string) {
 	chart := filepath.Join("..", "..", "charts", "gameplane")
 	cmd := exec.CommandContext(t.Context(), "helm", "install", "rbac-panel", chart, "--namespace", ns,
 		"--kube-context", envInstance.Context, "--create-namespace",
-		"--set", "image.registry=gameplane-test,image.tag="+tag+",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false",
+		"--set", "image.registry=gameplane-test,image.tag="+tag+",operator.enabled=false,api.standalone=true,api.db.driver=sqlite,web.enabled=false,ingress.enabled=false",
 		"--wait", "--timeout", "4m")
 	t.Cleanup(func() {
 		_ = envInstance.K8s.CoreV1().Namespaces().Delete(context.Background(), ns, metav1.DeleteOptions{})

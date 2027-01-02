@@ -20,6 +20,22 @@ Version 0.8.0 gives each install one certificate authority and encrypts every co
 
 A later release stops trusting the old certificates and refuses to install while a part still uses one. `kubectl -n gameplane-system get configmap gameplane-pki-legacy -o jsonpath='{.data}'` lists what is left. Renewing and replacing certificates by hand is in [certificates.md](certificates.md).
 
+# PostgreSQL is the default for new installs
+
+**Before you upgrade to 0.7.2 with Argo CD, `helm template` or another render that cannot see the cluster, write `api.db.driver: sqlite` into the values of a panel that never named its database.** Without it the render stops, and the running panel is not touched.
+
+From 0.7.2 a new install stores the panel's data in PostgreSQL with three copies, run by CloudNativePG. **An existing install keeps its database**, and nothing is moved. What to do before the upgrade depends on how you install:
+
+| You install with | Before the upgrade |
+| --- | --- |
+| `helm upgrade` or Flux, on SQLite | Nothing. Helm sees the SQLite volume and keeps it. Writing `api.db.driver: sqlite` into your values is still wise |
+| Argo CD, `helm template` or another render without the cluster, on SQLite | Set `api.db.driver: sqlite`. Without it the render stops and the panel keeps running: [argocd.md](argocd.md#name-the-database) |
+| Any way, on a PostgreSQL server of your own | Keep `api.db.driver: postgres` and the connection in your values |
+
+Never set `postgres` on an install that runs on SQLite unless you want to start over: the panel would start on a new, empty database. The SQLite volume stays, and `sqlite` brings the old data back.
+
+A new install without CloudNativePG stops before it creates anything. Install CloudNativePG first, or choose SQLite: [install.md](install.md#database). Before you return to an older chart, read [Going back to an older chart](install.md#going-back-to-an-older-chart).
+
 # v0.4.0 operational changes
 
 ## Auxiliary resource requests and management placement (#724)

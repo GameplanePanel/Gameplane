@@ -70,7 +70,9 @@ release_size() {
   local name=$1 package=$2 values="${out}/src/$1/ci/lint-values.yaml"
   local args=(--set-string "image.tag=dev")
   if [ "${name}" = "gameplane" ]; then
-    args+=(--set-string "api.accessResetCheckpoint=fresh")
+    # A render without a cluster must name the database. postgres is what a new
+    # install gets, and the larger of the two.
+    args+=(--set-string "api.accessResetCheckpoint=fresh,api.db.driver=postgres")
   fi
   if [ -f "${values}" ]; then
     args+=(--values "${values}")

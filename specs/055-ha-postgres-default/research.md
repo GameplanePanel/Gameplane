@@ -145,3 +145,15 @@ The packaged chart grew from 184,570 to 187,415 bytes. The limit is about 196 kB
 | The panel itself | 1 API Pod all day, 0 restarts |
 
 **Found on the way: the daily backup failed that night.** All three tries of the scheduled job at 03:17 UTC ended with "the database does not answer", while the panel kept writing. On a k3s test cluster a new Pod was refused for about 1.1 seconds, until the network policy knew it, and the daily job gave up at the first refusal: 1 of 3 jobs passed, and only on its third try. With a wait of up to 5 minutes 5 of 5 passed on the first try (#1456, on `release/v0.6.5`). On the lab cluster the same job with that wait then wrote its backup too. The end-to-end tests did not show this, because kind has no such delay. Neither #1452 nor #1456 changes what the run measured. It did use the code from before specs 039, 057 and 058. The maintainer decided on 2026-12-27 to repeat it before the default changes. T048 stays open until the second run passed.
+
+**Run on the 0.7.0 code: PASS.** The same tool, unchanged, ran on the same cluster from 2026-12-29 23:05:34 to 2026-12-30 23:05:35 UTC. The tool, the chart and the panel were from commit `ab767f4e3`, the code of 0.7.0, with spec 039 and #1456 in it. Same settings and same database versions as in the first run.
+
+| What FR-030 asks | Measured |
+|---|---|
+| No lost confirmed write | 17,281 writes sent (17,280 planned), 17,276 confirmed, **0 lost**. All accounts were read back 48 times; the write at the end was confirmed and read back |
+| Repeated losses of the main copy | 47, one every 30 minutes. Writes were interrupted after 5 of them, for 6 seconds at most |
+| No growth in failed requests | 24 of 18,720 failed, all within 2 minutes after a loss. 0 in steady use. 19 of them were sign-ins (of 1,440) |
+| No leak of database connections | Median of 3 open connections in the first and in the last third, from 1,440 readings |
+| The panel itself | 1 API Pod all day, 0 restarts |
+
+The scheduled backup of that night succeeded on its first try, in 8 seconds. This run is not the repeat T048 asks for: specs 057 and 058 and the new default were not in that code. T048 stays open.

@@ -22,7 +22,7 @@ before you promise anything to users.
 | Question | Start with | Choose something else when |
 | --- | --- | --- |
 | How many nodes? | Three or more workers, so that one can fail | You accept that one failed node stops everything until you restore |
-| Which database? | SQLite, the default. It runs one API Pod, so the panel is briefly away on every upgrade | The panel must stay up when a node fails. That needs PostgreSQL, which is still marked experimental. See [step 3](#3-choose-the-database) |
+| Which database? | The default: PostgreSQL with three copies, created by the chart and run by CloudNativePG | You already run a PostgreSQL server, or you want SQLite, which ties the panel to one volume. See [step 3](#3-choose-the-database) |
 | Which storage for worlds? | A StorageClass whose volumes can attach to another node | You only have node-local disks. Then a lost node means restoring from backup |
 | Where do backups go? | A restic repository on other hardware, better in another place | Never the same storage as the worlds |
 | How do players connect? | `LoadBalancer` with an address pool, or `NodePort` | You cannot open ports. See [networking](networking.md) and [tunnels](tunnels.md) |
@@ -33,7 +33,8 @@ moves users, roles and audit history from SQLite to PostgreSQL, so a panel that
 switches starts with an empty database. Game servers are not affected.
 
 **Size it.** The panel itself is small: with one replica of each part it
-reserves about 0.2 CPU cores and 150 MiB. The games decide the rest. Work out the
+reserves about 0.2 CPU cores and 200 MiB, and each of the three database copies
+0.1 cores and 128 MiB. The games decide the rest. Work out the
 node count with [a first estimate](sizing.md#a-first-estimate) and keep room for
 the largest server to start on another node. In a benchmark with chart defaults
 the panel keeps up with 500 running servers, and with 1000 if you raise the
@@ -193,19 +194,31 @@ With your own certificate instead, create the TLS Secret `gameplane-tls` in
 
 ## 3. Choose the database
 
-**SQLite** needs nothing here. The database lives on the volume
-`gameplane-api-data`. The API is one Pod, so the panel is briefly away during
-upgrades and while that Pod moves. Games keep running. If the volume is
-node-local, the panel cannot move at all when its node fails.
+**The bundled PostgreSQL database** is the default. The chart creates three
+copies, each on its own node when you have three, and a change counts only when
+two of them have it. When a node fails, another copy takes over. Install
+CloudNativePG, which runs the copies, once per cluster:
 
-**PostgreSQL** is the only way to run two or more API Pods. It remains
-experimental. CI exercises PostgreSQL 18, failover, point-in-time recovery
-and [upgrades from published releases](install.md#what-upgrades-are-tested).
-This guide uses an external PostgreSQL service. Arrange high availability,
-backups and failover with that service. For the [bundled database](install.md#bundled-postgresql-database),
-choose a chart that includes CloudNativePG integration before your first install.
+```sh
+helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version 0.30.0 \
+  --namespace cnpg-system --create-namespace --wait
+```
 
-Put the whole connection string in a Secret:
+Give the volumes a StorageClass in step 4 if the cluster's default is not the
+one you want. Node-local disks are fine here, because each copy has its own.
+The daily backup stays in the cluster until you name an S3 Secret: do that, see
+[what is backed up, and where](panel-recovery.md#what-is-backed-up-and-where).
+All settings are in [Database](install.md#bundled-postgresql-database).
+
+**SQLite** needs nothing here; set `api.db.driver: sqlite` in step 4. The
+database lives on the volume `gameplane-api-data`. The API is one Pod, so the
+panel is briefly away during upgrades and while that Pod moves. Games keep
+running. If the volume is node-local, the panel cannot move at all when its node
+fails.
+
+**Your own PostgreSQL server** is the third choice. High availability, backups
+and failover are then up to that server. Set `api.db.driver: postgres` and put
+the whole connection string in a Secret:
 
 ```sh
 kubectl -n gameplane-system create secret generic gameplane-postgres \
@@ -275,9 +288,14 @@ web:
         matchLabels: { app.kubernetes.io/name: gameplane-web }
 
 api:
-  storage:                              # SQLite only
-    size: 5Gi
-    storageClassName: fast-replicated
+  db:
+    driver: postgres                    # written down, so no render has to guess
+    bundled:
+      storage:                          # per copy
+        storageClassName: fast-local
+      backup:
+        s3:
+          existingSecret: gameplane-db-s3 # see step 3
   trustedProxies: "10.244.0.0/16"       # your Pod network range
   audit:
     stdout: true
@@ -413,7 +431,7 @@ For the SQLite and external PostgreSQL setups in this guide, arrange your
 own database backups. Complete these steps before the first real server.
 
 1. Add a backup destination on other hardware in the dashboard, and give every
-   server a schedule. [Homelab step 4](homelab.md#4-set-up-a-backup) lists the
+   server a schedule. [Homelab step 5](homelab.md#5-set-up-a-backup) lists the
    credentials for each type of storage.
 2. Schedule a [panel database backup](disaster-recovery.md#back-up-the-panel-database).
    For SQLite this stops the API for a moment.
@@ -472,8 +490,8 @@ and [what is tested](compatibility.md#upgrades).
 
 ## What is not proven yet
 
-- **PostgreSQL** is experimental. CI upgrades external PostgreSQL installations
-  from v0.6.2 and v0.6.5 on amd64. Other starting versions need separate qualification.
+- **Upgrades of external PostgreSQL installations** run in CI from v0.6.2 and
+  v0.6.5 on amd64. Other starting versions need separate qualification.
 - **How many real games a node can run** has not been measured. The figures in
   [scalability](scalability.md) use simulated games and describe the panel only.
   Test your own mix: [qualify your own tier](sizing.md#qualify-your-own-tier).

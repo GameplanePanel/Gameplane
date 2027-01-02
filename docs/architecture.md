@@ -17,7 +17,7 @@ flowchart TB
   browser["Browser<br/>web/ (React, TanStack Router/Query,<br/>xterm.js, Monaco, Tailwind)"]
   subgraph panel["gameplane namespace"]
     web["gameplane-web<br/>nginx: SPA + reverse proxy"]
-    api["API (api/)<br/>REST + WebSocket + SSE gateway<br/>local + OIDC auth, RBAC, audit log<br/>SQLite or PostgreSQL [experimental]"]
+    api["API (api/)<br/>REST + WebSocket + SSE gateway<br/>local + OIDC auth, RBAC, audit log<br/>PostgreSQL or SQLite"]
     operator["Operator (operator/)<br/>controller-runtime reconcilers"]
     sats["audit-syslog-bridge,<br/>telemetry-receiver [optional]"]
     mcp["mcp-server [optional]<br/>read-only, stdio via kubectl exec"]

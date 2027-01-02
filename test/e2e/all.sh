@@ -208,7 +208,7 @@ compose() {
 }
 
 helm_lint() {
-    helm lint charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh
+    helm lint charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh,api.db.driver=sqlite
     local chart script
     for chart in $(hack/list-charts.sh); do
         helm dependency build "${chart}"

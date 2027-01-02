@@ -10,3 +10,9 @@ api:
   # For a fenced cutover set this to "" and api.accessMaintenance to true.
   # See docs/upgrades/per-server-access.md before syncing an existing database.
   accessResetCheckpoint: "fresh"
+  db:
+    # Name the database yourself, here or in valuesObject: Argo CD renders
+    # without seeing the cluster, and the sync stops while this is empty.
+    # sqlite for an install that already keeps its data in SQLite, postgres for
+    # a new one (install CloudNativePG first). See docs/argocd.md.
+    driver: ""

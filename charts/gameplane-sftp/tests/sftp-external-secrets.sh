@@ -11,7 +11,7 @@ for run in 1 2; do
     --kube-version 1.34.0 \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding \
-    --values charts/gameplane/examples/argocd-values.yaml > "$scratch/main.yaml"
+    --values charts/gameplane/examples/argocd-values.yaml --set api.db.driver=sqlite > "$scratch/main.yaml"
   python3 charts/tests/install_values.py < "$scratch/main.yaml" > "$scratch/install.yaml"
   helm template gameplane-sftp charts/gameplane-sftp --namespace gameplane-system \
     --kube-version 1.34.0 --values "$scratch/install.yaml" --set hostKeySecret=own-host-key \

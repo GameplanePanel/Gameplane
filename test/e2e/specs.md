@@ -231,6 +231,17 @@ runs one copy, reads from the kubelet that the copy and CloudNativePG together
 stay below 150 MiB, drains the node's database Pod to show that no disruption
 budget blocks it, then runs the default three copies on that one node below
 350 MiB, each with the same data.
+The `TestDatabaseChoice_*` tests cover the default of a new install (spec 055).
+On that cluster one of them renders the chart against every state a live
+cluster can be in, with a combined and a standalone panel and with an installer
+that may not read volumes, one installs a panel that names no database, and one
+checks that a SQLite volume left by an uninstall is used again. In the
+`standalone` bucket, whose cluster has no CloudNativePG,
+`TestDatabaseChoice_WithoutCloudNativePG` installs a panel on SQLite and one on
+a PostgreSQL server of its own.
+`TestUpgrade_KeepsSQLiteByDefault` in the `upgrade` bucket upgrades a published
+panel that never named its database, with each Helm values flag and with a
+rendered chart, and compares accounts, roles, settings, sessions and the audit log.
 The profile starts on the previous CloudNativePG version
 (`deploy/kind/cnpg.sh previous-chart`), the newest patch of the oldest
 supported minor version, and

@@ -246,7 +246,7 @@ For custom deployments, pass `--standalone` or `GAMEPLANE_STANDALONE=true` to th
 API. `--panel-key-file` / `GAMEPLANE_PANEL_KEY_FILE` selects the key path (default
 `/data/panel.key` for compatibility with earlier custom deployments; the supplied
 Compose/Helm profiles use `/keys/panel.key`). A persistent key file is required
-even when using the experimental PostgreSQL driver. Run one API replica in
+even when using PostgreSQL. Run one API replica in
 Compose and custom deployments as well as Helm. Independently generated keys
 cannot serve multiple API processes against a shared database. A shared key
 with `--panel-key-provisioned` prevents independent generation but does not make
@@ -449,7 +449,9 @@ cluster health before reopening ingress or resuming synchronization.
 The panel can also run in a Kubernetes cluster without using that cluster for
 games or granting the API Kubernetes access. Build the checkout images and set
 `registry` and `tag` as shown in the
-[source checkout instructions](install.md#install-from-a-source-checkout).
+[source checkout instructions](install.md#install-from-a-source-checkout). The
+panel keeps its data in a PostgreSQL database that the chart creates, so install
+CloudNativePG first, as in [Database](install.md#bundled-postgresql-database).
 
 ```sh
 helm upgrade --install gameplane charts/gameplane \
@@ -470,10 +472,10 @@ this profile installs no CRDs and needs no `--skip-crds` argument. It
 leaves any CRDs already on the cluster in place. It creates no operator,
 agent certificates, game namespace, module source, game network policies,
 operator monitors, or API Kubernetes RBAC. Its API pod disables service account
-token mounting. SQLite uses a database PVC; PostgreSQL creates no local database
-volume. With `api.db.driver=postgres` and no connection of your own, the chart
-creates the panel's PostgreSQL database with CloudNativePG in the panel's
-namespace, as it does for a combined install: see
+token mounting. The example names PostgreSQL with no connection of its own, so
+the chart creates the database in the panel's namespace, as it does for a
+combined install. Set `api.db.driver=sqlite` for one file on a PVC instead, and
+always for a panel that already runs on SQLite. See
 [Database](install.md#database). Docker Compose installs stay on SQLite. Generated keys use a separate key PVC with either driver. Do not switch an
 existing combined release to these values as a migration procedure.
 

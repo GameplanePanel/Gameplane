@@ -251,7 +251,7 @@ cat >"${OUTSIDE}/values.yaml" <<'EOF'
 ingress: { enabled: false }
 web: { enabled: false }
 defaultModuleSource: { enabled: false }
-api: { telemetry: { enabled: false } }
+api: { telemetry: { enabled: false }, db: { driver: sqlite } }
 # The drill's repository is a plain HTTP server on port 8000. The chart opens
 # only 443 and 22 for backups.
 networkPolicies:

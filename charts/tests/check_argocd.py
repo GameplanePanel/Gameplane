@@ -14,7 +14,8 @@ BINDING = ADMISSION + "ValidatingAdmissionPolicyBinding"
 
 def render(*flags, capabilities=(POLICY, BINDING), failure=None, checkpoint=None):
     cmd = ["helm", "template", "gameplane", str(CHART), "--namespace", "gameplane-system",
-           "--kube-version", "1.34.0", "--set-string", "image.tag=dev", "--values", str(PROFILE)]
+           "--kube-version", "1.34.0", "--set-string", "image.tag=dev", "--values", str(PROFILE),
+           "--set", "api.db.driver=sqlite"]
     for capability in capabilities:
         cmd.extend(["--api-versions", capability])
     if checkpoint is not None:

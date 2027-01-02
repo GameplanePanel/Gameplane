@@ -222,7 +222,7 @@ func (p *standalonePanel) install(allowed string) {
 	})
 	args := []string{"install", standaloneRelease, chart,
 		"--namespace", standaloneNamespace, "--kube-context", envInstance.Context, "--create-namespace",
-		"--set", "image.registry=gameplane-test,image.tag=" + tag + ",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
+		"--set", "image.registry=gameplane-test,image.tag=" + tag + ",operator.enabled=false,api.standalone=true,api.db.driver=sqlite,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
 		"--set", "api.remoteAllowedCIDRs[0]=" + allowed}
 	for _, set := range p.extraSets {
 		args = append(args, "--set", set)

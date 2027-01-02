@@ -34,7 +34,7 @@ render() {
   local host="$1"
   shift
   helm template gameplane charts/gameplane --namespace gameplane-system \
-    --set-string image.tag=test,api.accessResetCheckpoint=fresh \
+    --set-string image.tag=test,api.accessResetCheckpoint=fresh,api.db.driver=sqlite \
     --set ingress.host="${host}" --set ingress.tls=false \
     --show-only templates/ingress.yaml "$@"
 }

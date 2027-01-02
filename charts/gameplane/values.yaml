@@ -311,16 +311,20 @@ api:
   trustedProxies: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,::1/128,fc00::/7,fe80::/10"
 
   db:
-    driver: sqlite       # sqlite | postgres
-    dsn: "file:/data/gameplane.db?_pragma=journal_mode(WAL)"
+    # sqlite | postgres. Empty keeps the database an install already has, and
+    # gives a new one PostgreSQL. A render that cannot see the cluster (Argo CD,
+    # helm template) stops until this is set. See docs/install.md#database.
+    driver: ""
+    # Connection string of your own PostgreSQL server, or the SQLite file.
+    # Empty is the file on the panel's volume.
+    dsn: ""
     # An existing Secret in the release namespace takes precedence over dsn.
     # For postgres, provision the full connection string there. The release API includes both drivers.
     existingSecret: ""
     secretKey: dsn
-    # driver: postgres with no existingSecret and no PostgreSQL dsn makes the
-    # chart create the panel database itself: the Cluster gameplane-db, run by
-    # CloudNativePG 1.30 or newer, which must be installed first. It is kept
-    # on uninstall. See docs/install.md#database.
+    # PostgreSQL with no existingSecret and no dsn is a database the chart
+    # creates itself: the Cluster gameplane-db, run by CloudNativePG 1.30 or
+    # newer, which must be installed first. It is kept on uninstall.
     bundled:
       # Copies of the database, each on its own machine when there are enough.
       # 3 survive the loss of one machine. 1 fits a single machine and relies

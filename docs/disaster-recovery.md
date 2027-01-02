@@ -16,7 +16,7 @@ Three kinds of state are involved, and none of them can rebuild another:
 
 | Domain | Where it lives | What protects it |
 | --- | --- | --- |
-| Panel state: users, password hashes, roles and grants, sessions, share links, settings, audit history | The API database. SQLite on the `gameplane-api-data` PVC by default, or your PostgreSQL server | A verified SQL backup with an independently retained access checkpoint. The bundled PostgreSQL backup also needs a copy outside the cluster. |
+| Panel state: users, password hashes, roles and grants, sessions, share links, settings, audit history | The API database: the PostgreSQL database the chart creates (default for new installs), SQLite on the `gameplane-api-data` PVC, or your PostgreSQL server | A verified SQL backup with an independently retained access checkpoint. The bundled PostgreSQL database backs itself up every day, but also needs a copy outside the cluster. |
 | Kubernetes desired state: GameServers, GameTemplates, Modules, ModuleSources, Backups, BackupSchedules, Clusters, Secrets | The cluster's etcd | Your cluster backup, or the same objects kept as files (for example in Git) |
 | Game data: worlds, configs and mods | The game PVCs | Gameplane backups to a restic repository, CSI volume snapshots, or downloaded backup archives |
 
@@ -273,8 +273,7 @@ For external PostgreSQL, schedule base backups with WAL retention and test
 bundled database, keep the [exact off-cluster snapshot](panel-recovery.md#what-is-backed-up-and-where)
 and its password separately.
 
-**The bundled database** (`api.db.driver=postgres` with no connection of its
-own) backs itself up every day, but to a volume in the same cluster: a lost
+**The bundled database**, the default for new installs, backs itself up every day, but to a volume in the same cluster: a lost
 cluster loses those backups. Set `api.db.bundled.backup.s3.existingSecret` and
 keep that Secret's `RESTIC_PASSWORD` outside the cluster, as
 [Bundled database: backup and restore](panel-recovery.md#bundled-database-backup-and-restore)
@@ -548,6 +547,9 @@ For [bundled PostgreSQL](panel-recovery.md#restore), install CloudNativePG
 first and use the bundled maintenance procedure. Otherwise install the
 recorded chart package with the saved values in maintenance mode. Provision
 any external SQLite claim first.
+If the lost panel ran on SQLite, the saved values must say
+`api.db.driver: sqlite`: a new cluster has no SQLite volume to recognize, and
+the chart would create a PostgreSQL database.
 
 ```sh
 set -euo pipefail

@@ -10,8 +10,9 @@ or Argo CD, declare the database state explicitly. Use
 `--set-string api.accessResetCheckpoint=fresh` only for an empty database.
 For an activated database use the policy digest from `access-reset checkpoint`.
 During the cutover use `--set api.accessMaintenance=true` with no checkpoint.
-A live Helm install can inspect the cluster and needs no extra flag for a
-new installation.
+Such a render also stops until `api.db.driver` names the
+[database](#database). A live Helm install can inspect the cluster and needs
+neither flag for a new installation.
 
 For a central dashboard/API on a host without Kubernetes, use the
 [standalone panel guide](standalone-panel.md), including Docker Compose and a
@@ -33,8 +34,9 @@ versions are listed in [version compatibility](compatibility.md).
 - Kubernetes 1.30+ with ValidatingAdmissionPolicy and PodSecurity admission enabled
 - Helm 3.13+
 - A default StorageClass (any RWO CSI driver works)
-- Optional: CloudNativePG 1.30 or newer, when the chart should create the
-  panel's PostgreSQL database. See [Database](#database)
+- CloudNativePG 1.30 or newer, which runs the panel's PostgreSQL database.
+  Not needed with SQLite or a PostgreSQL server of your own. See
+  [Database](#database)
 - Optional: an ingress controller and cert-manager for TLS. The chart's
   annotations are written for ingress-nginx, which its project retired in March
   2026. See [ingress controller](production.md#ingress-controller) for a
@@ -44,9 +46,14 @@ versions are listed in [version compatibility](compatibility.md).
 
 The chart and its images are published to the GitHub Container Registry (GHCR)
 as OCI artifacts — no `helm repo add` needed. Install a tagged release straight
-from the registry (replace `<version>` with a release, e.g. `0.7.0`):
+from the registry (replace `<version>` with a release, e.g. `0.7.0`).
+CloudNativePG comes first, once per cluster, because it runs the panel's
+[database](#database):
 
 ```sh
+helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version 0.30.0 \
+  --namespace cnpg-system --create-namespace --wait
+
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
   --version <version> \
   --namespace gameplane-system --create-namespace \
@@ -175,20 +182,50 @@ Open `https://<ingress.host>` and log in.
 ## Database
 
 The panel keeps its users, roles, sessions, settings and audit log in one
-database. `api.db.driver` chooses it at install time:
+database. Choose it before the first install:
 
-| Setting | Where the data lives | Status |
+| Setting | Where the data lives | Choose it when |
 |---|---|---|
-| `api.db.driver=sqlite` (default) | One file on a volume next to the API | Production-tested |
-| `api.db.driver=postgres` and nothing else | A PostgreSQL database the chart creates, with 3 copies, run by CloudNativePG | Experimental |
-| `api.db.driver=postgres` with `api.db.existingSecret` or `api.db.dsn` | Your own PostgreSQL server | Experimental |
+| Nothing, or `api.db.driver=postgres` | A PostgreSQL database the chart creates, with 3 copies, run by CloudNativePG | The default. The panel's data survives the loss of a node |
+| `api.db.driver=sqlite` | One file on a volume next to the API | You want nothing else to run, or your Kubernetes version has no supported CloudNativePG |
+| `api.db.driver=postgres` with `api.db.existingSecret` or `api.db.dsn` | Your own PostgreSQL server | You already run one |
 
-Choose before the first install. Helm selects the database from the values
-supplied on each upgrade. It does not move data between databases. Omitting
-`api.db.driver` can select the default SQLite volume. Keeping `postgres` but
-dropping the external connection can select a new bundled database. Preserve
-the driver, volume or connection Secret and key, TLS settings and any bundled
-database settings through maintenance and reopening.
+**The choice is for good for now.** Gameplane cannot move a panel from SQLite to
+PostgreSQL yet, so an existing SQLite panel stays on SQLite. Docker Compose
+installs use SQLite.
+
+**With `api.db.driver` empty, Helm keeps what is there.** It looks for the
+SQLite volume and for the bundled database in the release namespace:
+
+| What Helm finds | What happens |
+|---|---|
+| A SQLite volume | The panel stays on SQLite, and the install notes say so |
+| The bundled PostgreSQL database | The panel stays on it |
+| Neither | A new PostgreSQL database |
+| Both, or a panel on a PostgreSQL server the values no longer name | Helm stops and says what to set |
+| Nothing at all, because the render cannot see the cluster (Argo CD, `helm template`) | The render stops until you set `api.db.driver` |
+
+A stop happens before anything changes, and the panel keeps running. The
+account that runs Helm must be allowed to read volume claims in the release
+namespace.
+
+**Writing the driver down is safer than relying on the lookup.** Put
+`api.db.driver: sqlite` or `postgres` in your values file. You need it there
+when you restore on a new cluster, and when you go back to an older chart: see
+[Going back to an older chart](#going-back-to-an-older-chart). Keep
+`postgres` together with its connection: without one it selects the bundled
+database.
+
+### Going back to an older chart
+
+Charts before v0.7.2 use SQLite when no driver is set. <!-- doc-versions: historical --> If your panel runs on the
+bundled database and your values do not name it, `helm upgrade` to such a chart
+starts an empty SQLite panel. Set `api.db.driver=postgres` first. The bundled
+database needs v0.6.5 or newer; an older chart needs a server of your own. <!-- doc-versions: historical -->
+The PostgreSQL data is still there, so naming the driver again brings the panel back.
+`helm rollback` replays the earlier release and does not have this problem.
+
+A panel on SQLite needs nothing: `sqlite` is what an older chart uses anyway.
 
 ### Bundled PostgreSQL database
 
@@ -207,15 +244,8 @@ CloudNativePG release supports a range of Kubernetes versions, listed in its
 On a Kubernetes version that no supported CloudNativePG release covers, such
 as 1.30, use SQLite or your own PostgreSQL server.
 
-For a **new** installation, set `VERSION` to a chart version that includes
-`api.db.bundled` (0.6.5 or newer). The v0.6.2 and v0.6.4 charts require an external PostgreSQL connection. <!-- doc-versions: historical -->
-
-```sh
-helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
-  --version "${VERSION:?set a chart version with bundled PostgreSQL}" \
-  --namespace gameplane-system --create-namespace \
-  --set api.db.driver=postgres
-```
+Then install Gameplane as in [One-shot install](#one-shot-install). Nothing
+else is needed. For one machine, add `--set api.db.bundled.instances=1`.
 
 If CloudNativePG is missing or older than 1.30, the install stops before it
 creates anything and tells you so. It never falls back to SQLite on its own.
@@ -522,8 +552,8 @@ Top-level knobs (see `values.yaml` for the full list):
   GameServer enters Pending with a `PVCProvisioningFailed` condition (visible in
   the dashboard); no pod starts until resolved. Example:
   `--set operator.gameDataStorage.storageClassName=fast-nvme`
-- `api.db.driver` — `sqlite` (default, production-tested) or `postgres` (experimental). With `postgres` and neither `api.db.existingSecret` nor a PostgreSQL `api.db.dsn`, the chart creates the database itself (`api.db.bundled.*`, see [Database](#database)). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The two `api (postgres)` CI jobs and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
-- `api.db.dsn` — connection string; SQLite default persists to a PVC
+- `api.db.driver` — `postgres`, `sqlite`, or empty (default). Empty keeps the database an install already has and gives a new one PostgreSQL; a render that cannot see the cluster stops until it is set (see [Database](#database)). With `postgres` and neither `api.db.existingSecret` nor a PostgreSQL `api.db.dsn`, the chart creates the database itself (`api.db.bundled.*`, see [Database](#database)). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The two `api (postgres)` CI jobs and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
+- `api.db.dsn` — connection string of your own server. With SQLite it can stay empty: the file is on the PVC `gameplane-api-data`
 - `api.db.existingSecret` and `api.db.secretKey` — name of a pre-provisioned Secret in the release namespace and the key holding the complete DSN (default key `dsn`). A Secret reference takes precedence over the literal DSN for both the API and `bootstrap-admin`. A missing Secret or key prevents the API container from starting.
 - `api.storage.existingClaim` — pre-existing PVC for the API's SQLite database (default `""`). PostgreSQL standalone deployments create no local database PVC or mount. The chart annotates `gameplane-api-data` with `helm.sh/resource-policy: keep` so switching to an existing claim preserves the previous PVC.
 - `api.panelKey.storage.existingClaim` — pre-existing key-only PVC for generated standalone encryption keys; independent of database storage. `api.panelKey.storage.size` and `storageClassName` configure a new key PVC when no existing claim is selected.
@@ -1511,7 +1541,9 @@ The `postgres-upgrade` bucket checks the external connection Secret and the
 surviving accounts, roles and configuration. The `postgres-availability` bucket tests a
 PostgreSQL combined-install deployment-strategy change and outage recovery
 using the working-tree chart. The [bundled PostgreSQL major upgrade](#bundled-postgresql-database)
-uses a separate fixture. PostgreSQL remains experimental (see [`roadmap.md`](roadmap.md)).
+uses a separate fixture. `TestUpgrade_KeepsSQLiteByDefault` upgrades a panel that
+never named its database, with every way Helm treats earlier values, and checks
+that it stays on SQLite with the same data.
 Take a backup before upgrading production either way.
 
 ### SQLite database adoption (Kestrel → Gameplane)

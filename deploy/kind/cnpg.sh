@@ -7,6 +7,8 @@
 #   deploy/kind/cnpg.sh version
 #   deploy/kind/cnpg.sh previous-chart
 #
+# KUBE_CONTEXT names another context than the current one.
+#
 # This file is the one place that names the CloudNativePG version the project
 # tests with. hack/check-doc-versions.sh compares the install guides with it.
 
@@ -33,6 +35,10 @@ previous-chart)
 install)
     need helm
     need kubectl
+    if [ -n "${KUBE_CONTEXT:-}" ]; then
+        helm() { command helm --kube-context "${KUBE_CONTEXT}" "$@"; }
+        kubectl() { command kubectl --context "${KUBE_CONTEXT}" "$@"; }
+    fi
     chart_version="${2:-${CNPG_CHART_VERSION}}"
     echo "installing CloudNativePG chart ${chart_version}"
     # Retry: the chart repository is a public site and a single failed

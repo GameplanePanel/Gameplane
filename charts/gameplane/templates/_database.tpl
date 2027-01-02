@@ -9,27 +9,86 @@ contracts/database-choice.md). Every template asks this helper and none reads
   secret   Secret that holds the connection string, or empty
   key      key of that Secret
   dsn      connection string passed as a plain value when secret is empty
-  reason   why this database was chosen: set
+  reason   why this database was chosen: set, or for an empty api.db.driver
+           disabled, sqlite-kept, bundled-kept or new
 
 A PostgreSQL driver with no connection of its own (no existingSecret and no
-PostgreSQL dsn) selects the bundled database.
+PostgreSQL dsn) selects the bundled database. With no driver the cluster
+decides: what is already there is kept, and a new install gets the bundled
+database. Every stop below happens while rendering, so nothing has changed.
+A lookup that is refused for missing rights stops Helm by itself; it never
+reads as "nothing there".
 */ -}}
 {{- define "gameplane.database" -}}
 {{- $v := .Values.api.db | default dict -}}
-{{- $driver := $v.driver | default "sqlite" -}}
-{{- if not (has $driver (list "sqlite" "postgres")) -}}
+{{- $driver := $v.driver | default "" -}}
+{{- if not (has $driver (list "" "sqlite" "postgres")) -}}
 {{- fail (printf "api.db.driver must be sqlite or postgres, not %q" (toString $driver)) -}}
 {{- end -}}
+{{- $api := eq (include "gameplane.apiEnabled" .) "true" -}}
 {{- $secret := $v.existingSecret | default "" -}}
 {{- $key := $v.secretKey | default "dsn" -}}
 {{- $dsn := $v.dsn | default "file:/data/gameplane.db?_pragma=journal_mode(WAL)" -}}
+{{- $own := or (ne $secret "") (not (hasPrefix "file:" $dsn)) -}}
+{{- $reason := "set" -}}
+{{- if not $driver -}}
+{{- if not $api -}}
+{{- /* A gateway install has no panel database. */ -}}
+{{- $driver = "sqlite" -}}
+{{- $reason = "disabled" -}}
+{{- else if $own -}}
+{{- fail "api.db names a connection (existingSecret or dsn) but no database kind. Set api.db.driver to postgres to use that server. See docs/install.md#database" -}}
+{{- else if not (include "gameplane.liveCluster" .) -}}
+{{- fail "This render cannot see the cluster, so it cannot tell a new install from an existing one. Set api.db.driver to sqlite for an install that already runs on SQLite, or to postgres for a new one. See docs/install.md#database" -}}
+{{- else -}}
+{{- $ns := .Release.Namespace -}}
+{{- /* What the running panel was started with. */ -}}
+{{- $running := "" -}}
+{{- $runningSecret := "" -}}
+{{- range $c := dig "spec" "template" "spec" "containers" (list) (lookup "apps/v1" "Deployment" $ns "gameplane-api" | default dict) -}}
+{{- if eq $c.name "api" -}}
+{{- range $c.args -}}
+{{- if hasPrefix "--db-driver=" . -}}{{- $running = trimPrefix "--db-driver=" . -}}{{- end -}}
+{{- end -}}
+{{- range $c.env -}}
+{{- if eq .name "GAMEPLANE_DB_DSN" -}}{{- $runningSecret = dig "valueFrom" "secretKeyRef" "name" "" . -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $running "postgres") (ne $runningSecret "gameplane-db-app") -}}
+{{- fail "The running panel uses a PostgreSQL server of its own, but this upgrade does not name it: its api.db values were dropped. Set api.db.driver=postgres and api.db.existingSecret again, or upgrade with --reset-then-reuse-values. See docs/install.md#database" -}}
+{{- end -}}
+{{- $claim := (.Values.api.storage | default dict).existingClaim | default "" -}}
+{{- $sqlite := "" -}}
+{{- if $claim -}}
+{{- $sqlite = printf "PersistentVolumeClaim %s" $claim -}}
+{{- else if lookup "v1" "PersistentVolumeClaim" $ns "gameplane-api-data" -}}
+{{- $sqlite = "PersistentVolumeClaim gameplane-api-data" -}}
+{{- else if eq $running "sqlite" -}}
+{{- $sqlite = "Deployment gameplane-api" -}}
+{{- end -}}
+{{- $cluster := false -}}
+{{- if .Capabilities.APIVersions.Has "postgresql.cnpg.io/v1" -}}
+{{- if lookup "postgresql.cnpg.io/v1" "Cluster" $ns "gameplane-db" -}}{{- $cluster = true -}}{{- end -}}
+{{- end -}}
+{{- if and $sqlite $cluster -}}
+{{- fail (printf "Namespace %s holds a SQLite database (%s) and a PostgreSQL database (Cluster gameplane-db). Set api.db.driver to sqlite or postgres to say which one the panel uses. See docs/install.md#database" $ns $sqlite) -}}
+{{- else if $sqlite -}}
+{{- $driver = "sqlite" -}}
+{{- $reason = "sqlite-kept" -}}
+{{- else -}}
+{{- $driver = "postgres" -}}
+{{- $reason = ternary "bundled-kept" "new" $cluster -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $bundled := false -}}
-{{- if and (eq $driver "postgres") (not $secret) (hasPrefix "file:" $dsn) (eq (include "gameplane.apiEnabled" .) "true") -}}
+{{- if and (eq $driver "postgres") (not $own) $api -}}
 {{- $bundled = true -}}
 {{- $secret = "gameplane-db-app" -}}
 {{- $key = "uri" -}}
 {{- end -}}
-{{- dict "driver" $driver "bundled" $bundled "secret" $secret "key" $key "dsn" $dsn "reason" "set" | toJson -}}
+{{- dict "driver" $driver "bundled" $bundled "secret" $secret "key" $key "dsn" $dsn "reason" $reason | toJson -}}
 {{- end -}}
 
 {{- /*

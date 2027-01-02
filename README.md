@@ -257,6 +257,10 @@ The Helm chart and component images are published to the GitHub Container
 Registry as OCI artifacts — no `helm repo add` required:
 
 ```sh
+# CloudNativePG runs the panel's PostgreSQL database (once per cluster)
+helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version 0.30.0 \
+  --namespace cnpg-system --create-namespace --wait
+
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
   --version <version> \
   --namespace gameplane-system --create-namespace \
@@ -266,8 +270,8 @@ helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
 The chart pins matching `ghcr.io/gameplanepanel/gameplane/{operator,api,agent}`
 images by `appVersion`. To track the rolling edge build instead of a tagged release,
 add `--set image.tag=edge`. Then seed an admin user and log in — see
-[`docs/install.md`](docs/install.md) for the full flow, OIDC, Postgres, and
-values reference. For address pool configuration (pinning servers to specific
+[`docs/install.md`](docs/install.md) for the full flow, OIDC, the
+database choices (SQLite needs no CloudNativePG), and the values reference. For address pool configuration (pinning servers to specific
 public IP addresses), see [`docs/networking.md`](docs/networking.md).
 
 Guides for running it:
@@ -337,7 +341,7 @@ The `make dev-up` target:
 
 1. creates a kind cluster from `deploy/kind/cluster.yaml` and a local
    OCI registry at `localhost:5001` (reachable from cluster pods as
-   `kind-registry:5000`),
+   `kind-registry:5000`), and installs MetalLB and CloudNativePG in it,
 2. loads every locally-built image (operator, api, web, agent, and every
    optional component's image),
 3. pushes every directory under `modules/` (35 module directories at last count, 34 games plus the Minecraft Proxy module — see
@@ -346,7 +350,8 @@ The `make dev-up` target:
 4. installs the Helm chart from `charts/gameplane/` with a default
    `ModuleSource` pointing at the local registry — the operator
    indexes it within seconds and the modules show up in the dashboard's
-   Modules page.
+   Modules page. The panel database is PostgreSQL with one copy
+   (`make dev-up DB_COPIES=3` for three).
 
 See [`docs/module-authoring.md`](docs/module-authoring.md) for the
 bundle format and how to author additional modules.

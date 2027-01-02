@@ -88,7 +88,7 @@ func (p featureAccessPanel) install() {
 		tag = "e2e"
 	}
 	p.helm("install", featureAccessPanelRelease, filepath.Join("..", "..", "charts", "gameplane"),
-		"--set", "image.registry=gameplane-test,image.tag="+tag+",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
+		"--set", "image.registry=gameplane-test,image.tag="+tag+",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false,api.db.driver=sqlite",
 		"--set", "api.remoteAllowedCIDRs[0]="+standaloneAllowedCIDR(t),
 		"--set", "api.invitations.publicURL="+featureAccessPublicURL,
 		"--set", "api.trustedCA.configMapName=gameplane-e2e-trusted-ca",
