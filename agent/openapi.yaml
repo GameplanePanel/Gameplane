@@ -31,7 +31,8 @@ info:
 
     Besides the answers listed per operation, a file route can answer 400
     (bad or protected path), 403 (not permitted), 404 (no such entry), 409
-    (name or type conflict), 413 (too large), 507 (disk full) or 500. These
+    (name or type conflict, or a write that cannot keep the file's group or
+    ACL permissions), 413 (too large), 507 (disk full) or 500. These
     errors are plain text.
 
     An agent that runs next to a stopped game serves only /healthz, the

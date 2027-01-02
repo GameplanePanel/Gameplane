@@ -575,7 +575,10 @@ file must hold the old identity **before** you install that add-on. With another
 leaves the existing records alone and cannot update them. If you did not save
 it, read it at the DNS provider: it is the `cluster=` value of a
 `_gameplane-owner.<hostname>` TXT record. The add-on creates the DNS namespaces,
-so bring their Secrets back after you install it:
+so bring their Secrets back after you install it. It creates a provider's
+namespace only while that provider's manager is enabled. If the file also holds
+Secrets of a provider you had turned off, create that namespace first with
+`kubectl create namespace <release namespace>-credentials-dns-<provider>`:
 
 ```sh
 kubectl apply -f gameplane-dns-secrets.json

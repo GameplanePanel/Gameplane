@@ -7721,15 +7721,8 @@ export interface paths {
                     content?: never;
                 };
                 401: components["responses"]["SignInRequired"];
-                /** @description Missing permission */
+                /** @description Missing permission, or the source does not offer this module to a caller without modules:manage */
                 403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Module source not found */
-                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -8355,7 +8348,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description The source is not an active upload source */
+                /** @description The source is not an active upload source, or the stored ConfigMap is not an upload for this module */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -8438,7 +8431,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description The source is not an active upload source, or the upload does not match the module */
+                /** @description The source is not an active upload source, the upload does not match the module, or the module is still installed (uninstall it first) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -20478,7 +20471,7 @@ export interface components {
         FleetResult: {
             items: Record<string, never>[];
             partial: boolean;
-            /** @description A cluster the caller may read that cannot be verified sets partial and adds an unavailable issue with an empty cluster name. */
+            /** @description A cluster the caller may read that cannot be verified sets partial and adds an unavailable issue with an empty cluster name. With a cluster or namespace filter, an answer without items and scopes always has partial false and no issues, so it does not prove that the cluster was checked. */
             issues: {
                 cluster: string;
                 namespace?: string;

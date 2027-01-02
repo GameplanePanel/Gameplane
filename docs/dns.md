@@ -692,7 +692,9 @@ never returned.
 
 Every zone and record change is written to the audit log with who made it, as
 `dns_zone.*` and `dns_record.*` events. The log never holds credential values.
-Without the DNS add-on or the DNS CRDs, every `/dns` route returns 404.
+Every `/dns` route returns 404 when the DNS CRDs are missing, or when the panel
+has no access to the DNS zones of that cluster. Without the DNS add-on, the panel
+has no such access on its own cluster.
 
 ## Troubleshooting
 
