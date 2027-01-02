@@ -842,11 +842,7 @@ func (p *gatewayParity) capturePhase(t *testing.T, id, phase string) {
 
 func (p *gatewayParity) sidecarClient(t *testing.T) *http.Client {
 	t.Helper()
-	clientSecret, err := p.remote.K8s.CoreV1().Secrets("gameplane-system").Get(t.Context(), "gameplane-agent-client", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ca, err := p.remote.K8s.CoreV1().Secrets("gameplane-system").Get(t.Context(), "gameplane-agent-ca", metav1.GetOptions{})
+	clientSecret, err := p.remote.K8s.CoreV1().Secrets("gameplane-system").Get(t.Context(), "gameplane-pki-gateway", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -855,7 +851,7 @@ func (p *gatewayParity) sidecarClient(t *testing.T) *http.Client {
 		t.Fatal("remote agent keypair cannot be loaded")
 	}
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(ca.Data["ca.crt"]) {
+	if !pool.AppendCertsFromPEM(clientSecret.Data["ca.crt"]) {
 		t.Fatal("remote agent CA cannot be loaded")
 	}
 	port, stop := p.remote.PortForward(t, "gameplane-games", "pod/"+p.name+"-0", 9091)

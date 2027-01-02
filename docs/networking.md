@@ -467,7 +467,7 @@ address that reaches the node. Set the game hostname to publish the full
 address. On a cluster behind a router, point that name at the router
 and forward the advertised NodePort. If the router exposes a different
 public port, players need that port from the router configuration.
-The chart's `ingress.host` routes HTTP to the panel and can point to
+The chart's `ingress.host` routes HTTPS to the panel and can point to
 a different machine.
 
 ## Choosing a Load-Balancer Implementation
@@ -552,6 +552,170 @@ servers that need new ports, for example for a template update, are given
 ports from the smaller range. Removing a template from its pool returns its servers
 to the template's ports. The full rules, including template revisions and
 recovery, are in [spec 036](../specs/done_036-port-pools/spec.md).
+
+## HTTPS between the Ingress controller and the dashboard
+
+The dashboard's Service, `gameplane-web`, serves HTTPS on port 443. With
+`web.enabled=false` that is `gameplane-api`. There is no plain port to fall back
+to. The certificate comes from the install's own authority, whose public
+certificate is in the ConfigMap `gameplane-ca-bundle` under the key `ca.crt`. The
+controller needs no certificate of its own.
+
+### ingress-nginx
+
+Nothing to do: the chart sets
+`nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"` on its Ingresses. The
+connection is then encrypted, but ingress-nginx does not verify the certificate
+unless you ask for it. To turn that on, give it the authority:
+
+```sh
+kubectl -n gameplane-system create secret generic gameplane-ingress-ca \
+  --from-literal=ca.crt="$(kubectl -n gameplane-system get configmap \
+    gameplane-ca-bundle -o jsonpath='{.data.ca\.crt}')"
+```
+
+```yaml
+ingress:
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-ssl-secret: gameplane-system/gameplane-ingress-ca
+    nginx.ingress.kubernetes.io/proxy-ssl-verify: "on"
+    nginx.ingress.kubernetes.io/proxy-ssl-server-name: "on"
+    nginx.ingress.kubernetes.io/proxy-ssl-name: gameplane-web.gameplane-system.svc
+```
+
+The Secret is a copy. Make it again if you replace the install's authority.
+
+### Traefik
+
+This is for Traefik's own Kubernetes provider, the one k3s turns on. (With its
+ingress-nginx provider, only the [upload limit](#uploads-longer-than-a-minute)
+below needs a change.) Traefik verifies backends by default, so without these
+settings it answers every request with `500 Internal Server Error`. Name a
+`ServersTransport` (`rootCAs` needs Traefik 3.4 or newer):
+
+```yaml
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: gameplane
+  namespace: gameplane-system
+spec:
+  serverName: gameplane-web.gameplane-system.svc
+  rootCAs:
+    - configMap: gameplane-ca-bundle
+```
+
+and point the Service to it in the chart values:
+
+```yaml
+ingress:
+  className: traefik
+  serviceAnnotations:
+    traefik.ingress.kubernetes.io/service.serverstransport: gameplane-system-gameplane@kubernetescrd
+```
+
+If Traefik then answers `404 page not found` on every path, the annotation names
+a `ServersTransport` that does not exist. With `web.enabled=false`, set
+`serverName` to `gameplane-api.gameplane-system.svc`.
+
+#### Uploads longer than a minute
+
+Traefik gives a client 60 seconds to send a whole request, in every provider. A
+file or backup upload that takes longer is cut off. Lift that limit on the HTTPS
+entry point. On k3s, which installs Traefik itself:
+
+```yaml
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      websecure:
+        transport:
+          respondingTimeouts:
+            readTimeout: 0
+```
+
+If you have a `HelmChartConfig` for Traefik already, add the lines to it. With
+Traefik's own Helm chart, put what is below `valuesContent` in its values. The
+limit is for everything behind that entry point, not only for Gameplane.
+
+### Gateway API
+
+Route to port 443 of the Service and attach a `BackendTLSPolicy`. Replace the
+Gateway's name and namespace and the host name:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gameplane
+  namespace: gameplane-system
+spec:
+  parentRefs:
+    - { name: my-gateway, namespace: my-gateway-namespace }
+  hostnames: [gameplane.example.com]
+  rules:
+    - backendRefs:
+        - { name: gameplane-web, port: 443 }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: gameplane-web
+  namespace: gameplane-system
+spec:
+  targetRefs:
+    - { group: "", kind: Service, name: gameplane-web }
+  validation:
+    hostname: gameplane-web.gameplane-system.svc
+    caCertificateRefs:
+      - { group: "", kind: ConfigMap, name: gameplane-ca-bundle }
+```
+
+With `web.enabled=false` there is no Service `gameplane-web`. Write
+`gameplane-api` in its place, in `backendRefs`, `targetRefs` and `hostname`.
+
+### Who may reach the dashboard's port
+
+The dashboard does not ask the controller for a certificate, so any Pod that may
+open a connection to it gets the sign-in page, as any browser does. A client
+certificate for the controller would add nothing here. To let only your
+controller in, add a NetworkPolicy, here for ingress-nginx in its own namespace:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gameplane-web-from-ingress
+  namespace: gameplane-system
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: gameplane-web }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+          podSelector:
+            matchLabels: { app.kubernetes.io/component: controller }
+      ports:
+        - { protocol: TCP, port: 8443 }
+        - { protocol: TCP, port: 8081 }
+```
+
+### What was checked
+
+CI does not cover the Traefik and Gateway API settings. They were checked by hand
+in December 2026 on k3s 1.37.4 with the Traefik 3.8.1 it installs, once as an
+Ingress controller and once as a Gateway (Gateway API 1.7): the page, the API, and
+that a wrong certificate name is refused. Sign-in, the live log and a 90-second
+upload were checked through the Ingress. Traefik takes over a new authority by
+itself: requests through both went on without a failure while it was
+[replaced](certificates.md). Other Gateway controllers were not tried.
 
 ## Related
 

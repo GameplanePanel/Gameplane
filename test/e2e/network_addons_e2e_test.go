@@ -86,8 +86,8 @@ func TestAddon_NetworkRules(t *testing.T) {
 		clients[component] = [2]string{probe(addonsNamespace, component), probe(outside, component)}
 	}
 	for _, path := range []struct{ client, server, port string }{
-		{"gameplane-api", receiverRelease, "8080"},
-		{"gameplane-api", "gameplane-audit-syslog-bridge", "8514"},
+		{"gameplane-api", receiverRelease, "8443"},
+		{"gameplane-api", "gameplane-audit-syslog-bridge", "8515"},
 		{"gameplane-dns-hub", "gameplane-dns-rfc2136", "8443"},
 	} {
 		ip := podIP(path.server)

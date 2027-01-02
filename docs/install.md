@@ -376,8 +376,8 @@ For an existing native installation:
    RoleBinding and Role from the release namespace if present. This revokes
    the old API's access to release Secrets and upload ConfigMaps during cutover.
    Helm recreates the narrower grants. Check for additional grants with
-   `kubectl auth can-i get secret/gameplane-agent-ca -n gameplane-system --as=system:serviceaccount:gameplane-system:gameplane-api`;
-   the answer must be `no`. Substitute your release namespace and signer name.
+   `kubectl auth can-i get secret/gameplane-ca -n gameplane-system --as=system:serviceaccount:gameplane-system:gameplane-api`;
+   the answer must be `no`, also for `secret/gameplane-agent-ca` on an upgraded install. Substitute your release namespace and signer name.
 2. Inventory long-lived tokens with
    `kubectl get secrets -A --field-selector type=kubernetes.io/service-account-token -o custom-columns=NAMESPACE:.metadata.namespace,SECRET:.metadata.name`.
    Replace consumers with projected or TokenRequest credentials, then delete each
@@ -598,6 +598,10 @@ Top-level knobs (see `values.yaml` for the full list):
   separate `gameplane-backups-upload` Ingress; both stream the body to the
   API without buffering it. Other ingress controllers need an equivalent
   per-route body-size setting, with request buffering off.
+- `ingress.serviceAnnotations` — annotations for the Service behind the Ingress.
+  The dashboard serves HTTPS to the Ingress controller; ingress-nginx needs
+  nothing here, other controllers may. See
+  [networking.md](networking.md#https-between-the-ingress-controller-and-the-dashboard)
 - `ingress.shareLinks.disableAccessLog` — default `true`. Share links carry
   their token in the URL path (`/share/<token>`, `/shares/<token>`), so an
   ingress access log would hold working tokens. The chart routes those two
@@ -729,23 +733,22 @@ Top-level knobs (see `values.yaml` for the full list):
 ## Observability
 
 The operator, API, and in-pod agent sidecars expose Prometheus metrics on
-`/metrics` (operator `:8080`, API `:9090`). The API serves metrics on a
-dedicated listener (`api.metricsPort`, default `9090`), not on its public
-port (`:8000`), so only in-cluster scrapers reach them. The agent's control
-port (`:8090`) requires an mTLS client cert for every route it serves, so its
-`/metrics` lives on a separate, unauthenticated listener instead
-(`:9090`, `agent/cmd/main.go`'s `--metrics-addr`) — a Prometheus scraper
-never needs, and never gets, the client cert that unlocks console/files/RCON
-on `:8090`. The add-on chart `gameplane-monitoring` wires these into a
-Prometheus-Operator stack (e.g. kube-prometheus-stack); [monitoring.md](monitoring.md#complete-setup)
+`/metrics` (operator `:8080`, API and agent `:9090`), each on a listener of its
+own, never on the public port of the API or the control port of the agent.
+These listeners speak HTTPS and answer only to the monitoring certificate of
+the install. That certificate opens nothing else: a Prometheus scraper never
+gets one that unlocks console, files or RCON. The add-on chart
+`gameplane-monitoring` wires these into a Prometheus-Operator stack (e.g.
+kube-prometheus-stack); [monitoring.md](monitoring.md#complete-setup)
 has the install command. Its three parts are on by default:
 
 - `serviceMonitors.enabled` — `ServiceMonitor`s so Prometheus scrapes the
   operator and API, plus a `PodMonitor`
   that scrapes per-GameServer agent metrics from game pods in
-  `gamesNamespace` on their plain, named `metrics` containerPort (`9090`,
-  declared by the operator's `buildAgentContainer`; no TLS, no client cert —
-  the mTLS control port `8090` is never scraped).
+  `gamesNamespace` on their containerPort `metrics-tls` (`9090`). The control
+  port `8090` is never scraped. The monitors present the
+  [monitoring certificate](monitoring.md#encrypted-scrapes), which the add-on
+  asks for.
 - `serviceMonitors.scrapeNamespaceSelector` — set this to your Prometheus's
   namespace (e.g. `{matchLabels: {kubernetes.io/metadata.name: monitoring}}`)
   whenever `networkPolicies.enabled` of the main chart is `true`; the add-on
@@ -757,9 +760,8 @@ has the install command. Its three parts are on by default:
   watches a different label).
 
 All three have `labels:` you can set so a Prometheus/Grafana selector picks the
-objects up. The telemetry receiver add-on has its own `serviceMonitor` settings and
-needs a dashboard token for them. The DNS and SFTP add-ons have
-`serviceMonitor` too.
+objects up. The telemetry receiver, DNS and SFTP add-ons have `serviceMonitor` settings
+of their own.
 
 ### Metrics
 
@@ -776,7 +778,7 @@ replica reports the same cache-derived counts, so aggregate with
 Per-server, restore, schedule, cluster and API request metrics are listed in
 [Platform metrics](monitoring.md#platform-metrics).
 
-**Agent per-server metrics** (scraped over plain HTTP from the named `metrics` port, 9090, in each game pod when
+**Agent per-server metrics** (scraped over mTLS from the port `metrics-tls`, 9090, in each game pod when
 the monitoring add-on is installed):
 
 | Metric | Labels | Meaning |
@@ -1077,13 +1079,14 @@ expire after 90 days without a report) is at
   are settings of the add-on:
   - `dashboard.tokenSecretRef` — name a Secret (key `token` by default)
     holding the dashboard token. With a token set, the receiver starts a
-    dashboard listener on port `8081` that you reach by `kubectl port-forward`
+    dashboard listener on port `8444` that you reach by `kubectl port-forward`
     (or from peers listed in `dashboard.ingressFrom`). Without a token there is
-    no dashboard. The same token (as a Bearer token) protects the receiver's
-    `/metrics`, which is on this port.
-  - `publicSummary.enabled` — set `true` to enable `GET /v1/summary`, a public,
-    unauthenticated endpoint that returns only five headline counts. Off by
-    default.
+    no dashboard. The port serves HTTPS with a certificate of the install's own
+    authority. `/metrics` is on port `9090` and needs the monitoring
+    certificate, not this token.
+  - `publicSummary.enabled` — set `true` to enable `GET /v1/summary`, an
+    unauthenticated endpoint on the same port that returns only five headline
+    counts. Off by default.
   - `retentionDays` (default `730`, minimum `365`) and `activityExpiryDays`
     (default `90`, minimum `31`) — how long the receiver keeps daily aggregates
     and per-install activity records. Lower values fail rendering.
@@ -1091,7 +1094,8 @@ expire after 90 days without a report) is at
   from a Secret. The API sends it verbatim as the `Authorization` header
   and the receiver add-on requires it when its own `authSecretRef` names the
   same Secret. Recommended with the add-on, since its Service is reachable by
-  other in-cluster pods.
+  other in-cluster pods. The receiver also checks the API's certificate, so other
+  pods are turned away without a token too.
 
   ```sh
   kubectl -n gameplane-system create secret generic telemetry-ingest \
@@ -1104,12 +1108,12 @@ expire after 90 days without a report) is at
     --version <version> --namespace gameplane-system \
     --set authSecretRef.name=telemetry-ingest \
     --set dashboard.tokenSecretRef.name=telemetry-dashboard
-  kubectl -n gameplane-system port-forward svc/gameplane-telemetry-receiver 8081:8081
+  kubectl -n gameplane-system port-forward svc/gameplane-telemetry-receiver 8444:8444
   ```
 
-  Then open `http://localhost:8081` and sign in with the dashboard token.
-  The receiver's session cookie is `Secure`, so use a browser that treats
-  `localhost` as a secure origin or put TLS in front.
+  Then open `https://localhost:8444` and sign in with the dashboard token. Your
+  browser warns once, because the certificate comes from the install's own
+  authority.
 
 ## Steam display names (optional)
 
@@ -1607,7 +1611,10 @@ login before revoking the previous credential.
 
 ### API database readiness
 
-`/healthz` reports process liveness. `/readyz` pings the database with a
+Both checks are on the API's health port, `8081`. It is the one plain port,
+because the kubelet has no certificate: it answers `ok` or `not ok` and nothing
+else, and no Service leads to it. The reason of a failed check is in the API's
+log. `/healthz` reports process liveness. `/readyz` pings the database with a
 two-second deadline and returns 503 when it cannot obtain a connection or
 complete the ping. Only one ping can be in flight; concurrent checks fail
 without queueing more work in SQLite's one-connection pool. Neither endpoint

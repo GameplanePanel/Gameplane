@@ -53,7 +53,7 @@ SUITES = {
     "features-clusters": (8, 4, 9, "port 8080"), "features-storage": (5, 2, 5),
     "multicluster": (18, 4, 9), "upgrade": (7, 2, 5), "upgrade-split": (15, 2, 6),
     "upgrade-first-release": (10, 2, 6),
-    "addons": (30, 3, 6),
+    "addons": (30, 3, 6), "internal-tls": (25, 2, 6),
     "postgres": (25, 3, 7), "capture-overhead": (13, 4, 6),
     "web-live": (21, 3, 7, "dashboard"), "dr-drill": (9, 3, 8),
     "compose": (7, 2, 3, "port 8080"), "helm-lint": (2, 1, 1),

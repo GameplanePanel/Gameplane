@@ -30,6 +30,7 @@ const passwordEnv = "DB_SOAK_PASSWORD"
 type config struct {
 	api         string
 	metricsPort int
+	metricsPKI  string
 	namespace   string
 	cluster     string
 	username    string
@@ -55,8 +56,9 @@ func progress(format string, args ...any) {
 func parseFlags(args []string) (config, error) {
 	var c config
 	fs := flag.NewFlagSet("db-soak", flag.ContinueOnError)
-	fs.StringVar(&c.api, "api", "", "base URL of the panel's API inside the cluster, for example http://gameplane-api.gameplane-soak.svc")
+	fs.StringVar(&c.api, "api", "", "base URL of the panel's API inside the cluster, for example https://gameplane-api.gameplane-soak.svc")
 	fs.IntVar(&c.metricsPort, "metrics-port", 9090, "metrics port of the API Pods")
+	fs.StringVar(&c.metricsPKI, "metrics-pki", "/monitoring", "directory with the monitoring certificate the metrics port asks for (tls.crt, tls.key, ca.crt)")
 	fs.StringVar(&c.namespace, "namespace", "", "namespace of the panel and its database")
 	fs.StringVar(&c.cluster, "db-cluster", "gameplane-db", "name of the CloudNativePG Cluster")
 	fs.StringVar(&c.username, "username", "admin", "administrator to sign in as; its password is read from "+passwordEnv)

@@ -266,7 +266,10 @@ func displayMods(mods map[string]any) map[string]any {
 			// Match registryProviders without disclosing environment names,
 			// key references, installation paths or arbitrary pack metadata.
 			if mode := providerPackMode(row); mode != "" {
-				safe["modpacks"] = map[string]any{"mode": mode}
+				packs, _ := row["modpacks"].(map[string]any)
+				view := displayFields(packs, "loaders")
+				view["mode"] = mode
+				safe["modpacks"] = view
 			}
 			rows = append(rows, safe)
 		}

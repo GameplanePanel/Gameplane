@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 const featureAccessSyslog = "e2e-features-syslog"
@@ -60,10 +62,13 @@ func TestFeatureAccess_Syslog(t *testing.T) {
 
 	t.Run("tcp_with_tls", func(t *testing.T) {
 		token := featureAccessName("fa-token")
+		const bridge = "e2e-features-tls-bridge"
+		featureAccessCertificate(t, featureAccessSystemNS, bridge, pki.Request{
+			Identity: pki.Identity{Role: pki.RoleAuditBridge}, DNSNames: []string{bridge}, Serves: true})
 		featureAccessApply(t, "syslog-tls-bridge.yaml",
 			map[string]string{"IMAGE": featureAccessImage(t, "audit-syslog-bridge"), "TOKEN": token})
-		featureAccessRollout(t, featureAccessSystemNS, "e2e-features-tls-bridge")
-		port, stop := envInstance.PortForward(t, featureAccessSystemNS, "svc/e2e-features-tls-bridge", 8514)
+		featureAccessRollout(t, featureAccessSystemNS, bridge)
+		port, stop := envInstance.PortForward(t, featureAccessSystemNS, "svc/"+bridge, 8514)
 		t.Cleanup(stop)
 		cli := &http.Client{Timeout: 30 * time.Second}
 		// Two records on one connection check the octet-counted framing.

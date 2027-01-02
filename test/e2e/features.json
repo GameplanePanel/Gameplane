@@ -1155,7 +1155,8 @@
       "TestGameServer_HeartbeatReachesRunning",
       "TestAPI_AgentFilesRoundTrip",
       "TestGameServer_NetworkCaptureStartStopDownload",
-      "TestHelmInstall_MTLSClientCertReissuedOnCAChange",
+      "TestInternalTLS_InUse",
+      "TestHelmInstall_KeepsOldMTLSSecrets",
       "TestFeatureAccess_GameSidecars/agent_requires_the_panel_certificate",
       "TestFeatureAccess_GameSidecars/capture_sidecar_requires_the_panel_certificate"
     ]

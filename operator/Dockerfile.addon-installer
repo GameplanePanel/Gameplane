@@ -10,6 +10,7 @@ COPY i18n/ ./i18n/
 COPY bundlefetch/ ./bundlefetch/
 COPY gameversion/ ./gameversion/
 COPY addon/ ./addon/
+COPY pki/ ./pki/
 COPY gp-module/ ./gp-module/
 COPY themepkg/ ./themepkg/
 COPY operator/go.mod operator/go.sum* ./operator/

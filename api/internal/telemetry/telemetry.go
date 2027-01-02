@@ -16,7 +16,6 @@ package telemetry
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -76,6 +75,9 @@ type Config struct {
 	Deps Deps
 	// Client is the HTTP client; nil means one with a 15s timeout.
 	Client *http.Client
+	// Bundled connects to the receiver add-on of this install, over mTLS. It
+	// is used only when Client is nil. Nil means plain https without a certificate.
+	Bundled http.RoundTripper
 	// Now returns the current time; nil means time.Now. Tests set it.
 	Now func() time.Time
 	// Rand returns a uniform value in [0, n); nil means math/rand/v2.
@@ -91,7 +93,7 @@ type Reporter struct {
 	deps     Deps
 	store    *db.Store
 	client   *http.Client
-	// inCluster talks to the receiver add-on, the one plain-http destination.
+	// inCluster talks to the receiver add-on, with the API's certificate.
 	inCluster *http.Client
 	now       func() time.Time
 	rnd       func(int64) int64
@@ -109,10 +111,13 @@ func New(cfg Config) *Reporter {
 	if cfg.Client == nil {
 		// Custom and default endpoints are https (ResolveDestination); keep
 		// redirect hops https too, so the ingest token never goes out in
-		// clear. Only the receiver add-on of this install is exempt, and it
-		// gets a client of its own.
+		// clear. The receiver add-on of this install gets a client of its
+		// own: it is called over mTLS and answers to nobody else.
 		cfg.Client = &http.Client{Timeout: 15 * time.Second, Transport: netguard.HTTPSOnly(nil)}
-		inCluster = &http.Client{Timeout: 15 * time.Second}
+		inCluster = &http.Client{Timeout: 15 * time.Second, Transport: cfg.Bundled}
+		if cfg.Bundled == nil {
+			inCluster.Transport = netguard.HTTPSOnly(nil)
+		}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -431,85 +436,4 @@ func withoutURL(err error) error {
 		return uerr.Err
 	}
 	return err
-}
-
-// challengeReply is the body of the provider's GET /v1/challenge.
-type challengeReply struct {
-	Challenge string `json:"challenge"`
-	Bits      int    `json:"bits"`
-	ExpiresAt string `json:"expiresAt"`
-}
-
-// challengeURL is the endpoint with its last path segment replaced by
-// v1/challenge: https://host/prefix/ingest becomes
-// https://host/prefix/v1/challenge. A query or fragment is dropped.
-func challengeURL(endpoint string) (string, error) {
-	base, err := url.Parse(endpoint)
-	if err != nil {
-		return "", fmt.Errorf("telemetry challenge url: %w", err)
-	}
-	return base.ResolveReference(&url.URL{Path: "v1/challenge"}).String(), nil
-}
-
-// solveChallenge returns the proof-of-work header value for the next
-// request, or "" when the destination does not offer challenges (FR-040).
-// It fails, without any POST, when the challenge is harder than
-// telemetryschema.MaxPoWBits or cannot be solved before it expires. Solving
-// runs on the calling goroutine, which is the reporter's own.
-func (r *Reporter) solveChallenge(ctx context.Context) (string, error) {
-	ch, ok := r.fetchChallenge(ctx)
-	if !ok {
-		if err := ctx.Err(); err != nil {
-			return "", fmt.Errorf("telemetry challenge: %w", err)
-		}
-		return "", nil
-	}
-	if ch.Bits < 0 || ch.Bits > telemetryschema.MaxPoWBits {
-		return "", fmt.Errorf("telemetry pow: %w: %d bits, the cap is %d", errPoWDifficulty, ch.Bits, telemetryschema.MaxPoWBits)
-	}
-	left := challengeTTL
-	if exp, perr := time.Parse(time.RFC3339, ch.ExpiresAt); perr == nil {
-		left = exp.Sub(r.now())
-	}
-	budget := left - solveMargin
-	if budget <= 0 {
-		return "", errors.New("telemetry pow: challenge expires too soon to solve")
-	}
-	solveCtx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	nonce, err := telemetryschema.SolvePoW(solveCtx, ch.Challenge, ch.Bits)
-	if err != nil {
-		return "", fmt.Errorf("telemetry pow: %w", err)
-	}
-	return telemetryschema.FormatPoW(ch.Challenge, nonce), nil
-}
-
-// fetchChallenge asks the destination for a challenge. ok is false when it
-// offers none: any answer other than a readable 200 means the provider does
-// not require proof-of-work, and so does a request that fails (the POST that
-// follows meets the same failure and reports it). The request is a plain GET
-// without the Authorization header, with a 10-second timeout.
-func (r *Reporter) fetchChallenge(ctx context.Context) (ch challengeReply, ok bool) {
-	target, err := challengeURL(r.dest.URL)
-	if err != nil {
-		return ch, false
-	}
-	cctx, cancel := context.WithTimeout(ctx, challengeTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, target, nil)
-	if err != nil {
-		return ch, false
-	}
-	resp, err := r.httpClient().Do(req)
-	if err != nil {
-		return ch, false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return ch, false
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxChallengeBody)).Decode(&ch); err != nil || ch.Challenge == "" {
-		return challengeReply{}, false
-	}
-	return ch, true
 }

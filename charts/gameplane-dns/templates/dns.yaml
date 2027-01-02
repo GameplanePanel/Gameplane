@@ -23,7 +23,6 @@
 {{- $monitor := .Values.serviceMonitor | default dict }}
 {{- $metrics := $monitor.enabled }}
 {{- $nativeAPI := and $install.apiEnabled (not $install.standalone) }}
-{{- $tlsChecksum := include (print .Template.BasePath "/dns-tls.yaml") . | sha256sum }}
 {{- $zoneDNSPort := 5353 }}
 {{- /* Who manages zones: the native API, or on a remote operator-only install the central
   panel's identity on this cluster (panelSubjects). */}}
@@ -115,8 +114,6 @@ spec:
         app.kubernetes.io/name: gameplane-dns-hub
         app.kubernetes.io/component: dns-hub
         {{- include "gameplane-lib.labels" . | nindent 8 }}
-      annotations:
-        checksum/dns-tls: {{ $tlsChecksum }}
     spec:
       {{- include "gameplane-lib.placement" $dns | nindent 6 }}
       serviceAccountName: gameplane-dns-hub
@@ -159,7 +156,7 @@ spec:
       volumes:
         - name: tls
           secret:
-            secretName: gameplane-dns-hub-tls
+            secretName: gameplane-pki-dns-hub
             items:
               - { key: tls.crt, path: tls.crt }
               - { key: tls.key, path: tls.key }
@@ -169,8 +166,8 @@ spec:
       {{- end }}
 {{- if $metrics }}
 ---
-# In-cluster scrape target for the hub's HTTPS metrics. The certificate is signed
-# by the chart's DNS CA and names this Service.
+# In-cluster scrape target for the hub's metrics, which need the monitoring
+# certificate.
 apiVersion: v1
 kind: Service
 metadata:
@@ -202,11 +199,7 @@ spec:
     - port: metrics
       interval: 30s
       path: /metrics
-      scheme: https
-      tlsConfig:
-        serverName: gameplane-dns-hub
-        ca:
-          secret: { name: gameplane-dns-hub-tls, key: ca.crt }
+      {{- include "gameplane-lib.scrapeTLS" (dict "serverName" "gameplane-dns-hub") | nindent 6 }}
       relabelings:
         - { targetLabel: gameplane_component, replacement: dns-hub }
 {{- end }}
@@ -346,8 +339,6 @@ spec:
         app.kubernetes.io/component: dns-manager
         gameplane.local/dns-provider: {{ $provider }}
         {{- include "gameplane-lib.labels" $ | nindent 8 }}
-      annotations:
-        checksum/dns-tls: {{ $tlsChecksum }}
     spec:
       {{- include "gameplane-lib.placement" $dns | nindent 6 }}
       serviceAccountName: {{ $name }}
@@ -367,6 +358,7 @@ spec:
             - --tls-cert=/etc/gameplane/dns/tls.crt
             - --tls-key=/etc/gameplane/dns/tls.key
             - --tls-ca=/etc/gameplane/dns/ca.crt
+            # Needed by the flag check only: the certificates name their parts.
             - --hub-cn=gameplane-dns-hub
             {{- if eq $provider "zone" }}
             # Unprivileged port; the public Service maps 53 to it. No capabilities needed.
@@ -393,7 +385,7 @@ spec:
       volumes:
         - name: tls
           secret:
-            secretName: {{ $name }}-tls
+            secretName: gameplane-pki-dns-manager-{{ $provider }}
             items:
               - { key: tls.crt, path: tls.crt }
               - { key: tls.key, path: tls.key }

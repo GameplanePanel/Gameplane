@@ -35,12 +35,12 @@ flowchart LR
     end
   end
   Browser -->|"HTTPS, session cookie and CSRF header"| Ingress
-  Ingress --> API
+  Ingress -->|"mTLS, web's certificate"| API
   Players -->|"advertised ports only (NetworkPolicy)"| Server
   API -->|"ServiceAccount, Kubernetes RBAC"| K8s
   Operator -->|"reconciles CRDs"| K8s
   API -->|"mTLS client cert"| Agent
-  Operator -->|"mTLS, agent CA"| Agent
+  Operator -->|"mTLS, install CA"| Agent
   Agent -->|"IsPublic guard"| Hosts
   API -->|"IsPublic guard"| Steam
   API -->|"IsAllowed guard"| Sinks
@@ -72,8 +72,8 @@ Existing remote-cluster kubeconfigs and manually maintained API Roles need
 the chart grants this only in its configured games namespace. The operator's
 Restore workflow continues to create its data source directly.
 
-Operator-managed agent and capture-sidecar control traffic uses mTLS with TLS 1.2 or newer and a verified
-client certificate. Both servers reload their serving certificate, key and
+Agent and capture-sidecar control traffic uses mTLS with TLS 1.3 and a verified
+client certificate (see [Between Gameplane's parts](#between-gameplanes-parts)). Both servers reload their serving certificate, key and
 client CA on each new handshake, so operator Secret renewal takes effect
 once Kubernetes updates the mounted projection. Each server reads one pinned
 `..data` generation from the Secret rather than mixing files during a
@@ -203,6 +203,9 @@ flowchart TD
 4. An entry that isn't an IP address ends the walk at the last address
    already reached. With no `X-Forwarded-For` header that is the peer.
 5. With `api.trustedProxies` empty, the peer is always the client.
+6. The header counts only on a connection from the web front end, proven by its
+   certificate, or on the port for the Ingress controller. The SFTP endpoint
+   cannot name another client address with it.
 
 **IPv4-mapped IPv6 prefixes.** Prefixes must be standard IPv4 (e.g., `10.42.0.0/16`)
 or IPv6 (e.g., `fc00::/7`). IPv4-mapped IPv6 prefixes (e.g., `::ffff:10.42.0.0/112`)
@@ -343,7 +346,7 @@ Share links (`api/internal/db/shares.go`, schema in `api/internal/db/migrations/
 
 **Indistinguishability.** An unknown token, an expired token, and a revoked token all produce the identical response (`ErrShareLinkInvalid` internally; a uniform 404 at the HTTP layer). This prevents an attacker from learning, by probing, whether a guessed token ever existed, expired, or was deliberately revoked.
 
-**Token placement.** The token travels as a path segment (`/shares/{token}`), not a query parameter, keeping it out of query-string capture by proxies, access logs and analytics, and letting audit logging redact it from recorded request paths with a simple prefix rewrite (`redactShareToken` in `api/internal/audit/audit.go`). A path segment is still part of the URL, so it does not by itself keep the token out of `Referer` headers; API responses set `Referrer-Policy: no-referrer` (`secureHeaders` in `api/cmd/main.go`) and the dashboard's nginx sets it on the SPA shell, for that. Access logs: the dashboard's nginx leaves share paths, and requests referred by a share page, out of its log (`web/nginx.conf.template`), and the chart serves `/share` and `/shares` through a separate Ingress with ingress-nginx access logging turned off (`ingress.shareLinks.disableAccessLog`). Operators on another ingress controller must filter those paths from its log themselves (`docs/install.md`).
+**Token placement.** The token travels as a path segment (`/shares/{token}`), not a query parameter, keeping it out of query-string capture by proxies, access logs and analytics, and letting audit logging redact it from recorded request paths with a simple prefix rewrite (`redactShareToken` in `api/internal/audit/middleware.go`). A path segment is still part of the URL, so it does not by itself keep the token out of `Referer` headers; API responses set `Referrer-Policy: no-referrer` (`secureHeaders` in `api/cmd/main.go`) and the dashboard's nginx sets it on the SPA shell, for that. Access logs: the dashboard's nginx leaves share paths, and requests referred by a share page, out of its log (`web/nginx.conf.template`), and the chart serves `/share` and `/shares` through a separate Ingress with ingress-nginx access logging turned off (`ingress.shareLinks.disableAccessLog`). Operators on another ingress controller must filter those paths from its log themselves (`docs/install.md`).
 
 **Expiry.** Every share link either has an expiry timestamp or is explicitly created with no expiry (owner's choice; see `specs/done_017-share-link-expiry/`). There is no platform-enforced maximum lifetime: a non-expiring or long-lived link is exactly as hard to guess on any given day as a short-lived one, because guessing difficulty comes from the token's entropy, not from its age. The tradeoff of a long-lived or non-expiring link is operational — a forgotten link stays live until the owner revokes it — not cryptographic, which is why the create-link UI warns the owner explicitly ("This link works until you revoke it." for no expiry; a long-lived-token warning for a custom date a year or more out) rather than the system silently capping the choice.
 
@@ -353,15 +356,86 @@ Share links (`api/internal/db/shares.go`, schema in `api/internal/db/migrations/
 
 ## API → Agent
 
-mTLS. The Helm chart generates a self-signed CA at install time
-(or takes an existing `gameplane-agent-ca` Secret). The operator
-uses the CA to sign per-pod server certs; the API uses a single client
-cert. Agent refuses plain-HTTP traffic when TLS material is present.
+mTLS with TLS 1.3. The Pod `gameplane-pki` creates one CA per cluster, the Secret
+`gameplane-ca` (or uses yours, `pki.caSecretRef.name`), and issues one
+certificate from it to each part of the panel: one for the API, one for the
+operator, one for the gateway. The operator reads the same CA and issues one for
+each server's agent, capture sidecar and archive worker. A
+certificate names its part, and for a server's parts also the namespace and the
+server. Both sides check that name in the handshake. The API can therefore not
+be fooled into talking to another server's agent, and a certificate of some
+other part does not open an agent.
 
-Fallback: a shared-secret bearer token via `--api-token-file`. Only
-intended for local `kind` development where mTLS is overkill.
+The agent also limits what each caller may do:
+
+| Caller | Routes of the agent |
+|---|---|
+| Operator | `/quiesce`, `/unquiesce`, `/lifecycle/…`, `/v1/pods/…`, `/v2/pods/…` |
+| API, gateway | `/v1/targets/…` |
+| API | everything else: console, logs, files, players, mods, actions, status |
+
+A caller outside its routes gets `403`. The agent does not start without a
+certificate. [certificates.md](certificates.md) shows how to replace one
+certificate or the CA on a running install.
+
+**Upgraded installs.** An install from before the single CA keeps its Secrets
+`gameplane-agent-ca` and `gameplane-agent-client`. A running server keeps its old
+certificate until its agent runs an image that checks callers, then the operator
+moves it to the new CA without a restart. Until then its agent lets in any
+certificate of the old CA, as before the upgrade. The ConfigMap
+`gameplane-pki-legacy` in the release namespace lists the servers that have not
+moved (`legacyDependents`), and the metric `gameplane_pki_legacy_dependents`
+counts them. A stopped server moves after its next start.
 
 **Console-injection guard.** Free text folded into an RCON/stdin command (module action string params and player kick/ban reasons) passes through `gameaction.CheckText`, which rejects ASCII control characters and the metacharacters ; & | $ ` \ " '. The agent applies it independently of the API.
+
+## Between Gameplane's parts
+
+Every connection between two parts of an install is mTLS, and every receiver
+names the callers it lets in. The check runs in the TLS handshake, before a
+request is read. The lists are part of the product, not settings.
+
+A certificate opens only the ports below, so this is what a thief of one key
+reaches. The key alone never replaces a sign-in: the API still wants a user's
+session, or the SFTP service token with a user's password.
+
+| Stolen certificate | What it opens |
+|---|---|
+| `web`, `sftp` | The API's port, where a session or a password is still needed |
+| `api` | Every agent route a user can use, capture sidecars, export and restore workers, the syslog bridge (which also wants its token) and the telemetry receiver |
+| `operator` | On agents only the stop, save and lifecycle routes, and capture sidecars |
+| `gateway` | The agent routes that name a server by its ID, capture sidecars, export and restore workers |
+| `dns-hub` | The DNS managers, so the records of the zones they hold |
+| `monitoring` | Metrics, everywhere, and nothing else |
+| A server's agent, capture sidecar or tunnel | Nothing. It only proves who answers |
+| DNS manager, syslog bridge, telemetry receiver | Nothing. It only proves who answers |
+| The CA (`gameplane-ca`) | Everything above: its holder can write any certificate |
+
+A stolen certificate works until its end, and there is no list of revoked ones.
+That is at most 90 days away, or what you set in `pki.certificateLifetime`.
+Replace the CA instead: [the generated one](certificates.md#replace-the-ca) or
+[one of your own](certificates.md#replace-a-ca-of-your-own).
+
+Another install's certificates open nothing, also in the same cluster, as long as
+each install has its own CA. Two installs with the same CA in
+`pki.caSecretRef.name` accept each other's certificates: give each its own.
+
+The table does not hold yet for an agent from before the single CA. It accepts
+any certificate of the old agent CA. If you supplied that CA yourself, it is also
+the CA of the install, so every certificate in the table opens such an agent
+until its server has moved.
+
+**Ports without a client certificate.** The dashboard's port, the port the API
+opens for the Ingress controller when `web.enabled=false`, and the telemetry
+receiver's dashboard serve browsers. They are HTTPS, and each has its own sign-in.
+
+**Ports without TLS.** Only the health ports. They answer the kubelet with a fixed
+word on two paths and nothing about the install. CI refuses any other listener or
+address without TLS (`hack/check-internal-tls.sh`).
+
+**TLS versions.** Parts accept TLS 1.3 from each other. Ports for browsers and
+Ingress controllers, and agents that still use a certificate from before the
+single CA, also accept TLS 1.2.
 
 ## Hardened hosting profile
 
@@ -512,10 +586,12 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   `networkPolicies.probePorts`.
 - `allow-prometheus-to-agent` — opt-in (rendered only by the monitoring add-on
   when its `serviceMonitors.scrapeNamespaceSelector` is set) policy allowing Prometheus
-  pods in the selected namespace to reach the agent's plain-HTTP metrics port
-  (TCP 9090). The per-server probe policy opens it only for a game that uses
-  that probe port. A shared `probePorts` entry for 9090 or the legacy all-port
-  kubelet allowance can also grant access to this unauthenticated listener.
+  pods in the selected namespace to reach the agent's metrics port
+  (TCP 9090), which then asks for the monitoring certificate. A server that has
+  run since before the upgrade to these certificates still serves plain metrics
+  there until its next restart. The per-server probe policy opens it only for a
+  game that uses that probe port. A shared `probePorts` entry for 9090 or the legacy all-port
+  kubelet allowance can also open this port, not what is behind the certificate.
 - `allow-game-public-egress` — (enabled by default, gated by
   `networkPolicies.gameEgress.enabled`) allows game pods to reach the public
   internet for binary/asset/mod downloads. Set `networkPolicies.gameEgress.enabled: false`
@@ -550,7 +626,7 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   games whose template has not opted into sentinel isolation.
 - `allow-prometheus-to-tunnel`: rendered with the same setting as
   `allow-prometheus-to-agent`; lets Prometheus reach a tunnel pod's metrics on
-  TCP 8091.
+  TCP 9092, which asks for the monitoring certificate too.
 
 **Note:** `default-deny-egress` applies to all pods in the games namespace
 (`podSelector: {}`), while `allow-agent-to-apiserver` and
@@ -946,8 +1022,9 @@ earlier:
 - The data-root path itself is operator-configured and trusted (it may be a
   symlink).
 
-The mods package confines its own paths separately (`ConfinePath`/`ConfineRelPath`)
-and does not use this descriptor walk.
+The mods package does not use this descriptor walk. It checks each name
+(`validateComponent`) and works on directory handles (`os.Root`) that cannot
+leave the data root.
 
 ## SFTP endpoint (spec 040, optional)
 
@@ -1002,8 +1079,8 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   Connections still logging in are capped at 64 in total and at
   `maxPreAuthPerIP` (default 8) per source IP, so one address cannot
   starve everyone else.
-- **Metrics.** `/metrics` has no authentication. The SFTP pod binds it to
-  loopback by default. The chart serves it on the pod address only when
+- **Metrics.** `/metrics` answers only to the monitoring certificate. The SFTP
+  pod binds it to loopback by default. The chart serves it on the pod address only when
   `serviceMonitor.enabled` is true, through the separate in-cluster
   `gameplane-sftp-metrics` Service and a NetworkPolicy rule for
   `serviceMonitor.scrapeNamespaceSelector`. The public `gameplane-sftp`
@@ -1070,12 +1147,12 @@ decides does not.
   `/128` and give each its own key. To rotate a key, replace the Secret (the
   zone manager reloads keys every 30 seconds) and update the secondary.
 - **mTLS between the hub and the managers.** The hub calls each manager over
-  HTTPS on port 8443 with TLS 1.3 and a client certificate. The chart generates
-  a CA (`gameplane-dns-ca`) at install time and reuses it on upgrade. A manager
-  accepts only a client certificate whose common name is `gameplane-dns-hub`,
-  and the hub verifies each manager's certificate against its Service name. DNS
-  pods mount only their own certificate, key and the CA certificate. The CA key
-  stays in a Secret no DNS pod mounts.
+  HTTPS on port 8443 with TLS 1.3 and a client certificate. The operator issues
+  the certificates of the hub and of each manager from the install CA. A manager
+  accepts only the certificate that names the hub, and the hub accepts only a
+  certificate that names a manager and carries its Service name. DNS pods mount
+  only their own certificate, key and the CA certificate. The CA key stays in a
+  Secret no DNS pod mounts.
 - **HTTPS everywhere, no plain HTTP.** The hub's metrics are served over HTTPS
   with its own certificate, and the hub's health endpoint is off. The API never
   calls a manager. It only reads and writes Kubernetes objects. The kubelet
@@ -1173,13 +1250,13 @@ covered yet (see the end of this section). The rule covers:
   `--telemetry-endpoint`), which receives the ingest token. The project
   default endpoint was already https.
 
-The audit syslog bridge and telemetry receiver add-ons are exempt: while one is
-installed, the API takes its address from the add-on's record, and they stay
-in-cluster plain HTTP until the links between Gameplane's own components get
-TLS. Only the add-on's own Service in the API's namespace counts
+The audit syslog bridge and telemetry receiver add-ons follow the same rule. While
+one is installed, the API takes its address from the add-on's record, calls it
+with its own certificate and checks that it reached that part. Only the add-on's
+own Service in the API's namespace counts
 (`gameplane-audit-syslog-bridge.<namespace>.svc`,
-`gameplane-telemetry-receiver.<namespace>.svc`), so a changed record is not an
-opt-in for any other receiver.
+`gameplane-telemetry-receiver.<namespace>.svc`), so a changed record cannot send
+the API's certificate or token anywhere else.
 
 The rule is checked twice: by the validator that accepts the setting (the
 dashboard API, the chart render) and by the client that uses it
@@ -1222,9 +1299,7 @@ separately.
   carry the repository password and any credentials in the URL.
 - Module and theme sources: `http` archive sources and OCI registries with
   `insecure: true`.
-- The MCP server's loopback link, and the in-cluster links between
-  Gameplane's own components (the bundled audit syslog bridge, the bundled
-  telemetry receiver, SFTP, web to API).
+- The MCP server's loopback link.
 
 **Documented exception: game admin APIs inside the pod.** Palworld's REST
 API, FS25's web API and txAdmin, and Rust's WebRCON only offer plain HTTP or
@@ -1469,7 +1544,7 @@ once; any other refusal never rotates the ID.
 
 ### Dashboard authentication and the refusal invariant
 
-The receiver's dashboard runs on its own listener (`:8081`), started only
+The receiver's dashboard runs on its own listener (HTTPS on `:8444` in the add-on), started only
 when `DASHBOARD_TOKEN` is set; with no token there is no dashboard. Keep
 that port off the public internet (the chart's NetworkPolicy admits only
 configured peers). It uses one operator token from a Secret, which must be
@@ -1482,8 +1557,9 @@ limiter, is what makes guessing infeasible:
   `HttpOnly; Secure; SameSite=Strict` session cookie valid 12 hours; login
   and logout also require a same-origin `Origin`; logins are limited to 5
   per minute per source
-- scripts can send `Authorization: Bearer <token>`; `/metrics` accepts only
-  the Bearer token
+- scripts can send `Authorization: Bearer <token>`. Beside a panel `/metrics` is
+  not on this port but on port 9090, for the monitoring certificate only; on a
+  provider's receiver it accepts only the Bearer token
 - the cookie key is derived from the token, so replacing the token
   invalidates every session and loses no data
 - every dashboard response carries a strict `Content-Security-Policy`, with
@@ -1527,7 +1603,7 @@ The [native Kubernetes permission matrix](native-rbac.md) describes catalog admi
 
 The API's `<release>-api-read` ClusterRole grants `list` on Pods in **every**
 namespace, so the Cluster page can show per-node pod usage
-(`countNodePods` in `api/internal/handlers/cluster.go`). A pod list returns
+(`countNodePods` in `api/internal/handlers/cluster_nodes.go`). A pod list returns
 full pod specs, including plain-text environment values, for every workload
 sharing the cluster — not just `gameplane-games`. A compromised API could
 read them. The maintainer accepted this tradeoff on 2026-10-05 for the pod
@@ -1674,8 +1750,16 @@ deployments.
 Secrets Gameplane reads or creates, by convention:
 
 - `<gameserver>-rcon` — per-game RCON password, created by operator
-- `gameplane-agent-ca` — CA bundle the API trusts
-- `gameplane-agent-client` — API's client cert/key
+- `gameplane-agent-ca`, `gameplane-agent-client` — CA and client certificate
+  from before the single install CA. Upgraded installs only
+- `gameplane-ca` — CA certificate and key for the certificates of Gameplane's
+  own parts (spec 057), created by the Pod `gameplane-pki`. Only that Pod may
+  write these Secrets; the operator has no such right here. Anyone who can read
+  the CA can pose as any part
+- `gameplane-pki-<part>` — certificate and key of one part, renewed by the same
+  issuer
+- `<gameserver>-agent-tls`, `<gameserver>-capture-tls` — certificate and key of
+  one server's agent and capture sidecar, issued by the operator
 - `gameplane-oidc` — OIDC client secret (user-supplied)
 - `gameplane-backup-repo` — restic repo URL + password (user-supplied), plus
   S3/B2/Azure credentials under restic's variable names (`AWS_ACCESS_KEY_ID`,
@@ -1708,7 +1792,7 @@ Secrets Gameplane reads or creates, by convention:
   adds a zone; you create TSIG keys. Only the DNS managers read them. See
   [DNS layer](#dns-layer-spec-046-optional).
 - telemetry receiver credentials, in the `gameplane-telemetry-receiver` add-on —
-  `dashboard.tokenSecretRef` (dashboard and `/metrics` token, at least 32
+  `dashboard.tokenSecretRef` (dashboard token, at least 32
   characters) and `pepperSecretRef`
   (install-ID pepper), both user-supplied and injected as env vars
   (`DASHBOARD_TOKEN`, `ID_PEPPER`), never flags. See
@@ -1991,5 +2075,13 @@ version, cluster name, host, issuer URL, client ID or count.
 The API's Prometheus metrics follow the same rule. They are served on a
 dedicated listener (`--metrics-addr`, chart value `api.metricsPort`,
 default `9090`), never on the public API port that the Ingress and the web
-front end route to, so `/metrics` on the dashboard host answers 404. The
-chart's ServiceMonitor scrapes the metrics port from inside the cluster.
+front end route to, so `/metrics` on the dashboard host answers 404.
+
+Every metrics port of Gameplane (operator, API, agent, relay, SFTP endpoint, DNS
+hub, telemetry receiver) speaks TLS 1.3 and lets in one caller: the certificate
+that names the part `monitoring`. No other part has that certificate, and no other
+port accepts it, so a stolen one shows metrics and nothing else. The one
+exception is a game server that has run since before the upgrade: its old agent
+serves plain metrics until the server restarts. The certificate is in the Secret
+`gameplane-pki-monitoring`, and exists only when an add-on with a scrape target, or
+[your own part list](monitoring.md#encrypted-scrapes), asks for it.

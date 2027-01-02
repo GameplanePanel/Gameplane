@@ -99,7 +99,7 @@ func TestBuildAgentContainer_DefaultsAndOverrides(t *testing.T) {
 		}
 	})
 
-	// F-216: the agent's separate plain-HTTP metrics listener
+	// F-216: the agent's separate mTLS metrics listener
 	// (agent/cmd/main.go's --metrics-addr, default :9090) must be declared
 	// as a named containerPort so the chart's PodMonitor can target it by
 	// name (podMetricsEndpoints[].port) instead of a bare portNumber, which
@@ -109,7 +109,7 @@ func TestBuildAgentContainer_DefaultsAndOverrides(t *testing.T) {
 		c := buildAgentContainer(gs, tmpl, nil, "fb", "", "")
 		var found bool
 		for _, p := range c.Ports {
-			if p.Name == "metrics" {
+			if p.Name == "metrics-tls" {
 				found = true
 				if p.ContainerPort != 9090 {
 					t.Fatalf("metrics containerPort=%d, want 9090", p.ContainerPort)

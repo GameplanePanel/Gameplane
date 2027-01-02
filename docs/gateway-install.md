@@ -24,14 +24,14 @@ Create these Secrets in the chart release namespace before enabling the gateway:
 |---|---|---|
 | `gateway.serverTLSSecret` | `tls.crt`, `tls.key` | Gateway server identity, with DNS SAN matching the configured endpoint |
 | `gateway.centralClientCASecret` | `ca.crt` | CA trusted to issue central API client certificates |
-| `gateway.agentClientSecret` | `tls.crt`, `tls.key` | Existing local agent client credentials; defaults to `gameplane-agent-client` |
-| `gateway.agentCASecret` | `ca.crt` | Existing local agent trust; defaults to `gameplane-agent-ca` |
+| `gateway.agentClientSecret` | `tls.crt`, `tls.key` | Only on an install from before the single CA: the old agent client certificate. Defaults to `gameplane-agent-client`; may be missing |
+| `gateway.agentCASecret` | `ca.crt` | Only on an install from before the single CA: the old agent CA. Defaults to `gameplane-agent-ca`; may be missing |
 
 The gateway additionally requires an exact `gateway.peerURI` URI SAN in the central
-client certificate. Use a separate management trust root from the local agent CA.
-The chart mounts only `ca.crt` from the agent CA Secret, never its signing key.
-The existing chart continues provisioning the local agent CA/client Secrets when
-the central API is disabled. The gateway reloads mounted server/trust material on
+client certificate. Use a separate management trust root from the local install CA.
+The gateway's own certificate for the agents (`gameplane-pki-gateway`) is issued
+by the Pod `gameplane-pki` of this cluster. The chart mounts only `ca.crt` from an old agent CA
+Secret, never its signing key. The gateway reloads mounted server/trust material on
 new TLS handshakes, rechecks central-peer trust on requests, and reloads agent
 credentials for new upstream requests. Allow time for Kubernetes Secret volume
 projection to update and coordinate client/server trust overlap before retiring

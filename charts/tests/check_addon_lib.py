@@ -120,9 +120,11 @@ def check_preflight(chart):
     render(chart, base(main=main_values(version=f"{MAJOR}.{MINOR + 1}.0")), failure="an add-on must have the same minor version as the main chart")
     render(chart, base(main=main_values(version=f"{MAJOR + 1}.{MINOR}.3")), failure=f'which is at version "{MAJOR + 1}.{MINOR}.3"')
     render(chart, base(main=main_values(version="edge")), failure="an add-on must have the same minor version as the main chart")
-    # Patch versions and a leading v do not matter.
+    # A main chart with a newer patch version is fine, and a leading v does not matter.
     render(chart, base(main=main_values(version=f"{MAJOR}.{MINOR}.9")))
-    render(chart, base(main=main_values(version=f"v{MAJOR}.{MINOR}.0")))
+    render(chart, base(main=main_values(version=f"v{VERSION}")))
+    # The main chart goes first: "-0" is older than every release of this minor version.
+    render(chart, base(main=main_values(version=f"{MAJOR}.{MINOR}.0-0")), failure="Upgrade the main chart first")
 
     render(chart, base(main=main_values(apiEnabled=False), requires=["apiEnabled"]), failure="needs the Gameplane API")
     render(chart, base(main=main_values(operatorEnabled=False), requires=["operatorEnabled"]), failure="needs the Gameplane operator")

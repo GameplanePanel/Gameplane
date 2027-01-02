@@ -11,4 +11,6 @@ the repository root. Preserve `panel-data` for the database and `panel-keys` for
 the generated `/keys/panel.key`. Back them up separately, with restricted access
 and encrypted storage for the key backup. If using a provisioned key, protect
 and back up its source file instead. Recovery requires the matching database
-and key. Run exactly one API container, including custom PostgreSQL deployments.
+and key. The volume `panel-pki` holds the panel's own certificate authority; it
+needs no backup, but a new one means giving your reverse proxy the new
+certificate. Run exactly one API container, including custom PostgreSQL deployments.

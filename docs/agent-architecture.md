@@ -18,6 +18,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | **Gameaction** | `gameaction/specs.md` | Validates and sanitizes RCON inputs/admin commands before they hit the game server to prevent command injection. |
 | **Gameproto** | `gameproto/specs.md` | Wire-protocol parsing (Minecraft/Terraria) to safely handle ping handshakes without corrupting game server connections. |
 | **Addon** | `addon/specs.md` | Add-on presence records (spec 058): the seven add-on names, record keys, decoder, version states and the reader of mounted records, and the contract of runs from the panel (short form, request, result); shared by the API, the operator and the add-on installer (`operator/cmd/addon-installer`, `operator/internal/addoninstall`). |
+| **Pki** | `pki/specs.md` | Internal certificates (spec 057): identities, the issuer loop with its Kubernetes and file stores, and mTLS configurations that check the caller; shared by operator and API. |
 | **Gameversion** | `gameversion/specs.md` | Custom game version resolver (spec 050): checks a typed version against a template's `customVersion` rule, picks its image range and names its mod volume; shared by operator, API and gp-module. |
 
 ## Feature Add-ons & Sidecars
@@ -70,6 +71,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | Add or change a dashboard screen | `web/specs.md`, `docs/layout.md` (web app), `assets/design-export/MANIFEST.md`, `docs/contributing.md` ("Design first for UI changes") |
 | Add or change a game module | `docs/module-authoring.md`, `modules/<game>/specs.md` (module repo) |
 | Change the website | `website/AGENTS.md` (submodule) |
+| Change a certificate between Gameplane's parts, a role or an allowed caller | `pki/specs.md`, `docs/certificates.md`, `docs/security.md` ("Between Gameplane's parts"), `specs/057-encrypt-internal-connections/contracts/allowed-callers.md` |
 | Add a DB migration | `api/specs.md`, `api/internal/db/migrations/README.md` |
 | Change CI or a workflow | `docs/contributing.md` ("CI and workflows", "How CI picks tests") |
 | Server security overrides (run-as user or group, fsGroup, ownership check, root rule, per-cluster allow-root setting) | `docs/security.md` ("Server security overrides"), `docs/module-authoring.md` ("Security context"), `operator/specs.md`, `api/specs.md`, `operator/internal/controller/security_overrides.go`, `operator/internal/controller/security_settings.go`, `api/internal/handlers/security_overrides.go`, `api/internal/handlers/security_settings.go`, `web/src/components/SecurityAdvanced.tsx`, `web/src/components/clusters/SecuritySettingsPanel.tsx` |

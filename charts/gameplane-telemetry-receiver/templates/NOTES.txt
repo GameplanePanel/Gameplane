@@ -1,15 +1,7 @@
 {{- $persistence := .Values.persistence | default dict }}
-{{- $dashboardToken := (.Values.dashboard | default dict).tokenSecretRef | default dict }}
 The telemetry receiver is installed. A Gameplane panel in namespace
 {{ .Release.Namespace }} sends its usage reports to it within two minutes,
 unless api.telemetry.endpoint of the main chart names another endpoint.
-{{- if and (.Values.serviceMonitor | default dict).enabled (not $dashboardToken.name) }}
-
-WARNING: serviceMonitor.enabled is on, but dashboard.tokenSecretRef.name is
-empty. The receiver serves /metrics only on its dashboard listener, behind a
-Bearer token, so no ServiceMonitor was rendered. Create a Secret holding the
-token and set dashboard.tokenSecretRef.name to scrape the receiver.
-{{- end }}
 {{- if not (ternary $persistence.enabled false (hasKey $persistence "enabled")) }}
 
 WARNING: persistence.enabled is false. The receiver stores its aggregates in

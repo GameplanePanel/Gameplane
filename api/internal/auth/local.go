@@ -48,7 +48,7 @@ type userJSON struct {
 	PermissionsByCluster map[string]map[string][]string `json:"permissionsByCluster,omitempty"`
 	AccessResetNotice    bool                           `json:"accessResetNotice,omitempty"`
 	// Preferences mirrors the "preferences" field GET /users/me embeds
-	// (api/internal/handlers/users.go userDTO.Preferences), so the login
+	// (api/internal/handlers/users_list.go userDTO.Preferences), so the login
 	// response seeds the dashboard's theme without a second round-trip
 	// (D3, 2026-09-23; handlers can't be imported here — auth already sits
 	// below handlers in the import graph — so this DTO is a deliberate

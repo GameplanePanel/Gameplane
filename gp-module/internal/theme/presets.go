@@ -91,11 +91,6 @@ var presetTokens = map[string]map[string]themepkg.Tokens{
 	},
 }
 
-// PresetNames lists the built-in presets in the order the CLI documents them.
-func PresetNames() []string {
-	return []string{PresetPink, PresetLegacy}
-}
-
 // presetFor returns a copy of one preset mode's tokens.
 func presetFor(preset, mode string) (themepkg.Tokens, error) {
 	modes, ok := presetTokens[preset]

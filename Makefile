@@ -57,7 +57,7 @@ KUBE_CONTEXT   := kind-$(KIND_CLUSTER)
 TARGET_ENV     := REMOTE_KUBECONFIG= REMOTE_CONTEXT=
 endif
 
-GO_MODULES     := netguard gameaction gameproto gameversion addon telemetryschema themepkg bundlefetch i18n gp-module operator api agent telemetry-receiver sentinel
+GO_MODULES     := netguard gameaction gameproto gameversion addon pki telemetryschema themepkg bundlefetch i18n gp-module operator api agent telemetry-receiver sentinel
 GO_INTEGRATION_MODULES := operator api
 
 # test/e2e is a separate module (its own go.mod, excluded from the coverage
@@ -305,9 +305,10 @@ test-web-e2e-mock: ## Playwright tests against vite + MSW mocks (no cluster)
 
 .PHONY: test-web-e2e-live
 test-web-e2e-live: ## Playwright tests against the live e2e cluster, CLUSTER=kind|remote (requires e2e-up + test-e2e-bucket BUCKET=api-auth)
-	cd web && npm ci && npx playwright install --with-deps chromium && \
-		$(KUBECONFIG_ENV) GAMEPLANE_E2E_CLUSTER=$(KIND_E2E_CLUSTER) \
-		GAMEPLANE_E2E_CONTEXT="$(if $(filter remote,$(CLUSTER)),$(REMOTE_CONTEXT))" npm run test:e2e:live
+	cd web && npm ci && npx playwright install --with-deps chromium
+	$(KUBECONFIG_ENV) GAMEPLANE_E2E_CLUSTER=$(KIND_E2E_CLUSTER) \
+		GAMEPLANE_E2E_CONTEXT="$(if $(filter remote,$(CLUSTER)),$(REMOTE_CONTEXT))" \
+		hack/with-panel.sh --context "$(if $(filter remote,$(CLUSTER)),$(REMOTE_CONTEXT),kind-$(KIND_E2E_CLUSTER))" npm --prefix web run test:e2e:live
 
 .PHONY: screenshots
 screenshots: ## Capture dashboard screenshots via Playwright mock mode (CI or maintainers; agents do not run it locally, OD-15)
@@ -365,6 +366,14 @@ check-dev-load-images: ## Verify `dev-load` loads every image `images` builds
 check-old-chart-settings: ## Verify no doc names a setting that moved to an add-on chart (spec 058)
 	hack/check-old-chart-settings.sh
 
+.PHONY: check-internal-tls
+check-internal-tls: ## Verify no connection inside an install is plain HTTP (spec 057)
+	hack/check-internal-tls.sh
+
+.PHONY: test-check-internal-tls
+test-check-internal-tls: ## Verify what the plain HTTP check finds (CI only)
+	python3 -m unittest discover -s hack -p 'test_check_internal_tls.py' -v
+
 .PHONY: check-chart-size
 check-chart-size: ## Verify no chart is too big to install, as the release does (spec 058; needs helm)
 	hack/check-chart-size.sh
@@ -391,7 +400,7 @@ test-up-registry: ## Run the fixture tests for deploy/kind/up.sh's registry/cont
 	hack/test-up-registry.sh
 
 .PHONY: lint
-lint: check-doc-versions check-links check-features-sync check-specs check-telemetry-catalog check-i18n check-dev-load-images check-coverage-gaps check-devcontainers check-chart-size check-old-chart-settings test-up-registry lint-go lint-web ## Run all linters
+lint: check-doc-versions check-links check-features-sync check-specs check-telemetry-catalog check-i18n check-dev-load-images check-coverage-gaps check-devcontainers check-chart-size check-old-chart-settings check-internal-tls test-up-registry lint-go lint-web ## Run all linters
 
 .PHONY: lint-go
 lint-go: ## Run golangci-lint across all modules
@@ -614,8 +623,8 @@ modules-push: ## Push every modules/<name> as an OCI bundle to MODULE_REGISTRY
 # -------- web dev --------
 .PHONY: web-dev
 web-dev: ## Run web dashboard against in-cluster API
-	@hack/need.sh npm
-	cd web && npm run dev
+	@hack/need.sh npm kubectl
+	hack/with-panel.sh --forward 8443 npm --prefix web run dev
 
 # -------- tidy --------
 .PHONY: tidy

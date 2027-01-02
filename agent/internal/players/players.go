@@ -37,10 +37,11 @@ type Rcon interface {
 }
 
 type handler struct {
-	rcon          Rcon
-	cmdr          commander
-	game          string
-	operatorsRoot string
+	rcon         Rcon
+	cmdr         commander
+	game         string
+	dataRoot     string
+	operatorList *caps.OperatorList // nil when the game has no readable list
 
 	listCmd string         // RCON command to fetch online players
 	listRE  *regexp.Regexp // optional regex to parse entry output
@@ -91,11 +92,11 @@ type BannedPlayer struct {
 // declared moderation commands (nil when the template declares none, in
 // which case moderation is reported unsupported). game is retained only
 // for protocol selection and log/error context. When supplied, dataRoot enables
-// the fixed ops.json reader for Minecraft Java, independently of RCON.
+// the declared operator list, independently of RCON.
 func Mount(r chi.Router, rc Rcon, game string, actions *caps.PlayerActions, dataRoot ...string) {
 	h := &handler{rcon: rc, cmdr: pickCommander(actions), game: game}
-	if game == "minecraft-java" && len(dataRoot) > 0 {
-		h.operatorsRoot = dataRoot[0]
+	if len(dataRoot) > 0 && dataRoot[0] != "" {
+		h.dataRoot, h.operatorList = dataRoot[0], operatorList(game, actions)
 	}
 
 	// Configure the list command and optional regex.
@@ -147,7 +148,7 @@ func (h *handler) serve(w http.ResponseWriter, req *http.Request, requireFresh b
 			Max:          -1,
 			Players:      []string{},
 			AsOf:         time.Now().UTC().Format(time.RFC3339),
-			Capabilities: Capabilities{Operators: h.operatorsRoot != ""},
+			Capabilities: Capabilities{Operators: h.operatorList != nil},
 		})
 		return
 	}

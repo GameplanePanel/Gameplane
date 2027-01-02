@@ -102,7 +102,7 @@ function fabricTmpl(): GameTemplate {
   return {
     metadata: { name: "t" },
     spec: {
-      displayName: "T", game: "g", version: "1", image: "img",
+      displayName: "Minecraft (Java Edition)", game: "g", version: "1", image: "img",
       versions: [
         { id: "latest-fabric", displayName: "Latest · Fabric", loader: "fabric", gameVersion: "1.21.1", default: true },
       ],

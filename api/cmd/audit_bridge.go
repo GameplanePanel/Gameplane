@@ -38,17 +38,25 @@ type bridgeTarget struct {
 // current returns the add-on's address and token, or no receiver. The record
 // is a ConfigMap, not a setting of this process, so its address counts only
 // when it is the bridge's own Service in this namespace: nothing else may get
-// events, or the token, over plain http. The bridge refuses every event
-// without a token, so an add-on whose token is not there yet gets none, but
-// what waits for it is kept.
+// events or the token. The bridge refuses every event without a token, so an
+// add-on whose token is not there yet gets none, but what waits for it is
+// kept. The same goes for an add-on from before the move to mTLS, which names
+// a plain address: its events wait until it is upgraded.
 func (b *bridgeTarget) current() audit.WebhookTarget {
 	status := b.status()
 	if !status.Usable() || status.Record.Bridge == nil {
 		return audit.WebhookTarget{}
 	}
 	url := strings.TrimSpace(status.Record.Bridge.WebhookURL)
+	rest, plain := strings.CutPrefix(url, "http://")
+	if plain {
+		url = "https://" + rest
+	}
 	if !bundledServiceURL(url, bridgeService, b.namespace) {
 		return audit.WebhookTarget{}
+	}
+	if plain {
+		return audit.WebhookTarget{Waiting: true}
 	}
 	auth := b.auth
 	if auth == "" {

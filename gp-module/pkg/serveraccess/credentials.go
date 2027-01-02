@@ -12,7 +12,7 @@ import (
 func CredentialReserved(name, typ string, labels map[string]string, extraNames ...string) bool {
 	switch name {
 	case "gameplane-sftp-host-key", "gameplane-sftp-service-token", "gameplane-agent-ca", "gameplane-agent-client",
-		"gameplane-tls", "gameplane-audit-syslog-bridge-token", "gameplane-dns-hub-tls":
+		"gameplane-tls", "gameplane-audit-syslog-bridge-token", "gameplane-dns-hub-tls", "gameplane-ca":
 		return true
 	}
 	if typ != "kubernetes.io/basic-auth" && (strings.HasPrefix(typ, "kubernetes.io/") || strings.HasPrefix(typ, "bootstrap.kubernetes.io/")) {
@@ -32,7 +32,7 @@ func CredentialReserved(name, typ string, labels map[string]string, extraNames .
 // The caller checks the tunnel separately because a tunnel may retain its
 // own Secret but an environment entry must never acquire that reference.
 func ServerCredentialReserved(serverName, name string) bool {
-	for _, suffix := range []string{"-agent-tls", "-config", "-files", "-rcon", "-curseforge-key"} {
+	for _, suffix := range []string{"-agent-tls", "-capture-tls", "-config", "-files", "-rcon", "-curseforge-key"} {
 		if name == serverName+suffix {
 			return true
 		}

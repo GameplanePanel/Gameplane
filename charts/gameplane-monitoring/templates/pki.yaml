@@ -1,0 +1,1 @@
+{{ include "gameplane-lib.pkiParts" (dict "root" . "name" "monitoring" "parts" (list (dict "role" "monitoring" "calls" true))) }}

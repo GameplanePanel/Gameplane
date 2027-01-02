@@ -60,6 +60,10 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	p := &proxy{k: k, transport: transport, stdin: k, playerNames: names, maxUploadBytes: defaultMaxUploadBytes}
 	if len(gatewayOptions) > 0 {
 		opts := gatewayOptions[0]
+		if opts.Caller != nil {
+			transport = directTransport(opts.Caller.Transport(), 0)
+			p.transport = transport
+		}
 		p.files = opts.Files
 		p.resolveContent = opts.ResolveContent
 		if opts.MaxUploadBytes > 0 {
@@ -613,6 +617,13 @@ func forceAttachment(h http.Header) {
 		return
 	}
 	h.Set("Content-Disposition", "attachment")
+}
+
+// CopyResponseHeaders copies an agent's response headers to a browser response
+// without those in responseHeaderDenylist. Other packages that proxy an agent
+// use it, so there is one list.
+func CopyResponseHeaders(dst, src http.Header) {
+	copyResponseHeaders(dst, src)
 }
 
 func copyResponseHeaders(dst, src http.Header) {

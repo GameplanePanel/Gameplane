@@ -1,5 +1,4 @@
-# Native Argo CD profile. Pre-create these immutable Secrets and set the
-# workload Application's source.helm.skipCrds=true (see docs/argocd.md).
+# Native Argo CD profile. Set the workload Application's source.helm.skipCrds=true (see docs/argocd.md).
 argoCD:
   enabled: true
 crds:
@@ -11,8 +10,3 @@ api:
   # For a fenced cutover set this to "" and api.accessMaintenance to true.
   # See docs/upgrades/per-server-access.md before syncing an existing database.
   accessResetCheckpoint: "fresh"
-  agentMTLS:
-    caSecretRef:
-      name: gameplane-external-ca-v1
-    clientCertRef:
-      name: gameplane-external-client-v1

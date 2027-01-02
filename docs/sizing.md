@@ -17,7 +17,8 @@ Chart defaults for a combined install, one replica each:
 | --- | --- | --- | --- | --- |
 | Operator | 100m | 64Mi | 500m | 256Mi |
 | API | 100m | 64Mi | 500m | 256Mi |
-| Web | 10m | 16Mi | 200m | 128Mi |
+| Web | 10m | 16Mi | 500m | 128Mi |
+| Certificate issuer (`gameplane-pki`) | 5m | 48Mi | 100m | 128Mi |
 
 The API also needs a volume for its SQLite database unless you use PostgreSQL.
 The 500 and 1000 server tests predate per-server access. The chart

@@ -45,9 +45,10 @@ TestHelmInstall_AllCRDsPresent
 TestHelmInstall_CRDApplyHookRunsOnFreshInstall
 TestHelmInstall_APIHealthz
 TestHelmInstall_MetricsNotOnPublicPort
+TestHelmInstall_PlainHTTPRefused
 TestHelmInstall_APIServerEgressPolicy_AllowsPrivateRanges
 TestHelmInstall_BringYourOwnMTLSCA
-TestHelmInstall_MTLSClientCertReissuedOnCAChange
+TestHelmInstall_KeepsOldMTLSSecrets
 TestHelmInstall_APILogsClean
 TestHelmInstall_OperatorLogsClean
 TestCRD_Validation_GameServerWithoutTemplate
@@ -836,8 +837,17 @@ TestEmbeddedChart_Applies
 EOF
 }
 
+# internal-tls (spec 057) owns its cluster: it installs the SFTP and syslog
+# bridge add-ons, records the traffic between the Pods and replaces the
+# install's CA, which takes about 11 minutes. Four admin logins, two of them
+# over SFTP. amd64 only: nothing in it depends on the processor.
+bucket_internal_tls() { cat <<'EOF'
+TestInternalTLS_InUse
+EOF
+}
+
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split upgrade-first-release postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single features-servers features-content features-network features-alerts features-access features-clusters features-storage
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade upgrade-split upgrade-first-release postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single internal-tls features-servers features-content features-network features-alerts features-access features-clusters features-storage
 }
 
 list_bucket() {
@@ -876,6 +886,7 @@ list_bucket() {
 	addons) bucket_addons ;;
 	bundled-db) bucket_bundled_db ;;
 	bundled-db-single) bucket_bundled_db_single ;;
+	internal-tls) bucket_internal_tls ;;
 	monitoring) bucket_monitoring ;;
 	features-servers) bucket_features_servers ;;
 	features-content) bucket_features_content ;;

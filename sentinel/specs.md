@@ -36,7 +36,11 @@ Wake-on-connect daemon that runs as a replacement pod for dormant game servers. 
 
 ```
 sentinel/
-├── main.go          # Entry point, config parsing, listeners, handlers, upstream polling, proxying
+├── main.go          # Entry point, listeners, session group and shutdown
+├── config.go        # Environment configuration and PORTS_CONFIG parsing
+├── waker.go         # Wake request: annotation patch, shared attempt
+├── tcp.go           # TCP handlers, join hold, upstream polling, proxying
+├── udp_heuristic.go # UDP packet loop and the wake heuristic per source
 ├── main_test.go     # Config parsing, ports parsing, UDP heuristic, waker, TCP/UDP handlers, proxying, bidirectional copy
 ├── wake_retry.go    # Bounded transient retry inside the shared wake operation
 ├── wake_retry_test.go # Retry limits, classification, deadlines, sharing, jitter

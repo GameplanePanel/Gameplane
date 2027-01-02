@@ -25,12 +25,12 @@ export function reservedEnvironmentSecrets(
 ) {
   const names = new Set([
     "gameplane-sftp-host-key", "gameplane-sftp-service-token", "gameplane-agent-ca", "gameplane-agent-client",
-    "gameplane-tls", "gameplane-audit-syslog-bridge-token", "gameplane-dns-hub-tls",
+    "gameplane-tls", "gameplane-audit-syslog-bridge-token", "gameplane-dns-hub-tls", "gameplane-ca",
   ]);
   const include = (name?: string) => { if (name) names.add(name); };
   for (const server of [baseline, draft]) {
     if (!server) continue;
-    for (const suffix of ["-tunnel-auth","-agent-tls","-config","-files","-rcon","-curseforge-key"]) {
+    for (const suffix of ["-tunnel-auth","-agent-tls","-capture-tls","-config","-files","-rcon","-curseforge-key"]) {
       include(server.metadata.name + suffix);
     }
     include(server.spec.networking?.tunnel?.credentialsSecretRef?.name);

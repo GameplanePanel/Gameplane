@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 const (
@@ -78,6 +79,8 @@ type BackupExportReconciler struct {
 	// (ca.crt and ca.key) that signs the worker certificate.
 	AgentCASecretName      string
 	AgentCASecretNamespace string
+	// InstallCertificates replaces that CA where it is set.
+	InstallCertificates *InstallCertificates
 	// DefaultTTL bounds exports whose spec.ttlSeconds is unset. Zero means one hour.
 	DefaultTTL time.Duration
 	// WriterVersion is the operator version recorded as "gameplane <version>"
@@ -329,6 +332,14 @@ func (r *BackupExportReconciler) ensureExportTLS(
 		return fmt.Errorf("get export TLS Secret %s/%s: %w", export.Namespace, export.Name, err)
 	}
 
+	if r.InstallCertificates != nil {
+		m, err := r.InstallCertificates.worker(ctx, pki.RoleArchiveWorker, export.Namespace, export.Name,
+			workerDNSNames(export.Name, export.Namespace), ttl+exportCertSlack)
+		if err != nil {
+			return fmt.Errorf("certificate of export %s/%s: %w", export.Namespace, export.Name, err)
+		}
+		return r.ensureOwned(ctx, export, buildArchiveWorkerTLSSecret(export.Name, export.Namespace, m.Cert, m.Key, m.CA))
+	}
 	caCert, caKey, caPEM, err := r.loadAgentCA(ctx)
 	if err != nil {
 		return err

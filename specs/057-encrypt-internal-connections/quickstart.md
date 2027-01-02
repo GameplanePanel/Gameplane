@@ -10,16 +10,16 @@ Use a disposable cluster (kind or a test cluster), never a real install. Command
 
 ## 1. New install: nothing readable, nothing plain (User Story 1)
 
-1. Install with no `pki` value. Expect every Pod ready and `kubectl -n gameplane-system get cm gameplane-pki-status -o jsonpath='{.data.phase}'` to print `install-only`.
+1. Install with no `pki` value. Expect every Pod ready and `kubectl -n gameplane-system get cm gameplane-pki-legacy -o jsonpath='{.data.phase}'` to print `install-only`.
 2. Start a capture on both nodes, then sign in on the dashboard, open a console, sign in by SFTP with a password, upload a file, change a setting, and trigger a telemetry report.
 3. Search the capture for the password, the session cookie value, the SFTP service token and the word `actor`. Expect no match.
 4. From a throwaway Pod, send `GET /` over plain HTTP to every port in [ports.md](contracts/ports.md). Expect an answer only from the health ports, and only `ok`.
 
 ## 2. Roles (User Story 2)
 
-1. Start a helper Pod that mounts `gameplane-web-tls`. Call an agent on 8090, a DNS manager, the bridge and the telemetry receiver. Expect every handshake to fail.
-2. Repeat with `gameplane-sftp-tls` against everything but the API.
-3. With `gameplane-operator-tls`, call an agent's `/console`. Expect `403`.
+1. Start a helper Pod that mounts `gameplane-pki-web`. Call an agent on 8090, a DNS manager, the bridge and the telemetry receiver. Expect every handshake to fail.
+2. Repeat with `gameplane-pki-sftp` against everything but the API.
+3. With `gameplane-pki-operator`, call an agent's `/console`. Expect `403`.
 4. Expect `gameplane_tls_refused_callers_total` to have risen on each receiver, and one log line per refusal with the caller's URI.
 
 ## 3. Upgrade from the last published release (User Story 3)
@@ -35,8 +35,8 @@ Use a disposable cluster (kind or a test cluster), never a real install. Command
 ## 4. Renewal and replacement (User Story 4)
 
 1. Set `pki.certificateLifetime=1h` and `pki.renewBefore=30m` on a test install, keep a console and an SFTP session open, and wait 35 minutes. Expect every Secret to change, no Pod restart, and both sessions still open.
-2. Delete `gameplane-web-tls`. Expect it back within seconds and the dashboard to answer.
-3. Run the documented CA replacement. Expect `phase` to go `rotating` then `install-only` in under 15 minutes, no Pod restart, and `openssl s_client` to show the new CA everywhere.
+2. Delete `gameplane-pki-web`. Expect it back within seconds and the dashboard to answer.
+3. Run the documented CA replacement. Expect `phase` in `gameplane-pki-status` to go `rotating` then `current` in under 15 minutes, no Pod restart, and `openssl s_client` to show the new CA everywhere.
 
 ## 5. Metrics, health, Ingress (User Story 5)
 

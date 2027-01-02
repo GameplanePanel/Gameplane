@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
@@ -156,11 +157,13 @@ type GameServerReconciler struct {
 	AllowedImageRegistries []string
 
 	// AgentCASecretName / AgentCASecretNamespace point at the cluster-
-	// wide Secret holding `ca.crt` + `ca.key` used to sign the
-	// per-GameServer agent server cert. Provisioned by the chart
-	// (charts/gameplane/templates/mtls.yaml).
+	// wide Secret holding `ca.crt` + `ca.key` that signed the agent
+	// certificates before the install CA. It exists on upgraded installs
+	// only, and serves the agents that were not moved yet.
 	AgentCASecretName      string
 	AgentCASecretNamespace string
+	// InstallCertificates issues the certificates of a server's parts.
+	InstallCertificates *InstallCertificates
 
 	// AgentClient runs the module-declared in-game stop sequence over RCON
 	// during a soft stop. May be nil (or a disabled client) in dev clusters,
@@ -377,6 +380,9 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			logger.Error(err, "record rejected resource on GameServer status")
 		}
 	}()
+	if err := r.followInstallCA(ctx, &gs); err != nil {
+		logger.Error(err, "follow the install CA")
+	}
 	// Check the name before creating any child resource.
 	if err := validateServerName(gs.Name); err != nil {
 		return ctrl.Result{}, r.setPhase(ctx, &gs, err.Error())
@@ -545,7 +551,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.reconcileSentinelIsolation(ctx, &gs, &tmpl); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcileAgentTLS(ctx, &gs); err != nil {
+	if err := r.reconcileServerCertificates(ctx, &gs); err != nil {
 		logger.Error(err, "reconcile agent TLS")
 		return ctrl.Result{}, err
 	}
@@ -870,6 +876,15 @@ func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}
 		b = b.Owns(&gameplanev1alpha1.DNSRecordSet{}).
 			WatchesRawSource(source.Channel(changes, handler.EnqueueRequestsFromMapFunc(r.mapAddonsToGameServers)))
+	}
+	if r.InstallCertificates != nil && r.InstallCertificates.Publisher != nil {
+		stale := make(chan event.GenericEvent)
+		watcher := &serverCertificateWatcher{certificates: r.InstallCertificates, reader: r.Client, stale: stale}
+		// A plain RunnableFunc runs on the leader only, like this controller.
+		if err := mgr.Add(manager.RunnableFunc(watcher.run)); err != nil {
+			return fmt.Errorf("follow the certificates of game servers: %w", err)
+		}
+		b = b.WatchesRawSource(source.Channel(stale, &handler.EnqueueRequestForObject{}))
 	}
 	return b.Complete(r)
 }
@@ -2266,6 +2281,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		securityRefresh := ss.ResourceVersion == "" || profileChange ||
 			(ss.Spec.Replicas != nil && *ss.Spec.Replicas == 0 && actualReplicas > 0)
 		priorTemplate := ss.Spec.Template.Spec.DeepCopy()
+		// What spec 057 adds to the Pod reaches a running game at its next
+		// start, or with a new agent image, which replaces the Pod anyway. Its
+		// agent works on without it.
+		keepsOldPod := !securityRefresh && predatesInstallCA(priorTemplate, agentImageForTemplate(tmpl, r.AgentImage))
 		priorSecurityApplied := ss.Spec.Template.Annotations[securityAppliedAnnotation]
 		desiredSecurity := resolveGameSecurity(tmpl, gs)
 		// An override can move a server between the Restricted and the
@@ -2372,6 +2391,11 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 				},
 			},
 			captureVolume(),
+		}
+		if keepsOldPod {
+			keepAgentPorts(ss.Spec.Template.Spec.Containers, priorTemplate.Containers)
+		} else {
+			volumes = append(volumes, r.captureCertificateVolume(gs)...)
 		}
 		// Extra volumes (spec.storage.extra / template's), one PVC each,
 		// mounted only on the game container (see buildGameContainer) — not
@@ -2818,7 +2842,8 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 	}
 	if !hasCaptureEphemeralContainer(&pod) {
 		image := r.CaptureSidecarImage
-		pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, buildCaptureEphemeralContainer(image, string(gs.UID), r.ImagePullPolicies))
+		pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, withCaptureCertificate(&pod,
+			buildCaptureEphemeralContainer(image, string(gs.UID), r.ImagePullPolicies)))
 		if err := r.SubResource("ephemeralcontainers").Update(ctx, &pod); err != nil {
 			// A requeue racing ahead of the manager cache's propagation of
 			// the previous injection can see hasCaptureEphemeralContainer
@@ -3373,15 +3398,16 @@ func buildAgentContainer(
 		Args:         args,
 		Env:          env,
 		VolumeMounts: agentVolumeMounts(gs, tmpl, ver, mountPath),
-		// "agent" (8090) is the mTLS control port. "metrics" (9090) is the
-		// separate plain-HTTP Prometheus listener (agent/cmd/main.go's
-		// --metrics-addr); declaring it as a named containerPort lets the
-		// chart's agent PodMonitor target it by name (podMetricsEndpoints[].port)
-		// instead of a bare portNumber, which needs a recent
-		// Prometheus-Operator CRD version to exist at all.
+		// "agent" (8090) is the mTLS control port. "metrics-tls" (9090) is
+		// the separate Prometheus listener (agent/cmd/main.go's
+		// --metrics-addr), which takes the monitoring certificate; declaring it
+		// as a named containerPort lets the monitoring add-on's PodMonitor
+		// target it by name (podMetricsEndpoints[].port) instead of a bare
+		// portNumber, which needs a recent Prometheus-Operator CRD version to
+		// exist at all.
 		Ports: []corev1.ContainerPort{
 			{Name: "agent", ContainerPort: 8090},
-			{Name: "metrics", ContainerPort: 9090},
+			{Name: metricsTLSPort, ContainerPort: 9090},
 		},
 		Resources: res,
 		SecurityContext: &corev1.SecurityContext{

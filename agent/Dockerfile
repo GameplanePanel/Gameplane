@@ -8,6 +8,7 @@ COPY gameaction/ ./gameaction/
 COPY gameversion/ ./gameversion/
 COPY gp-module/ ./gp-module/
 COPY i18n/ ./i18n/
+COPY pki/ ./pki/
 COPY themepkg/ ./themepkg/
 COPY agent/go.mod agent/go.sum* ./agent/
 WORKDIR /src/agent

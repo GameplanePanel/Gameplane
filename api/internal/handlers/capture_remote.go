@@ -170,7 +170,7 @@ func streamCaptureResponse(w http.ResponseWriter, req *http.Request, resp *http.
 		return http.StatusBadGateway
 	}
 	if resp.StatusCode == http.StatusNotModified {
-		copyResponseHeaders(w.Header(), resp.Header)
+		ws.CopyResponseHeaders(w.Header(), resp.Header)
 		w.WriteHeader(resp.StatusCode)
 		return resp.StatusCode
 	}
@@ -185,7 +185,7 @@ func streamCaptureResponse(w http.ResponseWriter, req *http.Request, resp *http.
 		httperr.WriteCode(w, req, resp.StatusCode, fmt.Errorf("capture sidecar returned %s", http.StatusText(resp.StatusCode)))
 		return resp.StatusCode
 	}
-	copyResponseHeaders(w.Header(), resp.Header)
+	ws.CopyResponseHeaders(w.Header(), resp.Header)
 	w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"capture-%s.pcapng\"", target.Capture))
 	w.WriteHeader(resp.StatusCode)

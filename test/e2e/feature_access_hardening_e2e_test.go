@@ -106,11 +106,11 @@ func featureAccessForeignCert(t *testing.T) tls.Certificate {
 func featureAccessMTLS(t *testing.T, pod, host string, port int) {
 	t.Helper()
 	secrets := envInstance.K8s.CoreV1().Secrets(featureAccessSystemNS)
-	client, err := secrets.Get(t.Context(), "gameplane-agent-client", metav1.GetOptions{})
+	client, err := secrets.Get(t.Context(), "gameplane-pki-api", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca, err := secrets.Get(t.Context(), "gameplane-agent-ca", metav1.GetOptions{})
+	ca, err := secrets.Get(t.Context(), "gameplane-ca", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func featureAccessMTLS(t *testing.T, pod, host string, port int) {
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca.Data["ca.crt"]) {
-		t.Fatal("agent CA cannot be loaded")
+		t.Fatal("install CA cannot be loaded")
 	}
 	get := func(config *tls.Config) error {
 		// kubectl ends a port-forward whose connection the pod resets, as a

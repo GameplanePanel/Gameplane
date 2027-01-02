@@ -24,7 +24,7 @@ for a configured Minecraft Java checkpoint adapter. Its pod-bound
 `POST /v2/pods/{uid}/flush` checks the game's acknowledgment of
 `save-all flush` and keeps automatic saving enabled.
 
-- **Request authentication**: Verify incoming requests via mTLS (preferred) or shared-secret bearer token.
+- **Request authentication**: Verify the calling part in the mTLS handshake and check that it may use the route. The agent does not start without a certificate.
 - **Console & RCON**: Duplex WebSocket forwarding user commands to the game via RCON and echoing responses; supports Valve/Source, Telnet, WebSocket, BattlEye, Satisfactory, and Palworld protocols.
 - **File I/O**: List, read, download, upload, write, mkdir, delete within the `/data` volume; also set attributes (mode, times, size), report volume statistics, make symbolic and hard links, and write through edit sessions. Paths resolve like a chroot: a symlink resolves inside the data root and never leaves it; reserved names (`.gameplane*` and temporary write names) are refused. Every operation runs through directory descriptors rooted at the data directory, so it cannot be redirected by a concurrent filesystem change.
 
@@ -64,12 +64,12 @@ for a configured Minecraft Java checkpoint adapter. Its pod-bound
 ```
 agent/
 ├── cmd/main.go              # Entry point: flag parsing, auth setup, chi router, heartbeat goroutine
-├── cmd/metrics.go           # Separate plain-HTTP /metrics listener (--metrics-addr), off the mTLS control mux
+├── cmd/metrics.go           # Separate mTLS /metrics listener (--metrics-addr) for the monitoring certificate, off the control mux
 ├── internal/
 │   ├── a2s/                 # Valve A2S_INFO client for player counts (capabilities.players.query)
 │   ├── actions/             # Module-declared operator actions (templated RCON)
 │   ├── archive/             # Archive workers (spec 041): export, receive, copy; manifest; safe unpack
-│   ├── auth/                # Request authenticator (mTLS + bearer token)
+│   ├── auth/                # Request authenticator (mTLS, caller check per route)
 │   ├── caps/                # Mirrors GameTemplate.spec.capabilities schema (JSON unmarshaling)
 │   ├── console/             # Duplex WebSocket console bridge (RCON stdin/stdout)
 │   ├── files/               # File-browser HTTP API (list, read, write, upload, mkdir, delete)
@@ -95,7 +95,7 @@ agent/
 Per-package roles:
 
 - **`actions`** compares the scoped request's `gameaction.Definition` digest with the loaded commands and parameter declarations before rendering a module's RCON command.
-- **`auth`**: Two modes: mTLS (agent listens TLS, requires client cert signed by `--tls-client-ca`), or shared-secret bearer token (fallback for dev).
+- **`auth`**: mTLS on the control port. A certificate that names this agent (spec 057, `pki`) makes it check callers: TLS 1.3, only the parts `api`, `operator` and `gateway` pass the handshake, and each route group has its own list (`operator`: `/quiesce`, `/unquiesce`, `/lifecycle/`, `/v1/pods/`, `/v2/pods/`; `api` and `gateway`: `/v1/targets/`; `api`: the rest); another part gets `403`. The identity answer then carries `Gameplane-Caller-Check: true`. A certificate without a name comes from an older operator: any client certificate of `--tls-client-ca` is accepted, as before.
   mTLS validates the serving certificate/key and client CA at startup and
   reloads them for every new TLS handshake. The operator mounts all three
   files in one projected Secret; the loader pins its `..data` generation
@@ -141,7 +141,7 @@ Mode: In-pod HTTP/HTTPS sidecar (runs as a container sidecar or as a pod share-p
 | Flag | Default | Env var | Purpose |
 |------|---------|---------|---------|
 | `--addr` | `:8090` | — | HTTP listen address for the mTLS control mux (e.g., `:8090` for all interfaces) |
-| `--metrics-addr` | `:9090` | `GAMEPLANE_METRICS_ADDR` | Listen address for the separate Prometheus metrics listener, plain HTTP with no auth (empty disables it); never shares `--addr`'s mTLS control mux, so a scraper needs no client cert |
+| `--metrics-addr` | `:9090` | `GAMEPLANE_METRICS_ADDR` | Listen address for the separate Prometheus metrics listener, mTLS for the role `monitoring` only (empty disables it). Never shares `--addr`'s control mux, so the certificate of a scraper opens no control route |
 | `--data-root` | `/data` | — | Root path for file operations (agent restricts all I/O here) |
 | `--rcon-host` | `127.0.0.1` | — | RCON server host (loopback in-pod) |
 | `--rcon-port` | `25575` | — | RCON server port (game-specific default) |
@@ -152,7 +152,6 @@ Mode: In-pod HTTP/HTTPS sidecar (runs as a container sidecar or as a pod share-p
 | `--tls-cert` | `` | — | Server TLS cert (PEM); if set, requires `--tls-key` and enables HTTPS + mTLS; exits with error if set without `--tls-key` or vice versa |
 | `--tls-key` | `` | — | Server TLS key (PEM); must be set together with `--tls-cert` |
 | `--tls-client-ca` | `` | — | CA bundle that signs API client certs (required if `--tls-cert` is set) |
-| `--api-token-file` | `` | — | Fallback shared-secret auth (used when TLS is not configured); file contents become the bearer token |
 | `--chown-uid` | `-1` | — | Game uid `/files/chown` may set; 0 or -1 disables chown (the operator adds it with the CHOWN capability and starts `/agent-chown`, the image's copy of the binary with the CHOWN file capability, because a non-root process loses capabilities the pod adds) |
 | `--chown-gid` | `-1` | — | Game gid `/files/chown` may set besides the agent's own groups |
 | `--chown-from-uid` | `` | — | Comma-separated former game uids whose entries go to `--chown-uid` at start, besides the agent ids that always do (see **Owner hand-over**) |
@@ -182,30 +181,25 @@ While a GameServer is stopped, the operator can run a short-lived `<gs>-files` p
 ### Endpoint groups (from mounted routes in cmd/main.go; openapi.yaml documents them in full)
 
 **Outside the auth middleware, on the `--addr` control mux:**
-- `GET /healthz` — Liveness probe; returns `200 ok`. Registered outside the auth middleware. In mTLS mode (always used by the operator) the TLS handshake requires a verified client certificate for every path, including this one. In bearer-token fallback mode it answers without a token.
+- `GET /healthz` — Liveness probe; returns `200 ok`. Registered outside the auth middleware. In mTLS mode (always used by the operator) the TLS handshake requires a verified client certificate for every path, including this one.
 
-**Unauthenticated, on the separate `--metrics-addr` listener — not the control mux above, and never TLS:**
+**mTLS for the role `monitoring` only, on the separate `--metrics-addr` listener, not the control mux above:**
 - `GET /metrics` — Prometheus metrics exposition. (F-216, canonical rationale;
-  other mentions of F-216 elsewhere in the repo point back here.) The
-  agent's only listener used to be the mTLS control port, so a plain-HTTP
-  PodMonitor scrape of that port always failed the TLS handshake and every
-  agent target showed "down" in Prometheus. An earlier fix instead handed
-  Prometheus the same mTLS client cert the API presents to agents — rejected,
-  because `RequireAndVerifyClientCert` accepts that cert for every control
-  route (console, files, RCON), not just `/metrics`, which is more trust
-  than a scraper needs. The fix here is this separate, unauthenticated
-  `--metrics-addr` listener: a scraper never needs the client cert that
-  unlocks console/files/RCON on the control mux. `buildAgentContainer`
-  (`operator/internal/controller/gameserver_controller.go`) declares this
-  listener's port as a named `metrics` containerPort (9090), and the monitoring
-  add-on's agent `PodMonitor` targets it by that name rather than a bare
-  `portNumber`, so the scrape works on any Prometheus-Operator CRD version.
-  The games-namespace `default-deny-ingress` policy admits this port only
-  when an operator opts in via `serviceMonitors.scrapeNamespaceSelector` of
-  the monitoring add-on (see `charts/gameplane-monitoring/templates/networkpolicies.yaml`'s
-  `allow-prometheus-to-agent` policy and `docs/security.md`).
+  other mentions of F-216 elsewhere in the repo point back here.) A scraper
+  must not hold a certificate that opens the control routes (console, files,
+  RCON), so metrics have a listener of their own, and since spec 057 a
+  certificate of their own: the control mux refuses the role `monitoring` and
+  this listener refuses every other one. A refused caller is counted in
+  `gameplane_tls_refused_callers_total{reason}`. An agent that still holds a
+  certificate of the old agent CA refuses every scrape until the operator has
+  given it a new one. `buildAgentContainer`
+  (`operator/internal/controller/gameserver_controller.go`) declares the port
+  as `metrics-tls` (9090); the plain port of earlier releases was named
+  `metrics`, so Prometheus never tries TLS on a Pod that does not speak it. The network
+  opens the port through the add-on's `serviceMonitors.scrapeNamespaceSelector`
+  (`allow-prometheus-to-agent`).
 
-**Protected (all require mTLS cert or bearer token):**
+**Protected (all require the certificate of a part that may use the route):**
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
@@ -242,12 +236,12 @@ While a GameServer is stopped, the operator can run a short-lived `<gs>-files` p
 | `/players/ban` | POST | Ban a player; request: `{ name, reason? }`; response: `{ ok, raw? }`; 501 if unsupported; reason is validated with the gameaction input policy (no control characters, no ``; & \| $ ` \ " '``), max 256 bytes (excess truncated); 400 on violation |
 | `/players/unban` | POST | Lift a ban; request: `{ name }`; response: `{ ok, raw? }`; 501 if unsupported |
 | `/players/banned` | GET | Currently banned players; response: `[ { name, reason?, source? } ]`; 502 if RCON unavailable |
-| `/players/operators` | GET | Configured Minecraft Java operators as `[ { name, uuid? } ]`, alphabetically by name; fixed `ops.json` under the data root, independent of RCON. Missing file gives `[]`; malformed, oversized or unsafe files give generic 502. Other games return 501. No caller-supplied path or operator writes. |
+| `/players/operators` | GET | Configured operators as `[ { name, uuid? } ]`, alphabetically by name, from the JSON file the module declares in `players.operators` (`ops.json` for a Minecraft Java module that declares none), under the data root and independent of RCON. Missing file gives `[]`; malformed, oversized or unsafe files give generic 502. Other games return 501. No caller-supplied path or operator writes. |
 | `/quiesce` | POST | Pause auto-saves before snapshot; response: `{ quiesced, reason? }` (boolean, reason optional); unsupported games return `quiesced: false` with a reason |
 | `/unquiesce` | POST | Resume auto-saves after snapshot; response: `{ quiesced, reason? }` |
 | `/v2/pods/{uid}/identity`, `/v1/pods/{uid}/identity` | GET | Operator preflight: 204 only when `{uid}` matches `GAMEPLANE_POD_UID`; never mutates game state |
 | `/v1/pods/{uid}/quiesce`, `/v1/pods/{uid}/unquiesce` | POST | Pod-bound backup RPCs with the same response contract as the legacy routes; reject missing/mismatched Pod UID with 404 before RCON |
-| `/v2/pods/{uid}/quiesce`, `/v2/pods/{uid}/unquiesce` | POST | Verified backup RPCs. HTTP 200 requires `outcome: paused` with `quiesced: true`, or `outcome: resumed` with `quiesced: false`. The shipped Minecraft Java sequence checks each vanilla English RCON reply, including already-on/off retries. Unsupported sequences return `outcome: unsupported`, `quiesced: false` and a reason without issuing commands. The whole sequence, including rollback, excludes other agent RCON calls. |
+| `/v2/pods/{uid}/quiesce`, `/v2/pods/{uid}/unquiesce` | POST | Verified backup RPCs. HTTP 200 requires `outcome: paused` with `quiesced: true`, or `outcome: resumed` with `quiesced: false`. Each reply must match, as a whole, the pattern the module declares for that command in `quiesce.replies`; a Minecraft Java module that declares none gets the built-in vanilla English replies, including already-on/off retries. Sequences with a command whose reply is unknown return `outcome: unsupported`, `quiesced: false` and a reason without issuing commands. The whole sequence, including rollback, excludes other agent RCON calls. |
 | `/v2/pods/{uid}/flush` | POST | Minecraft Java checkpoint without pausing saves; mounted only when the template declares `backupFlush: minecraft-save-all` and no quiesce sequence |
 | `/lifecycle/stop` | POST | Run stop sequence before scale-to-zero; RCON connection drop is the expected outcome |
 | `/scoped/actions/run` | POST | The API sends `{ id, definition, params? }`. An unknown ID returns 404. A missing or mismatched definition or an explicit non-RCON transport returns 409. Duplicate JSON keys, nulls, non-string parameter values and undeclared parameters return 400 before dispatch. Omitted parameters use their declared defaults. The agent returns `{ ok, raw? }` internally. The [public API](../api/specs.md#named-game-actions-spec-039) limits the reply. |
@@ -264,13 +258,13 @@ While a GameServer is stopped, the operator can run a short-lived `<gs>-files` p
 | `/players/whitelist/add` | POST | Add a player to the whitelist; request: `{ name }`; response: `{ ok, raw? }` |
 | `/players/whitelist/remove` | POST | Remove a player from the whitelist; request: `{ name }`; response: `{ ok, raw? }` |
 
-All endpoints on the `--addr` control mux, except `/healthz`, return `401 Unauthorized` if the request lacks a valid cert or token. `/healthz` is outside the auth middleware: in mTLS mode (always used by the operator) the TLS handshake still requires a verified client certificate for it, as for every path; in bearer-token fallback mode it answers without a token. `/metrics` is not on that mux at all — it lives on the separate `--metrics-addr` listener, which has no auth of its own.
+All endpoints on the `--addr` control mux, except `/healthz`, return `403 Forbidden` to a part that may not use the route. `/healthz` is outside the auth middleware: in mTLS mode (always used by the operator) the TLS handshake still requires a verified client certificate for it, as for every path. `/metrics` is not on that mux at all — it lives on the separate `--metrics-addr` listener, which has no auth of its own.
 
 ## Archive workers (spec 041)
 
 Entry: `agent/cmd/main.go` dispatches `agent archive-worker <mode> ...` to `archive.Main` (`agent/internal/archive/main.go`) before the sidecar's own flags are parsed. The operator starts these short-lived workers in its own Pods (`BackupExport` and upload Restore); they are not part of the game pod's sidecar. Modes: `export`, `receive`, `copy`, `rollback`.
 
-Common flags: `--uid` (required; the worker serves only paths carrying its own UID), `--addr` (default `:9443`), `--cert`, `--key`, `--client-ca` (mTLS with the agent CA), `--idle-timeout` (default 10m), `--termination-log` (default `/dev/termination-log`). Each run writes one JSON outcome to the termination log, success or failure. `server.go` routes only the exact expected path; anything else is 404.
+Common flags: `--uid` (required; the worker serves only paths carrying its own UID), `--addr` (default `:9443`), `--cert`, `--key`, `--client-ca` (mTLS; with a named certificate only `api` and `gateway` are let in), `--idle-timeout` (default 10m), `--termination-log` (default `/dev/termination-log`). Each run writes one JSON outcome to the termination log, success or failure. `server.go` routes only the exact expected path; anything else is 404.
 
 - **export** (`export.go`, `transcode.go`): serves `GET /export/<uid>` once. Environment: `ARCHIVE_SNAPSHOT_ID`, `ARCHIVE_FORMAT` (`tar.gz` or `zip`), `ARCHIVE_MANIFEST` (the operator-built manifest, written first in the archive as `gameplane-backup.json`), plus the restic repository variables. The worker runs `restic dump <snapshot> / --archive tar --retry-lock 10m` and transcodes the tar stream into the requested format, laying each captured volume under its own folder. The first bytes are held back so an early failure is a 502, not a truncated 200. A failure after the response starts aborts the connection. The worker exits 0 only after a complete download. The error in the termination log also carries restic's exit error and the tail of its stderr, never sent to the client.
 - **receive** (`receive.go`): accepts one `PUT /upload/<restore UID>` with a required `Content-Length`. Environment: `ARCHIVE_FORMAT`, `ARCHIVE_DECLARED_BYTES`, `ARCHIVE_MAX_UNPACKED_BYTES`, `ARCHIVE_STAGING_DIR`, optional `ARCHIVE_PLAIN_TEMPLATE` (set for a plain archive). The body must be exactly the declared size; a longer body aborts the request. The file is written and fsynced to the staging volume, then unpacked by the safe unpacker. The summary goes to the termination log: `kind` (`gameplane` or `plain`), `manifest`, `unpackedBytes`, `volumes`, `zipPermissionsReset`, `error`. The operator reads that summary and applies the FR-013 checks.
@@ -279,7 +273,7 @@ Common flags: `--uid` (required; the worker serves only paths carrying its own U
 
 **Manifest** (`manifest.go`): `gameplane-backup.json` with `formatVersion` 1. Reading is capped at `maxManifestBytes`. A `formatVersion` above 1 fails with `ErrNewerFormat` ("made by a newer Gameplane"), so the upload is refused.
 
-**Unpack safety rules** (`unpack.go`, applied to tar.gz and zip alike; SC-005):
+**Unpack safety rules** (`unpack.go` and `unpack_extract.go`, applied to tar.gz and zip alike; SC-005):
 
 - Refused with an error that names the entry: absolute names, names containing `..`, symlinks whose target escapes the unpacked root (absolute or out-of-tree `..` chains; for absolute targets see the next rule), hard links to anything outside the archive, device files and FIFOs, content above `ARCHIVE_MAX_UNPACKED_BYTES`, and more entries than the staging volume has inodes (the cap is the staging filesystem's total inode count; a filesystem reporting none gets no cap). A hard link to a file extracted earlier counts against the cap again, because the copy is made on restore.
 - An archive with a Gameplane manifest keeps symlinks with an absolute target as they are, inside a volume folder only (`volumes` and `volumes/<name>` can never be such links): the export copies the links of the server's volume unchanged. A plain archive with one is refused. The operator passes the same choice to the copy worker as `ARCHIVE_COPY_ABSOLUTE_LINKS=true`. The manifest is not signed, so a hand-made archive can carry one; safety does not rest on it. Neither worker follows a link, and the agent resolves every link of a data volume inside the data root.
@@ -307,7 +301,7 @@ For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspec
 
 ## Key invariants
 
-- **Every protected request is authenticated**: The `auth` package gates all protected game-data routes (`/files`, `/logs`, `/console`, `/players`, RCON) with either mTLS verification or bearer-token matching. The documented public endpoints (`/healthz` on the control mux, `/metrics` on its separate listener) are the only exceptions; see above.
+- **Every protected request is authenticated**: The `auth` package gates all protected game-data routes (`/files`, `/logs`, `/console`, `/players`, RCON) by the certificate of the caller. The documented public endpoints (`/healthz` on the control mux, `/metrics` on its separate listener, for the role `monitoring`) are the only exceptions; see above.
 - **File write access**: `files.write` and `files.savePart` publish replacements owned by the unprivileged agent. For a different original owner, a Linux POSIX access ACL preserves that exact UID's owner permissions. The original group and all existing effective named-user, named-group and other permissions are retained; widening the ACL mask never revives previously masked grants. Subsequent edits retain this ACL. New files use `0o644` (`0o664` when the agent has a shared group, see **New files join the game's group**) and do not inherit extra named grants. Replacing another UID's file requires POSIX ACL support; preserving the original group requires that group to be available to the agent. Unsupported access metadata, a refused group change, or a detected concurrent regular-file replacement returns a conflict and leaves the previous file intact. This does not add privileges or grant access to other users. As with ordinary rename-based writes, an external process can still replace the destination after the final metadata check; callers must coordinate concurrent writers.
 - **Cross-UID file access regression**: The amd64 agent CI job runs `TestFileAccessAcrossUIDs` from a compiled test binary under a root harness. The harness launches capability-free agent UID 65532 and game UID 1000 subprocesses, checks writes and multipart uploads over real game-owned `0600`/`0644` files, verifies masked named-user/group access, and verifies atomic failure. The normal unprivileged suite skips this harness; production privileges are unchanged.
 - **Direct mod file permissions**: Non-extracted mod uploads and downloads are set to `mods.moduleFileMode` (`0o644`) before publication. Extracted mod files remain covered by the existing world-readable invariant.
@@ -325,8 +319,8 @@ For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspec
 - **Extracted mod files stay world-readable**: `mods.moduleFileMode` is `0o644`, not a tighter `0o600`, because the mods volume is shared with the game container, which runs as whatever uid its image needs — a different uid than the agent's own. At `0o600` the game process couldn't read its own mods. This is the rationale behind the `.golangci.yml` gosec G302 exclusion scoped to `agent/internal/mods/mods.go`.
 - **Uploaded backup archives are checked end to end**: the archive worker (`archive.Unpack`, spec 041) reads a tar.gz to its gzip trailer, so a bad CRC32 or size, a missing trailer, or non-zero data after the tar end marker refuses the archive; zero padding after the end marker is accepted up to 1 MiB (`maxTarTrailerBytes`), so trailing padding cannot cost more decompression than that. A hard link entry must name an already extracted regular file: a name later replaced by a symlink or directory is forgotten, and the on-disk target is checked with `fstatat` before `linkat`.
 - **Resource usage is in-pod**: The `usage` package reads from `/proc` or cgroups; no external metrics pipeline required. Cgroup mode is a fallback for older clusters; proc mode (default in production) requires the operator to set `ShareProcessNamespace: true`.
-- **Module capabilities drive commands**: Game-specific commands (players, quiesce, lifecycle, status, actions) read their config from `--capabilities` (JSON unmarshaled into `caps.Spec`). New games using the supported command protocols require no agent code change. Player-list format parsers and the read-only Minecraft Java operator-file reader are built-in protocol adapters.
-- **Minecraft Java operator identities:** the built-in `ops.json` protocol reader is enabled only for the trusted game identifier `minecraft-java` and an agent data root. Player snapshots advertise `capabilities.operators` even when RCON is disabled; other moderation remains template-driven. Reads reuse the file browser's descriptor-relative confinement, reject symlinks and non-regular files, and are capped at 1 MiB. Only names and UUIDs leave the agent, not permission levels or player-limit overrides.
+- **Module capabilities drive commands**: Game-specific commands (players, quiesce, lifecycle, status, actions) read their config from `--capabilities` (JSON unmarshaled into `caps.Spec`). New games using the supported command protocols require no agent code change. Player-list format parsers are built-in protocol adapters.
+- **Operator identities:** the reader is enabled when the module declares `players.operators` (`file`, `nameKey`, `idKey`), or for `minecraft-java` with the built-in `ops.json`, and an agent data root. Player snapshots advertise `capabilities.operators` even when RCON is disabled; other moderation remains template-driven. Reads reuse the file browser's descriptor-relative confinement, reject symlinks and non-regular files, and are capped at 1 MiB. Only the declared name and ID keys leave the agent, not permission levels or any other key.
 - **Backup process identity**: The operator injects `GAMEPLANE_POD_UID` from `metadata.uid` through the DownwardAPI. Pod-bound backup routes require the existing mTLS authentication and check this UID at the final network hop, including when the Service resolves to a replacement pod. Missing UID fails closed. Deploy the updated agent image and allow pod rollout when upgrading the operator; older agents return 404 and the operator does not fall back to unbound routes. Legacy endpoints remain available to existing callers during rollout.
 - **RCON connection errors are graceful**: A lost RCON connection does not crash the agent. `console`, `players`, `quiesce`, and `lifecycle` handlers catch connection errors and return appropriate HTTP status (e.g., `502 Bad Gateway`).
 - **Source RCON sends complete frames**: Each AUTH or command frame is submitted in one socket write, with its existing byte-size limit, request ID, type, body, and two NUL terminators preserved. This avoids separate header-only writes rejected by vanilla Minecraft's RCON reader. A short write is an error and drops the connection without replaying the command. Dialing has a five-second limit; authentication has an absolute ten-second limit including continuous preamble packets. Healthy idle completion permits connection reuse; aggregate response overflow or absolute command deadline exhaustion discards partial output and drops the connection.
@@ -372,14 +366,14 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 
 ## Security considerations
 
-- **mTLS + token auth**: All protected endpoints require either a valid mTLS client cert (signed by `--tls-client-ca`) or a bearer token (from `--api-token-file`).
+- **mTLS only**: every connection to the control port needs a client certificate signed by `--tls-client-ca`. There is no token and no plain HTTP fallback.
 - **SSRF guard on mod downloads**: `netguard.IsPublic()` gates every mod download dial; private or loopback registries are rejected regardless of `allowedHosts`, which only narrows the host allowlist.
 - **Console-injection guard on RCON actions**: `gameaction.Resolve()` validates action inputs independently on the agent side; control characters, oversized inputs, and required-parameter validation prevent blind command injection. Kick/ban reasons go through the same guard (gameaction.CheckText) before being rendered into the module's .Reason template variable.
 - **Path-traversal protection**: The `files` package rejects `..` and reserved names, resolves symlinks inside `--data-root` only (chroot-style, never out of it); all I/O goes through descriptors rooted at the data directory, so it is also safe against a path being swapped for a symlink after validation (race-oriented tests cover this).
 - **No half-written uploads, and no lost files on a failed write**: see *Partial uploads never linger* under [Key invariants](#key-invariants). The temp file is created, chmodded, fsynced and renamed through the same parent directory descriptor.
 - **Extracted mod files are 0o644, not 0o600**: see *Extracted mod files stay world-readable* under [Key invariants](#key-invariants).
 - **Low privilege within pod**: The agent is a sidecar container (not privileged, not root unless the game container is). It reads `/proc` only for the game process and the pause process; it cannot access other pods' data.
-- **No unauthenticated game-data exposure**: `/metrics` (its own separate, unauthenticated listener) is public, and `/healthz` is outside the auth middleware on the control mux (in mTLS mode the TLS handshake still requires a verified client certificate for it; in bearer-token fallback mode it answers without a token); all game data (`/files`, `/logs`, `/console`, `/players`) requires authentication. `/metrics` is deliberately never reachable through the mTLS control mux, so a Prometheus scraper is never handed the client cert that would also unlock those authenticated routes.
+- **No unauthenticated game-data exposure**: `/metrics` is on its own listener and answers only to the role `monitoring`, and `/healthz` is outside the auth middleware on the control mux (in mTLS mode the TLS handshake still requires a verified client certificate for it); all game data (`/files`, `/logs`, `/console`, `/players`) requires authentication. `/metrics` is deliberately never reachable through the mTLS control mux, and the control mux refuses the role `monitoring`, so a Prometheus scraper never holds a certificate that unlocks those routes.
 - **Network context**: The agent runs inside the game pod and is reached via service DNS (e.g., `gameserver-pod-0.gameplane-games.svc.cluster.local:8090`). The pod's NetworkPolicy may restrict egress (e.g., games namespace has default-deny-egress); the agent's mod downloads and heartbeat calls must be compatible with that policy.
 
 ## Testing & coverage

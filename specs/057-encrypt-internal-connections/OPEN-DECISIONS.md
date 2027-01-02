@@ -35,7 +35,7 @@ The Ingress controller belongs to the user (ingress-nginx, Traefik, a Gateway AP
 - B. As A, and web also requires a certificate from the controller. Strictest. Installs whose controller cannot present one lose access to the dashboard until they change controller or settings.
 - C. Leave this hop as it is; only connections between two Gameplane parts change.
 
-**Settled (maintainer picked "HTTPS, no client certificate" on the decision card, 2026-12-23):** web serves HTTPS only and does not ask the Ingress controller for a certificate. A certificate for the controller is documented as optional hardening.
+**Settled (maintainer picked "HTTPS, no client certificate" on the decision card, 2026-12-23):** web serves HTTPS only and does not ask the Ingress controller for a certificate. The documentation gives a NetworkPolicy to limit who reaches web; a certificate for the controller as optional hardening was dropped (maintainer, 2026-12-31).
 
 Affects FR-006, FR-035, the allowed-caller table, User Story 5.
 
@@ -61,3 +61,10 @@ Raised by the plan ([research R12](research.md#r12-docker-compose-fr-032)). The 
 **Settled by the maintainer, 2026-12-23: A, HTTPS there too.** The plan was already written for A.
 
 Affects FR-032, FR-035, the Compose rows of `contracts/ports.md`.
+
+## OD-6: Which part may create certificate Secrets in the panel's namespace? (SETTLED: A, maintainer 2026-12-26)
+
+Kubernetes cannot limit "create" to certain names. A part that may create and read Secrets in the panel's namespace could therefore get the login token of any other part there, which `TestHelmInstall_OperatorSecretNamespaceBoundary` refuses for the operator.
+
+- **A (chosen):** a small Pod of its own, `gameplane-pki`, issues the certificates. The operator gains no right and the test stays as it is.
+- **B:** the operator issues them, as first planned, and that line of the test changes.

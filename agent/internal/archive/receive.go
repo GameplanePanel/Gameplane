@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/auth"
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 const (
@@ -250,7 +251,7 @@ func runReceive(ctx context.Context, opts Options, getenv func(string) string, s
 	if err != nil {
 		return reportReceive(opts, receiveSummary{Volumes: []string{}, Error: err.Error()}, stderr)
 	}
-	tlsCfg, err := auth.ServerTLS(opts.Cert, opts.Key, opts.ClientCA)
+	tlsCfg, err := auth.ServerTLS(opts.Cert, opts.Key, opts.ClientCA, auth.Allow(auth.LogRefused, pki.RoleAPI, pki.RoleGateway))
 	if err != nil {
 		return reportReceive(opts, receiveSummary{Volumes: []string{}, Error: "load TLS: " + err.Error()}, stderr)
 	}

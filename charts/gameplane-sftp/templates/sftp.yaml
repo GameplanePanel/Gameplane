@@ -43,8 +43,8 @@ serviceTokenSecret must hold the token created there.
 {{- $hostKeySecret := $sftp.hostKeySecret | default "gameplane-sftp-host-key" }}
 {{- /* The API seeds the same Secret in local mode (presence record). Remote mode always names its own, checked above. */}}
 {{- $tokenSecret := include "gameplane-sftp.tokenSecret" . }}
-{{- $apiURL := ternary (printf "http://gameplane-api.%s.svc" .Release.Namespace) $sftp.apiURL $local }}
-{{- /* /metrics has no authentication: it listens on the pod address only when a ServiceMonitor scrapes it, and never on the public SFTP Service. */}}
+{{- $apiURL := ternary (printf "https://gameplane-api.%s.svc:8443" .Release.Namespace) $sftp.apiURL $local }}
+{{- /* /metrics listens only when a ServiceMonitor scrapes it, for the monitoring certificate, and never on the public SFTP Service. */}}
 {{- $monitor := $sftp.serviceMonitor | default dict }}
 {{- $metrics := $monitor.enabled }}
 {{- /* Generated once: lookup returns the live Secret on install and upgrade; offline renders regenerate it. */}}
@@ -113,9 +113,8 @@ spec:
             - { name: GAMEPLANE_SFTP_HOST_KEY, value: /etc/gameplane/sftp/hostkeys }
             - { name: GAMEPLANE_SFTP_API_URL, value: {{ $apiURL | quote }} }
             {{- if $local }}
-            # Local mode talks to the API Service over the pod network, which has no TLS listener;
-            # the SFTP NetworkPolicy limits this pod's egress to the API pods.
-            - { name: GAMEPLANE_SFTP_ALLOW_INSECURE_API, value: "true" }
+            # Local mode talks to the API Service over mTLS with this endpoint's own certificate.
+            - { name: GAMEPLANE_SFTP_PKI_DIR, value: /etc/gameplane/pki }
             {{- end }}
             - { name: GAMEPLANE_SFTP_SERVICE_TOKEN_FILE, value: /etc/gameplane/sftp-token/token }
             {{- if $sftp.apiCASecret }}
@@ -128,6 +127,7 @@ spec:
             - { name: GAMEPLANE_SFTP_DEFAULT_NAMESPACE, value: {{ splitList "," $install.gamesNamespaces | first | quote }} }
             {{- if $metrics }}
             - { name: GAMEPLANE_SFTP_METRICS_ADDR, value: ":9102" }
+            - { name: GAMEPLANE_SFTP_METRICS_PKI_DIR, value: /etc/gameplane/pki }
             {{- else }}
             - { name: GAMEPLANE_SFTP_METRICS_ADDR, value: "" }
             {{- end }}
@@ -146,6 +146,9 @@ spec:
           volumeMounts:
             - { name: host-key, mountPath: /etc/gameplane/sftp/hostkeys, readOnly: true }
             - { name: service-token, mountPath: /etc/gameplane/sftp-token, readOnly: true }
+            {{- if or $local $metrics }}
+            - { name: pki, mountPath: /etc/gameplane/pki, readOnly: true }
+            {{- end }}
             {{- if $sftp.apiCASecret }}
             - { name: api-ca, mountPath: /etc/gameplane/sftp-ca, readOnly: true }
             {{- end }}
@@ -160,6 +163,11 @@ spec:
             secretName: {{ $tokenSecret | quote }}
             items:
               - { key: token, path: token }
+        {{- if or $local $metrics }}
+        # The Pod waits until the main release's issuer has made it.
+        - name: pki
+          secret: { secretName: gameplane-pki-sftp }
+        {{- end }}
         {{- if $sftp.apiCASecret }}
         - name: api-ca
           secret:
@@ -222,7 +230,11 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-sftp-metrics }
   endpoints:
-    - { port: metrics, interval: 30s, path: /metrics, relabelings: [{ targetLabel: gameplane_component, replacement: sftp }] }
+    - port: metrics
+      interval: 30s
+      path: /metrics
+      {{- include "gameplane-lib.scrapeTLS" (dict "serverName" (printf "gameplane-sftp-metrics.%s.svc" .Release.Namespace)) | nindent 6 }}
+      relabelings: [{ targetLabel: gameplane_component, replacement: sftp }]
 {{- end }}
 {{- if $install.networkPolicies }}
 ---
@@ -266,7 +278,7 @@ spec:
             matchLabels:
               app.kubernetes.io/name: gameplane-api
       ports:
-        - { protocol: TCP, port: 8000 }
+        - { protocol: TCP, port: 8443 }
     {{- else }}
     {{- $hostPort := (urlParse $sftp.apiURL).host | default "" }}
     {{- $apiPort := 443 }}

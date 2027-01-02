@@ -115,10 +115,11 @@ function dropMockWorker(): Plugin {
   };
 }
 
-// API target for the dev server's proxy. Defaults to the standard local
-// process; Playwright live-mode points it at a kubectl port-forward by
-// setting GAMEPLANE_API_URL=http://localhost:18080 before spawning vite.
-const apiTarget = process.env.GAMEPLANE_API_URL ?? "http://localhost:8000";
+// API target for the dev server's proxy: the panel of a cluster behind a
+// port-forward. hack/with-panel.sh opens it for `make web-dev` and hands Node
+// the authority that signed the panel's certificate; Playwright live-mode has
+// a port-forward of its own on 18080.
+const apiTarget = process.env.GAMEPLANE_API_URL ?? "https://localhost:8443";
 const wsTarget = apiTarget.replace(/^http/, "ws");
 
 // htmlBypass returns "/index.html" for HTML navigations (Accept includes

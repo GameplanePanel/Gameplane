@@ -6,12 +6,14 @@ WORKDIR /src
 # i18n (module locales, spec 019) is copied ahead of the operator importing it.
 # bundlefetch (spec 043, shared OCI/cosign/fetch code) is copied after netguard,
 # which it replaces against as well. gameversion (spec 050, custom game
-# versions) and addon (spec 058, add-on presence records) are stdlib-only.
+# versions) and addon (spec 058, add-on presence records) are stdlib-only. pki
+# (spec 057) issues the certificates of the internal connections.
 COPY netguard/ ./netguard/
 COPY i18n/ ./i18n/
 COPY bundlefetch/ ./bundlefetch/
 COPY gameversion/ ./gameversion/
 COPY addon/ ./addon/
+COPY pki/ ./pki/
 COPY gp-module/ ./gp-module/
 COPY themepkg/ ./themepkg/
 COPY operator/go.mod operator/go.sum* ./operator/

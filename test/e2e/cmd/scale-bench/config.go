@@ -12,17 +12,17 @@ import (
 )
 
 type config struct {
-	kubeconfig, kubeContext          string
-	namespace, systemNamespace       string
-	apiURL, adminUser, adminPassFile string
-	out, label                       string
-	steps                            []int
-	viewers, singleOps               int
-	bringupQPS                       float64
-	window, settle, stepTimeout      time.Duration
-	soak, soakCycle, soakQuiet       time.Duration
-	soakServers, realServers         int
-	cleanupOnly, keep, skipRestart   bool
+	kubeconfig, kubeContext                     string
+	namespace, systemNamespace                  string
+	apiURL, apiCAFile, adminUser, adminPassFile string
+	out, label                                  string
+	steps                                       []int
+	viewers, singleOps                          int
+	bringupQPS                                  float64
+	window, settle, stepTimeout                 time.Duration
+	soak, soakCycle, soakQuiet                  time.Duration
+	soakServers, realServers                    int
+	cleanupOnly, keep, skipRestart              bool
 }
 
 // parseSteps parses "10,50,100": positive, strictly increasing.
@@ -52,6 +52,7 @@ func parseFlags(args []string, errOut io.Writer) (config, error) {
 	fs.StringVar(&c.namespace, "namespace", "gameplane-games", "game namespace")
 	fs.StringVar(&c.systemNamespace, "system-namespace", "gameplane-system", "control plane namespace")
 	fs.StringVar(&c.apiURL, "api-url", "", "API base URL")
+	fs.StringVar(&c.apiCAFile, "api-ca-file", "", "file holding the certificate authority of the install (default: the system's)")
 	fs.StringVar(&c.adminUser, "admin-user", "", "admin username")
 	fs.StringVar(&c.adminPassFile, "admin-password-file", "", "file holding the admin password")
 	fs.IntVar(&c.viewers, "viewers", 5, "simulated dashboard users")

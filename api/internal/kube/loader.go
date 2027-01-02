@@ -80,20 +80,3 @@ func ClientFromSecret(ctx context.Context, home *Client, ns, name, key string) (
 	c.kubeconfigDigest = sha256.Sum256(data)
 	return c, nil
 }
-
-// IsKubeNotFound returns true if err represents a Kubernetes NotFound error.
-func IsKubeNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	var statusErr *apierrors.StatusError
-	if errors.As(err, &statusErr) {
-		return statusErr.Status().Code == 404
-	}
-	return false
-}
-
-// IsKubeAlreadyExists returns true if err represents a Kubernetes AlreadyExists error.
-func IsKubeAlreadyExists(err error) bool {
-	return apierrors.IsAlreadyExists(err)
-}

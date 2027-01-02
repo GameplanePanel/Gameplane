@@ -14,7 +14,7 @@ import (
 
 // sidecarTCPPorts are the TCP ports the operator's own containers listen on
 // inside the game pod's network namespace. A template that advertises one of
-// them would publish the sidecar (for 9090, the agent's plain-HTTP metrics
+// them would publish the sidecar (for 9090, the agent's metrics
 // listener) on the game Service, Hostport or tunnel instead of the game.
 var sidecarTCPPorts = map[int32]string{
 	8090: "agent control (mTLS)",

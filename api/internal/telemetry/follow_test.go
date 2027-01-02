@@ -8,13 +8,13 @@ import (
 
 const (
 	followNamespace = "gameplane-system"
-	receiverURL     = "http://gameplane-telemetry-receiver.gameplane-system.svc:8080/ingest"
+	receiverURL     = "https://gameplane-telemetry-receiver.gameplane-system.svc:8443/ingest"
 )
 
 var followDefault = Destination{Kind: KindDefault, URL: "https://telemetry.example.org/ingest", Host: "telemetry.example.org"}
 
 func TestFollow_RecordWinsOnlyOverTheDefault(t *testing.T) {
-	bundled := Destination{Kind: KindBundled, URL: receiverURL, Host: "gameplane-telemetry-receiver.gameplane-system.svc:8080"}
+	bundled := Destination{Kind: KindBundled, URL: receiverURL, Host: "gameplane-telemetry-receiver.gameplane-system.svc:8443"}
 	custom := Destination{Kind: KindCustom, URL: "https://collector.example/in", Host: "collector.example"}
 	cases := []struct {
 		name   string
@@ -40,26 +40,28 @@ func TestFollow_RecordWinsOnlyOverTheDefault(t *testing.T) {
 }
 
 // The record is a ConfigMap anyone with write access to the namespace can
-// edit, and a bundled destination is exempt from the https rule: only the
-// receiver's own Service may be named.
-func TestFollow_IgnoresARecordThatIsNotTheReceiverService(t *testing.T) {
+// edit: only the receiver's own Service may be named, and only over https.
+// Reports wait then: the project default is no stand-in for a receiver that
+// the admin installed.
+func TestFollow_SendsNothingForARecordThatIsNotTheReceiverService(t *testing.T) {
 	for _, record := range []string{
 		"http://collector.lan:9000/ingest",
 		"https://collector.example/ingest",
-		"http://gameplane-telemetry-receiver.other-namespace.svc:8080/ingest",
-		"http://gameplane-telemetry-receiver.gameplane-system.svc.evil.example:8080/ingest",
-		"http://user:secret@gameplane-telemetry-receiver.gameplane-system.svc:8080/ingest",
-		"http://gameplane-api.gameplane-system.svc:8080/ingest",
-		"https://gameplane-telemetry-receiver.gameplane-system.svc:8080/ingest",
+		"https://gameplane-telemetry-receiver.other-namespace.svc:8443/ingest",
+		"https://gameplane-telemetry-receiver.gameplane-system.svc.evil.example:8443/ingest",
+		"https://user:secret@gameplane-telemetry-receiver.gameplane-system.svc:8443/ingest",
+		"https://gameplane-api.gameplane-system.svc:8443/ingest",
+		"http://gameplane-telemetry-receiver.gameplane-system.svc:8080/ingest",
 		"://bad",
+		"unreadable",
 	} {
-		if got := Follow(followDefault, followNamespace, func() string { return record })(); got != followDefault {
-			t.Errorf("record %q: destination = %+v, want the default", record, got)
+		if got := Follow(followDefault, followNamespace, func() string { return record })(); got != (Destination{Kind: KindNone}) {
+			t.Errorf("record %q: destination = %+v, want none", record, got)
 		}
 	}
 	// Without a namespace of its own the API cannot tell which Service is its receiver.
-	if got := Follow(followDefault, "", func() string { return receiverURL })(); got != followDefault {
-		t.Errorf("empty namespace: destination = %+v, want the default", got)
+	if got := Follow(followDefault, "", func() string { return receiverURL })(); got != (Destination{Kind: KindNone}) {
+		t.Errorf("empty namespace: destination = %+v, want none", got)
 	}
 }
 

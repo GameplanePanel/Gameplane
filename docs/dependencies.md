@@ -1,8 +1,8 @@
 # Dependency report
 
 This is a component-by-component inventory of Gameplane's third-party
-dependencies and why each one is there. It covers all 16 Go modules that
-share `go.work` (`netguard`, `gameaction`, `gameproto`, `gameversion`, `addon`, `telemetryschema`, `themepkg`,
+dependencies and why each one is there. It covers all 17 Go modules that
+share `go.work` (`netguard`, `gameaction`, `gameproto`, `gameversion`, `addon`, `pki`, `telemetryschema`, `themepkg`,
 `bundlefetch`, `i18n`, `operator`, `api`, `agent`, `telemetry-receiver` [optional], `sentinel` [optional],
 `gp-module`, `test/e2e`), the split component submodules `mcp-server` [optional],
 `audit-syslog-bridge` [optional], `tunnel` [optional], `capture-sidecar` [optional], `dns` [optional] and `sftp` [optional]
@@ -281,7 +281,7 @@ chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
 
 **Confirmed policy**: `k8s.io/metrics` is not imported anywhere in `api/`
 (`grep -rn "k8s.io/metrics" api/` returns nothing but the explanatory
-comments). `internal/handlers/cluster.go` reads the metrics-server
+comments). `internal/handlers/cluster_nodes.go` reads the metrics-server
 aggregated API (`/apis/metrics.k8s.io/v1beta1/nodes`) via
 `h.k.Typed.CoreV1().RESTClient().Get().AbsPath(...).DoRaw(ctx)` — a raw
 REST call over the existing typed client-go clientset — specifically to
@@ -372,8 +372,8 @@ handshake. Direct deps from `sentinel/go.mod` (excluding the local
 
 | Dependency | Version | Why |
 |---|---|---|
-| `k8s.io/apimachinery` | v0.37.4 | `main.go` — typed/unstructured plumbing for reading the target `GameServer`'s status and idle/wake fields | <!-- doc-versions: dependency -->
-| `k8s.io/client-go` | v0.37.4 | `main.go` — in-cluster client used to read `GameServer` status and patch it to trigger a wake | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.4 | `waker.go` — typed/unstructured plumbing for reading the target `GameServer`'s status and idle/wake fields | <!-- doc-versions: dependency -->
+| `k8s.io/client-go` | v0.37.4 | `waker.go` — in-cluster client used to read `GameServer` status and patch it to trigger a wake | <!-- doc-versions: dependency -->
 
 ### capture-sidecar
 
@@ -558,7 +558,7 @@ The Helm chart itself (`charts/gameplane/Chart.yaml`) declares no chart dependen
 
 - **No `k8s.io/metrics` module.** `api/` deliberately avoids adding
   `k8s.io/metrics` as a dependency for the one place it needs
-  metrics-server data (`internal/handlers/cluster.go`'s node CPU/mem
+  metrics-server data (`internal/handlers/cluster_nodes.go`'s node CPU/mem
   panel): it issues a raw `GET /apis/metrics.k8s.io/v1beta1/nodes` through
   the existing typed client-go clientset's `RESTClient()` instead. Adding a
   new module for a single read-only GET was judged not worth the extra

@@ -28,7 +28,7 @@ The same three rules hold for every add-on:
 
 - **The release name is the chart name.** Another name is refused.
 - **The namespace is the one of the `gameplane` release.** Another namespace is refused.
-- **The version is the version of the main chart.** A different minor version is refused.
+- **The version is the version of the main chart.** A different minor version is refused, and so is an add-on that is newer than the main chart: upgrade the main chart first.
 
 The add-on reads the rest from the main install: image registry, tag and pull secrets, namespaces, and whether network policies are on. The panel notices the add-on within two minutes, without a restart.
 

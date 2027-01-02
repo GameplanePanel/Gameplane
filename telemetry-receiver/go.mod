@@ -3,15 +3,18 @@ module github.com/GameplanePanel/gameplane/telemetry-receiver
 go 1.27.0
 
 require (
+	github.com/GameplanePanel/gameplane/pki v0.0.0-00010101000000-000000000000
 	github.com/GameplanePanel/gameplane/telemetryschema v0.0.0-00010101000000-000000000000
 	github.com/prometheus/client_golang v1.25.0
 	golang.org/x/mod v0.44.0
 	modernc.org/sqlite v1.64.0
 )
 
-// telemetryschema is an in-repo module (no published version); resolve it
+// pki and telemetryschema are in-repo modules (no published version); resolve them
 // locally both inside the go.work workspace and for standalone
 // `go build ./telemetry-receiver/...`.
+replace github.com/GameplanePanel/gameplane/pki => ../pki
+
 replace github.com/GameplanePanel/gameplane/telemetryschema => ../telemetryschema
 
 require (
@@ -20,6 +23,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
+	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect

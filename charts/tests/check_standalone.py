@@ -331,7 +331,14 @@ def main():
         # Every part of the monitoring add-on is on by default.
         with built("gameplane-monitoring") as monitoring:
             objects = beside(monitoring, objects, release="gameplane-monitoring")
+        # The certificate issuer (spec 057) is the one part with a Kubernetes
+        # permission: a Role in the release namespace. The panel still has none.
+        issuer = {(kind, "gameplane-pki") for kind in ("NetworkPolicy", "Role", "RoleBinding")}
+        assert one(objects, "RoleBinding", "gameplane-pki")["subjects"] == [
+            {"kind": "ServiceAccount", "name": "gameplane-pki", "namespace": "gameplane-system"}]
         for obj in objects:
+            if (obj["kind"], obj["metadata"]["name"]) in issuer:
+                continue
             assert obj["kind"] not in {"ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding", "Namespace", "ModuleSource", "NetworkPolicy", "PodMonitor", "PrometheusRule", "Job"}, obj
             assert "operator" not in obj["metadata"]["name"], obj
             assert not obj["metadata"]["name"].startswith("gameplane-agent"), obj
@@ -349,13 +356,16 @@ def main():
         assert not any(arg.startswith("--agent-") for arg in container["args"])
         # The add-on presence records (spec 058) are optional ConfigMap mounts:
         # the panel reads them as files and still holds no Kubernetes token.
-        assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"}] + [
+        # Its own certificate (spec 057) is a file too.
+        assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"},
+                                             {"name": "pki", "mountPath": "/etc/gameplane/pki", "readOnly": True}] + [
             {"name": f"addon-{name}", "mountPath": f"/etc/gameplane/addons/{name}", "readOnly": True} for name in ADDONS
         ] + [{"name": "addon-migration", "mountPath": "/etc/gameplane/addon-migration", "readOnly": True},
              {"name": "addon-audit-bridge-token", "mountPath": "/etc/gameplane/addon-secrets/audit-syslog-bridge", "readOnly": True}]
         assert pod["volumes"] == [
             {"name": "data", "persistentVolumeClaim": {"claimName": "gameplane-api-data"}},
             {"name": "panel-key", "persistentVolumeClaim": {"claimName": "gameplane-api-key"}},
+            {"name": "pki", "secret": {"secretName": "gameplane-pki-api"}},
         ] + [
             {"name": f"addon-{name}", "configMap": {"name": f"gameplane-addon-{name}", "optional": True}} for name in ADDONS
         ] + [{"name": "addon-migration", "configMap": {"name": "gameplane-addon-migration", "optional": True}},
@@ -407,7 +417,8 @@ def main():
     remote = render({"api": {"enabled": False}}, include_crds=True)
     assert_hook_crds(remote)
     one(remote, "Deployment", "gameplane-operator")
-    one(remote, "Secret", "gameplane-agent-ca")
+    # The operator makes the CA at run time, so the render holds none (spec 057).
+    assert not any(obj["kind"] == "Secret" and obj["metadata"]["name"].startswith("gameplane-agent-") for obj in remote)
     assert not any(obj["metadata"]["name"] in {"gameplane-api", "gameplane-web"} for obj in remote)
     disabled = render({"operator": {"enabled": False}}, include_crds=True)
     assert_crds(disabled, set())

@@ -15,8 +15,8 @@
 #   SCALE_BENCH_VALUES        extra Helm values file, for example larger resources
 #   SCALE_BENCH_KIND_CONFIG   kind config file, for example to restrict oom_score_adj
 #                             in an environment without CAP_SYS_RESOURCE
-#   SCALE_BENCH_API_URL       base URL of the API on a named cluster (default: port 30080 of
-#                             a node's internal address, which this machine must reach)
+#   SCALE_BENCH_API_URL       https://host:port of the API on a named cluster (default: port 30080
+#                             of a node's internal address, which this machine must reach)
 #   SCALE_BENCH_OUT           result directory (default tmp/scale-bench in the repository)
 set -euo pipefail
 
@@ -104,7 +104,7 @@ spec:
   selector: $(kubectl get service -n gameplane-system gameplane-api -o jsonpath='{.spec.selector}')
   ports:
     - port: 8000
-      targetPort: http
+      targetPort: ingress
       nodePort: ${NODE_PORT}
 EOF
 }
@@ -127,21 +127,27 @@ run() {
     if [ -z "${api_url}" ]; then
         node_ip="$(kubectl get nodes --selector 'type!=kwok' \
             -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
-        api_url="http://${node_ip%% *}:${NODE_PORT}"
+        api_url="https://${node_ip%% *}:${NODE_PORT}"
     fi
+    mkdir -p "${OUT}"
+    # The panel serves HTTPS with a certificate of the install's own authority,
+    # for the name of its Service and not for a node's address.
+    kubectl get configmap -n gameplane-system gameplane-ca-bundle -o jsonpath='{.data.ca\.crt}' > "${OUT}/ca.crt"
+    local address="${api_url#*://}"
+    address="${address%%/*}"
     # The nodes open the port a moment after `up` created it.
-    curl --fail --silent --show-error --max-time 10 --retry 10 --retry-delay 2 --retry-all-errors --output /dev/null "${api_url}/healthz" || {
+    curl --fail --silent --show-error --max-time 10 --retry 10 --retry-delay 2 --retry-all-errors --output /dev/null \
+        --cacert "${OUT}/ca.crt" --connect-to "::${address}" https://gameplane-api/healthz || {
         echo "cannot reach the API at ${api_url}; set SCALE_BENCH_API_URL" >&2
         return 1
     }
-    mkdir -p "${OUT}"
     pass_file="$(mktemp)"
     head -c 24 /dev/urandom | base64 | tr -d '/+=\n' > "${pass_file}"
     kubectl exec -i -n gameplane-system deploy/gameplane-api -- \
         /api bootstrap-admin --username=scale-bench-admin --password-stdin --force < "${pass_file}"
     (cd "${REPO}/test/e2e" && go build -o "${OUT}/scale-bench" ./cmd/scale-bench)
     "${OUT}/scale-bench" --context "${KUBE_CONTEXT}" \
-        --api-url "${api_url}" \
+        --api-url "${api_url}" --api-ca-file "${OUT}/ca.crt" \
         --admin-user scale-bench-admin --admin-password-file "${pass_file}" \
         --out "${OUT}" ${extra[@]+"${extra[@]}"} "$@"
 }

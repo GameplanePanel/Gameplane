@@ -31,7 +31,8 @@ const (
 	betaReceiverImage = "ghcr.io/valgulnecron/gameplane/telemetry-receiver:v0.2.0-beta.8"
 )
 
-// receiverScrape reads the bundled receiver's /metrics on its dashboard port.
+// receiverScrape reads a receiver's /metrics. token is for one that runs
+// without the chart's certificates and serves them on its dashboard port.
 type receiverScrape struct {
 	port  int
 	token string

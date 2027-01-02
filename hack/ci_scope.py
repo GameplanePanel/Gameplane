@@ -34,9 +34,9 @@ FORCE_ALL_FILES = {
 FORCE_ALL_PREFIXES = (".github/actions/",)
 # Mirrors the e2e-go matrix buckets in .github/workflows/ci.yaml.
 E2E_BUCKETS = ["operator", "api-auth", "api-roles", "api-rbac", "api-agent", "api-mods",
-               "telemetry", "optional-components", "restricted-workloads", "wake-hostport", "network-isolation", "management-placement", "backup-preparation", "backup-archives", "monitoring", "recovery", "standalone", "sftp", "themes", "dns", "addons", "bundled-db", "bundled-db-single",
+               "telemetry", "optional-components", "restricted-workloads", "wake-hostport", "network-isolation", "management-placement", "backup-preparation", "backup-archives", "monitoring", "recovery", "standalone", "sftp", "themes", "dns", "addons", "bundled-db", "internal-tls", "bundled-db-single",
                "features-servers", "features-content", "features-network", "features-alerts", "features-access", "features-clusters", "features-storage"]
-E2E_AMD64_ONLY = {"wake-hostport", "network-isolation", "management-placement", "backup-preparation", "backup-archives", "monitoring", "recovery", "standalone", "sftp", "themes", "dns", "addons", "bundled-db",
+E2E_AMD64_ONLY = {"wake-hostport", "network-isolation", "management-placement", "backup-preparation", "backup-archives", "monitoring", "recovery", "standalone", "sftp", "themes", "dns", "addons", "bundled-db", "internal-tls",
                   "features-servers", "features-content", "features-network", "features-alerts", "features-access", "features-clusters", "features-storage"}
 SUITES_FILE = "test/e2e/suite-components.json"
 # Paths no Go e2e test reads. Their own jobs keep their paths-filter gates.

@@ -10,8 +10,7 @@ the namespace of Prometheus.
 {{- if and $install.operatorEnabled $install.networkPolicies }}
 {{- range $namespace := splitList "," $install.gamesNamespaces }}
 ---
-# F-216: opens only the agent's plain-HTTP metrics port 9090, never the
-# mTLS control port 8090; rationale in agent/specs.md's /metrics section.
+# F-216: opens only the agent's metrics port 9090, never the control port 8090.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -38,7 +37,7 @@ spec:
       app.kubernetes.io/name: gameplane-tunnel
   policyTypes: [Ingress]
   ingress:
-    {{- include "gameplane-lib.scrapeIngress" (dict "selector" $selector "port" 8091) | nindent 4 }}
+    {{- include "gameplane-lib.scrapeIngress" (dict "selector" $selector "port" 9092) | nindent 4 }}
 {{- end }}
 {{- end }}
 {{- if gt (int $install.databaseInstances) 0 }}

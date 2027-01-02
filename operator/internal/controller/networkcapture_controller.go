@@ -137,6 +137,7 @@ type NetworkCaptureReconciler struct {
 	ProtectedNamespaces              []string
 	AgentCASecretName                string
 	AgentCASecretNamespace           string
+	InstallCertificates              *InstallCertificates
 	CaptureSidecarImage              string
 	ImagePullPolicies                map[string]corev1.PullPolicy
 	CaptureDefaultMaxDurationSeconds int64
@@ -349,7 +350,7 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 
 		// Concurrency lock: exactly one Pending/Running capture may exist per
 		// GameServer at a time, and this reconciler is the sole authority for
-		// that invariant — api/internal/handlers/capture.go's own check
+		// that invariant — api/internal/handlers/capture_start.go's own check
 		// (hasActiveCapture) is a best-effort fast path only, since two
 		// concurrent create requests can both pass it before either CR
 		// exists. Enforce the lock by determining the earliest-created
@@ -1098,7 +1099,8 @@ func (r *NetworkCaptureReconciler) expireCapture(ctx context.Context, nc *gamepl
 // buildCaptureEphemeralContainer definition GameServerReconciler does, so
 // the two injection paths can never produce different container specs.
 func (r *NetworkCaptureReconciler) injectCaptureContainer(ctx context.Context, pod *corev1.Pod, serverUID string) error {
-	pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, buildCaptureEphemeralContainer(r.CaptureSidecarImage, serverUID, r.ImagePullPolicies))
+	pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, withCaptureCertificate(pod,
+		buildCaptureEphemeralContainer(r.CaptureSidecarImage, serverUID, r.ImagePullPolicies)))
 
 	// spec.ephemeralContainers is only mutable through the pods/ephemeralcontainers
 	// subresource — a plain Update on the main pod resource is rejected by the

@@ -233,6 +233,7 @@
       }
     },
     "offlineCertificates": {
+      "description": "No longer used: the main install issues the certificates.",
       "type": "boolean"
     },
     "main": {
