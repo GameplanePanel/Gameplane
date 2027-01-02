@@ -103,6 +103,17 @@ type PlayerActions struct {
 	// Query reads the online player count over a server query protocol
 	// instead of the console. The heartbeat prefers it when set.
 	Query *PlayerQuery `json:"query,omitempty"`
+	// Operators locates the game's operator list on the data mount.
+	Operators *OperatorList `json:"operators,omitempty"`
+}
+
+// OperatorList mirrors spec.capabilities.players.operators: a JSON file,
+// relative to the data mount, that holds an array of objects.
+type OperatorList struct {
+	File string `json:"file"`
+	// NameKey and IDKey default to "name" and "uuid".
+	NameKey string `json:"nameKey,omitempty"`
+	IDKey   string `json:"idKey,omitempty"`
 }
 
 // PlayerQuery mirrors spec.capabilities.players.query: a server query
@@ -153,6 +164,16 @@ type Quiesce struct {
 	// (matched case-insensitively), fails the step even though the
 	// command returned.
 	FailurePattern string `json:"failurePattern,omitempty"`
+	// Replies names the reply that confirms each command. A backup pauses
+	// saving only when every command has one.
+	Replies []QuiesceReply `json:"replies,omitempty"`
+}
+
+// QuiesceReply is the reply that confirms one quiesce or unquiesce command.
+// Pattern must match the whole trimmed reply.
+type QuiesceReply struct {
+	Command string `json:"command"`
+	Pattern string `json:"pattern"`
 }
 
 // Parse decodes the GAMEPLANE_CAPABILITIES env value. Empty input means

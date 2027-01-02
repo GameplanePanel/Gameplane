@@ -308,6 +308,8 @@ This section covers the Mods, Modpacks, Backups and Settings tabs. Spec 039 adds
 
 ### Modpacks tab (specs 035 and 039)
 
+The tab is offered when the active loader fits a provider's packs: `modpacks.loaders` when the module declares it, else every loader for dependency packs and fabric, forge, neoforge and quilt for image-installed packs (`lib/capabilities.ts`).
+
 `GET /servers/{name}/modpack` returns the visible active pack and current progress. Installation requires `content.view`, `content.browse` and the applicable install or replace operation. The active card can offer removal with `content.packRemove` even when the original provider is no longer declared. Removal needs no registry search.
 
 - An environment provider selects a pack for the game launcher. Show a version picker, the change summary and any game version switch. The active card tracks application and removal, including backup failure. The missing-files notice offers authorized manual recovery guidance.

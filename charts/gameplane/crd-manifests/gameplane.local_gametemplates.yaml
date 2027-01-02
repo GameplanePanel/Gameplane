@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: 578ff2fa740f153477b2c62fb84e53c26a0d37dce39d3e4962e6df20f0c387f7
+    gameplane.local/crd-bundle-sha256: 2008c0a1b71755b6193086365cf56fcc22270bf104d5e98c593366e4b5c22718
     controller-gen.kubebuilder.io/version: v0.23.0
   name: gametemplates.gameplane.local
 spec:
@@ -514,6 +514,15 @@ spec:
                                       x-kubernetes-validations:
                                       - message: installMarkers entries must be relative to the data mount and must not contain '..'
                                         rule: self.all(p, !p.startsWith('/') && !p.contains('..'))
+                                    loaders:
+                                      description: Loaders lists the loaders, keys of capabilities.mods.loaders, that can run this provider's packs (e.g. ["fabric", "forge"]).
+                                      items:
+                                        maxLength: 64
+                                        minLength: 1
+                                        type: string
+                                      maxItems: 16
+                                      type: array
+                                      x-kubernetes-list-type: set
                                     missingFilesPath:
                                       description: MissingFilesPath is the file, relative to the data mount, where the image lists files that need a manual download (e.g. "MODS_NEED_DOWNLOAD.txt").
                                       maxLength: 128
@@ -622,6 +631,30 @@ spec:
                         required:
                         - command
                         type: object
+                      operators:
+                        description: Operators reads the game's configured operators (admins) from a file on the data mount, for the Players tab.
+                        properties:
+                          file:
+                            description: File is the path of the list, relative to the data mount (e.g. "ops.json").
+                            maxLength: 128
+                            minLength: 1
+                            type: string
+                            x-kubernetes-validations:
+                            - message: file must be relative to the data mount and must not contain '..'
+                              rule: '!self.startsWith(''/'') && !self.contains(''..'')'
+                          idKey:
+                            default: uuid
+                            description: IDKey is the key that holds the operator's account ID.
+                            maxLength: 64
+                            type: string
+                          nameKey:
+                            default: name
+                            description: NameKey is the key that holds the operator's name.
+                            maxLength: 64
+                            type: string
+                        required:
+                        - file
+                        type: object
                       query:
                         description: Query reads the online player count from a server query protocol instead of the console, for games with no console that lists players (Valheim has no RCON at all).
                         properties:
@@ -681,6 +714,30 @@ spec:
                           type: string
                         minItems: 1
                         type: array
+                      replies:
+                        description: Replies names the reply that confirms each command above.
+                        items:
+                          description: QuiesceReply is the console reply that confirms one quiesce or unquiesce command.
+                          properties:
+                            command:
+                              description: Command is the command as written in quiesce or unquiesce.
+                              maxLength: 256
+                              minLength: 1
+                              type: string
+                            pattern:
+                              description: Pattern is a case-sensitive regex that must match the whole reply, without its leading and trailing spaces.
+                              maxLength: 512
+                              minLength: 1
+                              type: string
+                          required:
+                          - command
+                          - pattern
+                          type: object
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - command
+                        x-kubernetes-list-type: map
                       unquiesce:
                         description: Unquiesce runs after the snapshot (e.g. ["save-on"]).
                         items:
@@ -1227,6 +1284,42 @@ spec:
                 description: Image is the default container image (e.g. "itzg/minecraft-server:2025.1.0").
                 minLength: 1
                 type: string
+              jvm:
+                description: JVM names the env vars through which the game image takes its Java startup options.
+                properties:
+                  defaultHeap:
+                    description: DefaultHeap is the size the image uses when none of these envs is set (e.g. "1G").
+                    maxLength: 32
+                    pattern: ^[0-9]+[kKmMgGtT]?$
+                    type: string
+                  heapEnv:
+                    description: HeapEnv is the env the image reads for each of the two sizes that is not set (e.g. "MEMORY").
+                    maxLength: 253
+                    pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                    type: string
+                  initialHeapEnv:
+                    description: InitialHeapEnv takes the initial heap size (e.g. "INIT_MEMORY").
+                    maxLength: 253
+                    pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                    type: string
+                  maximumHeapEnv:
+                    description: MaximumHeapEnv takes the maximum heap size (e.g. "MAX_MEMORY").
+                    maxLength: 253
+                    pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                    type: string
+                  optionEnvs:
+                    description: OptionEnvs take other Java options (e.g. "JVM_OPTS").
+                    items:
+                      maxLength: 253
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - initialHeapEnv
+                - maximumHeapEnv
+                type: object
               logPath:
                 description: LogPath is the file holding the game's primary log, as seen from inside the pod (e.g. "/data/logs/latest.log").
                 type: string

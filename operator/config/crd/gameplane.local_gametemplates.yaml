@@ -797,6 +797,20 @@ spec:
                                       - message: installMarkers entries must be relative
                                           to the data mount and must not contain '..'
                                         rule: self.all(p, !p.startsWith('/') && !p.contains('..'))
+                                    loaders:
+                                      description: |-
+                                        Loaders lists the loaders, keys of capabilities.mods.loaders, that can
+                                        run this provider's packs (e.g. ["fabric", "forge"]). The Modpacks tab
+                                        is offered only while the active version uses one of them. When empty,
+                                        packs installed as dependency mods fit every declared loader, and packs
+                                        installed through RefEnv fit Fabric, Forge, NeoForge and Quilt.
+                                      items:
+                                        maxLength: 64
+                                        minLength: 1
+                                        type: string
+                                      maxItems: 16
+                                      type: array
+                                      x-kubernetes-list-type: set
                                     missingFilesPath:
                                       description: |-
                                         MissingFilesPath is the file, relative to the data mount, where the
@@ -965,6 +979,37 @@ spec:
                         required:
                         - command
                         type: object
+                      operators:
+                        description: |-
+                          Operators reads the game's configured operators (admins) from a file
+                          on the data mount, for the Players tab. It needs no console.
+                        properties:
+                          file:
+                            description: |-
+                              File is the path of the list, relative to the data mount
+                              (e.g. "ops.json"). A missing file means the server has no operators.
+                            maxLength: 128
+                            minLength: 1
+                            type: string
+                            x-kubernetes-validations:
+                            - message: file must be relative to the data mount and
+                                must not contain '..'
+                              rule: '!self.startsWith(''/'') && !self.contains(''..'')'
+                          idKey:
+                            default: uuid
+                            description: IDKey is the key that holds the operator's
+                              account ID.
+                            maxLength: 64
+                            type: string
+                          nameKey:
+                            default: name
+                            description: NameKey is the key that holds the operator's
+                              name.
+                            maxLength: 64
+                            type: string
+                        required:
+                        - file
+                        type: object
                       query:
                         description: |-
                           Query reads the online player count from a server query protocol
@@ -1050,6 +1095,43 @@ spec:
                           type: string
                         minItems: 1
                         type: array
+                      replies:
+                        description: |-
+                          Replies names the reply that confirms each command above. A backup
+                          pauses saving only when every quiesce and unquiesce command has one:
+                          without a known reply the agent cannot tell a paused game from a
+                          failed command, so it reports the game as unsupported and copies the
+                          files live.
+                        items:
+                          description: |-
+                            QuiesceReply is the console reply that confirms one quiesce or unquiesce
+                            command.
+                          properties:
+                            command:
+                              description: Command is the command as written in quiesce
+                                or unquiesce.
+                              maxLength: 256
+                              minLength: 1
+                              type: string
+                            pattern:
+                              description: |-
+                                Pattern is a case-sensitive regex that must match the whole reply,
+                                without its leading and trailing spaces. A resume command can be
+                                repeated, so its pattern also has to accept the reply of a game that
+                                is already saving (e.g. "Automatic saving is now enabled|Saving is
+                                already turned on").
+                              maxLength: 512
+                              minLength: 1
+                              type: string
+                          required:
+                          - command
+                          - pattern
+                          type: object
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - command
+                        x-kubernetes-list-type: map
                       unquiesce:
                         description: Unquiesce runs after the snapshot (e.g. ["save-on"]).
                         items:
@@ -1845,6 +1927,55 @@ spec:
                   override. Can be overridden by GameServer.
                 minLength: 1
                 type: string
+              jvm:
+                description: |-
+                  JVM names the env vars through which the game image takes its Java
+                  startup options. The Settings tab then groups the ConfigSchema fields
+                  that set them, previews the heap options and rejects an initial heap
+                  above the maximum. Set it only when the image turns these envs into
+                  Java options.
+                properties:
+                  defaultHeap:
+                    description: |-
+                      DefaultHeap is the size the image uses when none of these envs is set
+                      (e.g. "1G").
+                    maxLength: 32
+                    pattern: ^[0-9]+[kKmMgGtT]?$
+                    type: string
+                  heapEnv:
+                    description: |-
+                      HeapEnv is the env the image reads for each of the two sizes that is
+                      not set (e.g. "MEMORY").
+                    maxLength: 253
+                    pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                    type: string
+                  initialHeapEnv:
+                    description: InitialHeapEnv takes the initial heap size (e.g.
+                      "INIT_MEMORY").
+                    maxLength: 253
+                    pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                    type: string
+                  maximumHeapEnv:
+                    description: MaximumHeapEnv takes the maximum heap size (e.g.
+                      "MAX_MEMORY").
+                    maxLength: 253
+                    pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                    type: string
+                  optionEnvs:
+                    description: |-
+                      OptionEnvs take other Java options (e.g. "JVM_OPTS"). Their settings
+                      are shown in the same group.
+                    items:
+                      maxLength: 253
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - initialHeapEnv
+                - maximumHeapEnv
+                type: object
               logPath:
                 description: |-
                   LogPath is the file holding the game's primary log, as seen from

@@ -125,6 +125,9 @@ export interface ModProviderDecl {
 export interface ModpackDecl {
   // Effective-template responses disclose the workflow without exposing environment variables.
   mode?: "env" | "deps";
+  // Loaders that can run this provider's packs; empty = every loader for a
+  // deps-mode pack.
+  loaders?: string[];
   refEnv?: string;
   versionEnv?: string;
   apiKeyEnv?: string;
@@ -423,6 +426,16 @@ export interface RegistryVersion {
   files: RegistryFile[];
 }
 
+export interface JVMDecl {
+  initialHeapEnv: string;
+  maximumHeapEnv: string;
+  // Read for each of the two sizes that is not set.
+  heapEnv?: string;
+  // Used when none of these envs is set.
+  defaultHeap?: string;
+  optionEnvs?: string[];
+}
+
 export interface GameTemplate {
   metadata: ObjectMeta;
   spec: {
@@ -468,6 +481,8 @@ export interface GameTemplate {
     // Default pod shutdown time for this game, in seconds (1–600).
     terminationGracePeriodSeconds?: number;
     capabilities?: GameCapabilities;
+    // Env vars through which the game image takes its Java startup options.
+    jvm?: JVMDecl;
     configSchema?: Array<{
       name: string;
       displayName?: string;

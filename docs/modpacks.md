@@ -13,7 +13,7 @@ fields in [Modpacks (`providers[].modpacks`)](module-authoring.md#modpacks-provi
 | Module | Registries | How a pack is installed |
 | --- | --- | --- |
 | `minecraft-java` | Modrinth, CurseForge, FTB | The server pins one pack and its image installs it at start. This page describes this case. |
-| `valheim` | Thunderstore | Not yet from the dashboard: the module declares Thunderstore packs, but the **Modpacks** tab is hidden for its BepInEx loader. Install the pack's mods one by one in the **Mods** tab. Turn on **Enable BepInEx mods** in the game configuration first. |
+| `valheim` | Thunderstore | Each mod of the pack is installed in the server's mods folder, and nothing is pinned. Turn on **Enable BepInEx mods** in the game configuration first. |
 | `cs2` | Steam Workshop | The server gets the collection's ID and loads the collection when it starts. Read [Workshop collections for Counter-Strike 2](#workshop-collections-for-counter-strike-2). |
 
 For Minecraft, the server must run Fabric, Forge, NeoForge or Quilt. The

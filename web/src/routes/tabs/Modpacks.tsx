@@ -144,10 +144,10 @@ export function ModpacksTab({
   const gv = control && resolveGameVersion(control.versionChoices, versionChoice(String(version.data?.fields.version ?? "")));
   const loaderLabel = gv?.loader ? gv.loader.charAt(0).toUpperCase() + gv.loader.slice(1) : "";
   const gameVersion = gv && (gv.gameVersion ?? tmpl?.spec.versions?.find(entry => entry.id === gv.id)?.gameVersion);
-  const mcVersionLabel = gameVersion
-    ? intl.formatMessage({ id: "web.routes.tabs.modpacks.minecraft_version", defaultMessage: "Minecraft {version}", description: "Modpacks: label for the server's Minecraft version in the active modpack card; {version} is the version number" }, { version: gameVersion })
-    : "";
-  const mcLabel = [mcVersionLabel, loaderLabel].filter(Boolean).join(" · ");
+  // "Minecraft (Java Edition)" reads as "Minecraft 1.21.1".
+  const gameName = tmpl?.spec.displayName?.replace(/\s*\([^()]*\)\s*$/, "");
+  const gameVersionLabel = gameVersion ? [gameName, gameVersion].filter(Boolean).join(" ") : "";
+  const mcLabel = [gameVersionLabel, loaderLabel].filter(Boolean).join(" · ");
   const currentVersionId = gv?.id;
 
   const installMut = useMutation({

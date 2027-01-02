@@ -189,6 +189,14 @@ type GameTemplateSpec struct {
 	// +optional
 	ConfigSchema []ConfigField `json:"configSchema,omitempty"`
 
+	// JVM names the env vars through which the game image takes its Java
+	// startup options. The Settings tab then groups the ConfigSchema fields
+	// that set them, previews the heap options and rejects an initial heap
+	// above the maximum. Set it only when the image turns these envs into
+	// Java options.
+	// +optional
+	JVM *JVMSpec `json:"jvm,omitempty"`
+
 	// ConfigFiles declares files the operator renders from the resolved
 	// config values and places under Storage.MountPath before the game
 	// starts. Rendered contents are stored in an owned `<server>-files`
@@ -754,6 +762,18 @@ type ModpackSpec struct {
 	// +optional
 	Env []corev1.EnvVar `json:"env,omitempty"`
 
+	// Loaders lists the loaders, keys of capabilities.mods.loaders, that can
+	// run this provider's packs (e.g. ["fabric", "forge"]). The Modpacks tab
+	// is offered only while the active version uses one of them. When empty,
+	// packs installed as dependency mods fit every declared loader, and packs
+	// installed through RefEnv fit Fabric, Forge, NeoForge and Quilt.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=64
+	// +listType=set
+	// +optional
+	Loaders []string `json:"loaders,omitempty"`
+
 	// VersionEnv is the game-image env the operator sets to the pinned pack
 	// version id (e.g. "MODRINTH_VERSION", "CF_FILE_ID",
 	// "FTB_MODPACK_VERSION_ID"). Required for env-mode packs that support
@@ -1078,6 +1098,34 @@ type PlayerActionsSpec struct {
 	// list and moderation still use the console.
 	// +optional
 	Query *PlayerQuerySpec `json:"query,omitempty"`
+
+	// Operators reads the game's configured operators (admins) from a file
+	// on the data mount, for the Players tab. It needs no console.
+	// +optional
+	Operators *OperatorListSpec `json:"operators,omitempty"`
+}
+
+// OperatorListSpec locates the game's operator list: a JSON file that holds
+// an array of objects, one for each operator.
+type OperatorListSpec struct {
+	// File is the path of the list, relative to the data mount
+	// (e.g. "ops.json"). A missing file means the server has no operators.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:XValidation:rule="!self.startsWith('/') && !self.contains('..')",message="file must be relative to the data mount and must not contain '..'"
+	File string `json:"file"`
+
+	// NameKey is the key that holds the operator's name.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:default=name
+	// +optional
+	NameKey string `json:"nameKey,omitempty"`
+
+	// IDKey is the key that holds the operator's account ID.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:default=uuid
+	// +optional
+	IDKey string `json:"idKey,omitempty"`
 }
 
 // PlayerQuerySpec reads the player count over a game server query protocol.
@@ -1166,6 +1214,35 @@ type QuiesceSpec struct {
 	// the command itself returned successfully.
 	// +optional
 	FailurePattern string `json:"failurePattern,omitempty"`
+
+	// Replies names the reply that confirms each command above. A backup
+	// pauses saving only when every quiesce and unquiesce command has one:
+	// without a known reply the agent cannot tell a paused game from a
+	// failed command, so it reports the game as unsupported and copies the
+	// files live.
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=map
+	// +listMapKey=command
+	// +optional
+	Replies []QuiesceReply `json:"replies,omitempty"`
+}
+
+// QuiesceReply is the console reply that confirms one quiesce or unquiesce
+// command.
+type QuiesceReply struct {
+	// Command is the command as written in quiesce or unquiesce.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	Command string `json:"command"`
+
+	// Pattern is a case-sensitive regex that must match the whole reply,
+	// without its leading and trailing spaces. A resume command can be
+	// repeated, so its pattern also has to accept the reply of a game that
+	// is already saving (e.g. "Automatic saving is now enabled|Saving is
+	// already turned on").
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	Pattern string `json:"pattern"`
 }
 
 // LifecycleSpec declares command sequences the agent runs over RCON to
@@ -1453,6 +1530,43 @@ type AgentSpec struct {
 	// Resources overrides agent resources.
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+}
+
+// JVMSpec names the env vars through which the game image takes its Java
+// startup options.
+type JVMSpec struct {
+	// InitialHeapEnv takes the initial heap size (e.g. "INIT_MEMORY").
+	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
+	// +kubebuilder:validation:MaxLength=253
+	InitialHeapEnv string `json:"initialHeapEnv"`
+
+	// MaximumHeapEnv takes the maximum heap size (e.g. "MAX_MEMORY").
+	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
+	// +kubebuilder:validation:MaxLength=253
+	MaximumHeapEnv string `json:"maximumHeapEnv"`
+
+	// HeapEnv is the env the image reads for each of the two sizes that is
+	// not set (e.g. "MEMORY").
+	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	HeapEnv string `json:"heapEnv,omitempty"`
+
+	// DefaultHeap is the size the image uses when none of these envs is set
+	// (e.g. "1G").
+	// +kubebuilder:validation:Pattern=`^[0-9]+[kKmMgGtT]?$`
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	DefaultHeap string `json:"defaultHeap,omitempty"`
+
+	// OptionEnvs take other Java options (e.g. "JVM_OPTS"). Their settings
+	// are shown in the same group.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
+	// +kubebuilder:validation:items:MaxLength=253
+	// +listType=set
+	// +optional
+	OptionEnvs []string `json:"optionEnvs,omitempty"`
 }
 
 // ConfigField is a single user-tunable setting surfaced in the wizard.
